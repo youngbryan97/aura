@@ -307,6 +307,8 @@ class _HeldLock:
 
 #: How many plain calls a hold report names between its coroutine and its lock.
 _CHAIN_DEPTH = 8
+#: Of those, how many are the calls next to the coroutine; the rest are the calls next to the lock.
+_CHAIN_OUTER = 3
 
 
 @dataclass(slots=True)
@@ -1333,6 +1335,13 @@ _ASYNCIO_PLUMBING = (
 def _calls_below_the_coroutine() -> tuple[tuple[str, int, str], ...]:
     """The plain calls from the coroutine down to the lock's site, outermost first.
 
+    Where there are more than _CHAIN_DEPTH, the first _CHAIN_OUTER and the last
+    of them are kept, with a ("", n, "") between that says how many were left
+    out. The calls next to the lock say who took it. LIVE 28 November 2026 a
+    boot held the loop 2290 ms on 'english_grammar.parser', and the report kept
+    the eight calls under the coroutine, ending in authorize_belief_update_sync,
+    so it did not say who wanted English parsed.
+
     Raw tuples, not names: this runs on every acquisition on the loop thread,
     and a name is only wanted when a hold is reported.
     """
@@ -1347,11 +1356,21 @@ def _calls_below_the_coroutine() -> tuple[tuple[str, int, str], ...]:
     if frame is None:
         # No coroutine over it; _coroutine_above names the callback instead.
         return ()
-    return tuple(reversed(calls[-_CHAIN_DEPTH:])) if len(calls) > 1 else ()
+    if len(calls) <= 1:
+        return ()
+    calls.reverse()
+    if len(calls) <= _CHAIN_DEPTH:
+        return tuple(calls)
+    nearest_the_lock = _CHAIN_DEPTH - _CHAIN_OUTER
+    left_out = len(calls) - _CHAIN_DEPTH
+    return (*calls[:_CHAIN_OUTER], ("", left_out, ""), *calls[-nearest_the_lock:])
 
 
 def _chain_names(chain: tuple[tuple[str, int, str], ...]) -> str:
-    return " → ".join(f"{path.rsplit('/', 1)[-1]}:{line} in {name}" for path, line, name in chain)
+    return " → ".join(
+        f"({line} calls)" if not path else f"{path.rsplit('/', 1)[-1]}:{line} in {name}"
+        for path, line, name in chain
+    )
 
 
 def _frame_name(frame: Any) -> str:

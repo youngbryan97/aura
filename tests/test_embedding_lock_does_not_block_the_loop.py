@@ -427,3 +427,46 @@ def test_a_hold_on_the_loop_names_the_calls_between_the_coroutine_and_the_lock(c
     through = line.split(" through ", 1)[1]
     order = [through.index(name) for name in ("the_call_the_coroutine_makes", "the_check_in_between", "the_leaf")]
     assert order == sorted(order), line
+
+
+def test_a_hold_deep_under_its_coroutine_names_the_calls_next_to_the_lock(caplog):
+    """The calls next to the lock say who took it. LIVE 28 November 2026 a boot held the loop 2290 ms on
+    'english_grammar.parser', and the report kept only the eight calls under the coroutine, so it did not say
+    who wanted English parsed."""
+    import logging
+    import time
+
+    from core.runtime.lockdep import checked_lock, note_event_loop_thread
+
+    lock = checked_lock("probe.a_section_twelve_calls_down")
+
+    def the_one_who_took_it():
+        with lock:
+            end = time.time() + 0.12
+            while time.time() < end:
+                sum(index * index for index in range(2000))
+
+    def down(depth):
+        if depth == 0:
+            the_one_who_took_it()
+        else:
+            down(depth - 1)
+
+    def the_call_the_coroutine_makes():
+        down(10)
+
+    async def the_coroutine():
+        the_call_the_coroutine_makes()
+
+    async def main():
+        note_event_loop_thread()
+        await the_coroutine()
+
+    with caplog.at_level(logging.ERROR, logger="Aura.Lockdep"):
+        asyncio.run(main())
+
+    said = [r.getMessage() for r in caplog.records if "probe.a_section_twelve_calls_down" in r.getMessage()]
+    assert said, "the hold was not reported"
+    through = said[0].split(" through ", 1)[1]
+    assert through.index("the_call_the_coroutine_makes") < through.index("calls)") < through.index("the_one_who_took_it"), said[0]
+    assert "(5 calls)" in through, said[0]

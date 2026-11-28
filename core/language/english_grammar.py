@@ -52,11 +52,26 @@ def _parsed(text: str) -> Any | None:
         return None
 
 
+def _in_hand() -> bool:
+    """Whether the parser is loaded, loading it here first where a load holds nothing still.
+
+    On a thread running an event loop the load goes behind the loop (core/runtime/executors.py) and the answer is
+    False until it is in. LIVE 28 November 2026, as she booted, the seeding of her beliefs reached a reader of grammar
+    before the warm-up did, and spaCy loaded on the loop: 2290 ms with nothing else moving."""
+    if _HELD:
+        return True
+    from core.runtime.executors import behind_the_loop
+
+    return behind_the_loop("english_grammar.parser", _parser)
+
+
 def parse(text: str) -> Any | None:
-    """The parse of ``text``, or None when there is no parser. A reader must not change the parse it is given: the
-    same text gives the same object back."""
+    """The parse of ``text``, or None when there is no parser, or when it is still loading and this is the event loop
+    asking. A reader must not change the parse it is given: the same text gives the same object back."""
     words = str(text or "")
-    return _parsed(words) if words.strip() else None
+    if not words.strip() or not _in_hand():
+        return None
+    return _parsed(words)
 
 
 def prepositions_left_without_object(text: str, gaps: tuple[int, ...]) -> list[tuple[int, int]]:
