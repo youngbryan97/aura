@@ -466,11 +466,29 @@ def turns_from(steps: list[dict[str, Any]], room: int, said: list[dict[str, Any]
     return kept
 
 
-def what_she_set_out_to_do(record: GoalRecord) -> dict[str, Any]:
-    """Her goal as she set it, when, and where it stands: what her tool my_goal reads (core/skills/her_draft.py)."""
+def what_she_has_worked_out(record: GoalRecord) -> str:
+    """What her calls toward the goal have come to, all of them, as much as the room she reads of before holds
+    (core/agency/what_she_has_worked_out.py). Reads her workspace: call it off her event loop."""
+    from core.agency.what_she_has_worked_out import as_text, worked_out
+
+    workspace = record.workspace if record.workspace.is_dir() else None
+    # Her last pass is what she was doing a moment ago, and is read as it went (turns_from): room is left for it, as much as
+    # what she worked out before it gets where both need more than they can have.
+    room = _what_she_reads_of_before()
+    last = max((float(step.get("at") or 0.0) for step in record.steps), default=0.0)
+    lately = sum(len(str(step.get("result") or "")) + len(json.dumps(step.get("args") or {}, default=str))
+                 for step in record.steps if float(step.get("at") or 0.0) == last)
+    return as_text(worked_out(record.steps, record.said), room - min(lately, room // 2), workspace)
+
+
+def what_she_set_out_to_do(record: GoalRecord, worked: str | None = None) -> dict[str, Any]:
+    """Her goal as she set it, when, where it stands, and what she has worked out toward it: what her tool my_goal reads
+    (core/skills/her_draft.py). Reads her workspace: call it off her event loop."""
+    worked = what_she_has_worked_out(record) if worked is None else worked
     return {"ok": True, "goal": what_she_works_toward(record), "set_by": "herself",
             "set_at": time.strftime("%Y-%m-%d %H:%M", time.localtime(record.started_at)),
             "passes_so_far": record.passes, "calls_so_far": len(record.steps), "status": record.status,
+            **({"what_she_has_worked_out": worked} if worked else {}),
             "summary": f"her own goal, {record.passes} passes so far"}
 
 
@@ -495,7 +513,7 @@ def what_it_stalled_on_has_moved(record: GoalRecord, head: str) -> bool:
     return any(name.startswith(HER_MEANS_OF_GOAL_WORK) for name in changed) or bool(changed & edited)
 
 
-async def her_goal_as_she_reads_it(record: GoalRecord) -> list[dict[str, Any]]:
+async def her_goal_as_she_reads_it(record: GoalRecord, worked: str | None = None) -> list[dict[str, Any]]:
     """The opening of a pass: nobody's turn, empty since nobody asked, and her call that reads her goal with what came
     back, in her template's form for a call of hers (as her unprompted turns read what she noticed,
     core/brain/her_unprompted_turn.her_conversation_now_with). Her template takes no turn of hers before somebody's.
@@ -504,7 +522,7 @@ async def her_goal_as_she_reads_it(record: GoalRecord) -> list[dict[str, Any]]:
     engine, the read was refused as ungoverned: LIVE 27 November 2026, 14:52, every pass opened with that refusal."""
     from core.skills.her_draft import MyGoalSkill
 
-    read = what_she_set_out_to_do(record)
+    read = await asyncio.to_thread(what_she_set_out_to_do, record, worked)
     return [{"role": "user", "content": ""},
             {"role": "assistant", "content": "", "tool_calls": [
                 {"id": "her_goal", "type": "function", "function": {"name": MyGoalSkill.name, "arguments": {}}}]},
@@ -546,6 +564,8 @@ async def work_a_while(goal: str, *, router: Any = None) -> GoalRecord:
     workspace = await asyncio.to_thread(ensure_workspace, record)
     await save(record)  # her tools read it during the pass: edit_draft, check_draft and offer_draft
     context = {"origin": ORIGIN, "her_goal": slug, "her_goal_workspace": str(workspace), "requested_by": "aura"}
+    # What she has worked out is read first, all of it; her latest calls fill what is left of the room she reads of before.
+    worked = await asyncio.to_thread(what_she_has_worked_out, record)
     result = await router.think_and_act(
         what_she_works_toward(record),
         system_prompt="",
@@ -555,8 +575,8 @@ async def work_a_while(goal: str, *, router: Any = None) -> GoalRecord:
         origin=ORIGIN,
         # Her goal reaches her model as what her first call of the pass read, after a turn of nobody's: no one asked
         # for it, and put as a person's message it read as somebody's request (MyGoalSkill).
-        conversation=await her_goal_as_she_reads_it(record),
-        prior_turns=turns_from(record.steps, _what_she_reads_of_before(), record.said),
+        conversation=await her_goal_as_she_reads_it(record, worked),
+        prior_turns=turns_from(record.steps, max(0, _what_she_reads_of_before() - len(worked)), record.said),
         work_in_background=True,
         native_tools_only=True,
         # Her way of changing a body of work, step by step, and which step waits on which: hers, not her model's

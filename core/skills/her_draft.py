@@ -258,7 +258,7 @@ class MyGoalSkill(BaseSkill):
         record = await asyncio.to_thread(load, _goal_of(context), require_readable=True)
         if record is None:
             return {"ok": False, "error": "no record of this goal"}
-        return what_she_set_out_to_do(record)
+        return await asyncio.to_thread(what_she_set_out_to_do, record)
 
 
 class WhatWentWrongInput(BaseModel):

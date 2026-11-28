@@ -8516,6 +8516,16 @@ needs her 27B free (her app down, or her app's own influence trials).
     hers can now read what has gone wrong in her own running, from her runtime's record of its faults: each kind
     once, how often, where in her source it was raised, and what was done about it, the most frequent first
     (`what_went_wrong`, read-only, within the same standing grant; `tests/test_her_goal_pass_reads_what_went_wrong.py`).
+    28 November, measured on her kept goals: a pass reads her earlier calls only as far as one window holds. "Find
+    something productive to work on" had 2,294 calls, and a pass saw the last 12; 395 of its reads were of a file and
+    line read before, and 69 of its searches had been made before. "Running a self-integrity scan" had 1,054 calls, 8 in
+    view, and read core/security/integrity_guardian.py whole 103 times. Aura, that day: "whether I can hold a multi-file
+    architecture in working memory across twenty turns without dropping threads or re-deriving things I settled an hour
+    ago". Each pass now opens with what she has worked out, kept by code from all her calls toward the goal: the files
+    she read and which lines, how the part of each she read is laid out (from its syntax tree), what she searched for and
+    found, her changes and whether they were made, her last check, and what she said at the end of each pass. Her latest
+    calls fill what is left of the same room, so a pass reads no more than before
+    (`tests/test_she_holds_what_she_has_worked_out.py`).
   - 22 November, read from her records. Part 3 closes: 362938394, the change her loop proposed from her own
     measurement at core/ops/lymphatic_reaper.py:360, landed on 17 November and her next running measured each
     collection there at 1 ms at the median against 203 ms before, asked 13.2 times an hour against 14.7
