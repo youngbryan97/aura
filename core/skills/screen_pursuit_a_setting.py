@@ -54,16 +54,21 @@ tell application "System Events"
     set frontProc to first application process whose frontmost is true
     try
         set focusedElement to value of attribute "AXFocusedUIElement" of frontProc
-        return value of attribute "AXRole" of focusedElement as string
+        set roleName to value of attribute "AXRole" of focusedElement as string
     on error
         return "nothing has the typing"
     end try
+    set valueText to ""
+    try
+        set valueText to value of attribute "AXValue" of focusedElement as string
+    end try
+    return roleName & tab & valueText
 end tell
 """.strip()
 
 
-async def _the_typing_goes_to_a_field(host: Any) -> bool | None:
-    """Whether the control that has the typing takes typed text; None where that cannot be read."""
+async def _what_has_the_typing(host: Any) -> tuple[str, str] | None:
+    """The role of the control that has the typing and what it holds; None where that cannot be read."""
     try:
         receipt = await host.inspect_applescript(_THE_FOCUSED_ROLE, timeout_s=3.0,
                                                  source="screen_pursuit.a_setting.focused_role")
@@ -73,7 +78,21 @@ async def _the_typing_goes_to_a_field(host: Any) -> bool | None:
     if not getattr(receipt, "success", False):
         logger.info("which control has the typing could not be read: %s", getattr(receipt, "error", ""))
         return None
-    return str(getattr(receipt, "result", "") or "").strip() in TAKES_TYPING
+    role, _, held = str(getattr(receipt, "result", "") or "").strip("\n").partition("\t")
+    return role.strip(), held.strip()
+
+
+async def _the_typing_goes_to_a_field(host: Any) -> bool | None:
+    """Whether the control that has the typing takes typed text; None where that cannot be read."""
+    has = await _what_has_the_typing(host)
+    return None if has is None else has[0] in TAKES_TYPING
+
+
+def _the_same_number(text: str, value: str) -> bool:
+    try:
+        return float(text) == float(value)
+    except (TypeError, ValueError):
+        return False
 
 
 def with_what_she_puts_back(goal: str, target_app: str) -> str:
@@ -233,6 +252,7 @@ async def set_what_the_goal_sets(target_app: str, goal: str, keep: dict[str, Any
         reading = await _a_reading(read_screen, target_app, from_a_window=from_a_window) or {}
     tried[name] = tried.get(name, 0) + 1
     before = numbers[0]["text"] if len(numbers) == 1 else None
+    held_there = False
     if len(numbers) > 1:
         # Choices beside one label: the one that is the goal's number is pressed.
         same = [n for n in numbers if float(n["text"]) == float(value)]
@@ -253,15 +273,22 @@ async def set_what_the_goal_sets(target_app: str, goal: str, keep: dict[str, Any
             return False
         await host.hotkey("command", "a", expect_app=window_app)
         await host.type_text(value, use_clipboard=False, expect_app=window_app)
+        # What the field holds is read from the field, as a person reads what they typed in it before going on: LIVE
+        # 27 November 2026 a lone "1" typed in a field was not read back from the window's picture at 20:37, and was
+        # at 21:53.
+        has = await _what_has_the_typing(host)
+        held_there = has is not None and has[0] in TAKES_TYPING and _the_same_number(has[1], value)
         await host.hotkey("tab", expect_app=window_app)
     await asyncio.sleep(SHOWS_IN_S)
     after = await _a_reading(read_screen, target_app, from_a_window=from_a_window) or {}
     shown = numbers_beside_labels(after).get(label, [])
-    if any(float(n["text"]) == float(value) for n in shown):
+    if held_there or any(_the_same_number(n["text"], value) for n in shown):
         done[name] = value
         _noted(target_app, name, before, value)
         _tell(f"I set \"{label}\" to {value}, for {name}.")
         logger.info("set %r to %s in %r, for %s", label, value, target_app, name)
         return True
     logger.info("set %r to %s in %r, and the window shows %s", label, value, target_app, [n["text"] for n in shown])
-    return False
+    # Typed and not seen there: the window is looked at again before what the goal asks is pressed, as a person
+    # looks again at a form before sending it. LIVE 27 November 2026 at 20:37 "Start game" was pressed next.
+    return tried[name] < 2

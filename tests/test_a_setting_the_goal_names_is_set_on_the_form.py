@@ -43,7 +43,8 @@ class _Hand:
         self.shown, self.done, self.focused = shown, [], focused
 
     async def inspect_applescript(self, script, *, timeout_s=5.0, source=""):
-        return SimpleNamespace(success=True, result=self.focused, error="")
+        held = self.shown["depth"] if self.shown.get("in_the_field", True) else ""
+        return SimpleNamespace(success=True, result=f"{self.focused}\t{held}", error="")
 
     async def scroll(self, dx=0, dy=0, *, at=None):
         self.done.append(("scroll", dy))
@@ -58,15 +59,27 @@ class _Hand:
 
 def _set(monkeypatch, label_for, start: str = "24", focused: str = "AXTextField"):
     shown = {"depth": start}
-    hand = _Hand(shown, focused)
+    return _set_with(monkeypatch, _Hand(shown, focused), shown, label_for=label_for, start=start)
+
+
+def _set_with(monkeypatch, hand, shown, *, label_for="Depth", start="24", unread_after_typing=False):
     clicks = []
+    typed = hand.type_text
+
+    async def type_text(text, use_clipboard=True, *, expect_app=""):
+        await typed(text, use_clipboard, expect_app=expect_app)
+        if unread_after_typing:
+            shown["unread"] = True
+
+    hand.type_text = type_text
 
     async def click(x, y, *, expect_app="", bounds=None):
         clicks.append((x, y))
         return True
 
     async def reading(read_screen, target_app, *, from_a_window=True):
-        return _form(shown["depth"])
+        # A window's picture may miss what a field holds: a lone digit read as nothing.
+        return _form("" if shown.get("unread") else shown["depth"])
 
     async def chosen(target_app, name, labels):
         return labels.index(label_for) if label_for in labels else None
@@ -141,3 +154,46 @@ def test_a_setting_the_person_asked_for_is_not_put_back_later() -> None:
 
     setting._noted("A Board App", "the other player's strength", "24", "10")
     assert not (recall(setting.PUT_BACK) or {}).get("A Board App")
+
+
+def test_a_number_the_window_s_picture_misses_is_read_from_the_field_it_was_typed_in(monkeypatch) -> None:
+    shown = {"depth": "24"}
+    done, keep, hand, _clicks = _set_with(monkeypatch, _Hand(shown), shown, unread_after_typing=True)
+    assert done and keep["settings_set"] == {"the other player's strength": "8"}
+
+
+def test_a_number_typed_and_not_seen_is_looked_at_again_before_the_form_is_sent(monkeypatch) -> None:
+    shown = {"depth": "24", "in_the_field": False}
+    done, keep, hand, _clicks = _set_with(monkeypatch, _Hand(shown), shown, unread_after_typing=True)
+    # Not set, and the window is to be looked at again rather than what the goal asks pressed.
+    assert done and "the other player's strength" not in keep["settings_set"]
+
+
+def test_a_choice_beside_a_label_is_pressed_and_read_back(monkeypatch) -> None:
+    import core.capabilities.host_automation as host_automation
+    import core.skills.screen_pursuit as pursuit
+    import core.skills.screen_pursuit_a_way_on as way_on
+    import core.skills.screen_pursuit_surface as surface
+
+    clicks = []
+
+    async def click(x, y, *, expect_app="", bounds=None):
+        clicks.append((x, y))
+        return True
+
+    async def reading(read_screen, target_app, *, from_a_window=True):
+        return _form("24")
+
+    async def chosen(target_app, name, labels):
+        return labels.index("Number of threads")
+
+    monkeypatch.setattr(host_automation, "get_host_automation", lambda: _Hand({"depth": "24"}))
+    monkeypatch.setattr(surface, "click_normalized", click)
+    monkeypatch.setattr(way_on, "_a_reading", reading)
+    monkeypatch.setattr(setting, "_the_label_for", chosen)
+    monkeypatch.setattr(setting, "SHOWS_IN_S", 0.0)
+    monkeypatch.setattr(pursuit, "_tell", lambda said: None)
+    keep: dict = {}
+    goal = "Play a game, with the number of threads set to 4."
+    assert asyncio.run(setting.set_what_the_goal_sets("A Board App", goal, keep, _form("24"), None, True))
+    assert clicks == [(0.88, 0.48)] and keep["settings_set"] == {"the number of threads": "4"}
