@@ -39,8 +39,11 @@ def test_each_number_goes_with_the_label_beside_it() -> None:
 
 
 class _Hand:
-    def __init__(self, shown: dict) -> None:
-        self.shown, self.done = shown, []
+    def __init__(self, shown: dict, focused: str = "AXTextField") -> None:
+        self.shown, self.done, self.focused = shown, [], focused
+
+    async def inspect_applescript(self, script, *, timeout_s=5.0, source=""):
+        return SimpleNamespace(success=True, result=self.focused, error="")
 
     async def scroll(self, dx=0, dy=0, *, at=None):
         self.done.append(("scroll", dy))
@@ -53,9 +56,9 @@ class _Hand:
         self.shown["depth"] = text
 
 
-def _set(monkeypatch, label_for, start: str = "24"):
+def _set(monkeypatch, label_for, start: str = "24", focused: str = "AXTextField"):
     shown = {"depth": start}
-    hand = _Hand(shown)
+    hand = _Hand(shown, focused)
     clicks = []
 
     async def click(x, y, *, expect_app="", bounds=None):
@@ -83,6 +86,13 @@ def _set(monkeypatch, label_for, start: str = "24"):
     goal = "Play a game, with the other player's strength set to 8."
     done = asyncio.run(setting.set_what_the_goal_sets("A Board App", goal, keep, _form(start), None, True))
     return done, keep, hand, clicks
+
+
+def test_a_number_that_takes_no_typing_is_not_typed_over_and_its_label_is_set_aside(monkeypatch) -> None:
+    done, keep, hand, clicks = _set(monkeypatch, "Depth", focused="AXGroup")
+    assert not done and clicks == [(0.85, 0.40)]
+    assert not [act for act in hand.done if act[0] in {"keys", "type"}]
+    assert keep["settings_not_fields"] == ["Depth"] and not keep["settings_tried"].get("the other player's strength")
 
 
 def test_the_field_beside_the_label_that_means_the_setting_is_typed_over_and_read_back(monkeypatch) -> None:

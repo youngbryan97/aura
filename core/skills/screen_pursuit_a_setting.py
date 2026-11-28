@@ -3,8 +3,10 @@
 A goal may say how something is to be set as well as what to do: "play a game with the other player's strength set to
 8". Where the window shows numbers beside labels, the label nearest in meaning to the setting the goal names is the one,
 as a person reading the form would take it; where none stands out, her own model is asked which, the labels the only
-answers. A number alone beside its label is a field: it is pressed, everything in it chosen, the goal's number typed
-over it, and the window read again to see the number there. Several numbers beside one label are choices: the one that
+answers. A number alone beside its label may be a field: it is pressed, and only where the press put the typing in a
+text field, as a person sees a caret come, is everything in it chosen, the goal's number typed over it, and the window
+read again to see the number there. A label whose number is not a field is not taken for the setting again. Several
+numbers beside one label are choices: the one that
 is the goal's number is pressed. Where the setting is not in view, the form is scrolled a step and read again, as a
 person looks further down a form. A setting set is not set again in the same pursuit.
 
@@ -45,6 +47,33 @@ SCROLLS_AT_MOST = 8
 SCROLL_LINES = 2
 #: The longest a window is given to show what a press or a typing did.
 SHOWS_IN_S = 0.6
+#: What the control holding the typing is, where it takes typed text.
+TAKES_TYPING = frozenset({"AXTextField", "AXTextArea", "AXComboBox"})
+_THE_FOCUSED_ROLE = """
+tell application "System Events"
+    set frontProc to first application process whose frontmost is true
+    try
+        set focusedElement to value of attribute "AXFocusedUIElement" of frontProc
+        return value of attribute "AXRole" of focusedElement as string
+    on error
+        return "nothing has the typing"
+    end try
+end tell
+""".strip()
+
+
+async def _the_typing_goes_to_a_field(host: Any) -> bool | None:
+    """Whether the control that has the typing takes typed text; None where that cannot be read."""
+    try:
+        receipt = await host.inspect_applescript(_THE_FOCUSED_ROLE, timeout_s=3.0,
+                                                 source="screen_pursuit.a_setting.focused_role")
+    except (AttributeError, OSError, RuntimeError, TimeoutError) as exc:
+        logger.info("which control has the typing could not be read: %s", exc)
+        return None
+    if not getattr(receipt, "success", False):
+        logger.info("which control has the typing could not be read: %s", getattr(receipt, "error", ""))
+        return None
+    return str(getattr(receipt, "result", "") or "").strip() in TAKES_TYPING
 
 
 def with_what_she_puts_back(goal: str, target_app: str) -> str:
@@ -177,9 +206,10 @@ async def set_what_the_goal_sets(target_app: str, goal: str, keep: dict[str, Any
     may_scroll = screen not in looked
     looked.append(screen)
     steps, under = 0, None
+    not_fields: list[str] = keep.setdefault("settings_not_fields", [])
     for scrolled in range(SCROLLS_AT_MOST + 1):
         beside = numbers_beside_labels(reading)
-        labels = list(beside)
+        labels = [label for label in beside if label not in not_fields]
         chosen = await _the_label_for(target_app, name, labels) if labels else None
         if chosen is not None:
             label = labels[chosen]
@@ -213,6 +243,14 @@ async def set_what_the_goal_sets(target_app: str, goal: str, keep: dict[str, Any
     elif float(numbers[0]["text"]) != float(value):
         field = numbers[0]
         await click_normalized(field["x"], field["y"], expect_app=window_app, bounds=bounds)
+        # A number shown is not always a number to type over: LIVE 27 November 2026 a finished game's window read
+        # "Aura / Unknown ELO" with a number near it, and she pressed it, chose all and typed "1" into the game.
+        await asyncio.sleep(SHOWS_IN_S / 3)
+        if await _the_typing_goes_to_a_field(host) is False:
+            not_fields.append(label)
+            tried[name] = tried.get(name, 1) - 1
+            logger.info("pressing the %s beside %r gave no field to type in", field["text"], label)
+            return False
         await host.hotkey("command", "a", expect_app=window_app)
         await host.type_text(value, use_clipboard=False, expect_app=window_app)
         await host.hotkey("tab", expect_app=window_app)
