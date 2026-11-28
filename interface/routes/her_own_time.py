@@ -120,9 +120,14 @@ async def _reflects(facts: dict[str, Any]) -> Any:
 
 
 async def _search(words: str) -> dict[str, Any]:
-    from core.capability_engine import execute_tool
+    """Her search, through her capability engine, where her will decides on it as on any act of hers."""
+    from core.capability_engine import live_capability_engine
 
-    result = await execute_tool("web_search", {"query": words}, context={"origin": "curiosity", "source": ORIGIN, "objective": f"find out about {words}", "autonomous": True})
+    engine = live_capability_engine()
+    if engine is None:
+        return {"ok": False, "error": "there is no capability engine to search through"}
+    result = await engine.execute("web_search", {"query": words},
+                                  context={"origin": "curiosity", "source": ORIGIN, "objective": f"find out about {words}", "autonomous": True})
     return result if isinstance(result, dict) else {"ok": False, "error": "no answer"}
 
 

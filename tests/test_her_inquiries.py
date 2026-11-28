@@ -163,3 +163,26 @@ def test_what_her_search_answered_from_her_library_is_read_from_her_library(monk
     count, page = asyncio.run(read_them())
     assert count == 2, "the page on the web and the document of her library"
     assert page.url == "her library, document 7" and page.title == "Noise regulation" and "10 pm to 7 am" in page.text
+
+
+def test_her_search_on_her_own_time_goes_through_her_capability_engine(monkeypatch):
+    """What she searches for on her own time is asked of her capability engine, where her will decides on it. The
+    governance sweep found it reached through the old shim on 27 November 2026."""
+    import core.capability_engine as capability_engine
+    from interface.routes import her_own_time as route
+
+    asked = []
+
+    class Engine:
+        async def execute(self, name, params, context=None):
+            asked.append((name, params, context))
+            return {"ok": True, "results": []}
+
+    monkeypatch.setattr(capability_engine, "live_capability_engine", lambda: Engine())
+    assert asyncio.run(route._search("limpets"))["ok"] is True
+    ((name, params, context),) = asked
+    assert name == "web_search" and params == {"query": "limpets"}
+    assert context["source"] == route.ORIGIN and context["autonomous"] is True
+
+    monkeypatch.setattr(capability_engine, "live_capability_engine", lambda: None)
+    assert asyncio.run(route._search("limpets"))["ok"] is False, "with no engine, nothing is searched"

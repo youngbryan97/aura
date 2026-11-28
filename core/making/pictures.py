@@ -69,10 +69,14 @@ def _seen(picture: Picture, design: Design) -> str:
 
 
 async def by_her(seen: str, width: int, height: int, seed: int) -> Path | None:
-    """Painted by her own image model, through the door every picture of hers goes through."""
-    from core.capability_engine import execute_tool
+    """Painted by her own image model, through her capability engine, where her will decides on it as on any act of hers."""
+    from core.capability_engine import live_capability_engine
 
-    result = await execute_tool(
+    engine = live_capability_engine()
+    if engine is None:
+        logger.info("No picture came: there is no capability engine to paint through")
+        return None
+    result = await engine.execute(
         "image_gen",
         {"prompt": seen, "enhance": False, "width": width, "height": height, "steps": 4, "guidance_scale": 0.0, "seed": seed},
         context={"origin": "work_asked_for", "source": "making.pictures", "route": "making.pictures", "objective": "Paint a picture of the program they asked her to make",

@@ -283,3 +283,33 @@ def test_her_model_is_asked_what_it_is_known_by_and_told_what_would_not_come(tmp
     made.design, made.ask = _design(kind="app", name="Flat Split", about="Who owes what."), ask
     assert asyncio.run(made._known_by(["a window"])) == "a split coin"
     assert "Flat Split: Who owes what." in asked[0] and "a window" in asked[0]
+
+
+def _engine(monkeypatch, answer):
+    """Her capability engine, as a fake that keeps what it was asked and answers ``answer``; None where she has none."""
+    import core.capability_engine as capability_engine
+
+    asked: list[tuple] = []
+
+    class Engine:
+        async def execute(self, name, params, context=None):
+            asked.append((name, params, context))
+            return answer
+
+    monkeypatch.setattr(capability_engine, "live_capability_engine", lambda: None if answer is None else Engine())
+    return asked
+
+
+def test_she_paints_through_her_capability_engine_and_not_where_it_refuses(tmp_path, monkeypatch):
+    """Her painter is reached through her capability engine, where her will decides on it. The governance sweep found it
+    reached through the old shim on 27 November 2026."""
+    painted = tmp_path / "icon.png"
+    asked = _engine(monkeypatch, {"ok": True, "path": str(painted)})
+    assert asyncio.run(pictures.by_her("a moth", 512, 512, 7)) == painted
+    ((name, params, context),) = asked
+    assert name == "image_gen" and params["seed"] == 7 and context["origin"] == "work_asked_for"
+
+    _engine(monkeypatch, {"ok": False, "status": "blocked_by_constitution", "error": "refused"})
+    assert asyncio.run(pictures.by_her("a moth", 512, 512, 7)) is None, "what her will refuses is not painted"
+    _engine(monkeypatch, None)
+    assert asyncio.run(pictures.by_her("a moth", 512, 512, 7)) is None, "with no engine, nothing is painted"
