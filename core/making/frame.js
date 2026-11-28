@@ -392,9 +392,11 @@ const Frame = (() => {
     const still = () => { if (!put.size) return; const now = new Map(every(shown(s)).filter((n) => n.props.in).map((n) => [keyOf(n), valueOf(n)])); for (const [k, v] of put) if (now.get(k) !== v) put.delete(k); };
     // What the test did, in order, to be told with what it found: what it put in and what it pressed. LIVE 28 November 2026 a test took
     // the answer to type from the field it was to type it in, typed nothing, and the program was blamed for counting that wrong.
-    const steps = [];
-    const wasPut = (label, v, value) => { const k = keyOf(v), said = String(value).toLowerCase(), l = String(label).toLowerCase().trim(); put.set(k, said); done.add(k); putBy.set(l, [...(putBy.get(l) || []), said]); steps.push(`put “${String(value).slice(0, 60)}” in “${label}”`); };
-    let first = null, did = 0; const began = Object.keys(s), act = (f) => { only(s); if (!first) first = copy(s); prior = isGame() ? null : JSON.stringify(s); s = f(s); did++; still(); if (watching) watching(s); return t; };
+    // And what each of those did to the state, as a debugger steps through: where pressing something changed nothing is where to look.
+    const steps = []; let lastDid = [];
+    const thatDid = () => (isGame() ? "" : lastDid.length ? ` (${lastDid.join("; ")})` : " (nothing changed)");
+    const wasPut = (label, v, value) => { const k = keyOf(v), said = String(value).toLowerCase(), l = String(label).toLowerCase().trim(); put.set(k, said); done.add(k); putBy.set(l, [...(putBy.get(l) || []), said]); steps.push(`put “${String(value).slice(0, 60)}” in “${label}”${thatDid()}`); };
+    let first = null, did = 0; const began = Object.keys(s), act = (f) => { only(s); if (!first) first = copy(s); prior = isGame() ? null : JSON.stringify(s); s = f(s); did++; if (prior !== null) { try { lastDid = changed(JSON.parse(prior), s).slice(0, 2); } catch (e) { lastDid = []; } } still(); if (watching) watching(s); return t; };
     // What each control shown sets, seen by setting it: a label that no control has may be what one of them sets. A list kept
     // in a form is set by controls that are there once there is something in it to set, so what adds to it is tried first.
     // LIVE 24 November 2026 the design had a control called "Beneficiaries" and the program a row for each of them, and
@@ -432,7 +434,7 @@ const Frame = (() => {
       hold(k, seconds) { return act((s) => run(s, seconds == null ? 0.1 : seconds, { held: { [k]: true } })); },
       press(k) { return t.hold(k, STEP); },
       point(x, y, seconds) { return act((s) => run(s, seconds == null ? STEP : seconds, { pointer: { x, y, down: false } })); },
-      click(x, y) { if (typeof x === "string") { const v = find(x, (n) => n.props.do, true); steps.push(`pressed “${x}”`); return act((s) => apply(s, { type: "do", name: v.props.do[0], value: v.props.do[1] })); } return act((s) => run(s, STEP, { pointer: { x, y, down: true } })); },
+      click(x, y) { if (typeof x === "string") { const v = find(x, (n) => n.props.do, true); try { act((s) => apply(s, { type: "do", name: v.props.do[0], value: v.props.do[1] })); } catch (e) { steps.push(`pressed “${x}” (it broke)`); throw e; } steps.push(`pressed “${x}”${thatDid()}`); return t; } return act((s) => run(s, STEP, { pointer: { x, y, down: true } })); },
       type(label, text) { return set(label, text); },
       choose(label, value) { return t.type(label, value); },
       enter(label) { const v = find(label, (n) => n.props.enter); return act((s) => apply(s, { type: "do", name: v.props.enter, value: null })); },

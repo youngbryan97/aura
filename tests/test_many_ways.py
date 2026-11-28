@@ -688,4 +688,4 @@ def test_what_a_test_did_is_told_with_what_it_found(tmp_path):
         return await try_page(page_of(_design(name="Diary", state=DIARY_STATE), DIARY, tests=tests), tmp_path / "t.html", browser)
 
     (seen,) = _in_a_browser(run).rules
-    assert not seen.ok and "what the test did: put “” in “What”, put “5” in “Minutes”, pressed “Save”" in seen.why, seen.why
+    assert not seen.ok and "what the test did: put “” in “What” (nothing changed), put “5” in “Minutes” (form.least 0 to 5), pressed “Save”" in seen.why, seen.why
