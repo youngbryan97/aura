@@ -34,6 +34,9 @@ EXPECTED_REGISTERED_SKILLS = {
     "edit_draft",
     "check_draft",
     "offer_draft",
+    # What she made (core/skills/what_she_made.py, 28 November 2026): the programs her
+    # making engine keeps, read; offered to her turn on her own time and to a person's.
+    "what_she_made",
     # Her desk tool (core/skills/at_the_desk.py, 16 November 2026): offered only to
     # her turn at the desk while she keeps a person company.
     "point_at_on_screen",

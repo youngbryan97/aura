@@ -8692,6 +8692,13 @@ needs her 27B free (her app down, or her app's own influence trials).
       that say nothing done, one refuted ("Good — that's already running in the background ..."), kept as measured wrong
       (`tests/test_what_her_record_refutes.py`). Left: a follow-up asking that everything work became a rule of the program,
       and stands done in its account while another part is not.
+    - 28 November, 12:58, live, from turns Bryan handed over. Asked "What color am I wearing?", her runtime took one picture
+      through her camera, and her eyes read it as blue, which was right. In the same turn her model wrote "I can't see you
+      right now — my camera is switched off": the line about her senses gave only the camera's switch. Two minutes later
+      she said she must have been guessing. A look of hers is now kept for the sitting: when, what it answered, and what
+      she saw. The line about her camera carries her last look, and her reply is read against it by meaning, with what
+      the person said. Measured with the large reader on 24 sentences: 23 right, and no true sentence refuted
+      (`tests/test_she_keeps_what_she_looked_at.py`).
     - 28 November, Bryan: "if we can make this mending and building process faster and better and just a much much higher
       level and sophistication and quality of coding". Measured over three makings that day, 285 minutes: writing a program
       and its tests took 6 in a hundred of it, mending the rest. Mends her model wrote, 26 in a hundred, kept 12 of 55; small

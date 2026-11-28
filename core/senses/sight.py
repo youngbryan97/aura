@@ -377,6 +377,13 @@ def _sight_prompt(question: str) -> str:
     )
 
 
+def _kept(question: str, *, ok: bool, saw: str = "", why_not: str = "", at: float | None = None) -> None:
+    """Keep the look as hers for the sitting (core/senses/her_looks.py): what she says of her senses reads it."""
+    from core.senses.her_looks import she_looked
+
+    she_looked("camera", question, ok=ok, saw=saw, why_not=why_not, at=at)
+
+
 async def look(
     question: str,
     *,
@@ -429,6 +436,7 @@ async def look(
             detail=detail,
             still_possible=_REFUSAL_REMEDIES.get(cause, ()),
         )
+        _kept(question, ok=False, why_not=detail)
         return Look(ok=False, cause=f"window_refused:{frame.name}", detail=detail)
     if frame is None:
         record_capability_failure(
@@ -440,6 +448,7 @@ async def look(
                 "window may be closed, or the camera may be in use by another app"
             ),
         )
+        _kept(question, ok=False, why_not="no picture came from the camera in time")
         return Look(ok=False, cause="no_frame", detail="no frame arrived in time")
 
     try:
@@ -461,6 +470,7 @@ async def look(
             cause="failed",
             detail=f"the vision model errored: {type(exc).__name__}: {exc}"[:300],
         )
+        _kept(question, ok=False, why_not="my eyes could not read the picture")
         return Look(ok=False, frame=frame, cause="vision_failed", detail=str(exc))
 
     text = str(answer or "").strip()
@@ -471,10 +481,12 @@ async def look(
             cause="empty_result",
             detail="the vision model returned nothing for this frame",
         )
+        _kept(question, ok=False, why_not="my eyes said nothing of the picture")
         return Look(ok=False, frame=frame, cause="empty", detail="vision returned nothing")
 
     _record_canonical_camera_observation(text)
     _note_camera_observation()
+    _kept(question, ok=True, saw=text, at=frame.captured_at)
     logger.info("look: %d bytes -> %d chars", len(frame.data), len(text))
     return Look(ok=True, answer=text, frame=frame)
 

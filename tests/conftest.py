@@ -1153,6 +1153,16 @@ def _her_reply_is_not_held_against_her_record_by_a_model_on_disk(request, monkey
 
 
 @pytest.fixture(autouse=True)
+def _each_test_begins_with_no_look_of_hers(monkeypatch):
+    """Her looks are kept for the sitting in her process (core/senses/her_looks.py), and a test runs in the process the
+    test before it left: a look one test took was read against the replies of the tests after it."""
+    from core.senses import her_looks
+
+    monkeypatch.setattr(her_looks, "_LOOKS", [])
+    yield
+
+
+@pytest.fixture(autouse=True)
 def hermetic_resource_sandbox(tmp_path_factory):
     # Resource observation is test infrastructure, not test-owned payload. Put
     # it beside pytest's per-test directory so exact-directory transaction

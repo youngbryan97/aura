@@ -409,6 +409,7 @@ class CapabilityLedger:
 
 
 def _probe_camera() -> Availability:
+    from core.senses.her_looks import looks_this_sitting
     from core.senses.sight import camera_enabled, sight_dependency_gap
 
     gap = sight_dependency_gap()
@@ -416,15 +417,21 @@ def _probe_camera() -> Availability:
     # A camera the host has and the user switched off is PRESENT. Reporting it
     # as absent is the specific falsehood this ledger exists to stop.
     present = not gap
+    # Her last look this sitting is part of what is true of her camera. LIVE 28 November 2026, 12:58, she was handed
+    # "it is switched off at the moment" in the turn her camera had just been used to answer, and said she could not
+    # see; asked how she had done it, she said she had been guessing (core/senses/her_looks.py).
+    looked = [look for look in looks_this_sitting() if look.channel == "camera"][-1:]
+    last = f" {looked[0].said().rstrip('.')}." if looked else ""
     return Availability(
         name="camera",
         present=present,
         usable_now=bool(present and enabled),
         summary=(
-            "I have a camera and it is on right now."
+            "I have a camera and it is on right now." + last
             if present and enabled
             else "I have a camera; it is switched off at the moment, and I can "
-            "switch it on when you ask."
+            "switch it on when you ask. It is switched on for one look when somebody asks me what is in front of "
+            "it." + last
             if present
             else "I have no working vision runtime on this machine."
         ),
@@ -436,7 +443,8 @@ def _probe_camera() -> Availability:
             if present and enabled
             else ("ask me to turn the camera on" if present else "install the missing runtime")
         ),
-        evidence={"camera_enabled": enabled, "dependency_gap": gap},
+        evidence={"camera_enabled": enabled, "dependency_gap": gap,
+                  "last_look": looked[0].said() if looked else ""},
     )
 
 
