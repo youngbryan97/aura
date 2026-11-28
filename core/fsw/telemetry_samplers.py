@@ -106,6 +106,7 @@ class SamplerRegister:
         outcomes: dict[str, Any] = {}
         for sampler in due:
             started = time.time()
+            began = time.monotonic()
             try:
                 result = sampler.run()
             except _RECOVERABLE as exc:
@@ -116,7 +117,8 @@ class SamplerRegister:
                     "telemetry_samplers", exc, severity="debug",
                     action=f"{sampler.name} did not publish this cycle",
                 )
-                outcomes[sampler.name] = {"ok": False, "error": sampler.last_error}
+                outcomes[sampler.name] = {"ok": False, "error": sampler.last_error,
+                                          "took_s": time.monotonic() - began}
                 continue
             sampler.runs += 1
             sampler.generation = _dictionary_generation()
@@ -125,7 +127,7 @@ class SamplerRegister:
             sampler.last_wrote = _how_many_it_wrote(result)
             if sampler.last_wrote != 0:
                 sampler.wrote_generation = sampler.generation
-            outcomes[sampler.name] = {"ok": True, "wrote": sampler.last_wrote}
+            outcomes[sampler.name] = {"ok": True, "wrote": sampler.last_wrote, "took_s": time.monotonic() - began}
         return outcomes
 
     def report(self) -> dict[str, Any]:

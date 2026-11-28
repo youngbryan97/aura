@@ -246,6 +246,7 @@ class DiagnosticsAggregator:
         self._lock = threading.Lock()
         self._updaters: dict[str, DiagnosticUpdater] = {}
         self._analyzers: list[Analyzer] = []
+        self._last_update_took: list[tuple[str, float]] = []
 
     def updater(self, component: str, *, stale_after_s: float = DEFAULT_STALE_AFTER_S) -> DiagnosticUpdater:
         with self._lock:
@@ -265,11 +266,19 @@ class DiagnosticsAggregator:
 
     def update_all(self) -> list[DiagnosticStatus]:
         with self._lock:
-            updaters = list(self._updaters.values())
+            updaters = list(self._updaters.items())
         results: list[DiagnosticStatus] = []
-        for updater in updaters:
+        took: list[tuple[str, float]] = []
+        for component, updater in updaters:
+            began = time.monotonic()
             results.extend(updater.update())
+            took.append((component, time.monotonic() - began))
+        self._last_update_took = took
         return results
+
+    def last_update_took(self) -> list[tuple[str, float]]:
+        """How long each component's update took in the last update_all, in seconds."""
+        return list(self._last_update_took)
 
     def statuses(self) -> list[DiagnosticStatus]:
         with self._lock:

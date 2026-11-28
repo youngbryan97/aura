@@ -35,7 +35,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -1113,6 +1113,21 @@ def _declare_standard_telemetry() -> tuple[list[str], list[str]]:
     return declared_channels, declared_events
 
 
+class _Parts:
+    """How long each named part of a read took. A part runs until the next one is begun."""
+
+    def __init__(self) -> None:
+        self.took: list[tuple[str, float]] = []
+        self._name = ""
+        self._began = 0.0
+
+    def begin(self, name: str) -> None:
+        now = time.monotonic()
+        if self._name:
+            self.took.append((self._name, now - self._began))
+        self._name, self._began = name, now
+
+
 def _sample_standard_telemetry() -> None:
     """Write the declared channels from the reports that already exist.
 
@@ -1122,6 +1137,8 @@ def _sample_standard_telemetry() -> None:
     """
     from core.fsw.telemetry_dictionary import write
 
+    parts = _Parts()
+    parts.begin("memory")
     try:
         from core.runtime.resource_observation import get_resource_observer
 
@@ -1131,6 +1148,7 @@ def _sample_standard_telemetry() -> None:
             write("memory.rss_bytes", int(memory.process_rss_bytes or 0))
     except Exception:  # noqa: BLE001 - optional telemetry must not stop the rate group
         logger.debug("memory telemetry sample failed", exc_info=True)
+    parts.begin("pressure")
     try:
         from core.runtime.pressure_stall import Resource, pressure
 
@@ -1138,6 +1156,7 @@ def _sample_standard_telemetry() -> None:
         write("pressure.inference_full", pressure(Resource.INFERENCE))
     except Exception:  # noqa: BLE001 - optional telemetry must not stop the rate group
         logger.debug("pressure telemetry sample failed", exc_info=True)
+    parts.begin("integrity reports")
     try:
         from core.fsw.assertions import assertions_report
         from core.runtime.lockdep import lockdep_report
@@ -1150,6 +1169,7 @@ def _sample_standard_telemetry() -> None:
         write("runtime.sanitizer_findings", sanitizer_report()["distinct_findings"])
     except Exception:  # noqa: BLE001 - optional telemetry must not stop the rate group
         logger.debug("integrity telemetry sample failed", exc_info=True)
+    parts.begin("scheduler reports")
     try:
         from core.fsw.rate_groups import rate_group_report
         from core.fsw.restart_protection import restart_report
@@ -1162,6 +1182,7 @@ def _sample_standard_telemetry() -> None:
         )
     except Exception:  # noqa: BLE001 - optional telemetry must not stop the rate group
         logger.debug("scheduler telemetry sample failed", exc_info=True)
+    parts.begin("orchestration reports")
     try:
         from core.fsw.health_checker import health_checker_report
         from core.runtime.reconcile import reconcile_report
@@ -1173,6 +1194,7 @@ def _sample_standard_telemetry() -> None:
         )
     except Exception:  # noqa: BLE001 - optional telemetry must not stop the rate group
         logger.debug("orchestration telemetry sample failed", exc_info=True)
+    parts.begin("")
     try:
         # Every subsystem that declared channels of its own registered the
         # function that writes them. Running the register here is what puts
@@ -1180,20 +1202,77 @@ def _sample_standard_telemetry() -> None:
         # leaving each one waiting for a caller nobody wrote.
         from core.fsw.telemetry_samplers import run_registered_samplers
 
-        run_registered_samplers()
+        outcomes = run_registered_samplers()
+        parts.took.extend(
+            (f"sampler {name}", float(outcome.get("took_s") or 0.0)) for name, outcome in outcomes.items()
+        )
     except Exception:  # noqa: BLE001 - optional telemetry must not stop the rate group
         logger.debug("registered telemetry samplers failed", exc_info=True)
+    _note_longest_part("sample_standard_telemetry", parts.took)
 
 
-async def _run_periodic_read_off_loop(read: Callable[[], Any]) -> Any:
+#: Where the time of each periodic read went, the last time it took longer than its period.
+_READ_SPLITS: dict[str, dict[str, Any]] = {}
+#: The part of each periodic read that took longest in its last run, as the read names it: (part, seconds).
+_LONGEST_PART: dict[str, tuple[str, float]] = {}
+
+
+def _note_longest_part(read: str, parts: Iterable[tuple[str, float]]) -> None:
+    longest = max(parts, key=lambda part: part[1], default=None)
+    if longest is not None:
+        _LONGEST_PART[read] = longest
+
+
+async def _run_periodic_read_off_loop(read: Callable[[], Any], *, said_over_s: float | None = None) -> Any:
     """Keep synchronous report construction off the cognition loop.
 
     These readers walk mutable registries and can touch process or filesystem
     state. Live measurements showed telemetry and diagnostics taking seconds
     under host pressure. They remain ordered rate-group members, but their
     synchronous work no longer owns the main event loop.
+
+    A read that takes longer than ``said_over_s`` says where the time went:
+    waiting for a thread, reading, or waiting for the loop to take the answer.
+    The rate group times the whole await. LIVE 28 November 2026 it named
+    telemetry_sample at 3073 ms, and said nothing of which of the three it was.
     """
-    return await asyncio.to_thread(read)
+    asked = time.monotonic()
+    times: dict[str, float] = {}
+
+    def timed() -> Any:
+        times["began"] = time.monotonic()
+        cpu = time.thread_time()
+        try:
+            return read()
+        finally:
+            times["cpu"] = time.thread_time() - cpu
+            times["ended"] = time.monotonic()
+
+    try:
+        return await asyncio.to_thread(timed)
+    finally:
+        took = time.monotonic() - asked
+        if said_over_s is not None and took > said_over_s and "ended" in times:
+            name = getattr(read, "__name__", "read").lstrip("_")
+            part, part_s = _LONGEST_PART.get(name, ("", 0.0))
+            split = {
+                "took_s": took,
+                "waiting_for_a_thread_s": times["began"] - asked,
+                "reading_s": times["ended"] - times["began"],
+                "reading_cpu_s": times["cpu"],
+                "waiting_for_the_loop_s": asked + took - times["ended"],
+                "longest_part": part,
+                "longest_part_s": part_s,
+                "at": time.time(),
+            }
+            _READ_SPLITS[name] = split
+            logger.info(
+                "%s took %.0f ms: %.0f ms waiting for a thread, %.0f ms reading (%.0f ms on CPU%s), "
+                "%.0f ms waiting for the loop",
+                name, took * 1000, split["waiting_for_a_thread_s"] * 1000, split["reading_s"] * 1000,
+                split["reading_cpu_s"] * 1000, f"; longest part {part} at {part_s * 1000:.0f} ms" if part else "",
+                split["waiting_for_the_loop_s"] * 1000,
+            )
 
 
 async def _activate_flight_software(*, foreground_only: bool) -> ActivationResult:
@@ -1217,13 +1296,13 @@ async def _activate_flight_software(*, foreground_only: bool) -> ActivationResul
         one_hz = rate_group("1hz", 1.0)
         one_hz.add(
             "telemetry_sample",
-            lambda: _run_periodic_read_off_loop(_sample_standard_telemetry),
+            lambda: _run_periodic_read_off_loop(_sample_standard_telemetry, said_over_s=one_hz.period_s),
             budget_fraction=0.20,
             order=10,
         )
         one_hz.add(
             "diagnostics",
-            lambda: _run_periodic_read_off_loop(_safe_diagnostics_update),
+            lambda: _run_periodic_read_off_loop(_safe_diagnostics_update, said_over_s=one_hz.period_s),
             budget_fraction=0.20,
             order=20,
         )
@@ -1277,7 +1356,9 @@ async def _activate_flight_software(*, foreground_only: bool) -> ActivationResul
 def _safe_diagnostics_update() -> None:
     from core.health.diagnostics_aggregator import get_aggregator
 
-    get_aggregator().update_all()
+    aggregator = get_aggregator()
+    aggregator.update_all()
+    _note_longest_part("safe_diagnostics_update", aggregator.last_update_took())
 
 
 def cognition_validation_status() -> dict[str, Any]:
