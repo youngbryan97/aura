@@ -64,3 +64,19 @@ def test_a_practice_game_waits_while_someone_is_at_the_machine(nobody_at_a_board
     monkeypatch.setattr(nobody_at_a_board, "seconds_since_someone_touched_it", lambda: 30.0)
     assert passes.her_passes_allow("her_practice_game", "computer_use", _call()) == (
         False, "her_practice_game_waits_while_someone_is_at_the_machine")
+
+
+def test_a_practice_game_is_given_its_lease_not_a_quick_read() -> None:
+    """LIVE 28 November 2026 four practice games under the grant were each cancelled at 45 s, the bound a quick read is
+    given, still on their way to a new game."""
+    from core.executive.executive_core import ActionType, ExecutiveCore, Intent, IntentSource
+
+    def bound(origin: str, tool: str):
+        intent = Intent(source=IntentSource.AUTONOMOUS, action_type=ActionType.TOOL_CALL,
+                        payload={"tool_name": tool, "args": {}, "origin": origin})
+        return ExecutiveCore._temporal_safe_autonomous_tool_constraints(intent)
+
+    grant = next(g for g in _builtin_grants() if g.grant_id == passes.PRACTICE_GAME_GRANT)
+    assert bound("her_practice", "computer_use") == {"timeout_s": grant.lease_ttl_seconds}
+    # Her other passes keep the bound of a quick read.
+    assert bound("her_mail_reply", "email_adapter") == {"timeout_s": 45}

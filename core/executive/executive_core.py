@@ -578,6 +578,18 @@ class ExecutiveCore(_ApprovesWhatItIsAsked):
         # never holds (EMIT_MESSAGE, below). LIVE 16 November 2026: reply ffb62e8291 at 03:26 and 03:45, and her
         # pointing at 08:32, were each deferred by whatever obligation was open ("A quiet moment with nothing asked of
         # you"). The budget is the one this rule gives a quick read.
+        # A practice game of hers against the world's other player is a game, not a quick read: it is given the lease
+        # Bryan's standing yes to it gives a call (aura.practice-games), and the pursuit bounds itself within that.
+        # LIVE 28 November 2026 four practice games were each cancelled at this rule's 45 s, still on their way to a
+        # new game.
+        from core.executive.her_own_passes import PRACTICE_GAME_GRANT, PRACTICE_GAME_ORIGIN, PRACTICE_GAME_TOOLS
+
+        if intent.payload.get("origin") == PRACTICE_GAME_ORIGIN and tool_name in PRACTICE_GAME_TOOLS:
+            from core.executive.standing_authority import _builtin_grants
+
+            grant = next((g for g in _builtin_grants() if g.grant_id == PRACTICE_GAME_GRANT), None)
+            if grant is not None:
+                return {"timeout_s": float(grant.lease_ttl_seconds)}
         if carries_bryans_standing_yes(intent.payload.get("origin"), tool_name):
             return {"timeout_s": 45}
         if tool_name == "subconscious_sandbox_probe":
