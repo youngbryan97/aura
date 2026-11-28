@@ -1738,6 +1738,10 @@ struct Searcher<'a> {
     listed: Vec<Move>,
     /// A board's cells, copied to play an exchange out on.
     scratch: Vec<u8>,
+    /// Per ply, which of the moves in the order they were put in are takes that lose; and, kept for ordering, which
+    /// in the order they were listed.
+    losing: Vec<Vec<bool>>,
+    losing_listed: Vec<bool>,
     /// Her quick judgement of the position at each ply of the line being looked at, for the side to move there;
     /// -INF where it was not judged (in check).
     stands: Vec<i32>,
@@ -2167,9 +2171,24 @@ impl<'a> Searcher<'a> {
         best.map(|(_, at)| at)
     }
 
+    /// Whether taking with ``m`` loses once both sides have taken back on its square. A take of a piece worth as
+    /// much as the one taking cannot: the worst that can follow is losing the taker for what it took.
+    fn loses(&self, m: &Move, scratch: &mut Vec<u8>) -> bool {
+        if m.taken_at == NONE || m.becomes != 0 {
+            return false;
+        }
+        if self.worth_of(self.b.cells[m.taken_at as usize]) >= self.worth_of(self.b.cells[m.from as usize]) {
+            return false;
+        }
+        self.exchange(m, scratch) < 0
+    }
+
     fn order(&mut self, moves: &mut [Move], best: Option<u32>, ply: usize) {
         let mut keyed = std::mem::take(&mut self.keyed);
         let mut scratch = std::mem::take(&mut self.scratch);
+        let mut losing = std::mem::take(&mut self.losing_listed);
+        losing.clear();
+        losing.resize(moves.len(), false);
         let exchanges = self.g.habits.weighs_exchanges > 0.0;
         keyed.clear();
         keyed.extend(moves.iter().enumerate().map(|(i, &m)| {
@@ -2178,7 +2197,9 @@ impl<'a> Searcher<'a> {
                 } else if m.taken_at != NONE {
                     let victim = self.worth_of(self.b.cells[m.taken_at as usize]) as i64;
                     let attacker = self.worth_of(self.b.cells[m.from as usize]) as i64;
-                    if exchanges && m.becomes == 0 && self.exchange(&m, &mut scratch) < 0 {
+                    let lost = exchanges && self.loses(&m, &mut scratch);
+                    losing[i] = lost;
+                    if lost {
                         // A take that loses once the square is fought over comes after the quiet moves.
                         -(1 << 30) + victim * 64 - attacker / 16
                     } else {
@@ -2210,6 +2231,17 @@ impl<'a> Searcher<'a> {
         for (i, &(_, at)) in keyed.iter().enumerate() {
             moves[i] = listed[at as usize];
         }
+        // Which of the moves, in the order they are now in, are takes that lose: asked once, here.
+        if ply < self.losing.len() {
+            let mut flags = std::mem::take(&mut self.losing[ply]);
+            flags.clear();
+            flags.resize(moves.len(), false);
+            for (i, &(_, at)) in keyed.iter().enumerate() {
+                flags[i] = losing[at as usize];
+            }
+            self.losing[ply] = flags;
+        }
+        self.losing_listed = losing;
         self.listed = listed;
         self.keyed = keyed;
         self.scratch = scratch;
@@ -2334,7 +2366,7 @@ impl<'a> Searcher<'a> {
         let mut best = if checked { -MATE + ply as i32 } else { alpha };
         let unit = self.g.margin.load(Ordering::Relaxed);
         let exchanges = self.g.habits.weighs_exchanges > 0.0;
-        for m in moves {
+        for (i, m) in moves.into_iter().enumerate() {
             let quiet = m.taken_at == NONE && m.becomes == 0;
             // A take that would leave her short of the bound even with what it takes and two margins cannot raise the
             // bound: not looked at.
@@ -2344,12 +2376,7 @@ impl<'a> Searcher<'a> {
                 continue;
             }
             // A take that loses once both sides have taken back on its square is not looked at past the horizon.
-            if !checked && exchanges && m.taken_at != NONE && m.becomes == 0 && {
-                let mut scratch = std::mem::take(&mut self.scratch);
-                let lost = self.exchange(&m, &mut scratch) < 0;
-                self.scratch = scratch;
-                lost
-            } {
+            if !checked && exchanges && self.losing[ply].get(i).copied().unwrap_or(false) {
                 continue;
             }
             let u = self.b.make(self.g, m);
@@ -2777,6 +2804,8 @@ impl<'a> Searcher<'a> {
             keyed: Vec::new(),
             listed: Vec::new(),
             scratch: Vec::new(),
+            losing: vec![Vec::new(); MAX_PLY + 1],
+            losing_listed: Vec::new(),
             stands: vec![-INF; MAX_PLY + 1],
             extended: vec![false; MAX_PLY + 1],
             left_out: vec![None; MAX_PLY + 1],
