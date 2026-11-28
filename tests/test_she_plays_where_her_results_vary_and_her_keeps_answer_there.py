@@ -122,6 +122,7 @@ def test_a_practice_game_is_due_only_when_nobody_is_at_the_machine_and_never_und
     monkeypatch.setattr(practice, "_HELD", {"kept": {"app": "A Board App"}, "rehearsal": rehearsal})
     monkeypatch.setattr(practice, "_GAME_AFTER_ROUND", [-1])
     monkeypatch.setattr(window_server, "seconds_since_someone_touched_it", lambda: 10_000.0)
+    monkeypatch.setattr(practice, "_a_grant_would_lease", lambda app, setting: True)
     monkeypatch.setattr(proof_policy, "proof_run_active", lambda origin=None: True)
     assert practice._a_practice_game_due(("a-board", (1, 1))) is None
     monkeypatch.setattr(proof_policy, "proof_run_active", lambda origin=None: False)

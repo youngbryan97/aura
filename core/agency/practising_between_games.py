@@ -388,6 +388,40 @@ AWAY_FOR_S = 900.0
 A_PRACTICE_GAME_S = 840.0
 #: The round of rehearsal after which the last practice game was begun: a round of practice comes between two games.
 _GAME_AFTER_ROUND: list[int] = [-1]
+#: Whether she has said that no standing grant lets her play a practice game now, so it is said once until one does.
+_SAID_NO_GRANT: list[bool] = [False]
+PRACTICE_ORIGIN = "her_practice"
+
+
+def _the_call(app: str, setting: int) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The call to her capability engine that plays a practice game in ``app`` at ``setting``, and its context."""
+    import json
+
+    goal = f"Play a game against the other player, with the other player's strength set to {setting}."
+    target = {"goal": goal, "success_when": "the game has ended", "target_app": app,
+              "max_seconds": A_PRACTICE_GAME_S, "narrate": False}
+    context = {"origin": PRACTICE_ORIGIN, "source": PRACTICE_ORIGIN,
+               "objective": "a practice game against the world's other player where her results vary"}
+    return {"action": "pursue_on_screen", "target": json.dumps(target)}, context
+
+
+def _a_grant_would_lease(app: str, setting: int) -> bool:
+    """Whether a standing grant would lease the game now, nothing issued or spent; said once when none would.
+
+    A game asked for when none would is begun, and her will refuses it as wanting Bryan's confirmation. LIVE 28
+    November 2026 the practice grant's day of 24 games was spent by 03:42 on games stopped at 45 s, and the 25 asked
+    for after it were each refused so, with nothing in her log to say the day's games were spent.
+    """
+    from core.executive.standing_authority import get_standing_authority_manager
+
+    params, _context = _the_call(app, setting)
+    if get_standing_authority_manager().grant_that_would_lease("computer_use", params, origin=PRACTICE_ORIGIN):
+        _SAID_NO_GRANT[0] = False
+        return True
+    if not _SAID_NO_GRANT[0]:
+        logger.info("no standing grant lets her play a practice game in %s now; it waits for one", app)
+        _SAID_NO_GRANT[0] = True
+    return False
 
 
 def nobody_at_the_machine() -> bool:
@@ -415,14 +449,15 @@ def _a_practice_game_due(board: tuple[str, tuple[int, int]]) -> tuple[str, str, 
     app = str(kept.get("app") or "")
     if not app or int(getattr(rehearsal, "rounds", 0)) <= _GAME_AFTER_ROUND[0]:
         return None
-    return name, app, the_setting_to_play(rehearsal)
+    setting = the_setting_to_play(rehearsal)
+    if not _a_grant_would_lease(app, setting):
+        return None
+    return name, app, setting
 
 
 async def _a_practice_game(name: str, app: str, setting: int) -> dict[str, Any] | None:
     """A game against the world's other player at ``setting`` of its strength, its points kept where her results vary
     and against any keep of her practice on trial there. What came of it."""
-    import json
-
     from core.agency.where_her_results_vary import came_from_a_game
     from core.container import ServiceContainer
     from core.skills.screen_pursuit_a_setting import FOR_HER_PRACTICE
@@ -430,7 +465,7 @@ async def _a_practice_game(name: str, app: str, setting: int) -> dict[str, Any] 
 
     rehearsal = _HELD.get("rehearsal")
     _GAME_AFTER_ROUND[0] = int(getattr(rehearsal, "rounds", 0))
-    goal = f"Play a game against the other player, with the other player's strength set to {setting}."
+    params, context = _the_call(app, setting)
     # Her hands on the desktop act through her capability engine, where her will decides on them and they run under
     # its lease, as every other act of hers on the desktop does. LIVE 27 November 2026 the first practice game called
     # the pursuit itself, and its first click was refused as "called outside governed context".
@@ -438,16 +473,11 @@ async def _a_practice_game(name: str, app: str, setting: int) -> dict[str, Any] 
     if engine is None:
         logger.info("a practice game in %s not begun: no capability engine to act through", app)
         return None
-    logger.info("a practice game in %s: %s", app, goal)
-    target = {"goal": goal, "success_when": "the game has ended", "target_app": app,
-              "max_seconds": A_PRACTICE_GAME_S, "narrate": False}
-    context = {"origin": "her_practice", "source": "her_practice",
-               "objective": "a practice game against the world's other player where her results vary"}
+    logger.info("a practice game in %s at %s of the other player's strength", app, setting)
     # What this game changes in the application is put back for the next game she is asked to play there.
     marked = FOR_HER_PRACTICE.set(True)
     try:
-        result = await engine.execute("computer_use", {"action": "pursue_on_screen", "target": json.dumps(target)},
-                                      context)
+        result = await engine.execute("computer_use", params, context)
     finally:
         FOR_HER_PRACTICE.reset(marked)
     result = dict(result or {}) if isinstance(result, dict) else {}

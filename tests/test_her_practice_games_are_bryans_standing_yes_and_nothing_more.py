@@ -80,3 +80,29 @@ def test_a_practice_game_is_given_its_lease_not_a_quick_read() -> None:
     assert bound("her_practice", "computer_use") == {"timeout_s": grant.lease_ttl_seconds}
     # Her other passes keep the bound of a quick read.
     assert bound("her_mail_reply", "email_adapter") == {"timeout_s": 45}
+
+
+def test_a_practice_game_is_not_begun_once_the_day_s_games_are_spent(nobody_at_a_board, monkeypatch, caplog) -> None:
+    """LIVE 28 November 2026 the grant's day of games was spent by 03:42 on games stopped at 45 s; the 25 asked for after
+    it were each begun, and her will refused each as wanting Bryan's confirmation."""
+    import logging
+    import time
+
+    import core.agency.practising_between_games as practice
+    import core.executive.standing_authority as standing
+    from core.executive.standing_authority import StandingAuthorityManager
+
+    now = time.time()
+    manager = StandingAuthorityManager(clock=lambda: now, persistence_enabled=False)
+    monkeypatch.setattr(standing, "get_standing_authority_manager", lambda: manager)
+    monkeypatch.setattr(practice, "_SAID_NO_GRANT", [False])
+    assert practice._a_grant_would_lease("a-board-app", 4)
+    grant = next(g for g in _builtin_grants() if g.grant_id == passes.PRACTICE_GAME_GRANT)
+    manager._budget_events[grant.grant_id] = [now - 60.0] * grant.max_actions
+    with caplog.at_level(logging.INFO, logger=practice.logger.name):
+        assert not practice._a_grant_would_lease("a-board-app", 4)
+        assert not practice._a_grant_would_lease("a-board-app", 4)
+    assert sum("no standing grant lets her play" in r.getMessage() for r in caplog.records) == 1
+    # A day on, the first of those games is out of the window and one is let through again.
+    manager._budget_events[grant.grant_id][0] = now - grant.window_seconds - 1.0
+    assert practice._a_grant_would_lease("a-board-app", 4)

@@ -71,3 +71,20 @@ def test_unknown_action_without_typed_contract_remains_medium():
     level, _reason = model.classify_risk("new_unclassified_adapter", "{}")
 
     assert level is RiskLevel.MEDIUM
+
+
+def test_a_confirmation_asked_for_says_why_no_standing_lease_answered():
+    """LIVE 28 November 2026 25 of her practice games were refused as wanting confirmation; the grant's day of games
+    was spent, and nothing in the refusal said so."""
+    model = PermissionRiskModel()
+
+    decision = model.check_permission(
+        "novel_privileged_tool",
+        "{}",
+        {"standing_authority_denial_reason": "standing_authority_budget_exhausted"},
+        effect_scope="privileged_mutation",
+        execution_risk="critical",
+    )
+
+    assert decision.requires_confirmation is True
+    assert decision.reason.endswith("no standing lease: standing_authority_budget_exhausted")

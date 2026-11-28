@@ -607,6 +607,12 @@ class PermissionRiskModel:
                     approved = False
                     requires_confirmation = True
                     reason = f"Requires user confirmation: {reason}"
+                    # Why no grant of his answered, where a lease was asked for and refused. LIVE 28 November 2026
+                    # 25 of her practice games were refused here, and only the grant's ledger showed its day of
+                    # games spent.
+                    refused = str(context.get("standing_authority_denial_reason") or "")
+                    if refused:
+                        reason = f"{reason}; no standing lease: {refused}"
 
         elif risk_level == RiskLevel.MEDIUM:
             if self._demo_safe_mode:
