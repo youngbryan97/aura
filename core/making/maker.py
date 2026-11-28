@@ -60,6 +60,7 @@ from core.making.trying import (
 )
 from core.making.what_has_worked import functions_like, get_kept
 from core.rebuilding.her_model import HerModelIsAwayError
+from core.runtime.errors import record_degradation
 from core.understanding.carriers.finding import quoted_in
 from core.understanding.workbench import PutDown, Work
 
@@ -212,6 +213,9 @@ class _Maker:
         self._read_as_right: set[str] = set()
         #: How her model is given room to think where she is asked what she thinks, not what to write.
         self.thinking: dict[str, Any] = {}
+        #: The program at its best by each set of tests it has been tried by, with the trial that showed it: put back where
+        #: the work ends worse than that (put_back_its_best).
+        self._best: dict[str, tuple[Parts, Trial]] = {}
         self.began = time.monotonic()
 
     # ── 1. the design ────────────────────────────────────────────────
@@ -1306,11 +1310,50 @@ class _Maker:
 
         return page_of(self.design, self.parts.code(), pictures=as_data(self.folder, self.design))
 
+    def _note_its_best(self) -> None:
+        """The program as it stands kept as its best by its tests, where it is no worse than the best they have shown."""
+        if not self.parts.code().strip() or not [*self.trial.generic, *self.trial.rules]:
+            return
+        held = self._best.get(self.parts.tests)
+        if held is None or not _worse(self.trial, held[1]):
+            self._best[self.parts.tests] = (self.parts.copy(), self.trial)
+
+    async def put_back_its_best(self) -> bool:
+        """The program put back as it was at its best, where it ends worse than that; whether it was.
+
+        LIVE 28 November 2026, asked to finish a vocabulary trainer that held 48 of its 50 checks, the code for the new rules
+        was added and kept a layer at a time, and the work was stopped with 34 of its 59 checks holding, which is how it
+        was left. A version tried by other tests than the program's own now is tried by those before it is weighed: what
+        was written before a rule was asked for does not have that rule, and may still be the better program to leave."""
+        if self.design is None or not self._best:
+            return False
+        now, found = self.trial, None
+        for tests, (parts, trial) in list(self._best.items()):
+            if parts.code() == self.parts.code():
+                continue
+            if tests != self.parts.tests:
+                parts = Parts(dict(parts.functions), parts.text, self.parts.tests, list(self.parts.cases))
+                trial = await self.tried(parts, "Trying it as it was at its best", quiet=True)
+            if _worse(now, trial) and (found is None or _worse(found[1], trial)):
+                found = (parts, trial)
+        if found is None:
+            return False
+
+        def holding(trial: Trial) -> int:
+            return sum(1 for r in [*trial.generic, *trial.rules] if r.ok)
+
+        self.work.says(f"Put back as it was at its best: {holding(found[1])} of its "
+                       f"{len([*found[1].generic, *found[1].rules])} checks hold that way, where {holding(now)} did.")
+        self.parts, self.trial = found
+        await self.kept()
+        return True
+
     async def kept(self) -> Path:
         """The program, whole, in its folder, with what it was made from beside it."""
         from core.rebuilding.her_build_writes import governed
 
         assert self.design is not None
+        self._note_its_best()
         design = self.design
         if design.kind == "tool":
             path = self.folder / self.language().file
@@ -1393,6 +1436,12 @@ _GOT_AS_FAR = {"it can be read": 3, "it has its functions": 3, "it can be tried"
                "it is shown": 1, "it is drawn": 1}
 
 
+def _worse(trial: Trial, than: Trial) -> bool:
+    """Whether one trial shows a program worse than another does, by every check either was tried by."""
+    known = {r.name for r in [*trial.generic, *trial.rules, *than.generic, *than.rules]}
+    return _how_wrong(trial, known) > _how_wrong(than, known)
+
+
 def _how_wrong(trial: Trial, known: set[str]) -> tuple[int, float]:
     """How wrong a program is, to be compared: how far it got first, and then what fails of it, with what it did not get as
     far as counted as failing. LIVE 24 November 2026 an edit that left a program unreadable was kept as the better of the
@@ -1455,6 +1504,7 @@ async def _run(maker: _Maker, first: Callable[[], Awaitable[None]]) -> Made | No
             break
         except PutDown:
             if work.stopped:
+                await _its_best_put_back(maker)
                 raise
             words = work.heard()
             maker.asked = "\n".join([maker.asked, *words])
@@ -1462,6 +1512,7 @@ async def _run(maker: _Maker, first: Callable[[], Awaitable[None]]) -> Made | No
         except HerModelIsAwayError:
             # Not a step that broke off: she is to go on with it when her model is there.
             if maker.design is not None and maker.parts.code().strip():
+                await _its_best_put_back(maker)
                 await maker.kept()
             raise
         except Exception as why:  # noqa: BLE001 - a step that broke off leaves the program as it stood before it
@@ -1472,8 +1523,17 @@ async def _run(maker: _Maker, first: Callable[[], Awaitable[None]]) -> Made | No
             break
     if maker.design is None:
         return None
+    await _its_best_put_back(maker)
     await maker.painted()
     return maker.made(await maker.kept())
+
+
+async def _its_best_put_back(maker: _Maker) -> None:
+    """``maker.put_back_its_best()``, where a failure to is said and the program is left as it stands."""
+    try:
+        await maker.put_back_its_best()
+    except (OSError, RuntimeError, TimeoutError, ValueError) as why:
+        record_degradation("making", why, severity="warning", action="the program was left as it stood, not put back at its best")
 
 
 def maker_again(maker: _Maker) -> Callable[[], Awaitable[None]]:

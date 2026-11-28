@@ -8699,6 +8699,11 @@ needs her 27B free (her app down, or her app's own influence trials).
       its tests in front of her, though they were written first: names the tests use for controls and state were what
       mending chased. What is written now is written with the tests it is to pass, and a test read as right against a
       program as it is is not read again (`tests/test_making_programs.py`).
+    - 28 November: a work stopped part way was left as it then stood. The vocabulary trainer held 48 of its 50 checks; asked
+      to finish it, the code for the new rules was kept a layer at a time, and it was stopped holding 34 of 59. Each program
+      now keeps its best version by the tests it was tried with. When the work is stopped, ends, or waits for her model,
+      the program goes back to that version if it holds more of its checks. A version from before the tests changed is
+      first tried by the tests it has now (`tests/test_making_programs.py`).
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her

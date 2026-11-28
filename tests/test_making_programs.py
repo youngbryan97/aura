@@ -1535,6 +1535,85 @@ def test_what_runs_is_not_put_out_by_a_change_that_does_not(tmp_path, monkeypatc
     assert "does not" in asyncio.run(made.kept()).read_text(encoding="utf-8")
 
 
+def _said_by(work: Work) -> list[str]:
+    return [row["words"] for row in work.seen()["happened"] if row.get("what") == "says"]
+
+
+def _a_clock(tmp_path, monkeypatch):
+    made = maker._Maker("a clock", ask=None, write=None, work=Work("w", "a clock"), folder=tmp_path, browser=None)
+    made.design = _design()
+    monkeypatch.setattr(made, "page", lambda: "<p>it runs</p>")
+    return made
+
+
+BEST = {"initial": "initial() { return { t: 0 }; }"}
+WORSE = {"initial": "initial() { return { t: 1 }; }"}
+
+
+def test_a_work_that_ends_worse_than_it_was_is_put_back_as_it_was_at_its_best(tmp_path, monkeypatch):
+    """LIVE 28 November 2026 a vocabulary trainer that held 48 of its 50 checks was asked to be finished; the code for the new
+    rules was kept a layer at a time, and the work was stopped with 34 of its 59 checks holding, which is how it was left."""
+    from core.making.trying import Result, Trial
+
+    made = _a_clock(tmp_path, monkeypatch)
+    made.parts = maker.Parts(functions=dict(BEST), tests="the tests")
+    made.trial = Trial(generic=[Result("it begins", True)], rules=[Result("It counts", True), Result("It stops", False, "no")])
+    asyncio.run(made.kept())
+    made.parts = maker.Parts(functions=dict(WORSE), tests="the tests")
+    made.trial = Trial(generic=[Result("it begins", True)], rules=[Result("It counts", False, "no"), Result("It stops", False, "no")])
+    asyncio.run(made.kept())
+
+    assert asyncio.run(made.put_back_its_best()) is True
+    assert made.parts.functions == BEST and [r.ok for r in made.trial.rules] == [True, False]
+    assert json.loads((tmp_path / "program.json").read_text(encoding="utf-8"))["parts"]["functions"] == BEST
+    assert _said_by(made.work)[-1] == "Put back as it was at its best: 2 of its 3 checks hold that way, where 1 did."
+    assert asyncio.run(made.put_back_its_best()) is False, "a program at its best is left as it is"
+
+
+def test_its_best_by_other_tests_is_tried_by_the_tests_it_has_now_before_it_is_put_back(tmp_path, monkeypatch):
+    """What was written before a rule was asked for does not have that rule, and may still be the better program to leave."""
+    from core.making.trying import Result, Trial
+
+    made = _a_clock(tmp_path, monkeypatch)
+    made.parts = maker.Parts(functions=dict(BEST), tests="the tests before")
+    made.trial = Trial(generic=[Result("it begins", True)], rules=[Result("It counts", True)])
+    asyncio.run(made.kept())
+    made.parts = maker.Parts(functions=dict(WORSE), tests="the tests now")
+    made.trial = Trial(generic=[Result("it begins", False, "t is not defined")],
+                       rules=[Result("It counts", False, "no"), Result("It chimes", False, "no")])
+    asyncio.run(made.kept())
+    tried: list[tuple[dict, str]] = []
+
+    async def trying(parts, what="Trying it", *, quiet=False):
+        tried.append((dict(parts.functions), parts.tests))
+        return Trial(generic=[Result("it begins", True)], rules=[Result("It counts", True), Result("It chimes", False, "no")])
+
+    monkeypatch.setattr(made, "tried", trying)
+    assert asyncio.run(made.put_back_its_best()) is True
+    assert tried == [(BEST, "the tests now")]
+    assert made.parts.functions == BEST and made.parts.tests == "the tests now", "the tests it has now stay"
+
+
+def test_a_work_told_to_stop_is_left_at_its_best(tmp_path, monkeypatch):
+    from core.making.trying import Result, Trial
+
+    made = _a_clock(tmp_path, monkeypatch)
+
+    async def first():
+        made.parts = maker.Parts(functions=dict(BEST), tests="the tests")
+        made.trial = Trial(generic=[Result("it begins", True)], rules=[Result("It counts", True)])
+        await made.kept()
+        made.parts = maker.Parts(functions=dict(WORSE), tests="the tests")
+        made.trial = Trial(generic=[Result("it begins", True)], rules=[Result("It counts", False, "no")])
+        await made.kept()
+        made.work.stop()
+        raise PutDown("it was stopped")
+
+    with pytest.raises(PutDown):
+        asyncio.run(maker._run(made, first))
+    assert json.loads((tmp_path / "program.json").read_text(encoding="utf-8"))["parts"]["functions"] == BEST
+
+
 def test_what_mending_a_part_at_a_time_does_not_reach_is_written_whole_again_and_kept_where_less_fails(tmp_path):
     """LIVE 28 November 2026 a dinner planner's form showed only once Save had been pressed, and no mend of a part of it reached
     that: it was done with what it was asked for still failing."""
