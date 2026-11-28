@@ -725,13 +725,15 @@ async def play_pieces_by_kind(seat: Seat, look: Look, click: Click, *, seconds: 
                               they_answered: WhatTheyAnsweredWhere | None = None,
                               prepared: Any = None, held: Any = None, endings: Any = None,
                               read_end: EndReading | None = None,
-                              session: BoardSession | None = None) -> dict[str, Any]:
+                              session: BoardSession | None = None,
+                              still_hers: Callable[[], bool] | None = None) -> dict[str, Any]:
     """Play the game at ``seat`` for ``seconds`` or until it ends, learning its rules as it goes, and what its pieces
     are worth by rehearsing it in her model while the other side thinks. ``clock`` reads the time she has left, where
     the game shows it. Where she has learned nothing of this board, ``borrow`` is asked, once she knows who moves first,
     for what she learned at a board that begins as this one does: its rules, its rehearsal and where she learned them,
     or None. Where supplied, ``read_end`` confirms the result from the playing surface before it is reported or
-    learned from. What came of it, with what she learned and the rehearsal, for her to keep."""
+    learned from. Where ``still_hers`` says the screen is no longer hers to play on, the game is left there. What came
+    of it, with what she learned and the rehearsal, for her to keep."""
     from concurrent.futures import ThreadPoolExecutor
 
     from core.agency.practising_between_games import at_a_board
@@ -762,7 +764,7 @@ async def play_pieces_by_kind(seat: Seat, look: Look, click: Click, *, seconds: 
                                rehearsing=rehearsing, pool=pool, clock=clock, search=search, borrow=borrow,
                                the_moves=the_moves, went_wrong=went_wrong, ponder_pool=ponder_pool,
                                they_answered=they_answered, prepared=prepared, held=held, endings=endings,
-                               map_pool=map_pool, read_end=read_end, session=session)
+                               map_pool=map_pool, read_end=read_end, session=session, still_hers=still_hers)
     finally:
         # Nothing worked out for this game goes on after it, however it ended.
         map_pool.stop()
@@ -940,7 +942,8 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 the_moves: list[str] | None = None, went_wrong: WhatFailedWhere | None = None,
                 ponder_pool: Any = None, they_answered: WhatTheyAnsweredWhere | None = None,
                 prepared: Any = None, held: Any = None, endings: Any = None, map_pool: Any = None,
-                read_end: EndReading | None = None, session: BoardSession | None = None) -> dict[str, Any]:
+                read_end: EndReading | None = None, session: BoardSession | None = None,
+                still_hers: Callable[[], bool] | None = None) -> dict[str, Any]:
     from core.agency.searching_by_kind import Found
     from core.cognition.when_the_situation_decides import nothing_to_decide
 
@@ -1010,6 +1013,10 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
     misread = 0
     unexplained: dict | None = None
     while monotonic_time() - began < seconds:
+        if still_hers is not None and not still_hers():
+            tell("Someone is at the machine, so I've stopped playing and left the screen to them.")
+            return {"ended": "someone came to the machine", "moves": game.made, "theirs": game.theirs,
+                    "learned": game.learned, "foresaw": (game.foreseen, game.foreseeable), "acts": game.did.as_record()}
         still = await _seen_still(seat, look)
         if still is None:
             # Keep the position and wait for a fresh reading of an active game. A missing frame is also possible

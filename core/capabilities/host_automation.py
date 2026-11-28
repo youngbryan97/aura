@@ -610,7 +610,14 @@ class HostAutomationProvider(_ReadsTheScreen):  # type: ignore[misc]
         her hue at the screen's edges and her name with what she is using, as her browser does on its pages. Bryan,
         22 November 2026: "helps denote what she is doing vs what im doing", for all of her computer use. Told in
         the background, so her clock pays nothing for it; an action the launcher made itself it already shows."""
-        if not receipt.success or receipt.action not in _HER_HAND or receipt.adapter == "resident_native_bridge":
+        if not receipt.success or receipt.action not in _HER_HAND:
+            return
+        # The hardware counts what she posts as someone using the machine: noted as hers, so the time since a person
+        # touched it is not reset by her own hands (window_server.seconds_since_someone_touched_it).
+        from core.capabilities import window_server
+
+        window_server.her_hands_posted()
+        if receipt.adapter == "resident_native_bridge":
             return
         try:
             loop = asyncio.get_running_loop()

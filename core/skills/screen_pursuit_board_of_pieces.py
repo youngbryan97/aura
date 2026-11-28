@@ -178,6 +178,17 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     async def read_end() -> tuple[str, str]:
         return await what_the_window_says_of_the_end(target_app, before=await began)
 
+    # A game of her own practice is played while nobody is at the machine, and left the moment someone touches it:
+    # Bryan's standing yes to it is for while nobody is there (core/executive/her_own_passes.py).
+    from .screen_pursuit_a_setting import FOR_HER_PRACTICE
+
+    still_hers = None
+    if FOR_HER_PRACTICE.get():
+        sat_down = time.monotonic()
+
+        def still_hers() -> bool:
+            return window_server.seconds_since_someone_touched_it() >= time.monotonic() - sat_down
+
     came: dict[str, Any] = {}
     try:
         came = await play_pieces_by_kind(seat, look, click, seconds=max(0.0, ends_at - time.monotonic()), say=tell,
@@ -185,7 +196,8 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
                                          went_wrong=keep.get("pieces_went_wrong") or kept.get("went_wrong"),
                                          they_answered=keep.get("pieces_they_answered") or kept.get("they_answered"),
                                          prepared=kept.get("prepared"), held=keep.get("pieces_held") or kept.get("held"),
-                                         endings=kept.get("endings"), read_end=read_end, session=playing.session)
+                                         endings=kept.get("endings"), read_end=read_end, session=playing.session,
+                                         still_hers=still_hers)
         if came.get("ended") == "resume unavailable":
             return came
         if retained is not None:
