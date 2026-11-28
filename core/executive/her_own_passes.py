@@ -23,6 +23,9 @@ __all__ = [
     "OWN_GOAL_GRANT",
     "OWN_GOAL_ORIGIN",
     "OWN_GOAL_TOOLS",
+    "OWN_TIME_GRANT",
+    "OWN_TIME_ORIGIN",
+    "OWN_TIME_TOOLS",
     "PRACTICE_GAME_GRANT",
     "PRACTICE_GAME_ORIGIN",
     "PRACTICE_GAME_TOOLS",
@@ -89,10 +92,20 @@ _PRACTICE_GAME_ARGUMENTS = frozenset({"action", "target"})
 _PRACTICE_GAME_TARGET = frozenset({"goal", "success_when", "target_app", "max_seconds", "narrate"})
 PRACTICE_GAME_ORIGIN = "her_practice"
 PRACTICE_GAME_GRANT = "aura.practice-games"
+#: What she looks with when she says something on her own time (interface.routes.her_own_time.SHE_LOOKS_WITH, a test
+#: holds the two equal): what she has made, her library and her own source, each only read; and what each takes. Bryan,
+#: 27 November 2026: "she shouldnt be blind to her own autonomous activity". LIVE 28 November 2026, with no tool in her
+#: turn on her own time, she told him she could not read a program she had made that morning.
+OWN_TIME_TOOLS = frozenset({"what_she_made", "look_up", "read_source", "find_in_source"})
+_OWN_TIME_ARGUMENTS = {"what_she_made": frozenset({"name", "part"}), "look_up": frozenset({"query"}),
+                       "read_source": frozenset({"path", "from_line"}), "find_in_source": frozenset({"pattern", "where"})}
+#: What she says on her own time (interface.routes.her_own_time.ORIGIN), and the grant that lets it read as it is said.
+OWN_TIME_ORIGIN = "her_own_time"
+OWN_TIME_GRANT = "aura.own-time-reading"
 #: The grants whose lease is Bryan's yes to a call nobody is there to confirm (core/capabilities/permission_model.py),
 #: and for each, the modalities a call within it reaches that are off unless someone says otherwise.
 BRYANS_STANDING_YES = frozenset({OWN_GOAL_GRANT, DESK_COMPANY_GRANT, MAIL_REPLY_GRANT, REMINDER_DUE_GRANT,
-                                 PRACTICE_GAME_GRANT})
+                                 PRACTICE_GAME_GRANT, OWN_TIME_GRANT})
 STANDING_YES_MODALITIES = {MAIL_REPLY_GRANT: frozenset({"email", "network_write"})}
 
 
@@ -110,7 +123,8 @@ def carries_bryans_standing_yes(origin: Any, tool_name: Any) -> bool:
             or (source == DESK_COMPANY_ORIGIN and name in DESK_COMPANY_TOOLS)
             or (source == MAIL_REPLY_ORIGIN and name in MAIL_REPLY_TOOLS)
             or (source == REMINDER_DUE_ORIGIN and name in REMINDER_DUE_TOOLS)
-            or (source == PRACTICE_GAME_ORIGIN and name in PRACTICE_GAME_TOOLS))
+            or (source == PRACTICE_GAME_ORIGIN and name in PRACTICE_GAME_TOOLS)
+            or (source == OWN_TIME_ORIGIN and name in OWN_TIME_TOOLS))
 
 
 def her_passes_allow(policy: str, tool_name: str, arguments: dict[str, Any]) -> tuple[bool, str] | None:
@@ -159,6 +173,16 @@ def her_passes_allow(policy: str, tool_name: str, arguments: dict[str, Any]) -> 
             if page.scheme.lower() not in {"http", "https"} or not page.hostname or page.username or page.password:
                 return False, "desk_company_shows_only_a_web_page"
         return True, "desk_company"
+    if policy == "her_own_time_reading":
+        if tool_name not in OWN_TIME_TOOLS:
+            return False, "her_own_time_tool_mismatch"
+        if {key for key, value in arguments.items() if value not in (None, "")} - _OWN_TIME_ARGUMENTS[tool_name]:
+            return False, "her_own_time_arguments_unsupported"
+        for key in ("path", "where"):
+            text = str(arguments.get(key) or "")
+            if text.startswith(("/", "~")) or ".." in text.replace("\\", "/").split("/"):
+                return False, "her_own_time_place_outside_her_source"
+        return True, "her_own_time_reading"
     if policy == "her_goal_work":
         if tool_name not in OWN_GOAL_TOOLS:
             return False, "her_goal_tool_mismatch"

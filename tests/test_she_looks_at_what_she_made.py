@@ -316,3 +316,19 @@ def test_what_she_would_have_changed_and_does_not_hold_is_let_go_and_what_was_as
     assert phantom not in made.parts.tests and 'test("a dish can be added"' in made.parts.tests and built == ["kept"]
     assert any("I let go" in (row.get("words") or "") for row in made.work.seen()["happened"])
     assert [r.name for r in made.trial.failing()] == ["a dish can be added"], "what was asked still has to hold"
+
+
+def test_what_she_thinks_of_having_told_something_is_kept_and_not_one_more_thing_to_tell(tmp_path):
+    """LIVE 28 November 2026 she chose among "tell them what she thinks of tell them what she thinks of tell them what ..."."""
+    hers = _hers(tmp_path)
+
+    async def told():
+        return CameOf(got=0.5, what="told them about tides")
+
+    async def reflects(_facts):
+        return Thought(thinks="I am glad I said it.", worth=0.4, tell=True)
+
+    hers.reflects = reflects
+    hers.offers("finds", lambda: [Option("tell:tides", "tell", "tell them what she found about tides", does=told)])
+    asyncio.run(hers.once())
+    assert hers.thoughts[-1]["thinks"] == "I am glad I said it." and not any(f.get("thought") for f in hers.found)

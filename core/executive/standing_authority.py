@@ -49,6 +49,9 @@ from core.executive.her_own_passes import (  # noqa: F401 - re-exported: they we
     OWN_GOAL_GRANT,
     OWN_GOAL_ORIGIN,
     OWN_GOAL_TOOLS,
+    OWN_TIME_GRANT,
+    OWN_TIME_ORIGIN,
+    OWN_TIME_TOOLS,
     PRACTICE_GAME_GRANT,
     PRACTICE_GAME_ORIGIN,
     PRACTICE_GAME_TOOLS,
@@ -139,6 +142,8 @@ AUTONOMOUS_AUTHORITY_ORIGINS = frozenset(
         "her_reminder_due",
         # A practice game of hers against the world's other player (PRACTICE_GAME_ORIGIN).
         "her_practice",
+        # What she says on her own time, read as it is said (OWN_TIME_ORIGIN).
+        "her_own_time",
     }
 )
 
@@ -227,6 +232,7 @@ _SUPPORTED_ARGUMENT_POLICIES = frozenset(
         "desk_company",
         "her_goal_work",
         "her_mail_reply",
+        "her_own_time_reading",
         "her_practice_game",
         "local_introspection",
         "reminder_due",
@@ -711,6 +717,28 @@ def _builtin_grants() -> tuple[StandingAuthorityGrant, ...]:
             window_seconds=86400.0,
             lease_ttl_seconds=900.0,
             argument_policy="her_practice_game",
+            built_in=True,
+        ),
+        # Bryan, 27 November 2026: "she shouldnt be blind to her own autonomous activity". LIVE 28 November 2026 her
+        # turn on her own time had nothing to look with, and she told him she could not read a program she had made.
+        StandingAuthorityGrant(
+            grant_id=OWN_TIME_GRANT,
+            issuer="owner_policy",
+            description=(
+                "When Aura says something on her own time, she may read as she says it: the programs she has "
+                "made, her reference library on this machine, and her own source. Nothing is changed or sent."
+            ),
+            allowed_origins=(OWN_TIME_ORIGIN,),
+            allowed_tools=tuple(sorted(OWN_TIME_TOOLS)),
+            allowed_effect_scopes=("read_only",),
+            max_risk="low",
+            # No count: a turn makes at most two calls (her_unprompted_turn._WITH_HER_TOOLS_GENERATIONS), and her
+            # own time paces its turns itself.
+            max_actions=0,
+            window_seconds=3600.0,
+            # find_in_source may run for 60 s.
+            lease_ttl_seconds=120.0,
+            argument_policy="her_own_time_reading",
             built_in=True,
         ),
         StandingAuthorityGrant(

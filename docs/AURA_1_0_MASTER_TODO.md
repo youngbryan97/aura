@@ -8743,6 +8743,15 @@ needs her 27B free (her app down, or her app's own influence trials).
     she wanted made; that came to -1.00, as an act that broke does, and making was expected to come to -0.72. Setting out on
     nothing came to -1.00 as well. What she chose not to do is worth what resting is now, nothing less what asking took
     (`tests/test_she_makes_things_of_her_own.py`, `tests/test_she_sets_out_on_an_objective_of_her_own.py`).
+  - 28 November, 12:21, live, Bryan handed over what she said: "I can't read your project files ... Paste the relevant
+    code." It was about a run tracker she had made that morning. Her model had twice written a call to read its page, in
+    a turn on her own time that offered nothing to call, and nothing ran. A library search for it had answered with a
+    passage on Morse functions. Each thought of hers about having told something was also one more thing to tell. Her
+    turn on her own time now has four things to look with, each only read, under a grant of their own: what she has
+    made (a new skill, `what_she_made`, which reads how each program's checks stood, its design, its tests and its
+    code), her library, and her own source. Without the grant her executive vetoed every one of these calls. A thought
+    about something told is kept, and is not told again
+    (`tests/test_on_her_own_time_she_looks_with_her_tools.py`, `tests/test_she_looks_at_what_she_made.py`).
 - [ ] F21 Her loop from seeing to acting is tight. Added 24 November, Bryan, from Aura's own words: a channel that answers
     in 200 ms is more alive than five that answer in 5 s. Left: measured end to end, and each part of it brought down.
   - 25 November, measured on three typed turns at 19:20 the evening before: 102 s, the smaller model's words; 109 s; 62 s.

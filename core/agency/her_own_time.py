@@ -174,7 +174,10 @@ class HerOwnTime:
             with self._lock:
                 self.thoughts.append(thought)
                 del self.thoughts[:-THOUGHTS]
-            if got.tell:
+            # What she thinks of having told somebody something is hers, and is not one more thing to tell: told, it was thought of
+            # again and offered again. LIVE 28 November 2026 she chose among "tell them what she thinks of tell them what she
+            # thinks of tell them what ...".
+            if got.tell and option.kind != "tell":
                 self.finds(option.what, thinks, thought=True)
             logger.info("What she makes of it (%s): %s", "no worth said" if thought["worth"] is None else f"{thought['worth']:+.2f}", thinks[:200])
         return thought

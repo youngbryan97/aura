@@ -1543,10 +1543,17 @@ def _her_own_read_of_her_own_source(skill_name: str, effect_scope: str, origin: 
     description, and a search pattern of hers with "evict" or "forget" in it read as harm: it held her find_in_source
     at worst-case harm 0.80 and 1.00 on 10 November 2026. Inside her workspace the worst case of a read is what she
     reads."""
-    from core.executive.standing_authority import OWN_GOAL_ORIGIN, OWN_GOAL_TOOLS
+    from core.executive.standing_authority import (
+        OWN_GOAL_ORIGIN,
+        OWN_GOAL_TOOLS,
+        OWN_TIME_ORIGIN,
+        OWN_TIME_TOOLS,
+    )
 
-    return (str(origin or "") == OWN_GOAL_ORIGIN and str(effect_scope or "") == "read_only"
-            and skill_name in OWN_GOAL_TOOLS and skill_name in {"read_source", "find_in_source", "what_went_wrong", "look_up"})
+    # Her own time reads with the same tools, and what_she_made reads the programs she made (28 November 2026).
+    hers = {OWN_GOAL_ORIGIN: OWN_GOAL_TOOLS, OWN_TIME_ORIGIN: OWN_TIME_TOOLS}.get(str(origin or ""), frozenset())
+    return (str(effect_scope or "") == "read_only" and skill_name in hers
+            and skill_name in {"read_source", "find_in_source", "what_went_wrong", "look_up", "what_she_made"})
 
 class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
     """Unified engine for Aura's capabilities (skills).

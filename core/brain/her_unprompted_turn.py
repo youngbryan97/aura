@@ -176,10 +176,67 @@ async def her_turn_at_the_desk(heading: str, reading: str, *, least_s: float,
     was chosen for her afterwards by matching her words against the screen. Here the call is hers, run through her
     capability engine as her goal pass's calls are, and what she says is her words after it.
     """
+    from core.skills.at_the_desk import tool_definitions
+
+    return await _her_turn_with(heading, reading, tools=tool_definitions(), origin=DESK_ORIGIN, least_s=least_s,
+                                generations=_DESK_GENERATIONS, looked_with=looked_with, to_someone_here=True)
+
+
+#: Her turn with nobody asking and tools of hers to look with, its generations: two calls and what she says after them.
+_WITH_HER_TOOLS_GENERATIONS = 3
+
+
+def her_tool_definitions(names: Any) -> dict[str, dict[str, Any]]:
+    """Some of her skills as her model is offered them, by name: what each does and what it takes; one not registered is
+    left out."""
+    from core.container import ServiceContainer
+    from core.skills.action_scope import resolve_skill_target
+
+    skills = getattr(ServiceContainer.get("capability_engine", default=None), "skills", None) or {}
+    out: dict[str, dict[str, Any]] = {}
+    for name in names:
+        meta = skills.get(name)
+        if meta is None:
+            continue
+        # The registry fills in a skill's input model when the skill is first used; until then it is on its class.
+        model = getattr(meta, "input_model", None) or getattr(resolve_skill_target(meta), "input_model", None)
+        if getattr(meta, "schema_override", None):
+            schema = dict(meta.schema_override)
+        elif hasattr(model, "model_json_schema"):
+            schema = model.model_json_schema()
+        else:
+            continue
+        properties = {key: {k: v for k, v in spec.items() if k != "title"} for key, spec in schema.get("properties", {}).items()}
+        out[name] = {"description": str(getattr(meta, "description", "") or ""),
+                     "parameters": {"type": "object", "properties": properties, "required": list(schema.get("required", []))}}
+    return out
+
+
+async def her_turn_with_her_tools(heading: str, reading: str, *, tools: Any, origin: str, least_s: float,
+                                  looked_with: tuple[str, dict[str, Any]] | None = None) -> str:
+    """Her next turn with nobody asking, with some of her skills, by name, offered to her model and run through her
+    capability engine; what she says after them, "" when nothing formed.
+
+    LIVE 28 November 2026, on her own time, her model twice wrote a call to read the page of a program she had made, in a
+    turn that offered it nothing to call; nothing ran, and what she then said was "I can't read your project files ...
+    Paste the relevant code." The same as at her desk on 16 November.
+    """
+    definitions = her_tool_definitions(tools)
+    if not definitions:
+        return what_she_finished(await on_her_cortex(her_conversation_now_with(heading, reading, looked_with=looked_with),
+                                                     origin=origin, least_s=least_s))
+    # Each call is refused in the loop if it would do more than read, whatever a skill offered here comes to declare.
+    return await _her_turn_with(heading, reading, tools=definitions, origin=origin, least_s=least_s,
+                                generations=_WITH_HER_TOOLS_GENERATIONS, looked_with=looked_with, authorised="read_only")
+
+
+async def _her_turn_with(heading: str, reading: str, *, tools: dict[str, Any], origin: str, least_s: float, generations: int,
+                         looked_with: tuple[str, dict[str, Any]] | None = None, to_someone_here: bool = False,
+                         authorised: str = "") -> str:
+    """Her turn on her cortex with ``tools`` offered, each call hers and run through her capability engine."""
     import asyncio
 
     from core.runtime.structured_input import A_CLOSED_QUESTIONS_FLOOR
-    from core.skills.at_the_desk import tool_definitions
 
     messages = her_conversation_now_with(heading, reading, looked_with=looked_with)
 
@@ -187,24 +244,25 @@ async def her_turn_at_the_desk(heading: str, reading: str, *, least_s: float,
         # The allowance her time was worked out for (_on_her_lane). LIVE 16 November 2026, 01:58, without it the loop
         # asked for the client's 4,096 tokens, and her turn was cancelled at the 50 s it had been given.
         result = dict(await client.think_and_act(
-            "", system_prompt="", tools=tool_definitions(), max_turns=_DESK_GENERATIONS,
-            context={"origin": DESK_ORIGIN, "requested_by": "aura"}, origin=DESK_ORIGIN,
+            "", system_prompt="", tools=tools, max_turns=generations,
+            context={"origin": origin, "requested_by": "aura", **({"authorised_effect_scope": authorised} if authorised else {})},
+            origin=origin,
             conversation=messages, work_in_background=True, native_tools_only=True, cognitive_mode=_HER_MODE,
             max_tokens=A_CLOSED_QUESTIONS_FLOOR, her_choice="by_meaning") or {})
-        return result if _she_ended_it(client, DESK_ORIGIN) else {**result, "content": ""}
+        return result if _she_ended_it(client, origin) else {**result, "content": ""}
 
     async def act(client: Any, seconds: float) -> dict[str, Any]:
         return await asyncio.wait_for(acted(client), timeout=seconds)
 
     try:
-        result = await _on_her_lane(messages, origin=DESK_ORIGIN, least_s=least_s, generations=_DESK_GENERATIONS,
-                                    needs="think_and_act", work=act, to_someone_here=True)
+        result = await _on_her_lane(messages, origin=origin, least_s=least_s, generations=generations,
+                                    needs="think_and_act", work=act, to_someone_here=to_someone_here)
     except (ImportError, AttributeError, RuntimeError, TypeError, ValueError, OSError, TimeoutError) as exc:
-        record_degradation(DESK_ORIGIN, exc, severity="debug",
+        record_degradation(origin, exc, severity="debug",
                            action="stayed silent because her own voice was unavailable")
         return ""
     for call in list((result or {}).get("tool_calls") or []):
-        logger.info("at the desk she called %s %s: %s", call.get("tool"), call.get("args") or {},
+        logger.info("%s: she called %s %s: %s", origin, call.get("tool"), call.get("args") or {},
                     str(call.get("result") or "")[:200])
     return what_she_finished(str((result or {}).get("content") or ""))
 
