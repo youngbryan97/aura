@@ -58,3 +58,14 @@ def test_endings_worked_out_under_other_rules_are_not_used() -> None:
     here = _a_long_win(ending)
     found = search(SMALL, here, seconds=10.0, nodes=150, weights=first_weights(SMALL), endings={ending.pieces: stale})
     assert found.score < MATE - 1000
+
+
+def test_an_ending_not_worked_out_to_the_end_is_not_used() -> None:
+    """Cut short, an ending's situations not reached read nought, which a search would take for draws."""
+    pytest.importorskip("aura_board_search")
+    ending = an_ending_worked_out(SMALL, PIECES)
+    here = _a_long_win(ending)
+    cut_short = replace(ending, complete=False)
+    found = search(SMALL, here, seconds=10.0, nodes=150, weights=first_weights(SMALL),
+                   endings={ending.pieces: cut_short})
+    assert found.score < MATE - 1000
