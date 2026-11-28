@@ -331,3 +331,19 @@ def test_among_moves_her_looks_cannot_tell_apart_the_one_leading_where_she_has_w
     prepared.answers[_key(_a_place(there))] = {"move": "x", "among": among(moves(CHESS, there)), "depth": 1}
     prepared.prepare(CHESS, start, weights, positions=1, plies=1, search=search, among_equals=True)
     assert prepared.answer(_a_place(start), among(legal))["move"] == _named(second)
+
+
+def test_a_kind_of_practice_that_pays_as_often_in_less_time_is_chosen_more() -> None:
+    """Two kinds that pay as often: the one whose rounds take a quarter of the time is tried more, since a minute on
+    one is a minute not spent on the other."""
+    from core.cognition.where_practice_pays import WherePracticePays
+
+    pays = WherePracticePays()
+    chosen = []
+    for n in range(60):
+        kind = pays.ranked(["slow", "quick"])[0]
+        chosen.append(kind)
+        pays.came_to(kind, n % 2 == 0, 120.0 if kind == "slow" else 30.0)
+    assert chosen.count("quick") > 2 * chosen.count("slow") and chosen.count("slow") >= 2
+    again = WherePracticePays.from_memory(pays.as_memory())
+    assert again.ranked(["slow", "quick"]) == pays.ranked(["slow", "quick"])

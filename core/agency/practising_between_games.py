@@ -122,7 +122,8 @@ def _one_round(name: str, written: tuple[int, int]) -> dict[str, Any] | None:
     """One round of practice at the board kept as ``name``, kept with it: of rehearsal, preparing, looking into where a
     lost game went wrong and working an ending out, the kind that has lately paid best, a kind with nothing left to do
     giving its turn to the next. A round pays where it changes what she will do: a group of weights kept, a suspect
-    ruled out, an ending worked out, situations worked out ahead. Blocks; run it in a thread."""
+    ruled out, an ending worked out, situations worked out ahead. What it paid is weighed by how long it took. Blocks;
+    run it in a thread."""
     from core.runtime.interpreter_turns import short_turns
 
     with short_turns():
@@ -134,36 +135,37 @@ def _one_round_of(name: str, written: tuple[int, int]) -> dict[str, Any] | None:
 
     pays = _PAYS.setdefault(name, WherePracticePays())
     for kind in pays.ranked(_ROUNDS):
+        began = time.monotonic()
         if kind == "prepares":
             done = _prepare_some(name)
             if done:
-                pays.came_to(kind, True)
+                pays.came_to(kind, True, time.monotonic() - began)
                 return {"prepared": True}
         elif kind == "investigates":
             settled = _investigate_some(name, written)
             if settled:
-                pays.came_to(kind, settled == 2)
+                pays.came_to(kind, settled == 2, time.monotonic() - began)
                 return {"investigated": True, "ruled out": settled == 2}
         elif kind == "looks back":
             looked, kept = _look_back_some(name, written)
             if looked:
                 # A position kept from looking back changes what she learns how the pieces stand together from.
-                pays.came_to(kind, kept > 0)
+                pays.came_to(kind, kept > 0, time.monotonic() - began)
                 return {"looked back": looked, "kept": kept > 0}
         elif kind == "looks again":
             looked = _look_again_some(name, written)
             if looked:
                 # A longer look taken again changes what she learns how the pieces stand together from.
-                pays.came_to(kind, True)
+                pays.came_to(kind, True, time.monotonic() - began)
                 return {"looked again": looked}
         elif kind == "works out an ending":
             if _work_out_an_ending(name, written):
-                pays.came_to(kind, True)
+                pays.came_to(kind, True, time.monotonic() - began)
                 return {"worked out an ending": True}
         else:
             last = _one_rehearsal(name, written)
             if last is not None:
-                pays.came_to(kind, bool(last.get("kept")))
+                pays.came_to(kind, bool(last.get("kept")), time.monotonic() - began)
             return last
     return None
 
