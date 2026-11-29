@@ -183,8 +183,11 @@ async def search(design: Design, code: str, tests: str, failing: Sequence[Result
 
     given.mends = await run(chosen, seconds * 0.7, holds)
     if not any(not m.breaks and len(m.mends) == len(fails) for m in given.mends):
-        # What a branch would have to decide, and what it could decide that by.
-        asked = await run(forced(read, suspected, 0), seconds * 0.8, holds)
+        # What a branch would have to decide, and what it could decide that by. These are ways tried as well, and counted among
+        # those there were: LIVE 28 November 2026 a search said it "Tried 4234 of 4184 ways".
+        branched = forced(read, suspected, 0)
+        given.of += len(branched)
+        asked = await run(branched, seconds * 0.8, holds)
         asked.sort(key=lambda m: (len(m.breaks), m.other, -suspected.get(m.way.block, 0.0), m.way.end - m.way.start))
         spots = list(dict.fromkeys((m.way.start, m.way.end) for m in asked if m.way.sort == FORCED))
         worked = await asyncio.to_thread(conditions, read, spots[:8], evidence)

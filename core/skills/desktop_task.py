@@ -1341,10 +1341,10 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
             return ""
         lowered = body.lower()
         first_person = any(token in lowered for token in ("i am", "i'm", "my ", "me "))
-        identity_grounded = any(
-            token in lowered
-            for token in ("aura", "runtime", "memory", "cognitive", "digital", "model")
-        )
+        from core.utils.word_markers import names_any
+
+        # As words: "cognitive" is not in "metacognitive" (tests/test_marker_matching_is_word_aware.py).
+        identity_grounded = names_any(lowered, ("aura", "runtime", "memory", "cognitive", "digital", "model"))
         if not first_person or not identity_grounded or len(body) < 180:
             return ""
         if cls._looks_like_incomplete_document_body(body):
