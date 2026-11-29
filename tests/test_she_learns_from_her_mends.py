@@ -114,3 +114,47 @@ def test_a_mend_written_with_what_her_sources_said_keeps_each_question_with_whet
                                                                                Said("", "her model", "asked", "End it on contact.")])
     made._sources_came_to(made.trial.rules[0], kept=True)
     assert kept.sources("game") == {"web": (1, 1), "her model": (1, 1)}
+
+
+#: A game whose puddle is touched a long way off: its contact is measured from the wrong place, and only that is wrong.
+_ROLL = '''({
+  initial() { return { x: 480, y: 500, puddles: [], t: 0, lost: false }; },
+  update(s, e) { if (e.type !== "tick" || s.lost) return; s.t += e.dt; this.roll(s, e); for (const p of s.puddles) if (this.touches(s, p)) s.lost = true; },
+  roll(s, e) { s.x += ((e.held.ArrowRight ? 1 : 0) - (e.held.ArrowLeft ? 1 : 0)) * 300 * e.dt; },
+  touches(s, p) { return Math.hypot(s.x - p.x, s.y - p.y) < s.y; },
+  score(s) { return Math.floor(s.t); },
+  over(s) { return s.lost && { won: false, say: "Splash." }; },
+  draw(s, g) { g.clear("#333"); g.circle(s.x, s.y, 20, "#a85"); },
+})'''
+
+_ROLL_TESTS = """
+test("time passes", t => { t.tick(1); t.expect(t.s.t > 0.9, "time passes"); });
+test("it rolls right", t => { t.hold("ArrowRight", 1); t.expect(t.s.x > 700, "it rolls"); });
+test("a puddle far off is not touched", t => { t.s = { puddles: [{ x: 200, y: 200 }] }; t.tick(0.1); t.expect(!t.s.lost, "not touched"); });
+"""
+
+
+def test_each_test_says_which_functions_it_ran_and_the_fault_is_found_where_the_failing_ones_ran(tmp_path):
+    from core.making.trying import page_of, try_page
+
+    api = pytest.importorskip("playwright.async_api")
+
+    async def run():
+        async with api.async_playwright() as started:
+            try:
+                browser = await started.chromium.launch(headless=True)
+            except api.Error as exc:
+                pytest.skip(f"no Chromium here: {exc}")
+            try:
+                design = Design(name="Roll", kind="game", about="Roll.", rules=[Rule(says="time passes")], state={"x": 0},
+                                controls=[Control(input="ArrowLeft", does="left"), Control(input="ArrowRight", does="right")])
+                return await try_page(page_of(design, _ROLL, tests=_ROLL_TESTS), tmp_path / "trial.html", browser)
+            finally:
+                await browser.close()
+
+    trial = asyncio.run(run())
+    ran = {r.name: set(r.ran) for r in trial.rules}
+    assert {"update", "roll", "touches"} <= ran["a puddle far off is not touched"] and "touches" not in ran["time passes"]
+    assert [r.name for r in trial.rules if not r.ok] == ["a puddle far off is not touched"]
+    assert maker.where_the_fault_is(trial)[0][0] == "touches"
+    assert "Where the fault likeliest is" in maker._where_it_is_told(trial) and "touches (1.00)" in maker._where_it_is_told(trial)

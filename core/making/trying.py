@@ -47,6 +47,8 @@ class Result:
     the_test: bool = False
     #: How many of the things it does it had done when it failed.
     got: int = 0
+    #: For a test of a rule, which of the program's own functions it ran.
+    ran: tuple[str, ...] = ()
 
 
 #: What nothing runs without.
@@ -186,7 +188,8 @@ def _program(beside: str, facts: dict[str, Any], code: str, program: str = "") -
 
 
 def _result(row: dict[str, Any]) -> Result:
-    return Result(str(row["name"]), bool(row["ok"]), str(row.get("why") or ""), bool(row.get("broke")), bool(row.get("theTest")), int(row.get("got") or 0))
+    return Result(str(row["name"]), bool(row["ok"]), str(row.get("why") or ""), bool(row.get("broke")), bool(row.get("theTest")), int(row.get("got") or 0),
+                  tuple(str(name) for name in row.get("ran") or ()))
 
 
 async def _watched(context: Any, page: Any) -> Any:

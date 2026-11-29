@@ -19,6 +19,7 @@ import dataclasses
 import functools
 import json
 import logging
+import math
 import re
 import sys
 import time
@@ -1156,6 +1157,7 @@ class _Maker:
         first = self._first_to_mend(failing)
         told = "\n".join(f"- {r.name}: {r.why}" for r in first)
         never = "\nWhile it was played, none of this of it ever ran:\n" + "\n".join(f"- {t}" for t in self.trial.never_ran) if self.trial.never_ran else ""
+        never += _where_it_is_told(self.trial)
         numbered = "\n".join(f"{n:04d}: {line}" for n, line in enumerate(code.splitlines(), start=1))
         self.work.step("Asking what small edits could be it, and trying each")
         got = await self.ask(f"The program, its lines numbered:\n{numbered}\n\nTrying it, these fail:\n{told}{never}\n\nGive up to eight small edits, "
@@ -1287,7 +1289,8 @@ class _Maker:
         place taken where, with those taken before it, it leaves less wrong. MEASURED 29 November 2026 over her kept works: 182 of
         205 mends her model wrote were not kept, and 138 of those left more failing than before, most often by rewriting a whole
         function to change a few lines of it. Each trial takes seconds; the change that was right is often in there."""
-        places = [(name, place) for name in changed if name in self.parts.functions
+        likeliest = dict(where_the_fault_is(self.trial))
+        places = [(name, place) for name in sorted(changed, key=lambda n: -likeliest.get(n, 0.0)) if name in self.parts.functions
                   for place in _places_changed(self.parts.functions[name], mend.functions[name])]
         new = [name for name in changed if name not in self.parts.functions]
         if not places or len(places) > LINES_AT_A_TIME:
@@ -1548,6 +1551,7 @@ class _Maker:
         self.work.step(f"Mending it: {first[0].name}" + (f", and {len(failing) - 1} more" if len(failing) > 1 else ""))
         named = _tests_named(self.parts.tests, [r.name for r in first])
         tests = f"\nThe tests of them:\n```js\n{named}\n```\n" if named else ""
+        told += _where_it_is_told(self.trial)
         if self.trial.never_ran and any(r in self.trial.generic for r in first):
             told += "\nWhile it was played, none of this of it ever ran:\n" + "\n".join(f"- {text}" for text in self.trial.never_ran)
         # Where she found the fault, and what was tried and did not mend it.
@@ -1805,6 +1809,35 @@ def shape_of(state: Any) -> dict[str, tuple[str, ...]]:
 
     of(state)
     return {name: tuple(sorted(kinds)) for name, kinds in found.items()}
+
+
+def where_the_fault_is(trial: Trial) -> list[tuple[str, float]]:
+    """The program's own functions by how likely the fault is in each, from which of them the tests of its rules ran: those the
+    tests that fail ran and those that hold did not, first. Ochiai's measure (Abreu, Zoeteweij and van Gemund 2007, the best of
+    the measures they compared for finding where a fault lies from what ran): what of the failing tests ran it, over the root
+    of all that fail times all that ran it. Nothing where no test that fails ran anything of it."""
+    ran = [r for r in trial.rules if r.ran and not r.the_test]
+    failed = [r for r in ran if not r.ok]
+    if not failed:
+        return []
+    out = []
+    for name in {name for r in failed for name in r.ran}:
+        ef = sum(1 for r in failed if name in r.ran)
+        ep = sum(1 for r in ran if r.ok and name in r.ran)
+        out.append((name, ef / math.sqrt(len(failed) * (ef + ep))))
+    return sorted(out, key=lambda one: (-one[1], one[0]))
+
+
+def _where_it_is_told(trial: Trial) -> str:
+    """Where the fault likeliest is, as whoever mends it is told: the functions its failing tests ran that its holding tests did
+    not, the likeliest first, and only those likelier than the rest of them are."""
+    found = where_the_fault_is(trial)
+    if not found:
+        return ""
+    top = found[0][1]
+    likely = [(name, score) for name, score in found if score >= top - 1e-9 or score > sum(s for _n, s in found) / len(found)][:4]
+    return ("\nWhere the fault likeliest is, by which of its functions the failing tests ran and the tests that hold did not: "
+            + ", ".join(f"{name.removeprefix(BEFORE)} ({score:.2f})" for name, score in likely) + ".")
 
 
 def _places_changed(old: str, new: str) -> list[tuple[int, int, list[str]]]:
