@@ -6,6 +6,7 @@ is asked for again. The rules are what the program is tested by, so they are thi
 from __future__ import annotations
 
 import json
+import math
 import re
 from typing import Any, Literal
 
@@ -289,6 +290,59 @@ def tokens_of(look: Look) -> dict[str, str]:
     if look.density:
         out["--space"] = DENSITY[look.density]
     return out
+
+
+def _from_hsl(hue: float, saturation: float, lightness: float) -> str:
+    import colorsys
+
+    r, g, b = colorsys.hls_to_rgb((hue % 360) / 360.0, lightness, saturation)
+    return "#" + "".join(f"{round(c * 255):02x}" for c in (r, g, b))
+
+
+def described(look: Look) -> str:
+    """A look in words: what of it sets how a program is seen."""
+    return ", ".join(f"{name} {value}" for name, value in (("ground", look.ground), ("accent", look.accent), ("type", look.type),
+                                                            ("corners", look.corners), ("density", look.density)) if value)
+
+
+def diverse_looks(current: Look, seed: str, many: int) -> list[Look]:
+    """Looks as unlike each other and the one it has as they can be, to be put before her eyes: grounds around the colour wheel,
+    light and dark, each with an accent across the wheel from it, a type, corners and a density. Made, not chosen from a list of
+    themes; the farthest from what is already among them taken first (farthest-point sampling), from where the program's name
+    begins, so that each program is shown its own."""
+    import hashlib
+
+    types, corners, densities = list(TYPE), list(CORNERS), list(DENSITY)
+    start = int(hashlib.sha256(seed.encode("utf-8")).hexdigest()[:8], 16)
+    pool = []
+    for step in range(12):
+        hue = (start % 360 + step * 30) % 360
+        for dark in (False, True):
+            ground = _from_hsl(hue, 0.28 if dark else 0.32, 0.11 if dark else 0.955)
+            accent = _from_hsl(hue + 165, 0.62, 0.62 if dark else 0.42)
+            pool.append(Look(accent=accent, ground=ground, type=types[(start + step) % len(types)],
+                             corners=corners[(start // 7 + step) % len(corners)], density=densities[(start // 13 + step) % len(densities)]))
+
+    def where(look: Look) -> tuple[float, ...]:
+        import colorsys
+
+        if not _hex(look.ground):
+            return (0.5, 0.0, 0.0, -1.0, -1.0, -1.0)
+        r, g, b = (int(look.ground[i:i + 2], 16) / 255 for i in (1, 3, 5))
+        hue, light, _sat = colorsys.rgb_to_hls(r, g, b)
+        return (light, math.cos(2 * math.pi * hue), math.sin(2 * math.pi * hue), float(types.index(look.type)) if look.type in types else -1.0,
+                float(corners.index(look.corners)) if look.corners in corners else -1.0, float(densities.index(look.density)) if look.density in densities else -1.0)
+
+    def apart(a: Look, b: Look) -> float:
+        pa, pb = where(a), where(b)
+        return 3 * abs(pa[0] - pb[0]) + math.dist(pa[1:3], pb[1:3]) + sum(0.5 for x, y in zip(pa[3:], pb[3:], strict=True) if x != y)
+
+    chosen: list[Look] = []
+    while pool and len(chosen) < many:
+        best = max(pool, key=lambda look: min(apart(look, other) for other in [current, *chosen]))
+        chosen.append(best)
+        pool.remove(best)
+    return chosen
 
 
 #: The pieces a game is drawn with, which are told to whoever writes one: what is drawn with them is drawn well.

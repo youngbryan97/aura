@@ -56,6 +56,8 @@ def _a_maker(tmp_path, view: HerView, verdict: Compared | None):
 
     made = maker._Maker("Dishes to cook, please", ask=None, write=None, work=Work("w", "dishes"), folder=tmp_path, browser=None)
     made.design, made.trial = _dishes(), Trial(generic=[Result("nothing in it overlaps, is cut off or is hard to read", True)])
+    # A look of its own already: what is tried here is her view, and not the looks she is shown for one that has none.
+    made.design.look.ground = "#fbfaf7"
     made.parts.functions = {"view": "view(s, ui) { return ui.text('x'); }"}
     made.has = ["a dish can be added"]
     built, looks = [], iter([[Shot("as it opens", "", "a plain list")], [Shot("as it opens", "", "a list with an empty state")]])
@@ -374,6 +376,33 @@ def test_a_look_she_does_not_think_better_is_taken_back(tmp_path):
 
 def test_the_look_it_has_already_is_no_change(tmp_path):
     made, built = _a_maker(tmp_path, None, None)
-    made, built = _a_maker(tmp_path, HerView(thinks="Fine as it is.", look=_dishes().look.model_copy()), None)
+    made, built = _a_maker(tmp_path, HerView(thinks="Fine as it is.", look=_dishes().look.model_copy(update={"ground": "#fbfaf7"})), None)
     asyncio.run(made.looked_at_by_her())
     assert built == [] and made.last_view["came"] == "nothing to change"
+
+
+def test_a_program_with_no_look_of_its_own_is_shown_to_her_in_looks_unlike_each_other_and_keeps_the_one_she_thinks_better(tmp_path):
+    """Bryan, 28 November 2026: "they dont all have to be generic ai looking builds"; and of taste, diversity of thought."""
+    from core.making.her_view import CHANGES
+
+    made, built = _a_maker(tmp_path, HerView(thinks="Fine as it is."), None)
+    made.design.look.ground = ""
+    shown, verdicts = [], iter([False, True, False])
+
+    async def screens():
+        shown.append(made.design.look.model_copy())
+        return [Shot("as it opens", "", f"seen in {made.design.look.ground or 'grey and white'}")]
+
+    async def asked(prompt, schema, n, **_how):
+        return Compared(better=next(verdicts), thinks="It suits a cookbook.") if schema is Compared else HerView(thinks="Fine as it is.")
+
+    async def kept():
+        built.append("kept")
+        return tmp_path / "index.html"
+
+    made._screens, made.ask, made.kept = screens, asked, kept
+    asyncio.run(made.looked_at_by_her())
+    grounds = [look.ground for look in shown[1:CHANGES]]
+    assert len(grounds) == CHANGES - 1 and len(set(grounds)) == CHANGES - 1, "each look is unlike the others"
+    assert made.design.look.ground == grounds[1], "the one she thought better made is kept"
+    assert "kept" in built

@@ -1156,6 +1156,8 @@ class _Maker:
         if not before:
             self.work.says("My eyes could not see it this time, so it is as it is.")
             return
+        if not design.look.ground and design.kind in {"app", "site"}:
+            before = await self._a_look_by_her_eyes(before)
         # She looks at it as somebody using it, not by its tests: what still fails is the mending's. LIVE 28 November 2026, given
         # them, each change she would make was a failing test said again, and she did not see that no book could be added.
         finish = next((r for r in self.trial.generic if r.name == "nothing in it overlaps, is cut off or is hard to read"), None)
@@ -1211,6 +1213,32 @@ class _Maker:
         # What she looked at is the code as it stands now, kept or put back.
         self.last_view["code"] = hashlib.sha256(self.parts.code().encode("utf-8")).hexdigest()[:16]
         await self.kept()
+
+    async def _a_look_by_her_eyes(self, before: list[Any]) -> list[Any]:
+        """A look of its own for a program that has none: looks as unlike each other as they can be, each put before her eyes beside
+        the best so far, and the one she thinks better made kept; the screens of what it is now. Bryan, 28 November 2026: "they dont
+        all have to be generic ai looking builds", and of taste, diversity of thought. What makes the looks is the engine, and
+        every colour of each stands out as the standard asks (core/making/design.py); which suits what it is for is hers."""
+        from core.making.design import described, diverse_looks
+        from core.making.her_view import CHANGES, AChange, HerView, compared
+
+        design = self.design
+        assert design is not None
+        mine, shots = design.look, before
+        # As many as she makes changes of one look of hers, less the one it has (core/making/her_view.py, CHANGES).
+        for look in diverse_looks(design.look, design.name, CHANGES - 1):
+            design.look = look.model_copy(update={"palette": mine.palette, "scene": mine.scene})
+            seen = await self._screens()
+            verdict = await compared(shots, seen, HerView(thinks="", would_change=[AChange(change=f"it is given another look: {described(look)}")]),
+                                     ask=self.ask, write=self.write, how=self.thinking) if seen else None
+            if verdict is not None and verdict.better:
+                mine, shots = design.look, seen
+                self.work.says(f"Of two looks I would give it, I thought this one better made: {described(look)}. {verdict.thinks}")
+            design.look = mine
+        if mine.ground:
+            self.work.happened("her_view", thinks=f"A look of its own: {described(mine)}", verdict="kept")
+            await self.kept()
+        return shots
 
     async def _unfinished(self, parts: Parts) -> list[str]:
         from core.rebuilding.her_build_writes import governed
