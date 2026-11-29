@@ -1,0 +1,345 @@
+"""A decision asked of her whole mind: each faculty that can speak to it answers, and what each has been worth on
+decisions of that kind decides how much it counts.
+
+Her faculties met in one place, the global workspace, and only one way: a decision made in a task was offered there,
+and the faculties that heard it noted that she was attending to something. Nothing went back to the decision. Bryan,
+29 November 2026: "This is all one mind and can talk to and work together"; "Everything is at her disposal".
+
+A decision is asked here as what it is: its kind, its options, and what makes two situations the same one. Every
+faculty registered for the kind answers at once, each within its own bound, with what it favours or holds against
+each option and anything it rules out. What one faculty rules out is out however much the others want it
+(core/interiority/arbitration.py's first rule). The rest is summed, each faculty's view weighed by its record on this
+kind of decision: the share of its views the outcome bore out, by the rule of succession, so a faculty starts at
+even and earns or loses weight by being right. A faculty whose answer costs much (her model) is asked only where the
+others leave the decision open. The question and what was heard go into the workspace, the stream the rest of her
+mind reads.
+
+What came of the decision is told back (``came_of_it``). That keeps what each option came to in each situation, which
+is her memory of her own decisions and one of the faculties here, and it scores every faculty that gave a view.
+
+Nothing here knows a kind of decision. A kind, its options and its situations are the asker's.
+"""
+from __future__ import annotations
+
+import asyncio
+import inspect
+import logging
+import threading
+import uuid
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+logger = logging.getLogger("Aura.Cognition.ADecisionAsked")
+
+__all__ = ["Answer", "Asked", "Heard", "answers", "ask_her_mind", "came_of_it", "declare_whole_mind_faculty",
+           "faculties_for", "worth_of"]
+
+#: Where what she has learned of her decisions is kept: per kind, each faculty's views and how many the outcome bore
+#: out, and each situation's options with how many times each came out well of how many it was tried.
+KEPT = "decisions-asked-of-her-mind"
+#: The standing in the workspace of a question asked of her mind: that of a decision made in a task, which is what
+#: it becomes (core/skills/screen_pursuit.py, _publish_decision).
+IN_THE_STREAM = 0.9
+#: The longest a faculty is waited on, as a share of what the asker gives the whole decision.
+_ONE_FACULTY_S = 1.0
+
+
+@dataclass(frozen=True)
+class Asked:
+    """A decision as it is put: its kind, the options, and what makes two situations of it the same one.
+
+    ``one_right`` is that each situation has one right option: once one has come out well, the others are not it.
+    """
+
+    kind: str
+    options: tuple[str, ...]
+    key: str = ""
+    situation: Mapping[str, Any] = field(default_factory=dict)
+    one_right: bool = False
+    within_s: float = 5.0
+    id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
+
+
+@dataclass(frozen=True)
+class Answer:
+    """What one faculty says of the options: support in [-1, 1] for those it has a view on, and those it rules out."""
+
+    faculty: str
+    favours: Mapping[str, float] = field(default_factory=dict)
+    rules_out: frozenset[str] = frozenset()
+    because: str = ""
+
+
+@dataclass
+class Heard:
+    """Everything said of a decision, what it came to, and why."""
+
+    asked: Asked
+    answers: list[Answer]
+    chosen: str | None
+    why: str
+    standing: dict[str, float] = field(default_factory=dict)
+
+
+Answerer = Callable[[Asked], "Awaitable[Answer | None] | Answer | None"]
+_ANSWERERS: dict[str, tuple[Answerer, frozenset[str] | None, bool]] = {}
+_LOCK = threading.Lock()
+
+
+def answers(faculty: str, *, kinds: tuple[str, ...] | None = None, costly: bool = False) -> Callable[[Answerer],
+                                                                                                    Answerer]:
+    """Register ``faculty`` as one that answers decisions of ``kinds`` (all, where None)."""
+
+    def register(answerer: Answerer) -> Answerer:
+        with _LOCK:
+            _ANSWERERS[faculty] = (answerer, frozenset(kinds) if kinds is not None else None, costly)
+        return answerer
+
+    return register
+
+
+def faculties_for(kind: str) -> list[str]:
+    """The faculties that answer decisions of ``kind``."""
+    with _LOCK:
+        return [name for name, (_fn, kinds, _costly) in _ANSWERERS.items() if kinds is None or kind in kinds]
+
+
+def _kept() -> dict[str, Any]:
+    from core.runtime.what_she_learned import recall
+
+    return dict(recall(KEPT) or {})
+
+
+def worth_of(kind: str, faculty: str, kept: Mapping[str, Any] | None = None) -> float:
+    """How far ``faculty``'s views on decisions of ``kind`` have been borne out: (right + 1) / (said + 2)."""
+    held = (((kept if kept is not None else _kept()).get(kind) or {}).get("faculties") or {}).get(faculty) or [0, 0]
+    right, said = int(held[0]), int(held[1])
+    return (right + 1) / (said + 2)
+
+
+async def _one(faculty: str, answerer: Answerer, asked: Asked, within_s: float) -> Answer | None:
+    from core.runtime.errors import record_degradation
+
+    try:
+        said = answerer(asked)
+        if inspect.isawaitable(said):
+            said = await asyncio.wait_for(said, timeout=within_s)
+    except TimeoutError:
+        logger.info("%s gave no answer to %r within %.1f s", faculty, asked.kind, within_s)
+        return None
+    except Exception as exc:  # noqa: BLE001 - one faculty failing does not stop the others answering
+        record_degradation("a_decision_asked_of_her_mind", exc, severity="info",
+                           action=f"decided {asked.kind!r} without {faculty}")
+        return None
+    if not isinstance(said, Answer):
+        return None
+    options = set(asked.options)
+    return Answer(faculty=faculty,
+                  favours={o: max(-1.0, min(1.0, float(v))) for o, v in said.favours.items() if o in options},
+                  rules_out=frozenset(o for o in said.rules_out if o in options), because=said.because)
+
+
+def _weighed(asked: Asked, heard: list[Answer], kept: Mapping[str, Any]) -> tuple[str | None, str, dict[str, float]]:
+    out = set().union(*(a.rules_out for a in heard)) if heard else set()
+    standing = {o: 0.0 for o in asked.options if o not in out}
+    viewed: set[str] = set()
+    for answer in heard:
+        weight = worth_of(asked.kind, answer.faculty, kept)
+        for option, support in answer.favours.items():
+            if option in standing:
+                standing[option] += weight * support
+                viewed.add(option)
+    if not standing:
+        return None, "every option was ruled out", standing
+    if out and len(standing) == 1:
+        # What is ruled out decides where it leaves one option, whatever is said of that one.
+        return next(iter(standing)), "", standing
+    ranked = sorted(standing.items(), key=lambda kv: -kv[1])
+    best, score = ranked[0]
+    if best not in viewed or score <= 0.0:
+        return None, "no faculty spoke for any option", standing
+    if len(ranked) > 1 and ranked[1][1] >= score:
+        return None, f"{best!r} and {ranked[1][0]!r} stand level", standing
+    return best, "", standing
+
+
+def _publish(source: str, payload: dict[str, Any], reason: str) -> None:
+    """Into the workspace, the stream the rest of her mind reads; nothing where none is running."""
+    try:
+        from core.consciousness.workspace_candidate import ContentType
+        from core.container import ServiceContainer
+        from core.runtime.task_ownership import create_owned_asyncio_task
+
+        workspace = ServiceContainer.get("global_workspace", default=None)
+        publish = getattr(workspace, "publish", None) if workspace is not None else None
+        if publish is None:
+            return
+        asyncio.get_running_loop()
+        task = create_owned_asyncio_task(publish(priority=IN_THE_STREAM, source=source, payload=payload,
+                                                 reason=reason[:200], content_type=ContentType.INTENTIONAL),
+                                         name=f"workspace.{source}")
+        task.add_done_callback(lambda done: done.cancelled() or done.exception())
+    # not a failure: outside a running loop, or with no workspace, there is no stream to put it in.
+    except (ImportError, AttributeError, RuntimeError, TypeError, ValueError):
+        return
+
+
+async def ask_her_mind(asked: Asked) -> Heard:
+    """``asked`` put to every faculty that answers its kind: the cheap ones at once, the costly only where they leave it
+    open; what they said, weighed by what each has been worth on this kind, and the option it comes to."""
+    with _LOCK:
+        registered = [(name, fn, costly) for name, (fn, kinds, costly) in _ANSWERERS.items()
+                      if kinds is None or asked.kind in kinds]
+    kept = _kept()
+    bound = asked.within_s * _ONE_FACULTY_S
+    _publish("a_decision_asked", {"schema": "aura.decision_asked.v1", "kind": asked.kind, "id": asked.id,
+                                  "options": list(asked.options)[:20], "key": asked.key},
+             f"asked: {asked.kind}")
+    heard = [a for a in await asyncio.gather(*(_one(n, f, asked, bound) for n, f, costly in registered
+                                               if not costly)) if a is not None]
+    chosen, why, standing = _weighed(asked, heard, kept)
+    if chosen is None:
+        more = [a for a in await asyncio.gather(*(_one(n, f, asked, bound) for n, f, costly in registered if costly))
+                if a is not None]
+        if more:
+            heard += more
+            chosen, why, standing = _weighed(asked, heard, kept)
+    result = Heard(asked=asked, answers=heard, chosen=chosen, why=why, standing=standing)
+    with _LOCK:
+        _PARTICIPATION["asked"] += 1
+        _PARTICIPATION["answered"] += len(heard)
+        _PARTICIPATION["registered"] += len(registered)
+    logger.info("%s: %s (%s)", asked.kind, chosen if chosen is not None else f"undecided, {why}",
+                "; ".join(f"{a.faculty}: {', '.join(f'{o} {v:+.2f}' for o, v in a.favours.items()) or 'no view'}"
+                          + (f", rules out {sorted(a.rules_out)}" if a.rules_out else "") for a in heard) or "nobody")
+    _publish("a_decision_heard", {"schema": "aura.decision_heard.v1", "kind": asked.kind, "id": asked.id,
+                                  "chosen": chosen, "why": why,
+                                  "faculties": [a.faculty for a in heard]},
+             f"{asked.kind}: {chosen}")
+    return result
+
+
+def came_of_it(heard: Heard, option: str, good: bool) -> None:
+    """What came of taking ``option`` in ``heard``'s decision: kept for that situation, and each faculty that had a view
+    on it scored by whether the outcome bore that view out. The grounding faculty's affordances are told too."""
+    from core.runtime.what_she_learned import remember
+
+    asked = heard.asked
+    kept = _kept()
+    kind = dict(kept.get(asked.kind) or {})
+    faculties = dict(kind.get("faculties") or {})
+    for answer in heard.answers:
+        support = answer.favours.get(option)
+        ruled = option in answer.rules_out
+        if support is None and not ruled:
+            # Where one option is the right one and this was it, a faculty that spoke for another was wrong.
+            if good and asked.one_right and any(v > 0 for o, v in answer.favours.items() if o != option):
+                right, said = (faculties.get(answer.faculty) or [0, 0])
+                faculties[answer.faculty] = [int(right), int(said) + 1]
+            continue
+        bore_out = (not good) if ruled else ((support > 0) == good if support else None)
+        if bore_out is None:
+            continue
+        right, said = (faculties.get(answer.faculty) or [0, 0])
+        faculties[answer.faculty] = [int(right) + int(bore_out), int(said) + 1]
+    kind["faculties"] = faculties
+    if asked.key:
+        situations = dict(kind.get("situations") or {})
+        here = dict(situations.get(asked.key) or {})
+        came_good, tried = here.get(option) or [0, 0]
+        here[option] = [int(came_good) + int(good), int(tried) + 1]
+        situations[asked.key] = here
+        kind["situations"] = situations
+    kept[asked.kind] = kind
+    remember(KEPT, kept)
+    _publish("a_decision_came_to", {"schema": "aura.decision_came_to.v1", "kind": asked.kind, "id": asked.id,
+                                    "option": option, "good": good}, f"{asked.kind}: {option} {'held' if good else 'failed'}")
+    try:
+        from core.container import ServiceContainer
+
+        model = ServiceContainer.get("affordance_model", default=None)
+        if model is not None and asked.key:
+            model.update_affordance(asked.kind, f"{asked.key}|{option}", good, 0.0, 0.0 if good else 1.0)
+    # not a failure: a grounding faculty that is not running learns nothing of it.
+    except (AttributeError, TypeError, ValueError):
+        return
+
+
+@answers("her memory of her own decisions")
+def _what_came_of_it_before(asked: Asked) -> Answer | None:
+    """Each option tried in this same situation before, held for or against by how it came out; where the situation
+    has one right option and one has come out well, the others ruled out."""
+    if not asked.key:
+        return None
+    here = (((_kept().get(asked.kind) or {}).get("situations") or {}).get(asked.key) or {})
+    if not here:
+        return None
+    favours = {o: 2 * (int(g) + 1) / (int(t) + 2) - 1 for o, (g, t) in here.items() if o in asked.options}
+    good = [o for o, (g, _t) in here.items() if int(g) > 0]
+    rules_out = frozenset(o for o in asked.options if asked.one_right and good and o not in good)
+    if not favours and not rules_out:
+        return None
+    return Answer("her memory of her own decisions", favours, rules_out,
+                  "what each option came to here before" + (f"; {good[0]!r} is the one" if rules_out else ""))
+
+
+@answers("her sense of what can be done")
+def _what_can_be_done(asked: Asked) -> Answer | None:
+    """Her grounding faculty's affordances, where it has tried an option in this situation and her memory of her
+    decisions has not: each held for or against by how often it worked."""
+    from core.container import ServiceContainer
+
+    model = ServiceContainer.get("affordance_model", default=None)
+    table = getattr(model, "affordances", None)
+    if not isinstance(table, dict) or not asked.key:
+        return None
+    remembered = (((_kept().get(asked.kind) or {}).get("situations") or {}).get(asked.key) or {})
+    favours = {}
+    for option in asked.options:
+        info = table.get((asked.kind, f"{asked.key}|{option}"))
+        if info is not None and option not in remembered and getattr(info, "execution_count", 0):
+            favours[option] = 2 * float(info.success_rate) - 1
+    return Answer("her sense of what can be done", favours, because="what has worked here") if favours else None
+
+
+#: Since she woke: decisions asked, and across them how many of the faculties registered for each kind answered.
+_PARTICIPATION = {"asked": 0, "answered": 0, "registered": 0}
+
+
+def _participation() -> float | None:
+    """The share of the faculties registered for a decision's kind that answered it, over every decision since she
+    woke; None before any was asked."""
+    held = dict(_PARTICIPATION)
+    return held["answered"] / held["registered"] if held["registered"] else None
+
+
+def _views_borne_out() -> float | None:
+    """The share of all her faculties' views on decisions, of every kind, that the outcome bore out; None before any
+    was scored."""
+    right = said = 0
+    for kind in _kept().values():
+        for counts in ((kind or {}).get("faculties") or {}).values():
+            right, said = right + int(counts[0]), said + int(counts[1])
+    return right / said if said else None
+
+
+def declare_whole_mind_faculty(registry: Any = None) -> Any:
+    """Declare deciding with her whole mind, so her model of her own faculties can see and score it."""
+    from core.metacognition.faculty_model import Faculty, ImprovementMetric, get_faculty_registry
+
+    target = registry if registry is not None else get_faculty_registry()
+    return target.declare(Faculty(
+        faculty_id="deciding_with_her_whole_mind",
+        description="A decision put to every faculty that can speak to it, each weighed by what it has been worth.",
+        owner="core.cognition.a_decision_asked_of_her_mind",
+        gates=("memory", "attention_allocation"),
+        metrics=(
+            ImprovementMetric(metric_id="views_borne_out", unit="", direction="higher_is_better",
+                              probe=_views_borne_out, floor=0.0, target=1.0, ceiling=1.0, weight=2.0,
+                              description="Share of her faculties' views on decisions that the outcome bore out."),
+            ImprovementMetric(metric_id="faculties_taking_part", unit="", direction="higher_is_better",
+                              probe=_participation, floor=0.0, target=1.0, ceiling=1.0, weight=1.0,
+                              description="Share of the faculties registered for a decision's kind that answered it."),
+        ),
+    ))

@@ -583,6 +583,8 @@ class _Game:
     asked_in_wait: float = -1.0
     asks_in_wait: int = 0
     over_by_her_rules: str = ""
+    #: What her mind said the last time it was asked whether the game had ended, for what comes of it to tell.
+    heard_of_the_end: Any = None
     #: When the board last stood still for her to read.
     stood_still_at: float = field(default_factory=monotonic_time)
     #: What her hands cost on her clock this game, measured: picking a piece up to see its offers, and making a move
@@ -1116,6 +1118,9 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                         game.their_areas.append(came_at)
                 game.follow(move)
                 game.waiting_since = monotonic_time()
+                if game.heard_of_the_end is not None:
+                    # Asked whether the game had ended and answered by a move: it went on.
+                    _came_of_the_end(game, GOES_ON)
             if seen_moves:
                 if session is not None:
                     session.before_input = None
@@ -1217,7 +1222,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 for start, ends in offers_left.items():
                     game.learned.offered(game.believed, start, ends, family=family)
             if not offers_left:
-                return await _finish_game(ended or _when_the_game_offers_no_move(game), game, tell, read_end)
+                return await _finish_game(ended or await _when_the_game_offers_no_move(game), game, tell, read_end)
             logger.info("her model says the game is over (%s) and the game still offers %d move(s)",
                         ended or "no move", sum(len(v) for v in offers_left.values()))
             family = game.learned.family(unseen_go_every_way=True)
@@ -1362,7 +1367,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                     if squares is not None:
                         offered[square] = squares
             if set(mine) <= offered.keys() and not any(offered.values()):
-                return await _finish_game(_when_the_game_offers_no_move(game), game, tell, read_end)
+                return await _finish_game(await _when_the_game_offers_no_move(game), game, tell, read_end)
             found = None
         move = found.move if found is not None else None
         if move is None:
@@ -1375,7 +1380,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 for start, ends in offers_left.items():
                     game.learned.offered(game.believed, start, ends, family=family)
             if not offers_left:
-                return await _finish_game(_when_the_game_offers_no_move(game), game, tell, read_end)
+                return await _finish_game(await _when_the_game_offers_no_move(game), game, tell, read_end)
             logger.info("her rules leave her no move and the game offers %d", sum(len(v) for v in offers_left.values()))
             await _made_as_offered(seat, look, click, picture, game, game.learned.family(unseen_go_every_way=True),
                                    offers_left, tell, session)
@@ -1443,7 +1448,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                                     _named(move))
                         continue
                 tell("I couldn't send the move to the game window.")
-                return await _finish_game(_when_the_game_offers_no_move(game), game, tell, read_end)
+                return await _finish_game(await _when_the_game_offers_no_move(game), game, tell, read_end)
             game.did.dispatched(act)
             moved_at = monotonic_time()
             made = await _comes_to_show(seat, look, game, move)
@@ -2253,9 +2258,93 @@ def _the_untaken_were_refused(game: _Game) -> None:
     game.untaken.clear()
 
 
-def _when_the_game_offers_no_move(game: _Game) -> str:
-    """How the game stands where the game itself, asked, offers her no move: lost where her rules, by the moves she has
-    seen, show the piece the game keeps safe attacked; else "no move", for the window to say.
+#: Whether what she is doing has ended is a decision asked of her whole mind
+#: (core/cognition/a_decision_asked_of_her_mind.py), and these are the ways it can stand.
+ENDED = "whether what she is doing has ended"
+GOES_ON = "it goes on"
+ENDINGS = ("won", "lost", "drawn")
+
+
+def _as_an_ending(ended: str) -> str:
+    """Her rules' word for how the game stands, as one of the ways it can."""
+    if ended.startswith("won:"):
+        return "won" if int(ended.split(":", 1)[1]) == FIRST else "lost"
+    return "drawn" if ended.startswith("drawn") else GOES_ON
+
+
+def _as_her_rules_say(option: str) -> str:
+    return {"won": f"won:{FIRST}", "lost": f"won:{1 - FIRST}"}.get(option, "drawn: as the game stands")
+
+
+def _register_what_reads_an_ending() -> None:
+    from core.cognition.a_decision_asked_of_her_mind import Answer, answers
+
+    others = {GOES_ON, *ENDINGS}
+
+    @answers("what the window says", kinds=(ENDED,))
+    def _the_window(asked: Any) -> Any:
+        observed = asked.situation.get("window")
+        if not observed or observed[0] not in ENDINGS or not observed[1]:
+            return None
+        # The window's word ends the game: what it says is how it stands, whatever else is said.
+        return Answer("what the window says", {observed[0]: 1.0}, rules_out=frozenset(others - {observed[0]}),
+                      because=str(observed[1])[:120])
+
+    @answers("her rules", kinds=(ENDED,))
+    def _her_rules(asked: Any) -> Any:
+        said = asked.situation.get("by_her_rules")
+        if said is None:
+            return None
+        option = _as_an_ending(str(said))
+        favours = {option: 1.0} if option == GOES_ON else {option: 1.0, GOES_ON: -1.0}
+        return Answer("her rules", favours, because=str(said) or "the game goes on by them")
+
+    @answers("what the game offers", kinds=(ENDED,))
+    def _the_offers(asked: Any) -> Any:
+        offers = asked.situation.get("offers")
+        if offers is None:
+            return None
+        if offers:
+            return Answer("what the game offers", {GOES_ON: 1.0}, rules_out=frozenset(ENDINGS),
+                          because=f"it offers {offers} move(s)")
+        return Answer("what the game offers", {GOES_ON: -1.0}, because="it offers no move")
+
+    @answers("their silence", kinds=(ENDED,))
+    def _their_silence(asked: Any) -> Any:
+        silence = asked.situation.get("silence_s")
+        if silence is None:
+            return None
+        if float(silence) < float(asked.situation.get("longer_than_any_s") or 0.0):
+            return Answer("their silence", {GOES_ON: 1.0, **{e: -1.0 for e in ENDINGS}},
+                          because=f"{silence:.0f} s is within what an answer of theirs could take")
+        return Answer("their silence", {GOES_ON: -1.0}, because=f"{silence:.0f} s is longer than any answer of theirs")
+
+
+_register_what_reads_an_ending()
+
+
+async def _the_end_as_her_mind_reads_it(game: _Game, situation: dict[str, Any]) -> Any:
+    from core.cognition.a_decision_asked_of_her_mind import Asked, ask_her_mind
+
+    heard = await ask_her_mind(Asked(kind=ENDED, options=(GOES_ON, *ENDINGS), situation=situation, one_right=True,
+                                     within_s=max(STILL_S, 1.0)))
+    game.heard_of_the_end = heard
+    return heard
+
+
+def _came_of_the_end(game: _Game, option: str) -> None:
+    """How the game stood, once something showed it: each faculty that said otherwise is told so."""
+    from core.cognition.a_decision_asked_of_her_mind import came_of_it
+
+    heard, game.heard_of_the_end = game.heard_of_the_end, None
+    if heard is not None:
+        came_of_it(heard, option, True)
+
+
+async def _when_the_game_offers_no_move(game: _Game) -> str:
+    """How the game stands where the game itself, asked, offers her no move, as her whole mind reads it: her rules,
+    by the moves she has seen, where they show the piece the game keeps safe attacked, and the game's offers; the
+    ending they come to, else "no move", for the window to say.
 
     The game's own refusal settles that she has no move, where her rules may still give her some. LIVE 29 November
     2026 the other player mated her in En Croissant; her rules, wrong of how her own piece that must be kept safe
@@ -2263,23 +2352,24 @@ def _when_the_game_offers_no_move(game: _Game) -> str:
     account of it was that she could not match the board.
     """
     family = game.learned.family()
-    if any(kind.royal for kind in family.kinds.values()) and in_check(family, game.believed):
-        return outcome(family, game.believed, [])
-    return "no move"
+    attacked = any(kind.royal for kind in family.kinds.values()) and in_check(family, game.believed)
+    heard = await _the_end_as_her_mind_reads_it(game, {
+        "offers": 0, "by_her_rules": outcome(family, game.believed, []) if attacked else None})
+    return _as_her_rules_say(heard.chosen) if heard.chosen in ENDINGS else "no move"
 
 
 async def _how_the_game_stands_while_they_are_silent(game: _Game, read_end: EndReading | None,
                                                      now: float) -> tuple[str, tuple[str, str] | None] | None:
     """What the game is doing while the other side, who has answered before, is silent: the window looked at as a
-    person playing looks up from the board. At once where her rules leave them no move after her move; else once
-    their silence runs past the longest they have taken to answer; each later look after twice as long. The ending to
-    finish on, with what the window said, or None while the game goes on.
+    person playing looks up from the board, and her whole mind asked how the game stands (her rules, the window's
+    words, their silence). At once where her rules leave them no move after her move; else once their silence runs
+    past the longest they have taken to answer; each later look after twice as long. The ending to finish on, with
+    what the window said, or None while the game goes on.
 
     A game is a stream of what happens in it, not a turn and its answer: its end is seen when it comes, not waited on
     until something says it. Bryan, 29 November 2026: she "should understand or see in this stream of events that the
-    task she was specifically doing is over and then go back to normal". The window's word ends the game. Without it,
-    her rules leaving them no move end it once their silence is longer than any of their answers would be: an ending
-    her model infers is asked of the game before it is believed.
+    task she was specifically doing is over and then go back to normal". Their silence holds against an ending while
+    it is within what an answer of theirs could take, as long as her rules have not earned more than it.
     """
     if read_end is None or not game.theirs:
         return None
@@ -2295,23 +2385,29 @@ async def _how_the_game_stands_while_they_are_silent(game: _Game, read_end: EndR
         return None
     game.asks_in_wait += 1
     observed = await read_end()
-    if observed is not None and observed[0] in ("won", "lost", "drawn") and observed[1]:
-        logger.info("after %.0f s of their silence the window says the game is %s", waited, observed[0])
-        # The side to move had no move: what the window says of it is learned as it is where she has none.
-        return "no move", observed
-    longer_than_any = max(NO_ANSWER_AFTER_S, 10 * longest)
-    if game.over_by_her_rules and waited >= longer_than_any:
-        logger.info("they did not answer for %.0f s, and by her rules they have no move (%s); the window does not say",
-                    waited, game.over_by_her_rules)
-        return game.over_by_her_rules, None
-    logger.info("their silence of %.0f s: the window says nothing of an end%s", waited,
-                f"; by her rules {game.over_by_her_rules}" if game.over_by_her_rules else "")
+    shown = observed is not None and observed[0] in ENDINGS and bool(observed[1])
+    heard = await _the_end_as_her_mind_reads_it(game, {
+        "window": observed if shown else None, "by_her_rules": game.over_by_her_rules, "silence_s": waited,
+        "longer_than_any_s": max(NO_ANSWER_AFTER_S, 10 * longest)})
+    if heard.chosen in ENDINGS:
+        if shown:
+            logger.info("after %.0f s of their silence the window says the game is %s", waited, observed[0])
+            _came_of_the_end(game, observed[0])
+            # The side to move had no move: what the window says of it is learned as it is where she has none.
+            return "no move", observed
+        logger.info("after %.0f s of their silence her mind reads the game as %s; the window does not say", waited,
+                    heard.chosen)
+        return _as_her_rules_say(heard.chosen), None
+    logger.info("their silence of %.0f s: the game goes on as her mind reads it (%s)", waited, heard.why or heard.chosen)
     return None
 
 
 async def _finish_game(ended: str, game: _Game, tell: Callable[[str], None],
                        read_end: EndReading | None) -> dict[str, Any]:
     observed = await read_end() if read_end is not None else None
+    if observed is not None and observed[0] in ENDINGS and observed[1]:
+        # The window says how it ended: each faculty that read it otherwise is told so.
+        _came_of_the_end(game, observed[0])
     return _the_end(ended, game, tell, observed=observed)
 
 

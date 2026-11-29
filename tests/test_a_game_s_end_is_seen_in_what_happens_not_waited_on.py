@@ -90,14 +90,34 @@ def test_a_game_that_offers_her_no_move_with_her_kept_piece_attacked_is_lost(mon
 
     attacked = {"now": True}
     family = SimpleNamespace(kinds={"k": SimpleNamespace(royal=True)})
-    game = SimpleNamespace(learned=SimpleNamespace(family=lambda **_kw: family), believed=SimpleNamespace(turn=0))
+    game = SimpleNamespace(learned=SimpleNamespace(family=lambda **_kw: family), believed=SimpleNamespace(turn=0),
+                           heard_of_the_end=None)
     monkeypatch.setattr(playing, "in_check", lambda fam, position: attacked["now"])
     monkeypatch.setattr(playing, "outcome", lambda fam, position, legal: "won:1" if not legal else "")
-    assert playing._when_the_game_offers_no_move(game) == "won:1"
+    assert asyncio.run(playing._when_the_game_offers_no_move(game)) == "won:1"
+    # Her mind was asked: the game's offers and her rules both answered.
+    assert {a.faculty for a in game.heard_of_the_end.answers} >= {"what the game offers", "her rules"}
     # Not attacked: the game offering nothing may be a board not answering, and the window is to say.
     attacked["now"] = False
-    assert playing._when_the_game_offers_no_move(game) == "no move"
+    assert asyncio.run(playing._when_the_game_offers_no_move(game)) == "no move"
     # A game with no piece kept safe: nothing of hers is attacked.
     family.kinds = {"p": SimpleNamespace(royal=False)}
     attacked["now"] = True
-    assert playing._when_the_game_offers_no_move(game) == "no move"
+    assert asyncio.run(playing._when_the_game_offers_no_move(game)) == "no move"
+
+
+def test_the_window_s_word_scores_the_faculties_that_read_the_end_otherwise() -> None:
+    """Her rules said the game went on; the window said she had won: her rules are told they were wrong there, and
+    their silence, which held against an ending, is told so too."""
+    import core.cognition.a_decision_asked_of_her_mind as mind
+    from types import SimpleNamespace
+
+    game = SimpleNamespace(heard_of_the_end=None)
+    heard = asyncio.run(playing._the_end_as_her_mind_reads_it(game, {
+        "window": ("won", "1-0"), "by_her_rules": "", "silence_s": 5.0, "longer_than_any_s": 90.0}))
+    assert heard.chosen == "won"
+    before = mind.worth_of(playing.ENDED, "her rules")
+    playing._came_of_the_end(game, "won")
+    assert mind.worth_of(playing.ENDED, "her rules") < before
+    assert mind.worth_of(playing.ENDED, "their silence") < before
+    assert game.heard_of_the_end is None

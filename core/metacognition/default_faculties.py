@@ -325,6 +325,15 @@ def _declare_owned_faculties(registry: FacultyRegistry) -> None:
             "metacognition.faculties", exc,
             action="engineering design could not declare itself as a faculty",
         )
+    try:
+        from core.cognition.a_decision_asked_of_her_mind import declare_whole_mind_faculty
+
+        declare_whole_mind_faculty(registry)
+    except (ImportError, AttributeError, TypeError, ValueError) as exc:
+        record_degradation(
+            "metacognition.faculties", exc,
+            action="deciding with her whole mind could not declare itself as a faculty",
+        )
 
 
 def ensure_default_faculties() -> FacultyRegistry:

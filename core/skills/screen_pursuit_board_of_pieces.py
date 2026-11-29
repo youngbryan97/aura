@@ -247,6 +247,11 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     # Off the loop: what she gathered beside the record runs to megabytes.
     await asyncio.to_thread(_keep_what_she_learned, target_app, seat.looks, learned_now, rehearsal_now,
                             went_wrong_now, they_answered_now, held_now)
+    if came.get("moves") or came.get("theirs"):
+        # What the goal asked has begun: the settings set for it are told what they came to.
+        from .screen_pursuit_a_setting import what_was_asked_began
+
+        what_was_asked_began(keep)
     if came.get("ended") in ("not taking moves", "not answered"):
         keep["board_left_until"] = time.monotonic() + LEFT_UNTIL_S
         # Until the board takes a move, it has not answered her (screen_pursuit.nothing_has_answered).

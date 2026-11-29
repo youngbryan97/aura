@@ -33,9 +33,10 @@ __all__ = ["FOR_HER_PRACTICE", "numbers_beside_labels", "set_what_the_goal_sets"
 FOR_HER_PRACTICE: contextvars.ContextVar[bool] = contextvars.ContextVar("for_her_practice", default=False)
 #: Where what she is to put back is kept: per application, each setting with the value it held before.
 PUT_BACK = "settings-her-practice-changed"
-#: Where the label each setting was set by is kept, per application: the field she used last time is the one looked
-#: for, as a person who has filled in a form before goes to the field they used.
-SET_BY = "labels-settings-were-set-by"
+#: The kind of decision which control sets a setting is, as her whole mind is asked it
+#: (core/cognition/a_decision_asked_of_her_mind.py).
+WHICH_CONTROL = "which control sets a setting"
+_HEARD: contextvars.ContextVar[Any] = contextvars.ContextVar("which_control_heard", default=None)
 
 SETTING = re.compile(r",?\s*\bwith (?P<name>[^,.;]+?) set to (?P<value>\d+(?:\.\d+)?)", re.I)
 #: How far apart, as a share of the window's height, a label and its number may stand on one row; and how far above a
@@ -128,21 +129,21 @@ def _noted(target_app: str, name: str, before: str | None, value: str) -> None:
     remember(PUT_BACK, held or {"nothing": {}})
 
 
-def _the_label_it_was_set_by(target_app: str, name: str) -> str:
-    """The label ``name`` was last set by in ``target_app``, or "" where it has not been set there."""
-    from core.runtime.what_she_learned import recall
+def note_a_way_on_pressed(keep: dict[str, Any], reading: dict[str, Any]) -> None:
+    """A way on pressed from ``reading``: whether each setting set and waiting on what it comes to stood on that
+    screen."""
+    beside = numbers_beside_labels(reading)
+    for waiting in keep.get("settings_waiting", []):
+        waiting["on_the_screen_sent"] = waiting["label"] in beside
 
-    return str(((recall(SET_BY) or {}).get(target_app) or {}).get(name) or "")
 
+def what_was_asked_began(keep: dict[str, Any]) -> None:
+    """What the goal asks has begun: each setting set in this pursuit came out well where it stood on the screen it
+    began from, and otherwise was not what set it."""
+    from core.cognition.a_decision_asked_of_her_mind import came_of_it
 
-def _set_by(target_app: str, name: str, label: str) -> None:
-    from core.runtime.what_she_learned import recall, remember
-
-    held = dict(recall(SET_BY) or {})
-    if (held.get(target_app) or {}).get(name) == label:
-        return
-    held[target_app] = {**dict(held.get(target_app) or {}), name: label}
-    remember(SET_BY, held)
+    for waiting in keep.pop("settings_waiting", []):
+        came_of_it(waiting["heard"], waiting["label"], bool(waiting.get("on_the_screen_sent")))
 
 
 def settings_the_goal_sets(goal: str) -> list[tuple[str, str]]:
@@ -197,22 +198,60 @@ def numbers_beside_labels(reading: dict[str, Any]) -> dict[str, list[dict[str, A
 
 
 async def _the_label_for(target_app: str, name: str, labels: list[str]) -> int | None:
-    """Which label sets ``name``: the one nearest in meaning where one stands out, else her own model's answer."""
+    """Which label sets ``name``, as her whole mind reads it (core/cognition/a_decision_asked_of_her_mind.py): her
+    memory of which control set it here before, what she has found can be done, what the words mean, and her own
+    model where those leave it open. What was heard is kept for what comes of it."""
+    from core.cognition.a_decision_asked_of_her_mind import Asked, ask_her_mind
+
+    asked = Asked(kind=WHICH_CONTROL, options=tuple(labels), key=f"{target_app}|{name}",
+                  situation={"application": target_app, "setting": name}, one_right=True, within_s=SHOWS_IN_S * 20)
+    heard = await ask_her_mind(asked)
+    _HEARD.set(heard)
+    return labels.index(heard.chosen) if heard.chosen in labels else None
+
+
+def _scores_of(name: str, labels: list[str]) -> list[float] | None:
     import numpy as np
 
     from core.language.learned_matcher import embed_sentences
 
-    from .screen_pursuit_a_way_on import _her_understanding, _stands_out
+    vectors = embed_sentences([name, *labels])
+    if len(vectors) != len(labels) + 1:
+        return None
+    matrix = np.asarray(vectors, dtype=np.float64)
+    matrix /= np.linalg.norm(matrix, axis=1, keepdims=True) + 1e-12
+    return [float(v) for v in matrix[1:] @ matrix[0]]
 
-    vectors = await asyncio.to_thread(embed_sentences, [name, *labels])
-    if len(vectors) == len(labels) + 1:
-        matrix = np.asarray(vectors, dtype=np.float64)
-        matrix /= np.linalg.norm(matrix, axis=1, keepdims=True) + 1e-12
-        scores = [float(v) for v in matrix[1:] @ matrix[0]]
-        chosen = _stands_out(scores)
-        if chosen is not None:
-            return chosen
-    return await _her_understanding(target_app, f"set {name}", labels)
+
+def _register_her_faculties() -> None:
+    from core.cognition.a_decision_asked_of_her_mind import Answer, answers
+
+    @answers("her sense of what the words mean", kinds=(WHICH_CONTROL,))
+    async def _by_meaning(asked: Any) -> Any:
+        """The label nearest in meaning to the setting, where one stands out."""
+        from .screen_pursuit_a_way_on import _stands_out
+
+        labels = list(asked.options)
+        scores = await asyncio.to_thread(_scores_of, str(asked.situation.get("setting") or ""), labels)
+        chosen = _stands_out(scores) if scores else None
+        if chosen is None:
+            return None
+        return Answer("her sense of what the words mean", {labels[chosen]: 1.0}, because="it stands out in meaning")
+
+    @answers("her model", kinds=(WHICH_CONTROL,), costly=True)
+    async def _by_her_model(asked: Any) -> Any:
+        """Her own model's reading of which control a person would use, the labels the only answers."""
+        from .screen_pursuit_a_way_on import _her_understanding
+
+        labels = list(asked.options)
+        chosen = await _her_understanding(str(asked.situation.get("application") or ""),
+                                          f"set {asked.situation.get('setting')}", labels)
+        if chosen is None:
+            return None
+        return Answer("her model", {labels[chosen]: 1.0}, because="her model reads it so")
+
+
+_register_her_faculties()
 
 
 async def set_what_the_goal_sets(target_app: str, goal: str, keep: dict[str, Any], reading: dict[str, Any],
@@ -246,15 +285,15 @@ async def set_what_the_goal_sets(target_app: str, goal: str, keep: dict[str, Any
     looked.append(screen)
     steps, under = 0, None
     not_fields: list[str] = keep.setdefault("settings_not_fields", [])
-    # A setting set here before was set by one label, and it is that label she looks for: meaning alone does not tell
-    # the strength the next game is to be played at from a rating shown of the last. LIVE 29 November 2026 a finished
-    # game's window showed "Aura / Unknown ELO", and she set her own rating in the last game's record to 24 for the
-    # other player's strength, where on 27 November she had set it by "Depth" on the form for a new game.
-    set_by = _the_label_it_was_set_by(window_app, name)
+    # Which label sets it is asked of her whole mind, her memory of which control set it here before among it: meaning
+    # alone does not tell the strength the next game is to be played at from a rating shown of the last. LIVE 29
+    # November 2026 a finished game's window showed "Aura / Unknown ELO", and she set her own rating in the last
+    # game's record to 24 for the other player's strength, where on 27 November she had set it by "Depth".
+    heard_token = _HEARD.set(None)
     for scrolled in range(SCROLLS_AT_MOST + 1):
         beside = numbers_beside_labels(reading)
-        labels = [label for label in beside if label not in not_fields and (not set_by or label == set_by)]
-        chosen = await _the_label_for(target_app, name, labels) if labels else None
+        labels = [label for label in beside if label not in not_fields]
+        chosen = await _the_label_for(window_app, name, labels) if labels else None
         if chosen is not None:
             label = labels[chosen]
             numbers = beside[label]
@@ -295,6 +334,7 @@ async def set_what_the_goal_sets(target_app: str, goal: str, keep: dict[str, Any
             not_fields.append(label)
             tried[name] = tried.get(name, 1) - 1
             logger.info("pressing the %s beside %r gave no field to type in", field["text"], label)
+            _came_of_it(label, False)
             return False
         await host.hotkey("command", "a", expect_app=window_app)
         await host.type_text(value, use_clipboard=False, expect_app=window_app)
@@ -310,11 +350,26 @@ async def set_what_the_goal_sets(target_app: str, goal: str, keep: dict[str, Any
     if held_there or any(_the_same_number(n["text"], value) for n in shown):
         done[name] = value
         _noted(target_app, name, before, value)
-        _set_by(window_app, name, label)
+        # Read back is not yet the control that sets it: that is told when what the goal asks begins, by whether this
+        # control stood on the screen it began from.
+        heard = _HEARD.get()
+        if heard is not None:
+            keep.setdefault("settings_waiting", []).append({"heard": heard, "label": label})
+        _HEARD.reset(heard_token)
         _tell(f"I set \"{label}\" to {value}, for {name}.")
         logger.info("set %r to %s in %r, for %s", label, value, target_app, name)
         return True
     logger.info("set %r to %s in %r, and the window shows %s", label, value, target_app, [n["text"] for n in shown])
     # Typed and not seen there: the window is looked at again before what the goal asks is pressed, as a person
     # looks again at a form before sending it. LIVE 27 November 2026 at 20:37 "Start game" was pressed next.
+    if tried[name] >= 2:
+        _came_of_it(label, False)
     return tried[name] < 2
+
+
+def _came_of_it(label: str, good: bool) -> None:
+    from core.cognition.a_decision_asked_of_her_mind import came_of_it
+
+    heard = _HEARD.get()
+    if heard is not None:
+        came_of_it(heard, label, good)

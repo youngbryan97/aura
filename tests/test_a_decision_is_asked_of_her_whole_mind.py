@@ -1,0 +1,129 @@
+"""A decision is asked of her whole mind: each faculty that can speak to it answers, what one rules out is out, and
+each counts by what it has been worth on decisions of that kind (core/cognition/a_decision_asked_of_her_mind.py).
+
+Bryan, 29 November 2026: "This is all one mind and can talk to and work together"; "Everything is at her disposal".
+Her faculties met only in the workspace, and only one way: a decision made was noted there, and nothing answered it.
+"""
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+import core.cognition.a_decision_asked_of_her_mind as mind
+from core.cognition.a_decision_asked_of_her_mind import Answer, Asked, ask_her_mind, came_of_it, worth_of
+
+pytestmark = pytest.mark.unit
+
+KIND = "a kind of decision for this test"
+
+
+@pytest.fixture
+def faculties(monkeypatch):
+    """A registry of this test's own beside the seam's own faculties, so faculties registered elsewhere do not answer
+    here."""
+    own = ("her memory of her own decisions", "her sense of what can be done")
+    monkeypatch.setattr(mind, "_ANSWERERS", {name: held for name, held in mind._ANSWERERS.items() if name in own})
+    asked_costly = []
+
+    @mind.answers("one that likes b", kinds=(KIND,))
+    def likes_b(asked):
+        return Answer("one that likes b", {"b": 1.0})
+
+    @mind.answers("one that rules out c", kinds=(KIND,))
+    async def rules_out_c(asked):
+        return Answer("one that rules out c", {"c": 1.0}, rules_out=frozenset({"c"}))
+
+    @mind.answers("a costly one", kinds=(KIND,), costly=True)
+    async def costly(asked):
+        asked_costly.append(asked.id)
+        return Answer("a costly one", {"a": 1.0})
+
+    return asked_costly
+
+
+def test_what_one_faculty_rules_out_is_out_and_the_rest_are_weighed(faculties) -> None:
+    heard = asyncio.run(ask_her_mind(Asked(kind=KIND, options=("a", "b", "c"))))
+    assert heard.chosen == "b" and "c" not in heard.standing
+    # The others spoke for an option: the costly faculty was not asked.
+    assert faculties == []
+
+
+def test_a_costly_faculty_is_asked_only_where_the_others_leave_it_open(faculties, monkeypatch) -> None:
+    @mind.answers("one that likes a as much", kinds=(KIND,))
+    def likes_a(asked):
+        return Answer("one that likes a as much", {"a": 1.0})
+
+    heard = asyncio.run(ask_her_mind(Asked(kind=KIND, options=("a", "b"))))
+    assert len(faculties) == 1 and heard.chosen == "a"
+
+
+def test_each_faculty_counts_by_what_its_views_have_come_to(faculties) -> None:
+    assert worth_of(KIND, "one that likes b") == pytest.approx(0.5)
+    for _ in range(3):
+        heard = asyncio.run(ask_her_mind(Asked(kind=KIND, options=("a", "b"), key="a place")))
+        came_of_it(heard, "b", False)
+    # b came out badly three times: the faculty that held for it is worth less, and her memory of her own decisions
+    # now holds against b here.
+    assert worth_of(KIND, "one that likes b") == pytest.approx(1 / 5)
+    heard = asyncio.run(ask_her_mind(Asked(kind=KIND, options=("a", "b"), key="a place")))
+    memory = next(a for a in heard.answers if a.faculty == "her memory of her own decisions")
+    assert memory.favours["b"] < 0
+
+
+def test_where_a_situation_has_one_right_option_the_one_that_came_out_well_rules_out_the_others(faculties) -> None:
+    heard = asyncio.run(ask_her_mind(Asked(kind=KIND, options=("a", "b"), key="a form", one_right=True)))
+    came_of_it(heard, "a", True)
+    # On another screen of the same situation, "a" is not offered: "b" is not what sets it, whatever likes it.
+    later = asyncio.run(ask_her_mind(Asked(kind=KIND, options=("b",), key="a form", one_right=True)))
+    assert later.chosen is None and later.why == "every option was ruled out"
+
+
+def test_a_faculty_that_fails_does_not_stop_the_others(faculties) -> None:
+    @mind.answers("one that breaks", kinds=(KIND,))
+    def breaks(asked):
+        raise RuntimeError("it broke")
+
+    heard = asyncio.run(ask_her_mind(Asked(kind=KIND, options=("a", "b"))))
+    assert heard.chosen == "b"
+
+
+def test_which_control_sets_a_setting_is_asked_of_her_whole_mind_and_her_memory_of_it_holds(monkeypatch) -> None:
+    """LIVE 29 November 2026 a finished game's window showed "Unknown ELO", and she set her own rating in the last
+    game's record for the other player's strength; on 27 November and that morning she had set it by "Depth"."""
+    import core.skills.screen_pursuit_a_setting as setting
+    import core.skills.screen_pursuit_a_way_on as way_on
+    from core.runtime.what_she_learned import remember
+
+    key = "A Board App|the other player's strength"
+    remember(mind.KEPT, {setting.WHICH_CONTROL: {"situations": {key: {"Depth": [2, 2], "Unknown ELO": [0, 3]}}}})
+    monkeypatch.setattr(setting, "_scores_of", lambda name, labels: [0.9 if lab == "Unknown ELO" else 0.1
+                                                                     for lab in labels])
+    asked_her_model = []
+
+    async def her_understanding(app, act, labels):
+        asked_her_model.append(labels)
+        return labels.index("Unknown ELO") if "Unknown ELO" in labels else None
+
+    monkeypatch.setattr(way_on, "_her_understanding", her_understanding)
+    # The last game's window: what the words and her model would take is not the control that sets it.
+    assert asyncio.run(setting._the_label_for("A Board App", "the other player's strength",
+                                              ["Unknown ELO", "Moves"])) is None
+    # The form for a new game: the control that set it before.
+    assert asyncio.run(setting._the_label_for("A Board App", "the other player's strength",
+                                              ["Depth", "Unknown ELO", "Number of threads"])) == 0
+
+
+def test_a_setting_comes_out_well_only_where_it_stood_on_the_screen_what_was_asked_began_from(monkeypatch) -> None:
+    import core.skills.screen_pursuit_a_setting as setting
+    from core.runtime.what_she_learned import recall
+
+    asked = Asked(kind=setting.WHICH_CONTROL, options=("Depth", "Unknown ELO"), key="An App|strength", one_right=True)
+    heard = mind.Heard(asked=asked, answers=[], chosen="Unknown ELO", why="")
+    keep = {"settings_waiting": [{"heard": heard, "label": "Unknown ELO"}]}
+    the_form = {"layout": [{"text": "Depth", "center_x": 0.6, "center_y": 0.4},
+                           {"text": "24", "center_x": 0.8, "center_y": 0.4}]}
+    setting.note_a_way_on_pressed(keep, the_form)
+    setting.what_was_asked_began(keep)
+    situations = recall(mind.KEPT)[setting.WHICH_CONTROL]["situations"]["An App|strength"]
+    assert situations["Unknown ELO"] == [0, 1] and "settings_waiting" not in keep
