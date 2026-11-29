@@ -93,6 +93,7 @@ async def kept(kind: str, state: Mapping[str, Any] | None, came_out_well: bool, 
     being written, so a reading is learned from like with like; ``about`` is kept as it is told, for whoever reads the
     record."""
     if not state or not state.get("written_end"):
+        logger.info("her model's state was asked for as she wrote %s, and none came back with what she wrote", kind)
         return False
     from core.governance_context import local_internal_governed_scope
     from core.runtime.file_write_gateway import get_file_write_gateway
@@ -173,17 +174,24 @@ class StateRecorder:
         self._writing = False
         self._unclear = False
         self._passes = 0
+        self._passed_by = 0
+        #: Why the last generation that asked brought nothing back, for the log that says so.
+        self.why_none = ""
 
     def begin(self, recording: bool) -> None:
         self._recording = bool(recording)
         self._prompt_end = self._last = None
         self._last_length = 0
         self._writing = self._unclear = False
-        self._passes = 0
+        self._passes = self._passed_by = 0
+        self.why_none = ""
 
     def take(self, h: Any) -> None:
         """A pass's stream at this layer, before this layer's injection. Kept by reference: nothing here waits on it."""
-        if not self._recording or in_observation_pass():
+        if not self._recording:
+            return
+        if in_observation_pass():
+            self._passed_by += 1
             return
         try:
             length = int(h.shape[1])
@@ -206,12 +214,18 @@ class StateRecorder:
     def ended(self) -> dict[str, Any] | None:
         """What was kept for the generation that asked, ready to go back with its result; None where nothing was."""
         recording, self._recording = self._recording, False
-        if not recording or self._last is None:
+        if not recording:
+            self.why_none = "no generation asked for it was begun"
+            return None
+        if self._last is None:
+            self.why_none = (f"its layer was passed {self._passed_by} time(s), each in an observation pass"
+                             if self._passed_by else "its layer's tap was never called")
             return None
         written_end = self._as_kept(self._last)
         prompt_end = self._prompt_end if self._writing and not self._unclear else None
         self._prompt_end = self._last = None
         if written_end is None:
+            self.why_none = "its state could not be read back from the model"
             return None
         return {"layer": self.layer_idx, "width": int(written_end.shape[-1]), "taken_out": self.taken_out,
                 "passes": self._passes, "dtype": "float16", "written_end": written_end.astype(np.float16).tobytes(),
@@ -265,4 +279,11 @@ def begun(job: Mapping[str, Any]) -> None:
 
 
 def ended() -> dict[str, Any] | None:
-    return _RECORDER.ended() if _RECORDER is not None else None
+    """What was read for the generation that asked, or None; where none, the log says why."""
+    if _RECORDER is None:
+        logger.info("her model's state was asked for and none was read: no layer is read for it")
+        return None
+    state = _RECORDER.ended()
+    if state is None:
+        logger.info("her model's state was asked for and none was read: %s", _RECORDER.why_none)
+    return state

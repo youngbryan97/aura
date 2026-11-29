@@ -10864,6 +10864,8 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
                 return None
             if res.get("status") == "ok":
                 if req.get("record_her_state"):
+                    if not res.get("her_state"):
+                        logger.info("her model's state was asked for with %s and its result brought none", req_id)
                     her_model_state.heard(res)
                 generation_stop_reason, text = self._generate_inner_part_4(foreground_request, owner_label, prompt, res)
                 cooperative_stop, quality_rejection_reasons = self._generate_inner_cooperative_stop(generation_stop_reason, kwargs, res, text)

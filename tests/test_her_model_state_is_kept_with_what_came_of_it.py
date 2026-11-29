@@ -137,3 +137,25 @@ def test_what_is_kept_is_read_back_with_what_came_of_it(tmp_path, monkeypatch) -
     assert np.allclose(x[:, 1], np.stack(states).astype(np.float32)) and np.isnan(x[:, 0]).all()
     assert rows[0]["failing_before"] == 3 and rows[0]["layer"] == 5
     assert hms.kept_so_far("something else", root=tmp_path)[0].shape[0] == 0
+
+
+def test_where_nothing_is_read_for_a_generation_that_asked_it_says_why(caplog, monkeypatch) -> None:
+    """LIVE 29 November 2026 two mends after the deploy left no record, and nothing said where the state was lost."""
+    import logging
+
+    from core.runtime import observation_pass
+
+    recorder = hms.StateRecorder(35, np.zeros((0, 0), np.float32))
+    monkeypatch.setattr(hms, "_RECORDER", recorder)
+    with caplog.at_level(logging.INFO, logger="Aura.HerModelState"):
+        hms.begun({"record_her_state": True})
+        assert hms.ended() is None
+        hms.begun({"record_her_state": True})
+        with observation_pass.observation_pass():
+            recorder.take(np.ones((1, 1, WIDTH), np.float32))
+        assert hms.ended() is None
+        assert not asyncio.run(hms.kept("a mend", None, True))
+    said = " ".join(r.getMessage() for r in caplog.records)
+    assert "its layer's tap was never called" in said
+    assert "each in an observation pass" in said
+    assert "none came back with what she wrote" in said
