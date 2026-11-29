@@ -8793,6 +8793,21 @@ needs her 27B free (her app down, or her app's own influence trials).
       - Her library, the web and her model's advice are asked at once. Asked in turn, they had taken four of the first five
         minutes of making a game.
       - A program as far as it goes as one engine makes it is left by her own time until the engine changes.
+    - 29 November, Bryan: what is kept and not kept is a chance to learn, and a mend can be deeper and more polished. Done:
+      - How each way of mending goes is kept for each sort of failure, with its time. The cheap ways are tried in the order that
+        keeps most per second.
+      - What was tried and broke something is shown to the mends of failures like it in any program.
+      - Questions whose answers went into kept mends are shown to the consult that writes the next questions.
+      - A mend is told where the fault likeliest is: the functions the failing tests ran and the holding ones did not (Ochiai).
+      - A failing test ends with what it read of the state, each value at its end.
+      - A program that holds every check is written better, measured by its longest function, repeated lines, unnamed numbers
+        in how it goes, and depth. It is kept only where every check still holds and none of those is worse.
+      - A search no longer decides a branch by a field neither its function nor the failing tests name. Fence Dash's search
+        kept finding `|| s.stars.length === 0`, which only told the tests' states from play.
+      - A game that draws its own title is told the window has its start. Fence Dash waited behind a start screen of its own,
+        so the player who looks ahead never began it.
+      Fence Dash, made fresh to measure this: first trial at 10 minutes with 21 of 27 holding, then 36 of 42 after 45 minutes
+      of mending, before most of this was live.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her
