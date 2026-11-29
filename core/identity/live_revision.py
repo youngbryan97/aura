@@ -171,7 +171,7 @@ class LiveIdentity:
         self.override = directory / "personality_spec.txt"
         self.journal = directory / "live_revisions.json"
         self.key_path = directory / "entity_key.json"
-        self._writer = checked_lock("identity_revision_worker")
+        self._transaction_path = directory / "live_revisions.lock"
         self.status = IdentityStatus()
         self._last_dispatch_sequence = 0
         self._pending_refresh: asyncio.Task[IdentitySnapshot] | None = None
@@ -294,65 +294,88 @@ class LiveIdentity:
         )
         self._publish(proposed, baseline=spec)
 
+    def _input_stamps(self) -> tuple:
+        override = _stamp(self.override)
+        source = self.override if override else self.packaged_spec
+        legacy = _stamp(self.legacy_path) if self.legacy_path else ()
+        return source, override or _stamp(source), _stamp(self.journal), _stamp(self.key_path), legacy
+
+    def _cache_matches(self, stamps: tuple) -> bool:
+        return stamps == self._stamps and (
+            not self._write_retry_at or time.monotonic() < self._write_retry_at
+        )
+
     def refresh(self) -> IdentitySnapshot:
-        """Observe a spec edit or a new signed head. A fault retains the verified head."""
-        with self._writer:
-            stamps = None
-            writing = False
-            try:
-                source = self.override if _stamp(self.override) else self.packaged_spec
-                legacy_stamp = _stamp(self.legacy_path) if self.legacy_path else ()
-                stamps = (source, _stamp(source), _stamp(self.journal), _stamp(self.key_path), legacy_stamp)
-                if stamps == self._stamps and (
-                    not self._write_retry_at or time.monotonic() < self._write_retry_at
-                ):
-                    return self.snapshot
-                if not self._initialized:
-                    if _stamp(self.packaged_spec):
-                        self.status = IdentityStatus(IdentitySnapshot(self._spec(self.packaged_spec)))
-                    self._initialized = True
-                history = self._load_journal()
-                baseline = self.snapshot.spec
-                self._publish(history, baseline=baseline)
-                spec = self._spec(source) if stamps[1] else self.snapshot.spec
-                legacy = ""
-                if not history and legacy_stamp:
-                    old_text = _text(self.legacy_path, _MAX_TEXT_BYTES).strip()
-                    if old_text and old_text != "No evolved traits yet.":
-                        legacy = _checked_text(old_text)
-                if spec != self.snapshot.spec or legacy:
-                    writing = True
-                    with interprocess_file_lock(self.directory / "live_revisions.lock"):
-                        history = self._load_journal()
-                        self._publish(history, baseline=baseline)
-                        if legacy and not history:
-                            with local_internal_governed_scope("identity.legacy_reflection") as token:
-                                self._commit(
-                                    history, spec=self.snapshot.spec, reflection=legacy,
-                                    source="legacy_reflection", authority_receipt=token.receipt_id,
-                                )
-                            history = self.status.history
-                        if spec != self.snapshot.spec:
-                            with local_internal_governed_scope("identity.personality_spec") as token:
-                                self._commit(
-                                    history, spec=spec, reflection=self.snapshot.reflection,
-                                    source="personality_spec", authority_receipt=token.receipt_id,
-                                )
-                    # Observe the next stamp pair on the following boundary. The
-                    # stamp sampled before committing cannot attest to this write.
-                    stamps = None
-                self._write_retry_at = 0.0
-                self.status = replace(self.status, error=None)
-            except _READ_ERRORS as exc:
-                self._write_retry_at = time.monotonic() + _WRITE_RETRY_S if writing else 0.0
-                self.status = replace(self.status, error=str(exc))
-                record_degradation(
-                    "live_identity", exc, severity="warning",
-                    action="retained the last verified identity revision",
-                )
-            self._stamps = stamps if self._initialized else None
-            self._has_read = True
+        """Observe inputs and commit any eligible change on the I/O worker."""
+        try:
+            if self._cache_matches(self._input_stamps()):
+                return self.snapshot
+        except OSError:
+            # Recheck under the transaction lock so a read error belongs to
+            # the inputs that were current when the worker acquired custody.
+            pass
+        try:
+            # The file transaction lock serializes both threads and processes.
+            # Turn readers take the published snapshot without this lock.
+            with interprocess_file_lock(self._transaction_path):
+                return self._refresh_in_transaction()
+        except _READ_ERRORS as exc:
+            record_degradation(
+                "live_identity", exc, severity="warning",
+                action="could not acquire or release the identity file transaction",
+            )
             return self.snapshot
+
+    def _refresh_in_transaction(self) -> IdentitySnapshot:
+        stamps = None
+        writing = False
+        try:
+            stamps = self._input_stamps()
+            if self._cache_matches(stamps):
+                return self.snapshot
+            source, source_stamp, _, _, legacy_stamp = stamps
+            if not self._initialized:
+                if _stamp(self.packaged_spec):
+                    self.status = IdentityStatus(IdentitySnapshot(self._spec(self.packaged_spec)))
+                self._initialized = True
+            history = self._load_journal()
+            self._publish(history, baseline=self.snapshot.spec)
+            spec = self._spec(source) if source_stamp else self.snapshot.spec
+            legacy = ""
+            if not history and legacy_stamp:
+                old_text = _text(self.legacy_path, _MAX_TEXT_BYTES).strip()
+                if old_text and old_text != "No evolved traits yet.":
+                    legacy = _checked_text(old_text)
+            if legacy:
+                writing = True
+                with local_internal_governed_scope("identity.legacy_reflection") as token:
+                    self._commit(
+                        history, spec=self.snapshot.spec, reflection=legacy,
+                        source="legacy_reflection", authority_receipt=token.receipt_id,
+                    )
+                history = self.status.history
+            if spec != self.snapshot.spec:
+                writing = True
+                with local_internal_governed_scope("identity.personality_spec") as token:
+                    self._commit(
+                        history, spec=spec, reflection=self.snapshot.reflection,
+                        source="personality_spec", authority_receipt=token.receipt_id,
+                    )
+            if writing:
+                # A stamp sampled before committing cannot attest to the write.
+                stamps = None
+            self._write_retry_at = 0.0
+            self.status = replace(self.status, error=None)
+        except _READ_ERRORS as exc:
+            self._write_retry_at = time.monotonic() + _WRITE_RETRY_S if writing else 0.0
+            self.status = replace(self.status, error=str(exc))
+            record_degradation(
+                "live_identity", exc, severity="warning",
+                action="retained the last verified identity revision",
+            )
+        self._stamps = stamps if self._initialized else None
+        self._has_read = True
+        return self.snapshot
 
     async def refresh_before_turn(self) -> IdentitySnapshot:
         """Give a shared worker a bounded chance to publish before admission."""
@@ -390,7 +413,7 @@ class LiveIdentity:
         ):
             raise ValueError("identity reflection requires an active state-mutation grant")
         self.refresh()
-        with self._writer, interprocess_file_lock(self.directory / "live_revisions.lock"):
+        with interprocess_file_lock(self._transaction_path):
             history = self._load_journal()
             self._publish(history, baseline=self.snapshot.spec)
             if reflection == self.snapshot.reflection:

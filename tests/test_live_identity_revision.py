@@ -390,3 +390,21 @@ def test_spec_retries_after_a_failed_write_without_another_edit(store, monkeypat
 
     assert store.refresh().spec == _EDIT
     assert store.status.error is None
+
+
+def test_identity_commits_pass_the_production_fsync_lock_guard(store, monkeypatch):
+    from core.runtime import lockdep
+
+    check = lockdep.assert_no_locks_held
+
+    def enforce(operation, *, strict=False):
+        return check(operation, strict=True)
+
+    monkeypatch.setattr(lockdep, "assert_no_locks_held", enforce)
+    assert store.refresh().spec == _BASE
+    store.override.write_text(_EDIT, encoding="utf-8")
+    assert store.refresh().spec == _EDIT
+
+    head = store.snapshot.revision_id
+    assert _revise(store, _REFLECTION, head)
+    assert store.snapshot.reflection == _REFLECTION
