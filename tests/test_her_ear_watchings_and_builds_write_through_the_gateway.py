@@ -53,6 +53,11 @@ class _Gateway:
         with open(path, "w", encoding="utf-8") as out:
             out.write(text)
 
+    def write_bytes(self, path, payload, *, source="unknown", durable=True):
+        self._note("write_bytes", path)
+        with open(path, "wb") as out:
+            out.write(payload)
+
     def copy_path(self, path, destination, *, source="unknown"):
         self._note("copy_path", path)
         import shutil
@@ -127,7 +132,8 @@ def test_her_build_writes_its_page_and_record_in_a_governed_scope(tmp_path, gate
     kept = program.keep(tmp_path / "new")
     assert page.read_text("utf-8") == program.page()
     assert json.loads(kept.read_text("utf-8"))["title"] == "A counter"
-    assert [how for how, _p, _g in gateway.calls] == ["ensure_directory", "write_text", "write_text"]
+    # Her text is written as its bytes, durably (core/runtime/her_writes.py, 25 November 2026).
+    assert [how for how, _p, _g in gateway.calls] == ["ensure_directory", "write_bytes", "write_bytes"]
     assert all(governed for _h, _p, governed in gateway.calls)
 
 
@@ -140,7 +146,7 @@ def test_a_folder_that_is_there_is_left_as_it_is(tmp_path, gateway):
     theirs.chmod(0o755)
     ProgramAsBuilt("A counter").write(theirs / "index.html")
     assert stat.S_IMODE(theirs.stat().st_mode) == 0o755
-    assert [how for how, _p, _g in gateway.calls] == ["write_text"]
+    assert [how for how, _p, _g in gateway.calls] == ["write_bytes"]
 
 
 def test_a_write_by_a_name_the_helper_does_not_know_is_refused(tmp_path):

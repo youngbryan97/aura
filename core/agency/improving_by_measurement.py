@@ -219,7 +219,7 @@ async def _propose(cost: MeasuredCost) -> dict[str, Any]:
         record.said.append({"words": f"My change could not be committed: {out.strip()[:200]}", "at": time.time()})
         await goals.save(record)
         return {"slug": slug, "status": goals.STALLED, "why": "not committed"}
-    _, head = await _governed_run(["git", "rev-parse", "HEAD"], cwd=workspace, env=None, timeout=30.0,
+    _, head = await _governed_run(["git", "-c", "core.fsmonitor=false", "rev-parse", "HEAD"], cwd=workspace, env=None, timeout=30.0,
                                   effect="compute")
     if (record.offer or {}).get("commit"):
         record.offers_before = [*record.offers_before, dict(record.offer)]

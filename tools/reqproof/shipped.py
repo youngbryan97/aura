@@ -197,6 +197,21 @@ def _included_routers() -> dict[tuple[str, str], str]:
                 )
                 alias_to_module[name.asname or name.name] = module
 
+    # A mount made once for each of a literal list of modules: ``for _routes, _tag in ((work_routes, "work"), ...):
+    # app.include_router(_routes.router, ...)``. Read as one, every route of six modules was called unreachable.
+    looped: dict[str, list[str]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.For) and isinstance(node.iter, (ast.Tuple, ast.List)):
+            names = [node.target] if isinstance(node.target, ast.Name) else list(getattr(node.target, "elts", []))
+            for at, name in enumerate(names):
+                if isinstance(name, ast.Name):
+                    looped[name.id] = [
+                        item.id if isinstance(item, ast.Name) else item.elts[at].id
+                        for item in node.iter.elts
+                        if isinstance(item, ast.Name)
+                        or (isinstance(item, ast.Tuple) and len(item.elts) > at and isinstance(item.elts[at], ast.Name))
+                    ]
+
     mounted: dict[tuple[str, str], str] = {}
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
@@ -212,17 +227,37 @@ def _included_routers() -> dict[tuple[str, str], str]:
             if keyword.arg == "prefix" and isinstance(keyword.value, ast.Constant):
                 prefix = str(keyword.value.value or "")
         if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name):
-            module = alias_to_module.get(target.value.id, target.value.id)
-            mounted[(module, target.attr)] = prefix
+            for held in looped.get(target.value.id, [target.value.id]):
+                mounted[(alias_to_module.get(held, held), target.attr)] = prefix
         elif isinstance(target, ast.Name):
             mounted[(alias_to_module.get(target.id, target.id), "router")] = prefix
     return mounted
+
+
+def _mounted_within(mounted: dict[tuple[str, str], str]) -> dict[tuple[str, str], str]:
+    """Routers a mounted route module mounts on its own router (``router.include_router(other)``), at its prefix."""
+    found: dict[tuple[str, str], str] = {}
+    for (module, attribute), prefix in mounted.items():
+        path = ROUTES / f"{module}.py"
+        if not path.is_file():
+            continue
+        tree = ast.parse(path.read_text("utf-8", errors="replace"))
+        aliases = {name.asname or name.name: ((node.module or "").rsplit(".", 1)[-1], name.name)
+                   for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("interface.routes")
+                   for name in node.names}
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "include_router"
+                    and isinstance(node.func.value, ast.Name) and node.func.value.id == attribute and node.args
+                    and isinstance(node.args[0], ast.Name) and node.args[0].id in aliases):
+                found[aliases[node.args[0].id]] = prefix
+    return found
 
 
 def api() -> list[dict[str, Any]]:
     """Every route the interface declares, and the prefix it is mounted under."""
 
     mounted = _included_routers()
+    mounted.update({key: prefix for key, prefix in _mounted_within(mounted).items() if key not in mounted})
     by_module: dict[str, dict[str, str]] = {}
     for (module, attribute), prefix in mounted.items():
         by_module.setdefault(module, {})[attribute] = prefix

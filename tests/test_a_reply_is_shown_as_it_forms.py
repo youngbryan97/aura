@@ -1,6 +1,7 @@
 """A typed reply is shown in the window that asked for it as it is written, and nowhere else."""
 from __future__ import annotations
 
+import ast
 import asyncio
 import shutil
 import subprocess
@@ -90,7 +91,9 @@ def test_every_kind_of_request_has_something_she_is_said_to_be_doing():
 def test_the_window_shows_only_the_turn_it_asked_and_puts_the_whole_reply_in_its_place():
     script = (ROOT / "interface/static/aura.js").read_text()
     assert "data.key !== item.idempotencyKey" in script and "type === 'aura_turn'" in script and "formed.remove()" in script
-    chat = (ROOT / "interface/routes/chat.py").read_text()
-    assert "with reply_as_it_forms():" in chat
+    chat = ast.parse((ROOT / "interface/routes/chat.py").read_text())
+    opened = [item.context_expr.func.id for node in ast.walk(chat) if isinstance(node, (ast.With, ast.AsyncWith))
+              for item in node.items if isinstance(item.context_expr, ast.Call) and isinstance(item.context_expr.func, ast.Name)]
+    assert "reply_as_it_forms" in opened, "a typed turn is answered inside reply_as_it_forms(), alone or beside others"
     if shutil.which("node"):
         assert subprocess.run(["node", "--check", str(ROOT / "interface/static/aura.js")], check=False, capture_output=True).returncode == 0

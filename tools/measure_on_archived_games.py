@@ -352,8 +352,8 @@ def _prepare_campaign(args, parser, checkpoint: Path):
         print(json.dumps({"drawn": numbers, "seed": seed}), flush=True)
     from tools.play_campaign_checkpoint import campaign_plan, resume_campaign
 
-    revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
-    changed = subprocess.check_output(['git', 'diff', 'HEAD', '--', 'core', 'tools'], cwd=ROOT)
+    revision = subprocess.check_output(['git', '-c', 'core.fsmonitor=false', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+    changed = subprocess.check_output(['git', '-c', 'core.fsmonitor=false', 'diff', 'HEAD', '--', 'core', 'tools'], cwd=ROOT)
     identity = {'commit': revision, 'tracked_diff_sha256': hashlib.sha256(changed).hexdigest(),
                 'manifest_sha256': hashlib.sha256(manifest_bytes).hexdigest(), 'model_endpoint': args.her_model,
                 'visible': args.visible, 'trace': str(args.trace.resolve()) if args.trace else '',

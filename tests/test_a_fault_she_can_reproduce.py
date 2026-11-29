@@ -194,7 +194,7 @@ def _caught(error):
 
 
 @pytest.mark.parametrize("error, why", [
-    (subprocess.TimeoutExpired(["git", "status"], 1.0), "ran past a deadline"),
+    (subprocess.TimeoutExpired(["git", "-c", "core.fsmonitor=false", "status"], 1.0), "ran past a deadline"),
     (asyncio.CancelledError(), "cancelled by what waited on it"),
 ])
 def test_a_deadline_or_a_cancellation_is_not_a_call_to_make_again(planted, error, why):

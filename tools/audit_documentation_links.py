@@ -192,7 +192,7 @@ def main() -> int:
         external += [{'url': u, 'documents': sorted(urls[u]), 'status': 'not_requested'} for u in safe]
     external.sort(key=lambda x: x['url'])
     result = {'schema': 'aura.documentation.link_audit.v1', 'checked_at_utc': datetime.now(UTC).isoformat(timespec='seconds'),
-              'source_commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
+              'source_commit': subprocess.check_output(['git', '-c', 'core.fsmonitor=false', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
               'markdown_pages': len(paths), 'unique_page_targets': count, 'unique_external_urls': len(urls),
               'scope_note': 'Existing files and heading anchors were checked locally. Optional public HTTP reachability does not validate page contents. Historical and frozen source text is retained; missing historical targets are reported rather than silently rewritten. Local examples, credentials and private endpoints are not requested.',
               'local_findings': local, 'external': external,

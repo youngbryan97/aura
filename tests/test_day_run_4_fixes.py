@@ -77,7 +77,7 @@ def test_her_goal_tools_work_through_the_engine_from_her_goal_pass_and_from_nowh
     (workspace / "core").mkdir(parents=True)
     (workspace / "core" / "notes.py").write_text("def note_count():\n    return 0\n")
     for args in (["init", "-q", "-b", "main"], ["add", "."], ["commit", "-q", "-m", "start"]):
-        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=workspace, check=True)
+        subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=workspace, check=True)
     monkeypatch.setattr(work, "workspaces_dir", lambda: tmp_path)
     context = {"origin": work.ORIGIN, "her_goal": "probe", "her_goal_workspace": str(workspace), "requested_by": "aura"}
 
@@ -112,7 +112,7 @@ def test_a_simulator_hold_on_her_read_of_her_own_source_is_advisory_and_on_her_e
     (workspace / "core").mkdir(parents=True)
     (workspace / "core" / "notes.py").write_text("def evict():\n    return 0\n")
     for args in (["init", "-q", "-b", "main"], ["add", "."], ["commit", "-q", "-m", "start"]):
-        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=workspace, check=True)
+        subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=workspace, check=True)
     monkeypatch.setattr(work, "workspaces_dir", lambda: tmp_path)
     context = {"origin": work.ORIGIN, "her_goal": "probe", "her_goal_workspace": str(workspace), "requested_by": "aura"}
 

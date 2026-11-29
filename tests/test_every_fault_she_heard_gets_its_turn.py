@@ -110,7 +110,7 @@ def test_a_draft_a_judge_refused_is_asked_again_once_the_judge_has_changed(monke
     import subprocess
 
     def git(*args: str) -> str:
-        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=tmp_path, check=True,
+        return subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=tmp_path, check=True,
                               capture_output=True, text=True).stdout.strip()
     git("init", "-q", "-b", "main")
     for name, text in (("outside_bar/verify_change.py", "A = 1\n"), ("core/notes.py", "B = 1\n")):
@@ -163,7 +163,7 @@ def test_a_draft_asked_again_is_carried_onto_her_source_as_it_is_now(monkeypatch
     source.mkdir()
 
     def git(where, *args: str) -> str:
-        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=where, check=True,
+        return subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=where, check=True,
                               capture_output=True, text=True).stdout.strip()
     git(source, "init", "-q", "-b", "main")
     (source / "pauses.py").write_text("FULL = True\n")

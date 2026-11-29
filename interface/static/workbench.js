@@ -124,7 +124,9 @@
       if (t.textContent !== name) t.textContent = name; if (sub.textContent !== asked) { sub.textContent = asked; sub.title = asked; }
       const thumb = thumbOf(at); const box = $('.wb-head-thumb'); if (box.__h !== thumb) { box.__h = thumb; box.innerHTML = thumb; }
     }
-    function drawMenu() { if (!menu) return; const html = list.map((w) => item(w, w.id === chosen)).join('') + '<div class="wb-sep" role="separator"></div>' + item(HERS, chosen === OWN); if (menu.__h !== html) { menu.__h = html; menu.innerHTML = html; } }
+    // What she changed in her own source, by day (interface/routes/what_she_changed.py): a page of its own, opened from here.
+    const CHANGES = `<button type="button" role="option" aria-selected="false" data-open-page="/static/what_she_changed.html" class="wb-item" title="What she changed in her own source">${thumbOf({ id: 'changes' })}<span class="wb-item-text"><span class="wb-item-name">Her own source</span><span class="wb-item-sub">What she changed in it, by day</span></span></button>`;
+    function drawMenu() { if (!menu) return; const html = list.map((w) => item(w, w.id === chosen)).join('') + '<div class="wb-sep" role="separator"></div>' + item(HERS, chosen === OWN) + CHANGES; if (menu.__h !== html) { menu.__h = html; menu.innerHTML = html; } }
     function menuOpen(on) {
       if (!menu) return; menu.hidden = !on; switcher.setAttribute('aria-expanded', String(on));
       if (on) { drawMenu(); (menu.querySelector('.on') || menu.querySelector('.wb-item')).focus(); }
@@ -325,6 +327,7 @@
 
     root.addEventListener('click', async (e) => {
       if (switcher && switcher.contains(e.target) && !wide) { menuOpen(menu.hidden); return; }
+      const page = e.target.closest('[data-open-page]'); if (page) { menuOpen(false); window.open(page.dataset.openPage, 'aura-her-changes', 'width=1100,height=860'); return; }
       const w = e.target.closest('[data-work]'); if (w) { menuOpen(false); choose(w.dataset.work); works(); if (!wide) switcher.focus(); return; }
       const t = e.target.closest('[data-tab]'); if (t && root.contains(t)) { tab = t.dataset.tab; drawTabs(); drawView(); return; }
       if (e.target.closest('[data-again]')) { const f = view.querySelector('iframe'); if (f) f.src = f.dataset.src + '&again=' + Date.now(); return; }

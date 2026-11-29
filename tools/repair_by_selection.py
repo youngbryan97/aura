@@ -400,7 +400,7 @@ def main() -> int:
                 ["git", "-C", str(ROOT), "-c", "core.fsmonitor=false", "diff", "--name-only", "--diff-filter=d",
                  args.at, args.tests_from, "--", "tests"], check=True, capture_output=True, text=True).stdout.split()
             for path in dict.fromkeys([*(t.split("::")[0] for t in args.test), *came_with]):
-                shown = subprocess.run(["git", "-C", str(ROOT), "show", f"{args.tests_from}:{path}"], check=True,
+                shown = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", str(ROOT), "show", f"{args.tests_from}:{path}"], check=True,
                                        capture_output=True, text=True).stdout
                 (copy.path / path).parent.mkdir(parents=True, exist_ok=True)
                 (copy.path / path).write_text(shown, encoding="utf-8")

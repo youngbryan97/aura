@@ -37,7 +37,7 @@ def test_what_would_show_something_is_recognised(args):
     "args",
     [
         ["osascript", "-e", 'tell application "System Events" to get name of first process whose frontmost is true'],
-        ["git", "status"],
+        ["git", "-c", "core.fsmonitor=false", "status"],
         ["ls", "-la"],
         ["/bin/sh", "-c", "echo opened"],
     ],

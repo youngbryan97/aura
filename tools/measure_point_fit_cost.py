@@ -26,7 +26,7 @@ def measure(baseline: str, pictures: int) -> dict:
     from tests.test_source_points_keep_their_visible_detail import render
 
     path = 'core/perception/points_before_the_picture_is_reduced.py'
-    code = subprocess.check_output(['git', 'show', f'{baseline}:{path}'], cwd=ROOT, text=True)
+    code = subprocess.check_output(['git', '-c', 'core.fsmonitor=false', 'show', f'{baseline}:{path}'], cwd=ROOT, text=True)
     tree = ast.parse(code)
     function = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == '_refine')
     namespace = dict(source.__dict__)

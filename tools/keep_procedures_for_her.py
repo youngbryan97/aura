@@ -31,7 +31,7 @@ if str(ROOT) not in sys.path:
 def her_app_root() -> Path:
     """The checkout her app is launched from, found as launch_aura.sh finds it: the parent of git's common directory."""
     try:
-        out = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        out = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", str(ROOT), "rev-parse", "--path-format=absolute", "--git-common-dir"],
                              capture_output=True, text=True, check=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
         return ROOT

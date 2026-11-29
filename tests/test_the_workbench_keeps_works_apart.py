@@ -125,6 +125,7 @@ def test_in_a_narrow_panel_her_works_are_chosen_from_a_list_of_its_own_by_their_
             await page.click(".wb-switch")
             seen["listed"] = await page.locator(".wb-menu .wb-item-name").all_text_contents()
             seen["tag"] = await page.locator(".wb-menu [data-work=two] .wb-tag").count()
+            seen["changes"] = await page.locator(".wb-menu [data-open-page]").get_attribute("data-open-page")
             seen["focus"] = await page.evaluate("document.activeElement.dataset.work")
             await page.keyboard.press("ArrowDown")
             await page.keyboard.press("Enter")
@@ -138,5 +139,7 @@ def test_in_a_narrow_panel_her_works_are_chosen_from_a_list_of_its_own_by_their_
 
     seen = asyncio.run(go())
     assert seen["selects"] == 0 and seen["shut"] and seen["sub"] == "A little app for planning a week of suppers", seen
-    assert seen["listed"] == ["Supper Week", "A tide table with a bell", "Her own time"] and seen["tag"] == 1, seen
+    assert seen["listed"] == ["Supper Week", "A tide table with a bell", "Her own time", "Her own source"] and seen["tag"] == 1, seen
+    # What she changed in her own source is reached from here, and is no page nothing opens (tests/test_the_shipped_inventory_has_no_orphans.py).
+    assert seen["changes"] == "/static/what_she_changed.html", seen
     assert seen["focus"] == "one" and seen["after"] == [True, ""] and seen["escaped"], seen

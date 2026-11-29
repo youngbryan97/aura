@@ -539,7 +539,7 @@ async def _offer(record: Any, workspace: Path, files: list[str], best: Any, faul
              "commit", "-q", "-m", message], cwd=workspace, env=None, timeout=60.0, effect="commit")
     if code != 0:
         return await _stop(record, f"her mend could not be committed: {out.strip()[:200]}", out)
-    _, head = await _governed_run(["git", "rev-parse", "HEAD"], cwd=workspace, env=None, timeout=30.0,
+    _, head = await _governed_run(["git", "-c", "core.fsmonitor=false", "rev-parse", "HEAD"], cwd=workspace, env=None, timeout=30.0,
                                   effect="compute")
     record.status = goals.OFFERED
     if (record.offer or {}).get("commit"):
@@ -597,10 +597,10 @@ async def _her_draft_asked_again(record: Any, workspace: Path, fault: Any) -> di
                                     f"{record.base}..HEAD"], cwd=workspace, env=None, timeout=30.0, effect="compute")
     if ahead.strip() in ("", "0"):
         return None
-    _, head = await _governed_run(["git", "rev-parse", "HEAD"], cwd=workspace, env=None, timeout=30.0,
+    _, head = await _governed_run(["git", "-c", "core.fsmonitor=false", "rev-parse", "HEAD"], cwd=workspace, env=None, timeout=30.0,
                                   effect="compute")
     file = fault.call.file
-    _, before = await _governed_run(["git", "show", f"{record.base}:{file}"], cwd=workspace, env=None, timeout=30.0,
+    _, before = await _governed_run(["git", "-c", "core.fsmonitor=false", "show", f"{record.base}:{file}"], cwd=workspace, env=None, timeout=30.0,
                                     effect="compute")
     from core.self_modification.where_a_fault_lies import NotReadNow
 

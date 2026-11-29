@@ -272,7 +272,7 @@ def test_a_worker_started_by_spawn_is_counted_among_her_workers(monkeypatch):
             return self._cmdline
 
     children = [Child(222, ["python", "-B", "-c", "from multiprocessing.spawn import spawn_main; spawn_main(tracker_fd=11)"]),
-                Child(333, ["git", "status"])]
+                Child(333, ["git", "-c", "core.fsmonitor=false", "status"])]
     monkeypatch.setattr(governor, "_iter_managed_runtime_processes", lambda: iter(()))
     monkeypatch.setattr(governor._proc, "children", lambda recursive=True: children)
     assert governor._worker_pids_in_the_tree() == frozenset({222})

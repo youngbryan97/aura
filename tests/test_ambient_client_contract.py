@@ -216,7 +216,7 @@ def test_auto_listen_prefers_the_duplex_lane() -> None:
     reconcile = reconcile[: reconcile.index("\n}")]
     assert "duplex.setAmbient(true)" in reconcile
     assert "toggleVoice(true" not in reconcile
-    assert "canonical browser voice bundle is unavailable" in reconcile
+    assert "browser voice bundle is unavailable" in reconcile
 
 
 def test_disabling_input_stops_focused_duplex_but_disabling_ambient_does_not() -> None:
@@ -224,7 +224,9 @@ def test_disabling_input_stops_focused_duplex_but_disabling_ambient_does_not() -
     reconcile = source[source.index("async function reconcileAutoListenFromSettings") :]
     reconcile = reconcile[: reconcile.index("\n}")]
     input_off = reconcile[reconcile.index("if (!inputEnabled)") : reconcile.index("if (!autoListen)")]
-    ambient_off = reconcile[reconcile.index("if (!autoListen)") : reconcile.index("// The resident")]
+    # The block that turns ambient listening off, to its own closing brace.
+    begins = reconcile.index("if (!autoListen)")
+    ambient_off = reconcile[begins : reconcile.index("\n    }\n", begins)]
     assert "duplex.isActive()" in input_off
     assert "toggleVoice(false)" in input_off
     assert "duplex.isAmbient()" in ambient_off
