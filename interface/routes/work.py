@@ -168,7 +168,11 @@ async def say(work_id: str, said: Said, _: None = Depends(_require_internal)) ->
 
 @router.post("/work/{work_id}/{what}")
 async def told(work_id: str, what: str, _: None = Depends(_require_internal)) -> JSONResponse:
-    """Hold a work, let it go on, or stop it; or open what it made."""
+    """Hold a work, let it go on, or stop it; open what it made; or go on with a work that has ended with some of it failing."""
+    if what == "again":
+        from interface.routes.chat_carrying_out import gone_on_with
+
+        return JSONResponse({"what": await gone_on_with(work_id)})
     work = _the(work_id)
     if what == "hold":
         work.hold()

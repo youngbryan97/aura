@@ -33,6 +33,7 @@ from core.making import design as how
 from core.making import her_own_mends as own
 from core.making.code_parts import BEFORE, assembled, each_test_in, patched, python_patched
 from core.making.design import (
+    Adds,
     Asked,
     Design,
     Rule,
@@ -252,7 +253,7 @@ class _Maker:
                 continue
             was = wrong
             wrong = left_out(got)
-            got = with_every_ask(got, asks)
+            got = with_every_ask(got, await self._what_adds(asks, got))
             got = with_an_icon(got)
             got.rules = in_proportion(got, asks)
             got.rules = await asyncio.to_thread(self._not_the_windows, got)
@@ -522,6 +523,7 @@ class _Maker:
 
     async def gone_on_with(self) -> None:
         """A program as it was kept: what fails of it mended, and what of it was not built yet built."""
+        await self.asks_of_the_whole_let_go()
         await self.mended()
         await self.built()
 
@@ -1055,6 +1057,49 @@ class _Maker:
     def her_own(self) -> set[str]:
         """The rules of it that were hers, from what she would change of it as she looked at it, and not anybody's asking."""
         return {str(c).strip() for c in self.last_view.get("would_change") or []} | set(self._hers)
+
+    async def _what_adds(self, asks: list[str], design: Design) -> list[str]:
+        """Of what they asked, what the design made no rule of and that asks for something its rules do not already make so,
+        with what it did make rules of. A design leaves out of its rules what is not a thing to be so of the program: LIVE 28
+        November 2026 "could you finish it, so that everything in it works" was put in as a rule of two programs in their own
+        words all the same, and the check written for it failed in both."""
+        from core.understanding.carriers.finding import quoted_in
+
+        left = [ask for ask in asks if not any(rule.of and (quoted_in(ask, rule.of) or quoted_in(rule.of, ask)) for rule in design.rules)]
+        if not left:
+            return asks
+        read = await self.ask("A program's rules:\n" + "\n".join(f"- {rule.says}" for rule in design.rules)
+                              + "\n\nAsked of it, with no rule of its own:\n" + "\n".join(f"{n}. {ask}" for n, ask in enumerate(left, 1))
+                              + "\n\nFor each thing asked, in order: does it ask for something about the program that is not so already when "
+                              "every one of its rules holds?", Adds, 200)
+        adds = list(read.adds) if isinstance(read, Adds) else []
+        if len(adds) != len(left):
+            return asks  # not read: what was asked stays, as before
+        whole = [ask for ask, more in zip(left, adds, strict=True) if not more]
+        if whole:
+            self.work.says("What is asked of all of it is what every check holding is, and no rule of its own: " + "; ".join(whole)[:400] + ".")
+        return [ask for ask in asks if ask not in whole]
+
+    async def asks_of_the_whole_let_go(self) -> None:
+        """Rules a program was given in the words of what was asked, where what was asked is of the whole of it: let go of with
+        their tests (_what_adds). A program made before 28 November 2026 may have one."""
+        design = self.design
+        if design is None:
+            return
+        verbatim = [rule.says for rule in design.rules if rule.of and rule.of == rule.says]
+        if not verbatim:
+            return
+        others = design.model_copy(update={"rules": [rule for rule in design.rules if rule.says not in verbatim]})
+        kept = set(await self._what_adds(verbatim, others))
+        says = {said for said in verbatim if said not in kept}
+        if not says:
+            return
+        before, found = each_test_in(self.parts.tests)
+        self.parts.tests = "\n\n".join([*([before.strip()] if before.strip() else []), *(f"{text};" for name, text in found if rule_of(name) not in says)]).strip()
+        design.rules = [rule for rule in design.rules if rule.says not in says]
+        self.has = [rule for rule in self.has if rule not in says]
+        self.trial = await self.tried(what="Trying it without rules for what was asked of all of it")
+        await self.kept()
 
     async def her_own_that_do_not_hold_let_go(self) -> None:
         """What she would have changed of it and does not hold once it has been mended, let go of, with its tests: what was asked

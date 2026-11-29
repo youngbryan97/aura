@@ -8721,6 +8721,12 @@ needs her 27B free (her app down, or her app's own influence trials).
       now keeps its best version by the tests it was tried with. When the work is stopped, ends, or waits for her model,
       the program goes back to that version if it holds more of its checks. A version from before the tests changed is
       first tried by the tests it has now (`tests/test_making_programs.py`).
+    - 28 November, evening, Bryan: "14 of 14 need to pass every check and the program needs to be stronger itself". Two of her
+      fourteen kept programs held every check. "could you finish it, so that everything in it works" had been put into two of
+      them as a rule in its own words, and the check written for it failed in both. An ask the design makes no rule of now
+      becomes one only where her model reads it as asking something the rules do not already make so. A program mended
+      lets go of such a rule and its test. A work that ended with checks failing can be gone on with from the Work panel,
+      with nothing new asked of it (`tests/test_going_on_with_a_work_asks_nothing_new.py`).
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her

@@ -106,7 +106,7 @@
       ${wide ? '<nav class="wb-rail" aria-label="Her works"><h2>Work</h2><div class="wb-works"></div></nav>' : ''}
       <section class="wb-main">
         <header class="wb-top"><button type="button" class="wb-switch" aria-haspopup="listbox" aria-expanded="false"${wide ? ' disabled' : ''}><span class="wb-head-thumb"></span><span class="wb-head-text"><span class="wb-title"></span><span class="wb-sub"></span></span>${wide ? '' : `<span class="wb-switch-chev">${icon('chevron')}</span>`}</button><span class="wb-state"><i></i><span></span></span>
-          <button data-do="hold" class="wb-quiet" title="Hold it where it is">${icon('hold')}</button><button data-do="open" class="wb-quiet" title="Open what it made">${icon('open')}</button>${wide ? '' : `<button data-do="wide" class="wb-quiet" title="Open in a window of its own">${icon('wide')}</button>`}</header>
+          <button data-do="hold" class="wb-quiet" title="Hold it where it is">${icon('hold')}</button><button data-do="open" class="wb-quiet" title="Open what it made">${icon('open')}</button><button data-do="again" class="wb-quiet" title="Go on with it until every check holds" hidden>${icon('again')}</button>${wide ? '' : `<button data-do="wide" class="wb-quiet" title="Open in a window of its own">${icon('wide')}</button>`}</header>
         ${wide ? '' : '<div class="wb-menu" role="listbox" aria-label="Her works" hidden></div><div class="wb-tabs" role="tablist"></div>'}
         <div class="wb-session" data-view="session"><div class="wb-log" role="log" aria-live="off"></div></div>
         <button class="wb-latest" hidden>${icon('down')}Latest</button>
@@ -186,7 +186,7 @@
         into().appendChild(card('code', `${was ? 'Changed' : 'Wrote'} <b>${esc(h.name)}</b>`, `<span class="plus">+${d.added}</span>${d.gone ? ` <span class="minus">−${d.gone}</span>` : ''}`, () => (was ? drawnDiff(d, h.language) : `<pre class="wb-code">${lit(h.code || '', h.language)}</pre>`)));
       },
       tried(h) {
-        const bad = (h.results || []).filter((r) => !r.ok); const before = new Map(checks.map((r) => [r.name, r.ok])); checks = (h.results || []).slice();
+        const bad = (h.results || []).filter((r) => !r.ok); const before = new Map(checks.map((r) => [r.name, r.ok])); checks = (h.results || []).slice(); drawAgain();
         const gained = checks.filter((r) => r.ok && before.get(r.name) === false).length, lost = checks.filter((r) => !r.ok && before.get(r.name) === true).length;
         const c = card('tried', esc(h.title), `${gained ? `<span class="plus">+${gained}</span> ` : ''}${lost ? `<span class="minus">−${lost}</span> ` : ''}<b>${h.good}</b> of ${h.of} hold`, () => `<ul class="wb-checks">${bad.slice(0, 40).map(checkRow).join('')}${bad.length ? '' : '<li class="ok">' + icon('ok') + '<span>Everything it was tried for holds</span></li>'}</ul>`, bad.length > 0 && bad.length < 4);
         c.classList.toggle('all', !bad.length && h.of > 0); c.querySelector('summary').insertAdjacentHTML('beforeend', `<span class="wb-meter"><i style="width:${h.of ? (100 * h.good) / h.of : 0}%"></i></span>`); into().appendChild(c); drawTabs();
@@ -273,9 +273,12 @@
       const label = STATE[w.state] || w.state, going = w.state === 'going' || w.state === 'held';
       const s = $('.wb-state'); s.className = 'wb-state ' + w.state; s.lastElementChild.textContent = label; named(w);
       const hold = $('[data-do=hold]'); hold.innerHTML = icon(w.state === 'held' ? 'go' : 'hold'); hold.title = w.state === 'held' ? 'Let it go on' : 'Hold it where it is'; hold.hidden = !going; $('.wb-stop').hidden = !going;
+      drawAgain();
       if (!going && group && group.el.classList.contains('now')) { group.el.classList.remove('now'); group.el.classList.add('was'); group.icon.innerHTML = icon(w.state === 'done' ? 'done' : 'stop'); group.time.textContent = ''; }
       drawStatus();
     }
+    // A work that ended with some of its checks failing can be gone on with, without anything new asked of it.
+    function drawAgain() { const b = $('[data-do=again]'), w = last; if (b) b.hidden = !w || w.state === 'going' || w.state === 'held' || chosen === OWN || !checks.some((r) => !r.ok); }
     function drawStatus() {
       const w = last, box = $('.wb-status'); if (!w) { box.textContent = ''; return; }
       const n = w.now || {}, now = Date.now() / 1000;
@@ -335,6 +338,7 @@
       const p = e.target.closest('[data-part]'); if (p) { part = p.dataset.part; drawView(); return; }
       const b = e.target.closest('[data-do]'); if (!b) return; const what = b.dataset.do;
       if (!chosen || chosen === OWN) { if (what === 'wide') window.open('/api/workbench', 'aura-workbench', 'width=1360,height=880'); return; }
+      if (what === 'again') { b.hidden = true; await post(`/api/work/${chosen}/again`); if (!source) poll(); return; }
       if (what === 'wide') return void window.open('/api/workbench', 'aura-workbench', 'width=1360,height=880');
       await post(`/api/work/${chosen}/${what === 'hold' && last && last.state === 'held' ? 'go_on' : what}`); if (!source) poll();
     });

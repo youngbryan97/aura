@@ -19,6 +19,11 @@ class Asked(BaseModel):
     put: str = Field("", description="where they want it put, in their words; empty where they say nothing of it")
 
 
+class Adds(BaseModel):
+    adds: list[bool] = Field(default_factory=list, description="for each thing asked, in order, whether it asks for something about "
+                             "the program that is not so already when every one of its rules holds")
+
+
 class Rule(BaseModel):
     says: str = Field(description="one thing that is so when it works, that can be seen to be so")
     of: str = Field("", description="the words of theirs it comes from, copied exactly; empty where it is only what anybody would expect")

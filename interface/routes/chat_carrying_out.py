@@ -334,6 +334,25 @@ async def said_to_work(work_id: str, words: str) -> str:
     return "taken up again" if carrying_out.begin(request, tell=_tell, told=tell_what_it_came_to, asks=ask_them) else "not begun"
 
 
+async def gone_on_with(work_id: str) -> str:
+    """A request whose program does not hold all its checks yet, taken up again as it was, with no words added: what is made
+    is mended, and nothing new is asked of it. Words said to a work are taken as more of what was asked, and became rules of
+    the program; LIVE 28 November 2026 "could you finish it, so that everything in it works" was a rule of two programs, and
+    the check written for it failed in both."""
+    from core.skills.screen_pursuit import _tell
+    from core.understanding import carrying_out
+
+    ledger = get_requests_of_her()
+    request = ledger.get(work_id)
+    if request is None:
+        return "no such request"
+    if carrying_out.is_under_way(request):
+        return "under way"
+    bench = get_workbench().begin(request.id, request.said, request.effect)
+    bench.happened("said", words="Go on with it, until every check of it holds.")
+    return "taken up again" if carrying_out.begin(request, tell=_tell, told=tell_what_it_came_to, asks=ask_them) else "not begun"
+
+
 async def tell_what_it_came_to(request: Request) -> None:
     """Say in the conversation what a request came to: her words on the facts of it, and what was found or made."""
     words = await _her_words(request)
