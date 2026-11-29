@@ -63,6 +63,9 @@ class Asked:
     given_up_after: int = 0
     within_s: float = 5.0
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
+    #: Whether, left open, it is read by her sources in the background (core/cognition/asking_her_sources.py): not
+    #: where her model is a faculty of it already.
+    asks_her_sources: bool = True
 
 
 @dataclass(frozen=True)
@@ -215,7 +218,7 @@ async def ask_her_mind(asked: Asked) -> Heard:
             heard += more
             chosen, why, standing = _weighed(asked, heard, kept)
     result = Heard(asked=asked, answers=heard, chosen=chosen, why=why, standing=standing)
-    if chosen is None and standing:
+    if chosen is None and standing and asked.asks_her_sources:
         # Left open by every faculty she has: she asks her sources, and goes on. How her model reads the choices from
         # what was found is one more view the next time it is asked, weighed with the rest
         # (core/cognition/asking_her_sources.py).

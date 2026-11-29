@@ -1,0 +1,161 @@
+"""She can call on any part of herself in the middle of anything, and which part is a decision of her whole mind
+(core/cognition/invoking_herself.py).
+
+Bryan, 29 November 2026: "Aura needs to be able to invoke herself. strategically. intelligently. thoughtfully. in an
+organized way. and obviously get better at doing so"; "please dont hardcode these exact scenarios".
+"""
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from pydantic import BaseModel
+
+import core.cognition.a_decision_asked_of_her_mind as mind
+import core.cognition.invoking_herself as herself
+from core.cognition.invoking_herself import KIND, AWay, Concern, came_of, considered, her_ways, invoked
+
+pytestmark = pytest.mark.unit
+
+TASK = "doing something in a test"
+
+
+def _way(name: str, what_for: str, found=None, takes_s: float = 0.0, in_tasks=None) -> AWay:
+    async def invoke(concern):
+        await asyncio.sleep(takes_s)
+        return found if found is not None else f"{name} on {concern.kind}"
+    return AWay(name, what_for, invoke, frozenset(in_tasks) if in_tasks else None)
+
+
+@pytest.fixture
+def no_skills(monkeypatch):
+    from core.container import ServiceContainer
+
+    monkeypatch.setattr(ServiceContainer, "get", classmethod(lambda cls, name, default=None: default))
+
+
+@pytest.fixture
+def meaning(monkeypatch):
+    """Her encoder, as directions: each way's purpose and the concern placed where the test says."""
+    placed: dict[str, np.ndarray] = {}
+
+    def vectors(texts):
+        rng = np.random.default_rng(len(texts))
+        return [placed.get(t, rng.standard_normal(32)) for t in texts]
+
+    monkeypatch.setattr("core.cognition.evidence_relevance.vectors_if_ready", vectors)
+    return placed
+
+
+@pytest.fixture
+def her_model(monkeypatch):
+    said: list[str] = []
+
+    async def ask_her_model(prompt, schema, max_tokens, *, router=None):
+        said.append(prompt)
+        return schema(turn_to="", because="nothing here is for it")
+
+    monkeypatch.setattr("core.rebuilding.her_model.ask_her_model", ask_her_model)
+    return said
+
+
+def _ways_for_meaning(placed, concern_text: str, near: str, n: int = 60) -> tuple[AWay, ...]:
+    """As many ways as her map holds tens of: among a few, none can stand out by the bar her readings by meaning use."""
+    rng = np.random.default_rng(3)
+    ways = [_way(f"way {i}", f"what way {i} is for") for i in range(n)]
+    for way in ways:
+        placed[way.what_for] = rng.standard_normal(32)
+    placed[concern_text] = placed[next(w.what_for for w in ways if w.name == near)] + 0.01
+    return tuple(ways)
+
+
+def test_her_ways_are_what_the_task_offers_what_her_cognition_registered_and_every_skill_she_holds(monkeypatch) -> None:
+    from core.container import ServiceContainer
+
+    skills = {"a_skill": SimpleNamespace(description="Does a thing", enabled=True, input_model=None),
+              "off": SimpleNamespace(description="Disabled", enabled=False, input_model=None)}
+    monkeypatch.setattr(ServiceContainer, "get", classmethod(
+        lambda cls, name, default=None: SimpleNamespace(skills=skills) if name == "capability_engine" else default))
+    monkeypatch.setattr(herself, "_WAYS", {"elsewhere": _way("elsewhere", "only in another task", in_tasks=("other",)),
+                                           "anywhere": _way("anywhere", "in any task")})
+    names = [w.name for w in her_ways(Concern("x", "a stall", TASK), offered=(_way("offered", "bound to now"),))]
+    assert names == ["offered", "anywhere", "a_skill"]
+
+
+def test_the_way_whose_purpose_stands_out_as_nearest_is_turned_to(no_skills, meaning, her_model) -> None:
+    concern = Concern("what she is thinking about", "a hard decision", TASK, has_s=5.0)
+    offered = _ways_for_meaning(meaning, concern.what, near="way 4")
+    way, heard = asyncio.run(considered(concern, offered))
+    assert way is not None and way.name == "way 4"
+    assert "what each way is for" in {a.faculty for a in heard.answers}
+    # Her model was not asked: her sense of what each way is for decided it.
+    assert her_model == []
+
+
+def test_where_nothing_stands_out_and_her_model_names_none_she_goes_on_as_she_is(no_skills, meaning, her_model) -> None:
+    concern = Concern("something none of them is for", "a surprise", TASK, has_s=5.0)
+    rng = np.random.default_rng(9)
+    offered = tuple(_way(f"way {i}", f"for {i}") for i in range(60))
+    for way in offered:
+        meaning[way.what_for] = rng.standard_normal(32)
+    meaning[concern.what] = rng.standard_normal(32)
+    way, _heard = asyncio.run(considered(concern, offered))
+    assert way is None and her_model  # her model was asked, and named none
+
+
+def test_a_way_that_took_longer_before_than_she_has_now_is_ruled_out(no_skills, meaning, her_model, monkeypatch) -> None:
+    concern = Concern("what she is thinking about", "a hard decision", TASK, has_s=2.0)
+    offered = _ways_for_meaning(meaning, concern.what, near="way 4")
+    monkeypatch.setattr(herself, "_took", lambda way: 30.0 if way == "way 4" else None)
+    way, heard = asyncio.run(considered(concern, offered))
+    assert way is None or way.name != "way 4"
+    assert "way 4" in {o for a in heard.answers for o in a.rules_out}
+
+
+def test_the_way_turned_to_is_used_within_her_time_and_what_it_came_to_is_learned(
+        no_skills, meaning, her_model, monkeypatch) -> None:
+    monkeypatch.setattr(herself, "_note_took", lambda way, seconds: None)
+    concern = Concern("what she is thinking about", "a hard decision", TASK, has_s=0.3)
+    offered = list(_ways_for_meaning(meaning, concern.what, near="way 4"))
+    offered[4] = _way("way 4", offered[4].what_for, takes_s=5.0)
+    said: list[str] = []
+    turned = asyncio.run(invoked(concern, offered=tuple(offered), say=said.append))
+    # It did not come back in the time she had: she goes on without it, and it is told so.
+    assert turned is not None and turned.way == "way 4" and turned.found is None and turned.took_s < 1.0
+    assert said == ["A hard decision, so I'm turning to way 4."]
+    came_of(turned, False)
+    assert mind.worth_of(KIND, "what each way is for") < 0.5
+
+
+def test_a_skill_is_used_through_her_capability_engine_with_its_form_filled_by_her_model(monkeypatch) -> None:
+    from core.container import ServiceContainer
+
+    class Form(BaseModel):
+        query: str
+
+    executed: list[tuple[str, dict, dict]] = []
+
+    class Engine:
+        skills = {"looking_up": SimpleNamespace(description="Looks something up", enabled=True, input_model=Form)}
+
+        async def execute(self, name, params, context):
+            executed.append((name, params, context))
+            return {"ok": True, "result": "what was found"}
+
+    engine = Engine()
+    monkeypatch.setattr(ServiceContainer, "get", classmethod(
+        lambda cls, name, default=None: engine if name == "capability_engine" else default))
+
+    async def ask_her_model(prompt, schema, max_tokens, *, router=None):
+        assert schema is Form
+        return Form(query="what the concern needs")
+
+    monkeypatch.setattr("core.rebuilding.her_model.ask_her_model", ask_her_model)
+    way = next(w for w in her_ways(Concern("what is this thing?", "something new", TASK)) if w.name == "looking_up")
+    found = asyncio.run(way.invoke(Concern("what is this thing?", "something new", TASK)))
+    assert found == {"ok": True, "result": "what was found"}
+    name, params, context = executed[0]
+    assert name == "looking_up" and params == {"query": "what the concern needs"}
+    assert context["origin"] == "her_own_initiative"

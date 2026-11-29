@@ -1,0 +1,312 @@
+"""She can call on any part of herself, in the middle of anything, when something she is doing calls for it.
+
+Bryan, 29 November 2026: "Aura needs to be able to invoke herself. strategically. intelligently. thoughtfully. in an
+organized way. and obviously get better at doing so"; "the ability to pause for a moment given she knows she has the
+time, consult her wikipedia, the internet (if available), her own models. strategize. run calculations. use her
+amplifiers ... any of her cognitive facilities ... and obviously not just for gameplay but across-the board"; "i dont
+want this to just be 'do autonomous task'. aura needs to have PRESENCE"; "please dont hardcode these exact scenarios".
+
+What something calls for is a concern: what she is thinking about or seeing, the sort of concern it is (a decision
+left open, a surprise, a stall, something new), what she is doing, and how long she has for it. The task raises it
+from its own signals; nothing here knows a task.
+
+Her ways of addressing a concern are read off the build: every skill her capability engine holds, with what it says
+it is for and the form its inputs take, and every way a part of her cognition registers here (``a_way_she_can``).
+Which of them she turns to is itself a decision of her whole mind (core/cognition/a_decision_asked_of_her_mind.py).
+Her sense of what each way is for, by meaning, speaks for those that stand out as nearest the concern. The time she has
+rules out a way that has taken longer before. Her memory of what came of turning to each in concerns of that sort
+weighs them, and her model reads the concern against what each way is for where the rest leave it open. Left open by
+them all, she goes on as she is.
+
+A skill is used through her capability engine, as everything she does on the machine is, so her will and her
+permissions still decide on it. Its inputs are filled in by her model from the concern, in the skill's own form. What
+comes back goes to the task that raised the concern, as what she found; and the task says what came of it
+(``came_of``), so she turns to what helps more, and less to what did not.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+logger = logging.getLogger("Aura.Cognition.InvokingHerself")
+
+__all__ = ["KIND", "AWay", "Concern", "Invoked", "a_way_she_can", "came_of", "considered", "her_ways", "invoked"]
+
+#: The kind of decision turning to a part of herself is, as her whole mind is asked it.
+KIND = "what in her addresses what she is thinking about"
+#: Where how long each way took is kept, so the time she has can be weighed against it.
+KEPT = "how-long-her-ways-take"
+
+
+@dataclass(frozen=True)
+class Concern:
+    """What she is thinking about or seeing, in words; the sort of concern it is; what she is doing; where; and how many
+    seconds she has for it."""
+
+    what: str
+    kind: str
+    task: str = ""
+    situation: Mapping[str, Any] = field(default_factory=dict)
+    has_s: float = 60.0
+
+
+@dataclass(frozen=True)
+class AWay:
+    """A way she has of addressing a concern: what it is for, and how it is turned to. ``in_tasks``, where given, are
+    the tasks it belongs to: a way of looking longer at a board is no way of hers outside one."""
+
+    name: str
+    what_for: str
+    invoke: Callable[[Concern], Awaitable[Any]]
+    in_tasks: frozenset[str] | None = None
+
+
+@dataclass
+class Invoked:
+    """A way she turned to for a concern, what came back, how long it took, and the decision that chose it."""
+
+    concern: Concern
+    way: str
+    found: Any
+    took_s: float
+    heard: Any
+
+
+_WAYS: dict[str, AWay] = {}
+
+
+def a_way_she_can(name: str, what_for: str, *, in_tasks: tuple[str, ...] | None = None
+                  ) -> Callable[[Callable[[Concern], Awaitable[Any]]], Callable[[Concern], Awaitable[Any]]]:
+    """Register a way a part of her has of addressing a concern."""
+
+    def register(invoke: Callable[[Concern], Awaitable[Any]]) -> Callable[[Concern], Awaitable[Any]]:
+        _WAYS[name] = AWay(name, what_for, invoke, frozenset(in_tasks) if in_tasks is not None else None)
+        return invoke
+
+    return register
+
+
+def _engine() -> Any:
+    from core.container import ServiceContainer
+
+    return ServiceContainer.get("capability_engine", default=None)
+
+
+def her_ways(concern: Concern, offered: tuple[AWay, ...] = ()) -> list[AWay]:
+    """Every way she has of addressing ``concern``: those what she is doing offers for it, bound to what it holds now;
+    those her cognition registered that belong to what she is doing; and every skill her capability engine holds and
+    has enabled."""
+    ways = [*offered, *[w for w in _WAYS.values() if (w.in_tasks is None or concern.task in w.in_tasks)
+                        and w.name not in {o.name for o in offered}]]
+    engine = _engine()
+    skills = getattr(engine, "skills", None) if engine is not None else None
+    if isinstance(skills, Mapping):
+        for name, meta in skills.items():
+            description = str(getattr(meta, "description", "") or "").strip()
+            if getattr(meta, "enabled", True) and description and name not in {w.name for w in ways}:
+                ways.append(AWay(str(name), description, _a_skill(str(name))))
+    return ways
+
+
+def _a_skill(name: str) -> Callable[[Concern], Awaitable[Any]]:
+    async def use(concern: Concern) -> Any:
+        from core.rebuilding.her_model import ask_her_model
+
+        engine = _engine()
+        meta = engine.skills[name]
+        form = next((model for model in (getattr(meta, "input_model", None),
+                                         getattr(getattr(meta, "instance", None), "input_model", None),
+                                         getattr(getattr(meta, "skill_class", None), "input_model", None),
+                                         getattr(_the_class(meta), "input_model", None))
+                     if model is not None), None)
+        params: dict[str, Any] = {}
+        if form is not None and hasattr(form, "model_json_schema"):
+            # Her model fills the skill's own form from what she is thinking about; the form holds it to the skill.
+            filled = await ask_her_model(
+                f"What she is doing: {concern.task}\nWhat she is thinking about: {concern.what}\n"
+                f"She is turning to {name}: {meta.description}\nWhat it is to be given:", form, 600)
+            if filled is None:
+                return None
+            params = dict(filled.model_dump())
+        return await engine.execute(name, params, {"origin": "her_own_initiative", "source": "invoking_herself",
+                                                   "objective": concern.what[:300]})
+
+    return use
+
+
+def _the_class(meta: Any) -> Any:
+    """A skill's class, by the module and name it was registered under, where the registry has not loaded it yet."""
+    import importlib
+
+    module_path, class_name = str(getattr(meta, "module_path", "") or ""), str(getattr(meta, "class_name", "") or "")
+    if not module_path or not class_name:
+        return None
+    try:
+        return getattr(importlib.import_module(module_path), class_name, None)
+    # not a failure: a skill whose class cannot be loaded here is used with no form, as the engine allows.
+    except (ImportError, AttributeError, ValueError):
+        return None
+
+
+def _took(way: str) -> float | None:
+    """How long turning to ``way`` has taken her, as its median; None where she has not turned to it."""
+    from core.runtime.what_she_learned import recall
+
+    times = sorted(float(t) for t in ((recall(KEPT) or {}).get(way) or []))
+    return times[len(times) // 2] if times else None
+
+
+def _note_took(way: str, seconds: float) -> None:
+    from core.runtime.what_she_learned import change
+
+    def noted(record: dict[str, Any]) -> dict[str, Any]:
+        record[way] = [*list(record.get(way) or [])[-19:], round(float(seconds), 2)]
+        return record
+
+    change(KEPT, noted)
+
+
+def _asked_of(concern: Concern, ways: list[AWay]) -> Any:
+    from core.cognition.a_decision_asked_of_her_mind import Asked
+
+    return Asked(kind=KIND, options=tuple(w.name for w in ways), key=f"{concern.task}|{concern.kind}",
+                 situation={"task": concern.task, "concern": concern.kind, "what": concern.what,
+                            "has_s": concern.has_s, "ways": {w.name: w.what_for for w in ways}},
+                 within_s=max(1.0, concern.has_s), asks_her_sources=False)
+
+
+async def considered(concern: Concern, offered: tuple[AWay, ...] = ()) -> tuple[AWay | None, Any]:
+    """Which of her ways her whole mind turns to for ``concern``, and what it heard; no way where it leaves it open,
+    and she goes on as she is."""
+    from core.cognition.a_decision_asked_of_her_mind import ask_her_mind
+
+    ways = her_ways(concern, offered)
+    if not ways:
+        return None, None
+    heard = await ask_her_mind(_asked_of(concern, ways))
+    chosen = next((w for w in ways if w.name == heard.chosen), None)
+    return chosen, heard
+
+
+async def invoked(concern: Concern, *, offered: tuple[AWay, ...] = (),
+                  say: Callable[[str], Any] | None = None) -> Invoked | None:
+    """``concern`` considered by her whole mind, and the way it turns to used within the time she has: what came of
+    it, for the task to take up and to say what it came to. None where she goes on as she is, or nothing came back."""
+    began = time.monotonic()
+    way, heard = await considered(concern, offered)
+    if way is None:
+        return None
+    left = concern.has_s - (time.monotonic() - began)
+    if left <= 0:
+        return None
+    if say is not None:
+        say(f"{concern.kind[:1].upper()}{concern.kind[1:]}, so I'm turning to {way.name}.")
+    logger.info("she turns to %s for %s (%s); %.0f s to spare", way.name, concern.kind, concern.what[:160], left)
+    started = time.monotonic()
+    try:
+        found = await asyncio.wait_for(way.invoke(concern), timeout=left)
+    except TimeoutError:
+        _note_took(way.name, time.monotonic() - started)
+        logger.info("%s did not come back in the %.0f s she had", way.name, left)
+        return Invoked(concern, way.name, None, time.monotonic() - started, heard)
+    # not a failure: a way that cannot be used now came to nothing, and is told so by what came of it.
+    except (OSError, RuntimeError, ValueError, TypeError, AttributeError, KeyError) as why:
+        logger.info("%s could not be turned to: %s", way.name, str(why)[:200])
+        return Invoked(concern, way.name, None, time.monotonic() - started, heard)
+    took = time.monotonic() - started
+    _note_took(way.name, took)
+    _publish(concern, way.name, found)
+    return Invoked(concern, way.name, found, took, heard)
+
+
+def came_of(invocation: Invoked | None, good: bool) -> None:
+    """What turning to that way came to, told by the task that turned to it."""
+    if invocation is None or invocation.heard is None:
+        return
+    from core.cognition.a_decision_asked_of_her_mind import came_of_it
+
+    came_of_it(invocation.heard, invocation.way, good)
+
+
+def _publish(concern: Concern, way: str, found: Any) -> None:
+    from core.cognition.a_decision_asked_of_her_mind import _publish as into_the_stream
+
+    into_the_stream("invoking_herself", {"schema": "aura.invoked_herself.v1", "task": concern.task,
+                                         "concern": concern.kind, "what": concern.what[:300], "way": way,
+                                         "found": str(found)[:400]}, f"turned to {way}")
+
+
+# ── how her whole mind weighs her ways ──────────────────────────────────────────────────────────────────────────────
+
+def _register() -> None:
+    from core.cognition.a_decision_asked_of_her_mind import Answer, answers
+
+    @answers("what each way is for", kinds=(KIND,))
+    def by_meaning(asked: Any) -> Answer | None:
+        """For the ways whose purpose stands out, by her encoder, as nearest what she is thinking about: by the rule her
+        readings by meaning share (STANDS_OUT deviations above the mean of every way). The rest it has no view on."""
+        from core.cognition.evidence_relevance import vectors_if_ready
+        from core.intent.capability_by_meaning import STANDS_OUT
+
+        ways = dict(asked.situation.get("ways") or {})
+        names = [o for o in asked.options if o in ways]
+        if len(names) < 2:
+            return None
+        vectors = vectors_if_ready([str(asked.situation.get("what") or ""), *[ways[n] for n in names]])
+        if len(vectors) != len(names) + 1:
+            return None
+        import numpy as np
+
+        matrix = np.asarray(vectors, dtype=np.float64)
+        matrix /= np.linalg.norm(matrix, axis=1, keepdims=True) + 1e-12
+        near = matrix[1:] @ matrix[0]
+        spread = float(near.std())
+        if spread <= 0.0:
+            return None
+        stands = (near - near.mean()) / spread
+        # Standing out by the bar is half her support, and by twice the bar all of it.
+        favours = {n: float(min(1.0, s / (2.0 * STANDS_OUT))) for n, s in zip(names, stands, strict=True)
+                   if s >= STANDS_OUT}
+        return Answer("what each way is for", favours, because="nearest in meaning") if favours else None
+
+    @answers("the time she has", kinds=(KIND,))
+    def in_time(asked: Any) -> Answer | None:
+        """Rules out a way that has taken her longer before than she has now."""
+        has = float(asked.situation.get("has_s") or 0.0)
+        slow = frozenset(o for o in asked.options if (took := _took(o)) is not None and took > has)
+        return Answer("the time she has", rules_out=slow, because=f"{has:.0f} s to spare") if slow else None
+
+    @answers("her model", kinds=(KIND,), costly=True)
+    async def her_model(asked: Any) -> Answer | None:
+        """Her model reads what she is thinking about against what each way is for, and names the one it would turn
+        to, or none, in a form held to the ways themselves."""
+        from typing import Literal
+
+        from pydantic import BaseModel, Field, create_model
+
+        from core.rebuilding.her_model import ask_her_model
+
+        ways = dict(asked.situation.get("ways") or {})
+        names = [o for o in asked.options if o in ways]
+        if not names:
+            return None
+        one = Literal[tuple(names) + ("",)]  # type: ignore[valid-type]
+        form: type[BaseModel] = create_model(
+            "AWayToTurnTo", turn_to=(one, Field(default="", description="The way to turn to, or empty for none.")),
+            because=(str, Field(default="", description="Why, in a sentence.")))
+        read = await ask_her_model(
+            f"What she is doing: {asked.situation.get('task')}\nWhat she is thinking about: {asked.situation.get('what')}\n"
+            f"Seconds she has for it: {asked.situation.get('has_s')}\nHer ways, and what each is for: "
+            f"{json.dumps(ways)[:12000]}", form, 300)
+        chosen = str(getattr(read, "turn_to", "") or "") if read is not None else ""
+        if chosen not in names:
+            return None
+        return Answer("her model", {chosen: 1.0}, because=str(getattr(read, "because", "") or "")[:200])
+
+
+_register()
