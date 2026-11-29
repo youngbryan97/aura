@@ -171,29 +171,42 @@ async def consult(about: str, *, ask: Ask, write: Write, library: Library = her_
     advise of that. Nothing that does not answer holds anything up: what comes back by its time is what was said."""
     read = await ask(f"{about}\n\nWhat would be worth looking up, to make it well?", ToAsk, 500)
     questions = [q for q in (read.questions if isinstance(read, ToAsk) else []) if q.question.strip() and q.search.strip()][:QUESTIONS]
-    said: list[Said] = []
-    for q in questions:
-        try:
-            hits = await asyncio.wait_for(asyncio.to_thread(library, q.search), timeout=LIBRARY_S)
-        except (TimeoutError, OSError, RuntimeError, ValueError) as why:
-            logger.info("Her library was not read for %r: %s", q.search, why)
-            hits = []
-        # What does not answer the question is left on the shelf.
-        kept = await asyncio.to_thread(answering, q.question, [words for _title, _shelf, words in hits]) if hits else []
-        said += [Said(q.question, "library", f"{title} ({shelf})", _short(words)) for (title, shelf, words), keep in zip(hits, kept, strict=True) if keep]
-    if questions:
+
+    # Her library, the web and her own model are asked at once, and none waits on another: the web is pages loading and her model
+    # is writing. MEASURED 29 November 2026, asked one after another they took four of the first five minutes of making a game.
+    async def from_the_library() -> list[Said]:
+        out: list[Said] = []
+        for q in questions:
+            try:
+                hits = await asyncio.wait_for(asyncio.to_thread(library, q.search), timeout=LIBRARY_S)
+            except (TimeoutError, OSError, RuntimeError, ValueError) as why:
+                logger.info("Her library was not read for %r: %s", q.search, why)
+                hits = []
+            # What does not answer the question is left on the shelf.
+            kept = await asyncio.to_thread(answering, q.question, [words for _title, _shelf, words in hits]) if hits else []
+            out += [Said(q.question, "library", f"{title} ({shelf})", _short(words)) for (title, shelf, words), keep in zip(hits, kept, strict=True) if keep]
+        return out
+
+    async def from_the_web() -> list[Said]:
+        if not questions:
+            return []
         try:
             found = await asyncio.wait_for(web([q.search for q in questions]), timeout=WEB_S)
         except (TimeoutError, OSError, RuntimeError, ValueError) as why:
             logger.info("The web was not read: %s", why)
             found = []
         by_search = {q.search: q.question for q in questions}
-        said += [Said(by_search.get(query, query), "web", f"{_short(title, 90)} <{url}>", _short(around)) for query, url, title, around in found if around.strip()]
-    if advice_on:
+        return [Said(by_search.get(query, query), "web", f"{_short(title, 90)} <{url}>", _short(around)) for query, url, title, around in found if around.strip()]
+
+    async def from_her_model() -> list[Said]:
+        if not advice_on:
+            return []
         words = await write(f"{advice_on}\n\nWhat would you advise, as somebody who has made many of these: what makes one feel finished and "
                             "well made, and what is easy to get wrong?", 700)
-        if words.strip():
-            said.append(Said("", "her model", "asked", _short(words, 1600)))
+        return [Said("", "her model", "asked", _short(words, 1600))] if words.strip() else []
+
+    library_said, web_said, model_said = await asyncio.gather(from_the_library(), from_the_web(), from_her_model())
+    said: list[Said] = [*library_said, *web_said, *model_said]
     logger.info("Consulted on %d question(s): %d from her library, %d from the web, %d from her model.", len(questions),
                 sum(s.source == "library" for s in said), sum(s.source == "web" for s in said), sum(s.source == "her model" for s in said))
     return Consulted([q.question for q in questions], said)

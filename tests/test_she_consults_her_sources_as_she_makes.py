@@ -177,3 +177,24 @@ def test_what_her_library_gives_that_does_not_answer_the_question_is_left_on_the
     assert consulting.answering("How should a reading tracker keep its books between uses?", said, vectors) == [True, False]
     assert consulting.answering("How should a reading tracker keep its books between uses?", said, lambda _texts: []) == [True, True], \
         "where her encoder is not there, every passage is read as it was"
+
+
+def test_her_library_the_web_and_her_model_are_asked_at_once(monkeypatch):
+    """MEASURED 29 November 2026: asked one after another, they took four of the first five minutes of making a game. Here the
+    web answers only once her model has begun to write, which it could never do were it waited for first."""
+    from core.making import consulting
+
+    monkeypatch.setattr(consulting, "WEB_S", 2.0)
+    ask, _write, _asked, _written = _her_model(QUESTIONS)
+    writing = asyncio.Event()
+
+    async def write(prompt, _room):
+        writing.set()
+        return "Let the clash show at a glance."
+
+    async def web(queries):
+        await writing.wait()
+        return [(queries[0], "https://example.org/a", "Allergens", "Milk, eggs and peanuts are the most common.")]
+
+    got = asyncio.run(consult("A dinner planner.", ask=ask, write=write, library=lambda _q: [], web=web, advice_on="a dinner planner"))
+    assert [s.source for s in got.said] == ["web", "her model"]
