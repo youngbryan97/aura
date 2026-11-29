@@ -219,3 +219,35 @@ def test_a_working_that_parts_from_the_other_way_is_found_by_the_function_it_cal
     assert [(a.function, a.claims) for a in parted] == [("touches", "the hedgehog takes what it touches")]
     made.trial = Trial(rules=[Result("the hedgehog takes what it touches, worked out another way", True)])
     assert made._workings_that_part() == []
+
+
+@pytest.mark.parametrize("still", [False, True])
+def test_where_nothing_the_player_does_matters_the_design_is_gone_back_to(tmp_path, monkeypatch, still):
+    made = _maker(tmp_path, _Model())
+    first = made.design
+    made.trial = Trial(generic=[Result(maker.PLAY_MATTERS, False, "left alone, it was won after 9.0 seconds")], rules=[Result("a puddle touched ends it", True)])
+    seen: dict[str, object] = {}
+
+    async def designed(before=None, played=""):
+        seen["played"] = played
+        made.design = before.model_copy(update={"rules": [*before.rules, Rule(says="the hedgehog can be steered round a puddle")],
+                                                "controls": [*before.controls, how.Control(input="ArrowUp", does="jump")]})
+        return made.design
+
+    async def tested(rules):
+        seen["tested"] = rules
+
+    async def added_where_it_is_not(rules, words=""):
+        made.trial = Trial(generic=[Result(maker.PLAY_MATTERS, not still, "")], rules=[Result("a puddle touched ends it", True)])
+
+    monkeypatch.setattr(made, "designed", designed)
+    monkeypatch.setattr(made, "tested", tested)
+    monkeypatch.setattr(made, "added_where_it_is_not", added_where_it_is_not)
+    asyncio.run(made.something_to_play_for())
+    assert "left alone, it was won" in seen["played"] and seen["tested"] == ["the hedgehog can be steered round a puddle"]
+    # Kept where the player now has something to play for; put back where they still have not.
+    assert (made.design is first) is still
+    # Once: going back to it again is not what is done next.
+    seen.clear()
+    asyncio.run(made.something_to_play_for())
+    assert seen == {}

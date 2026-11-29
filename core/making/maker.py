@@ -86,6 +86,8 @@ GAINED_NOTHING = 2
 #: How many times a mending writes the program whole again where mending it a part at a time has stopped gaining. LIVE 28
 #: November 2026 a dinner planner's form showed only once Save was pressed, and no mend of a part of it reached that.
 WHOLE_AGAIN = 2
+#: The check of any game that what the player does changes how it goes (frame.js).
+PLAY_MATTERS = "how it is played changes how it goes"
 #: How many rules are tested again at once, and how many of the ways a search finds are tried whole.
 A_FEW_RULES, BELIEVED = 6, 6
 
@@ -231,13 +233,18 @@ class _Maker:
         #: round again (_as_far_as_it_goes).
         self.came_from: dict[str, Any] = {}
         self._rewritten = ""
+        #: Whether its design has been gone back to for want of anything the player does mattering.
+        self._redesigned = False
         self.at_its_end = False
         self.began = time.monotonic()
 
     # ── 1. the design ────────────────────────────────────────────────
 
-    async def designed(self, before: Design | None = None) -> Design | None:
-        self.work.step("Deciding what it is and what has to be so of it" if before is None else "Working what you said into the design")
+    async def designed(self, before: Design | None = None, played: str = "") -> Design | None:
+        """Its design; ``before``, the design it had; ``played``, what playing it showed of that design, where that is why it is
+        designed again."""
+        self.work.step("Deciding what it is and what has to be so of it" if before is None else
+                       "Designing it again, so that what the player does decides how it goes" if played else "Working what you said into the design")
         got_asks = await self.ask(f"Somebody said:\n{self.asked}\n\nWhat do they ask the program to be and do, and where do they want it put?", Asked, 600)
         asks = [a for a in (got_asks.asks if isinstance(got_asks, Asked) else []) if quoted_in(a, self.asked)]
         near_by = await asyncio.to_thread(near, self.asked)
@@ -256,7 +263,9 @@ class _Maker:
             told += await self._what_her_sources_say(f"Somebody asked for a program:\n{self.asked}"
                                                      + (f"\n\nYou have told them of it:\n{self.told}" if self.told else ""))
         if before is not None:
-            told += f"\nIt was designed as:\n{before.model_dump_json()}\n\nWhat they have said since is the last of what they asked. "
+            told += f"\nIt was designed as:\n{before.model_dump_json()}\n\n" + (
+                f"It was made as that design, and played to see what playing it does: {played}. Everything they asked for stays a rule. "
+                if played else "What they have said since is the last of what they asked. ")
         wrong: list[str] = []
         best: Design | None = None
         for _try in range(3):
@@ -422,6 +431,37 @@ class _Maker:
         said = await self.ask(f"{told}\n\n" + (f"Painted as its icon, and it could not be told what it was: {'; '.join(tried)}\n\n" if tried else "") + "What one thing would it be known by?", KnownBy, 200)
         return said.thing if isinstance(said, KnownBy) else ""
 
+    async def something_to_play_for(self) -> None:
+        """Where nothing the player does comes to more than leaving it alone, what is wrong is its design and not its code: the
+        design is gone back to, once, with what playing it showed, and what that changes is built in and kept only where it
+        leaves the game no worse. LIVE 29 November 2026 Hillside's apples were off the one line its hedgehog could roll and its
+        puddles on it; stopping and going, all the player could do, changed nothing of how a run ended, and no mend of its code
+        could have, for what it would take was a control its design did not have."""
+        design = self.design
+        if design is None or design.kind != "game" or self._redesigned:
+            return
+        found = next((r for r in self.trial.generic if r.name == PLAY_MATTERS and not r.ok), None)
+        if found is None:
+            return
+        self._redesigned = True
+        rules = [rule.says for rule in design.rules]
+        was = (self.parts.copy(), self.trial, design, list(self.has))
+        if await self.designed(design, played=found.why) is None or self.design is None:
+            self.design = design
+            return
+        # What is built in is built by its rules: a control with no rule of what it does is not built.
+        new = [rule.says for rule in self.design.rules if rule.says not in rules]
+        if not new:
+            self.design = design
+            return
+        self.work.says("Designed again so that what the player does matters: " + "; ".join(new)[:500] + ".")
+        await self.tested(new)
+        await self.added_where_it_is_not(new)
+        if _worse(self.trial, was[1]) or any(r.name == PLAY_MATTERS for r in self.trial.failing()):
+            self.parts, self.trial, self.design, self.has = was
+            self.work.says("What it was designed again as did not give the player more to do that matters, so it is as it was.")
+        await self.kept()
+
     def _painted_now(self) -> list[str] | None:
         """The pictures it may draw, by name: those designed while they are being painted, those painted once that is over;
         None where nothing paints for it, and what it draws is not held to anything."""
@@ -478,6 +518,7 @@ class _Maker:
             else:
                 await self.added_where_it_is_not(rules)
             await self.kept()
+        await self.something_to_play_for()
         await self.with_what_was_painted()
         await self.worked_out_another_way()
         await self.finished()
