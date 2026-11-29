@@ -112,7 +112,7 @@ def test_a_mend_written_with_what_her_sources_said_keeps_each_question_with_whet
     made = _maker(tmp_path)
     made._consulted_by["a puddle ends it"] = Consulted(["How do runners end?"], [Said("How do runners end?", "web", "a page", "On contact."),
                                                                                Said("", "her model", "asked", "End it on contact.")])
-    made._sources_came_to(made.trial.rules[0], kept=True)
+    asyncio.run(made._sources_came_to(made.trial.rules[0], kept=True))
     assert kept.sources("game") == {"web": (1, 1), "her model": (1, 1)}
 
 
@@ -204,3 +204,11 @@ def test_what_holds_every_check_is_written_better_and_kept_only_where_it_is(tmp_
     # Once for each way it is written; and what is written again as it is, is no try.
     asyncio.run(made.written_better())
     assert kept.how_each_way_has_gone("game")["written better|how well it is written"][0] == 1
+
+
+def test_how_each_way_went_is_written_down_as_it_goes(tmp_path, kept):
+    """Live, 29 November 2026: what was learned of each way of mending was held and never written, for only a kept mend wrote it."""
+    made = _maker(tmp_path)
+    asyncio.run(made._attempted("searched", made.trial.failing(), kept=False, began=0.0))
+    again = what_has_worked.Kept(tmp_path / "what_has_worked.json")
+    assert again.how_each_way_has_gone("game")["searched|a rule of its own"][:2] == (1, 0)

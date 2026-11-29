@@ -477,6 +477,7 @@ class _Maker:
         after = how_well_written(parts.functions)
         kept = not trial.failing() and after.better_than(before)
         get_kept().attempted(kind=design.kind, way="written better", against="how well it is written", kept=kept, seconds=time.monotonic() - began)
+        await asyncio.to_thread(get_kept().keep)
         if kept:
             self.parts, self.trial = parts, trial
             self.work.says(f"Written better, and every check still holds: where {before.said()}, now {after.said()}.")
@@ -890,7 +891,7 @@ class _Maker:
             way = "with her sources" if rule_of(first[0].name) in self._consulted_by and 0.2 + 0.3 * nothing_gained > 0.2 else "written by her model"
             if parts is None:
                 nothing_gained += 1
-                self._attempted(way, failing, kept=False, began=began)
+                await self._attempted(way, failing, kept=False, began=began)
                 continue
             trial = await self.tried(parts, "Trying the mend")
             before, after = self._wrong(self.trial), self._wrong(trial)
@@ -899,10 +900,10 @@ class _Maker:
             if after >= before and (better := await self._the_best_of(parts, before)) is not None:
                 parts, trial = better
                 after = self._wrong(trial)
-            self._attempted(way, failing, kept=after < before, began=began, says=self._said_of_it,
+            await self._attempted(way, failing, kept=after < before, began=began, says=self._said_of_it,
                             broke=[r.name for r in trial.failing() if r.name not in {f.name for f in failing}])
             if way == "with her sources":
-                self._sources_came_to(first[0], kept=after < before)
+                await self._sources_came_to(first[0], kept=after < before)
             if after < before:
                 self.work.says(f"Kept: {len(failing)} things failed before it and {len(trial.failing())} do now"
                                + (", and what was underneath them is put right." if len(trial.failing()) >= len(failing) else "."))
@@ -930,7 +931,7 @@ class _Maker:
             kept = await ways[way](failing)
             # A way that tried nothing (it had searched this code with these tests, or guessed at it) is no try of it.
             if self._trials > trials:
-                self._attempted(way, failing, kept=kept, began=began)
+                await self._attempted(way, failing, kept=kept, began=began)
             if kept:
                 return True
         return False
@@ -940,15 +941,16 @@ class _Maker:
         first = self._first_to_mend(failing)
         return first[0].name if first and first[0] in self.trial.generic else "a rule of its own"
 
-    def _attempted(self, way: str, failing: list[Result], *, kept: bool, began: float, says: str = "", broke: Iterable[str] = ()) -> None:
+    async def _attempted(self, way: str, failing: list[Result], *, kept: bool, began: float, says: str = "", broke: Iterable[str] = ()) -> None:
         """A way of mending tried, kept with how it went, for every program after (core/making/what_has_worked.py)."""
         first = self._first_to_mend(failing)
         if self.design is None or not first:
             return
         get_kept().attempted(kind=self.design.kind, way=way, against=self._against(failing), kept=kept, seconds=time.monotonic() - began,
                              why=f"{first[0].name}: {first[0].why}", says=says, broke=list(broke))
+        await asyncio.to_thread(get_kept().keep)
 
-    def _sources_came_to(self, failing: Result, *, kept: bool) -> None:
+    async def _sources_came_to(self, failing: Result, *, kept: bool) -> None:
         """Whether a mend written with what her sources said of a failure was kept: each question each source answered is kept
         with that, so that the questions that helped are asked again of failures like it."""
         consulted = self._consulted_by.get(rule_of(failing.name))
@@ -957,6 +959,7 @@ class _Maker:
         for said in {(s.question, s.source): s for s in consulted.said}.values():
             get_kept().asked(kind=self.design.kind, why=f"{failing.name}: {failing.why}", question=said.question or "what would you advise",
                              source=said.source, helped=kept)
+        await asyncio.to_thread(get_kept().keep)
 
     async def _written_whole_again(self) -> bool:
         """The program written whole again, its rules and then how it looks, from its design, its tests and what still fails of
