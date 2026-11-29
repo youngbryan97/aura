@@ -1724,3 +1724,14 @@ def test_a_test_read_as_right_against_the_program_as_it_is_is_not_read_again(tmp
     made.parts.functions["initial"] = 'initial() { return { name: "x", items: [] }; }'
     asyncio.run(made._tests_read_again(failing))
     assert len(asked) == 2, "read again once the program has changed"
+
+
+def test_what_its_own_tests_type_into_a_field_is_what_the_checks_of_any_program_fill_it_with():
+    """LIVE 28 November 2026 a run tracker's time field was filled with its placeholder, "MM:SS or H:MM:SS", and with names, and
+    "it can be filled from how it opens" failed for want of a time it could read; its tests typed "30:00"."""
+    from core.making.trying import typed_in
+
+    tests = ('test("a run is saved", t => { t.type("Time", "30:00").type(\'Distance\', "5.0"); t.type("Time", `1:30:00`); '
+             't.type("Time", "30:00"); t.type(label, "x"); t.click("Save"); });')
+    assert typed_in(tests) == {"time": ["30:00", "1:30:00"], "distance": ["5.0"]}
+    assert typed_in("") == {}

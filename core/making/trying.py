@@ -116,6 +116,23 @@ def _script(body: str) -> str:
     return "<script>" + body.replace("</script", "<\\/script") + "</script>"
 
 
+#: A test typing a literal into a field by its label: t.type("Time", "30:00").
+_TYPED = re.compile(r"""\.type\(\s*(["'`])((?:(?!\1).){1,80})\1\s*,\s*(["'`])((?:(?!\3).){0,200})\3\s*\)""")
+
+
+def typed_in(tests: str) -> dict[str, list[str]]:
+    """What a program's own tests type into each of its fields, by the field's label: what a person would put in it, as its
+    tests know it. The checks of any program fill its fields with these first. LIVE 28 November 2026 a run tracker's time
+    field was filled with its placeholder, "MM:SS or H:MM:SS", and with names, and the check that it can be filled from how
+    it opens failed for want of a time it could read; its tests typed "30:00"."""
+    out: dict[str, list[str]] = {}
+    for match in _TYPED.finditer(str(tests or "")):
+        label, value = match.group(2).strip().lower(), match.group(4)
+        if label and value not in out.setdefault(label, []):
+            out[label].append(value)
+    return out
+
+
 def page_of(design: Design, code: str, *, tests: str | None = None, program: str = "", before: str = "", after: str = "",
             pictures: dict[str, str] | None = None) -> str:
     """The program as one page, with its pictures in it; with ``tests``, the page that tries it. ``program`` is the program
@@ -129,7 +146,8 @@ def page_of(design: Design, code: str, *, tests: str | None = None, program: str
     facts = {"name": design.name, "kind": design.kind, "about": design.about,
              "look": {"accent": tokens.get("--accent") or that_can_be_read_on(design.look.accent), "own": "--ground" in tokens},
              "controls": [c.model_dump() for c in design.controls], "ticks": bool(design.moves_by_itself),
-             **({"pictures": pictures} if pictures else {}), **({"designed": design.state} if tests is not None else {})}
+             **({"pictures": pictures} if pictures else {}), **({"designed": design.state} if tests is not None else {}),
+             **({"typed": typed} if tests is not None and (typed := typed_in(tests)) else {})}
     # Its own look, set over the frame's and over the system's light and dark alike: a ground it chose is its ground.
     if tokens:
         style += ":root:root { " + " ".join(f"{name}: {value};" for name, value in tokens.items()) + " }"

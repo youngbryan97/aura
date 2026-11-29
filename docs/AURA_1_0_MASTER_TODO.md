@@ -8734,6 +8734,10 @@ needs her 27B free (her app down, or her app's own influence trials).
       4.8:1 from what it is on, quiet text 4.5:1, and the accent 3:1 from the ground, as WCAG 2.1 asks. A ground it
       chose holds whether the system is light or dark. Measured on 56 grounds and accents, every one stands out as asked
       (`tests/test_a_program_has_a_look_of_its_own.py`).
+    - 29 November: the run tracker's "it can be filled from how it opens" was the check's failure, not the program's. Its time
+      field was filled with its placeholder, "MM:SS or H:MM:SS", or with a name, and no run could be saved. The checks of any
+      program now fill a field first with what the program's own tests type into it ("30:00", "1:30:00"). The run tracker
+      went from 34 to 35 of its 38 checks without a line of it changed.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her
