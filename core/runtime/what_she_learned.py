@@ -21,12 +21,13 @@ import hashlib
 import json
 import logging
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from core.runtime.errors import record_degradation
+from core.runtime.lockdep import checked_lock
 from core.verify import invariant
 
 __all__ = ["forget", "kept_worlds", "named", "recall", "remember", "validate_indexed_state", "TRUST_CARRIED_OVER"]
@@ -56,6 +57,8 @@ TRUST_CARRIED_OVER = 0.5
 #: How much can be kept about any one thing. A record that grows without a
 #: bound is a record nobody reads.
 _MOST_KEPT = 60_000
+#: One change to what she keeps at a time (``change``), wherever it is made from.
+_CHANGING = checked_lock("what_she_learned.changing")
 _INDEXED_TABLES = "_indexed_tables"
 _MISSING = object()
 
@@ -495,6 +498,35 @@ def _retained_structure_invariant() -> tuple:
     assert held["documents"] == source["documents"] and held["layouts"] == source["layouts"], "an unrelated closure was lost"
     assert held["note"] == source["note"] and source["sensors"][0]["axes"] == [1, 2], "validation changed its source"
     return ()
+
+
+def change(world: str, how: Callable[[dict[str, Any]], dict[str, Any] | None]) -> None:
+    """A change to what she keeps of ``world``, read and written as one: ``how`` is given the record as kept and returns
+    it changed, or None to leave it. Changes are applied one at a time, each to the record as the last one left it.
+
+    Called on her event loop, the change is made in a thread and the loop goes on: the disk is never waited on there.
+    An fsync on the loop once froze it for twenty minutes, and LIVE 29 November 2026 her whole mind's record of a
+    decision was written on the loop at the end of every game. A change made in a thread is for whatever reads after it
+    lands; a reader on the loop straight after may read the record as it was.
+    """
+    import asyncio
+
+    def apply() -> None:
+        try:
+            with _CHANGING:
+                changed = how(dict(recall(world) or {}))
+                if changed is not None:
+                    remember(world, changed)
+        except Exception as exc:  # noqa: BLE001 - a change that fails is reported, never raised into a thread
+            record_degradation("what_she_learned", exc, severity="info", action=f"left {named(world)!r} as it was")
+
+    try:
+        loop = asyncio.get_running_loop()
+    # not a failure: called off any loop, the change is made here.
+    except RuntimeError:
+        apply()
+        return
+    loop.run_in_executor(None, apply)
 
 
 def remember(world: str, what: dict[str, Any], *, indexed_tables: Sequence[Mapping[str, Any]] = ()) -> bool:

@@ -115,18 +115,23 @@ def with_what_she_puts_back(goal: str, target_app: str) -> str:
 def _noted(target_app: str, name: str, before: str | None, value: str) -> None:
     """A setting set and read back: put back if it was waiting to be, or, in a game of her practice, its value before
     kept to be put back where nothing is kept for it yet."""
-    from core.runtime.what_she_learned import recall, remember
+    from core.runtime.what_she_learned import change
 
-    held = dict(recall(PUT_BACK) or {})
-    pending = dict(held.get(target_app) or {})
-    if name in pending and float(pending[name]) == float(value):
-        del pending[name]
-    elif FOR_HER_PRACTICE.get() and name not in pending and before is not None and float(before) != float(value):
-        pending[name] = before
-    else:
-        return
-    held[target_app] = pending
-    remember(PUT_BACK, held or {"nothing": {}})
+    for_her_practice = FOR_HER_PRACTICE.get()
+
+    def noted(held: dict[str, Any]) -> dict[str, Any] | None:
+        pending = dict(held.get(target_app) or {})
+        if name in pending and float(pending[name]) == float(value):
+            del pending[name]
+        elif for_her_practice and name not in pending and before is not None and float(before) != float(value):
+            pending[name] = before
+        else:
+            return None
+        held[target_app] = pending
+        return held or {"nothing": {}}
+
+    # Read and written as one, off her event loop: this is noted as she fills in a form.
+    change(PUT_BACK, noted)
 
 
 def note_a_way_on_pressed(keep: dict[str, Any], reading: dict[str, Any], target_app: str = "") -> None:

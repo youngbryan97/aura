@@ -24,11 +24,12 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
-import threading
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
+
+from core.runtime.lockdep import checked_lock
 
 logger = logging.getLogger("Aura.Cognition.ADecisionAsked")
 
@@ -89,7 +90,7 @@ Answerer = Callable[[Asked], "Awaitable[Answer | None] | Answer | None"]
 #: Each faculty's answerer for the kinds it answers, by its name and those kinds: one faculty may answer several kinds
 #: of decision, each its own way.
 _ANSWERERS: dict[tuple[str, frozenset[str] | None], tuple[Answerer, bool, float | None]] = {}
-_LOCK = threading.Lock()
+_LOCK = checked_lock("cognition.a_decision_asked_of_her_mind.answerers")
 
 
 def answers(faculty: str, *, kinds: tuple[str, ...] | None = None, costly: bool = False,
@@ -231,36 +232,40 @@ async def ask_her_mind(asked: Asked) -> Heard:
 def came_of_it(heard: Heard, option: str, good: bool) -> None:
     """What came of taking ``option`` in ``heard``'s decision: kept for that situation, and each faculty that had a view
     on it scored by whether the outcome bore that view out. The grounding faculty's affordances are told too."""
-    from core.runtime.what_she_learned import remember
+    from core.runtime.what_she_learned import change
 
     asked = heard.asked
-    kept = _kept()
-    kind = dict(kept.get(asked.kind) or {})
-    faculties = dict(kind.get("faculties") or {})
-    for answer in heard.answers:
-        support = answer.favours.get(option)
-        ruled = option in answer.rules_out
-        if support is None and not ruled:
-            # Where one option is the right one and this was it, a faculty that spoke for another was wrong.
-            if good and asked.one_right and any(v > 0 for o, v in answer.favours.items() if o != option):
-                right, said = (faculties.get(answer.faculty) or [0, 0])
-                faculties[answer.faculty] = [int(right), int(said) + 1]
-            continue
-        bore_out = (not good) if ruled else ((support > 0) == good if support else None)
-        if bore_out is None:
-            continue
-        right, said = (faculties.get(answer.faculty) or [0, 0])
-        faculties[answer.faculty] = [int(right) + int(bore_out), int(said) + 1]
-    kind["faculties"] = faculties
-    if asked.key:
-        situations = dict(kind.get("situations") or {})
-        here = dict(situations.get(asked.key) or {})
-        came_good, tried = here.get(option) or [0, 0]
-        here[option] = [int(came_good) + int(good), int(tried) + 1]
-        situations[asked.key] = here
-        kind["situations"] = situations
-    kept[asked.kind] = kind
-    remember(KEPT, kept)
+
+    def counted(kept: dict[str, Any]) -> dict[str, Any]:
+        kind = dict(kept.get(asked.kind) or {})
+        faculties = dict(kind.get("faculties") or {})
+        for answer in heard.answers:
+            support = answer.favours.get(option)
+            ruled = option in answer.rules_out
+            if support is None and not ruled:
+                # Where one option is the right one and this was it, a faculty that spoke for another was wrong.
+                if good and asked.one_right and any(v > 0 for o, v in answer.favours.items() if o != option):
+                    right, said = (faculties.get(answer.faculty) or [0, 0])
+                    faculties[answer.faculty] = [int(right), int(said) + 1]
+                continue
+            bore_out = (not good) if ruled else ((support > 0) == good if support else None)
+            if bore_out is None:
+                continue
+            right, said = (faculties.get(answer.faculty) or [0, 0])
+            faculties[answer.faculty] = [int(right) + int(bore_out), int(said) + 1]
+        kind["faculties"] = faculties
+        if asked.key:
+            situations = dict(kind.get("situations") or {})
+            here = dict(situations.get(asked.key) or {})
+            came_good, tried = here.get(option) or [0, 0]
+            here[option] = [int(came_good) + int(good), int(tried) + 1]
+            situations[asked.key] = here
+            kind["situations"] = situations
+        kept[asked.kind] = kind
+        return kept
+
+    # Read and written as one, off her event loop where she is on it: what comes of a decision is told mid-game.
+    change(KEPT, counted)
     _publish("a_decision_came_to", {"schema": "aura.decision_came_to.v1", "kind": asked.kind, "id": asked.id,
                                     "option": option, "good": good}, f"{asked.kind}: {option} {'held' if good else 'failed'}")
     try:
