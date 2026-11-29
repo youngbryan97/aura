@@ -697,6 +697,7 @@ def test_a_branch_is_not_decided_by_a_field_its_function_never_asks_for_and_its_
     code = "({ update(s, e) { if (s.state === \"start\") { s.time = 0; } return s; } })"
     read = many_ways.Read.of(code, {"state": "start", "time": 0, "stars": [{"x": 1}], "acorns": [{"x": 1}]}, ["update"])
     spots = [(w.start, w.end) for w in many_ways.forced(read, dict.fromkeys(read.blocks.values(), 1.0), 0)]
-    named = many_ways.conditions(read, spots, many_ways.Evidence(names=frozenset({"acorns"})))
+    named = many_ways.conditions(read, spots, many_ways.Evidence(names=frozenset({"acorns", "time"})))
     said = " ".join(way.text for way in named)
-    assert "s.stars" not in said and "s.acorns.length" in said and "s.state" in said
+    # Nor by how many of a list there are where the function never reads that list, though the failing tests name it.
+    assert "s.stars" not in said and "s.acorns" not in said and "s.state" in said and "s.time > 0" in said
