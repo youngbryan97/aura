@@ -1185,20 +1185,19 @@ class PersonalityEngine:
             logger.error("Failed to persist evolved persona: %s", e)
             return False
 
+    uses_live_identity = True
+
     def get_personality_prompt(self) -> str:
-        """Get the full system prompt for personality injection.
-        Uses the unified Chimera Soul persona (v4.3).
-        """
-        try:
-            from .aura_persona import AURA_IDENTITY
+        """Render the current guidance for callers that still use a persona prompt."""
+        from core.identity.live_revision import current_identity
+
+        from .aura_persona import AURA_IDENTITY
+
+        identity = current_identity()
+        if identity.revision is None:
             return AURA_IDENTITY
-        except (ImportError, ValueError):
-            try:
-                from .prime_directives import PrimeDirectives
-                return PrimeDirectives.as_system_prompt()
-            except (ImportError, ValueError):
-                return "IDENTITY: You are Aura Luna (Aura for short). Be independent, opinionated, and real."
-    
+        return f"{AURA_IDENTITY}\n\n{identity.spec}"
+
     def get_emotional_context_for_response(self) -> dict[str, Any]:
         """Get current emotional context to influence response generation.
         

@@ -191,6 +191,8 @@ CANONICAL_PRIMITIVE_OWNERS: dict[str, frozenset[str]] = {
     ),
     "file_write_gateway": frozenset(
         {
+            # The live identity owner writes its signed, bounded journal at a fixed state path.
+            "core/identity/live_revision.py",
             # Rigid memory owns one schema-bound snapshot filename beneath
             # its configured state root. Tests inject the root, not a runtime
             # filename or arbitrary payload; writes use a memory-write scope.

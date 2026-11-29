@@ -154,6 +154,8 @@ class CanonicalSelf:
 
     # ── Change Tracking ──────────────────────────────────────────────────
     what_changed_recently: List[SelfModelDelta] = field(default_factory=list)
+    identity_revision_id: str = ""
+    identity_revision_sequence: int = 0
 
     # ── Intention & Coherence ────────────────────────────────────────────
     current_intention: str = "idle"
@@ -192,12 +194,28 @@ class CanonicalSelfEngine:
         Called every cognitive cycle. Rebuilds the canonical self from
         all subsystem sources, detects deltas, and publishes.
         """
+        from core.identity.live_revision import prepare_identity
+
+        active_identity = await prepare_identity()
         prev = self._current
         now = time.time()
+        identity = copy.deepcopy(state.identity)
+        head = active_identity.revision
+        revision_id = prev.identity_revision_id
+        revision_sequence = prev.identity_revision_sequence
+        if head is not None and head.sequence >= revision_sequence:
+            revision_id = head.revision_id
+            revision_sequence = head.sequence
+            if head.reflection:
+                identity.current_narrative = head.reflection
+        elif revision_sequence:
+            identity.current_narrative = prev.identity.current_narrative
 
         # Build the next version
         new_self = CanonicalSelf(
-            identity=copy.deepcopy(state.identity),
+            identity=identity,
+            identity_revision_id=revision_id,
+            identity_revision_sequence=revision_sequence,
             values=self._pull_values(),
             affect=copy.deepcopy(state.affect),
             soma=self._pull_soma(state),
@@ -216,6 +234,11 @@ class CanonicalSelfEngine:
 
         # Detect and record deltas
         tick_deltas = self._compute_deltas(prev, new_self, state)
+        if active_identity.adopted_live and revision_id != prev.identity_revision_id:
+            tick_deltas.append(SelfModelDelta(
+                field_changed="identity.revision", old_value=prev.identity_revision_id,
+                new_value=revision_id, cause=head.source, timestamp=now,
+            ))
         for d in tick_deltas:
             self._deltas.append(d)
         # Trim to rolling window

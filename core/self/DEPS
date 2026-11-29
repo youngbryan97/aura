@@ -33,6 +33,7 @@ include_rules = [
     "+core.fsw",
     # Whose history a kept record is. See core/self/what_came_before.py.
     "+core.identity.entity_key",
+    "+core.identity.live_revision",
     "+core.intent",
     "+core.language",
     "+core.memory",

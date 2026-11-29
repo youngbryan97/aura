@@ -174,6 +174,21 @@ Debugging entry points worth knowing:
 - `get_tracer().write()` — write a Perfetto-loadable trace.
 - `get_memory_infra().diff(a, b).narrative()` — one sentence naming what grew.
 
+### Revising identity while Aura runs
+
+The shipped personality specification is `core/identity/personality_spec.txt`.
+To change a running installation, save a UTF-8 text file at
+`identity/personality_spec.txt` under its state root. Removing this override
+restores the shipped specification on the next admission. If the file is
+invalid, the runtime keeps the last verified version.
+
+The same process signs accepted revisions with its entity key and saves them
+to `identity/live_revisions.json`. Self-authored revisions from autonomous
+research go through UnifiedWill before that write. A turn uses the identity
+it took at admission until the turn ends. The owner-only `/api/self/measured`
+route reports the active revision, its predecessor, and whether this process
+adopted it after startup.
+
 ## Adding to this
 
 Each discipline is a registry with a declaration site, not a framework:

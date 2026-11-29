@@ -1140,6 +1140,10 @@ class AuraKernel(_TicksAndShutsDown):
             )
             logger.debug("Kernel continuity objective scrub failed: %s", exc)
 
+        from core.identity.live_revision import bind_identity, prepare_identity
+
+        identity = await prepare_identity()
+
         # [PRIORITY PREEMPTION] Signal that a user-facing tick is waiting.
         # Background ticks check this flag between phases and yield early.
         if priority:
@@ -1161,7 +1165,8 @@ class AuraKernel(_TicksAndShutsDown):
                 )
             return None
 
-        return await self._tick_body(objective, priority, turn_origin, state)
+        with bind_identity(identity):
+            return await self._tick_body(objective, priority, turn_origin, state)
 
     async def _trace_the_tick(self, objective: str, response: Any) -> None:
         """Issue #42: the structured thought trace for one tick, graded by what happened."""

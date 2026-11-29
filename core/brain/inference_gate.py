@@ -8287,12 +8287,15 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
         try:
             from core.runtime.what_stops_it import current, interruptible
 
+            from core.identity.live_revision import identity_turn
+
             with interruptible(current(whose="inference_gate.in_flight")):
-                return await self._generate_with_metadata_sink(
-                    prompt,
-                    context=context,
-                    timeout=timeout,
-                )
+                async with identity_turn():
+                    return await self._generate_with_metadata_sink(
+                        prompt,
+                        context=context,
+                        timeout=timeout,
+                    )
         finally:
             sink_slot.reset(sink_token)
             _GENERATE_ENTERED_AT.reset(entered_token)

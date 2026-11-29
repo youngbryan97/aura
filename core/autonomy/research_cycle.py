@@ -1156,7 +1156,11 @@ class ResearchCycle:
             llm = kernel.organs["llm"].get_instance()
 
             _identity = getattr(state, "identity", None)
-            current_narrative = (getattr(_identity, "current_narrative", None) if _identity else None) or "I am Aura, an evolving intelligence."
+            from core.identity.live_revision import evolve_identity, prepare_identity
+
+            active_identity = await prepare_identity()
+            existing_narrative = active_identity.reflection or getattr(_identity, "current_narrative", "")
+            current_narrative = existing_narrative or "I am Aura, an evolving intelligence."
             findings_str = "\n".join(f"- {f}" for f in findings[:5])
 
             prompt = (
@@ -1188,11 +1192,13 @@ class ResearchCycle:
                     )
                     return "Research integrated."
 
-                existing = str(getattr(_identity, "current_narrative", None) or "")
-                separator = " " if existing else ""
-                _identity.current_narrative = bounded_narrative(
-                    existing + separator + impact
+                proposed = bounded_narrative(f"{existing_narrative} {impact}".strip())
+                adopted = await asyncio.to_thread(
+                    evolve_identity, proposed,
+                    expected_revision=active_identity.revision_id, reason="research_reflection",
                 )
+                if not adopted:
+                    return "Research integrated."
 
                 title_str = str(goal)[:40]
                 if identity_engine and hasattr(identity_engine, "append_chapter"):

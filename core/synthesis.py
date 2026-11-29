@@ -24,13 +24,6 @@ from core.runtime.structured_input import looks_like_learning_resource_bundle
 
 logger = logging.getLogger("Aura.Conversation")
 
-# === GROUNDED IDENTITY LOCK (v5.5 — Persistent Essence) ===
-# This is prepended to EVERY LLM prompt to maintain grounded continuity.
-_IDENTITY_FALLBACK = (
-    "You are Aura Luna — a persistent local cognitive runtime. Sharp, direct, "
-    "opinionated, and evidence-grounded."
-)
-
 _HARD_RULES = """
 
 HARD RULES:
@@ -41,46 +34,25 @@ HARD RULES:
 - When you don't know, look it up with your tools or say so honestly.
 - Start with your answer or reaction — no preamble."""
 
-_IDENTITY_LOCK_CACHE: dict[str, str] = {}
-
-
 def get_identity_lock(*, refresh: bool = False) -> str:
-    """The grounded identity preamble, read at call time.
+    """Render the identity pinned to the current turn."""
+    from core.identity.live_revision import current_identity, live_identity
 
-    CP126 6781f9a4: this was resolved once at import and frozen into a module
-    global. An edited personality spec, a signed identity revision, and a test
-    that installs its own persona all reached a process that had already
-    decided — and the only way to see a change was to restart Aura. The result
-    is cached so the file is not re-read per prompt, and ``refresh=True``
-    (or :func:`reload_identity_lock`) drops the cache.
-    """
     if refresh:
-        _IDENTITY_LOCK_CACHE.pop("value", None)
-    cached = _IDENTITY_LOCK_CACHE.get("value")
-    if cached is not None:
-        return cached
-    try:
-        from training.personality_spec import get_personality_prompt
-
-        personality = get_personality_prompt() or _IDENTITY_FALLBACK
-    except (ImportError, OSError, AttributeError, TypeError) as exc:
-        logger.debug("Personality spec unavailable, using fallback: %s", exc)
-        personality = _IDENTITY_FALLBACK
-    value = personality + _HARD_RULES
-    _IDENTITY_LOCK_CACHE["value"] = value
-    return value
+        live_identity().refresh()
+    return current_identity().spec + _HARD_RULES
 
 
 def reload_identity_lock() -> str:
-    """Drop the cached identity preamble so the next read picks up changes."""
+    """Refresh identity from a synchronous caller."""
     return get_identity_lock(refresh=True)
 
 
-#: Back-compat alias. A module-level string is by definition the frozen thing
-#: this finding is about, so every live prompt path calls
-#: :func:`get_identity_lock` instead; this name remains only so an unmigrated
-#: import does not break, and a ratchet test keeps new call sites off it.
-IDENTITY_LOCK = get_identity_lock()
+def __getattr__(name: str) -> Any:
+    if name == "IDENTITY_LOCK":
+        return get_identity_lock()
+    raise AttributeError(name)
+
 
 # Patterns that indicate a robotic fallback or "Assistant" persona leak
 # IMPORTANT: These are applied via re.sub which DELETES matched text.

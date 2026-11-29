@@ -117,6 +117,9 @@ class _BuildsAndFitsThePrompt:
             _record_inference_degradation,
         )
 
+        from core.identity.live_revision import current_identity
+
+        identity = current_identity()
         now = time.monotonic()
         base = ""
         state = None
@@ -133,6 +136,8 @@ class _BuildsAndFitsThePrompt:
             )
             if state is not None:
                 state_key = self._identity_prompt_cache_key(state)
+                if state_key is not None:
+                    state_key += (identity.spec,)
         except _INFERENCE_RECOVERABLE_ERRORS as exc:
             _record_inference_degradation(
                 exc,

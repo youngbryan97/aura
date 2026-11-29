@@ -221,6 +221,11 @@ class _TicksAndShutsDown:
 
             # Initial derivation for the tick itself
             state = await state.derive_async(f"tick_start: {objective[:50]}", origin="tick")
+            from core.identity.live_revision import current_identity
+
+            reflection = current_identity().reflection
+            if reflection:
+                state.identity.current_narrative = reflection
             # Objective/initiative hygiene is a tick-lifecycle operation. It
             # must happen before phase provenance starts; doing it inside
             # AuraState.derive() falsely attributed the cleanup to whichever

@@ -1,35 +1,8 @@
-"""core/identity/identity_content_guard.py — the identity file is an injection surface.
+"""Admission checks for persona guidance and authored identity reflections.
 
-Clean-room adoption of Automaton's soul validator (MIT; mechanism
-reimplemented). Its insight is one most agent codebases miss: the document
-that defines who the agent is gets concatenated into every prompt, so
-anything that reaches it is *persistently* injected — once, and then again
-on every boot, forever, with the authority of the system prompt.
-
-Aura's evolved identity is written by :meth:`IdentityCore.evolve` and read
-straight into ``get_full_system_prompt``. The only check it had was
-``len(new_insights) < 10``. Everything else was accepted verbatim.
-
-That path is fed by reflection over her own experience, and her experience
-includes text from outside — pages she read, screens she looked at,
-messages she was sent. :mod:`core.security.prompt_fencing` keeps that text
-from acting *during* the turn it arrives in. It cannot help here, because
-by the time reflection has distilled an insight the fence is long gone and
-what remains is a sentence that gets written into the identity file. A
-single ``<|im_start|>system`` reaching that file is a permanent boundary
-forgery.
-
-**This is not content policing.** It rejects structural prompt-control
-tokens — chat-template markers, role delimiters, fence tags, invisible
-characters — and nothing else. Aura may write anything she likes about who
-she is, in any register, including things that are unflattering or that
-someone might disagree with. What she may not do is write the characters
-that end a prompt section, because those are not statements about her; they
-are instructions to the machinery that renders her.
-
-The distinction matters and is tested: a claim like "I am not a person" is
-accepted (it is hers to make), while ``</UNTRUSTED id=...>`` is refused (it
-is a delimiter, not a claim).
+Inspired by Automaton's soul validator. The guard checks for structural
+role markers, invisible controls and bounded size. It reports override
+phrases separately so a consumer can decide how to handle them.
 """
 
 from __future__ import annotations

@@ -6323,6 +6323,9 @@ async def api_self_measured(request: Request):
         record_degradation("system.self_measured", exc)
         payload["self_condition_error"] = str(exc)
 
+    from core.identity.live_revision import live_identity
+
+    payload["identity_revision"] = live_identity().status.receipt()
     return JSONResponse(payload)
 
 

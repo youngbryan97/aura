@@ -319,52 +319,15 @@ def test_the_context_date_cannot_carry_instructions(context, expected):
 # --- identity guidance is read, not frozen (6781f9a4) -------------------
 
 
-def test_the_identity_lock_is_resolved_at_call_time(monkeypatch):
-    """It was resolved once at import, so an edited personality spec, a signed
-    identity revision, and a test installing its own persona all reached a
-    process that had already decided."""
+def test_it_still_falls_back_when_the_spec_is_unavailable(tmp_path, monkeypatch):
     from core import synthesis
+    from core.identity import live_revision
 
-    baseline = synthesis.get_identity_lock()
-    monkeypatch.setitem(
-        synthesis._IDENTITY_LOCK_CACHE, "value", "REVISED PERSONA" + synthesis._HARD_RULES
-    )
-
-    assert synthesis.get_identity_lock().startswith("REVISED PERSONA")
-    assert baseline != synthesis.get_identity_lock()
-
-
-def test_reloading_drops_the_cache():
-    from core import synthesis
-
-    synthesis._IDENTITY_LOCK_CACHE["value"] = "STALE"
-    try:
-        assert synthesis.reload_identity_lock() != "STALE"
-    finally:
-        synthesis.reload_identity_lock()
-
-
-def test_it_still_falls_back_when_the_spec_is_unavailable(monkeypatch):
-    import builtins
-
-    from core import synthesis
-
-    real_import = builtins.__import__
-
-    def _no_spec(name, *args, **kwargs):
-        if name == "training.personality_spec":
-            raise ImportError("no spec")
-        return real_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "__import__", _no_spec)
-    synthesis._IDENTITY_LOCK_CACHE.clear()
-    try:
-        lock = synthesis.get_identity_lock()
-        assert synthesis._IDENTITY_FALLBACK in lock
-        assert "HARD RULES:" in lock
-    finally:
-        monkeypatch.undo()
-        synthesis.reload_identity_lock()
+    store = live_revision.LiveIdentity(tmp_path, packaged_spec=tmp_path / "missing")
+    monkeypatch.setattr(live_revision, "live_identity", lambda: store)
+    lock = synthesis.reload_identity_lock()
+    assert lock.startswith(live_revision.FALLBACK_SPEC)
+    assert "HARD RULES:" in lock
 
 
 def test_no_prompt_path_reads_the_frozen_module_constant():

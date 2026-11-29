@@ -318,3 +318,7 @@ class BootIdentityMixin:
         ServiceContainer.register_instance("personality_engine", personality)
         ServiceContainer.register_instance("personality", personality)
         logger.info("Personality Engine RESTORED & Hooked")
+
+        from core.identity.live_revision import prepare_identity
+
+        await prepare_identity()

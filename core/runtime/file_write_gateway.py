@@ -1487,6 +1487,7 @@ class FileWriteGateway:
         schema_version: int,
         schema_name: str | None = None,
         indent: int | None = 2,
+        power_safe: bool = False,
         source: str = "unknown",
     ) -> None:
         target = _coerce_target(path)
@@ -1502,6 +1503,7 @@ class FileWriteGateway:
             schema_version=schema_version,
             schema_name=schema_name,
             indent=indent,
+            power_safe=power_safe,
         )
 
     async def write_json_async(

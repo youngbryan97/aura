@@ -29,6 +29,7 @@ Hierarchy: UnifiedWill > AuthorityGateway > ExecutiveCore > SubstrateAuthority (
 | Concern | Owner | File |
 |---------|-------|------|
 | Canonical identity | `CanonicalSelf` | `core/self/canonical_self.py` |
+| Live identity revisions | `LiveIdentity` | `core/identity/live_revision.py` |
 | Affect / emotion | `AffectFacade` | `core/affect/affect_facade.py` |
 | Conversation history | `RobustOrchestrator` | `core/orchestrator/main.py` |
 | Episodic memory | `EpisodicMemory` | `core/memory/episodic_memory.py` |

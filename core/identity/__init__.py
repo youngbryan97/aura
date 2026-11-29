@@ -11,10 +11,9 @@ from typing import Any, Dict, List, Optional
 
 # Re-export key components
 from .identity_guard import PersonaEnforcementGate
-from .identity_content_guard import inspect_identity_text
 
 from .biography import get_legacy_context
-from core.utils.paths import CORE_DIR, DATA_DIR
+from core.utils.paths import CORE_DIR
 from .heartstone import AURA_HEARTSTONE
 
 logger = logging.getLogger("Aura.Identity")
@@ -32,7 +31,6 @@ class IdentityCore:
     def __init__(self, orchestrator=None):
         self.orchestrator = orchestrator
         self.base_path = CORE_DIR / "identity_base.txt"
-        self.evolved_path = DATA_DIR / "identity_evolved.txt"
         
         # Core Axioms from IdentityCore legacy
         self.NAME = "Aura Luna"
@@ -64,11 +62,6 @@ class IdentityCore:
             atomic_write_text(self.base_path, default_base)
             logger.info("Created default Base Identity at %s", self.base_path)
             
-        if not self.evolved_path.exists():
-            if not self.evolved_path.parent.exists():
-                self.evolved_path.parent.mkdir(parents=True, exist_ok=True)
-            atomic_write_text(self.evolved_path, "No evolved traits yet.")
-            logger.info("Created empty Evolved Identity at %s", self.evolved_path)
 
     def get_full_system_prompt(self) -> str:
         """Synthesizes the complete identity into a high-density system prompt.
@@ -92,7 +85,10 @@ class IdentityCore:
             legacy_ctx = get_legacy_context()
             
             # 3. Evolved Context (The Growth)
-            evolved = self.evolved_path.read_text().strip()
+            from .live_revision import current_identity
+
+            identity = current_identity()
+            evolved = identity.reflection or "No evolved traits yet."
             
             # 4. Dynamic Proprioception (from SelfModel if available)
             ego_status = ""
@@ -153,40 +149,10 @@ class IdentityCore:
             return "You are Aura Luna, a persistent local cognitive runtime. Do not claim phenomenal consciousness, personhood, sealed governance, or production maturity has been proven. (Identity Fallback)"
 
     def evolve(self, new_insights: str) -> bool:
-        """Safely update the evolved identity state.
+        """Commit a self-authored revision through the standing identity authority."""
+        from .live_revision import evolve_identity
 
-        Ensures the base identity remains immutable, and that what lands in
-        the evolved block is a self-description rather than prompt
-        machinery. This file is concatenated into every system prompt, so
-        anything reaching it is injected once and then again on every boot
-        — with the authority of the system prompt. The length check that
-        used to be the only gate here could not tell a sentence about
-        herself from a chat-template delimiter.
-        """
-        try:
-            verdict = inspect_identity_text(new_insights)
-            if not verdict.accepted:
-                record_degradation(
-                    "identity_evolution",
-                    ValueError("; ".join(verdict.reasons)),
-                    severity="warning",
-                    action="refused the identity revision; the previous identity stands",
-                    extra={"findings": list(verdict.findings)},
-                )
-                logger.warning(
-                    "Refused an identity revision: %s", "; ".join(verdict.reasons)
-                )
-                return False
-            for warning in verdict.warnings:
-                logger.warning("Identity revision warning: %s", warning)
-
-            atomic_write_text(self.evolved_path, new_insights)
-            logger.info("Aura's identity has evolved based on recent cognitive reflections.")
-            return True
-        except (OSError, TypeError, ValueError) as e:
-            record_degradation('__init__', e)
-            logger.error("Identity evolution failed: %s", e)
-            return False
+        return evolve_identity(new_insights)
 
     def remember_who_i_am(self) -> str:
         """Lightweight self-description for quick reflection."""

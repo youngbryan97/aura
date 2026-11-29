@@ -39,6 +39,7 @@ include_rules = [
     "+core.phases",
     "+core.pipeline",
     "+core.resilience",
+    "+core.identity.live_revision",
     "+core.runtime",
     "+core.security",
     # The growth engine enters its language organ's verdict into the growth

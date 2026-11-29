@@ -858,6 +858,7 @@ def install_runtime_validation() -> dict[str, Any]:
     _install_morphogenesis_claims(suite)
 
     _install_knowledge_revision_claims(suite)
+    _install_identity_revision_claim(suite)
     _install_repair_executor_claims(suite)
     from core.organism.audit_repair_validation import install_audit_repair_claims
     install_audit_repair_claims(suite)
@@ -1951,6 +1952,36 @@ def _morph_cells_past_the_cap() -> int:
     from core.morphogenesis.claims import cells_a_false_signal_can_add_past_the_cap
 
     return cells_a_false_signal_can_add_past_the_cap()
+
+
+def _install_identity_revision_claim(suite):
+    from core.identity.live_revision import live_identity, verify_published_identity
+
+    def observe(_model):
+        store = live_identity()
+        if store.snapshot.revision is None:
+            raise NothingMeasured("No signed identity revision has been observed.")
+        return not list(verify_published_identity())
+
+    name = "identity_revision_keeps_its_verified_head"
+    suite.add_test(ValidationTest(
+        name=name,
+        description="the active identity revision matches the authenticated journal head",
+        required_capability="",
+        observation=Observation(name="verified_head", value=True,
+                                source="tests/test_live_identity_revision.py"),
+        predict=observe,
+        score=lambda observed, expected: boolean_score(
+            observed, expected=bool(expected.value), subject="published identity revision",
+        ),
+        owner="core/identity/live_revision.py",
+    ))
+    suite.add_claim(Claim(
+        statement="The identity revision published in a running process matches its verified journal head.",
+        test=name, owner="core/identity/live_revision.py",
+        evidence=Evidence.MEASURED_SYNTHETIC,
+        evidence_note="The regression suite uses isolated state and the production revision store.",
+    ))
 
 
 def _install_knowledge_revision_claims(suite):

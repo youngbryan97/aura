@@ -2353,7 +2353,9 @@ class CognitiveEngine(_RunsTheThinkingLoop, _AnswersTheDesktopDirectly, _RunsIts
             # question has an answer instead of a claim.
             # A turn of hers (a remark while she watches) answers nobody's words: the floors written to answer a
             # person stand down inside it (core/conversation/session_scope.py).
-            with bind_turn(outcome), her_own_turn_scope(bool((context or {}).get("her_own_turn"))), recording_turn(
+            from core.identity.live_revision import bind_identity, prepare_identity
+
+            with bind_turn(outcome), bind_identity(await prepare_identity()), her_own_turn_scope(bool((context or {}).get("her_own_turn"))), recording_turn(
                 turn_id,
                 phases_available=[phase.__class__.__name__ for phase in self._phases],
             ) as turn_receipt:
@@ -3720,7 +3722,9 @@ class CognitiveEngine(_RunsTheThinkingLoop, _AnswersTheDesktopDirectly, _RunsIts
         owns_outcome = adopted is None
         served: list[str] = []
         try:
-            with bind_turn(outcome):
+            from core.identity.live_revision import bind_identity, prepare_identity
+
+            with bind_turn(outcome), bind_identity(await prepare_identity()):
                 async for token in self._think_stream_within_turn(objective, **kwargs):
                     served.append(token)
                     yield token

@@ -32,6 +32,7 @@ include_rules = [
     "+core.event_bus",
     "+core.exceptions",
     "+core.expression",
+    "+core.governance.authority_gateway",
     "+core.governance_context",
     "+core.health",
     "+core.identity",

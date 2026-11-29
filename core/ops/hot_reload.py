@@ -123,6 +123,7 @@ PROTECTED_MODULES: Set[str] = {
     "core.container",
     "core.config",
     "core.event_bus",
+    "core.identity.live_revision",
     "core.kernel.aura_kernel",
     "core.kernel.kernel_interface",
     "core.service_registration",

@@ -28,14 +28,9 @@ class IdentityReflectionPhase(BasePhase):
     def _authorize_identity_mutation(reason: str) -> Any:
         """Route identity-layer mutation through UnifiedWill, failing closed."""
         try:
-            from core.will import ActionDomain, get_will
+            from core.governance.authority_gateway import authorize_identity_reflection
 
-            decision = get_will().decide(
-                content=f"identity_reflection:{reason}",
-                source="identity_reflection",
-                domain=ActionDomain.STATE_MUTATION,
-                priority=0.7,
-            )
+            decision = authorize_identity_reflection(f"identity_reflection:{reason}")
             if not decision.is_approved():
                 logger.warning(
                     "IdentityReflection: Will blocked identity mutation (%s): %s",

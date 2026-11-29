@@ -37,7 +37,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from core.runtime.errors import record_degradation
@@ -70,6 +70,7 @@ class SelfSnapshot:
     recent_memory_consolidations: list[dict[str, Any]]
     recent_self_modifications: list[dict[str, Any]]
     continuity_hash: str
+    identity_revision: dict[str, Any] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -87,6 +88,7 @@ class SelfSnapshot:
             "recent_memory_consolidations": self.recent_memory_consolidations,
             "recent_self_modifications": self.recent_self_modifications,
             "continuity_hash": self.continuity_hash,
+            "identity_revision": dict(self.identity_revision),
         }
 
 
@@ -104,6 +106,8 @@ class SelfObject:
 
     def snapshot(self) -> SelfSnapshot:
         from core.container import ServiceContainer
+
+        from .live_revision import current_identity
 
         drives = self._read_drives(ServiceContainer)
         affect = self._read_affect(ServiceContainer)
@@ -130,6 +134,7 @@ class SelfObject:
             recent_memory_consolidations=consolidations,
             recent_self_modifications=self_mods,
             continuity_hash="",
+            identity_revision=current_identity().receipt(),
         )
         snap.continuity_hash = self.continuity_hash(snap)
         return snap
@@ -325,6 +330,9 @@ class SelfObject:
             snap.viability_state,
             ",".join(sorted(filter(None, belief_sig))),
         ])
+        revision = snap.identity_revision.get("revision_id")
+        if revision and revision != "baseline":
+            material += f"|{revision}"
         return hashlib.sha256(material.encode("utf-8")).hexdigest()[:24]
 
     # ── private readers ────────────────────────────────────────────────

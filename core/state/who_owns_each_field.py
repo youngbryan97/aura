@@ -145,7 +145,7 @@ THE_DECLARED_OWNERS: dict[str, dict[str, str]] = {
     },
     "identity.current_narrative": {
         "owner": "core/self/canonical_self.py",
-        "others": "aura_state carries it across a derive",
+        "others": "kernel tick projects the signed revision onto its derived state",
     },
     "identity.stability": {
         "owner": "core/self/canonical_self.py",

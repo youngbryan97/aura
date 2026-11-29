@@ -165,7 +165,7 @@ class EntityIdentity:
     it by a slower route.
     """
 
-    def __init__(self, root: Path | None = None) -> None:
+    def __init__(self, root: Path | None = None, *, create: bool = True) -> None:
         self._root = Path(root) if root is not None else _default_root()
         self._lock = checked_lock("entity_identity_instance")
         self._private_key: Any = None
@@ -179,7 +179,7 @@ class EntityIdentity:
         #: outside every lock, via :meth:`flush`, and this flag is what carries
         #: the intent across the boundary.
         self._needs_persist = False
-        self._load_or_create()
+        self._load_or_create(create=create)
         self.flush()
 
     # ── key material ───────────────────────────────────────────────────────
@@ -202,7 +202,7 @@ class EntityIdentity:
         """The most recent link signature, or "" before anything was signed."""
         return self._chain_head
 
-    def _load_or_create(self) -> None:
+    def _load_or_create(self, *, create: bool) -> None:
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
         stored = self._read_key_file()
@@ -213,11 +213,18 @@ class EntityIdentity:
                 )
                 self._public_bytes = bytes.fromhex(stored["public_key"])
                 self._entity_id = str(stored["entity_id"])
+                if not create and (
+                    _public_bytes(self._private_key) != self._public_bytes
+                    or _fingerprint(self._public_bytes) != self._entity_id
+                ):
+                    raise ValueError("stored entity key and fingerprint disagree")
                 self._successions = [
                     SuccessionRecord(**record) for record in stored.get("successions", [])
                 ]
                 return
             except (KeyError, TypeError, ValueError) as exc:
+                if not create:
+                    raise ValueError("entity key cannot be authenticated") from exc
                 record_degradation(
                     "entity_identity",
                     exc,
@@ -228,6 +235,8 @@ class EntityIdentity:
                     ),
                 )
 
+        if not create:
+            raise ValueError("entity key is unavailable")
         self._private_key = Ed25519PrivateKey.generate()
         self._public_bytes = _public_bytes(self._private_key)
         self._entity_id = _fingerprint(self._public_bytes)
@@ -328,6 +337,39 @@ class EntityIdentity:
             )
 
     # ── the chain ──────────────────────────────────────────────────────────
+
+    def sign_identity_revision(self, payload: bytes) -> tuple[str, str]:
+        """Sign in a domain separate from the state lineage."""
+        with self._lock:
+            signature = self._private_key.sign(b"aura.live_identity.v1\0" + payload)
+            return self._public_bytes.hex(), signature.hex()
+
+    def verify_identity_revision(self, payload: bytes, signer: str, signature: str) -> bool:
+        """Verify against this key or a verified succession into this key."""
+        from cryptography.exceptions import InvalidSignature
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+        try:
+            signer_bytes = bytes.fromhex(signer)
+            expected = _fingerprint(signer_bytes)
+            if signer != self.public_key_hex:
+                chain = iter(self.successions())
+                while expected != self.entity_id:
+                    record = next((item for item in chain if item.predecessor_entity_id == expected), None)
+                    if record is None or not self.verify_succession(record, signer_bytes.hex()):
+                        return False
+                    signer_bytes = bytes.fromhex(record.successor_public_key)
+                    expected = _fingerprint(signer_bytes)
+                    if expected != record.successor_entity_id:
+                        return False
+                if signer_bytes.hex() != self.public_key_hex:
+                    return False
+            Ed25519PublicKey.from_public_bytes(bytes.fromhex(signer)).verify(
+                bytes.fromhex(signature), b"aura.live_identity.v1\0" + payload,
+            )
+            return True
+        except (InvalidSignature, ValueError, TypeError):
+            return False
 
     def sign_state_link(
         self,

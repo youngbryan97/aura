@@ -6985,7 +6985,9 @@ async def api_chat(
         # they matter. think() now joins this turn instead of opening its own,
         # and this owns the finalize because only here is it known what the
         # person actually received.
-        with _bound_http_turn(body) as _turn_outcome:
+        from core.identity.live_revision import bind_identity, prepare_identity
+
+        with _bound_http_turn(body) as _turn_outcome, bind_identity(await prepare_identity()):
             exact_turn_id = str(
                 getattr(_turn_outcome, "turn_id", "")
                 or _CHAT_DELIVERY_TURN_ID.get()

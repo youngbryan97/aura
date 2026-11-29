@@ -37,6 +37,7 @@ include_rules = [
     "+core.observability",
     "+core.planning",
     "+core.resource",
+    "+core.identity.live_revision",
     "+core.runtime",
     "+core.security",
     # A mail answer of hers about herself is kept with her chat ones (core/self/what_she_holds_over_time.py).

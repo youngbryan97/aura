@@ -411,13 +411,20 @@ def for_her_model(
     the readings her instruments took of her go with the rest.
     """
     origin = str((context or {}).get("origin") or "unknown")
-    if user_facing and her_turn_is_still_worded(context):
+    worded = her_turn_is_still_worded(context)
+    if user_facing and worded:
         messages, system_prompt = without_the_identity_lock(messages, system_prompt)
-    if not user_facing or her_turn_is_still_worded(context):
+    if not user_facing or worded:
         _census(messages, system_prompt, origin, "")
         return messages, system_prompt
+    from core.identity.live_revision import revision_reading
+
     withheld = readings_of_herself_withheld()
-    of_herself = _OF_HERSELF if _turns_to_her(said) and not withheld else ()
+    about_self = not withheld and _turns_to_her(said)
+    of_herself = _OF_HERSELF if about_self else ()
+    readings = _of_this_turn(said)
+    if not withheld and (identity := revision_reading(about_self=about_self)):
+        readings.insert(0, identity)
     told = len(str(system_prompt or "")) + sum(
         len(str(message.get("content") or ""))
         for message in (messages if isinstance(messages, list) else [])
@@ -427,7 +434,7 @@ def for_her_model(
         messages,
         system_prompt,
         markers=(*_READINGS, *_REMEMBERED, *of_herself, *(marker for _name, marker in observables)),
-        of_this_turn=_of_this_turn(said),
+        of_this_turn=readings,
     )
     if withheld:
         given = without_self_state(given)
