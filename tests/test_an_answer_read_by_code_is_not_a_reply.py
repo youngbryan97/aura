@@ -113,3 +113,32 @@ def test_an_answer_for_code_that_ran_into_its_budget_goes_to_its_reader(foregrou
 def test_the_same_cut_text_is_still_refused_when_nobody_reads_it_as_code():
     """The null: without the flag, a background draft cut mid-clause is malformed."""
     assert _asked(internal_inference=False, foreground_request=False) is None
+
+
+def test_an_answer_read_by_code_goes_to_no_repair_and_is_kept_as_no_ones_draft():
+    """LIVE 29 November 2026 her model's reading of whether a game had ended, one JSON object asked for mid-game with
+    the primary tier, went on to repair as a claim to have read the screen and was kept as the draft for whatever she
+    said next: the primary tier made it user-facing, and nothing asked what the answer was for."""
+    import core.brain.inference_gate as gate
+
+    source = inspect.getsource(gate.InferenceGate._generate_with_metadata_sink)
+    assert "_a_reply_to_somebody = not internal_inference_call and _is_user_facing" in source
+    # Every judging, shaping and keeping of what came back goes by it.
+    assert "if _is_user_facing else None" not in source
+    assert "_generate_with_metadata_sink_part_2_2(self, _a_reply_to_somebody" in source
+    assert "_generate_with_metadata_sink_part_4_4(self, _a_reply_to_somebody" in source
+    assert "is_user_facing=_a_reply_to_somebody" in source
+
+
+def test_what_is_not_a_reply_comes_back_as_written_and_is_kept_as_no_draft(monkeypatch):
+    import core.brain.inference_gate as gate
+    import core.conversation.surface_disposition as disposition
+
+    def kept(*_a, **_k):
+        raise AssertionError("an answer read by code was kept as a draft")
+
+    monkeypatch.setattr(disposition, "record_raw_model_draft", kept)
+    monkeypatch.setattr(disposition, "preserve_draft", kept)
+    answer = '{"ended": "the window does not say", "source": ""}'
+    said = gate._generate_with_metadata_sink_part_2_2(gate.InferenceGate(), False, None, f"  {answer}\n", "how did it end")
+    assert said == answer

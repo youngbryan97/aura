@@ -9568,6 +9568,11 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
             and not health_probe
             and not proof_evaluation_contract
         )
+        # What code reads is no reply, however it was asked for: what comes back is handed to its reader as written,
+        # not judged as a reply, shaped as one, or kept as the draft a person's reply is held to. LIVE 29 November 2026
+        # her model's reading of whether a game had ended, one JSON object asked for mid-game, went on to repair as a
+        # claim to have read the screen, and was kept as the draft for whatever she said next.
+        _a_reply_to_somebody = not internal_inference_call and _is_user_facing
         if _clock_blocked_by:
             # Why the deadline was never reconsidered. Three conditions can
             # skip this and the log said nothing about any of them, so a turn
@@ -9929,8 +9934,8 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                             self._repairable_user_facing_draft_for_downstream,
                             text,
                             visible_user_prompt,
-                        )) if _is_user_facing else None
-                        _left_ = _generate_with_metadata_sink_part_2_2(self, _is_user_facing, repairable_draft, text, visible_user_prompt)
+                        )) if _a_reply_to_somebody else None
+                        _left_ = _generate_with_metadata_sink_part_2_2(self, _a_reply_to_somebody, repairable_draft, text, visible_user_prompt)
                         if _left_ is not _FALL_THROUGH:
                             return _left_
                     _left_ = _generate_with_metadata_sink_primary_failure_metadata(self, context, desktop_cognitive_engine_contract, health_probe, local_label, origin, proof_evaluation_contract, strict_primary_proof_lane)
@@ -10058,7 +10063,7 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                                     foreground_request=True,
                                     **retry_morpho_kwargs,
                                 )
-                            _left_ = _generate_with_metadata_sink_part_4_4(self, _is_user_facing, local_label, retry_attempt, text, visible_user_prompt)
+                            _left_ = _generate_with_metadata_sink_part_4_4(self, _a_reply_to_somebody, local_label, retry_attempt, text, visible_user_prompt)
                             if _left_ is not _FALL_THROUGH:
                                 return _left_
 
@@ -10153,7 +10158,7 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                         return self._stabilize_user_facing_text(
                             brainstem_text,
                             visible_user_prompt,
-                            is_user_facing=_is_user_facing,
+                            is_user_facing=_a_reply_to_somebody,
                         )
                     logger.warning("Local fallback returned no text.")
                 finally:
