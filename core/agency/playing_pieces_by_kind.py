@@ -569,8 +569,8 @@ class _Game:
     earlier: list[Position] = field(default_factory=list)
     #: The last move followed, whose piece may show on the square it came to what the move made of it.
     last_followed: Move | None = None
-    #: A piece read as another kind on the square it came to: (square, the kind it was, the kind it was read as),
-    #: learned only once a second look still shows it so.
+    #: A piece read as another kind on the square it came to: (square, the kind it was, the kind it was read as, the
+    #: moves followed by then), learned only once it still shows so after a move since; a mark goes before then.
     becoming: tuple | None = None
     first_is_hers: bool = True
     made: int = 0
@@ -688,15 +688,27 @@ class _Game:
         move made it that kind there. LIVE-like 22 November 2026 her man crowned on the far row was held a man, its look
         unread, because her board already had it there."""
         if self.becoming is not None:
-            # A change of kind is learned once a second look still shows it: one look read wrong (a mark over the
-            # piece, a piece still arriving) taught her, LIVE to 24 November 2026, that two kinds become a third that
-            # neither does. Shown as it was, or as something else, it was a misreading.
-            square, was, became = self.becoming
-            now = shown.get(square)
-            if now is not None and now[1] == became:
-                self.learned.watched_becoming(was, became,
-                                              self.learned._row_from_its_back(now[0], square))
-            if now is None or now[1] is not None:
+            # A change of kind is one that lasts: learned once the piece, where it stands, still shows it after a move has
+            # been made since. A mark goes with the moment it marks: the game's mark of the last move stays on its square
+            # until the next move, so it passed the second look that used to be asked, and LIVE 29 November 2026 her
+            # rules held that her king becomes a kind of its own ("7") where it lands. Shown again as it was, with
+            # nothing moved onto it, the look was a mark and the piece is what it was: she holds it so again, rather
+            # than finding a board no move explains and losing the thread. One look read wrong (a piece still arriving)
+            # taught her, LIVE to 24 November 2026, that two kinds become a third that neither does.
+            square, was, became, since = self.becoming
+            now, held = shown.get(square), self.believed.cells.get(square)
+            if held is None or now is None or held[1] != became or now[0] != held[0]:
+                # The piece has gone from there, or another stands there: its look says nothing more.
+                self.becoming = None
+            elif now[1] == was:
+                self.believed = Position(cells={**self.believed.cells, square: (held[0], was)}, turn=self.believed.turn,
+                                         unmoved=self.believed.unmoved, passable=self.believed.passable)
+                self.becoming = None
+            elif now[1] == became and len(self.played) > since:
+                self.learned.watched_becoming(was, became, self.learned._row_from_its_back(now[0], square))
+                self.becoming = None
+            elif now[1] is not None and now[1] != became:
+                # Shown as something else again: a misreading.
                 self.becoming = None
         move = self.last_followed
         if move is None:
@@ -704,7 +716,7 @@ class _Game:
         held, seen = self.believed.cells.get(move.end), shown.get(move.end)
         if held is None or seen is None or seen[0] != held[0] or seen[1] in (None, held[1]):
             return
-        self.becoming = (move.end, held[1], seen[1])
+        self.becoming = (move.end, held[1], seen[1], len(self.played))
         self.believed = Position(cells={**self.believed.cells, move.end: (held[0], seen[1])}, turn=self.believed.turn,
                                  unmoved=self.believed.unmoved, passable=self.believed.passable)
 

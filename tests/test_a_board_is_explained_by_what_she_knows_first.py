@@ -111,10 +111,31 @@ def test_her_piece_shown_changed_where_her_move_landed_became_that_kind() -> Non
     game.follow(Move((6, 0), (7, 1)))
     game.became_on_landing({(7, 1): (FIRST, "K"), (5, 5): (SECOND, "M")})
     assert game.believed.cells[(7, 1)] == (FIRST, "K")
-    # One look is not enough to learn it: a second that still shows it so is (24 November 2026).
+    # One look is not enough to learn it (24 November 2026), nor a second before anything else has moved: a mark of
+    # the last move lasts that long (29 November 2026).
     assert "M" not in learned.becomes
     game.became_on_landing({(7, 1): (FIRST, "K"), (5, 5): (SECOND, "M")})
+    assert "M" not in learned.becomes
+    # They answer, and it is still so: a change that lasts.
+    game.follow(Move((5, 5), (4, 4)))
+    game.became_on_landing({(7, 1): (FIRST, "K"), (4, 4): (SECOND, "M")})
     assert learned.becomes["M"] == ["K"]
+
+
+def test_a_look_her_piece_had_where_it_landed_that_goes_with_the_next_move_was_a_mark() -> None:
+    """LIVE 29 November 2026 the game's mark of the last move, on the square her king had come to, lasted until the
+    next move: her rules learned that her king becomes a kind of its own there, and when the mark went, no move
+    explained the board and she lost the thread."""
+    learned = HowThePiecesMove.from_the_start(8, 8, DRAUGHTS.start)
+    game = playing._Game(learned=learned, believed=_board({(1, 4): (FIRST, "M"), (5, 5): (SECOND, "M")}))
+    game.follow(Move((1, 4), (2, 3)))
+    game.became_on_landing({(2, 3): (FIRST, "G"), (5, 5): (SECOND, "M")})
+    game.became_on_landing({(2, 3): (FIRST, "G"), (5, 5): (SECOND, "M")})
+    game.follow(Move((5, 5), (4, 4)))
+    game.became_on_landing({(2, 3): (FIRST, "M"), (4, 4): (SECOND, "M")})
+    assert "M" not in learned.becomes and game.becoming is None
+    # She holds her piece as what it is, so the board after their move agrees with what she holds.
+    assert game.believed.cells[(2, 3)] == (FIRST, "M")
 
 
 def test_a_change_of_kind_one_look_showed_and_the_next_did_not_is_not_learned() -> None:
