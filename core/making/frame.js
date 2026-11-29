@@ -105,6 +105,11 @@ const Frame = (() => {
     column: (...k) => node("div", { class: "column" }, k), row: (...k) => node("div", { class: "row" }, k),
     card: (...k) => node("section", { class: "card" }, k), grid: (...k) => node("div", { class: "grid" }, k),
     title: (t) => node("h1", {}, [t]), heading: (t) => node("h2", {}, [t]), text: (t) => node("p", {}, [t]),
+    // A figure as a reader takes it in at a glance: what it is, the figure, and where it is going.
+    stat: (label, value, o) => node("div", { class: "stat" }, [node("span", { class: "stat-label" }, [label]), node("strong", { class: "stat-value" }, [value == null ? "" : String(value)]),
+      ...(o && o.sub != null ? [node("span", { class: "stat-sub" + (o.trend ? " " + o.trend : "") }, [String(o.sub)])] : [])]),
+    // One of several things that can be picked, shown picked or not.
+    chip: (label, name, value, on) => node("button", { class: "chip" + (on ? " on" : ""), "aria-pressed": on ? "true" : "false", do: [name, value === undefined ? null : value], "aria-label": label }, [label]),
     note: (t) => node("p", { class: "note" }, [t]), big: (t) => node("div", { class: "big" }, [t]), badge: (t, tone) => node("span", { class: "badge " + (tone || "") }, [t]),
     divider: () => node("hr"), spacer: () => node("div", { class: "spacer" }),
     button: (label, name, value, o) => node("button", { class: (o && o.tone) || "", type: "button", disabled: !!(o && o.disabled), title: (o && o.hint) || null, do: [name, value === undefined ? null : value] }, [o && o.icon ? glyph(o.icon) : null, label]),
@@ -579,6 +584,19 @@ const Frame = (() => {
       // Fields shown together are told apart by their names, by whoever uses it and by whatever reads it aloud; those repeated row by row
       // in a list or a table are each the row's. LIVE 28 November 2026 a dinner planner had two fields called "Name", one for a guest and
       // one for a dish, and its tests asked for "Guest Name" and "Dish Name".
+      // An icon says what something is beside its words, or marks something that is used; shown alone it says nothing. LIVE 28 November
+      // 2026 a run tracker set a column of three arrows between this week and last, beside no figure and on nothing that could be pressed.
+      check("an icon stands beside words or on something used", () => { const alone = new Set();
+        const walk = (v, up) => { if (v.tag === "#") return; if (v.tag === "svg" && /(^| )ico( |$)/.test(String(v.props.class || ""))) { const parent = up[up.length - 1];
+            const used = up.some((p) => p.props.do || /(^| )(empty|badge|stat|chip|tool)( |$)/.test(String(p.props.class || "")));
+            if (!used && parent && !words(parent)) alone.add(parent.tag); return; } v.kids.forEach((k) => walk(k, [...up, v])); };
+        for (let sd = 1; sd <= 2; sd++) { seed = sd; let s = P.initial(); for (let i = 0; i < 12; i++) { walk(shown(s), []); s = act(s); } }
+        must(!alone.size, "an icon is shown with no words beside it and on nothing that can be used, so it says nothing: give it its words, or take it away"); });
+      // What the window does is not drawn again in it: its Undo, Start over and Help are over every app. LIVE 28 November 2026 a dinner
+      // planner drew its own Undo, Start over and Help beneath the window's.
+      check("what the window does is not drawn again in it", () => { const own = new Set(["undo", "start over", "help"]), seen = new Set();
+        for (let sd = 1; sd <= 2; sd++) { seed = sd; let s = P.initial(); for (let i = 0; i < 20; i++) { for (const n of every(shown(s))) if (n.props.do && own.has(String(words(n)).toLowerCase().trim())) seen.add(words(n)); s = act(s); } }
+        must(!seen.size, `${[...seen].map((w) => `“${w}”`).join(", ")}: the window has ${seen.size > 1 ? "these" : "this"} over every app already, and it is drawn again in it`); });
       check("each field can be told from the others by its name", () => {
         // A part's shape: what the fields in it are called, in order. Rows of one list are of one shape, whatever each holds; two forms are not.
         const shape = (v) => every(v).filter((n) => n.props.in && ["input", "select", "textarea"].includes(n.tag)).map((n) => String(n.props["aria-label"] || "").toLowerCase()).join("|");

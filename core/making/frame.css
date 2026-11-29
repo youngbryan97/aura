@@ -65,3 +65,19 @@ input[type=number], .num, td.num { font-variant-numeric: tabular-nums; }
 .tabs { display: inline-flex; align-self: start; justify-self: start; padding: 3px; border-radius: 11px; background: color-mix(in srgb, var(--quiet) 12%, transparent); }
 .tabs button { border: 0; border-radius: 8px; padding: 6px 13px; font-weight: 550; } .tabs button:hover:not(.on) { color: var(--ink); }
 .tabs .on { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgba(15, 20, 30, .14); font-weight: 650; }
+
+/* What is titled inside a part is a title of that part: a card's title reads as a section's, and a card within one as a subsection's. */
+.card h1 { font-size: 19px; letter-spacing: -.015em; } .card .card h1 { font-size: 16px; letter-spacing: -.005em; } .card .card h2 { font-size: 14.5px; }
+.card h2 { color: var(--ink); } .card .card { box-shadow: none; background: color-mix(in srgb, var(--surface) 92%, var(--ground)); }
+/* A figure taken in at a glance: what it is, quiet and small; the figure, large and in figures of one width; where it is going. */
+.stat { display: grid; gap: 2px; align-content: start; min-width: 0; }
+.stat-label { font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--quiet); }
+.stat-value { font-size: 30px; font-weight: 680; line-height: 1.15; letter-spacing: -.02em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.stat-sub { font-size: 13px; color: var(--quiet); font-variant-numeric: tabular-nums; } .stat-sub.up { color: var(--good); } .stat-sub.down { color: var(--bad); }
+.stat-sub.up::before { content: "\2191\00a0"; } .stat-sub.down::before { content: "\2193\00a0"; }
+.grid > .stat, .row > .stat { padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--round); background: var(--surface); }
+/* One of several things that can be picked, picked or not at a glance. */
+.chip { border-radius: 999px; padding: 6px 13px; font-weight: 550; font-size: 14px; }
+.chip.on { background: color-mix(in srgb, var(--accent) 16%, var(--surface)); border-color: var(--accent); color: var(--ink); }
+.chip.on::before { content: "\2713\00a0"; color: var(--accent); font-weight: 700; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }

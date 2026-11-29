@@ -77,3 +77,39 @@ def test_in_a_browser_the_look_is_what_is_seen(tmp_path):
     assert seen["ground"] == "rgb(11, 29, 46)", "its ground, though the system is light"
     assert "Iowan Old Style" in seen["font"]
     assert _contrast(seen["accent"], "#0b1d2e") >= A_CONTROL_STANDS_OUT, "the frame does not darken its accent again"
+
+
+def _checked_in_a_browser(view: str, tmp_path) -> dict:
+    api = pytest.importorskip("playwright.async_api")
+    import asyncio
+
+    design = Design(name="Tally", kind="app", about="Count things.", rules=[], state={})
+    path = tmp_path / "c.html"
+    program = "({ initial() { return { n: 0, on: false }; }, update(s, e) { if (e.name === 'add') s.n++; if (e.name === 'pick') s.on = !s.on; return s; }, view(s, ui) { return " + view + "; } })"
+    path.write_text(page_of(design, program, tests=""), encoding="utf-8")
+
+    async def go():
+        async with api.async_playwright() as started:
+            try:
+                browser = await started.chromium.launch(headless=True)
+            except api.Error as exc:
+                pytest.skip(f"no browser: {exc}")
+            page = await browser.new_page()
+            await page.goto(path.as_uri())
+            got = await page.evaluate("() => Object.fromEntries(Frame.tried(PROGRAM, null, false).generic.map((r) => [r.name, r.ok]))")
+            await browser.close()
+            return got
+
+    return asyncio.run(go())
+
+
+def test_an_icon_alone_and_the_windows_own_controls_drawn_again_are_each_a_check_of_any_program(tmp_path):
+    """LIVE 28 November 2026: a run tracker set three arrows between two weeks beside no figure, and a dinner planner drew its own
+    Undo, Start over and Help beneath the window's."""
+    good = _checked_in_a_browser("ui.card(ui.title('Tally'), ui.stat('Counted', s.n, {sub: '+1 today', trend: 'up'}), "
+                                 "ui.chip('Picked', 'pick', null, s.on), ui.row(ui.icon('star'), ui.text('A favourite')), ui.button('Add', 'add', null, {icon: 'plus'}))", tmp_path)
+    assert good["an icon stands beside words or on something used"] and good["what the window does is not drawn again in it"]
+    bad = _checked_in_a_browser("ui.card(ui.column(ui.icon('arrow-right'), ui.icon('arrow-right')), ui.button('Undo', 'add', null), "
+                                "ui.button('Add', 'add', null))", tmp_path)
+    assert bad["an icon stands beside words or on something used"] is False
+    assert bad["what the window does is not drawn again in it"] is False

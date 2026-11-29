@@ -8738,6 +8738,12 @@ needs her 27B free (her app down, or her app's own influence trials).
       field was filled with its placeholder, "MM:SS or H:MM:SS", or with a name, and no run could be saved. The checks of any
       program now fill a field first with what the program's own tests type into it ("30:00", "1:30:00"). The run tracker
       went from 34 to 35 of its 38 checks without a line of it changed.
+    - 29 November: what every program is built on is raised. A title inside a part reads as that part's title, and one inside a
+      part within it as a subsection's, so a page has a hierarchy without being written again. There is a figure taken in at a
+      glance, ui.stat(label, value, {sub, trend}), and a choice shown picked, ui.chip. Two more checks of any program: an
+      icon shown alone, beside no words and on nothing used, says nothing; and what the window does (Undo, Start over,
+      Help) is not drawn again in it. Across her fourteen programs the first found the run tracker's three loose arrows and
+      the second the dinner planner's second bar of Undo, Start over and Help, and neither found anything else.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her
