@@ -11019,6 +11019,7 @@ const imagination = (() => {
         renderWays((payload && payload.she_weighed) || {});
         renderPressures(frame);
         renderWhatIf(((payload && payload.she_weighed) || {}).what_if || []);
+        renderMadeUp((payload && payload.made_up) || []);
 
         const boundary = $('imagine-boundary');
         if (boundary) {
@@ -11286,6 +11287,16 @@ const imagination = (() => {
         if (Number.isFinite(Number(chosen.loses))) bits.push(`expected to lose ${Number(chosen.loses).toFixed(2)} to the best`);
         const meta = $('imagine-attractor-meta');
         if (meta) meta.innerHTML = bits.join(' · ');
+    }
+
+    function renderMadeUp(rows) {
+        const host = $('imagine-made-up');
+        if (!host) return;
+        const made = (Array.isArray(rows) ? rows : []).filter((r) => r && r.what);
+        host.innerHTML = made.length
+            ? made.slice(0, 8).map((r) => `<div class="imagine-item"><span class="imagine-kind">${escHtml(String(r.kind || ''))}</span> ${escHtml(String(r.what))}`
+                + `<div class="imagine-attractor-sub">${escHtml(String(r.evidence || ''))}</div></div>`).join('')
+            : '<div class="imagine-empty-inline">Nothing she has made up is kept yet.</div>';
     }
 
     function renderWhatIf(rows) {

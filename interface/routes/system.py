@@ -3739,6 +3739,30 @@ def _collect_imagination_status(*, for_owner: bool = False) -> dict[str, Any]:
     return payload
 
 
+def _what_she_made_up() -> list[dict[str, Any]]:
+    """What she has made up on her floor and kept: measures of a situation she composed and proved better in play
+    (core/agency/what_she_invented.py), and meanings of rules nobody wrote that she induced from examples and held to the
+    ones she held back (core/cognition/what_she_gave_meaning.py). Each is a thing she built by search, not one recalled."""
+    from core.runtime.state_ownership import state_root
+
+    out: list[dict[str, Any]] = []
+    for name in ("properties_she_invented.json", "meanings_she_induced.json"):
+        path = state_root() / name
+        try:
+            kept = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        # not a failure: what cannot be read is shown as nothing made up yet.
+        except (OSError, ValueError):
+            continue
+        for measure in ((kept.get("data") or {}).get("measures") or []) if name.startswith("properties") else []:
+            out.append({"kind": "a measure", "what": f"{measure.get('of')}, {measure.get('summed')}, {measure.get('at')}"
+                        + (", the other way up" if measure.get("the_other_way_up") else ""),
+                        "evidence": f"worth {measure.get('worth')} in play" + (", on trial" if measure.get("on_trial") else "")})
+        for kind, meaning in (kept.get("kinds") or {}).items() if name.startswith("meanings") else []:
+            out.append({"kind": "a meaning", "what": f"“{kind}”: from {meaning.get('where_from')}, and {meaning.get('and_from')}, {meaning.get('what_of_it')}",
+                        "evidence": f"induced from {meaning.get('from_examples')} examples, {round(100 * float(meaning.get('held_back') or 0))} in 100 of those held back hold"})
+    return out
+
+
 def _what_she_weighed() -> dict[str, Any]:
     """Her last choice on her own time with every way she could have gone, each with what she expected it to be worth, how
     unsure that was, how often it was the best of them by what she had learned, and what it was expected to lose to the best;
@@ -3919,6 +3943,11 @@ async def api_imagination(request: Request) -> JSONResponse:
     payload["worlds"] = worlds if isinstance(worlds, list) else []
     # The ways she could go are her own choices' ways, weighed by what she has learned: the frame's were names fixed in its
     # code with near-even pulls (28 November 2026: entropy 0.99, margin 0.01).
+    try:
+        payload["made_up"] = await asyncio.to_thread(_what_she_made_up)
+    except _SYSTEM_RECOVERABLE_ERRORS as exc:
+        record_degradation("system", exc, action="imagination panel served without what she made up")
+        payload["made_up"] = []
     try:
         payload["she_weighed"] = await asyncio.to_thread(_what_she_weighed)
     except _SYSTEM_RECOVERABLE_ERRORS as exc:

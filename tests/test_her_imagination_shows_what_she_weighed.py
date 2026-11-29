@@ -64,3 +64,24 @@ def test_the_panel_shows_her_ways_and_what_if_and_no_template_thoughts():
     assert "NOVEL THOUGHTS" not in page and "COUNTERFACTUAL PROBES" not in page
     assert "renderWays((payload && payload.she_weighed) || {})" in script
     assert "frame.novel_thoughts" not in script and "frame.counterfactuals" not in script
+
+
+def test_what_she_made_up_on_her_floor_is_shown_with_its_evidence(tmp_path, monkeypatch):
+    """Bryan, 29 November 2026: "Universal floor may be good for all of this". What she builds by search on her floor is made, not
+    recalled, and each is held to evidence it was not built from."""
+    import json
+
+    from core.runtime import state_ownership
+    from interface.routes.system import _what_she_made_up
+
+    monkeypatch.setattr(state_ownership, "state_root", lambda: tmp_path)
+    assert _what_she_made_up() == []
+    (tmp_path / "properties_she_invented.json").write_text(json.dumps({"data": {"measures": [
+        {"of": "how big it is", "summed": "at least", "at": "along a line", "the_other_way_up": True, "worth": 0.4, "on_trial": False}]}}))
+    (tmp_path / "meanings_she_induced.json").write_text(json.dumps({"kinds": {"a restart check": {
+        "where_from": "one along, 2 times over", "and_from": "one along, 2 times over", "what_of_it": "as it is", "held_back": 1.0, "from_examples": 3}}}))
+    made = _what_she_made_up()
+    assert made[0] == {"kind": "a measure", "what": "how big it is, at least, along a line, the other way up", "evidence": "worth 0.4 in play"}
+    assert made[1]["kind"] == "a meaning" and made[1]["evidence"] == "induced from 3 examples, 100 in 100 of those held back hold"
+    page = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert "WHAT SHE MADE UP" in page and "renderMadeUp((payload && payload.made_up) || [])" in (STATIC / "aura.js").read_text(encoding="utf-8")

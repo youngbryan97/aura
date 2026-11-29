@@ -8098,3 +8098,5 @@ body.theme-light .skill-card::before {
     color: var(--accent, #00e5ff);
     margin-right: 2px;
 }
+
+.imagine-kind { font-family: var(--font-stream); font-size: 0.58rem; letter-spacing: .08em; text-transform: uppercase; color: var(--primary-bright); margin-right: 4px; }
