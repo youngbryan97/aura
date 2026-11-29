@@ -72,7 +72,7 @@ class Design(BaseModel):
     about: str = Field(max_length=300, description="one sentence, for whoever opens it")
     rules: list[Rule] = Field(default_factory=list, max_length=36, description="what has to be so for it to work, the ones it cannot be without first")
     state: dict[str, Any] = Field(default_factory=dict, description="for a game or an app, its state some way in, as an example: every name it has, with one of everything it can hold")
-    means: dict[str, str] = Field(default_factory=dict, description="for each name in the state, and each in what it holds, what it is and in what unit: angles in radians from the right and clockwise, distances in pixels, times in seconds")
+    means: dict[str, str] = Field(default_factory=dict, description="for each name in the state, and each in what it holds, what it is and in what unit: angles in radians from the right and clockwise, distances in pixels, times in seconds; and for where a thing is, which point of it: its middle, or its top left corner")
     controls: list[Control] = Field(default_factory=list, max_length=12)
     functions: list[str] = Field(default_factory=list, max_length=24, description="for a game or an app, the functions it is written in, each doing one thing, as name(s, ...): what it does")
     ends: str = Field("", description="for a game, how it is won or lost; empty where it goes on")
