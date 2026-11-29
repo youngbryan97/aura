@@ -84,7 +84,7 @@ def _with_every_weighted_group_earned() -> worth.Rehearsal:
 
 def test_until_something_learned_foretells_better_nothing_is_tried(monkeypatch) -> None:
     monkeypatch.setattr(worth, "_engine", lambda: _Engine())
-    monkeypatch.setattr(worth.LookedAtLonger, "judgement", lambda self, seed=0: None)
+    monkeypatch.setattr(worth.LookedAtLonger, "judgement", lambda self, seed=0, royal=(): None)
     rehearsal = worth.rehearse(CHESS, CHESS.the_start(), _with_every_weighted_group_earned(), games=40, nodes=10)
     assert rehearsal.last["kept"] is False and "foretells" in rehearsal.last["why"]
     assert not any(worth.TOGETHER in key for key in rehearsal.tries)
@@ -94,7 +94,7 @@ def test_a_learned_judgement_that_wins_its_match_is_kept_and_a_refit_keeps_it(mo
     learned = {"hidden": 1, "columns": 8, "own": {}, "theirs": {}, "first_bias": [0.0], "out": [0.0], "out_bias": 0.0,
                "held_out": [0.01, 0.009]}
     monkeypatch.setattr(worth, "_engine", lambda: _Engine())
-    monkeypatch.setattr(worth.LookedAtLonger, "judgement", lambda self, seed=0: learned)
+    monkeypatch.setattr(worth.LookedAtLonger, "judgement", lambda self, seed=0, royal=(): learned)
     rehearsal = worth.rehearse(CHESS, CHESS.the_start(), _with_every_weighted_group_earned(), games=40, nodes=10)
     assert rehearsal.last["kept"], rehearsal.last
     assert worth.TOGETHER in rehearsal.earned and rehearsal.weights.learned == learned
@@ -115,7 +115,7 @@ def test_one_that_foretells_no_better_than_the_last_tried_is_not_tried(monkeypat
     monkeypatch.setattr(worth, "_engine", lambda: engine)
     rehearsal = _with_every_weighted_group_earned()
     for after, tried in ((0.009, True), (0.009, False), (0.0095, False), (0.008, True)):
-        monkeypatch.setattr(worth.LookedAtLonger, "judgement", lambda self, seed=0, a=after: learned_with(a))
+        monkeypatch.setattr(worth.LookedAtLonger, "judgement", lambda self, seed=0, royal=(), a=after: learned_with(a))
         rehearsal = worth.rehearse(CHESS, CHESS.the_start(), rehearsal, games=40, nodes=10)
         assert ("scored" in rehearsal.last) is tried, rehearsal.last
     assert rehearsal.tries[worth.tried_as(worth.TOGETHER, worth.HER_LONGER_LOOK)] == 2
@@ -214,7 +214,7 @@ def test_a_slower_judgement_is_matched_with_the_time_it_costs(monkeypatch) -> No
     learned = {"hidden": 1, "columns": 8, "own": {}, "theirs": {}, "first_bias": [0.0], "out": [0.0], "out_bias": 0.0,
                "held_out": [0.01, 0.009]}
     monkeypatch.setattr(worth, "_engine", lambda: engine)
-    monkeypatch.setattr(worth.LookedAtLonger, "judgement", lambda self, seed=0: learned)
+    monkeypatch.setattr(worth.LookedAtLonger, "judgement", lambda self, seed=0, royal=(): learned)
     rehearsal = worth.rehearse(CHESS, CHESS.the_start(), _with_every_weighted_group_earned(), games=40, nodes=1000)
     # The match's first half names the candidate first; its second half, the same openings, names it second.
     candidates, current = engine.asked[-2]

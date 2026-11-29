@@ -314,6 +314,11 @@ struct LearnedD {
     /// stand differently on a board that has emptied. Empty where the judgement was learned without it.
     #[serde(default)]
     count: Vec<Vec<f32>>,
+    /// Per kind, a row of weights into the hidden layer for how far each of its pieces stands from each side's royal
+    /// pieces (core/agency/standing_to_what_is_kept_safe.py): by (theirs, whose royal, steps away, a step being one
+    /// square in any direction), four spans of rows. Empty where the judgement was learned without it.
+    #[serde(default)]
+    around: HashMap<String, Vec<Vec<f32>>>,
 }
 
 /// The learned judgement as the search reads it: weights by (kind, the mover's or not, square) into the hidden layer.
@@ -325,6 +330,8 @@ struct Learned {
     out_bias: f32,
     /// Rows by the number of pieces standing, one after another; none where there are none.
     count: Vec<f32>,
+    /// Rows by (kind, theirs, whose royal, steps away), one after another; none where there are none.
+    around: Vec<f32>,
 }
 
 /// The most hidden units a learned judgement may have.
@@ -684,8 +691,27 @@ impl Game {
                     return Err("learned: a count's row is not the hidden layer's size".into());
                 }
                 let count = l.count.iter().flatten().copied().collect();
+                let span = f.rows.max(f.columns) as usize;
+                let mut around = Vec::new();
+                if !l.around.is_empty() {
+                    around = vec![0f32; f.kinds.len() * 4 * span * l.hidden];
+                    for (ki, k) in f.kinds.iter().enumerate() {
+                        let Some(rows) = l.around.get(&k.letter) else { continue };
+                        if rows.len() != 4 * span {
+                            return Err(format!("learned: {} has {} rows around the royal pieces, the board {}",
+                                               k.letter, rows.len(), 4 * span));
+                        }
+                        for (n, row) in rows.iter().enumerate() {
+                            if row.len() != l.hidden {
+                                return Err("learned: a row around the royal pieces is not the hidden layer's size".into());
+                            }
+                            let at = (ki * 4 * span + n) * l.hidden;
+                            around[at..at + l.hidden].copy_from_slice(row);
+                        }
+                    }
+                }
                 Some(Learned { hidden: l.hidden, first, first_bias: l.first_bias.clone(), out: l.out.clone(),
-                               out_bias: l.out_bias, count })
+                               out_bias: l.out_bias, count, around })
             }
         };
         Ok(Game {
@@ -2017,6 +2043,30 @@ impl<'a> Searcher<'a> {
         if at + l.hidden <= l.count.len() {
             for j in 0..l.hidden {
                 h[j] += l.count[at + j];
+            }
+        }
+        // How far each piece stands from each side's royal pieces, in steps of one square any way.
+        if !l.around.is_empty() {
+            let span = g.rows.max(g.cols) as usize;
+            for whose in 0..2usize {
+                let side = if whose == 0 { me } else { 1 - me };
+                for royal in self.b.royals(g, side) {
+                    let (rr, rc) = g.rc(royal);
+                    for &sq in &g.on_board {
+                        let c = self.b.cells[sq];
+                        if c == EMPTY {
+                            continue;
+                        }
+                        let rel = (side_of(c) != me) as usize;
+                        let (r, col) = g.rc(sq);
+                        let steps = (r - rr).abs().max((col - rc).abs()) as usize;
+                        let at = (((kind_of(c) * 2 + rel) * 2 + whose) * span + steps) * l.hidden;
+                        let w = &l.around[at..at + l.hidden];
+                        for j in 0..l.hidden {
+                            h[j] += w[j];
+                        }
+                    }
+                }
             }
         }
         let mut out = l.out_bias;

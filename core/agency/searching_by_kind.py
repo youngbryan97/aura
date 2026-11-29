@@ -92,6 +92,9 @@ class Weights:
 
             learned = {**self.learned, "own": {k: turned(v) for k, v in by_name(self.learned.get("own", {})).items()},
                        "theirs": {k: turned(v) for k, v in by_name(self.learned.get("theirs", {})).items()}}
+            if self.learned.get("around"):
+                # How far each piece stands from the royal pieces, in steps: the same from either side of a board.
+                learned["around"] = {k: [list(r) for r in v] for k, v in by_name(self.learned["around"]).items()}
         return Weights(worth=by_name(self.worth), mobility=by_name(self.mobility),
                        squares={kind: [list(reversed(row)) if turned_round else list(row) for row in table]
                                 for kind, table in by_name(self.squares).items()},

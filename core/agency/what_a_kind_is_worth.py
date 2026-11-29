@@ -228,10 +228,13 @@ class LookedAtLonger:
             return list(self.labelled)
         return [max(0, int(g) // 10_000) for g in self.game]
 
-    def judgement(self, *, seed: int = 0) -> dict[str, Any] | None:
+    def judgement(self, *, seed: int = 0, royal: Sequence[str] = ()) -> dict[str, Any] | None:
         """How the pieces stand together, learned from what her first look missed of what her longer look found, as
         weights her compiled search reads; None where nothing learned yet foretells positions it was not fitted on
-        better than her first look."""
+        better than her first look. Where her rules hold some kinds ``royal``, a layer that also weighs how far each
+        piece stands from each side's royal pieces (core/agency/standing_to_what_is_kept_safe.py) is learned beside
+        it, on the same positions with the same held back, and kept where it foretells those better."""
+        from core.agency.standing_to_what_is_kept_safe import parts_around, span
         from core.cognition.a_quick_judgement_from_slow_ones import learned_from_slow_ones
 
         if not self.parts or not self.scales or not self.squares:
@@ -245,9 +248,30 @@ class LookedAtLonger:
         for n, p in enumerate(self.parts):
             parts[n, :len(p)] = p
             parts[n, len(p)] = counted_at + min(len(p), self.squares)
+        scale = float(np.median(self.scales))
         learned = learned_from_slow_ones(parts, np.array(self.glance), np.array(self.slow), np.array(self.game),
-                                         inputs=counted_at + self.squares + 1,
-                                         scale=float(np.median(self.scales)), seed=seed)
+                                         inputs=counted_at + self.squares + 1, scale=scale, seed=seed)
+        slots = [k for k, letter in enumerate(self.kinds) if letter in set(royal)]
+        around_at, around = counted_at + self.squares + 1, None
+        if slots and self.columns:
+            rows_of_board = self.squares // self.columns
+            each = span(rows_of_board, self.columns)
+            near = [parts_around(p, squares=self.squares, columns=self.columns, royal=slots, at=around_at)
+                    for p in self.parts]
+            wider = np.full((len(self.parts), width + max(len(n) for n in near)), -1, dtype=np.int64)
+            wider[:, :width] = parts
+            for n, extra in enumerate(near):
+                wider[n, width:width + len(extra)] = extra
+            with_royal = learned_from_slow_ones(wider, np.array(self.glance), np.array(self.slow), np.array(self.game),
+                                                inputs=around_at + len(self.kinds) * 4 * each, scale=scale, seed=seed)
+            if with_royal is not None and (learned is None or with_royal.held_out_after < learned.held_out_after):
+                logger.info("how far each piece stands from the royal pieces foretells her longer look better: %.6f "
+                            "against %s held back", with_royal.held_out_after,
+                            "nothing" if learned is None else f"{learned.held_out_after:.6f}")
+                learned, around = with_royal, each
+            elif with_royal is not None:
+                logger.info("how far each piece stands from the royal pieces foretells her longer look no better: %.6f "
+                            "against %.6f held back", with_royal.held_out_after, learned.held_out_after)
         if learned is None:
             return None
         rows = learned.first
@@ -257,11 +281,17 @@ class LookedAtLonger:
                              for row in rows[(k * 2 + theirs) * self.squares:(k * 2 + theirs + 1) * self.squares]]
                     for k, letter in enumerate(self.kinds)}
 
-        return {"hidden": int(rows.shape[1]), "columns": self.columns, "own": by_kind(0), "theirs": by_kind(1),
-                "count": [[round(float(x), 3) for x in row] for row in rows[counted_at:counted_at + self.squares + 1]],
-                "first_bias": [round(float(x), 3) for x in learned.first_bias],
-                "out": [round(float(x), 5) for x in learned.out], "out_bias": round(float(learned.out_bias), 3),
-                "held_out": [round(learned.held_out_before, 6), round(learned.held_out_after, 6)]}
+        out = {"hidden": int(rows.shape[1]), "columns": self.columns, "own": by_kind(0), "theirs": by_kind(1),
+               "count": [[round(float(x), 3) for x in row] for row in rows[counted_at:counted_at + self.squares + 1]],
+               "first_bias": [round(float(x), 3) for x in learned.first_bias],
+               "out": [round(float(x), 5) for x in learned.out], "out_bias": round(float(learned.out_bias), 3),
+               "held_out": [round(learned.held_out_before, 6), round(learned.held_out_after, 6)]}
+        if around:
+            # Per kind, its pieces' rows by (theirs, whose royal, steps away): 4 * span rows each.
+            out["around"] = {letter: [[round(float(x), 3) for x in row]
+                                      for row in rows[around_at + k * 4 * around:around_at + (k + 1) * 4 * around]]
+                             for k, letter in enumerate(self.kinds)}
+        return out
 
     def as_bytes(self) -> bytes:
         """Kept on disk as one compressed file of arrays."""
@@ -581,6 +611,11 @@ def _first_looks_as_they_are_now(rehearsal: Rehearsal, family: Family, start: Po
         store.glance = fresh
 
 
+def _royal_kinds(family: Family) -> list[str]:
+    """The kinds her rules hold royal: what each piece's standing to what must be kept safe is read from."""
+    return [letter for letter, kind in family.kinds.items() if kind.royal]
+
+
 def _with_what_she_was_shown(rehearsal: Rehearsal) -> LookedAtLonger:
     """Her practice's positions with those kept from looking again at where games in the world showed her wrong
     (core/agency/where_she_was_shown_wrong.py), under the practice store's order of kinds: what how the pieces stand
@@ -685,7 +720,7 @@ def rehearse(family: Family, start: Position, rehearsal: Rehearsal, *, games: in
         # Learned again, it goes to its match: the layer she plays by was learned on many of the positions any of
         # them would be held back on, so how each foretells them is no fair test between the two.
         _first_looks_as_they_are_now(rehearsal, family, start)
-        learned = _with_what_she_was_shown(rehearsal).judgement(seed=seed)
+        learned = _with_what_she_was_shown(rehearsal).judgement(seed=seed, royal=_royal_kinds(family))
         if learned is None:
             rehearsal.last = {"samples": len(rehearsal.looked_at_longer.parts), "tried": trying, "kept": False,
                               "why": "nothing learned yet foretells her longer look better than her first look"}
@@ -693,7 +728,7 @@ def rehearse(family: Family, start: Position, rehearsal: Rehearsal, *, games: in
         candidate = replace(rehearsal.weights, learned=learned)
     elif trying == TOGETHER:
         _first_looks_as_they_are_now(rehearsal, family, start)
-        learned = _with_what_she_was_shown(rehearsal).judgement(seed=seed)
+        learned = _with_what_she_was_shown(rehearsal).judgement(seed=seed, royal=_royal_kinds(family))
         if learned is None:
             rehearsal.last = {"samples": len(rehearsal.looked_at_longer.parts), "tried": trying, "kept": False,
                               "why": "nothing learned yet foretells her longer look better than her first look"}

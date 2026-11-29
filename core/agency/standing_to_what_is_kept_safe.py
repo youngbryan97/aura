@@ -1,0 +1,52 @@
+"""How far each piece stands from what each side must keep safe: as parts her learned judgement can weigh.
+
+What a piece is worth depends on where it stands, and where it stands counts most as it stands to the pieces whose loss
+ends the game: a piece beside its own royal piece guards it, and one near the other side's presses it. The strongest
+player she has met judges every piece by its square together with where its own side's royal piece is (the input of
+its evaluation network is keyed to that square). The general form of that is here: for each piece, its kind, whose it
+is, and how many steps it stands from each side's royal piece, a step being one square in any direction. Which kinds
+are royal is what her own rules hold of the world (core/agency/how_the_pieces_move.py); a world with none gives no such
+parts, and a side with two gives a part for each.
+
+Measured 29 November 2026 on her 100,000 kept positions, three splits of the games held back: her layer's error on what
+it was not fitted on was 0.004363, 0.004516 and 0.004747 without these parts, and 0.004232, 0.004302 and 0.004624 with
+them by steps. By the exact row and column difference, which has some 5,000 parts to learn, it was no better on any
+split (0.004484, 0.004605, 0.004805), nor by rows and columns apart (0.004331, 0.004566, 0.004815).
+
+A position's other parts (core/agency/what_a_kind_is_worth.py LookedAtLonger) are the index (kind * 2 + theirs) *
+squares + square, the square counted in the mover's frame. These follow them, from ``at``, as
+((kind * 2 + theirs) * 2 + whose royal) * span + steps, where whose royal is 0 for the mover's and 1 for the other
+side's.
+"""
+from __future__ import annotations
+
+from collections.abc import Collection
+
+import numpy as np
+
+__all__ = ["parts_around", "span"]
+
+
+def span(rows: int, columns: int) -> int:
+    """How many steps apart two squares of a board this size can be, counting the same square: the most of either."""
+    return max(rows, columns)
+
+
+def parts_around(parts: np.ndarray, *, squares: int, columns: int, royal: Collection[int], at: int) -> np.ndarray:
+    """The parts of a position for how far each of its pieces stands from each side's royal pieces, from ``parts``
+    (its pieces as (kind * 2 + theirs) * squares + square in the mover's frame) and the kind slots that are royal."""
+    parts = np.asarray(parts, dtype=np.int64)
+    parts = parts[parts >= 0]
+    if not len(parts) or not royal or not squares or not columns:
+        return np.zeros(0, dtype=np.int64)
+    rows = squares // columns
+    kind, rest = np.divmod(parts, 2 * squares)
+    theirs, square = np.divmod(rest, squares)
+    row, column = np.divmod(square, columns)
+    is_royal = np.isin(kind, np.fromiter(royal, dtype=np.int64))
+    out = []
+    for whose in (0, 1):
+        for r_row, r_column in zip(row[is_royal & (theirs == whose)], column[is_royal & (theirs == whose)], strict=True):
+            steps = np.maximum(np.abs(row - r_row), np.abs(column - r_column))
+            out.append(at + ((kind * 2 + theirs) * 2 + whose) * span(rows, columns) + steps)
+    return np.concatenate(out) if out else np.zeros(0, dtype=np.int64)
