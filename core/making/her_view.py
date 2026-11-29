@@ -74,7 +74,10 @@ LOOK = ("Say what is on this screen and how it is drawn: what is where, the colo
 
 
 class AChange(BaseModel):
-    change: str = Field(description="What to change, said as something it does or a way it looks that can be seen to be so.")
+    # What is wrong now and what will be so are said apart: said as one, what was wrong was built in as a rule. LIVE 29 November 2026
+    # "The start panel text is broken. The description sentence has repeated words" was a rule of Fence Dash, and was written to.
+    now: str = Field(default="", description="What is wrong with it now, as you see it.")
+    change: str = Field(description="What will be so once it is changed: something it does, or a way it looks, that can be seen to be so.")
     why: str = Field(default="", description="Why it would be better made so.")
 
 

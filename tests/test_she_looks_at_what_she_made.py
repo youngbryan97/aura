@@ -420,3 +420,14 @@ def test_the_words_it_opens_with_she_would_say_otherwise_are_said_so_and_no_rule
     assert made.design.about == ("Roll. Grab the apples. Miss the puddles." if better else was)
     assert [r.says for r in made.design.rules] == ["a dish can be added"], "what it opens with is no rule"
     assert made.last_view["about"] == "Roll. Grab the apples. Miss the puddles." and built[-1] == "kept"
+
+
+def test_what_is_wrong_now_and_what_will_be_so_are_said_apart_and_only_what_will_be_so_is_built(tmp_path):
+    """LIVE 29 November 2026 "The start panel text is broken. The description sentence has repeated words" was built as a rule."""
+    view = HerView(thinks="The empty page reads as broken.", would_change=[AChange(now="an empty list is a blank page",
+                                                                                   change="where there are no dishes it says so, with what to do")])
+    made, built = _a_maker(tmp_path, view, Compared(better=True, thinks="Clearer."))
+    asyncio.run(made.looked_at_by_her())
+    assert built[0] == ["where there are no dishes it says so, with what to do"]
+    assert "an empty list is a blank page" not in [r.says for r in made.design.rules]
+    assert "now" in AChange.model_json_schema()["properties"] and "What will be so once it is changed" in AChange.model_json_schema()["properties"]["change"]["description"]
