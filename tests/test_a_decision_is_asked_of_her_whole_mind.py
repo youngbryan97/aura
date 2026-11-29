@@ -127,3 +127,24 @@ def test_a_setting_comes_out_well_only_where_it_stood_on_the_screen_what_was_ask
     setting.what_was_asked_began(keep)
     situations = recall(mind.KEPT)[setting.WHICH_CONTROL]["situations"]["An App|strength"]
     assert situations["Unknown ELO"] == [0, 1] and "settings_waiting" not in keep
+
+
+def test_a_costly_faculty_is_not_asked_where_every_option_is_ruled_out(faculties) -> None:
+    """LIVE 29 November 2026 her model was asked, and waited on, after her memory had ruled out every control on a
+    finished game's window: nothing it could say would bring one back."""
+    @mind.answers("one that rules out everything", kinds=(KIND,))
+    def rules_out_all(asked):
+        return Answer("one that rules out everything", rules_out=frozenset(asked.options))
+
+    heard = asyncio.run(ask_her_mind(Asked(kind=KIND, options=("a", "b"))))
+    assert heard.chosen is None and faculties == []
+
+
+def test_a_faculty_s_own_time_is_kept(faculties) -> None:
+    @mind.answers("a slow one", kinds=(KIND,), within_s=2.0)
+    async def slow(asked):
+        await asyncio.sleep(0.3)
+        return Answer("a slow one", {"a": 1.0})
+
+    heard = asyncio.run(ask_her_mind(Asked(kind=KIND, options=("a", "b"), within_s=0.1)))
+    assert "a slow one" in {a.faculty for a in heard.answers}

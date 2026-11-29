@@ -31,6 +31,7 @@ from interface.routes import chat_preflight as _chat_preflight
 import asyncio
 import re
 import time
+import uuid
 from core.runtime.errors import describe_error, record_degradation
 from core.skills.watching_together import her_answer_before_it_plays, her_answer_when_nothing_plays
 
@@ -332,26 +333,36 @@ async def _execute_desktop_objective_from_chat(
         from core.skills.watching_together import stop_for_the_next
 
         await stop_for_the_next(objective)
-    result = await _chat_capability_inventory._execute_governed_live_skill(
-        "desktop_task",
-        desktop_params,
-        objective=objective,
-        extra_context={
-            "origin": "desktop_ui",
-            "source": "desktop_ui",
-            "route": "chat.desktop_objective",
-            "desktop_execution_contract": True,
-            "allow_heuristic_desktop_plan": True,
-            "disable_outer_skill_retry": True,
-            "user_visible_desktop_action": True,
-            "local_desktop_action": True,
-            "verification_required": True,
-            "allow_desktop_task_model_synthesis": allow_research_synthesis,
-            "desktop_task_document_body": str(cognitive_reply or "").strip(),
-            "cognitive_reply": str(cognitive_reply or "").strip(),
-            "action_expectation": action_expectation,
-        },
-    )
+    # What a person asks done on the desktop is work somebody asked for while it runs: what she does for herself, a game
+    # of her own practice among it, gives way (core/runtime/work_somebody_asked_for.py). LIVE 29 November 2026 a game
+    # asked for in En Croissant began while a practice game of hers was under way there, and both pressed its window.
+    from core.runtime import work_somebody_asked_for
+
+    asked_for = f"desktop:{uuid.uuid4().hex[:12]}"
+    work_somebody_asked_for.begun(asked_for)
+    try:
+        result = await _chat_capability_inventory._execute_governed_live_skill(
+            "desktop_task",
+            desktop_params,
+            objective=objective,
+            extra_context={
+                "origin": "desktop_ui",
+                "source": "desktop_ui",
+                "route": "chat.desktop_objective",
+                "desktop_execution_contract": True,
+                "allow_heuristic_desktop_plan": True,
+                "disable_outer_skill_retry": True,
+                "user_visible_desktop_action": True,
+                "local_desktop_action": True,
+                "verification_required": True,
+                "allow_desktop_task_model_synthesis": allow_research_synthesis,
+                "desktop_task_document_body": str(cognitive_reply or "").strip(),
+                "cognitive_reply": str(cognitive_reply or "").strip(),
+                "action_expectation": action_expectation,
+            },
+        )
+    finally:
+        work_somebody_asked_for.ended(asked_for)
     if not isinstance(result, dict):
         return {"ok": bool(result), "result": result, "status": "desktop_objective_unknown"}
 

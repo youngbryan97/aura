@@ -83,17 +83,18 @@ class Heard:
 
 
 Answerer = Callable[[Asked], "Awaitable[Answer | None] | Answer | None"]
-_ANSWERERS: dict[str, tuple[Answerer, frozenset[str] | None, bool]] = {}
+_ANSWERERS: dict[str, tuple[Answerer, frozenset[str] | None, bool, float | None]] = {}
 _LOCK = threading.Lock()
 
 
-def answers(faculty: str, *, kinds: tuple[str, ...] | None = None, costly: bool = False) -> Callable[[Answerer],
-                                                                                                    Answerer]:
-    """Register ``faculty`` as one that answers decisions of ``kinds`` (all, where None)."""
+def answers(faculty: str, *, kinds: tuple[str, ...] | None = None, costly: bool = False,
+            within_s: float | None = None) -> Callable[[Answerer], Answerer]:
+    """Register ``faculty`` as one that answers decisions of ``kinds`` (all, where None). ``within_s`` is how long it
+    takes to answer where that is its own, as her model's reading is, and not the asker's to set."""
 
     def register(answerer: Answerer) -> Answerer:
         with _LOCK:
-            _ANSWERERS[faculty] = (answerer, frozenset(kinds) if kinds is not None else None, costly)
+            _ANSWERERS[faculty] = (answerer, frozenset(kinds) if kinds is not None else None, costly, within_s)
         return answerer
 
     return register
@@ -102,7 +103,7 @@ def answers(faculty: str, *, kinds: tuple[str, ...] | None = None, costly: bool 
 def faculties_for(kind: str) -> list[str]:
     """The faculties that answer decisions of ``kind``."""
     with _LOCK:
-        return [name for name, (_fn, kinds, _costly) in _ANSWERERS.items() if kinds is None or kind in kinds]
+        return [name for name, (_fn, kinds, _costly, _within) in _ANSWERERS.items() if kinds is None or kind in kinds]
 
 
 def _kept() -> dict[str, Any]:
@@ -189,19 +190,21 @@ async def ask_her_mind(asked: Asked) -> Heard:
     """``asked`` put to every faculty that answers its kind: the cheap ones at once, the costly only where they leave it
     open; what they said, weighed by what each has been worth on this kind, and the option it comes to."""
     with _LOCK:
-        registered = [(name, fn, costly) for name, (fn, kinds, costly) in _ANSWERERS.items()
+        registered = [(name, fn, costly, own) for name, (fn, kinds, costly, own) in _ANSWERERS.items()
                       if kinds is None or asked.kind in kinds]
     kept = _kept()
     bound = asked.within_s * _ONE_FACULTY_S
     _publish("a_decision_asked", {"schema": "aura.decision_asked.v1", "kind": asked.kind, "id": asked.id,
                                   "options": list(asked.options)[:20], "key": asked.key},
              f"asked: {asked.kind}")
-    heard = [a for a in await asyncio.gather(*(_one(n, f, asked, bound) for n, f, costly in registered
+    heard = [a for a in await asyncio.gather(*(_one(n, f, asked, own or bound) for n, f, costly, own in registered
                                                if not costly)) if a is not None]
     chosen, why, standing = _weighed(asked, heard, kept)
-    if chosen is None:
-        more = [a for a in await asyncio.gather(*(_one(n, f, asked, bound) for n, f, costly in registered if costly))
-                if a is not None]
+    # A costly faculty is asked where the others leave it open, and not where they have ruled every option out:
+    # nothing it says brings back what is ruled out.
+    if chosen is None and standing:
+        more = [a for a in await asyncio.gather(*(_one(n, f, asked, own or bound) for n, f, costly, own in registered
+                                                  if costly)) if a is not None]
         if more:
             heard += more
             chosen, why, standing = _weighed(asked, heard, kept)

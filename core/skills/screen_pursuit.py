@@ -1157,6 +1157,10 @@ async def pursue_on_screen(
         from .screen_pursuit_as_it_happens import looked_at_as_it_happens
         from .screen_pursuit_board_of_pieces import played_a_board_of_pieces
 
+        given_way = her_practice_gives_way()
+        if given_way is not None:
+            drawn["board_of_pieces"] = dict(given_way)
+            return {"board_of_pieces": given_way}
         if resume:
             played = await played_a_board_of_pieces(target_app, ends_at, pending, resume=True)
             if played is None:
@@ -1957,6 +1961,19 @@ def _tell(line: str, *, news: bool = False) -> None:
 
 
 
+
+
+def her_practice_gives_way() -> dict[str, Any] | None:
+    """Where this pursuit is a game of her own practice and work somebody asked her for is under way, the end it
+    gives way at; None otherwise. Her practice gives way to what somebody asks, as it does to somebody at the machine.
+    LIVE 29 November 2026 a game asked for in En Croissant began while a practice game of hers was under way there."""
+    from core.runtime.work_somebody_asked_for import under_way
+
+    from .screen_pursuit_a_setting import FOR_HER_PRACTICE
+
+    if FOR_HER_PRACTICE.get() and under_way():
+        return {"ended": "somebody asked her for something", "moves": 0, "theirs": 0}
+    return None
 
 
 def _publish_decision(said: str, because: str, expected: str, chosen: Any) -> None:

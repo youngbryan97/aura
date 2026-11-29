@@ -193,7 +193,10 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         sat_down = time.monotonic()
 
         def still_hers() -> bool:
-            return window_server.seconds_since_someone_touched_it() >= time.monotonic() - sat_down
+            from core.runtime.work_somebody_asked_for import under_way
+
+            return (window_server.seconds_since_someone_touched_it() >= time.monotonic() - sat_down
+                    and not under_way())
 
     came: dict[str, Any] = {}
     try:
