@@ -1132,8 +1132,12 @@ def _each_test_is_a_turn_that_holds_no_draft():
     between them in one process.
     """
     from core.conversation.surface_disposition import clear_preserved_draft
+    from core.runtime.what_this_turn_asks import clear as no_reading_held
 
     clear_preserved_draft()
+    # Nor any reading of what a turn asks, or mark that a turn was not read (core/runtime/what_this_turn_asks.py): both are
+    # context variables too.
+    no_reading_held()
     yield
 
 

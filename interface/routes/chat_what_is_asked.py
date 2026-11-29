@@ -108,6 +108,7 @@ async def read_what_this_turn_asks(said: str, *, session_id: str, attachments: S
     clear()
     if skip or not str(said or "").strip():
         return None
+    from core.runtime.what_this_turn_asks import not_read
     from core.self.how_she_does_it import hold_ways
     from core.understanding.what_of_hers import get_what_of_hers
     from interface.routes.her_own_time import somebody_spoke
@@ -120,9 +121,10 @@ async def read_what_this_turn_asks(said: str, *, session_id: str, attachments: S
 
         client, reads = her_client(), get_what_is_asked()
         if client is None:
-            return None
+            return None  # no model of hers to read it with: what decides is as it was before readings were held
         if not reads.ready(client):
             begin_reading_what_is_asked()
+            not_read(said)
             return None
         names = await asyncio.to_thread(names_of, attachments) if attachments else []
         beside = await _beside(said, session_id)
@@ -130,11 +132,14 @@ async def read_what_this_turn_asks(said: str, *, session_id: str, attachments: S
         hold_ways(await asyncio.wait_for(get_what_of_hers().read(attached(said, names), beside, client=client), timeout=READ_WITHIN_S) if asked is not None else None)
     except TimeoutError:
         logger.info("This turn was not read for what it asks within %.0f s.", READ_WITHIN_S)
+        not_read(said)
         return None
     except _CHAT_RECOVERABLE_ERRORS as exc:
         record_degradation("what_is_asked", exc, severity="warning", action="this turn was not read for what it asks")
+        not_read(said)
         return None
     if asked is None:
+        not_read(said)
         return None
     # Held by the person's own words, which is what the doors ask by.
     asked = dataclasses.replace(asked, said=said)

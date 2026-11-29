@@ -18,7 +18,8 @@ from typing import Any
 
 from core.runtime.lockdep import checked_lock
 
-__all__ = ["Asked", "asked_by", "carried", "clear", "hold", "is_done_and_not_said", "licensed", "take", "this_turn", "held_for", "held_with_requests"]
+__all__ = ["Asked", "asked_by", "carried", "clear", "hold", "is_done_and_not_said", "licensed", "not_read", "take", "this_turn", "held_for",
+           "held_with_requests", "was_not_read"]
 
 #: How long a reading answers for its words outside the context of its turn: as long as a turn can run.
 HELD_FOR_S = 3600.0
@@ -49,6 +50,8 @@ class Asked:
 
 
 _THIS_TURN: contextvars.ContextVar[Asked | None] = contextvars.ContextVar("aura_what_this_turn_asks", default=None)
+#: The words of this turn where it was to be read for what it asks and was not: in time, or at all.
+_UNREAD: contextvars.ContextVar[str] = contextvars.ContextVar("aura_this_turn_unread", default="")
 _BY_WORDS: OrderedDict[str, Asked] = OrderedDict()
 _LOCK = checked_lock("runtime.what_this_turn_asks")
 
@@ -73,6 +76,21 @@ def hold(asked: Asked) -> None:
 def clear() -> None:
     """This turn was read for nothing: doors decide as they did before."""
     _THIS_TURN.set(None)
+    _UNREAD.set("")
+
+
+def not_read(said: Any) -> None:
+    """This turn was to be read for what it asks and was not. No door that acts on the screen opens for it on the strength of
+    its words alone. LIVE 28 November 2026, 19:15, Bryan's opinion of a film ("I think Hunger Games is overrated! Tatiana is
+    making me re-watch it ...") was not read within its 12 s, and the words "re-watch" and "Hunger Games" sent it to her
+    desktop: she began pressing keys on his screen."""
+    _UNREAD.set(_words(said))
+
+
+def was_not_read(text: Any) -> bool:
+    """Whether these words are, or hold, a turn that was to be read for what it asks and was not."""
+    unread, key = _UNREAD.get(), _words(text)
+    return bool(unread and key) and (key == unread or unread in key or (len(key.split()) >= 4 and key in unread))
 
 
 def this_turn() -> Asked | None:
