@@ -40,6 +40,8 @@ CHANGES = 4
 WRITES, SHAPES = 700, 900
 #: Where each of its tests leaves it, read in the page that tries it.
 _ENDS = page_script("() => Frame.ends(PROGRAM, window.TESTS || [])")
+#: Where a game is as it is played as well as it can be, at the moments it is looked at (frame.js, moments).
+_MOMENTS = page_script("() => Frame.moments(PROGRAM)")
 #: What a screen holds, read from the page and not from a picture of it: its headings, its buttons and whether each can be used
 #: and is in the window, its fields, how much each list holds, and the words it shows. LIVE 28 November 2026 her eyes saw a
 #: button cut off and three buttons drawn twice that were not; what the page holds stands beside what they say.
@@ -144,6 +146,20 @@ async def _ends(design: Design, code: str, tests: str, browser: Any) -> list[tup
         await page.close()
 
 
+async def _moments(design: Design, code: str, browser: Any) -> list[tuple[str, Any]]:
+    """Where a game is as it is played as well as it can be: a few seconds in, just after it scored most at once, halfway, and
+    the moment before it ended."""
+    from core.making.trying import page_of
+
+    page = await get_page_gateway().new_page(browser, source="making.her_view")
+    try:
+        await page.set_content(page_of(design, code, tests=""), wait_until="load")
+        got = await get_page_gateway().read(page, _MOMENTS, source="making.her_view")
+        return [(str(caption), state) for caption, state in got or [] if isinstance(state, dict)]
+    finally:
+        await page.close()
+
+
 async def _shot(caption: str, html: str, browser: Any, size: tuple[int, int]) -> Shot:
     page = await get_page_gateway().new_page(browser, source="making.her_view", viewport={"width": size[0], "height": size[1]})
     try:
@@ -166,6 +182,17 @@ async def looked_at(design: Design, code: str, tests: str, browser: Any, *, pict
     from core.making.trying import page_of
 
     shots = [await _shot("as it opens", page_of(design, code, pictures=pictures), browser, WIDE)]
+    # A game is seen as it is played, and not only as it opens under its start panel. LIVE 29 November 2026 her eyes saw her
+    # games only as they open, and what she would change of them was the window's own menu, for twenty minutes of fifty.
+    if design.kind == "game":
+        try:
+            moments = await _moments(design, code, browser)
+        except Exception as why:  # noqa: BLE001 - a game that cannot be played to be looked at is looked at as it opens
+            logger.info("%s was not played to be looked at: %s", design.name, why)
+            moments = []
+        for caption, state in moments:
+            at = f"window.__playFrom = {json.dumps(state, ensure_ascii=False)}; window.__still = true;"
+            shots.append(await _shot(f"as it is played, {caption}", page_of(design, code, pictures=pictures, before=at), browser, WIDE))
     if design.kind in {"app", "site"}:
         shots.append(await _shot("in a narrow window, as it opens", page_of(design, code, pictures=pictures), browser, NARROW))
     if design.kind == "app" and tests.strip():
@@ -216,7 +243,10 @@ async def her_view_of(shots: list[Shot], *, asked: str, design: Design, ask: Cal
     was measured of it in its page, which her eyes may not have seen as it is."""
     # What was asked and what it is for, as whoever uses it knows them; its rules are its tests', and are left to them.
     window = ("\n\nThe window it runs in has Undo, Start over and Help of its own, in the bar above it: they are the window's, not the program's."
-              if design.kind == "app" else "")
+              if design.kind == "app" else
+              "\n\nThe window it runs in has its start, pause and end panels, and the bar above the picture with what it counts and Pause: "
+              "they are the window's, the same for every game, not the program's. The words on the start panel are the program's."
+              if design.kind == "game" else "")
     given = (f"Somebody asked for this:\n{asked}\n\nYou made it: {design.name}. {design.about}{window}\n\n"
              f"This is how it looks, as your eyes saw it:\n\n{_read(shots)}"
              + (f"\n\nMeasured in its page, in a wide and a narrow window: {measured}" if measured else "")

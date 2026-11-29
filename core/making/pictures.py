@@ -22,7 +22,7 @@ from core.understanding.workbench import Work
 
 logger = logging.getLogger("Making.Pictures")
 
-__all__ = ["as_data", "by_her", "colour_word", "icon_at", "paint", "taken_from_its_ground"]
+__all__ = ["as_data", "by_her", "colour_word", "icon_at", "paint", "taken_from_its_ground", "there_are"]
 
 #: Paint: (what is seen, width, height, seed) -> the file it is in, or None.
 Paints = Callable[[str, int, int, int], Awaitable[Path | None]]
@@ -148,6 +148,11 @@ def _file_of(folder: Path, picture: Picture) -> Path:
 
 def _safe(name: str) -> str:
     return re.sub(r"[^\w-]+", "-", name)[:60]
+
+
+def there_are(folder: Path, design: Design) -> list[str]:
+    """The names of the pictures painted for a program and kept with it, its icon apart: what it can draw."""
+    return [p.name for p in design.pictures if p.kind != "icon" and _file_of(Path(folder), p).is_file()]
 
 
 def icon_at(folder: Path) -> Path | None:

@@ -117,6 +117,9 @@ class Made:
     why_not: str = ""
     #: The tests that were read again and corrected, which is told of them.
     corrected: frozenset[str] = frozenset()
+    #: Whether it is as far as it goes as it is made: gone on with from where it stands, nothing came of it, nor of writing it
+    #: whole again, and going on again would do what was done.
+    at_its_end: bool = False
 
     def working(self) -> bool:
         """Whether it runs, and something it was asked for is so."""
@@ -223,6 +226,12 @@ class _Maker:
         #: The program at its best by each set of tests it has been tried by, with the trial that showed it: put back where
         #: the work ends worse than that (put_back_its_best).
         self._best: dict[str, tuple[Parts, Trial]] = {}
+        #: Where it stood when it was last left: its code, what failed of it, how many times in a row going on with it changed
+        #: nothing, and the code that was last written whole again. Kept with it, so that going on with it again is not going
+        #: round again (_as_far_as_it_goes).
+        self.came_from: dict[str, Any] = {}
+        self._rewritten = ""
+        self.at_its_end = False
         self.began = time.monotonic()
 
     # ── 1. the design ────────────────────────────────────────────────
@@ -413,6 +422,32 @@ class _Maker:
         said = await self.ask(f"{told}\n\n" + (f"Painted as its icon, and it could not be told what it was: {'; '.join(tried)}\n\n" if tried else "") + "What one thing would it be known by?", KnownBy, 200)
         return said.thing if isinstance(said, KnownBy) else ""
 
+    def _painted_now(self) -> list[str] | None:
+        """The pictures it may draw, by name: those designed while they are being painted, those painted once that is over;
+        None where nothing paints for it, and what it draws is not held to anything."""
+        from core.making.pictures import there_are
+
+        design = self.design
+        if design is None or (self.paints is None and self.painting is None):
+            return None
+        if self.painting is not None and not self.painting.done():
+            return [p.name for p in design.pictures if p.kind != "icon"]
+        return there_are(self.folder, design)
+
+    async def with_what_was_painted(self) -> None:
+        """Its pictures waited for, and what it draws held to those that were painted: one that could not be painted is drawn
+        with the pen. LIVE 29 November 2026 a hedgehog game's puddle could not be cut from what it was painted on, and the game
+        drew a red square wherever a puddle was, on every run."""
+        design = self.design
+        if self.painting is None or design is None or not self.parts.code().strip():
+            return
+        designed = {p.name for p in design.pictures if p.kind != "icon"}
+        await self.painted()
+        if designed and set(self._painted_now() or []) != designed:
+            self.work.says("Not every picture of it could be painted (" + ", ".join(sorted(designed - set(self._painted_now() or []))) + "), so what it draws of those is drawn with the pen.")
+            await self.mended()
+            await self.kept()
+
     async def painted(self) -> None:
         """Until its pictures are painted, or cannot be."""
         if self.painting is None:
@@ -443,6 +478,7 @@ class _Maker:
             else:
                 await self.added_where_it_is_not(rules)
             await self.kept()
+        await self.with_what_was_painted()
         await self.worked_out_another_way()
         await self.finished()
         await self.her_own_that_do_not_hold_let_go()
@@ -530,8 +566,34 @@ class _Maker:
     async def gone_on_with(self) -> None:
         """A program as it was kept: what fails of it mended, and what of it was not built yet built."""
         await self.asks_of_the_whole_let_go()
+        if await self._as_far_as_it_goes():
+            return
         await self.mended()
         await self.built()
+
+    async def _as_far_as_it_goes(self) -> bool:
+        """Whether it is as far as it goes as it is made, said where it is: it was gone on with before from just where it stands,
+        nothing came of that, and writing it whole again, from everything tried for what fails, is not better either. Going on
+        again would go round again. LIVE 29 November 2026 a hedgehog game was gone on with for two days, and each time a test was
+        written, the mend tried the time before was tried, it was put back, and it was made again, 28 checks holding each time."""
+        was = self.came_from
+        if not was or was.get("code") != _sha(self.parts.code()) or int(was.get("again") or 0) < 1:
+            return False
+        self.trial = await self.tried(what="Trying it as it was left")
+        failing = sorted(r.name for r in self.trial.failing())
+        if not failing or failing != sorted(was.get("failing") or []):
+            return False
+        if was.get("rewritten") != was.get("code"):
+            self._rewritten = str(was.get("code"))
+            if await self._written_whole_again():
+                return False
+        self.at_its_end = True
+        holds = len(self.trial.passing())
+        tried = [f"{name}: {self._tried_for[name][-1]}" for name in failing if self._tried_for.get(name)]
+        self.work.says(f"This is as far as I can take it as it is made: {holds} of its {holds + len(failing)} checks hold, going on with it "
+                       "last time changed nothing, and writing it whole again was not better. Still not so: " + "; ".join(failing)[:600] + "."
+                       + (" What I tried for them: " + " ".join(tried)[:700] if tried else ""))
+        return True
 
     async def coded(self, rules: list[str]) -> None:
         design = self.design
@@ -630,7 +692,7 @@ class _Maker:
         elif design.kind == "site":
             trial = await try_page(site_of(design, parts.text, tests=parts.tests), self.folder / "trial.html", self.browser)
         else:
-            trial = await try_page(page_of(design, parts.code(), tests=parts.tests), self.folder / "trial.html", self.browser)
+            trial = await try_page(page_of(design, parts.code(), tests=parts.tests, painted=self._painted_now()), self.folder / "trial.html", self.browser)
         gone = {f"({does})" for does in self._dead_controls_go(trial.failing())}
         trial.generic = [r for r in trial.generic if not any(r.name.endswith(does) for does in gone)]
         if trial.hollow:
@@ -768,7 +830,10 @@ class _Maker:
         holds, one of the two is wrong, and the first is read again before anything is mended to it. Where it fails too, the
         program is what is wrong, and a mend has to make both hold: much that is no mend at all will fit one test."""
         assert self.design is not None
-        rules = [r.name for r in failing if r in self.trial.rules and not r.the_test and not r.name.endswith((AGAIN, ANOTHER_WAY)) and r.name not in self._twice][:A_FEW_RULES]
+        # A rule is tested again once, however often it is gone on with: LIVE 29 November 2026 a hedgehog game had four second
+        # tests of one rule, one written each time it was gone on with, and every one failed as the first did.
+        twice = self._twice | {rule_of(name) for name, _text in each_test_in(self.parts.tests)[1] if name.endswith(AGAIN)}
+        rules = [r.name for r in failing if r in self.trial.rules and not r.the_test and not r.name.endswith((AGAIN, ANOTHER_WAY)) and r.name not in twice][:A_FEW_RULES]
         if self.design.kind not in {"app", "game"} or not rules:
             return False
         self._twice |= set(rules)
@@ -1482,10 +1547,15 @@ class _Maker:
                 logger.info("%s does not run as it stands (%s); what ran before it is what is opened.", design.name, ", ".join(r.name for r in self.trial.breaks()))
             else:
                 await asyncio.to_thread(lambda: governed("write_text", path, self.page()))
+        code, came = _sha(self.parts.code()), self.came_from
+        stood = {"code": code, "failing": sorted(r.name for r in self.trial.failing()),
+                 "again": int(came.get("again") or 0) + 1 if came.get("code") == code else 0, "rewritten": self._rewritten or str(came.get("rewritten") or "")}
         record = {"title": design.name, "accent": design.look.accent, "asked": self.asked, "design": design.model_dump(),
                   "parts": {"functions": self.parts.functions, "text": self.parts.text, "tests": self.parts.tests,
                             "cases": self.parts.cases}, "built": self.has, **({"her_view": self.last_view} if self.last_view else {}),
-                  "tried": [{"name": r.name, "ok": r.ok, "why": r.why} for r in [*self.trial.generic, *self.trial.rules]]}
+                  "tried": [{"name": r.name, "ok": r.ok, "why": r.why} for r in [*self.trial.generic, *self.trial.rules]],
+                  # What mending it has found and tried, and where it stood, kept with it: going on with it begins from them.
+                  "mending": {"diagnosed": self._diagnosed, "tried": {name: tries[-3:] for name, tries in self._tried_for.items()}, "stood": stood}}
         await asyncio.to_thread(governed, "write_text", self.folder / "program.json", json.dumps(record, indent=1, ensure_ascii=False))
         tried = [*self.trial.generic, *self.trial.rules]
         self.work.kept(sum(1 for r in tried if r.ok), len(tried))
@@ -1495,7 +1565,7 @@ class _Maker:
 
     def made(self, path: Path, why_not: str = "") -> Made:
         assert self.design is not None
-        return Made(self.design, self.parts, self.folder, path, self.trial, time.monotonic() - self.began, why_not, frozenset(self.corrected))
+        return Made(self.design, self.parts, self.folder, path, self.trial, time.monotonic() - self.began, why_not, frozenset(self.corrected), self.at_its_end)
 
 
 def shape_of(state: Any) -> dict[str, tuple[str, ...]]:
@@ -1647,7 +1717,12 @@ async def _run(maker: _Maker, first: Callable[[], Awaitable[None]]) -> Made | No
         return None
     await _its_best_put_back(maker)
     await maker.painted()
-    return maker.made(await maker.kept())
+    path = await maker.kept()
+    checks = [*maker.trial.generic, *maker.trial.rules]
+    if checks and not maker.trial.failing():
+        # Said where it is so, and only then: what was asked is done, and the work stops here.
+        work.says(f"Finished: all {len(checks)} of its checks hold.")
+    return maker.made(path)
 
 
 async def _its_best_put_back(maker: _Maker) -> None:
@@ -1710,6 +1785,7 @@ async def change(folder: Path, asked: str, *, ask: Asks, write: Writes, work: Wo
     maker.design, maker.parts, maker.paints, maker.eyes, maker.thinking = design, parts, paints, eyes, thinking or {}
     maker.has = await asyncio.to_thread(_built_of, folder, design)
     maker.last_view = await asyncio.to_thread(_her_view_of, folder)
+    maker._diagnosed, maker._tried_for, maker.came_from = await asyncio.to_thread(_mending_of, folder)
     return await _run(maker, maker_again(maker))
 
 
@@ -1721,6 +1797,7 @@ async def mend(folder: Path, *, ask: Asks, write: Writes, work: Work, browser: A
     maker.design, maker.parts, maker.paints, maker.eyes, maker.thinking = with_an_icon(design), parts, paints, eyes, thinking or {}
     maker.has = await asyncio.to_thread(_built_of, folder, design)
     maker.last_view = await asyncio.to_thread(_her_view_of, folder)
+    maker._diagnosed, maker._tried_for, maker.came_from = await asyncio.to_thread(_mending_of, folder)
     return await _run(maker, maker.gone_on_with)
 
 
@@ -1738,6 +1815,26 @@ def _her_view_of(folder: Path) -> dict[str, Any]:
     except (OSError, ValueError):
         return {}
     return dict(view) if isinstance(view, dict) else {}
+
+
+def _mending_of(folder: Path) -> tuple[dict[str, str], dict[str, list[str]], dict[str, Any]]:
+    """What mending a program found and tried, and where it stood when it was last left, as they are kept with it; nothing
+    where it was kept without them."""
+    try:
+        mending = json.loads((Path(folder) / "program.json").read_text("utf-8")).get("mending")
+    # not a failure: a program kept before 29 November 2026 has none of this kept with it.
+    except (OSError, ValueError):
+        return {}, {}, {}
+    if not isinstance(mending, dict):
+        return {}, {}, {}
+    diagnosed = {str(k): str(v) for k, v in (mending.get("diagnosed") or {}).items()}
+    tried = {str(k): [str(x) for x in v] for k, v in (mending.get("tried") or {}).items() if isinstance(v, list)}
+    stood = mending.get("stood") if isinstance(mending.get("stood"), dict) else {}
+    return diagnosed, tried, dict(stood)
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
 def _built_of(folder: Path, design: Design) -> list[str]:

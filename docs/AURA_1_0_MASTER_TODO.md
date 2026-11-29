@@ -8763,6 +8763,21 @@ needs her 27B free (her app down, or her app's own influence trials).
       dark, each with an accent across the wheel, a type, corners and a density, taken farthest from those already shown, every
       colour standing out as the standard asks. Which suits what the program is for is hers, judged one pair at a time on the
       screens her eyes read (`tests/test_she_looks_at_what_she_made.py`).
+    - 29 November, Bryan, of Hedgehog Hill: "she needs to actually physically see and test them", and the building should be
+      stronger from the start, and quick. I read and played her two hedgehog games. Hedgehog Hill measured apple contact from
+      the hedgehog's height, so every apple was taken as it came into view. Its puddle picture was never painted, so the frame
+      drew red squares. The hill painted for it was never drawn, and it drew its score, speed and distance under the bar that
+      already showed them. Hillside's apples were off the only line the hedgehog could roll, and its puddles were on it, so
+      its one control changed nothing. Her eyes had seen each game only as it opens, under its start panel. Now:
+      - A game is played by a player who looks two seconds ahead, and checked against being left alone.
+      - Her eyes see four moments of that play.
+      - What a game draws is held to what was painted for it, and the bar above is not drawn again.
+      - A rule is tested again once, ever. What mending found and tried is kept with the program.
+      - Going on from where going on changed nothing gets one whole rewrite. After that it says it is as far as it goes, and
+        stops.
+      - A program that holds every check says it is finished.
+      The new checks found Hedgehog Hill's three faults and Hillside's two; Dusk Courier 5 still holds all of them
+      (`tests/test_her_games_are_played_and_seen.py`).
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her

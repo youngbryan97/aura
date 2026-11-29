@@ -190,7 +190,7 @@ ui.list(items, (item, i) => part) ui.table(heads, rows of cells) ui.tabs(names, 
 Labels of buttons that stand together differ, and so do those of fields shown together, so each can be told from the rest. {_CHANCE}"""
 
 #: How the pictures she painted are drawn.
-PICTURES = {"game": 'Its pictures, each by its name: g.picture("name", x, y, {size, turn, flip, alpha}) draws one centred on x, y, its longer side as long as size; g.backdrop("name", {scroll, alpha}) fills the view with one, however the world is moved.',
+PICTURES = {"game": 'Its pictures, each by its name: g.picture("name", x, y, {size, turn, flip, alpha}) draws one centred on x, y, its longer side as long as size; g.backdrop("name", {scroll, vertical, alpha}) fills the view with one, however the world is moved, scrolled across by scroll pixels, or down where vertical. Every picture painted for it is drawn, and none that was not.',
             "app": 'Its pictures, each by its name: ui.picture("name", {height, says}).'}
 
 SITE = """A site is one HTML document body, with a <style> of its own and, where needed, one <script>. No address outside the page is used: pictures are drawn as inline SVG, fonts are the system's. Every link goes to a part of the page that is there. It reads well at 400 and at 1200 pixels wide, in light and in dark."""
@@ -345,8 +345,10 @@ def diverse_looks(current: Look, seed: str, many: int) -> list[Look]:
     return chosen
 
 
-#: The pieces a game is drawn with, which are told to whoever writes one: what is drawn with them is drawn well.
-DRAWN_WITH = ("scene", "figures", "light", "weather", "meters", "trails", "cloth")
+#: The pieces a game is drawn with, which are told to whoever writes one: what is drawn with them is drawn well. And what tells
+#: whether two things touch: written by hand it is wrong in a way of its own each time (LIVE 29 November 2026 a hedgehog took
+#: every apple within its own height of it, the moment each came into view).
+DRAWN_WITH = ("scene", "figures", "light", "weather", "meters", "trails", "cloth", "hits")
 
 
 def how_it_is_written(design: Design) -> str:

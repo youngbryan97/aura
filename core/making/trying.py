@@ -134,9 +134,10 @@ def typed_in(tests: str) -> dict[str, list[str]]:
 
 
 def page_of(design: Design, code: str, *, tests: str | None = None, program: str = "", before: str = "", after: str = "",
-            pictures: dict[str, str] | None = None) -> str:
+            pictures: dict[str, str] | None = None, painted: list[str] | None = None) -> str:
     """The program as one page, with its pictures in it; with ``tests``, the page that tries it. ``program`` is the program
-    where it is an expression already; ``before`` and ``after`` are scripts that stand before it and at the end."""
+    where it is an expression already; ``before`` and ``after`` are scripts that stand before it and at the end. ``painted``
+    names the pictures there are of it, for the page that tries it: those designed for it until they are painted."""
     head = ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, "
             "initial-scale=1\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; "
             f"style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:\"><title>{design.name}</title>")
@@ -147,7 +148,8 @@ def page_of(design: Design, code: str, *, tests: str | None = None, program: str
              "look": {"accent": tokens.get("--accent") or that_can_be_read_on(design.look.accent), "own": "--ground" in tokens},
              "controls": [c.model_dump() for c in design.controls], "ticks": bool(design.moves_by_itself),
              **({"pictures": pictures} if pictures else {}), **({"designed": design.state} if tests is not None else {}),
-             **({"typed": typed} if tests is not None and (typed := typed_in(tests)) else {})}
+             **({"typed": typed} if tests is not None and (typed := typed_in(tests)) else {}),
+             **({"painted": list(painted)} if tests is not None and painted is not None else {})}
     # Its own look, set over the frame's and over the system's light and dark alike: a ground it chose is its ground.
     if tokens:
         style += ":root:root { " + " ".join(f"{name}: {value};" for name, value in tokens.items()) + " }"

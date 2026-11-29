@@ -1,0 +1,200 @@
+"""Her games are played as a person would play them and seen as they are played; what they draw is what was painted for
+them; and going on with a program does not go round again.
+
+LIVE 29 November 2026, Bryan, of a hedgehog game of hers: "she needs to actually physically see and test them". Its apples
+were taken the moment they came into view, a puddle that was never painted was a red square, its painted hill was never
+drawn, its score was drawn twice, and two days of going on with it wrote a test each time and tried the same mend each time.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+
+import pytest
+
+from core.making import design as how
+from core.making import maker
+from core.making.design import Design, Picture, Rule
+from core.making.trying import Result, Trial, page_of, try_page
+from core.understanding.workbench import Work
+
+
+def _in_a_browser(act):
+    api = pytest.importorskip("playwright.async_api")
+
+    async def run():
+        async with api.async_playwright() as started:
+            try:
+                browser = await started.chromium.launch(headless=True)
+            except api.Error as exc:
+                pytest.skip(f"no Chromium here: {exc}")
+            try:
+                return await act(browser)
+            finally:
+                await browser.close()
+
+    return asyncio.run(run())
+
+
+def _game(**over) -> Design:
+    said = {"name": "Roll", "kind": "game", "about": "Roll down and miss the puddles.",
+            "rules": [Rule(says="a puddle touched ends it", of="miss the puddles")],
+            "state": {"x": 480, "puddles": [{"x": 480, "y": 0}], "t": 0, "lost": False},
+            "controls": [how.Control(input="ArrowLeft", does="go left"), how.Control(input="ArrowRight", does="go right")]}
+    return Design(**{**said, **over})
+
+
+#: A puddle comes down the middle every two seconds; steering away from it is all there is to do.
+DODGE = '''({
+  initial() { return { x: 480, puddles: [], t: 0, next: 0.5, lost: false }; },
+  update(s, e) {
+    if (e.type !== "tick" || s.lost) return;
+    s.t += e.dt; s.next -= e.dt;
+    s.x = Math.max(40, Math.min(920, s.x + ((e.held.ArrowRight ? 1 : 0) - (e.held.ArrowLeft ? 1 : 0)) * 300 * e.dt));
+    if (s.next <= 0) { s.puddles.push({ x: 480, y: -20 }); s.next = 2; }
+    for (const p of s.puddles) { p.y += 260 * e.dt; if (Math.abs(p.y - 500) < 24 && Math.abs(p.x - s.x) < 60) s.lost = true; }
+    s.puddles = s.puddles.filter((p) => p.y < 640);
+  },
+  score(s) { return Math.floor(s.t); },
+  over(s) { return s.lost && { won: false, say: "Splash." }; },
+  hud(s) { return [{ label: "Time", value: Math.floor(s.t) }]; },
+  draw(s, g) { g.clear("#3a5a40"); g.rect(120, 0, 720, 600, "#8d6e63"); for (const p of s.puddles) g.ellipse(p.x, p.y, 50, 18, "#2b6cb0"); g.circle(s.x, 500, 22, "#6b4f2a"); },
+})'''
+
+
+def _failing(design: Design, code: str, tmp_path, painted: list[str] | None = None) -> dict[str, str]:
+    trial = _in_a_browser(lambda browser: try_page(page_of(design, code, tests="", painted=painted), tmp_path / "trial.html", browser))
+    return {r.name: r.why for r in trial.failing()}
+
+
+def test_a_game_where_steering_matters_is_seen_to(tmp_path):
+    assert _failing(_game(), DODGE, tmp_path) == {}
+
+
+def test_a_game_where_nothing_the_player_does_matters_is_told(tmp_path):
+    # The puddle comes down wherever the hedgehog is, so steering changes nothing of how any run ends.
+    code = DODGE.replace("s.puddles.push({ x: 480, y: -20 })", "s.puddles.push({ x: s.x, y: -20 })").replace(
+        "p.y += 260 * e.dt;", "p.y += 260 * e.dt; p.x = s.x;")
+    why = _failing(_game(), code, tmp_path)["how it is played changes how it goes"]
+    assert "nothing the player does comes to more than leaving it alone" in why and "left alone, it was lost" in why
+
+
+def test_what_the_bar_above_shows_is_not_drawn_again(tmp_path):
+    code = DODGE.replace('g.circle(s.x, 500, 22, "#6b4f2a"); }', 'g.circle(s.x, 500, 22, "#6b4f2a"); g.text("Time: " + Math.floor(s.t), 20, 20); }')
+    why = _failing(_game(), code, tmp_path)["what is shown above it is not drawn again in it"]
+    assert "“Time” (drawn as “time: " in why
+
+
+def test_what_is_drawn_is_what_was_painted_and_what_was_painted_is_drawn(tmp_path):
+    design = _game(pictures=[Picture(name="hill", kind="backdrop", shows="a hill"), Picture(name="puddle", kind="thing", shows="a puddle")])
+    drawn = DODGE.replace('g.clear("#3a5a40");', 'g.backdrop("hill", { scroll: s.t * 260, vertical: true });').replace(
+        'g.ellipse(p.x, p.y, 50, 18, "#2b6cb0");', 'g.picture("puddle", p.x, p.y, { size: 100 });')
+    # The puddle could not be painted: what draws it is told, and so is the hill painted for it that nothing draws.
+    failing = _failing(design, drawn, tmp_path, painted=["hill"])
+    assert "the picture “puddle”, and there is no picture of that name" in failing["what it draws was painted for it, and what was painted is drawn"]
+    unused = _failing(design, DODGE, tmp_path, painted=["hill", "puddle"])
+    assert "“hill”, “puddle” were painted for it, and nothing draws them" in unused["what it draws was painted for it, and what was painted is drawn"]
+    assert "what it draws was painted for it, and what was painted is drawn" not in _failing(design, drawn, tmp_path, painted=["hill", "puddle"])
+    # Where nothing paints for it, what it draws is held to nothing.
+    assert "what it draws was painted for it, and what was painted is drawn" not in _failing(design, drawn, tmp_path, painted=None)
+
+
+def test_a_game_is_looked_at_as_it_is_played_and_not_only_as_it_opens(tmp_path):
+    from core.making.her_view import looked_at
+
+    shots = _in_a_browser(lambda browser: looked_at(_game(), DODGE, "", browser))
+    captions = [shot.caption for shot in shots]
+    assert captions[0] == "as it opens" and len(captions) >= 3
+    assert all(caption.startswith("as it is played, ") for caption in captions[1:])
+    assert any("seconds into play" in caption for caption in captions)
+
+
+def test_a_moment_of_play_is_opened_where_it_is_and_held_still(tmp_path):
+    async def act(browser):
+        page = await browser.new_page()
+        state = {"x": 200, "puddles": [{"x": 480, "y": 300}], "t": 7.0, "next": 1, "lost": False}
+        await page.set_content(page_of(_game(), DODGE, before=f"window.__playFrom = {json.dumps(state)}; window.__still = true;"), wait_until="load")
+        await page.wait_for_timeout(300)
+        seen = await page.evaluate("() => ({ panel: !!document.querySelector('.over'), bar: getComputedStyle(document.querySelector('.hud')).visibility, time: document.querySelector('.hud strong').textContent })")
+        await page.close()
+        opened = await browser.new_page()
+        await opened.set_content(page_of(_game(), DODGE), wait_until="load")
+        await opened.wait_for_timeout(200)
+        before = await opened.evaluate("() => getComputedStyle(document.querySelector('.hud')).visibility")
+        await opened.close()
+        return seen, before
+
+    seen, before = _in_a_browser(act)
+    # In play from where it was, nothing over it, and the clock held where it was; and before play the bar above it is not had.
+    assert seen == {"panel": False, "bar": "visible", "time": "7"} and before == "hidden"
+
+
+class _Model:
+    def __init__(self) -> None:
+        self.asked: list[str] = []
+
+    async def ask(self, prompt, schema, n, *, given=""):
+        self.asked.append(prompt)
+        return None
+
+    async def write(self, prompt, n, *, warmth=0.2, given=""):
+        self.asked.append(prompt)
+        return ""
+
+
+def _maker(tmp_path, model: _Model) -> maker._Maker:
+    made = maker._Maker("roll", ask=model.ask, write=model.write, work=Work("w", "roll"), folder=tmp_path, browser=None)
+    made.design = _game()
+    made.parts = maker.Parts({"update": "update(s, e) { }"}, "", 'test("a puddle touched ends it", t => {});\n\ntest("a puddle touched ends it, tested again", t => {});')
+    return made
+
+
+def test_a_rule_is_tested_again_once_however_often_it_is_gone_on_with(tmp_path):
+    model = _Model()
+    made = _maker(tmp_path, model)
+    failing = [Result("a puddle touched ends it", False, "it went on")]
+    made.trial = Trial(rules=list(failing))
+    assert asyncio.run(made._tested_again(failing)) is False and model.asked == []
+
+
+def test_going_on_from_where_going_on_changed_nothing_is_as_far_as_it_goes(tmp_path, monkeypatch):
+    made = _maker(tmp_path, _Model())
+    rewrites: list[str] = []
+
+    async def tried(*_a, **_k):
+        return Trial(rules=[Result("a puddle touched ends it", False, "it went on"), Result("it rolls", True)])
+
+    async def written_whole_again():
+        rewrites.append(made.parts.code())
+        return False
+
+    monkeypatch.setattr(made, "tried", tried)
+    monkeypatch.setattr(made, "_written_whole_again", written_whole_again)
+    code = maker._sha(made.parts.code())
+    made.came_from = {"code": code, "failing": ["a puddle touched ends it"], "again": 0}
+    assert asyncio.run(made._as_far_as_it_goes()) is False and not made.at_its_end
+    made.came_from = {"code": code, "failing": ["a puddle touched ends it"], "again": 1}
+    assert asyncio.run(made._as_far_as_it_goes()) is True and made.at_its_end and len(rewrites) == 1
+    said = " ".join(row.get("words", "") for row in made.work.seen()["happened"])
+    assert "as far as I can take it as it is made: 1 of its 2 checks hold" in said
+    # Written whole again from just there once already: not again.
+    made.came_from = {"code": code, "failing": ["a puddle touched ends it"], "again": 2, "rewritten": code}
+    assert asyncio.run(made._as_far_as_it_goes()) is True and len(rewrites) == 1
+    # What fails having changed (a new check, say) is not where it was left: it is gone on with.
+    made.came_from = {"code": code, "failing": ["something else"], "again": 3}
+    assert asyncio.run(made._as_far_as_it_goes()) is False
+
+
+def test_what_mending_found_and_tried_is_kept_with_the_program(tmp_path):
+    made = _maker(tmp_path, _Model())
+    made.trial = Trial(rules=[Result("a puddle touched ends it", False, "it went on")])
+    made._diagnosed = {"a puddle touched ends it": "the puddle is tested against the hedgehog's height"}
+    made._tried_for = {"a puddle touched ends it": [f"mend {n}" for n in range(5)]}
+    asyncio.run(made.kept())
+    diagnosed, tried, stood = maker._mending_of(tmp_path)
+    assert diagnosed == made._diagnosed and tried == {"a puddle touched ends it": ["mend 2", "mend 3", "mend 4"]}
+    assert stood == {"code": maker._sha(made.parts.code()), "failing": ["a puddle touched ends it"], "again": 0, "rewritten": ""}
+    # Kept again as it was, from where it was left: once more that changed nothing.
+    made.came_from = stood
+    asyncio.run(made.kept())
+    assert maker._mending_of(tmp_path)[2]["again"] == 1

@@ -265,9 +265,10 @@ async def _as_it_came_out(request: Request, made: Any) -> CameTo:
         parts += placed
         where.update(places)
     holds = sum(1 for part in parts if part.stands == "met")
-    return CameTo(how="designed, tested, written, tried and mended", parts=parts, made=where,
+    # Where it is as far as it goes as it is made, trying again would go round again (core/making/maker.py, _as_far_as_it_goes).
+    return CameTo(how="designed, tested, written, tried and mended", parts=parts, made=where, again=not getattr(made, "at_its_end", False),
                   came_to=f"{made.design.name}: {made.design.about} {holds} of {len(parts)} things asked or expected of it are so, "
-                          f"in {made.seconds / 60:.0f} minutes.")
+                          f"in {made.seconds / 60:.0f} minutes." + (" It is as far as it goes as it is made." if getattr(made, "at_its_end", False) else ""))
 
 
 async def _changed_as_rebuilt(request: Request, folder: Path, tell: Tell) -> CameTo:

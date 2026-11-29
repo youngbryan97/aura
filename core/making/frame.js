@@ -85,8 +85,8 @@ const Frame = (() => {
       wedge(x, y, r, from, to, color, o) { opt({ color, ...o }); const f = ctx.createRadialGradient(x, y, 0, x, y, Math.max(1, r)); f.addColorStop(0, color); f.addColorStop(1, "rgba(0,0,0,0)"); ctx.fillStyle = o && o.solid ? color : f; ctx.beginPath(); ctx.moveTo(x, y); ctx.arc(x, y, Math.max(0, r), from, to); ctx.closePath(); ctx.fill(); ctx.shadowBlur = 0; ctx.globalAlpha = 1; },
       text(words, x, y, o) { if (typeof words === "number" && typeof y === "string") [words, x, y] = [y, words, x]; o = o || {}; opt({ ...o }); ctx.fillStyle = o.color || "#fff"; ctx.font = `${o.weight || 600} ${o.size || 20}px ${o.font || "ui-rounded, -apple-system, 'SF Pro Rounded', system-ui, sans-serif"}`; ctx.textAlign = o.align || "left"; ctx.textBaseline = o.base || "middle"; ctx.fillText(String(words), x, y); ctx.shadowBlur = 0; ctx.globalAlpha = 1; },
       // What she painted for it, by its name; where there is no such picture, the figure of that name, or a plain shape.
-      picture(name, x, y, o) { o = o || {}; const img = painted(name), size = o.size || 40; if (img) { const k = size / Math.max(img.naturalWidth, img.naturalHeight), w = img.naturalWidth * k, h = img.naturalHeight * k; ctx.save(); ctx.translate(x, y); if (o.turn) ctx.rotate(o.turn); if (o.flip) ctx.scale(-1, 1); if (o.alpha != null) ctx.globalAlpha = Math.max(0, Math.min(1, o.alpha)); ctx.drawImage(img, -w / 2, -h / 2, w, h); ctx.restore(); return; } if (typeof figures !== "undefined" && figures.all[name]) return figures.draw(g, name, x, y, { ...o, t: g.t }); g.rect(x - size / 2, y - size / 2, size, size, (P.look && P.look.accent) || "#888", { r: size / 4, alpha: o.alpha }); },
-      backdrop(name, o) { o = o || {}; const img = painted(name); g.screen(() => { if (!img) return g.sky("#26304a", "#8593b5"); const k = Math.max(W / img.naturalWidth, H / img.naturalHeight), w = img.naturalWidth * k, h = img.naturalHeight * k, off = (((o.scroll || 0) % (2 * w)) + 2 * w) % (2 * w); ctx.globalAlpha = o.alpha != null ? o.alpha : 1; for (let i = 0; i * w - off < W; i++) { const left = i * w - off; if (left + w < 0) continue; if (i % 2) { ctx.save(); ctx.translate(left + w, (H - h) / 2); ctx.scale(-1, 1); ctx.drawImage(img, 0, 0, w, h); ctx.restore(); } else ctx.drawImage(img, left, (H - h) / 2, w, h); } ctx.globalAlpha = 1; }); },
+      picture(name, x, y, o) { o = o || {}; const img = painted(name), size = o.size || 40; if (img) { const k = size / Math.max(img.naturalWidth, img.naturalHeight), w = img.naturalWidth * k, h = img.naturalHeight * k; ctx.save(); ctx.translate(x, y); if (o.turn) ctx.rotate(o.turn); if (o.flip) ctx.scale(-1, 1); if (o.alpha != null) ctx.globalAlpha = Math.max(0, Math.min(1, o.alpha)); ctx.drawImage(img, -w / 2, -h / 2, w, h); ctx.restore(); return; } if (typeof figures !== "undefined" && figures.all[name]) return figures.draw(g, name, x, y, { ...o, t: g.t }); g.ellipse(x, y, size / 2, size / 3, "rgba(0,0,0,0.16)", { alpha: o.alpha }); },
+      backdrop(name, o) { o = o || {}; const img = painted(name); g.screen(() => { if (!img) return g.sky("#26304a", "#8593b5"); const k = Math.max(W / img.naturalWidth, H / img.naturalHeight), w = img.naturalWidth * k, h = img.naturalHeight * k, off = (((o.scroll || 0) % (2 * w)) + 2 * w) % (2 * w); ctx.globalAlpha = o.alpha != null ? o.alpha : 1; if (o.vertical) { const by = (((o.scroll || 0) % (2 * h)) + 2 * h) % (2 * h); for (let i = 0; i * h - by < H; i++) { const top = i * h - by; if (top + h < 0) continue; if (i % 2) { ctx.save(); ctx.translate((W - w) / 2, top + h); ctx.scale(1, -1); ctx.drawImage(img, 0, 0, w, h); ctx.restore(); } else ctx.drawImage(img, (W - w) / 2, top, w, h); } ctx.globalAlpha = 1; return; } for (let i = 0; i * w - off < W; i++) { const left = i * w - off; if (left + w < 0) continue; if (i % 2) { ctx.save(); ctx.translate(left + w, (H - h) / 2); ctx.scale(-1, 1); ctx.drawImage(img, 0, 0, w, h); ctx.restore(); } else ctx.drawImage(img, left, (H - h) / 2, w, h); } ctx.globalAlpha = 1; }); },
       at(x, y, turn, draw) { ctx.save(); ctx.translate(x, y); if (turn) ctx.rotate(turn); draw(drawn); ctx.restore(); } };
     // What the pen does not name is the canvas's own, as a canvas is drawn on anywhere: g.fillRect(...), g.fillStyle = ...
     // LIVE 28 November 2026 a book's spine drawn with g.fillRect broke the page it was in, and every test of it held.
@@ -280,9 +280,11 @@ const Frame = (() => {
     state = P.initial();
     const about = []; if (P.about) about.push(el("p", "", P.about)); about.push(controls()); if (best.get()) about.push(el("p", "note", "Best so far: " + best.get()));
     panel(P.name, about, "Play", begin);
+    // Where it is looked at as it is played (core/making/her_view.py): begun there, and held still where it is to be seen as it is.
+    const from = window.__playFrom; if (from && typeof from === "object") { state = { ...P.initial(), ...from }; mode = "play"; stage.querySelectorAll(".over").forEach((x) => x.remove()); }
     function frame(now) {
       const dt = Math.min(0.1, (now - last) / 1000 || 0); last = now;
-      if (mode === "play" && !stopped) { acc += dt; while (acc >= STEP) { send({ type: "tick", dt: STEP, held, pointer }); acc -= STEP; }
+      if (mode === "play" && !stopped && !window.__still) { acc += dt; while (acc >= STEP) { send({ type: "tick", dt: STEP, held, pointer }); acc -= STEP; }
         try { over = ended(state); } catch (e) { problem(e); }
         if (over) { mode = "end"; const n = scoreOf(state), was = best.get(); if (P.score && n > was) best.set(n); play(over.won ? "win" : "lose");
           const lines = []; if (over.say) lines.push(el("p", "", over.say)); if (P.score) { lines.push(el("div", "big", String(n))); lines.push(el("p", "note", n > was ? "A new best!" : "Best: " + was)); }
@@ -290,7 +292,7 @@ const Frame = (() => {
       ctx.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
       try { P.draw(state, pen(ctx, now / 1000)); } catch (e) { if (!stopped) problem(e); stopped = true; }
       const rows = (P.hud ? P.hud(state) : []).slice(0, 6); if (P.score && !rows.some((r) => /score/i.test(r.label))) rows.unshift({ label: "Score", value: scoreOf(state) });
-      const said = rows.map((r) => `${r.label}\u0000${r.value}`).join("\u0001"); if (hud.__said !== said) { hud.__said = said; hud.textContent = ""; rows.forEach((r) => { const c = el("div", "hud-item"); c.append(el("span", "", r.label), el("strong", "", String(r.value))); hud.appendChild(c); }); const b = el("button", "tool", "Pause"); b.onclick = pause; hud.appendChild(b); }
+      const said = rows.map((r) => `${r.label}\u0000${r.value}`).join("\u0001"); if (hud.__said !== said) { hud.__said = said; hud.textContent = ""; rows.forEach((r) => { const c = el("div", "hud-item"); c.append(el("span", "", r.label), el("strong", "", String(r.value))); hud.appendChild(c); }); const b = el("button", "tool", "Pause"); b.onclick = pause; hud.appendChild(b); } hud.style.visibility = mode === "start" ? "hidden" : "";
       requestAnimationFrame(frame);
     }
     requestAnimationFrame(frame);
@@ -362,6 +364,55 @@ const Frame = (() => {
       }
     }
     got.all = all; return got;
+  }
+  // A player who looks ahead. Every quarter of a second, each way of playing is tried two seconds ahead, twice over, with what
+  // comes after it chosen by chance; the way that comes to most is played. Most is not losing, or losing later; then winning;
+  // then the score. It plays by the program's own rules, so what it reaches a person playing well could reach. Two seconds is
+  // how long something coming in at one edge of the view takes to cross it, at the speeds these games are played at.
+  const CHOICE = 0.25, AHEAD = 2, ROLLS = 2;
+  function waysAt(s) {
+    const out = [null, ...inputsOf().filter((w) => w.held).slice(0, 6)];
+    if ((P.controls || []).some((c) => c.input === "pointer")) { const at = []; const of = (x, d) => { if (!x || typeof x !== "object" || d > 3 || at.length > 6) return; if (Number.isFinite(x.x) && Number.isFinite(x.y)) at.push(x); for (const k of Object.keys(x)) of(x[k], d + 1); }; of(s, 0);
+      for (const p of at.slice(0, 4)) out.push({ pointer: { x: Math.max(0, Math.min(W, p.x)), y: Math.max(0, Math.min(H, p.y)), down: true } }); out.push({ pointer: { x: W / 2, y: H / 2, down: true } }); }
+    return out;
+  }
+  const worthOf = (s, t) => { const e = P.over ? ended(s) : null; return (e ? (e.won ? 1e12 : -1e12 + t * 1e6) : 0) + scoreOf(s); };
+  function playedWell(seconds, sd, most) {
+    const began = performance.now(), seen = []; seed = sd; let s = P.initial(), t = 0, e = null; seen.push({ t, s: copy(s), score: scoreOf(s) });
+    while (t < seconds && !(e = P.over ? ended(s) : null) && performance.now() - began < most) {
+      const ways = waysAt(s), real = seed; let best = null, top = -Infinity;
+      ways.forEach((way, w) => { let sum = 0;
+        for (let k = 0; k < ROLLS; k++) { seed = (real + 7919 * (k + 1) + 104729 * (w + 1)) | 0; let x = run(copy(s), CHOICE, way), at = CHOICE;
+          while (at < AHEAD && !(P.over && ended(x))) { x = run(x, CHOICE, ways[Math.floor(rnd() * ways.length)]); at += CHOICE; }
+          sum += worthOf(x, at); }
+        if (sum > top) { top = sum; best = way; } });
+      seed = real; s = run(s, CHOICE, best); t += CHOICE; seen.push({ t, s: copy(s), score: scoreOf(s) });
+    }
+    return { s, t, seen, over: e || (P.over ? ended(s) : null), score: scoreOf(s) };
+  }
+  function leftAlone(seconds, sd) { seed = sd; let s = P.initial(), t = 0, most = scoreOf(s); while (t < seconds && !(P.over && ended(s))) { s = run(s, CHOICE, null); t += CHOICE; most = Math.max(most, scoreOf(s)); } return { s, t, most, over: P.over ? ended(s) : null, score: scoreOf(s) }; }
+  // How long a game is played to see what playing does: as long as it is played to see that it runs without breaking.
+  const PLAYED_FOR = 30, PLAY_MS = 6000;
+  // Where a game is looked at as it is played as well as it can be: a few seconds in, just after the most was scored at once,
+  // halfway, and the moment before it ended (core/making/her_view.py). LIVE 29 November 2026 her eyes saw her games only as
+  // they open, under the start panel, and twenty of fifty minutes went to changing a menu that is the window's own.
+  function moments(program) {
+    P = { ...program }; live = false; goesOn = emptied = null;
+    const well = playedWell(PLAYED_FOR, 11, PLAY_MS), seen = well.seen, out = [], had = new Set();
+    const put = (caption, i) => { if (i < 0 || i >= seen.length || had.has(i)) return; had.add(i); out.push([caption, seen[i].s]); };
+    put("a few seconds into play", Math.min(seen.length - 1, Math.round(2 / CHOICE)));
+    let jump = -1, most = 0; for (let i = 1; i < seen.length; i++) { const by = seen[i].score - seen[i - 1].score; if (by > most) { most = by; jump = i; } }
+    if (jump > 0) put("just after it scored", jump);
+    put(`${Math.round(seen[Math.floor(seen.length / 2)].t)} seconds into play`, Math.floor(seen.length / 2));
+    put(well.over ? "the moment before it ended" : `${Math.round(well.t)} seconds into play`, well.over ? Math.max(0, seen.length - 2) : seen.length - 1);
+    return out;
+  }
+  // What a game's drawing writes in words, for a state: each g.text, wherever it is drawn from.
+  function wordsDrawn(s) {
+    const out = [], c = document.createElement("canvas"); c.width = W; c.height = H; const real = pen(c.getContext("2d"), 1);
+    const g = new Proxy(real, { get: (o, k) => (typeof o[k] === "function" ? (...args) => { if (k === "text") out.push(String(typeof args[0] === "number" && typeof args[2] === "string" ? args[2] : args[0]));
+      if (k === "at") { const [x, y, turn, act] = args; return real.at(x, y, turn, () => act(g)); } if (k === "screen") return real.screen(() => args[0](g)); return o[k](...args); } : o[k]) });
+    P.draw(s, g); return out;
   }
   // What changed in the program between two states, and what a set of states ran between.
   function changed(a, b) { const out = []; const of = (x, y, path, depth) => { if (out.length > 14 || JSON.stringify(x) === JSON.stringify(y)) return; if (x && y && typeof x === "object" && typeof y === "object" && depth < 4 && Array.isArray(x) === Array.isArray(y)) { if (Array.isArray(x) && x.length !== y.length) out.push(`${path} went from ${x.length} long to ${y.length}`); for (const k of new Set([...Object.keys(x), ...Object.keys(y)])) if (!Array.isArray(x) || (k in x && k in y)) of(x[k], y[k], path ? `${path}.${k}` : k, depth + 1); return; } const say = (v) => { const t = typeof v === "number" ? String(Math.round(v * 100) / 100) : JSON.stringify(v); return t === undefined ? "nothing" : t.length > 60 ? t.slice(0, 60) + "…" : t; }; out.push(`${path} ${say(x)} to ${say(y)}`); }; of(a, b, "", 0); return out; }
@@ -497,6 +548,15 @@ const Frame = (() => {
     const wander = (from, seconds, sd, take) => { seed = sd; let s = from === null ? P.initial() : copy(from); let left = seconds; while (left > 0 && !(P.over && ended(s))) { const way = take ? take(s) : ways.length ? ways[Math.floor(rnd() * ways.length)] : null; s = run(s, 0.25, way); left -= 0.25; } return s; };
     check("it begins", () => { seed = 7; const s = P.initial(); must(s && typeof s === "object", "initial() gives no state"); must(JSON.stringify(s) === JSON.stringify(copy(s)), "its state is not plain data"); const w = wrong(s, "state", 0); must(!w, w); if (P.over) must(!ended(s), "it is over as it begins"); });
     if (out[0] && out[0].ok === false) return out;
+    // What it draws is what was painted for it, and what was painted for it is drawn. LIVE 29 November 2026 a hedgehog game drew a
+    // puddle that had never been painted, as the plain square put where a picture is not, and never drew the hillside painted for it.
+    if (P.painted) check("what it draws was painted for it, and what was painted is drawn", () => {
+      const src = Object.keys(P).filter((k) => typeof P[k] === "function" && !(P.beside || []).includes(k)).map((k) => String(P[k])).join("\n"), painted = new Set(P.painted);
+      const named = [...src.matchAll(/\.(?:picture|backdrop)\(\s*(["'`])([^"'`$\\]+)\1/g)].map((m) => m[2]), other = /\.(?:picture|backdrop)\(\s*(?!["'`][^"'`$\\]+["'`])[^)\s]/.test(src);
+      const none = [...new Set(named)].filter((n) => !painted.has(n) && !(typeof figures !== "undefined" && figures.all && figures.all[n]));
+      must(!none.length, `it draws ${none.map((n) => `the picture “${n}”`).join(", ")}, and there is no picture of that name, so a shade is drawn where it would be: draw it with the pen, or draw one that was painted (${[...painted].join(", ") || "none was"})`);
+      const unused = other ? [] : [...painted].filter((n) => !named.includes(n));
+      must(!unused.length, `${unused.map((n) => `“${n}”`).join(", ")} ${unused.length > 1 ? "were" : "was"} painted for it, and nothing draws ${unused.length > 1 ? "them" : "it"}`); });
     if (P.designed) check("its state is as it was designed", () => { seed = 7; const s = whole(P.initial()), lost = Object.keys(P.designed).filter((k) => !(k in s)); must(!lost.length, `initial() has no ${lost.join(", ")}; the design's state has`); });
     if (P.designed && Object.keys(P.designed).length) check("it goes on from its state as it was designed", () => { seed = 7; let s = { ...P.initial(), ...copy(P.designed) }; if (isGame()) { s = run(s, 1.5, null); P.draw(s, pen(document.createElement("canvas").getContext("2d"), 1)); } else shown(s); const w = wrong(s, "state", 0); must(!w, `begun from the designed state, ${w}: what it holds has only the names the design gives it`); });
     if (isGame()) {
@@ -516,6 +576,25 @@ const Frame = (() => {
       check("it does not fill up as it goes on", () => { const size = (x) => (x && typeof x === "object" ? Object.values(x).reduce((n, y) => n + 1 + size(y), 0) : 0); seed = 5; let s = P.initial(); const at = []; for (let i = 0; i < 6; i++) { s = run(s, 20, null); at.push(size(s)); if (P.over && ended(s)) return ""; } must(at[5] < 4000 || at[5] < at[1] * 2.2, `left alone, its state goes from ${at[0]} things in it to ${at[5]} in two minutes: what is out of sight is never let go of`); });
       check("it is quick enough", () => { const c = document.createElement("canvas"); c.width = W; c.height = H; const g = pen(c.getContext("2d"), 0); let s = wander(null, 10, 4); const at = performance.now(); for (let i = 0; i < 120; i++) { s = apply(s, { type: "tick", dt: STEP, held: {}, pointer: NONE }); P.draw(s, g); } const ms = (performance.now() - at) / 120; must(ms < 12, `a frame takes ${ms.toFixed(1)} ms`); return `${ms.toFixed(1)} ms a frame`; });
       if (P.hud) check("what it counts is shown", () => { seed = 7; const rows = P.hud(P.initial()); must(Array.isArray(rows) && rows.every((r) => r && r.label != null && r.value != null), "hud() does not give {label, value} rows"); });
+      // What the bar above it shows is not written again in the picture. LIVE 29 November 2026 a hedgehog game drew its score,
+      // speed and distance on white plates at the top left of its hill, under the bar that showed all three.
+      if (P.hud || P.score) check("what is shown above it is not drawn again in it", () => { const all = explored().all, twice = new Map();
+        for (let i = 0; i < Math.min(12, all.length); i++) { const s = all[Math.floor((i * (all.length - 1)) / 11)].s, rows = [...((P.hud && P.hud(s)) || []), ...(P.score ? [{ label: "Score", value: scoreOf(s) }] : [])], said = wordsDrawn(s).map((w) => w.toLowerCase());
+          for (const r of rows) { const label = String(r.label).toLowerCase().trim(), value = String(r.value).toLowerCase().trim(), w = label.length > 1 && value ? said.find((x) => x.includes(label) && x.includes(value)) : null; if (w) twice.set(r.label, w); } }
+        must(!twice.size, `${[...twice].map(([label, w]) => `“${label}” (drawn as “${w}”)`).join(", ")}: the bar above it shows ${twice.size > 1 ? "these" : "this"} already, and ${twice.size > 1 ? "they are" : "it is"} drawn again in it`); });
+      // Playing it well comes to more than leaving it alone: what the player does changes how it goes. LIVE 29 November 2026 a game
+      // of a hedgehog rolling down a slope had its apples off the only line it could roll and its puddles on it, and the one thing
+      // the player could do, stop and go, changed nothing of how any run ended.
+      if (P.over || P.score) check("how it is played changes how it goes", () => {
+        // What looking two seconds ahead does not reach, a plan of several steps may: what playing it to find what can come of it
+        // reached counts too, a score alone never had or a win alone never came to.
+        const well = playedWell(PLAYED_FOR, 11, PLAY_MS), alone = leftAlone(well.t, 11), found = explored(), longer = leftAlone(PLAYED_FOR, 11);
+        if (found.score > Math.max(alone.most, longer.most) || (found.won && !(longer.over && longer.over.won))) return `played to find what can come of it, it ${found.score > Math.max(alone.most, longer.most) ? `scored ${Math.round(found.score)}` : "was won"}; left alone, ${longer.over ? `it was ${longer.over.won ? "won" : "lost"}` : "it went on"}, scoring at most ${Math.round(longer.most)}`;
+        const said = (r) => `${r.over ? `it was ${r.over.won ? "won" : "lost"} after ${r.t.toFixed(1)} seconds` : `it went on for ${r.t.toFixed(1)} seconds`}${P.score ? `, scoring ${Math.round(r.score)}` : ""}`;
+        const rank = (r) => [r.over && r.over.won ? 1 : 0, r.over && !r.over.won ? 0 : 1, r.over && !r.over.won ? r.t : Infinity, r.score];
+        const better = (a, b) => { for (let i = 0; i < a.length; i++) { if (a[i] > b[i]) return true; if (a[i] < b[i]) return false; } return false; };
+        must(better(rank(well), rank(alone)), `played by looking ahead at what each thing the player can do comes to, ${said(well)}; left alone, ${said(alone)}: nothing the player does comes to more than leaving it alone, so there is nothing to play for`);
+        return `played well, ${said(well)}; left alone, ${said(alone)}`; });
     } else {
       // Shown is drawn too: what is painted on a canvas in it is painted, and what breaks as it is painted breaks it.
       const drawnAt = (v) => { try { document.createElement("div").appendChild(make(v)); } catch (e) { must(false, `drawing it raised: ${e && e.message ? e.message : e}`); } };
@@ -665,7 +744,7 @@ const Frame = (() => {
   // Some of the checks of any program, by their names.
   let only = null;
   function checked(program, names) { P = { ...program }; live = false; goesOn = emptied = null; only = names; try { return generic(); } finally { only = null; } }
-  return { open, tried, checked, ends, last, rnd, chance, play, expect, ui, pen, W, H };
+  return { open, tried, checked, ends, moments, last, rnd, chance, play, expect, ui, pen, W, H };
 })();
 const { rnd, between, int, pick, shuffle } = { rnd: Frame.rnd, ...Frame.chance };
 Object.assign(rnd, { between, int, pick, shuffle });
