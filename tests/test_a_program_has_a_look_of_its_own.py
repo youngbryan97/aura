@@ -113,3 +113,36 @@ def test_an_icon_alone_and_the_windows_own_controls_drawn_again_are_each_a_check
                                 "ui.button('Add', 'add', null))", tmp_path)
     assert bad["an icon stands beside words or on something used"] is False
     assert bad["what the window does is not drawn again in it"] is False
+
+
+def test_a_helper_reached_from_view_is_used_and_one_reached_by_nothing_is_not(tmp_path):
+    """LIVE 29 November 2026: a plant tracker's add_plant, water_plant and four more were written and nothing reached them; the
+    frame's own rnd, pick and play beside every program are not the program's."""
+    api = pytest.importorskip("playwright.async_api")
+    import asyncio
+
+    design = Design(name="Tally", kind="app", about="Count things.", rules=[], state={})
+
+    def checked(program: str) -> bool:
+        path = tmp_path / "u.html"
+        path.write_text(page_of(design, program, tests=""), encoding="utf-8")
+
+        async def go():
+            async with api.async_playwright() as started:
+                try:
+                    browser = await started.chromium.launch(headless=True)
+                except api.Error as exc:
+                    pytest.skip(f"no browser: {exc}")
+                page = await browser.new_page()
+                await page.goto(path.as_uri())
+                got = await page.evaluate("() => Object.fromEntries(Frame.tried(PROGRAM, null, false).generic.map((r) => [r.name, [r.ok, r.why]]))")
+                await browser.close()
+                return got["what is written in it is used"]
+
+        return asyncio.run(go())
+
+    base = "initial() { return { n: 0 }; }, update(s, e) { if (e.name === 'add') s.n++; return s; }, "
+    ok, _why = checked("({ " + base + "label(s) { return 'Counted ' + s.n; }, view(s, ui) { return ui.card(ui.text(this.label(s)), ui.button('Add', 'add', null)); } })")
+    assert ok
+    ok, why = checked("({ " + base + "label(s) { return 'Counted ' + s.n; }, view(s, ui) { return ui.card(ui.text('Counted ' + pick([s.n])), ui.button('Add', 'add', null)); } })")
+    assert not ok and why.startswith("label: written in it, and nothing it does reaches it") and "pick" not in why

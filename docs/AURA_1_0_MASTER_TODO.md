@@ -8749,6 +8749,11 @@ needs her 27B free (her app down, or her app's own influence trials).
       was not remembered either. Each failing check now keeps why she read it as the program's fault and the mends tried for it
       that were not kept, with what came of each, and every mend after, and the whole program written again, is written with
       them (`tests/test_making_programs.py`).
+    - 29 November: a check of any program that what is written in it is used: every function it has is reached from what the
+      window calls. Across her fourteen it found five programs with code nothing reached. A plant tracker had add_plant,
+      water_plant and four more, while its update did their work inline. The vocabulary trainer's getStrugglingWords, its
+      spaced repetition, was never called, and its spaced-repetition rule fails. The frame's own helpers beside every
+      program are not counted.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her

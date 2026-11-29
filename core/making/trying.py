@@ -155,7 +155,10 @@ def page_of(design: Design, code: str, *, tests: str | None = None, program: str
         head += f'<link rel="icon" href="{pictures["icon"]}">'
     parts = [_script(frame), _script(bundle(design.pieces))]
     # What stands beside the program can be called as its own, too: this.between(...) is between(...).
-    beside = ", ".join(["rnd", "between", "int", "pick", "shuffle", "play", "ui", "W", "H", *with_needs(design.pieces)])
+    stood_beside = ["rnd", "between", "int", "pick", "shuffle", "play", "ui", "W", "H", *with_needs(design.pieces)]
+    beside = ", ".join(stood_beside)
+    # Which of what it is called by are the frame's and its pieces', not written in it.
+    facts["beside"] = stood_beside
     if before:
         parts.append(_script(before))
     parts.append(_script(_program(beside, facts, code, program)))

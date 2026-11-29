@@ -611,6 +611,15 @@ const Frame = (() => {
       check("each thing in it can be told from the others", () => { const now = Date.now; let at = 1.79e12; Date.now = () => (at += 1000); try { for (let sd = 1; sd <= 4; sd++) { seed = sd * 13; let s = P.initial(); for (let i = 0; i < 140; i++) { if (i % 7 === 0) s = fill(s, sd + i); s = act(s); for (const [path, list] of records(s)) { const ids = list.map((x) => x.id).filter((x) => x !== undefined), same = ids.find((x, j) => ids.indexOf(x) !== j); must(same === undefined, `two things in ${path} have the id ${JSON.stringify(same)}, so that what is done to one is done to the other: an id is one that nothing there has had`); } } } } finally { Date.now = now; } });
       // What it keeps is put in it from how it opens, by its own controls. LIVE 28 November 2026 a dinner planner opened on "No plan yet. Add a
       // guest and a dish to get started" with nothing to add one by, and a reading tracker had nothing to add a book by; she saw the first.
+      // What is written in it is reached from what the window calls: a function nothing reaches is work that was never finished or
+      // is left over. LIVE 29 November 2026 a run tracker had weeklyCard, written to show each week's figures with their names,
+      // and its view never called it: the figures stood bare, and the checks for their names failed through two makings.
+      check("what is written in it is used", () => { const theirs = new Set(P.beside || []), named = Object.keys(P).filter((k) => typeof P[k] === "function" && !theirs.has(k));
+        const reaches = (k) => { const src = String(P[k]), out = new Set(); for (const m of src.matchAll(/\b(?:this|PROGRAM|P)\s*\.\s*([A-Za-z_$][\w$]*)/g)) if (named.includes(m[1])) out.add(m[1]); return out; };
+        const roots = ["initial", "update", "view", "derived", "draw", "score", "over", "hud"].filter((k) => named.includes(k)), seen = new Set(roots), edge = [...roots];
+        while (edge.length) for (const k of reaches(edge.pop())) if (!seen.has(k)) { seen.add(k); edge.push(k); }
+        const unused = named.filter((k) => !seen.has(k));
+        must(!unused.length, `${unused.slice(0, 8).join(", ")}: written in it, and nothing it does reaches ${unused.length > 1 ? "them" : "it"}; use ${unused.length > 1 ? "them" : "it"} where meant, or take ${unused.length > 1 ? "them" : "it"} out`); });
       check("it can be filled from how it opens", () => { const kept = Object.keys(P.designed || {}).filter((k) => Array.isArray(P.designed[k])); if (!kept.length) return "";
         const sizes = (s) => kept.map((k) => (s && Array.isArray(s[k]) ? s[k].length : 0));
         for (let sd = 1; sd <= 4; sd++) { seed = sd; let s = P.initial(); const at = sizes(s); for (let i = 0; i < 60; i++) { s = fill(s, i + sd); s = act(s); const j = sizes(s).findIndex((n, j) => n > at[j]); if (j >= 0) return `${kept[j]} is filled from how it opens`; } }
