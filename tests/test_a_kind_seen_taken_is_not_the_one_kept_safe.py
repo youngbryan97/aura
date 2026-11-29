@@ -106,3 +106,20 @@ def test_practice_between_games_begins_again_where_what_is_kept_safe_changed(mon
     practice._one_rehearsal("a-board", (1, 1))
     assert practised and practised[0] is not old and practised[0].royal == ["K"]
     assert practised[0].rounds == 0 and practised[0].results_vary == {"24.0": [0.0, 0.0]}
+
+
+def test_the_royal_kind_in_another_look_is_royal_too() -> None:
+    """LIVE 29 November 2026 her king, glowing in check, was read as a kind of its own ("7"): kept off attacked squares
+    121 times and never onto one, but not royal, for her king was kept off more. In check, her rules held no piece of
+    hers in check."""
+    learned = HowThePiecesMove.from_the_start(8, 8, START)
+    learned.kept_off_attacked = {"K": 914, "G": 121, "P": 1288, "Q": 170, "X": 5}
+    learned.went_onto_attacked = {"K": 13, "P": 3267, "Q": 708, "X": 40}
+    learned.taken_and_played_on = {"K": 1, "P": 311}
+    # The king shows as G where it stands; a pawn becomes a queen on the far row; a misread once made the queen an X.
+    learned.becomes = {"K": ["G"], "P": ["Q"], "Q": ["X"]}
+    assert learned.royal("K") and learned.royal("G")
+    assert not learned.royal("Q") and not learned.royal("X") and not learned.royal("P")
+    # A look the royal kind takes that is not kept safe on its own count is not royal by being taken.
+    learned.went_onto_attacked["G"] = 40
+    assert not learned.royal("G")

@@ -1492,6 +1492,23 @@ class HowThePiecesMove:
         called nearly every move an attack on it. LIVE 29 November 2026 her king had been seen taken once and kept off
         attacked squares 864 times, and was not royal: nothing she could do was check, no piece of hers was pinned, and
         at full strength she took a pawn with her queen where the knight that was to take back could not move."""
+        if self._royal_of_its_own(kind):
+            return True
+        # The same piece in another look: what a royal kind becomes where it stands, kept safe on its own count too, is
+        # royal with it. LIVE 29 November 2026 her king, glowing in check, was read as a kind of its own ("7"), seen
+        # kept off attacked squares 121 times and never onto one, and was not royal, for her king was kept off more:
+        # whenever she was in check, her rules held no piece of hers in check.
+        return self._kept_safe_on_its_own_count(kind) and any(
+            kind in self.becomes.get(other, ()) and self._royal_of_its_own(other) for other in self.becomes if other != kind)
+
+    def _kept_safe_on_its_own_count(self, kind: str) -> bool:
+        """Kept off squares the other side could take on at least ROYAL_AFTER times, and seen going onto one, or taken
+        with the game going on, no more often than a misreading is."""
+        kept_off = self.kept_off_attacked.get(kind, 0)
+        return (kept_off >= ROYAL_AFTER and self.went_onto_attacked.get(kind, 0) <= AGAINST_AT_MOST * kept_off
+                and self.taken_and_played_on.get(kind, 0) <= AGAINST_AT_MOST * kept_off)
+
+    def _royal_of_its_own(self, kind: str) -> bool:
         kept_off = self.kept_off_attacked.get(kind, 0)
         if self.taken_and_played_on.get(kind, 0) > AGAINST_AT_MOST * kept_off:
             return False
