@@ -166,7 +166,9 @@ def test_latent_readouts_are_the_same_read_two_passes_later_with_nothing_read_in
     # Passes 1 and 2 are settled after pass 4; 3 and 4 wait on the GPU.
     ema, pending = 0.0, 0.0
     for last in lasts[:2]:
-        ema = READOUT_EMA_ALPHA * float(last @ weights) + (1.0 - READOUT_EMA_ALPHA) * ema
+        # A reading is the cosine of the last token's state with the direction (9811468c1).
+        cosine = float(last @ weights) / (np.linalg.norm(last) * np.linalg.norm(weights))
+        ema = READOUT_EMA_ALPHA * cosine + (1.0 - READOUT_EMA_ALPHA) * ema
         pending += ema * 0.1 if abs(ema) > MIN_READOUT_MAGNITUDE else 0.0
     assert hook.get_current_readouts()["valence"] == pytest.approx(ema, rel=1e-5)
     assert hook.pop_pending_injection()[4] == pytest.approx(pending, rel=1e-5)
