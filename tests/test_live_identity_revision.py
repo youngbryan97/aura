@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import os
+import stat
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from types import SimpleNamespace
@@ -408,3 +409,36 @@ def test_identity_commits_pass_the_production_fsync_lock_guard(store, monkeypatc
     head = store.snapshot.revision_id
     assert _revise(store, _REFLECTION, head)
     assert store.snapshot.reflection == _REFLECTION
+
+
+@pytest.mark.parametrize("fail_directory", [False, True], ids=["file-sync", "after-rename"])
+def test_unconfirmed_storage_cannot_publish_a_revision(store, monkeypatch, fail_directory):
+    from core.runtime import atomic_writer
+
+    assert store.refresh().spec == _BASE
+    assert _revise(store, _REFLECTION, "baseline")
+    previous = store.snapshot
+    store.override.write_text(_EDIT, encoding="utf-8")
+
+    sync = os.fsync
+
+    def fail_selected_sync(fd):
+        if stat.S_ISDIR(os.fstat(fd).st_mode) == fail_directory:
+            raise OSError("simulated sync failure")
+        sync(fd)
+
+    monkeypatch.setattr(atomic_writer, "_FSYNC_NEEDS_FULLSYNC", False)
+    monkeypatch.setattr(live_revision, "_WRITE_RETRY_S", 0.0)
+    with monkeypatch.context() as fault:
+        fault.setattr(os, "fsync", fail_selected_sync)
+        assert store.refresh() is previous
+        assert "sync failed" in store.status.error
+        disk = json.loads(store.journal.read_bytes())["payload"]
+        assert disk[-1]["sequence"] == (2 if fail_directory else 1)
+        assert store.refresh() is previous
+
+    recovered = store.refresh()
+    assert recovered.spec == _EDIT
+    assert recovered.revision.previous == previous.revision_id
+    assert recovered.revision.sequence == 2
+    assert store.status.error is None

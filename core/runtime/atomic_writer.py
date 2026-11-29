@@ -65,6 +65,10 @@ class AtomicWriteError(RuntimeError):
     """Raised when an atomic write cannot complete."""
 
 
+class FileDurabilityError(OSError):
+    """The filesystem could not confirm a requested sync."""
+
+
 #: True when this platform's fsync() leaves data in the drive's own write
 #: cache, so that only F_FULLFSYNC actually reaches stable storage.
 #:
@@ -82,7 +86,7 @@ _FSYNC_NEEDS_FULLSYNC = sys.platform == "darwin" and hasattr(fcntl, "F_FULLFSYNC
 _fullsync_unsupported = False
 
 
-def _fsync_file(fd: int, *, full: bool = False) -> None:
+def _fsync_file(fd: int, *, full: bool = False, require_sync: bool = False) -> None:
     # Every durable write in the runtime funnels through here, which makes
     # it the one place worth instrumenting: fsync is the blocking call that
     # froze the live event loop for 20 minutes, and it is IO stall by
@@ -126,6 +130,8 @@ def _fsync_file(fd: int, *, full: bool = False) -> None:
                 # The warning above already said the write is no longer
                 # power-loss safe. This says the weaker fsync did not land
                 # either, which is a different and worse thing.
+                if require_sync:
+                    raise FileDurabilityError("file sync failed") from exc
                 logger.warning("Neither full nor plain fsync reached the disk: %s", exc)
     try:
         from core.observability.histograms import record
@@ -140,20 +146,36 @@ def _fsync_file(fd: int, *, full: bool = False) -> None:
         logger.debug("fsync histogram recording failed", exc_info=True)
 
 
-def _fsync_dir(directory: Path, *, full: bool = False) -> None:
+def _fsync_dir(directory: Path, *, full: bool = False, require_sync: bool = False) -> None:
     if not hasattr(os, "O_DIRECTORY"):
+        if require_sync:
+            raise FileDurabilityError("directory sync is unsupported")
         return
     try:
         dir_fd = os.open(str(directory), os.O_DIRECTORY)
     except (FileNotFoundError, PermissionError, OSError) as exc:
         # A directory entry that is never synced is a rename that can be
         # lost on power failure, which is the whole claim of this module.
+        if require_sync:
+            raise FileDurabilityError(f"could not open directory for sync: {directory}") from exc
         logger.warning("Directory %s was not synced after a rename: %s", directory, exc)
         return
     try:
-        _fsync_file(dir_fd, full=full)
+        _fsync_file(dir_fd, full=full, **({"require_sync": True} if require_sync else {}))
+    except FileDurabilityError as exc:
+        raise FileDurabilityError(f"directory sync failed: {directory}") from exc
     finally:
         os.close(dir_fd)
+
+
+def confirm_file_durability(path: PathLike, *, max_bytes: int, power_safe: bool = False) -> None:
+    """Sync an existing regular file and its directory before accepting it."""
+    from core.runtime.file_read_gateway import open_stable_readonly_binary
+
+    target = Path(path)
+    with open_stable_readonly_binary(target, max_bytes=max_bytes) as (stream, _):
+        _fsync_file(stream.fileno(), full=power_safe, require_sync=True)
+        _fsync_dir(target.parent, full=power_safe, require_sync=True)
 
 
 def ensure_private_directory(path: PathLike, *, durable: bool = True) -> Path:
@@ -251,6 +273,7 @@ def atomic_write_bytes(
     *,
     durable: bool = True,
     power_safe: bool = False,
+    require_sync: bool = False,
     mode: int = 0o600,
 ) -> None:
     """Atomically replace `path` with `payload`.
@@ -267,7 +290,13 @@ def atomic_write_bytes(
     reason not to make it the default for every write in the runtime. Reach for
     it when losing the write would lose something unreconstructable — mind
     state, ledger commitments, identity material.
+
+    With ``require_sync``, a failed file or directory sync raises. A directory
+    sync can fail after the replacement is visible.
     """
+    if require_sync and not durable:
+        raise ValueError("require_sync needs a durable write")
+    sync_options = {"require_sync": True} if require_sync else {}
     target = Path(path)
     file_mode = _validated_file_mode(mode)
     parent = target.parent
@@ -281,12 +310,12 @@ def atomic_write_bytes(
             fh.write(payload)
             fh.flush()
             if durable:
-                _fsync_file(fh.fileno(), full=power_safe)
+                _fsync_file(fh.fileno(), full=power_safe, **sync_options)
         os.replace(tmp_path, target)
         if durable:
             # The rename must reach stable storage too, or a power loss can
             # leave the old name pointing at nothing on some filesystems.
-            _fsync_dir(parent, full=power_safe)
+            _fsync_dir(parent, full=power_safe, **sync_options)
     except OSError:
         try:
             if tmp_path.exists():
@@ -352,6 +381,7 @@ def atomic_write_text(
     encoding: str = "utf-8",
     durable: bool = True,
     power_safe: bool = False,
+    require_sync: bool = False,
     mode: int = 0o600,
 ) -> None:
     atomic_write_bytes(
@@ -360,6 +390,7 @@ def atomic_write_text(
         durable=durable,
         power_safe=power_safe,
         mode=mode,
+        **({"require_sync": True} if require_sync else {}),
     )
 
 
@@ -743,6 +774,7 @@ def atomic_write_json(
     schema_name: str | None = None,
     indent: int | None = 2,
     power_safe: bool = False,
+    require_sync: bool = False,
 ) -> None:
     """Atomically write a JSON envelope `{schema, version, payload}`.
 
@@ -753,7 +785,9 @@ def atomic_write_json(
     text = _json_envelope(
         path, obj, schema_version=schema_version, schema_name=schema_name, indent=indent
     )
-    atomic_write_text(path, text, power_safe=power_safe)
+    atomic_write_text(
+        path, text, power_safe=power_safe, **({"require_sync": True} if require_sync else {}),
+    )
 
 
 def _json_envelope(

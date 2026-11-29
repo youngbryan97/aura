@@ -19,7 +19,11 @@ from core.governance_context import (
     governed_scope_sync,
     local_internal_governed_scope,
 )
-from core.runtime.atomic_writer import interprocess_file_lock
+from core.runtime.atomic_writer import (
+    FileDurabilityError,
+    confirm_file_durability,
+    interprocess_file_lock,
+)
 from core.runtime.errors import record_degradation
 from core.runtime.file_read_gateway import StableFileReadError, open_stable_readonly_binary
 from core.runtime.file_write_gateway import get_file_write_gateway
@@ -180,6 +184,7 @@ class LiveIdentity:
         self._initialized = False
         self._has_read = False
         self._seen_durable_head: IdentityRevision | None = None
+        self._durable_key_stamp: tuple[int, ...] = ()
 
     @property
     def snapshot(self) -> IdentitySnapshot:
@@ -238,6 +243,14 @@ class LiveIdentity:
                 raise ValueError("identity revision journal forked")
         return tuple(history)
 
+    def _confirm_key(self) -> None:
+        stamp = _stamp(self.key_path)
+        if not stamp:
+            raise ValueError("identity revision has no durable entity key")
+        if stamp != self._durable_key_stamp:
+            confirm_file_durability(self.key_path, max_bytes=_MAX_LEDGER_BYTES, power_safe=True)
+            self._durable_key_stamp = stamp
+
     def _load_journal(self) -> tuple[IdentityRevision, ...]:
         if not _stamp(self.journal):
             if self._seen_durable_head is not None:
@@ -245,7 +258,12 @@ class LiveIdentity:
             return ()
         if not _stamp(self.key_path):
             raise ValueError("identity revision journal has no entity key")
-        return self._read(EntityIdentity(self.directory, create=False))
+        history = self._read(EntityIdentity(self.directory, create=False))
+        self._confirm_key()
+        if history[-1] != self._seen_durable_head:
+            # A rename can be visible even if the directory sync failed.
+            confirm_file_durability(self.journal, max_bytes=_MAX_LEDGER_BYTES, power_safe=True)
+        return history
 
     def _publish(self, history: tuple[IdentityRevision, ...], *, baseline: str) -> None:
         snapshot = self.snapshot
@@ -282,14 +300,13 @@ class LiveIdentity:
             at=time.time(),
         )
         key = EntityIdentity(self.directory, create=not bool(_stamp(self.key_path)))
-        if not _stamp(self.key_path):
-            raise ValueError("cannot commit a revision without a durable entity key")
+        self._confirm_key()
         signer, signature = key.sign_identity_revision(revision.payload())
         signed = replace(revision, signer=signer, signature=signature)
         proposed = (*history, signed)[-_MAX_HISTORY:]
         get_file_write_gateway().write_json(
             self.journal, [asdict(entry) for entry in proposed],
-            schema_version=1, schema_name=_SCHEMA, indent=None, power_safe=True,
+            schema_version=1, schema_name=_SCHEMA, indent=None, power_safe=True, require_sync=True,
             source="live_identity.commit",
         )
         self._publish(proposed, baseline=spec)
@@ -367,7 +384,8 @@ class LiveIdentity:
             self._write_retry_at = 0.0
             self.status = replace(self.status, error=None)
         except _READ_ERRORS as exc:
-            self._write_retry_at = time.monotonic() + _WRITE_RETRY_S if writing else 0.0
+            retry = writing or isinstance(exc, FileDurabilityError)
+            self._write_retry_at = time.monotonic() + _WRITE_RETRY_S if retry else 0.0
             self.status = replace(self.status, error=str(exc))
             record_degradation(
                 "live_identity", exc, severity="warning",
