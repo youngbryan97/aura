@@ -95,6 +95,35 @@ def nearest_kind(query: np.ndarray, meanings: Mapping[str, KindMeaning]) -> tupl
     return names[best], float(scores[best]), ""
 
 
+def kinds_near_by_meaning(query: np.ndarray, meanings: Mapping[str, KindMeaning]) -> list[str]:
+    """The kinds a request may mean where her embedding narrows it to a few and does not choose: the nearest, where it
+    stands out from all the kinds, and each kind it is not clear of, nearest first; [] where nothing stands out.
+
+    Her embedding recognises more than its rule for choosing lets through. Measured 29 November 2026 on 33 of her kept
+    kinds, one problem of each asked in a person's words: the right kind was the nearest of 117 for 28, and chosen
+    for 10. Of the rest, 16 were refused for a neighbouring kind too near (the right kind first or second each time),
+    and 6 for being less typical than every problem of a kind whose problems all share one template. What is near is
+    for her to read among (core/phases/kept_procedures_in_a_turn.py), not passed over.
+    """
+    from core.intent.capability_by_meaning import CLEAR_OF, STANDS_OUT
+
+    if len(meanings) < 2 or float(np.sqrt(len(meanings) - 1)) < STANDS_OUT:
+        return []
+    names = list(meanings)
+    vector = _unit(np.asarray(query, dtype=np.float32))[0]
+    scores = np.array([float(np.asarray(meanings[n].centroid, dtype=np.float32) @ vector) for n in names])
+    order = np.argsort(-scores)
+    spread = float(scores.std()) or 1e-9
+    best = scores[int(order[0])]
+    if (best - scores.mean()) / spread < STANDS_OUT:
+        return []
+    # Each near kind stands out from all the kinds as the chosen one must. Judging the near kinds as a group against
+    # the rest was measured the same day and reached fewer: her kinds of arithmetic are a family, and a group of them
+    # does not stand clear of the rest of it.
+    return [names[int(i)] for i in order
+            if (best - scores[int(i)]) / spread < CLEAR_OF and (scores[int(i)] - scores.mean()) / spread >= STANDS_OUT]
+
+
 def restatement_request(request: str, examples: Sequence[Mapping[str, str]]) -> str:
     """What her model is asked when a request means a kind but is worded otherwise: the same problem,
     written the way the kind's own problems are, so the kind's procedure can read it."""

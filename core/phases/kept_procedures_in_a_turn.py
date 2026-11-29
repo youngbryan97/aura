@@ -78,6 +78,37 @@ def states_the_answer(draft: str, answer: str) -> bool:
     ) is not None
 
 
+async def the_kind_she_reads_it_as(request: str, kinds: list[str], examples: Any) -> str | None:
+    """Which of ``kinds`` the request is a problem of, as her own model reads it beside one problem of each, the kinds
+    the only answers it may give; None where it says none of them, or cannot be asked."""
+    from typing import Literal
+
+    from pydantic import create_model
+
+    from core.cognition.asking_in_turn import THE_PLACE
+    from core.cognition.what_things_are import asked_patiently
+    from core.rebuilding.her_model import ask_her_model
+
+    if not kinds:
+        return None
+    shown = list(kinds)
+    numbers = [str(index + 1) for index in range(len(shown))]
+    none = "none of these"
+    schema = create_model("_Kind", kind=(Literal[(*numbers, none)], ...))  # type: ignore[valid-type]
+    problems = "\n\n".join(f"{number}. {' '.join(str(examples[k][0]['problem']).split())[:600]}"
+                             for number, k in zip(numbers, shown, strict=True))
+    prompt = (f"Here is one problem of each of {len(shown)} kinds:\n\n{problems}\n\nA person asked: "
+              f"“{' '.join(request.split())[:800]}”\nWhich kind of problem is what they asked, by its number? Where it "
+              f"is none of them, say “{none}”.")
+    try:
+        got = await asked_patiently(ask_her_model, prompt, schema, 120, matters=THE_PLACE)
+    except (RuntimeError, OSError, ValueError, TypeError, TimeoutError) as why:
+        logger.info("which kind the request is was not asked: %s", str(why)[:160])
+        return None
+    said = str(getattr(got, "kind", "") or "")
+    return shown[numbers.index(said)] if said in numbers else None
+
+
 async def kept_answer_by_meaning(objective: str, *, router: Any, origin: str, tier: str | None) -> Any:
     """A kept procedure's answer to a request that means its kind in other words; None when there is none.
 
@@ -98,6 +129,15 @@ async def kept_answer_by_meaning(objective: str, *, router: Any, origin: str, ti
     if vector is None:
         return None
     kind, similarity, why = book.route_by_meaning(vector)
+    if kind is None:
+        # Narrowed to a few and not chosen: her model reads which of them the request is, each by its own problems.
+        from core.learning.kinds_by_meaning import kinds_near_by_meaning
+
+        near = [k for k in kinds_near_by_meaning(vector, book.meanings)
+                if book.procedures.get(k) and book.examples.get(k)]
+        kind = await the_kind_she_reads_it_as(objective, near, book.examples) if near else None
+        if kind is not None:
+            logger.info("the request read as %s among the kinds near it by meaning (%s)", kind, ", ".join(near))
     if kind is None or kind not in book.procedures or not book.examples.get(kind):
         logger.debug("no kept kind meant by this request (%s, %.3f)", why, similarity)
         return None
