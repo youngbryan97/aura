@@ -50,6 +50,8 @@ class Asked:
     """A decision as it is put: its kind, the options, and what makes two situations of it the same one.
 
     ``one_right`` is that each situation has one right option: once one has come out well, the others are not it.
+    ``given_up_after`` is how many times an option may come out badly in a situation, and never well, before it is
+    not tried there again; none, where it is 0.
     """
 
     kind: str
@@ -57,6 +59,7 @@ class Asked:
     key: str = ""
     situation: Mapping[str, Any] = field(default_factory=dict)
     one_right: bool = False
+    given_up_after: int = 0
     within_s: float = 5.0
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
 
@@ -83,7 +86,9 @@ class Heard:
 
 
 Answerer = Callable[[Asked], "Awaitable[Answer | None] | Answer | None"]
-_ANSWERERS: dict[str, tuple[Answerer, frozenset[str] | None, bool, float | None]] = {}
+#: Each faculty's answerer for the kinds it answers, by its name and those kinds: one faculty may answer several kinds
+#: of decision, each its own way.
+_ANSWERERS: dict[tuple[str, frozenset[str] | None], tuple[Answerer, bool, float | None]] = {}
 _LOCK = threading.Lock()
 
 
@@ -94,7 +99,7 @@ def answers(faculty: str, *, kinds: tuple[str, ...] | None = None, costly: bool 
 
     def register(answerer: Answerer) -> Answerer:
         with _LOCK:
-            _ANSWERERS[faculty] = (answerer, frozenset(kinds) if kinds is not None else None, costly, within_s)
+            _ANSWERERS[(faculty, frozenset(kinds) if kinds is not None else None)] = (answerer, costly, within_s)
         return answerer
 
     return register
@@ -103,7 +108,7 @@ def answers(faculty: str, *, kinds: tuple[str, ...] | None = None, costly: bool 
 def faculties_for(kind: str) -> list[str]:
     """The faculties that answer decisions of ``kind``."""
     with _LOCK:
-        return [name for name, (_fn, kinds, _costly, _within) in _ANSWERERS.items() if kinds is None or kind in kinds]
+        return list(dict.fromkeys(name for (name, kinds) in _ANSWERERS if kinds is None or kind in kinds))
 
 
 def _kept() -> dict[str, Any]:
@@ -190,7 +195,7 @@ async def ask_her_mind(asked: Asked) -> Heard:
     """``asked`` put to every faculty that answers its kind: the cheap ones at once, the costly only where they leave it
     open; what they said, weighed by what each has been worth on this kind, and the option it comes to."""
     with _LOCK:
-        registered = [(name, fn, costly, own) for name, (fn, kinds, costly, own) in _ANSWERERS.items()
+        registered = [(name, fn, costly, own) for (name, kinds), (fn, costly, own) in _ANSWERERS.items()
                       if kinds is None or asked.kind in kinds]
     kept = _kept()
     bound = asked.within_s * _ONE_FACULTY_S
@@ -280,11 +285,18 @@ def _what_came_of_it_before(asked: Asked) -> Answer | None:
         return None
     favours = {o: 2 * (int(g) + 1) / (int(t) + 2) - 1 for o, (g, t) in here.items() if o in asked.options}
     good = [o for o, (g, _t) in here.items() if int(g) > 0]
-    rules_out = frozenset(o for o in asked.options if asked.one_right and good and o not in good)
+    given_up = {o for o, (g, t) in here.items()
+                if asked.given_up_after and int(g) == 0 and int(t) >= asked.given_up_after}
+    rules_out = frozenset(o for o in asked.options
+                          if (asked.one_right and good and o not in good) or o in given_up)
     if not favours and not rules_out:
         return None
-    return Answer("her memory of her own decisions", favours, rules_out,
-                  "what each option came to here before" + (f"; {good[0]!r} is the one" if rules_out else ""))
+    because = "what each option came to here before"
+    if asked.one_right and good:
+        because += f"; {good[0]!r} is the one"
+    if given_up:
+        because += f"; given up: {', '.join(sorted(given_up))}"
+    return Answer("her memory of her own decisions", favours, rules_out, because)
 
 
 @answers("her sense of what can be done")

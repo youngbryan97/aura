@@ -23,7 +23,7 @@ def faculties(monkeypatch):
     """A registry of this test's own beside the seam's own faculties, so faculties registered elsewhere do not answer
     here."""
     own = ("her memory of her own decisions", "her sense of what can be done")
-    monkeypatch.setattr(mind, "_ANSWERERS", {name: held for name, held in mind._ANSWERERS.items() if name in own})
+    monkeypatch.setattr(mind, "_ANSWERERS", {key: held for key, held in mind._ANSWERERS.items() if key[0] in own})
     asked_costly = []
 
     @mind.answers("one that likes b", kinds=(KIND,))
@@ -148,3 +148,45 @@ def test_a_faculty_s_own_time_is_kept(faculties) -> None:
 
     heard = asyncio.run(ask_her_mind(Asked(kind=KIND, options=("a", "b"), within_s=0.1)))
     assert "a slow one" in {a.faculty for a in heard.answers}
+
+
+def test_a_way_on_that_led_nowhere_is_given_up_across_pursuits(monkeypatch) -> None:
+    """LIVE 23, 25, 26 and 29 November 2026 at a finished game "BLACK Stockfish" was pressed for a new game, and each
+    pursuit learned only for itself that it led nowhere."""
+    import core.skills.screen_pursuit_a_way_on as way_on
+
+    act, texts = "play a game against the other player", ["BLACK Stockfish", "+ New Game", "Moves"]
+    first = asyncio.run(way_on._which_leads_on("An App", act, texts, "BLACK Stockfish"))
+    assert first.chosen == "BLACK Stockfish"
+    # Pressed in two pursuits, and each ended without what was asked.
+    for _ in range(way_on.PRESSES_OF_A_WAY_ON):
+        keep = {"ways_on_heard": [(first, "BLACK Stockfish")]}
+        way_on.ways_on_came_to(keep, led_on=False)
+        assert "ways_on_heard" not in keep
+    later = asyncio.run(way_on._which_leads_on("An App", act, texts, "BLACK Stockfish"))
+    assert later.chosen is None
+    assert "BLACK Stockfish" in {o for a in later.answers for o in a.rules_out}
+    # Somewhere else, or for something else, it is not given up.
+    elsewhere = asyncio.run(way_on._which_leads_on("Another App", act, texts, "BLACK Stockfish"))
+    assert elsewhere.chosen == "BLACK Stockfish"
+
+
+def test_the_ways_on_to_what_began_all_led_on() -> None:
+    import core.skills.screen_pursuit_a_way_on as way_on
+    from core.runtime.what_she_learned import recall
+
+    heard = asyncio.run(way_on._which_leads_on("An App", "open the game", ["Play", "Start"], "Play"))
+    keep = {"ways_on_heard": [(heard, "Play"), (heard, "Start")]}
+    way_on.ways_on_came_to(keep, led_on=True)
+    here = recall(mind.KEPT)[way_on.WAY_ON]["situations"]["An App|open the game"]
+    assert here == {"Play": [1, 1], "Start": [1, 1]}
+
+
+def test_one_faculty_answers_several_kinds_of_decision_each_its_own_way() -> None:
+    """Her sense of what the words mean answers which control sets a setting and which leads on, each its own way: a
+    registry by name alone kept only the last."""
+    import core.skills.screen_pursuit_a_setting as setting
+    import core.skills.screen_pursuit_a_way_on as way_on
+
+    assert "her sense of what the words mean" in mind.faculties_for(setting.WHICH_CONTROL)
+    assert "her sense of what the words mean" in mind.faculties_for(way_on.WAY_ON)

@@ -1846,6 +1846,10 @@ async def pursue_on_screen(
         within_s=max(1.0, ends_at - began), this_world=this_world,
     )
     pending.pop("when_a_game_ends", None)
+    # Where the ways on she pressed led: on, where it was done; nowhere, the last of them, where it was not.
+    from .screen_pursuit_a_way_on import ways_on_came_to
+
+    ways_on_came_to(pending, led_on=bool(receipt.completed))
     return result
 
 

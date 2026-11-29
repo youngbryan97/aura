@@ -390,6 +390,49 @@ async def took_a_way_on(target_app: str, goal: str, keep: dict[str, Any], *, not
     return pressed
 
 
+#: The kind of decision which control leads on is, as her whole mind is asked it
+#: (core/cognition/a_decision_asked_of_her_mind.py).
+WAY_ON = "which control leads on to what was asked"
+
+
+def _register_what_reads_a_way_on() -> None:
+    from core.cognition.a_decision_asked_of_her_mind import Answer, answers
+
+    @answers("her sense of what the words mean", kinds=(WAY_ON,))
+    def _by_meaning(asked: Any) -> Any:
+        meant = asked.situation.get("meant")
+        return Answer("her sense of what the words mean", {meant: 1.0}, because="it means most nearly what was asked") \
+            if meant in asked.options else None
+
+
+_register_what_reads_a_way_on()
+
+
+async def _which_leads_on(target_app: str, act: str, texts: list[str], meant: str) -> Any:
+    """Which control leads on to ``act``, as her whole mind reads it: what the words mean, and her memory of where each
+    control led when it was pressed for this in this application before."""
+    from core.cognition.a_decision_asked_of_her_mind import Asked, ask_her_mind
+
+    # Given up after as many presses as one pursuit gives a way on, across pursuits as within one.
+    return await ask_her_mind(Asked(kind=WAY_ON, options=tuple(dict.fromkeys(texts)), key=f"{target_app}|{act}",
+                                    situation={"application": target_app, "meant": meant},
+                                    given_up_after=PRESSES_OF_A_WAY_ON, within_s=SHOWS_IN_S * 20))
+
+
+def ways_on_came_to(keep: dict[str, Any], *, led_on: bool | None) -> None:
+    """What the ways on pressed in this pursuit came to: each led on where what was asked began or the pursuit was
+    done (``led_on`` True); where it ended without it (False), the last pressed led nowhere and the rest are not known."""
+    from core.cognition.a_decision_asked_of_her_mind import came_of_it
+
+    pressed = keep.pop("ways_on_heard", [])
+    if led_on:
+        for heard, text in pressed:
+            came_of_it(heard, text, True)
+    elif led_on is False and pressed:
+        heard, text = pressed[-1]
+        came_of_it(heard, text, False)
+
+
 async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], reading: dict[str, Any],
                             read_screen: Any, from_a_window: bool) -> bool:
     """The control on a reading whose words mean most nearly ``goal``, or her model's choice where none stands out,
@@ -452,12 +495,37 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
     if exhausted:
         logger.info("the way on in %r, %r, has answered without what was asked coming of it; which other control does "
                     "the next step is put to her", target_app, texts[chosen][:80])
+        # It led nowhere: her memory of where it leads keeps that past this pursuit.
+        from core.cognition.a_decision_asked_of_her_mind import came_of_it
+
+        heard_ways = keep.get("ways_on_heard", [])
+        for at, (heard, text) in enumerate(list(heard_ways)):
+            if text == texts[chosen]:
+                came_of_it(heard, text, False)
+                del heard_ways[at]
+                break
+    held_against: set[str] = set()
+    heard = None
+    if chosen is not None and not exhausted:
+        # Beside what the words mean, her memory of where each control led when pressed for this here before. LIVE 23,
+        # 25, 26 and 29 November 2026 at a finished game "BLACK Stockfish" was pressed for a new game, and each pursuit
+        # learned only for itself that it led nowhere.
+        heard = await _which_leads_on(target_app, acts[act], texts, texts[chosen])
+        if heard.chosen != texts[chosen]:
+            held_against = {a for answer in heard.answers for a in answer.rules_out} | {
+                o for answer in heard.answers for o, v in answer.favours.items() if v < 0}
+            logger.info("her memory of where %r led in %r holds against it; which control does the next step is put "
+                        "to her", texts[chosen][:80], target_app)
+            exhausted = True
     if chosen is None or exhausted:
         # Nothing stands out by what the words are about ("Start game" is not about chess against an engine, and is
         # what starts one): which control does the next step is a question of understanding the place, put to her own
         # model, with the controls as the only answers. A still screen gives her the time to think.
         pressed = Counter(t for c in taken for t in c.split(" / "))
-        labels = [r for r in regions if not _names(r["text"], target_app) and pressed[r["text"]] < PRESSES_OF_A_WAY_ON]
+        # What led nowhere before is not offered again: its words are each one of the control's.
+        led_nowhere = {r["text"] for i, control in enumerate(controls) if texts[i] in held_against for r in control}
+        labels = [r for r in regions if not _names(r["text"], target_app) and pressed[r["text"]] < PRESSES_OF_A_WAY_ON
+                  and r["text"] not in led_nowhere]
         picked = await _her_understanding(target_app, acts[act], [r["text"] for r in labels])
         if picked is None:
             logger.info("no way on stands out in %r for %r, nor seen by her", target_app, acts[act][:60])
@@ -489,6 +557,8 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
             return False
         if _the_words_differ(regions, _regions(after)):
             keep.setdefault("ways_on_answered", []).append(control_label)
+            if heard is not None:
+                keep.setdefault("ways_on_heard", []).append((heard, texts[chosen]))
             _tell(f"I pressed \"{region['text']}\": it's the nearest thing here to what you asked.")
             return True
     return False

@@ -142,8 +142,11 @@ def what_was_asked_began(keep: dict[str, Any]) -> None:
     began from, and otherwise was not what set it."""
     from core.cognition.a_decision_asked_of_her_mind import came_of_it
 
+    from .screen_pursuit_a_way_on import ways_on_came_to
+
     for waiting in keep.pop("settings_waiting", []):
         came_of_it(waiting["heard"], waiting["label"], bool(waiting.get("on_the_screen_sent")))
+    ways_on_came_to(keep, led_on=True)
 
 
 def settings_the_goal_sets(goal: str) -> list[tuple[str, str]]:
