@@ -2565,7 +2565,14 @@ class ModelLaneController(LockedLaneSteps):
                 for request_id, record in state["reservations"].items()
                 if record.get("compensation_pending_owner_ids")
             }
-            if pending_compensation and claim.request_id not in pending_compensation:
+            # An owner restoring itself is the restore that is pending, and a restore that needs a lane is not
+            # refused one for being pending: LIVE 29 November 2026 her image pipeline's restore asked for its lane,
+            # was refused because it was pending, and every lane stayed refused.
+            restoring_itself = any(
+                claim.owner_id in (record.get("compensation_pending_owner_ids") or ())
+                for record in state["reservations"].values()
+            )
+            if pending_compensation and claim.request_id not in pending_compensation and not restoring_itself:
                 self._save_locked(state)
                 raise ModelLaneControlError(
                     "model_lane_expired_compensation_pending:"
@@ -4085,6 +4092,44 @@ class ModelLaneController(LockedLaneSteps):
         return self.snapshot()
 
 
+async def _heartbeat_stopped(task: asyncio.Task[Any], *, within_s: float) -> None:
+    """A lease's heartbeat cancelled and waited for on the loop it runs on.
+
+    A lease made on another loop than the one releasing it (her image work runs on one of its own) had its heartbeat
+    cancelled from the wrong thread and awaited across loops, which raises. LIVE 29 November 2026 that failed an
+    eviction halfway: the pipeline was unloaded and the lease still held, the reservation was cancelled with the
+    owner's restore pending, and every model lane was refused for as long as the process ran, since the restore itself
+    needs a lane. Where its loop has closed, nothing is left to wait for; where its loop does not answer within
+    ``within_s`` (a heartbeat wakes at least that often), the release goes on without it.
+    """
+    loop = asyncio.get_running_loop()
+    its_loop = task.get_loop()
+    if its_loop is loop:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        return
+    if its_loop.is_closed() or task.done():
+        return
+    import concurrent.futures
+
+    stopped: concurrent.futures.Future[None] = concurrent.futures.Future()
+
+    def cancel_there() -> None:
+        task.cancel()
+        task.add_done_callback(lambda _task: stopped.done() or stopped.set_result(None))
+
+    try:
+        its_loop.call_soon_threadsafe(cancel_there)
+    # not a failure: a loop that closed between the look and the call has stopped its heartbeat with it.
+    except RuntimeError:
+        return
+    try:
+        await asyncio.wait_for(asyncio.wrap_future(stopped), timeout=within_s)
+    except TimeoutError:
+        logger.info("the heartbeat of a lease on another loop did not stop within %.0f s; released without it", within_s)
+
+
 class InProcessModelLaneLease:
     """Heartbeat-backed owner for a model loaded inside the Aura process."""
 
@@ -4145,10 +4190,13 @@ class InProcessModelLaneLease:
             return False
         self._release_in_progress = True
         task, self._heartbeat_task = self._heartbeat_task, None
-        if task is not None:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+        try:
+            if task is not None:
+                await _heartbeat_stopped(task, within_s=self._heartbeat_interval_s + 1.0)
+        except BaseException:
+            self._release_in_progress = False
+            self._start_heartbeat()
+            raise
         try:
             released = await self.controller.release_owner(
                 self.decision.owner_id,

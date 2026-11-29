@@ -2526,3 +2526,73 @@ def test_a_standalone_tool_is_held_to_the_host_envelope_unless_it_set_its_own(tm
         set_by_the_tool = list(limits)
         with standalone_model_lane(**lane):
             assert limits == set_by_the_tool
+
+
+@pytest.mark.asyncio
+async def test_an_owner_restoring_itself_is_not_refused_for_its_own_pending_restore(tmp_path: Path) -> None:
+    """LIVE 29 November 2026 her image pipeline's restore asked for its lane, was refused because its restore was
+    pending, and every model lane stayed refused until the process ended."""
+    alive = AliveTable(461, 462)
+    controller = _controller(tmp_path, alive)
+    observations = [
+        _owner("mlx:cortex", "/m/Aura-32B-cortex", 20.0, 461),
+        _owner("trainer:wedged", "/m/trainer", 25.0, 462, purpose="train"),
+    ]
+    decision = await controller.reserve(
+        LaneClaim(owner_id="mlx:reflex", model_path="/m/qwen-1.5b-reflex", request_gb=4.0,
+                  request_id="eviction-wedged-then-restored"),
+        observations=observations,
+    )
+
+    async def _never_returns(_owner: LaneOwnerObservation, _reason: str) -> bool:
+        await asyncio.sleep(60.0)
+        return True
+
+    await controller.prepare(decision, evict=_never_returns, observe=lambda: observations, timeout_s=0.05)
+    with pytest.raises(ModelLaneControlError, match="model_lane_expired_compensation_pending"):
+        controller.reserve_sync(LaneClaim(owner_id="mlx:someone-else", model_path="/m/other", request_gb=1.0,
+                                          request_id="someone-else"))
+    # The owner whose restore is pending asks for its lane to restore itself, and is not refused for that.
+    try:
+        controller.reserve_sync(LaneClaim(owner_id="trainer:wedged", model_path="/m/trainer", request_gb=1.0,
+                                          request_id="the-restore"))
+    except ModelLaneControlError as why:
+        assert "model_lane_expired_compensation_pending" not in str(why)
+
+
+@pytest.mark.asyncio
+async def test_a_lease_made_on_another_loop_is_released_from_this_one() -> None:
+    """LIVE 29 November 2026 her image work held its lease from a loop of its own; an eviction from her main loop awaited
+    its heartbeat across loops, raised, and left the pipeline unloaded with the lease still held."""
+    import threading as _threading
+
+    from core.runtime.model_lane_control import InProcessModelLaneLease
+
+    released = []
+
+    class _Controller:
+        async def heartbeat_owner(self, owner_id, *, fencing_token):
+            return True
+
+        async def release_owner(self, owner_id, *, fencing_token, reason):
+            released.append((owner_id, reason))
+            return True
+
+    decision = SimpleNamespace(owner_id="in-process:1:image-generation:1", fencing_token=7)
+    other_loop = asyncio.new_event_loop()
+    runs = _threading.Thread(target=other_loop.run_forever, daemon=True)
+    runs.start()
+    try:
+        async def made_there():
+            return InProcessModelLaneLease(controller=_Controller(), decision=decision, heartbeat_interval_s=1.0)
+
+        lease = asyncio.run_coroutine_threadsafe(made_there(), other_loop).result(timeout=5)
+        heartbeat = lease._heartbeat_task
+        assert heartbeat is not None and heartbeat.get_loop() is other_loop
+        assert await asyncio.wait_for(lease.release(reason="lane_eviction"), timeout=5) is True
+        assert released == [("in-process:1:image-generation:1", "lane_eviction")]
+        assert heartbeat.cancelled() or heartbeat.done()
+    finally:
+        other_loop.call_soon_threadsafe(other_loop.stop)
+        runs.join(timeout=5)
+        other_loop.close()
