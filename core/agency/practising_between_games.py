@@ -438,13 +438,20 @@ def nobody_at_the_machine() -> bool:
 
 def _a_practice_game_due(board: tuple[str, tuple[int, int]]) -> tuple[str, str, int] | None:
     """The board, its application and the setting of the other player's strength a practice game is to be played at,
-    where one is due: nobody has touched the machine for AWAY_FOR_S, and a round of rehearsal has run since the last
-    (core/agency/where_her_results_vary.py)."""
+    where one is due: nobody has touched the machine for AWAY_FOR_S, its screen is not locked, and a round of
+    rehearsal has run since the last (core/agency/where_her_results_vary.py)."""
     from core.agency.where_her_results_vary import the_setting_to_play
+    from core.perception import ambient_presence
     from core.runtime.proof_policy import proof_run_active
 
     # A run of tests or proofs never takes the screen of the machine it runs on.
     if proof_run_active() or not nobody_at_the_machine():
+        return None
+    # Nobody at the machine is when its screen locks, and a locked screen has nothing on it to play. LIVE 29 November
+    # 2026 a practice game began on a locked screen, waited 14 minutes to be able to look, came to nothing, and spent
+    # one of the day's games of the grant.
+    if ambient_presence.the_screen_is_locked():
+        _waits("the screen is locked")
         return None
     name, written = board
     if _held(name, written) is None:

@@ -131,6 +131,29 @@ def test_a_practice_game_is_due_only_when_nobody_is_at_the_machine_and_never_und
     assert practice._a_practice_game_due(("a-board", (1, 1))) is None
 
 
+def test_a_practice_game_waits_while_the_screen_is_locked(monkeypatch) -> None:
+    """LIVE 29 November 2026 a practice game began on a locked screen, waited 14 minutes to be able to look, came to
+    nothing, and spent one of the day's games of the grant."""
+    import core.agency.practising_between_games as practice
+    import core.capabilities.window_server as window_server
+    import core.perception.ambient_presence as ambient_presence
+    import core.runtime.proof_policy as proof_policy
+
+    rehearsal = _a_rehearsal()
+    rehearsal.rounds = 3
+    monkeypatch.setattr(practice, "_held", lambda name, written: {"app": "A Board App"})
+    monkeypatch.setattr(practice, "_HELD", {"kept": {"app": "A Board App"}, "rehearsal": rehearsal})
+    monkeypatch.setattr(practice, "_GAME_AFTER_ROUND", [-1])
+    monkeypatch.setattr(window_server, "seconds_since_someone_touched_it", lambda: 10_000.0)
+    asked_for_a_grant = []
+    monkeypatch.setattr(practice, "_a_grant_would_lease", lambda app, setting: asked_for_a_grant.append(app) or True)
+    monkeypatch.setattr(proof_policy, "proof_run_active", lambda origin=None: False)
+    monkeypatch.setattr(ambient_presence, "the_screen_is_locked", lambda: True)
+    assert practice._a_practice_game_due(("a-board", (1, 1))) is None and asked_for_a_grant == []
+    monkeypatch.setattr(ambient_presence, "the_screen_is_locked", lambda: False)
+    assert practice._a_practice_game_due(("a-board", (1, 1))) == ("a-board", "A Board App", 1)
+
+
 def test_a_practice_game_s_points_are_kept_at_the_setting_it_was_played_at(monkeypatch) -> None:
     import json
 

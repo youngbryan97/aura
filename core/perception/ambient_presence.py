@@ -261,7 +261,7 @@ class SkipReason(StrEnum):
     CAPTURE_FAILED = "capture_failed"
 
 
-def _the_screen_is_locked() -> bool:
+def the_screen_is_locked() -> bool:
     """Whether the session's screen is locked, where the host can say. False where it cannot."""
     try:
         import Quartz
@@ -680,7 +680,7 @@ class AmbientPresence(_CarriesTheBubble):
             # Not looking is part of not intruding. Reading someone's screen
             # unprompted is not a lesser act than speaking to them unprompted.
             return self._skip(SkipReason.SUPPRESSED)
-        if _the_screen_is_locked():
+        if the_screen_is_locked():
             # Nothing is showing, and asking which window is in front of a
             # locked screen waited out the whole tick: twenty seconds, four
             # times in a row, then a warning that the organ was failing
