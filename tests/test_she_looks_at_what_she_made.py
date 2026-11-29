@@ -406,3 +406,17 @@ def test_a_program_with_no_look_of_its_own_is_shown_to_her_in_looks_unlike_each_
     assert len(grounds) == CHANGES - 1 and len(set(grounds)) == CHANGES - 1, "each look is unlike the others"
     assert made.design.look.ground == grounds[1], "the one she thought better made is kept"
     assert "kept" in built
+
+
+@pytest.mark.parametrize("better", [True, False])
+def test_the_words_it_opens_with_she_would_say_otherwise_are_said_so_and_no_rule_of_its_code(tmp_path, better):
+    """LIVE 29 November 2026 she would have put a hedgehog game's start in four short beats, and that was built as a rule of a
+    drawing that draws no start."""
+    made, built = _a_maker(tmp_path, HerView(thinks="It opens like a design document.", about="Roll. Grab the apples. Miss the puddles."),
+                           Compared(better=better, thinks="It reads like a game now." if better else "It was clearer before."))
+    _with_a_look(made)
+    was = made.design.about
+    asyncio.run(made.looked_at_by_her())
+    assert made.design.about == ("Roll. Grab the apples. Miss the puddles." if better else was)
+    assert [r.says for r in made.design.rules] == ["a dish can be added"], "what it opens with is no rule"
+    assert made.last_view["about"] == "Roll. Grab the apples. Miss the puddles." and built[-1] == "kept"

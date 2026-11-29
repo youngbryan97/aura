@@ -83,6 +83,8 @@ class HerView(BaseModel):
     works: list[str] = Field(default_factory=list, max_length=4, description="What works in it.")
     would_change: list[AChange] = Field(default_factory=list, max_length=CHANGES,
                                         description="What you would change to make it better made; nothing where you would leave it as it is.")
+    about: str = Field("", max_length=300, description="The words it opens with, under its name, where you would say them otherwise; "
+                                                       "nothing where they are right as they are.")
     look: Look | None = Field(None, description="The look you would give it, where you would give it another than it has, for what it is "
                                                 "and who it is for: its ground, what stands on it, its accent, type, corners and density. "
                                                 "Nothing where its look is right as it is.")
@@ -245,7 +247,8 @@ async def her_view_of(shots: list[Shot], *, asked: str, design: Design, ask: Cal
     window = ("\n\nThe window it runs in has Undo, Start over and Help of its own, in the bar above it: they are the window's, not the program's."
               if design.kind == "app" else
               "\n\nThe window it runs in has its start, pause and end panels, and the bar above the picture with what it counts and Pause: "
-              "they are the window's, the same for every game, not the program's. The words on the start panel are the program's."
+              "they are the window's, the same for every game, not the program's. The start panel shows its name and the words it opens "
+              f"with, which are its own: “{design.about}”."
               if design.kind == "game" else "")
     given = (f"Somebody asked for this:\n{asked}\n\nYou made it: {design.name}. {design.about}{window}\n\n"
              f"This is how it looks, as your eyes saw it:\n\n{_read(shots)}"

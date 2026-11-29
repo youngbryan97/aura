@@ -1343,13 +1343,21 @@ class _Maker:
         # A look of its own she would give it, where it is another than it has: its colours worked out to stand out as the standard
         # asks (core/making/design.py, tokens_of), and kept only where she thinks it better when she looks again, as any change.
         look = view.look if view.look is not None and _its_look(view.look) != _its_look(design.look) else None
+        # The words it opens with are its design's, said otherwise where she would say them otherwise: no rule of its code makes them.
+        # LIVE 29 November 2026 she would have put a hedgehog game's start in "four short, punchy beats", and that was built as a
+        # rule of its drawing, which draws no start.
+        about = " ".join(view.about.split()) if view.about.strip() and view.about.strip() != design.about.strip() else ""
         self.last_view = {"code": code, "thinks": view.thinks, "would_change": [c.change for c in changes],
-                          **({"look": look.model_dump()} if look else {}), "came": "nothing to change" if not changes and look is None else ""}
+                          **({"look": look.model_dump()} if look else {}), **({"about": about} if about else {}),
+                          "came": "nothing to change" if not changes and look is None and not about else ""}
         self.work.happened("her_view", thinks=view.thinks, works=view.works, would_change=[c.model_dump() for c in changes], looked_at=[s.caption for s in before],
                            saw=[{"caption": s.caption, "seen": s.seen[:900]} for s in before], **({"look": look.model_dump()} if look else {}))
-        if not changes and look is None:
+        if not changes and look is None and not about:
             return
         was = (self.parts.copy(), self.trial, design.model_copy(deep=True), list(self.has))
+        if about:
+            design.about = about[:300]
+            self.work.says(f"I would have it open with: {design.about}")
         if look is not None:
             design.look = look.model_copy(update={"palette": look.palette or design.look.palette, "scene": look.scene or design.look.scene})
             self.work.says("I would give it a look of its own: " + ", ".join(
@@ -1361,7 +1369,7 @@ class _Maker:
             await self.tested(rules)
             await self.added_where_it_is_not(rules)
         else:
-            self.trial = await self.tried(what="Trying it with the look I would give it")
+            self.trial = await self.tried(what="Trying it with the look I would give it" if look is not None else "Trying it with the words I would have it open with")
         # What she would change is had only where it is built: where anything fails that did not, her rules or what they
         # broke, it is taken back before she is asked whether it looks better, for a change not built looks as it did.
         if {r.name for r in self.trial.failing()} - {r.name for r in was[1].failing()}:
