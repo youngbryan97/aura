@@ -83,16 +83,23 @@ def _asking(drive: str) -> float:
 
 
 def left_unmet(carry_on: Callable[[Any], Awaitable[None]]) -> list[Option]:
-    """Requests of people's that came to less than they asked, gone on with."""
+    """Requests of people's that came to less than they asked, gone on with; and programs made for them that do not yet hold
+    all they are tried by, whatever their request was counted as and however long ago. Bryan, 28 November 2026: "14 of 14 need
+    to pass every check and the program needs to be stronger itself". A request counted done with its program holding 35 of
+    its 41 checks was never gone on with, and none older than two days was. What a person set aside stays aside."""
     from core.understanding import carrying_out
     from core.understanding.requests_of_her import CUT_SHORT, PARTLY, SET_ASIDE, UNMET, get_requests_of_her
 
     out = []
     for request in reversed(get_requests_of_her().all()):
-        if request.stands not in {PARTLY, UNMET, CUT_SHORT} or request.conversation == HERSELF or request.effect not in carrying_out.carriers() or carrying_out.is_under_way(request):
+        if request.stands == SET_ASIDE or request.conversation == HERSELF or request.effect not in carrying_out.carriers() or carrying_out.is_under_way(request):
+            continue
+        holds = _how_much_holds(request)
+        short = holds is not None and holds < 1.0
+        if request.stands not in {PARTLY, UNMET, CUT_SHORT} and not short:
             continue
         age = time.time() - (request.changed_at or request.opened_at)
-        if age > STILL_WANTED_S:
+        if age > STILL_WANTED_S and not short:
             continue
         missing, met = len(request.missing()), sum(1 for p in request.parts if p.stands == "met")
 
@@ -107,8 +114,10 @@ def left_unmet(carry_on: Callable[[Any], Awaitable[None]]) -> list[Option]:
             return CameOf(got=max(0.0, min(1.0, max((now - met) / max(1, missing), further))),
                           what=f"{now} of {len(request.parts)} things asked of it are so, and {met} were" + (f"; {holds:.0%} of what it is tried by holds, and {held:.0%} did" if held is not None and holds is not None else ""))
 
-        out.append(Option(f"carry_on:{request.id}", "carry_on", f"go on with what was asked: {_short(request.said)}", f"{missing} of what they asked is not so yet",
-                          known={"waiting": 1.0 - math.exp(-age / 3600.0), "met": met / max(1, met + missing), "tried": len(request.tries) / (len(request.tries) + 2.0)},
+        why = f"{holds:.0%} of what it is tried by holds" if short and not missing else f"{missing} of what they asked is not so yet"
+        out.append(Option(f"carry_on:{request.id}", "carry_on", f"go on with what was asked: {_short(request.said)}", why,
+                          known={"waiting": 1.0 - math.exp(-age / 3600.0), "met": met / max(1, met + missing), "tried": len(request.tries) / (len(request.tries) + 2.0),
+                                 **({"holds": holds} if holds is not None else {})},
                           drives={"integrity": _asking("integrity")}, cost_s=900.0, does=does))
         if len(out) >= OF_A_SORT:
             break

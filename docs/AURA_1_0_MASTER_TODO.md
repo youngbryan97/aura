@@ -8754,6 +8754,10 @@ needs her 27B free (her app down, or her app's own influence trials).
       water_plant and four more, while its update did their work inline. The vocabulary trainer's getStrugglingWords, its
       spaced repetition, was never called, and its spaced-repetition rule fails. The frame's own helpers beside every
       program are not counted.
+    - 29 November: on her own time she may go on with a program of somebody's until it holds every check, as her own senior
+      engineer, not only when I press "go on". A request counted done, with its program holding 35 of its 41 checks, was never
+      among what she could go on with, and no request older than two days was. A program that does not hold all it is tried by
+      now is, however its request was counted and however long ago. What a person set aside stays aside.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her

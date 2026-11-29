@@ -578,3 +578,29 @@ def test_each_choice_is_kept_with_how_sure_she_was_of_it(tmp_path):
     chooser.keep()
     again = WhatSheDoesNext(tmp_path / "c.json", seed=3)
     assert again.choices(1)[0].likely_best == chosen.likely_best, "kept, and read back"
+
+
+def test_a_program_of_somebodys_that_does_not_hold_all_its_checks_is_gone_on_with_however_its_request_was_counted(tmp_path, monkeypatch):
+    """Bryan, 28 November 2026: "14 of 14 need to pass every check". A request counted done with its program holding 35 of 41
+    was never gone on with, and none older than two days was; what a person set aside stays aside."""
+    from core.understanding import carrying_out, requests_of_her
+    from core.understanding.requests_of_her import MET, SET_ASIDE, Part, Request
+
+    def a_program(name: str, holding: int, stands: str, days: float) -> Request:
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / "program.json").write_text(json.dumps({"tried": [{"name": str(i), "ok": i < holding} for i in range(41)]}), encoding="utf-8")
+        at = time.time() - days * 86400
+        return Request(id=name, said=f"Make {name}", effect="program", conversation="c", opened_at=at, changed_at=at, stands=stands,
+                       parts=[Part("it runs", "met")], made={"page": str(folder / "index.html")})
+
+    held = [a_program("runs", 35, MET, 4), a_program("whole", 41, MET, 4), a_program("aside", 20, SET_ASIDE, 1)]
+    monkeypatch.setattr(requests_of_her, "get_requests_of_her", lambda: type("L", (), {"all": lambda self: held})())
+    monkeypatch.setattr(carrying_out, "carriers", lambda: {"program": None})
+    monkeypatch.setattr(carrying_out, "is_under_way", lambda r: False)
+
+    async def carry_on(_request):
+        return None
+
+    (option,) = what_she_could_do.left_unmet(carry_on)
+    assert option.id == "carry_on:runs" and option.why == "85% of what it is tried by holds" and option.known["holds"] == pytest.approx(35 / 41)
