@@ -1150,17 +1150,28 @@ class _Maker:
         if view is None:
             return
         changes = [c for c in view.would_change if c.change.strip() and c.change.strip() not in {r.says for r in design.rules}][:CHANGES]
-        self.last_view = {"code": code, "thinks": view.thinks, "would_change": [c.change for c in changes], "came": "nothing to change" if not changes else ""}
+        # A look of its own she would give it, where it is another than it has: its colours worked out to stand out as the standard
+        # asks (core/making/design.py, tokens_of), and kept only where she thinks it better when she looks again, as any change.
+        look = view.look if view.look is not None and _its_look(view.look) != _its_look(design.look) else None
+        self.last_view = {"code": code, "thinks": view.thinks, "would_change": [c.change for c in changes],
+                          **({"look": look.model_dump()} if look else {}), "came": "nothing to change" if not changes and look is None else ""}
         self.work.happened("her_view", thinks=view.thinks, works=view.works, would_change=[c.model_dump() for c in changes], looked_at=[s.caption for s in before],
-                           saw=[{"caption": s.caption, "seen": s.seen[:900]} for s in before])
-        if not changes:
+                           saw=[{"caption": s.caption, "seen": s.seen[:900]} for s in before], **({"look": look.model_dump()} if look else {}))
+        if not changes and look is None:
             return
         was = (self.parts.copy(), self.trial, design.model_copy(deep=True), list(self.has))
+        if look is not None:
+            design.look = look.model_copy(update={"palette": look.palette or design.look.palette, "scene": look.scene or design.look.scene})
+            self.work.says("I would give it a look of its own: " + ", ".join(
+                f"{name} {value}" for name, value in (("ground", look.ground), ("type", look.type), ("corners", look.corners), ("density", look.density)) if value) + ".")
         rules = [c.change.strip() for c in changes]
         design.rules += [Rule(says=rule) for rule in rules]
         self._hers |= set(rules)
-        await self.tested(rules)
-        await self.added_where_it_is_not(rules)
+        if rules:
+            await self.tested(rules)
+            await self.added_where_it_is_not(rules)
+        else:
+            self.trial = await self.tried(what="Trying it with the look I would give it")
         # What she would change is had only where it is built: where anything fails that did not, her rules or what they
         # broke, it is taken back before she is asked whether it looks better, for a change not built looks as it did.
         if {r.name for r in self.trial.failing()} - {r.name for r in was[1].failing()}:
@@ -1479,6 +1490,11 @@ def _how_much_is_wrong(failing: list[Result]) -> float:
 #: How far a program got, by what of it fails: one that cannot be read is tried for nothing else, so it fails at one thing.
 _GOT_AS_FAR = {"it can be read": 3, "it has its functions": 3, "it can be tried": 3, "it comes to an end": 3, "it builds": 3, "it begins": 2,
                "it is shown": 1, "it is drawn": 1}
+
+
+def _its_look(look: Any) -> tuple[str, ...]:
+    """What of a look sets how a program is seen."""
+    return tuple(str(getattr(look, name, "") or "").lower() for name in ("accent", "ground", "surface", "type", "corners", "density"))
 
 
 def _worse(trial: Trial, than: Trial) -> bool:

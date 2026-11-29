@@ -332,3 +332,48 @@ def test_what_she_thinks_of_having_told_something_is_kept_and_not_one_more_thing
     hers.offers("finds", lambda: [Option("tell:tides", "tell", "tell them what she found about tides", does=told)])
     asyncio.run(hers.once())
     assert hers.thoughts[-1]["thinks"] == "I am glad I said it." and not any(f.get("thought") for f in hers.found)
+
+
+def _with_a_look(made):
+    from core.making.trying import Result, Trial
+
+    async def tried(parts=None, what="", *, quiet=False):
+        made.work.tried(what, [])
+        return Trial(generic=[Result("nothing in it overlaps, is cut off or is hard to read", True)])
+
+    made.tried = tried
+    return made
+
+
+def test_a_look_of_its_own_she_would_give_it_is_given_and_kept_where_she_thinks_it_better(tmp_path):
+    """Bryan, 28 November 2026: "they dont all have to be generic ai looking builds"."""
+    from core.making.design import Look
+
+    look = Look(accent="#c8553d", ground="#f4ecd8", type="serif", corners="soft", density="airy")
+    made, built = _a_maker(tmp_path, HerView(thinks="It is plain grey and white, like any form.", look=look),
+                           Compared(better=True, thinks="Warmer, and it reads like a recipe card."))
+    _with_a_look(made)
+    asyncio.run(made.looked_at_by_her())
+    assert made.design.look.ground == "#f4ecd8" and made.design.look.type == "serif"
+    assert [r.says for r in made.design.rules] == ["a dish can be added"], "a look is no rule"
+    said = [row["words"] for row in made.work.seen()["happened"] if row.get("what") == "says"]
+    assert any("ground #f4ecd8, type serif, corners soft, density airy" in words for words in said)
+    assert made.last_view["look"]["ground"] == "#f4ecd8" and built[-1] == "kept"
+
+
+def test_a_look_she_does_not_think_better_is_taken_back(tmp_path):
+    from core.making.design import Look
+
+    made, built = _a_maker(tmp_path, HerView(thinks="Plain.", look=Look(ground="#101010", type="mono")),
+                           Compared(better=False, thinks="Too dark for a cookbook."))
+    _with_a_look(made)
+    before = made.design.look.model_copy()
+    asyncio.run(made.looked_at_by_her())
+    assert made.design.look == before and any(row.get("verdict") == "as it was" for row in made.work.seen()["happened"])
+
+
+def test_the_look_it_has_already_is_no_change(tmp_path):
+    made, built = _a_maker(tmp_path, None, None)
+    made, built = _a_maker(tmp_path, HerView(thinks="Fine as it is.", look=_dishes().look.model_copy()), None)
+    asyncio.run(made.looked_at_by_her())
+    assert built == [] and made.last_view["came"] == "nothing to change"

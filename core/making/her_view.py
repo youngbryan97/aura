@@ -18,7 +18,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from core.making.design import Design
+from core.making.design import Design, Look
 from core.runtime.page_gateway import get_page_gateway, page_script
 
 logger = logging.getLogger("Aura.Making.HerView")
@@ -81,6 +81,9 @@ class HerView(BaseModel):
     works: list[str] = Field(default_factory=list, max_length=4, description="What works in it.")
     would_change: list[AChange] = Field(default_factory=list, max_length=CHANGES,
                                         description="What you would change to make it better made; nothing where you would leave it as it is.")
+    look: Look | None = Field(None, description="The look you would give it, where you would give it another than it has, for what it is "
+                                                "and who it is for: its ground, what stands on it, its accent, type, corners and density. "
+                                                "Nothing where its look is right as it is.")
 
 
 class Compared(BaseModel):
