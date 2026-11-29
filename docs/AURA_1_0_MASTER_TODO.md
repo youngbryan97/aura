@@ -8778,6 +8778,21 @@ needs her 27B free (her app down, or her app's own influence trials).
       - A program that holds every check says it is finished.
       The new checks found Hedgehog Hill's three faults and Hillside's two; Dusk Courier 5 still holds all of them
       (`tests/test_her_games_are_played_and_seen.py`).
+    - 29 November, measured over every kept work: her model wrote 205 mends and 23 were kept. 138 of the rest left more
+      failing than before, most often because a whole function was rewritten to change a few lines. Mending was 28% of all
+      making time. Searching kept 21% of what it tried, and small edits 8%. What changed:
+      - A mend that gains nothing whole is tried one changed place at a time.
+      - A check of any program is mended by itself before the rules.
+      - A function written as `{ ... }` is left as it was.
+      - Gone on with, a working that parts from its other way of being worked out is written a third time, and tests that held
+        only of the fault are read again.
+      - A change found by searching is kept only where her model reads it as doing what the program is for. Two had been
+        kept in Hedgehog Hill: each apple went when a spark of its burst went out, and every apple but the first counted as
+        touched.
+      - Where nothing the player does matters, the design is gone back to once.
+      - Her library, the web and her model's advice are asked at once. Asked in turn, they had taken four of the first five
+        minutes of making a game.
+      - A program as far as it goes as one engine makes it is left by her own time until the engine changes.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her
