@@ -275,3 +275,22 @@ def test_what_a_test_asks_of_the_trial_as_a_function_it_has_as_a_value_is_read_a
              't.expect(t.over() && !t.won() && t.score() === 0, "it ends"); });')
     trial = _in_a_browser(lambda browser: try_page(page_of(_game(), DODGE, tests=tests), tmp_path / "trial.html", browser))
     assert [(r.name, r.ok, r.why) for r in trial.rules] == [("a puddle touched ends it", True, "")]
+
+
+def test_a_mend_that_gains_nothing_whole_is_tried_a_place_at_a_time(tmp_path, monkeypatch):
+    """MEASURED 29 November 2026: 182 of 205 mends her model wrote were not kept, and 138 of those left more failing, most often
+    by rewriting a whole function to change a few lines of it."""
+    made = _maker(tmp_path, _Model())
+    made.parts = maker.Parts({"update": "update(s, e) {\n  s.t += e.dt;\n  s.lost = false;\n  s.x = 0;\n}"})
+    mend = maker.Parts({"update": "update(s, e) {\n  s.t += e.dt;\n  s.lost = s.hit;\n  s.x = 0;\n  s.t = NaN;\n}"})
+
+    async def tried(parts=None, what="", *, quiet=False):
+        code = (parts or made.parts).functions["update"]
+        return Trial(rules=[Result("a puddle touched ends it", "s.lost = s.hit" in code), Result("time goes on", "NaN" not in code)])
+
+    monkeypatch.setattr(made, "tried", tried)
+    made.trial = asyncio.run(tried())
+    got = asyncio.run(made._the_best_of(mend, made._wrong(made.trial)))
+    assert got is not None
+    parts, trial = got
+    assert parts.functions["update"] == "update(s, e) {\n  s.t += e.dt;\n  s.lost = s.hit;\n  s.x = 0;\n}" and trial.failing() == []

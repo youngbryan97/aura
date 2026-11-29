@@ -86,6 +86,9 @@ GAINED_NOTHING = 2
 #: How many times a mending writes the program whole again where mending it a part at a time has stopped gaining. LIVE 28
 #: November 2026 a dinner planner's form showed only once Save was pressed, and no mend of a part of it reached that.
 WHOLE_AGAIN = 2
+#: How many places a mend changed, at most, for it to be tried a place at a time, a trial each: trying them all takes about as
+#: long as her model takes to write one mend (85 seconds, MEASURED 29 November 2026 over 201 of them).
+LINES_AT_A_TIME = 16
 #: The check of any game that what the player does changes how it goes (frame.js).
 PLAY_MATTERS = "how it is played changes how it goes"
 #: How many rules are tested again at once, and how many of the ways a search finds are tried whole.
@@ -1190,8 +1193,10 @@ class _Maker:
         """A mend that gained nothing whole, taken apart: each function of it on its own over what gains, and the whole of it
         without each. A trial takes seconds where a mend takes a minute or two of her model's."""
         changed = [name for name, text in mend.functions.items() if self.parts.functions.get(name) != text]
-        if not 2 <= len(changed) <= 7:
+        if not changed:
             return None
+        if not 2 <= len(changed) <= 7:
+            return await self._the_best_lines_of(mend, changed, before)
         self.work.says("Trying that mend a part at a time.")
         best: tuple[Parts, Trial] | None = None
         over = self.parts
@@ -1213,6 +1218,43 @@ class _Maker:
         if best is not None:
             took = [name.removeprefix(BEFORE) for name in changed if best[0].functions.get(name) == mend.functions[name]]
             self.work.tried("Trying the part of it that gains: " + ", ".join(took)[:120],
+                            [{"name": r.name, "ok": r.ok, "why": r.why} for r in [*best[1].generic, *best[1].rules]])
+            return best
+        return await self._the_best_lines_of(mend, changed, before)
+
+    async def _the_best_lines_of(self, mend: Parts, changed: list[str], before: tuple[int, float]) -> tuple[Parts, Trial] | None:
+        """A mend that gained nothing whole or a function at a time, taken apart by the places in each function it changed: each
+        place taken where, with those taken before it, it leaves less wrong. MEASURED 29 November 2026 over her kept works: 182 of
+        205 mends her model wrote were not kept, and 138 of those left more failing than before, most often by rewriting a whole
+        function to change a few lines of it. Each trial takes seconds; the change that was right is often in there."""
+        places = [(name, place) for name in changed if name in self.parts.functions
+                  for place in _places_changed(self.parts.functions[name], mend.functions[name])]
+        new = [name for name in changed if name not in self.parts.functions]
+        if not places or len(places) > LINES_AT_A_TIME:
+            return None
+        self.work.says(f"Trying that mend a change at a time: {len(places)} places it changed.")
+        taken: dict[str, list[tuple[int, int, list[str]]]] = {}
+        best: tuple[Parts, Trial] | None = None
+        for name, place in places:
+            parts = (best[0] if best else self.parts).copy()
+            for added in new:  # what is new to it is had with whatever calls it
+                parts.functions.setdefault(added, mend.functions[added])
+            parts.functions[name] = _with_places(self.parts.functions[name], [*taken.get(name, []), place])
+            trial = await self.tried(parts, quiet=True)
+            if (wrong := self._wrong(trial)) < before:
+                best, before = (parts, trial), wrong
+                taken.setdefault(name, []).append(place)
+        # Where no place gains by itself, each is left out of the whole of it in turn: one place that breaks what the rest put right.
+        for left in (places if best is None and len(places) > 1 else []):
+            parts = mend.copy()
+            for name in {n for n, _p in places}:
+                parts.functions[name] = _with_places(self.parts.functions[name], [p for n, p in places if n == name and (n, p) != left])
+            trial = await self.tried(parts, quiet=True)
+            if (wrong := self._wrong(trial)) < before:
+                best, before = (parts, trial), wrong
+                taken = {"all but one": [p for _n, p in places if (_n, p) != left]}
+        if best is not None:
+            self.work.tried(f"Trying the places of it that gain: {sum(len(v) for v in taken.values())} of {len(places)}",
                             [{"name": r.name, "ok": r.ok, "why": r.why} for r in [*best[1].generic, *best[1].rules]])
         return best
 
@@ -1696,6 +1738,23 @@ def shape_of(state: Any) -> dict[str, tuple[str, ...]]:
 
     of(state)
     return {name: tuple(sorted(kinds)) for name, kinds in found.items()}
+
+
+def _places_changed(old: str, new: str) -> list[tuple[int, int, list[str]]]:
+    """Where a function was changed: each run of its lines replaced, as (first line, line after the last, the lines put there)."""
+    import difflib
+
+    a, b = old.splitlines(), new.splitlines()
+    return [(i1, i2, b[j1:j2]) for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(a=a, b=b, autojunk=False).get_opcodes() if tag != "equal"]
+
+
+def _with_places(old: str, places: list[tuple[int, int, list[str]]]) -> str:
+    """A function with some of the places it was changed in changed, and the rest as it was."""
+    lines, out, at = old.splitlines(), [], 0
+    for first, after, put in sorted(places, key=lambda p: (p[0], p[1])):
+        out += lines[at:first] + put
+        at = after
+    return "\n".join(out + lines[at:])
 
 
 def _named(test: str, name: str) -> str:
