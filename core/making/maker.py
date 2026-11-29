@@ -1093,7 +1093,7 @@ class _Maker:
         if self.design.kind == "site" or code in self._guessed_at:
             return False
         self._guessed_at.add(code)
-        first = sorted(failing, key=lambda r: -_how_much_is_wrong([r]))[:AT_ONCE]
+        first = self._first_to_mend(failing)
         told = "\n".join(f"- {r.name}: {r.why}" for r in first)
         never = "\nWhile it was played, none of this of it ever ran:\n" + "\n".join(f"- {t}" for t in self.trial.never_ran) if self.trial.never_ran else ""
         numbered = "\n".join(f"{n:04d}: {line}" for n, line in enumerate(code.splitlines(), start=1))
@@ -1483,12 +1483,7 @@ class _Maker:
     async def _a_mend(self, failing: list[Result], *, warm: float) -> Parts | None:
         design = self.design
         assert design is not None
-        # What most stands on, first, and a few of them: a mend is small where what it mends is. A check of any program that fails
-        # is mended by itself, before the rules: it says where it is wrong and what to do. LIVE 29 November 2026 a picture never
-        # painted was mended with five tests of a rule the program read another way, and the mend made both worse.
-        first = sorted(failing, key=lambda r: -_how_much_is_wrong([r]))
-        of_any = [r for r in first if r in self.trial.generic]
-        first = (of_any or first)[:AT_ONCE]
+        first = self._first_to_mend(failing)
         told = "\n".join(f"- {r.name}: {r.why}" for r in first)
         self.work.step(f"Mending it: {first[0].name}" + (f", and {len(failing) - 1} more" if len(failing) > 1 else ""))
         named = _tests_named(self.parts.tests, [r.name for r in first])
@@ -1519,6 +1514,14 @@ class _Maker:
                 self._failed_by.setdefault(r.name, set()).add("nothing to change")
             return None
         return parts
+
+    def _first_to_mend(self, failing: list[Result]) -> list[Result]:
+        """What is mended first: what most stands on, and a few of them, for a mend is small where what it mends is; a check of
+        any program by itself, before the rules, for it says where it is wrong and what to do. LIVE 29 November 2026 a picture
+        never painted was mended with five tests of a rule the program read another way, and the mend made both worse."""
+        first = sorted(failing, key=lambda r: -_how_much_is_wrong([r]))
+        of_any = [r for r in first if r in self.trial.generic]
+        return (of_any or first)[:AT_ONCE]
 
     def _dead_controls_go(self, failing: list[Result]) -> list[str]:
         """A key that does nothing while it is played, and is for what the window does (to begin, go on, leave), is not a
