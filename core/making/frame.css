@@ -1,5 +1,5 @@
 :root { --accent: #3b82f6; --ground: #f6f7f9; --surface: #ffffff; --ink: #171a1f; --quiet: #5b6472; --line: #e2e6ec; --good: #17803d; --bad: #c0362c; --warm: #9a6700;
-  --space: 8px; --round: 12px; color-scheme: light dark; font: 15px/1.5 -apple-system, "SF Pro Text", system-ui, sans-serif; }
+  --space: 8px; --round: 12px; color-scheme: light dark; font: 15px/1.5 var(--font, -apple-system, "SF Pro Text", system-ui, sans-serif); }
 @media (prefers-color-scheme: dark) { :root { --ground: #14161a; --surface: #1d2026; --ink: #eef1f5; --quiet: #a3adbb; --line: #2f343d; --good: #4ccb7c; --bad: #ff8177; --warm: #e0a93b; } }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--ground); color: var(--ink); -webkit-font-smoothing: antialiased; }
@@ -8,7 +8,7 @@ button { cursor: pointer; border: 1px solid var(--line); background: var(--surfa
 button:hover { border-color: var(--accent); } button:active { transform: translateY(1px); }
 button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 1px; }
 button:disabled { opacity: .45; cursor: default; }
-button.primary, .panel .primary { background: var(--accent); border-color: transparent; color: #fff; text-shadow: 0 1px 1px rgba(0,0,0,.25); }
+button.primary, .panel .primary { background: var(--accent); border-color: transparent; color: var(--on-accent, #fff); text-shadow: 0 1px 1px rgba(0,0,0,.25); }
 button.danger { color: var(--bad); } button.danger:hover { border-color: var(--bad); }
 #program { min-height: 100%; display: flex; flex-direction: column; }
 /* an app */

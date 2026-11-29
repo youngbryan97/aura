@@ -190,7 +190,8 @@ const Frame = (() => {
   function open(program) {
     P = program; live = true; seed = (Date.now() ^ (Math.random() * 1e9)) | 0;
     document.title = P.name;
-    const accent = readable(P.look && P.look.accent);
+    // A look of its own was worked out with its ground, and the words on its accent with it (core/making/design.py, tokens_of).
+    const accent = P.look && P.look.own ? null : readable(P.look && P.look.accent);
     if (accent) document.documentElement.style.setProperty("--accent", accent);
     root = document.getElementById("program"); root.textContent = "";
     (isGame() ? openGame : openApp)();

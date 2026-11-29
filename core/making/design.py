@@ -38,6 +38,14 @@ class Look(BaseModel):
     accent: str = Field("#4c6ef5", description="#rrggbb")
     palette: list[str] = Field(default_factory=list, max_length=6, description="colours as #rrggbb")
     scene: str = Field("", description="what is seen, and how it is drawn or laid out")
+    ground: str = Field("", description="#rrggbb the whole of it is set on, chosen for what it is and who it is for; empty for "
+                                        "plain light and dark")
+    surface: str = Field("", description="#rrggbb of what stands on the ground: cards, panels and fields; empty to have it follow "
+                                         "the ground")
+    type: Literal["", "system", "humanist", "serif", "rounded", "mono", "condensed"] = Field(
+        "", description="the type it is set in, for what it is and who it is for")
+    corners: Literal["", "sharp", "soft", "round"] = Field("", description="how its corners are")
+    density: Literal["", "compact", "comfortable", "airy"] = Field("", description="how close together its parts sit")
 
 
 class Picture(BaseModel):
@@ -211,6 +219,75 @@ def that_can_be_read_on(accent: str) -> str:
             break
         colour = "#" + "".join(f"{int(int(colour[i:i + 2], 16) * 0.95):02x}" for i in (1, 3, 5))
     return colour
+
+
+#: How far a control is to stand out from what is behind it (WCAG 2.1, 1.4.11 Non-text Contrast).
+A_CONTROL_STANDS_OUT = 3.0
+#: How far words are to stand out where they are quiet, and still read (WCAG 2.1, 1.4.3, AA).
+QUIET_STANDS_OUT = 4.5
+#: The type a program may be set in: each a family of faces this machine and most others have, best first.
+TYPE = {"system": '-apple-system, "SF Pro Text", system-ui, sans-serif',
+        "humanist": '"Avenir Next", "Segoe UI", "Gill Sans", system-ui, sans-serif',
+        "serif": '"Iowan Old Style", Charter, Georgia, "Times New Roman", serif',
+        "rounded": 'ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", system-ui, sans-serif',
+        "mono": 'ui-monospace, "SF Mono", Menlo, Consolas, monospace',
+        "condensed": '"Avenir Next Condensed", "DIN Condensed", "Arial Narrow", system-ui, sans-serif'}
+#: The corners and the spacing a program's parts have, by its look's word for them.
+CORNERS = {"sharp": "3px", "soft": "12px", "round": "20px"}
+DENSITY = {"compact": "6px", "comfortable": "8px", "airy": "11px"}
+
+
+def _hex(colour: str) -> str | None:
+    return colour.lower() if re.fullmatch(r"#[0-9a-fA-F]{6}", colour or "") else None
+
+
+def _contrast(a: str, b: str) -> float:
+    la, lb = _seen_at(a), _seen_at(b)
+    return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+
+
+def _mixed(a: str, b: str, share: float) -> str:
+    """``a`` with ``share`` of ``b`` in it, as sRGB channels are mixed."""
+    return "#" + "".join(f"{round(int(a[i:i + 2], 16) * (1 - share) + int(b[i:i + 2], 16) * share):02x}" for i in (1, 3, 5))
+
+
+def _moved_until(colour: str, toward: str, holds: Any) -> str:
+    """``colour``, moved toward ``toward`` a step at a time until ``holds(colour)``; ``toward`` itself where no step does."""
+    for step in range(21):
+        tried = _mixed(colour, toward, step / 20)
+        if holds(tried):
+            return tried
+    return toward
+
+
+def tokens_of(look: Look) -> dict[str, str]:
+    """What a program's look sets of the page it is shown on, as its custom properties: its ground and what stands on it, and
+    ink, quiet words and lines worked out from them so that each stands out as far as the standard asks; its type, corners and
+    spacing. Nothing for what the look leaves to the page."""
+    out: dict[str, str] = {}
+    ground = _hex(look.ground)
+    if ground:
+        dark = _seen_at(ground) < 0.179  # where black and white stand out from it equally
+        far = "#ffffff" if dark else "#000000"
+        surface = _hex(look.surface) or _mixed(ground, "#ffffff", 0.06 if dark else 0.55)
+        # Words are read on what stands on the ground and on the ground itself.
+        ink = _moved_until(_mixed(ground, far, 0.85), far,
+                           lambda c: _contrast(c, surface) >= STANDS_OUT and _contrast(c, ground) >= QUIET_STANDS_OUT)
+        quiet = _moved_until(_mixed(surface, ink, 0.55), ink, lambda c: _contrast(c, surface) >= QUIET_STANDS_OUT)
+        # Words on the accent are near black on a dark ground and white on a light one, so that moving the accent away from the
+        # ground makes it stand out from the ground and its words stand out from it, both at once.
+        on_accent = "#111111" if dark else "#ffffff"
+        accent = _moved_until(_hex(look.accent) or "#4263eb", far,
+                              lambda c: _contrast(c, ground) >= A_CONTROL_STANDS_OUT and _contrast(c, on_accent) >= QUIET_STANDS_OUT)
+        out.update({"--ground": ground, "--surface": surface, "--ink": ink, "--quiet": quiet, "--line": _mixed(surface, ink, 0.14),
+                    "--accent": accent, "--on-accent": on_accent, "color-scheme": "dark" if dark else "light"})
+    if look.type:
+        out["--font"] = TYPE[look.type]
+    if look.corners:
+        out["--round"] = CORNERS[look.corners]
+    if look.density:
+        out["--space"] = DENSITY[look.density]
+    return out
 
 
 #: The pieces a game is drawn with, which are told to whoever writes one: what is drawn with them is drawn well.

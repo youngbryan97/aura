@@ -1,0 +1,79 @@
+"""A program she makes has a look of its own: its ground, what stands on it, its type, corners and spacing, chosen for what it
+is, with every colour worked out from them standing out as far as the standard asks.
+
+Bryan, 28 November 2026: "polish, look, detail do matter with these apps. they dont all have to be generic ai looking builds.
+we can add some genunine quality to them". Every program was set on the same grey and white, in the same type, with only
+its accent its own.
+"""
+from __future__ import annotations
+
+import pytest
+
+from core.making.design import (
+    A_CONTROL_STANDS_OUT,
+    QUIET_STANDS_OUT,
+    STANDS_OUT,
+    TYPE,
+    Design,
+    Look,
+    _contrast,
+    tokens_of,
+)
+from core.making.trying import page_of
+
+GROUNDS = ["#0b1d2e", "#f4ecd8", "#1a1a1a", "#ffffff", "#2b1a3d", "#e8f4ea", "#7a7a7a", "#004d40"]
+ACCENTS = ["#ffd166", "#4c6ef5", "#e63946", "#2a9d8f", "#f4a261", "#111111", "#fefefe"]
+
+
+@pytest.mark.parametrize("ground", GROUNDS)
+@pytest.mark.parametrize("accent", ACCENTS)
+def test_every_colour_worked_out_stands_out_as_far_as_the_standard_asks(ground, accent):
+    t = tokens_of(Look(accent=accent, ground=ground))
+    assert _contrast(t["--ink"], t["--surface"]) >= STANDS_OUT and _contrast(t["--ink"], t["--ground"]) >= QUIET_STANDS_OUT
+    assert _contrast(t["--quiet"], t["--surface"]) >= QUIET_STANDS_OUT
+    assert _contrast(t["--accent"], t["--ground"]) >= A_CONTROL_STANDS_OUT
+    assert _contrast(t["--on-accent"], t["--accent"]) >= QUIET_STANDS_OUT
+    assert t["color-scheme"] == ("dark" if ground in ("#0b1d2e", "#1a1a1a", "#2b1a3d", "#004d40") else "light") or ground == "#7a7a7a"
+
+
+def test_a_look_that_chooses_nothing_leaves_the_page_as_it_was():
+    assert tokens_of(Look()) == {}
+    assert tokens_of(Look(type="serif", corners="sharp", density="airy")) == {"--font": TYPE["serif"], "--round": "3px", "--space": "11px"}
+
+
+def _night_sea() -> Design:
+    return Design(name="Lighthouse Keeper", kind="app", about="Keep the light.", rules=[], state={},
+                  look=Look(accent="#ffd166", ground="#0b1d2e", type="serif", corners="round", density="airy"))
+
+
+def test_the_page_carries_its_look_over_the_frames_and_the_systems():
+    page = page_of(_night_sea(), "({ initial() { return {}; }, view(s, ui) { return ui.col(ui.text('hi')); } })")
+    assert ":root:root { --ground: #0b1d2e;" in page and f"--font: {TYPE['serif']};" in page and "color-scheme: dark;" in page
+    assert '"own": true' in page
+
+
+def test_in_a_browser_the_look_is_what_is_seen(tmp_path):
+    api = pytest.importorskip("playwright.async_api")
+    import asyncio
+
+    path = tmp_path / "p.html"
+    path.write_text(page_of(_night_sea(), "({ initial() { return {}; }, update(s, e) { return s; }, view(s, ui) { "
+                                          "return ui.col(ui.text('hi'), ui.button('Go', 'go', {primary: true})); } })"), encoding="utf-8")
+
+    async def go():
+        async with api.async_playwright() as started:
+            try:
+                browser = await started.chromium.launch(headless=True)
+            except api.Error as exc:
+                pytest.skip(f"no browser: {exc}")
+            page = await browser.new_page(color_scheme="light")
+            await page.goto(path.as_uri())
+            seen = await page.evaluate("""() => { const b = getComputedStyle(document.body);
+                return {ground: b.backgroundColor, font: b.fontFamily, accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()}; }""")
+            await browser.close()
+            return seen
+
+    seen = asyncio.run(go())
+    assert seen["ground"] == "rgb(11, 29, 46)", "its ground, though the system is light"
+    assert "Iowan Old Style" in seen["font"]
+    assert _contrast(seen["accent"], "#0b1d2e") >= A_CONTROL_STANDS_OUT, "the frame does not darken its accent again"

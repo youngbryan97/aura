@@ -8727,6 +8727,13 @@ needs her 27B free (her app down, or her app's own influence trials).
       becomes one only where her model reads it as asking something the rules do not already make so. A program mended
       lets go of such a rule and its test. A work that ended with checks failing can be gone on with from the Work panel,
       with nothing new asked of it (`tests/test_going_on_with_a_work_asks_nothing_new.py`).
+    - 28 November, evening, Bryan: "polish, look, detail do matter with these apps. they dont all have to be generic ai looking
+      builds". Every program was set on the same grey and white, in the same type, with only its accent its own. A design now
+      chooses its ground and surface, its type (system, humanist, serif, rounded, mono or condensed), its corners and its
+      density. Ink, quiet words, lines and the words on its accent are worked out from those choices: text stands out
+      4.8:1 from what it is on, quiet text 4.5:1, and the accent 3:1 from the ground, as WCAG 2.1 asks. A ground it
+      chose holds whether the system is light or dark. Measured on 56 grounds and accents, every one stands out as asked
+      (`tests/test_a_program_has_a_look_of_its_own.py`).
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her

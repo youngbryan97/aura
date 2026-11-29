@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from core.making.code_parts import BEFORE, each_test_in, halves, parts_in
-from core.making.design import Design, that_can_be_read_on
+from core.making.design import Design, that_can_be_read_on, tokens_of
 from core.making.pieces import bundle, with_needs
 from core.runtime.page_gateway import get_page_gateway, page_script
 
@@ -125,9 +125,14 @@ def page_of(design: Design, code: str, *, tests: str | None = None, program: str
             f"style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:\"><title>{design.name}</title>")
     style = (_HERE / "frame.css").read_text(encoding="utf-8")
     frame = (_HERE / "frame.js").read_text(encoding="utf-8")
-    facts = {"name": design.name, "kind": design.kind, "about": design.about, "look": {"accent": that_can_be_read_on(design.look.accent)},
+    tokens = tokens_of(design.look)
+    facts = {"name": design.name, "kind": design.kind, "about": design.about,
+             "look": {"accent": tokens.get("--accent") or that_can_be_read_on(design.look.accent), "own": "--ground" in tokens},
              "controls": [c.model_dump() for c in design.controls], "ticks": bool(design.moves_by_itself),
              **({"pictures": pictures} if pictures else {}), **({"designed": design.state} if tests is not None else {})}
+    # Its own look, set over the frame's and over the system's light and dark alike: a ground it chose is its ground.
+    if tokens:
+        style += ":root:root { " + " ".join(f"{name}: {value};" for name, value in tokens.items()) + " }"
     if pictures and "icon" in pictures:
         head += f'<link rel="icon" href="{pictures["icon"]}">'
     parts = [_script(frame), _script(bundle(design.pieces))]
