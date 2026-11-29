@@ -178,12 +178,13 @@ Debugging entry points worth knowing:
 
 The shipped personality specification is `core/identity/personality_spec.txt`.
 To change a running installation, save a UTF-8 text file at
-`identity/personality_spec.txt` under its state root. Removing this override
+`~/.aura/identity/personality_spec.txt`, or under `identity/` in its state
+root where that is set elsewhere. Removing this override
 restores the shipped specification on the next admission. If the file is
 invalid, the runtime keeps the last verified version.
 
 The same process signs accepted revisions with its entity key and saves them
-to `identity/live_revisions.json`. Self-authored revisions from autonomous
+to `~/.aura/identity/live_revisions.json`. Self-authored revisions from autonomous
 research go through UnifiedWill before that write. A turn uses the identity
 it took at admission until the turn ends. The owner-only `/api/self/measured`
 route reports the active revision, its predecessor, and whether this process
