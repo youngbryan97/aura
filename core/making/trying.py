@@ -103,13 +103,16 @@ def as_object(code: str) -> str:
 
 #: What a test says is not seen.
 _NOT_SEEN = re.compile(r"!\s*(\w+)\.sees\(")
+#: What a test asks of the trial as if it were a function, which it has as a value: t.over() for t.over. LIVE 29 November 2026
+#: two of Hillside's first tests failed on "t.over is not a function", and were rewritten by her model, a minute each.
+_A_VALUE_CALLED = re.compile(r"\b(\w+)\.(over|won|score|played|shown)\(\s*\)")
 
 
 def _tests_apart(tests: str) -> list[str]:
     """Each test in a script of its own, so that one that cannot be read is one that cannot be read. What it says is not seen is
     asked as that, which takes what the test itself put in a control for what the test put there."""
     before, found = each_test_in(tests)
-    return [*([before] if before.strip() else []), *(_NOT_SEEN.sub(r"\1.unseen(", text) + ";" for _name, text in found)]
+    return [*([before] if before.strip() else []), *(_A_VALUE_CALLED.sub(r"\1.\2", _NOT_SEEN.sub(r"\1.unseen(", text)) + ";" for _name, text in found)]
 
 
 def _script(body: str) -> str:

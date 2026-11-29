@@ -268,3 +268,10 @@ def test_a_change_found_by_searching_is_kept_only_where_it_does_what_the_program
     assert "s.apples.splice" in reader.asked[0] and "s.sparks.splice" in reader.asked[0]
     said = " ".join(row.get("words", "") for row in made.work.seen()["happened"])
     assert ("fits its tests and not what it is for" in said) is not sense
+
+
+def test_what_a_test_asks_of_the_trial_as_a_function_it_has_as_a_value_is_read_as_the_value(tmp_path):
+    tests = ('test("a puddle touched ends it", t => { t.s = { puddles: [{ x: 480, y: 500 }] }; t.tick(0.1); '
+             't.expect(t.over() && !t.won() && t.score() === 0, "it ends"); });')
+    trial = _in_a_browser(lambda browser: try_page(page_of(_game(), DODGE, tests=tests), tmp_path / "trial.html", browser))
+    assert [(r.name, r.ok, r.why) for r in trial.rules] == [("a puddle touched ends it", True, "")]
