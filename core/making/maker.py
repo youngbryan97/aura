@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import dataclasses
+import functools
 import json
 import logging
 import re
@@ -67,7 +68,7 @@ from core.understanding.workbench import PutDown, Work
 
 logger = logging.getLogger("Making")
 
-__all__ = ["Made", "Parts", "change", "make", "parts_of"]
+__all__ = ["Made", "Parts", "at_its_end", "change", "engine", "make", "parts_of"]
 
 #: Ask for typed data: (prompt, schema, most tokens). Write: (prompt, most tokens, warmth).
 Asks = Callable[[str, Any, int], Awaitable[Any]]
@@ -656,7 +657,8 @@ class _Maker:
         again would go round again. LIVE 29 November 2026 a hedgehog game was gone on with for two days, and each time a test was
         written, the mend tried the time before was tried, it was put back, and it was made again, 28 checks holding each time."""
         was = self.came_from
-        if not was or was.get("code") != _sha(self.parts.code()) or int(was.get("again") or 0) < 1:
+        # A program left by another engine is gone on with by this one: what it can do now may be what that one could not.
+        if not was or was.get("code") != _sha(self.parts.code()) or was.get("engine") != engine() or int(was.get("again") or 0) < 1:
             return False
         self.trial = await self.tried(what="Trying it as it was left")
         failing = sorted(r.name for r in self.trial.failing())
@@ -1702,8 +1704,9 @@ class _Maker:
             else:
                 await asyncio.to_thread(lambda: governed("write_text", path, self.page()))
         code, came = _sha(self.parts.code()), self.came_from
-        stood = {"code": code, "failing": sorted(r.name for r in self.trial.failing()),
-                 "again": int(came.get("again") or 0) + 1 if came.get("code") == code else 0, "rewritten": self._rewritten or str(came.get("rewritten") or "")}
+        stood = {"code": code, "failing": sorted(r.name for r in self.trial.failing()), "engine": engine(),
+                 "again": int(came.get("again") or 0) + 1 if came.get("code") == code and came.get("engine") == engine() else 0,
+                 "rewritten": self._rewritten or str(came.get("rewritten") or "")}
         record = {"title": design.name, "accent": design.look.accent, "asked": self.asked, "design": design.model_dump(),
                   "parts": {"functions": self.parts.functions, "text": self.parts.text, "tests": self.parts.tests,
                             "cases": self.parts.cases}, "built": self.has, **({"her_view": self.last_view} if self.last_view else {}),
@@ -2006,6 +2009,22 @@ def _mending_of(folder: Path) -> tuple[dict[str, str], dict[str, list[str]], dic
 
 def _sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+@functools.lru_cache(maxsize=1)
+def engine() -> str:
+    """Which making engine this is: what every file of it says, its pieces with them. A program as far as it goes by one is not
+    as far as it goes by another, which may make it what the first could not."""
+    here = Path(__file__).resolve().parent
+    files = sorted([*here.glob("*.py"), *here.glob("frame.*"), *(here / "pieces").glob("*")])
+    return _sha("\n".join(f"{path.name}:{path.read_text(encoding='utf-8', errors='replace')}" for path in files if path.is_file()))
+
+
+def at_its_end(folder: Path) -> bool:
+    """Whether a program was last left as far as it goes as this engine makes it: gone on with from where it stood more than
+    once, and nothing came of it. Her own time does not go on with it again (core/agency/what_she_could_do.py)."""
+    _diagnosed, _tried, stood = _mending_of(folder)
+    return bool(stood) and stood.get("engine") == engine() and int(stood.get("again") or 0) >= 2
 
 
 def _built_of(folder: Path, design: Design) -> list[str]:

@@ -96,6 +96,9 @@ def left_unmet(carry_on: Callable[[Any], Awaitable[None]]) -> list[Option]:
             continue
         holds = _how_much_holds(request)
         short = holds is not None and holds < 1.0
+        # A program as far as it goes as it is made is not gone on with again until what makes it changes.
+        if short and _at_its_end(request):
+            continue
         if request.stands not in {PARTLY, UNMET, CUT_SHORT} and not short:
             continue
         age = time.time() - (request.changed_at or request.opened_at)
@@ -122,6 +125,18 @@ def left_unmet(carry_on: Callable[[Any], Awaitable[None]]) -> list[Option]:
         if len(out) >= OF_A_SORT:
             break
     return out
+
+
+def _at_its_end(request: Any) -> bool:
+    """Whether the program made for a request was last left as far as it goes as the making engine now makes it."""
+    from core.making.maker import at_its_end
+
+    page = str(request.made.get("page") or "")
+    try:
+        return bool(page) and at_its_end(Path(page).parent)
+    # not a failure: a program with nothing kept beside it was not left anywhere.
+    except (OSError, ValueError):
+        return False
 
 
 def _how_much_holds(request: Any) -> float | None:

@@ -604,3 +604,29 @@ def test_a_program_of_somebodys_that_does_not_hold_all_its_checks_is_gone_on_wit
 
     (option,) = what_she_could_do.left_unmet(carry_on)
     assert option.id == "carry_on:runs" and option.why == "85% of what it is tried by holds" and option.known["holds"] == pytest.approx(35 / 41)
+
+
+def test_a_program_as_far_as_it_goes_as_it_is_made_is_not_gone_on_with_on_her_own_time(tmp_path, monkeypatch):
+    """LIVE 29 November 2026 a hedgehog game was gone on with for two days, each time to where it had been. Once going on from where
+    it stands has twice changed nothing, her own time leaves it until what makes it is another engine."""
+    from core.making import maker
+    from core.understanding import carrying_out, requests_of_her
+    from core.understanding.requests_of_her import MET, Part, Request
+
+    def a_program(name: str, engine: str) -> Request:
+        folder = tmp_path / name
+        folder.mkdir()
+        stood = {"code": "c", "failing": ["0"], "again": 2, "engine": engine}
+        (folder / "program.json").write_text(json.dumps({"tried": [{"name": str(i), "ok": i > 0} for i in range(41)], "mending": {"stood": stood}}), encoding="utf-8")
+        return Request(id=name, said=f"Make {name}", effect="program", conversation="c", opened_at=time.time(), changed_at=time.time(), stands=MET,
+                       parts=[Part("it runs", "met")], made={"page": str(folder / "index.html")})
+
+    held = [a_program("at-its-end", maker.engine()), a_program("by-another-engine", "an older one")]
+    monkeypatch.setattr(requests_of_her, "get_requests_of_her", lambda: type("L", (), {"all": lambda self: held})())
+    monkeypatch.setattr(carrying_out, "carriers", lambda: {"program": None})
+    monkeypatch.setattr(carrying_out, "is_under_way", lambda r: False)
+
+    async def carry_on(_request):
+        return None
+
+    assert [option.id for option in what_she_could_do.left_unmet(carry_on)] == ["carry_on:by-another-engine"]

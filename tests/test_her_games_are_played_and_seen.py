@@ -171,18 +171,20 @@ def test_going_on_from_where_going_on_changed_nothing_is_as_far_as_it_goes(tmp_p
 
     monkeypatch.setattr(made, "tried", tried)
     monkeypatch.setattr(made, "_written_whole_again", written_whole_again)
-    code = maker._sha(made.parts.code())
-    made.came_from = {"code": code, "failing": ["a puddle touched ends it"], "again": 0}
+    code, engine = maker._sha(made.parts.code()), maker.engine()
+    made.came_from = {"code": code, "failing": ["a puddle touched ends it"], "again": 0, "engine": engine}
     assert asyncio.run(made._as_far_as_it_goes()) is False and not made.at_its_end
-    made.came_from = {"code": code, "failing": ["a puddle touched ends it"], "again": 1}
+    made.came_from = {"code": code, "failing": ["a puddle touched ends it"], "again": 1, "engine": "another"}
+    assert asyncio.run(made._as_far_as_it_goes()) is False, "a program left by another engine is gone on with by this one"
+    made.came_from = {"code": code, "failing": ["a puddle touched ends it"], "again": 1, "engine": engine}
     assert asyncio.run(made._as_far_as_it_goes()) is True and made.at_its_end and len(rewrites) == 1
     said = " ".join(row.get("words", "") for row in made.work.seen()["happened"])
     assert "as far as I can take it as it is made: 1 of its 2 checks hold" in said
     # Written whole again from just there once already: not again.
-    made.came_from = {"code": code, "failing": ["a puddle touched ends it"], "again": 2, "rewritten": code}
+    made.came_from = {"code": code, "failing": ["a puddle touched ends it"], "again": 2, "rewritten": code, "engine": engine}
     assert asyncio.run(made._as_far_as_it_goes()) is True and len(rewrites) == 1
     # What fails having changed (a new check, say) is not where it was left: it is gone on with.
-    made.came_from = {"code": code, "failing": ["something else"], "again": 3}
+    made.came_from = {"code": code, "failing": ["something else"], "again": 3, "engine": engine}
     assert asyncio.run(made._as_far_as_it_goes()) is False
 
 
@@ -194,11 +196,14 @@ def test_what_mending_found_and_tried_is_kept_with_the_program(tmp_path):
     asyncio.run(made.kept())
     diagnosed, tried, stood = maker._mending_of(tmp_path)
     assert diagnosed == made._diagnosed and tried == {"a puddle touched ends it": ["mend 2", "mend 3", "mend 4"]}
-    assert stood == {"code": maker._sha(made.parts.code()), "failing": ["a puddle touched ends it"], "again": 0, "rewritten": ""}
-    # Kept again as it was, from where it was left: once more that changed nothing.
+    assert stood == {"code": maker._sha(made.parts.code()), "failing": ["a puddle touched ends it"], "again": 0, "rewritten": "", "engine": maker.engine()}
+    # Kept again as it was, from where it was left: once more that changed nothing; twice, and it is at its end.
     made.came_from = stood
     asyncio.run(made.kept())
-    assert maker._mending_of(tmp_path)[2]["again"] == 1
+    assert maker._mending_of(tmp_path)[2]["again"] == 1 and not maker.at_its_end(tmp_path)
+    made.came_from = maker._mending_of(tmp_path)[2]
+    asyncio.run(made.kept())
+    assert maker.at_its_end(tmp_path)
 
 
 def test_a_function_written_as_left_as_it_was_leaves_it_as_it_was():
