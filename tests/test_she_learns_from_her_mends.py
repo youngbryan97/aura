@@ -156,6 +156,8 @@ def test_each_test_says_which_functions_it_ran_and_the_fault_is_found_where_the_
     ran = {r.name: set(r.ran) for r in trial.rules}
     assert {"update", "roll", "touches"} <= ran["a puddle far off is not touched"] and "touches" not in ran["time passes"]
     assert [r.name for r in trial.rules if not r.ok] == ["a puddle far off is not touched"]
+    # And what the test read of the state at its end, as a test runner shows the values in an assertion that failed.
+    assert next(r.why for r in trial.rules if not r.ok).endswith("at its end, what the test reads: lost true")
     assert maker.where_the_fault_is(trial)[0][0] == "touches"
     assert "Where the fault likeliest is" in maker._where_it_is_told(trial) and "touches (1.00)" in maker._where_it_is_told(trial)
 

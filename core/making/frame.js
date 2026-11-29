@@ -742,7 +742,17 @@ const Frame = (() => {
   function once(body, named) { { waiting = []; const t = cameTo = tester(named); try { try { body(t); } catch (e) { judged(); throw e; } judged(); } catch (e) { const t_ = t.__told; e.got = t_.did();
       // What a test made for itself not being what it takes it for is the test's own.
       const own = /^([A-Za-z_$][\w$]*)\.[\w$]+ is not a function/.exec(String(e && e.message)); if (own && own[1] !== "t" && !(own[1] in P) && new RegExp(`\\b(?:const|let|var)\\s+${own[1].replace(/\$/g, "\\$")}\\b|\\b${own[1].replace(/\$/g, "\\$")}\\s*=>`).test(String(body))) e.theTest = true;
-      const odd = t_.asked(body), then = t_.changed(); if (odd.length && !(e instanceof ReferenceError)) { e.theTest = true; e.message += `; the test reads s.${odd.join(", s.")}, and the state has no such thing: it has ${t_.held().join(", ")}`; } if (!isGame()) { let said = ""; try { said = t.shown; } catch (x) { said = ""; } e.message += `; it shows “${said.slice(0, 260)}”`; } e.message += then.length ? `; from where the test began it to its end, what changed: ${then.join("; ")}` : "; nothing in the state changed"; const did = t_.steps(); if (did.length) e.message += `; what the test did: ${did.slice(-10).join(", ")}`; throw e; } } }
+      const odd = t_.asked(body), then = t_.changed(); if (odd.length && !(e instanceof ReferenceError)) { e.theTest = true; e.message += `; the test reads s.${odd.join(", s.")}, and the state has no such thing: it has ${t_.held().join(", ")}`; } if (!isGame()) { let said = ""; try { said = t.shown; } catch (x) { said = ""; } e.message += `; it shows “${said.slice(0, 260)}”`; } e.message += then.length ? `; from where the test began it to its end, what changed: ${then.join("; ")}` : "; nothing in the state changed"; const did = t_.steps(); if (did.length) e.message += `; what the test did: ${did.slice(-10).join(", ")}`;
+      // What the test reads of the state, and what each was at its end, as a test runner shows the values in an assertion that
+      // failed: "squirrel.y 316, fence.y 332" says where a mend is to go, where "should stay on top of the fence" says only that.
+      const read = readAt(body).map((path) => { let v; try { v = path.split(/[.[\]]/).filter(Boolean).reduce((x, k) => (x == null ? undefined : x[k]), t.s); } catch (x) { v = undefined; }
+        return `${path} ${typeof v === "number" ? String(Math.round(v * 100) / 100) : typeof v === "string" ? JSON.stringify(v.slice(0, 40)) : Array.isArray(v) ? `${v.length} long` : v && typeof v === "object" ? "{…}" : String(v)}`; });
+      if (read.length) e.message += `; at its end, what the test reads: ${read.join(", ")}`;
+      throw e; } } }
+  // The paths of the state a test reads, as it writes them: t.s.squirrel.y, t.s.acorns[0].collected.
+  function readAt(body) { const src = String(body), t = (/^\s*(?:async\s*)?(?:function\s*\w*\s*)?\(?\s*([\w$]+)/.exec(src) || [])[1] || "t", found = new Set();
+    for (const m of src.matchAll(new RegExp(`(?<![\\w$.])${t.replace("$", "\\$")}\\.s((?:\\??\\.[A-Za-z_$][\\w$]*|\\[\\d+\\])+)`, "g"))) found.add(m[1].replace(/\?/g, "").replace(/^\./, ""));
+    return [...found].filter((path) => ![...found].some((other) => other !== path && other.startsWith(path + "."))).slice(0, 10); }
   function tried(program, tests, nothing) {
     P = { ...program }; live = false; goesOn = emptied = null;
     if (nothing) P.update = (s) => s;
