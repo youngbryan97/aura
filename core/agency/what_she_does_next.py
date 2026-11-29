@@ -263,8 +263,9 @@ class WhatSheDoesNext:
 
     # ── choosing ─────────────────────────────────────────────────────
 
-    def choose(self, options: Iterable[Option]) -> tuple[Option, Chosen] | None:
-        """Choose among what could be done; what she chose, and the choice with its grounds. None where the best is to rest."""
+    def choose(self, options: Iterable[Option], *, can_rest: bool = True) -> tuple[Option, Chosen] | None:
+        """Choose among what could be done; what she chose, and the choice with its grounds. None where the best is to rest.
+        Where she cannot rest, as in the middle of something, where going on with it is one of the acts, one is chosen."""
         held = [option for option in options if option.does is not None and option.kind != REST]
         owed = [option for option in held if option.owed]
         held = owed or held
@@ -293,7 +294,7 @@ class WhatSheDoesNext:
                         counted=[(name, round(value, 3)) for name, value in counted], features=best.features(), way=best.way,
                         likely_best=round(float(likely[0]), 3), loses=round(float(loses[0]), 3))
         # What has never been done is expected to come to nothing in particular, and is found out by doing it.
-        if drawn <= 0.0 and expected < 0.0 and not best.owed:
+        if can_rest and drawn <= 0.0 and expected < 0.0 and not best.owed:
             logger.info("She rests: the best of %d things to do, %s, would come to %+.2f.", len(held), best.what[:80], drawn)
             return None
         with self._lock:

@@ -2299,6 +2299,11 @@ end tell
         return self._run_applescript(script, timeout=8)
 
     async def execute(self, params: Any, context: dict[str, Any]) -> dict[str, Any]:
+        from core.runtime.her_hands import refused_while_turned_aside
+
+        # What she took up in the middle of something that holds her hands on the desktop does not take them from it.
+        if (refused := refused_while_turned_aside()) is not None:
+            return refused
         if isinstance(params, dict):
             params = ComputerUseParams(**params)
         context = dict(context or {})

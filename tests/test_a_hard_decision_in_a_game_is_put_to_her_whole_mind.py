@@ -1,9 +1,10 @@
-"""Where her own look says a decision in a game is hard, or the game surprised her, and she has time to spare, her
-whole mind may turn to a part of herself for it (core/agency/playing_pieces_by_kind.py, core/cognition/invoking_herself.py).
+"""Her turn in a game, with time to spare, is a pause in what she is doing, read by what is general: how unsteady her
+look is and how far her judgement fell, against the rest of the game (core/agency/her_judgement_as_it_goes.py,
+core/agency/playing_pieces_by_kind.py).
 
 Bryan, 29 November 2026: "the ability to pause for a moment given she knows she has the time ... strategize. run
-calculations ... hm, this is a tough spot" (as an example, not a scenario to write in); the goal is still to beat the
-strongest player she meets, by what is general.
+calculations ... hm, this is a tough spot" (as an example, not a scenario to write in); "Lets generalize the board
+module itself too".
 """
 from __future__ import annotations
 
@@ -11,48 +12,59 @@ import asyncio
 
 import pytest
 
-import core.cognition.invoking_herself as herself
+import core.agency.in_the_middle_of_something as middle
 from core.agency import playing_pieces_by_kind as playing
-from core.agency.searching_by_kind import Found
-from core.cognition.invoking_herself import Invoked
+from core.agency.her_judgement_as_it_goes import HerJudgement, rank, stands_out
+from core.agency.in_the_middle_of_something import TURN_TO, Paused
 from core.agency.pieces_by_their_kind import Move
+from core.agency.searching_by_kind import Found
+from core.cognition.invoking_herself import Concern
 
 pytestmark = pytest.mark.unit
 
-
-def test_a_value_stands_out_only_among_enough_of_its_kind() -> None:
-    assert not playing._stands_out(50.0, [1.0, 2.0, 1.0])
-    calm = [10.0, 12.0, 9.0, 11.0, 10.0, 13.0, 9.0, 12.0, 11.0, 10.0]
-    assert playing._stands_out(60.0, calm) and not playing._stands_out(13.0, calm)
+CALM = [10.0, 12.0, 9.0, 11.0, 10.0, 13.0, 9.0, 12.0, 11.0, 10.0]
 
 
-def _a_game(unsteady: list[float], judged: list[int]) -> playing._Game:
+def test_a_value_stands_out_only_among_enough_of_its_kind_and_ranks_among_them() -> None:
+    assert not stands_out(50.0, [1.0, 2.0, 1.0])
+    assert stands_out(60.0, CALM) and not stands_out(13.0, CALM)
+    assert rank(60.0, CALM) > 0.9 and rank(0.0, CALM) < 0.1 and rank(5.0, []) == 0.5
+
+
+def _a_game(unsteady: list[float], judged: list[float]) -> playing._Game:
     game = playing._Game(learned=None, believed=None)  # type: ignore[arg-type]
-    game.unsteadiness = list(unsteady)
-    game.judged = [("place", "a-b", score) for score in judged]
-    game.falls = [0.0] * max(0, len(judged) - 1)
+    game.judgement = HerJudgement(playing.PLAYING)
+    game.judgement.unsteadiness = list(unsteady)
+    game.judgement.falls = [0.0] * max(0, len(judged) - 1)
+    game.judgement.last = judged[-1] if judged else None
     return game
 
 
 @pytest.fixture
-def her_mind(monkeypatch):
-    """Her whole mind, as one that turns to the way the game offers, and what it was asked."""
-    asked: list[tuple] = []
+def her_pause(monkeypatch):
+    """What she does at a pause, as turning to the way the game offers; and what the pause was told came of it."""
+    paused_at: list = []
 
-    async def invoked(concern, *, offered=(), say=None):
-        asked.append((concern, offered))
-        found = await offered[0].invoke(concern)
-        return Invoked(concern, offered[0].name, found, 0.0, heard="heard")
+    async def at_a_pause(pause, *, say=None):
+        paused_at.append(pause)
+        concern = pause.concern or Concern(pause.situation, "how it stands", pause.task, has_s=pause.has_s)
+        found = await pause.offered[0].invoke(concern) if pause.offered else None
+        return Paused(pause.task, TURN_TO, "turn", found=found, chosen=None)
 
-    monkeypatch.setattr(herself, "invoked", invoked)
-    told: list[tuple] = []
-    monkeypatch.setattr(herself, "came_of", lambda turned, good: told.append((turned.way, good)))
-    return asked, told
+    told: list = []
+
+    async def came_of_it(paused, came):
+        told.append((paused.kind, came.got))
+
+    monkeypatch.setattr(middle, "at_a_pause", at_a_pause)
+    monkeypatch.setattr(middle, "came_of_it", came_of_it)
+    monkeypatch.setattr("core.runtime.work_somebody_asked_for.under_way", lambda: False)
+    return paused_at, told
 
 
-def test_a_hard_decision_with_time_to_spare_is_put_to_her_mind_and_a_deeper_look_is_taken(her_mind) -> None:
-    asked, told = her_mind
-    game = _a_game([10.0, 12.0, 9.0, 11.0, 10.0, 13.0, 9.0, 12.0, 11.0, 10.0], [20, 22, 25])
+def test_a_hard_decision_with_time_to_spare_is_a_pause_with_a_concern_and_a_deeper_look_is_taken(her_pause) -> None:
+    paused_at, told = her_pause
+    game = _a_game(CALM, [20.0, 22.0, 25.0])
     first = Found(Move((1, 0), (2, 0)), 30, 12, 1000, [], unsteady=80)
     deeper = Found(Move((1, 1), (3, 1)), 10, 16, 9000, [], unsteady=5)
     looked: list[float] = []
@@ -61,38 +73,63 @@ def test_a_hard_decision_with_time_to_spare_is_put_to_her_mind_and_a_deeper_look
         looked.append(for_s)
         return deeper
 
-    chosen = asyncio.run(playing._turned_to_herself_where_it_is_hard(game, first, 30.0, looking_longer, lambda _l: None))
+    chosen = asyncio.run(playing._at_her_turn(game, first, 30.0, 300.0, looking_longer, lambda _l: None))
     assert chosen is deeper and looked == [30.0]
-    concern, offered = asked[0]
-    assert concern.kind == "a hard decision" and concern.task == playing.PLAYING and concern.has_s == 30.0
-    assert [w.name for w in offered] == [playing.LOOKING_LONGER]
-    # At her next turn, what it judged is told whether it held.
-    asyncio.run(playing._turned_to_herself_where_it_is_hard(game, Found(Move((0, 0), (1, 0)), 12, 12, 100, [],
-                                                                         unsteady=5), 30.0, looking_longer,
-                                                             lambda _l: None))
-    assert told == [(playing.LOOKING_LONGER, True)]
+    pause = paused_at[0]
+    assert pause.task == playing.PLAYING and pause.has_s == 30.0 and pause.holds_her_hands
+    assert pause.concern.kind == "a hard decision" and pause.known["unsteady"] > 0.9
+    assert [w.name for w in pause.offered] == [playing.LOOKING_LONGER]
+    # A game of her own, owed to nobody, is hers to put down.
+    assert pause.put_down is not None
+    # At her next turn, what she did is told whether her judgement held, by the deeper look's own judgement.
+    asyncio.run(playing._at_her_turn(game, Found(Move((0, 0), (1, 0)), 12, 12, 100, [], unsteady=5), 30.0, 300.0,
+                                     looking_longer, lambda _l: None))
+    assert told == [(TURN_TO, 1.0)]
 
 
-def test_without_time_to_spare_or_where_nothing_stands_out_she_goes_on(her_mind) -> None:
-    asked, _told = her_mind
-    calm = [10.0, 12.0, 9.0, 11.0, 10.0, 13.0, 9.0, 12.0, 11.0, 10.0]
-    hard = Found(Move((1, 0), (2, 0)), 30, 12, 1000, [], unsteady=80)
+def test_every_turn_with_time_to_spare_is_a_pause_and_without_it_she_goes_on(her_pause) -> None:
+    paused_at, _told = her_pause
     ordinary = Found(Move((1, 0), (2, 0)), 30, 12, 1000, [], unsteady=11)
-    assert asyncio.run(playing._turned_to_herself_where_it_is_hard(_a_game(calm, [20]), hard, 0.0, None,
-                                                                   lambda _l: None)) is hard
-    assert asyncio.run(playing._turned_to_herself_where_it_is_hard(_a_game(calm, [20]), ordinary, 30.0, None,
-                                                                   lambda _l: None)) is ordinary
-    assert asked == []
+    assert asyncio.run(playing._at_her_turn(_a_game(CALM, [20.0]), ordinary, 0.0, 300.0, None,
+                                            lambda _l: None)) is ordinary
+    assert paused_at == []
+    asyncio.run(playing._at_her_turn(_a_game(CALM, [20.0]), ordinary, 30.0, 300.0, lambda _s: ordinary, lambda _l: None))
+    # Nothing stands out, and it is still a pause: what she does there is hers.
+    assert len(paused_at) == 1 and paused_at[0].concern is None
 
 
-def test_a_fall_far_beyond_what_her_judgement_has_done_this_game_is_a_surprise(her_mind) -> None:
-    asked, _told = her_mind
-    game = _a_game([10.0] * 12, [30] * 12)
-    game.falls = [0.0, 5.0, -3.0, 2.0, 1.0, -2.0, 4.0, 0.0, 3.0, -1.0, 2.0]
+def test_a_fall_far_beyond_what_her_judgement_has_done_this_game_is_a_surprise(her_pause) -> None:
+    paused_at, _told = her_pause
+    game = playing._Game(learned=None, believed=None)  # type: ignore[arg-type]
+    game.judgement = HerJudgement(playing.PLAYING)
+    for value in [30.0, 30.0, 25.0, 28.0, 26.0, 27.0, 29.0, 25.0, 25.0, 22.0, 23.0, 21.0]:
+        game.judgement.read(value, 10.0)
     fallen = Found(Move((1, 0), (2, 0)), -600, 12, 1000, [], unsteady=10)
+    asyncio.run(playing._at_her_turn(game, fallen, 20.0, 300.0, lambda _s: fallen, lambda _l: None))
+    assert paused_at and paused_at[0].concern.kind == "a surprise"
 
-    def looking_longer(for_s: float) -> Found:
-        return Found(Move((1, 0), (2, 0)), -580, 14, 5000, [], unsteady=3)
 
-    asyncio.run(playing._turned_to_herself_where_it_is_hard(game, fallen, 20.0, looking_longer, lambda _l: None))
-    assert asked and asked[0][0].kind == "a surprise"
+def test_a_game_somebody_asked_for_is_not_hers_to_put_down(her_pause, monkeypatch) -> None:
+    paused_at, _told = her_pause
+    monkeypatch.setattr("core.runtime.work_somebody_asked_for.under_way", lambda: True)
+    asyncio.run(playing._at_her_turn(_a_game(CALM, [20.0]), Found(Move((1, 0), (2, 0)), 30, 12, 1000, [], unsteady=11),
+                                     30.0, 300.0, lambda _s: None, lambda _l: None))
+    assert paused_at[0].put_down is None
+
+
+def test_her_judgement_held_is_measured_against_how_much_it_usually_moves() -> None:
+    judgement = HerJudgement("doing something")
+    for value in [10.0, 14.0, 9.0, 13.0, 10.0]:
+        judgement.read(value, 1.0)
+    judgement.went_on_with("what she did", 10.0, 1.0)
+    # It usually moves by about four: a fall of three is her judgement holding, a fall of twenty is not.
+    assert judgement.read(7.0, 1.0).held is True
+    judgement.went_on_with("what she did", 7.0, 1.0)
+    assert judgement.read(-13.0, 1.0).held is False
+
+
+def test_where_her_judgement_fell_furthest_is_read_from_her_judgements_alone() -> None:
+    from core.agency.her_judgement_as_it_goes import where_it_fell_furthest
+
+    assert where_it_fell_furthest([40.0, 10.0, -300.0, -320.0, -100.0], 3) == [(1, 310.0), (0, 30.0), (2, 20.0)]
+    assert where_it_fell_furthest([1.0, 2.0, 3.0], 3) == []

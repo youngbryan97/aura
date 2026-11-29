@@ -1,0 +1,148 @@
+"""How what she is doing is going, as she judges it, for any task in which she judges how it stands and looks before
+she decides.
+
+A task tells it each judgement she makes of how it stands, as a number (her look at a position, how much of a program
+holds, how near a goal a pursuit is), and how unsteady the look that made it was: how far its answer moved as she
+looked further. From those alone, with nothing of the task in it, it reads:
+
+ - whether a decision is hard: the look far more unsteady than her looks in this task have been;
+ - whether the task surprised her: her judgement fallen since the last by far more than it has fallen in this task;
+ - where the look and the fall stand among this task's, as what is known of how it is going;
+ - and whether her last judgement held by this one: fallen by no more than the look that made it was unsteady, or
+   than her judgement in this task usually moves. That is the one measure of whatever she did in between, so going on
+   and turning aside are judged alike.
+
+"Far more" is the bar her readings by meaning share (STANDS_OUT deviations above the mean), among enough of them for the
+bar to be met at all.
+
+At a judgement with time to spare, it puts the moment to her as a pause in what she is doing
+(core/agency/in_the_middle_of_something.py), with what stands out as the concern.
+"""
+from __future__ import annotations
+
+import statistics
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+__all__ = ["HerJudgement", "Reading", "rank", "stands_out", "where_it_fell_furthest"]
+
+
+def stands_out(value: float, before: list[float]) -> bool:
+    """Whether ``value`` stands out above what came before it, by the rule her readings by meaning use: STANDS_OUT
+    deviations above their mean. Among n values none can stand further out than the root of n - 1 deviations, so too
+    few never do."""
+    from core.intent.capability_by_meaning import STANDS_OUT
+
+    if float(len(before)) ** 0.5 < STANDS_OUT:
+        return False
+    mean = sum(before) / len(before)
+    spread = (sum((v - mean) ** 2 for v in before) / len(before)) ** 0.5
+    return spread > 0.0 and (value - mean) / spread >= STANDS_OUT
+
+
+def rank(value: float, before: list[float]) -> float:
+    """Where ``value`` stands among ``before``, 0 to 1: the share of them it is above, ties counting half, with as much
+    again for not knowing as one more of them would be; a half where there are none."""
+    below = sum(1.0 if b < value else 0.5 if b == value else 0.0 for b in before)
+    return (below + 0.5) / (len(before) + 1.0)
+
+
+def where_it_fell_furthest(values: list[float], most: int) -> list[tuple[int, float]]:
+    """Of her judgements in a task, in order, the ``most`` steps after which her judgement fell furthest by the next,
+    furthest first: each as the step it fell after and how far. Only falls. In a task that came to less than she wanted,
+    these are where to look for what went wrong: a fall after a step is a reason to look, not proof that step was the
+    mistake, since what lost it may come earlier, or there may have been nothing better."""
+    drops = sorted(((values[i] - values[i + 1], i) for i in range(len(values) - 1)), reverse=True)
+    return [(at, drop) for drop, at in drops[:most] if drop > 0]
+
+
+@dataclass(frozen=True)
+class Reading:
+    """What one judgement says of how the task is going."""
+
+    value: float
+    unsteady: float
+    fell: float
+    hard: bool
+    surprise: bool
+    known: dict[str, float]
+    #: Whether her last judgement held by this one; None where there was none to hold.
+    held: bool | None
+
+
+@dataclass
+class HerJudgement:
+    """Her judgements of one task as it goes."""
+
+    task: str
+    unsteadiness: list[float] = field(default_factory=list)
+    falls: list[float] = field(default_factory=list)
+    last: float | None = None
+    #: What she did at the last pause, the judgement she went on with, and how unsteady its look was.
+    waiting: tuple[Any, float, float] | None = None
+
+    def read(self, value: float, unsteady: float) -> Reading:
+        """A judgement she has made, read against the rest of this task's; and kept among them."""
+        unsteady = abs(float(unsteady))
+        fell = (self.last - value) if self.last is not None else 0.0
+        held = None
+        if self.waiting is not None:
+            _paused, judged, unsteady_then = self.waiting
+            usual = statistics.median(abs(f) for f in self.falls) if self.falls else 0.0
+            held = value >= judged - max(abs(unsteady_then), usual)
+        reading = Reading(value, unsteady, fell, stands_out(unsteady, self.unsteadiness),
+                          self.last is not None and stands_out(fell, self.falls),
+                          {"unsteady": rank(unsteady, self.unsteadiness),
+                           "fallen": rank(fell, self.falls) if self.last is not None else 0.5}, held)
+        self.unsteadiness.append(unsteady)
+        if self.last is not None:
+            self.falls.append(fell)
+        self.last = value
+        return reading
+
+    def went_on_with(self, paused: Any, value: float, unsteady: float) -> None:
+        """What she did at a pause, and the judgement she went on with: told at the next whether it held."""
+        self.waiting = (paused, float(value), abs(float(unsteady)))
+        self.last = float(value)
+
+    def concern(self, reading: Reading, *, has_s: float, situation: dict[str, Any] | None = None) -> Any:
+        """What stands out in ``reading``, as a concern of hers; None where nothing does."""
+        from core.cognition.invoking_herself import Concern
+
+        if not (reading.hard or reading.surprise):
+            return None
+        what = ((f"Her judgement fell by {reading.fell:.0f} since the last, far more than it has in this; "
+                 if reading.surprise else "")
+                + (f"her look at what she is to decide is unsteady: its answer moved by {reading.unsteady:.0f} as "
+                   f"she looked further, far more than her looks in this have."
+                   if reading.hard else f"her look says {reading.value:.0f}."))
+        return Concern(what=what, kind="a surprise" if reading.surprise else "a hard decision", task=self.task,
+                       situation={**dict(situation or {}), "judged": reading.value}, has_s=has_s)
+
+    async def at_a_judgement(self, value: float, unsteady: float, *, has_s: float, of_s: float, situation: str,
+                             offered: tuple[Any, ...] = (), put_down: Callable[[], Any] | None = None,
+                             holds_her_hands: bool = False, say: Callable[[str], Any] | None = None,
+                             details: dict[str, Any] | None = None, then: str = "") -> tuple[Reading, Any]:
+        """A judgement she has made, and, with time to spare, what she does at it as a pause in this task: the
+        reading, and what she did (core/agency/in_the_middle_of_something.Paused), or None where there was no time
+        to spare. What she did at the last is told first whether her judgement held. The task tells this one what it
+        went on with (``went_on_with``). ``then`` is what she was about to do next in it: the place she marks where
+        she leaves its course."""
+        from core.agency.in_the_middle_of_something import Pause, at_a_pause, came_of_it
+        from core.agency.what_she_does_next import CameOf
+
+        waiting = self.waiting
+        reading = self.read(value, unsteady)
+        self.waiting = None
+        if waiting is not None and reading.held is not None:
+            await came_of_it(waiting[0], CameOf(got=1.0 if reading.held else 0.0,
+                                                what=f"her judgement {'held' if reading.held else 'fell'}: "
+                                                     f"{waiting[1]:.0f} then, {value:.0f} now"))
+        if has_s <= 0.0:
+            return reading, None
+        known = {**reading.known, "spare": max(0.0, min(1.0, has_s / of_s)) if of_s > 0 else 0.0}
+        pause = Pause(self.task, situation, has_s=has_s, concern=self.concern(reading, has_s=has_s, situation=details),
+                      offered=tuple(offered), known=known, put_down=put_down, holds_her_hands=holds_her_hands,
+                      next=then)
+        return reading, await at_a_pause(pause, say=say)

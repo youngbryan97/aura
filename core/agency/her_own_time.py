@@ -95,7 +95,10 @@ class HerOwnTime:
         self._offers[name] = what
 
     async def options(self) -> list[Option]:
-        """Everything she could do now. A part that cannot say is left out, and said to be."""
+        """Everything she could do now, each weighed by her whole state as well as what it feeds
+        (core/agency/as_she_is_now.py). A part that cannot say is left out, and said to be."""
+        from core.agency.as_she_is_now import as_she_is_now
+
         out: list[Option] = []
         for name, offered in list(self._offers.items()):
             try:
@@ -103,8 +106,23 @@ class HerOwnTime:
                 out += list(await given if isinstance(given, Awaitable) else given)
             except _RECOVERABLE as exc:
                 record_degradation("her_own_time", exc, severity="info", action=f"what she could do by {name} is not among her options this time")
+        try:
+            state = await asyncio.to_thread(as_she_is_now)
+        except _RECOVERABLE as exc:
+            record_degradation("her_own_time", exc, severity="info", action="her state is not among what her options are weighed by this time")
+            state = {}
+        from core.agency.holding_her_place import waits_on_her
+
+        # And by how much she has set aside that waits on her.
+        waiting = waits_on_her()
+        out = [dataclasses.replace(option, drives={**dict(option.drives), **state},
+                                   known={**dict(option.known), "waits on her": waiting}) for option in out]
         self._there = out
         return out
+
+    def there_was(self) -> list[Option]:
+        """What there was to do when it was last looked for."""
+        return list(self._there)
 
     def that_feeds(self, drive: str) -> str:
         """Of what there was to do, the act that would feed a drive and is expected to be worth most; "" where there is none."""
@@ -149,6 +167,10 @@ class HerOwnTime:
             if thought is not None and thought["worth"] is not None and not came.put_down and came.worth is None:
                 came = dataclasses.replace(came, worth=thought["worth"])
             reward = await asyncio.to_thread(self.chooser.learn, chosen, came, cost_s=option.cost_s)
+            # Where she put something down for what she did next, what this came to is what putting it down came to.
+            from core.agency.in_the_middle_of_something import what_came_next
+
+            await asyncio.to_thread(what_came_next, reward)
             logger.info("What came of it (%s): %s; %s", "put down" if reward is None else f"{reward:+.2f}", came.what[:200] or "nothing that can be seen", option.what[:120])
             self.before = {**self.doing, "came": came.what, "got": came.got, "ended": time.time()}
             self.doing = {}

@@ -35,7 +35,7 @@ from typing import Any
 
 logger = logging.getLogger("Aura.Cognition.InvokingHerself")
 
-__all__ = ["KIND", "AWay", "Concern", "Invoked", "a_way_she_can", "came_of", "considered", "her_ways", "invoked"]
+__all__ = ["KIND", "AWay", "Concern", "Invoked", "a_way_she_can", "came_of", "came_to_before", "considered", "her_ways", "invoked"]
 
 #: The kind of decision turning to a part of herself is, as her whole mind is asked it.
 KIND = "what in her addresses what she is thinking about"
@@ -225,12 +225,40 @@ async def invoked(concern: Concern, *, offered: tuple[AWay, ...] = (),
 
 
 def came_of(invocation: Invoked | None, good: bool) -> None:
-    """What turning to that way came to, told by the task that turned to it."""
-    if invocation is None or invocation.heard is None:
+    """What turning to that way came to, told by the task that turned to it: to the faculties that chose it, and to
+    her record of what each of her ways has come to in that task."""
+    if invocation is None:
+        return
+    _note_came(invocation.concern.task, invocation.way, good)
+    if invocation.heard is None:
         return
     from core.cognition.a_decision_asked_of_her_mind import came_of_it
 
     came_of_it(invocation.heard, invocation.way, good)
+
+
+#: Where what each of her ways came to is kept, by the task she turned to it in.
+CAME_TO = "what-her-ways-came-to"
+
+
+def _note_came(task: str, way: str, good: bool) -> None:
+    from core.runtime.what_she_learned import change
+
+    def noted(record: dict[str, Any]) -> dict[str, Any]:
+        of_task = dict(record.get(task) or {})
+        of_task[way] = [*list(of_task.get(way) or [])[-19:], 1 if good else 0]
+        record[task] = of_task
+        return record
+
+    change(CAME_TO, noted)
+
+
+def came_to_before(task: str) -> dict[str, tuple[int, int]]:
+    """Of the ways she turned to in ``task``, how many times each came to what it needed, and of how many."""
+    from core.runtime.what_she_learned import recall
+
+    held = dict((recall(CAME_TO) or {}).get(task) or {})
+    return {str(way): (sum(int(x) for x in marks), len(marks)) for way, marks in held.items() if marks}
 
 
 def _publish(concern: Concern, way: str, found: Any) -> None:

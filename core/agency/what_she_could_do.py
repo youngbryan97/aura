@@ -72,14 +72,19 @@ def way_of(kind: str) -> str:
 
 
 def _asking(drive: str) -> float:
-    """How much a drive is asking now, 0 to 1; nothing where it cannot be read."""
-    from core.container import ServiceContainer
+    """How much a drive is asking now, 0 to 1: its activation where it is a drive her drives integrate, and how far
+    its budget or level is below full where it is one of those; nothing where it cannot be read. Read until 29 November
+    2026 as ``drives[drive].activation`` off an engine that holds ``_drives``, it was 0.0 for every act she chose
+    among. The rest of her state counts beside it (core/agency/as_she_is_now.py)."""
+    from core.agency.as_she_is_now import readings
 
-    engine = ServiceContainer.get("drive_integration", default=None)
-    held = getattr(engine, "drives", None)
-    one = held.get(drive) if isinstance(held, dict) else None
-    level = getattr(one, "activation", getattr(one, "level", 0.0)) if one is not None else 0.0
-    return max(0.0, min(1.0, float(level or 0.0)))
+    held = readings()
+    if f"drive:{drive}" in held:
+        return max(0.0, min(1.0, held[f"drive:{drive}"]))
+    for full in (f"budget:{drive}", f"homeostasis:{drive}"):
+        if full in held:
+            return max(0.0, min(1.0, 1.0 - held[full]))
+    return 0.0
 
 
 def left_unmet(carry_on: Callable[[Any], Awaitable[None]]) -> list[Option]:
@@ -538,6 +543,10 @@ def begin_her_own_time(hers: HerOwnTime, *, carry_on: Callable[[Any], Awaitable[
     hers.offers("wants", lambda: asyncio.to_thread(lambda: as_done_now(things_to_find_out(hers, looks))))
     hers.offers("finds", lambda: as_done_now(things_to_tell(hers, tell, here)))
     hers.offers("goals", goals)
+    # What she put down to come back to (core/agency/holding_her_place.py).
+    from core.agency.holding_her_place import put_down_for_later
+
+    hers.offers("set aside", lambda: as_done_now(put_down_for_later()))
     if make is not None and imagines is not None:
         hers.offers("makes", lambda: asyncio.to_thread(lambda: as_done_now(things_to_make(hers, make, imagines))))
     if thinks is not None:

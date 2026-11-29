@@ -644,12 +644,12 @@ class _Game:
     held: HowFarItHolds = field(default_factory=HowFarItHolds)
     pondering: Pondering = field(default_factory=Pondering)
     judged: list[tuple[str, str, int]] = field(default_factory=list)
-    #: How far each of her looks this game moved between its last depths, and how far her judgement fell between her
-    #: turns: what a hard decision, or a surprise, stands out from.
-    unsteadiness: list[float] = field(default_factory=list)
-    falls: list[float] = field(default_factory=list)
-    #: A part of herself she turned to for her last move, and what it judged: told what it came to at her next turn.
-    turned_to: tuple[Any, float, float] | None = None
+    #: Her judgements of this game as it goes, each turn's against the rest (core/agency/her_judgement_as_it_goes.py).
+    judgement: Any = None
+    #: Whether she put the game down, hers and owed to nobody, for something else.
+    put_down: bool = False
+    #: Whether she is back from something else she went off to while the game waited: she looks before she moves.
+    back: bool = False
     #: The reply her search expects to her last move, the position it leads to, and the rules it was found by; whether
     #: the reply came is counted, foreseen of foreseeable.
     expected: tuple[Move, Position, Family] | None = None
@@ -806,6 +806,12 @@ async def play_pieces_by_kind(seat: Seat, look: Look, click: Click, *, seconds: 
                 session.game.pondering = Pondering()
     if came.get("ended") == "resume unavailable":
         return came
+    # What the game came to is what the plans she made of it came to, from -1 lost to 1 won.
+    from core.agency.in_the_middle_of_something import ended as it_ended
+    from core.agency.where_her_results_vary import POINTS
+
+    points = POINTS.get(_as_an_ending(str(came.get("ended") or "")))
+    await it_ended(PLAYING, None if points is None else 2.0 * points - 1.0, str(came.get("ended") or ""))
     came["rehearsal"] = rehearsing.rehearsal
     # Where no rehearsal of the game has begun, as in a first game of a world before her model has one, there is
     # nothing to keep where she was shown wrong beside.
@@ -1343,8 +1349,8 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                     [m for m in legal if m not in set_aside], search_only,
                 )
                 searched_s += monotonic_time() - search_began
-                # Where her own look says this decision is hard, or the game has surprised her, and she has time to
-                # spare, her whole mind may turn to a part of herself for it (core/cognition/invoking_herself.py).
+                # Her turn, with time to spare, is a pause in what she is doing: what she does there is hers
+                # (core/agency/in_the_middle_of_something.py).
                 if not on_her_clock:
                     spare = (began + seconds - monotonic_time()) - share * max(1, rehearsing.moves_left(game.made))
 
@@ -1353,7 +1359,11 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                                       set_aside=set_aside, threads=_cores_free(), wary=FIRST, expected=expected,
                                       endings=endings)
 
-                    found = await _turned_to_herself_where_it_is_hard(game, found, spare, looking_longer, tell)
+                    found = await _at_her_turn(game, found, spare, seconds, looking_longer, tell)
+                    if game.put_down:
+                        return {"ended": "she put it down", "moves": game.made, "theirs": game.theirs,
+                                "learned": game.learned, "foresaw": (game.foreseen, game.foreseeable),
+                                "acts": game.did.as_record()}
             if found.move is None:
                 break
             # Before she moves it, she picks it up: the move is made only where the game offers it. Each look that
@@ -1365,7 +1375,8 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 unseen = (not game.learned.knows_how_it_goes(game.believed.cells[found.move.start][1])
                           or game.learned.seen_going_there(game.believed, found.move) < SEEN_TO_BELIEVE
                           or not game.learned.sure_of(game.believed, found.move, family))
-                if not _looks_first(game, pressed=pressed, unseen=unseen):
+                away, game.back = game.back, False
+                if not _looks_first(game, pressed=pressed, unseen=unseen, away=away):
                     break
                 squares = await _offers_for(seat, look, click, picture, found.move.start)
                 if squares is not None:
@@ -1859,14 +1870,15 @@ def _room_to_learn(game: _Game, spent: float, share: float, probes: int) -> bool
     return spent + game.probe_s <= share / 2
 
 
-def _looks_first(game: _Game, *, pressed: bool = False, unseen: bool = False) -> bool:
+def _looks_first(game: _Game, *, pressed: bool = False, unseen: bool = False, away: bool = False) -> bool:
     """Whether she picks the piece up to see what the game offers before she moves it: on every move until her rules
     have earned going without (core/cognition/how_far_to_go_before_looking.py), and then on every move they have not.
     Always while her piece that must be kept safe is attacked (``pressed``): that is where a game narrows what it
     offers most, and where her rules have seen it least. Always for a kind she has never seen go, or a move her rules
     allow on fewer than SEEN_TO_BELIEVE sightings of the kind going that way (``unseen``): what she searched it with is
-    a guess, and what her rules earned elsewhere says nothing of it."""
-    if not pressed and not unseen and game.unlooked + 1 < game.far.how_many(trusted=game.far.how_often_it_held):
+    a guess, and what her rules earned elsewhere says nothing of it. Always on her return from something else she went
+    off to while the game waited (``away``): what she saw before she left is a place she marked, and not the board."""
+    if not pressed and not unseen and not away and game.unlooked + 1 < game.far.how_many(trusted=game.far.how_often_it_held):
         game.unlooked += 1
         return False
     game.unlooked = 0
@@ -2228,64 +2240,46 @@ PLAYING = "playing a game on a board"
 LOOKING_LONGER = "looking longer at this decision"
 
 
-def _stands_out(value: float, before: list[float]) -> bool:
-    """Whether ``value`` stands out above what came before it in this game, by the rule her readings by meaning use:
-    STANDS_OUT deviations above their mean. Among n values none can stand further out than the root of n - 1
-    deviations, so too few never do."""
-    from core.intent.capability_by_meaning import STANDS_OUT
-
-    if float(len(before)) ** 0.5 < STANDS_OUT:
-        return False
-    mean = sum(before) / len(before)
-    spread = (sum((v - mean) ** 2 for v in before) / len(before)) ** 0.5
-    return spread > 0.0 and (value - mean) / spread >= STANDS_OUT
-
-
-async def _turned_to_herself_where_it_is_hard(game: _Game, found: Any, spare_s: float,
-                                              looking_longer: Callable[[float], Any], tell: Callable[[str], None]) -> Any:
-    """Her move's look, or what a part of herself she turned to found instead. A look whose best score moved between
-    its last depths by far more than her looks this game have is a hard decision; her judgement fallen since her last
-    move by far more than it has this game is a surprise. Either, with time to spare in a game with no clock on her, is
-    put to her whole mind as a concern, with looking longer at this decision among her ways; it chooses whether to turn
-    to any, and to which. What the part she turned to judged is told at her next turn whether it held."""
+async def _at_her_turn(game: _Game, found: Any, spare_s: float, of_s: float,
+                       looking_longer: Callable[[float], Any], tell: Callable[[str], None]) -> Any:
+    """Her turn with time to spare, as a pause in what she is doing (core/agency/her_judgement_as_it_goes.py): her
+    move's look, or what she found instead where she turned to a part of herself for it; and where she put the game
+    down, it is marked so. Her judgement is her look's score, and how unsteady it is is how far that score moved between
+    its last depths. Looking longer at this decision is the way the game offers, and a game of her own, owed to nobody,
+    is hers to put down."""
+    from core.agency.her_judgement_as_it_goes import HerJudgement
     from core.agency.searching_by_kind import Found
-    from core.cognition.invoking_herself import AWay, Concern, came_of, invoked
+    from core.cognition.invoking_herself import AWay, Concern
+    from core.runtime.work_somebody_asked_for import under_way
 
-    score = float(getattr(found, "score", 0) or 0)
-    if game.turned_to is not None:
-        turned, judged, unsteady = game.turned_to
-        game.turned_to = None
-        came_of(turned, judged is not None and score >= judged - max(abs(unsteady or 0.0), 1.0))
-    unsteady = abs(float(getattr(found, "unsteady", 0) or 0))
-    fell = (float(game.judged[-1][2]) - score) if game.judged else 0.0
-    hard, surprise = _stands_out(unsteady, game.unsteadiness), _stands_out(fell, game.falls)
-    game.unsteadiness.append(unsteady)
-    if game.judged:
-        game.falls.append(fell)
-    if not (hard or surprise) or getattr(found, "move", None) is None or getattr(found, "mate", False) or spare_s <= 0:
-        return found
-    concern = Concern(
-        what=(f"Her judgement fell by {fell:.0f} since her last move, far more than it has this game; "
-              if surprise else "") + (f"her look at the position she is to move in is unsteady: its best score moved "
-                                      f"by {unsteady:.0f} between its last depths, far more than her looks this game."
-                                      if hard else f"her look says {score:.0f}."),
-        kind="a surprise" if surprise else "a hard decision", task=PLAYING,
-        situation={"moves made": game.made, "judged": score}, has_s=spare_s)
+    if game.judgement is None:
+        game.judgement = HerJudgement(PLAYING)
+    score, unsteady = float(getattr(found, "score", 0) or 0), float(getattr(found, "unsteady", 0) or 0)
+    deciding = getattr(found, "move", None) is not None and not getattr(found, "mate", False)
 
     async def look_longer(at: Concern) -> Any:
         return await asyncio.to_thread(looking_longer, max(0.2, at.has_s))
 
     way = AWay(LOOKING_LONGER, "Search the position she is to move in for longer and deeper than her usual share of "
                                "time, where her look at it is unsteady or what happened surprised her.", look_longer)
-    turned = await invoked(concern, offered=(way,), say=tell)
-    if turned is None:
+
+    def put_down() -> None:
+        game.put_down = True
+
+    _reading, paused = await game.judgement.at_a_judgement(
+        score, unsteady, has_s=spare_s if deciding else 0.0, of_s=of_s,
+        situation=(f"{game.made} moves made; her look says {score:.0f} at depth {getattr(found, 'depth', 0)}, "
+                   f"moving {abs(unsteady):.0f} between its last depths; {spare_s:.0f} s to spare"),
+        offered=(way,), put_down=None if under_way() else put_down, holds_her_hands=True, say=tell,
+        details={"moves made": game.made}, then=f"make the move {_named(found.move)}" if deciding else "")
+    if paused is None:
         return found
-    longer = turned.found
+    game.back = game.back or paused.stepped_away
+    longer = paused.found
     if isinstance(longer, Found) and longer.move is not None and longer.depth >= getattr(found, "depth", 0):
-        game.turned_to = (turned, float(longer.score), float(longer.unsteady))
+        game.judgement.went_on_with(paused, float(longer.score), float(longer.unsteady))
         return longer
-    # Whatever else she turned to is told at her next turn whether her judgement held.
-    game.turned_to = (turned, score, unsteady)
+    game.judgement.went_on_with(paused, score, unsteady)
     return found
 
 
@@ -2307,12 +2301,10 @@ def _where_it_went_wrong(game: _Game) -> None:
     it went wrong (WhatFailedWhere): looked into between games, by a longer look at the move against what else was
     open there, before any is ruled out. A fall after a move is a reason to look, not proof the move was the mistake
     (suggestions of 23 November 2026): the move that lost may come earlier, or there may have been nothing better.
-    Nothing where her judgement never fell."""
-    drops = sorted(((game.judged[i][2] - game.judged[i + 1][2], i) for i in range(len(game.judged) - 1)),
-                   reverse=True)
-    for drop, at in drops[:SUSPECTS_A_GAME]:
-        if drop <= 0:
-            break
+    Nothing where her judgement never fell (core/agency/her_judgement_as_it_goes.where_it_fell_furthest)."""
+    from core.agency.her_judgement_as_it_goes import where_it_fell_furthest
+
+    for at, drop in where_it_fell_furthest([float(score) for _p, _m, score in game.judged], SUSPECTS_A_GAME):
         place, move, _score = game.judged[at]
         game.went_wrong.suspect(place, move, drop)
         logger.info("suspected of where it went wrong: her move %s, after which she judged herself %d lower by her "
