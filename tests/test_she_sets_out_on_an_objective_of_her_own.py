@@ -307,12 +307,12 @@ def test_each_way_of_setting_out_on_nothing_says_which_it_was_and_her_answer_is_
 
 
 def test_she_lets_go_of_goals_under_way_she_no_longer_wants_worked(ledger, monkeypatch):
-    """LIVE 27 November 2026 her goals under way included "Stop interrupting me. I have asked three times now.", somebody's
-    words to her, worked pass after pass."""
+    """LIVE 27 November 2026 her goals under way included something somebody had said to her, worked pass after pass. The
+    words here are invented."""
     from core.agency import her_goal_at_work as goals
     from core.container import ServiceContainer
 
-    said = "Stop interrupting me. I have asked three times now."
+    said = "The kettle is on, come and sit down."
     words_of_theirs = goals.GoalRecord(goal=said, slug=goals.slug_of(said), status=goals.WORKING)
     offered = goals.GoalRecord(goal="Mend f", slug="mend-f", status=goals.OFFERED)
     saved: list = []
@@ -337,4 +337,4 @@ def test_she_lets_go_of_goals_under_way_she_no_longer_wants_worked(ledger, monke
     came = asyncio.run(objectives.set_out(_hers(), _thinks((WORDS, shaped)), ledger=ledger, bears_out=BORNE))
     assert saved == [(words_of_theirs.slug, goals.DONE, "let go: Those are somebody's words, not something I set out to do.")]
     assert abandoned == [("g1", "abandoned")], "her store holds it abandoned; a draft that waits is not let go"
-    assert came.what.endswith("she let go of 1 goal(s) of hers: Stop interrupting me. I have asked three times now.")
+    assert came.what.endswith("she let go of 1 goal(s) of hers: The kettle is on, come and sit down.")

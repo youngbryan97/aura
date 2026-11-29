@@ -125,7 +125,7 @@ def test_a_goal_her_own_time_finds_nothing_of_hers_to_do_is_not_worked_in_her_so
         raise AssertionError("not worked in her source")
 
     monkeypatch.setattr(work, "work_a_while", never)
-    result = asyncio.run(work.work_as_task("Stop interrupting me. I have asked three times now.", "plan", "trace"))
+    result = asyncio.run(work.work_as_task("The kettle is on, come and sit down.", "plan", "trace"))
     assert not result.succeeded and "not worked there" in result.summary
 
 

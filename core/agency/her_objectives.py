@@ -236,9 +236,8 @@ async def _let_go(named: list[str], why: str) -> list[str]:
     """Let go of the goals of hers she named by id: each record ends with her reason, and her goal store holds it
     abandoned, so nothing works it again. Both are kept. What she let go of, as each goal is written.
 
-    LIVE 27 November 2026 her goals under way included "Stop interrupting me. I have asked three times now.", somebody's
-    words to her, and "Working on wanting both energy and social", a reading of how she was, and each was worked pass
-    after pass."""
+    LIVE 27 November 2026 her goals under way included something somebody had said to her and a reading of how she was,
+    and each was worked pass after pass."""
     from core.agency import her_goal_at_work as goals
     from core.container import ServiceContainer
 
