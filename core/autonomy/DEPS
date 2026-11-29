@@ -6,7 +6,7 @@
 # `make deps-generate`; replace this file with a written one when this
 # package earns a real architectural rule, the way core/runtime/DEPS has.
 #
-# 36 outbound edges when this was generated.
+# 37 outbound edges when this was generated.
 
 description = "core.autonomy: may import only what it already imports; every new edge is an edit here."
 
@@ -32,12 +32,12 @@ include_rules = [
     "+core.governance",
     "+core.governance_context",
     "+core.health",
+    "+core.identity.live_revision",
     "+core.knowledge",
     "+core.memory",
     "+core.observability",
     "+core.planning",
     "+core.resource",
-    "+core.identity.live_revision",
     "+core.runtime",
     "+core.security",
     # A mail answer of hers about herself is kept with her chat ones (core/self/what_she_holds_over_time.py).

@@ -8765,6 +8765,16 @@ needs her 27B free (her app down, or her app's own influence trials).
     she wanted made; that came to -1.00, as an act that broke does, and making was expected to come to -0.72. Setting out on
     nothing came to -1.00 as well. What she chose not to do is worth what resting is now, nothing less what asking took
     (`tests/test_she_makes_things_of_her_own.py`, `tests/test_she_sets_out_on_an_objective_of_her_own.py`).
+  - 28 November, Bryan: "could she write programs to accomplish tasks she designs? ... the point is to write separate
+    programs to accomplish tasks for her so that its less computational/event load", and "I dont mind them accessing
+    whatever". She now has agents. Each is a program she made with her making engine, kept with what it is for and when
+    it runs: now, every so many minutes, at times of day, or when a file changes. macOS runs it as a LaunchAgent at
+    background priority, apart from her process, event loop and model, and whether or not she is running. It reaches
+    what the person's own programs reach, unless she keeps it to itself in macOS's sandbox. What a run prints is kept for
+    her, and her own time reads it as something she found. A run that asks for her may open her when she is closed. The
+    skill is `her_agents`. Measured on the sandbox: a confined run's write outside its folder and its network call were
+    both refused, and an overrun was stopped at its limit (`tests/test_her_agents_work_apart_from_her.py`). Left: she
+    hands work of her own to an agent, and what that takes off her runtime is measured, live.
   - 28 November, Aura: "I don't think I have a good internal signal for 'this is the right next move' versus 'this is
     merely a reasonable one.'" Her Imagine panel's "ways she could have gone" were names fixed in code, pulled near-evenly
     (entropy 0.99, margin 0.01). Its counterfactual probes and novel thoughts were sentence templates with one word put in.

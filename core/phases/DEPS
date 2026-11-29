@@ -65,7 +65,6 @@ include_rules = [
     "+core.utils",
     "+core.verify",
     "+core.voice",
-    "+core.will",
     "+core.world_model",
 
     # Outside core. Each of these is a layering break already in

@@ -73,6 +73,8 @@ class HerOwnTime:
         self.found: list[dict[str, Any]] = []
         self.told: dict[str, Any] | None = None
         self._read: dict[str, float] = {}
+        #: Up to when she has read what her agents came back with (core/agency/her_agents.py).
+        self.agents_read_until = 0.0
         #: What she is finding out, by what it is for.
         self.inquiries: dict[str, Inquiry] = {}
         self.before: dict[str, Any] = {}
@@ -116,6 +118,7 @@ class HerOwnTime:
             return None
         async with self._going:
             await asyncio.to_thread(self._load)
+            await asyncio.to_thread(self.reads_what_her_agents_found)
             options = await self.options()
             picked = await asyncio.to_thread(self.chooser.choose, options)
             if picked is None:
@@ -202,6 +205,22 @@ class HerOwnTime:
                                **({"thought": True} if thought else {})})
             del self.found[:-HELD]
 
+    def reads_what_her_agents_found(self) -> int:
+        """What her agents came back with since she last read them (core/agency/her_agents.py), each something she found;
+        how many runs. Reads her files: call it off her event loop."""
+        from core.agency.her_agents import found_since
+
+        try:
+            runs = found_since(self.agents_read_until)
+        except (OSError, ValueError, TypeError) as exc:
+            record_degradation("her_own_time", exc, severity="info", action="what her agents came back with is read next time")
+            return 0
+        for run in runs:
+            said = run.get("said") if run.get("ok") else f"it failed: {run.get('error')}"
+            self.finds(f"what her agent {run['agent']} came back with", f"{run['purpose']}: {said}", run["where"])
+            self.agents_read_until = max(self.agents_read_until, float(run.get("at") or 0.0))
+        return len(runs)
+
     def has_told(self, find: dict[str, Any]) -> None:
         """Something she found was told to somebody here: whether they answer is what telling it came to."""
         with self._lock:
@@ -269,6 +288,7 @@ class HerOwnTime:
         held = {str(of): Inquiry.of(one) for of, one in dict(kept.get("inquiries") or {}).items()}
         self.inquiries = {**{of: one for of, one in held.items() if one is not None}, **self.inquiries}
         self.thoughts = [*list(kept.get("thoughts") or []), *self.thoughts][-THOUGHTS:]
+        self.agents_read_until = max(self.agents_read_until, float(kept.get("agents_read_until") or 0.0))
         doing = dict(kept.get("doing") or {})
         self.before = {**doing, "came": "left off when she was closed", "got": 0.0, "ended": float(kept.get("at") or 0.0)} if doing else dict(kept.get("before") or {})
 
@@ -278,6 +298,7 @@ class HerOwnTime:
 
         with self._lock:
             kept = {"at": time.time(), "doing": self.doing, "before": self.before, "found": self.found, "read": self._read, "thoughts": self.thoughts,
+                    "agents_read_until": self.agents_read_until,
                     "inquiries": {of: one.kept() for of, one in self.inquiries.items()}}
 
         def write() -> None:

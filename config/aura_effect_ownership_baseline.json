@@ -15596,6 +15596,14 @@
       "callee": "core.runtime.subprocess_gateway.get_subprocess_gateway().run",
       "canonical_owner": false,
       "category": "subprocess_gateway",
+      "count": 1,
+      "path": "core/agency/her_agents.py",
+      "scope": "<module>._launchctl"
+    },
+    {
+      "callee": "core.runtime.subprocess_gateway.get_subprocess_gateway().run",
+      "canonical_owner": false,
+      "category": "subprocess_gateway",
       "count": 2,
       "path": "core/agency/her_goal_at_work.py",
       "scope": "<module>._git"
@@ -15631,6 +15639,14 @@
       "count": 1,
       "path": "core/agency/mending_a_fault_of_hers.py",
       "scope": "<module>._governed_run"
+    },
+    {
+      "callee": "core.runtime.subprocess_gateway.get_subprocess_gateway().run",
+      "canonical_owner": false,
+      "category": "subprocess_gateway",
+      "count": 2,
+      "path": "core/agency/run_her_agent.py",
+      "scope": "<module>.main"
     },
     {
       "callee": "core.runtime.subprocess_gateway.get_subprocess_gateway().spawn_async",
@@ -17690,6 +17706,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "aaeb6d0f42c27c23c87bd3128249d12b7bd50222591dd4340e527f7637e2ed09",
+  "inventory_sha256": "136a02b7bf0be70da02d80ce64cc34e329230c391e19a0fcbbc12a0bbe9dc4eb",
   "schema_version": 1
 }
