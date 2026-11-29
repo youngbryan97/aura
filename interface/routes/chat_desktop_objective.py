@@ -61,7 +61,13 @@ async def _her_account_of_a_game(request: str, record: str) -> str:
         logger.info("her account of the game wrote out a call it could not make (%r); the record is told as it stands",
                     told[written_out:written_out + 60])
         return ""
-    return told
+    # The record's list of moves is told as the record holds it (core/conversation/a_list_told_as_its_record_holds_it).
+    from core.conversation.a_list_told_as_its_record_holds_it import held_to_the_lists_it_holds
+
+    held = held_to_the_lists_it_holds(told, record)
+    if held != told:
+        logger.info("her account of the game told the record's list of moves otherwise; the record's list is told")
+    return held
 
 
 def _her_tool_names() -> list[str]:
