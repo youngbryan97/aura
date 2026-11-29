@@ -248,8 +248,7 @@ class _Maker:
         self._rewritten = ""
         #: Whether its design has been gone back to for want of anything the player does mattering.
         self._redesigned = False
-        #: How many times it has been tried, and what her sources said of each failure they were asked about.
-        self._trials = 0
+        #: What her sources said of each failure they were asked about.
         self._consulted_by: dict[str, Any] = {}
         #: The ways it was written that it has been written better from, or tried to be.
         self._written_better: set[str] = set()
@@ -814,7 +813,6 @@ class _Maker:
     async def tried(self, parts: Parts | None = None, what: str = "Trying it", *, quiet: bool = False) -> Trial:
         design, parts = self.design, parts or self.parts
         assert design is not None
-        self._trials += 1
         if design.kind == "tool":
             trial = await try_tool(self.whole(parts), self.language(), [Case.model_validate(c) for c in parts.cases])
         elif design.kind == "site":
@@ -927,14 +925,18 @@ class _Maker:
         assert self.design is not None
         ways = {"searched": self._a_searched_mend, "her own": self._her_own_mend, "small edits": self._small_edits}
         for way in await asyncio.to_thread(get_kept().first_ways, self.design.kind, self._against(failing), list(ways)):
-            began, trials = time.monotonic(), self._trials
+            began, looked = time.monotonic(), self._looked_for()
             kept = await ways[way](failing)
-            # A way that tried nothing (it had searched this code with these tests, or guessed at it) is no try of it.
-            if self._trials > trials:
+            # A way that had been tried on this code already (searched with these tests, or guessed at) did nothing, and is no try of it.
+            if self._looked_for() != looked:
                 await self._attempted(way, failing, kept=kept, began=began)
             if kept:
                 return True
         return False
+
+    def _looked_for(self) -> tuple[int, int, int]:
+        """How many ways the program has been searched, looked at by her own Python, and guessed at: what grows when one of them is tried."""
+        return len(self._searched), len(self._looked_at), len(self._guessed_at)
 
     def _against(self, failing: list[Result]) -> str:
         """The sort of failure mended first: a check of any program by its name; any rule of its own as one."""

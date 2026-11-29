@@ -92,7 +92,7 @@ def test_the_cheap_ways_are_tried_in_the_order_that_keeps_most_and_each_try_is_k
         async def way(_failing):
             order.append(name)
             if tries:
-                made._trials += 1
+                made._guessed_at.add(name)
             return keeps
         return way
 
