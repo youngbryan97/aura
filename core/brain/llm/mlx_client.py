@@ -10784,6 +10784,11 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
             self=self,
         )
         self._generate_inner_whether_somebody_waiting(_bridge, foreground_request, kwargs, progress_owned_completion, req)
+        from core.consciousness import her_model_state
+
+        if her_model_state.asked_for():
+            # Whoever asked keeps her model's state as it wrote this with what comes of it.
+            req["record_her_state"] = True
 
         if self._active_generations <= 0 and not await self._set_durable_lane_preemptible(False):
             logger.info(
@@ -10858,6 +10863,8 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
             if not res:
                 return None
             if res.get("status") == "ok":
+                if req.get("record_her_state"):
+                    her_model_state.heard(res)
                 generation_stop_reason, text = self._generate_inner_part_4(foreground_request, owner_label, prompt, res)
                 cooperative_stop, quality_rejection_reasons = self._generate_inner_cooperative_stop(generation_stop_reason, kwargs, res, text)
                 if quality_rejection_reasons and (not text or cooperative_stop):

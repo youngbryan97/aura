@@ -6,7 +6,7 @@
 # `make deps-generate`; replace this file with a written one when this
 # package earns a real architectural rule, the way core/runtime/DEPS has.
 #
-# 12 outbound edges when this was generated.
+# 13 outbound edges when this was generated.
 
 description = "core.making: may import only what it already imports; every new edge is an edit here."
 
@@ -16,6 +16,8 @@ include_rules = [
     # What this package reaches for today.
     "+core.capability_engine",
     "+core.cognition",
+    # Her model's state as it wrote a mend, kept with what came of the mend (core/consciousness/her_model_state.py).
+    "+core.consciousness.her_model_state",
     "+core.governance_context",
     # Her library and the web, which she consults as she makes (consulting.py): what they say is advice, read and weighed.
     "+core.knowledge.local_corpus",

@@ -468,8 +468,15 @@ class LatentBridge:
         self._attachment_error = None
         logger.info(
             "LatentBridge attached: %d readout hooks at layers %s via %s",
-            len(self._readout_hooks), target_layers, layer_view.path,
+            len(self._readout_hooks), sorted(hook._layer_idx for hook in self._readout_hooks), layer_view.path,
         )
+        # Her model's state, read for a generation that asks for it, to be kept with what came of what it wrote.
+        try:
+            from core.consciousness.her_model_state import attach as read_her_model_state
+
+            read_her_model_state(self._steering_engine, layer_view.layers)
+        except (ImportError, AttributeError, TypeError, ValueError, np.linalg.LinAlgError) as why:
+            record_degradation("latent_bridge", why, action="her model's state is not read for what comes of it")
         return True
 
     def start_substrate_sync(self, channel: Any = None):

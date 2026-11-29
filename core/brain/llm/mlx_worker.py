@@ -4559,6 +4559,27 @@ def _attach_affective_steering(
         return AffectiveSteeringAttachment(None, False, False, "attach_failed")
 
 
+class _HerModelState:
+    """Her model's own state, read for a generation that asks for it (core/consciousness/her_model_state.py). The reader
+    is set up with the latent bridge; where the bridge never was, its module was never imported and nothing is read."""
+
+    _NAME = "core.consciousness.her_model_state"
+
+    @classmethod
+    def begun(cls, job: Any) -> None:
+        module = sys.modules.get(cls._NAME)
+        if module is not None and isinstance(job, dict):
+            module.begun(job)
+
+    @classmethod
+    def ended(cls) -> dict[str, Any] | None:
+        module = sys.modules.get(cls._NAME)
+        return module.ended() if module is not None else None
+
+
+_her_model_state = _HerModelState
+
+
 def _attach_latent_bridge(model: Any, latent_readout_mem: Any) -> Any:
     """Install the backward arrow: model representations → the substrate.
 
@@ -7143,6 +7164,9 @@ def _mlx_worker_loop(
                     # Every pass's timing, in order: a draft rejected here and written again is time the turn spent,
                     # and the reply's own timing is only the last pass's (turn_receipt.record_latency adds them).
                     generation_attempts: list[dict[str, Any]] = []
+                    # Her model's own state is read for this generation where whoever asked will keep it with what came
+                    # of it, and for no other (core/consciousness/her_model_state.py).
+                    _her_model_state.begun(job)
                     surface_control_state = _apply_surface_generation_controls(engine, model, job)
                     _enforce_surface_controls_or_fail(job, surface_control_state)
                     surface_quality_gate_enabled = _surface_quality_gate_enabled(job)
@@ -9272,6 +9296,8 @@ def _mlx_worker_loop(
                         generate_payload["operator_evidence_composition"] = dict(
                             operator_evidence_receipt
                         )
+                    if job.get("record_her_state"):
+                        generate_payload["her_state"] = _her_model_state.ended()
                     ipc_writer.put(generate_payload)
                 except (ImportError, AttributeError, RuntimeError) as e:
                     _record_mlx_degradation(

@@ -7,6 +7,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from core.making import design as how
@@ -691,6 +692,39 @@ def test_what_fails_is_mended_by_the_part_that_is_wrong_and_kept_only_where_less
     assert made is not None and made.trial.failing() == [] and "s.saved++" in made.parts.functions["update"]
     said = " ".join(row.get("words", "") for row in work.seen()["happened"])
     assert "Not kept" in said and "Kept" in said
+
+
+class _ModelWithItsState(_Model):
+    """Brings back a state of its own with each thing it writes, where one is asked for, as her model's client does."""
+
+    async def write(self, prompt, n, *, warmth=0.2, given=""):
+        from core.consciousness import her_model_state
+
+        said = await super().write(prompt, n, warmth=warmth, given=given)
+        if her_model_state.asked_for():
+            her_model_state.heard({"her_state": {"layer": 35, "width": 4, "taken_out": 40, "passes": 2, "prompt_end": None,
+                                                 "written_end": np.full(4, len(said), np.float16).tobytes()}})
+        return said
+
+
+def test_each_mend_is_kept_with_her_models_state_as_it_wrote_it_and_whether_it_made_less_wrong(tmp_path, unsearched,
+                                                                                                monkeypatch):
+    """The second step of coupling her model's state to the rest of her mind (review of 29 November 2026): a reading of
+    it is learned from her own outcomes, and a mend tried is one."""
+    from core.consciousness import her_model_state
+
+    monkeypatch.setattr(her_model_state, "_where", lambda: tmp_path / "states")
+    wrong = _RULES.replace("s.saved++", "s.saved += 0")
+    worse = "Trying.\n```js\n({ update(s, e) { s.moths = null; } })\n```"
+    right = "The catch did not count.\n```js\n({ update" + _RULES.split("  update", 1)[1].split("  score(s)")[0].rstrip().rstrip(",") + " })\n```"
+    made = _make(tmp_path, _ModelWithItsState([f"```js\n{TESTS}\n```", f"```js\n{wrong}\n```", f"```js\n{_LOOKS}\n```",
+                                                        worse, right]))
+    assert made is not None and made.trial.failing() == []
+    states, came_out_well, rows = her_model_state.kept_so_far("a mend", root=tmp_path / "states")
+    assert list(came_out_well) == [False, True]
+    # Each with the state brought back as that mend was written, and nothing but the mends.
+    assert [float(s[1][0]) for s in states] == [float(np.float16(len(worse))), float(np.float16(len(right)))]
+    assert rows[0]["program"] == "game" and rows[0]["failing_after"] >= rows[0]["failing_before"]
 
 
 def test_a_test_that_is_wrong_is_put_right_by_its_rule_and_one_that_is_right_stands(tmp_path, unsearched):

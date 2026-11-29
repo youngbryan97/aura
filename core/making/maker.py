@@ -645,6 +645,11 @@ class _Maker:
 
     async def mended(self) -> None:
         """What fails, handed back with the code, as long as that gains; then a doubt of the tests that still fail."""
+        # Imported here: its package takes a tenth of a second to import (MEASURED 29 November 2026), and nothing else in
+        # this module needs it.
+        from core.consciousness.her_model_state import her_state_asked_for
+        from core.consciousness.her_model_state import kept as kept_with_what_came_of_it
+
         assert self.design is not None
         self.trial = await self.tried()
         self._known = set()
@@ -687,12 +692,18 @@ class _Maker:
             if await self._a_searched_mend(failing) or await self._her_own_mend(failing) or await self._small_edits(failing):
                 nothing_gained = 0
                 continue
-            parts = await self._a_mend(failing, warm=0.2 + 0.3 * nothing_gained)
+            # Her model's state as it wrote the mend is kept with whether the mend, as written, made less wrong: from that
+            # record she may learn to read, in her model's own state, what will come of what it writes
+            # (core/consciousness/her_model_state.py).
+            with her_state_asked_for() as her_state:
+                parts = await self._a_mend(failing, warm=0.2 + 0.3 * nothing_gained)
             if parts is None:
                 nothing_gained += 1
                 continue
             trial = await self.tried(parts, "Trying the mend")
             before, after = self._wrong(self.trial), self._wrong(trial)
+            await kept_with_what_came_of_it("a mend", her_state.get("state"), after < before, program=self.design.kind,
+                                            failing_before=len(failing), failing_after=len(trial.failing()))
             if after >= before and (better := await self._the_best_of(parts, before)) is not None:
                 parts, trial = better
                 after = self._wrong(trial)

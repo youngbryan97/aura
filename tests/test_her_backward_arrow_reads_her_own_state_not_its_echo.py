@@ -82,7 +82,12 @@ def test_the_bridge_reads_the_first_steered_layer_on_its_tap_and_wraps_no_block(
     model = SimpleNamespace(model=SimpleNamespace(layers=blocks))
     bridge = LatentBridge(engine)
     assert bridge.attach(model)
-    assert first.unsteered_tap is not None and later.unsteered_tap is None
+    # The first layer's tap is the bridge's; a later one's reads her model's state for what comes of what it writes
+    # (core/consciousness/her_model_state.py), with what the first layer pushes along taken out.
+    from core.consciousness import her_model_state
+
+    assert first.unsteered_tap == bridge._readout_hooks[0].take
+    assert later.unsteered_tap == her_model_state._RECORDER.take and her_model_state._RECORDER.taken_out == 1
     assert [type(b) for b in blocks] == kinds
     assert [h._layer_idx for h in bridge._readout_hooks] == [1]
 
