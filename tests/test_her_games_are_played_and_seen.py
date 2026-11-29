@@ -251,3 +251,20 @@ def test_where_nothing_the_player_does_matters_the_design_is_gone_back_to(tmp_pa
     seen.clear()
     asyncio.run(made.something_to_play_for())
     assert seen == {}
+
+
+@pytest.mark.parametrize("sense", [True, False])
+def test_a_change_found_by_searching_is_kept_only_where_it_does_what_the_program_is_for(tmp_path, sense):
+    class Reader(_Model):
+        async def ask(self, prompt, schema, n, *, given=""):
+            self.asked.append(prompt)
+            return maker.Sensible(does_what_it_is_for=sense, why="an apple goes when a spark goes out")
+
+    reader = Reader()
+    made = _maker(tmp_path, reader)
+    made.parts = maker.Parts({"update": "update(s, e) { for (let i = s.sparks.length - 1; i >= 0; i--) if (s.sparks[i].life <= 0) s.sparks.splice(i, 1); }"})
+    found = maker.Parts({"update": made.parts.functions["update"].replace("s.sparks.splice", "s.apples.splice")})
+    assert asyncio.run(made._makes_sense(found, mend="changed `s.sparks` to `s.apples`")) is sense
+    assert "s.apples.splice" in reader.asked[0] and "s.sparks.splice" in reader.asked[0]
+    said = " ".join(row.get("words", "") for row in made.work.seen()["happened"])
+    assert ("fits its tests and not what it is for" in said) is not sense

@@ -158,6 +158,11 @@ class Another(BaseModel):
     holds: str = Field(description="JavaScript, (answer, sure, arguments) => true where the claim is so of the function's own answer")
 
 
+class Sensible(BaseModel):
+    does_what_it_is_for: bool = Field(description="whether the program, changed so, does better what it is for, and not only what its tests ask")
+    why: str = Field("", max_length=300, description="why, in a sentence")
+
+
 class Anothers(BaseModel):
     checks: list[Another] = Field(default_factory=list, max_length=3)
 
@@ -988,6 +993,9 @@ class _Maker:
                 break
         if best is None:
             return False
+        if not await self._makes_sense(best[1], mend=best[3].way.says):
+            get_kept().tried(best[3].way.sort, kept=False)
+            return False
         _how, self.parts, trial, mend = best
         get_kept().tried(mend.way.sort, kept=True)
         await self._remembered(failing, mend.way.says, mend.way.sort)
@@ -996,6 +1004,24 @@ class _Maker:
         self.work.tried("Trying it with that", [{"name": r.name, "ok": r.ok, "why": r.why} for r in [*trial.generic, *trial.rules]])
         await self.kept()
         return True
+
+    async def _makes_sense(self, parts: Parts, *, mend: str) -> bool:
+        """Whether a change found by searching, which reads nothing of what the program is for, does what it is for and does not
+        only fit its tests: read by her model, in its part as the reader of what code means. Where it gives no answer the change
+        stands on its tests, as before. LIVE 29 November 2026 a search kept "changed `s.particles` to `s.apples`" in a hedgehog
+        game: each apple went when a spark of the burst it made went out, and three more of its tests held."""
+        changed = [name for name in parts.functions if parts.functions.get(name) != self.parts.functions.get(name)]
+        if self.design is None or not changed:
+            return True
+        before = "\n\n".join(self.parts.functions.get(name, "") for name in changed)
+        after = "\n\n".join(parts.functions[name] for name in changed)
+        read = await self.ask(f"A change to {self.design.name} was found by trying thousands of small changes against its tests, none of them "
+                              f"made by reading what it is for: {mend}.\n\nBefore:\n```js\n{before}\n```\n\nAfter:\n```js\n{after}\n```\n\n"
+                              "Does the change make it do what it is for, or does it only make its tests hold?", Sensible, 300, given=self._given())
+        if not isinstance(read, Sensible) or read.does_what_it_is_for:
+            return True
+        self.work.says(f"Not kept: a change found by searching, {mend}, fits its tests and not what it is for. {read.why}"[:600])
+        return False
 
     async def _searched_as_python(self, code: str, pays: dict[str, float]) -> Any:
         """A search of a tool in Python: of what was written of it, with the pieces it calls on above it and not changed."""
