@@ -136,8 +136,10 @@ def _class_from_path_tokens(model_path: str) -> str:
     lowered = str(model_path or "").lower()
 
     def contains(token: str) -> bool:
+        # A token stands alone: not inside a longer word or number, nor the end of a decimal ("1.7b" is not "7b": LIVE
+        # 29 November 2026 her 1.7B reflex was named 7b-class at every boot).
         return re.search(
-            rf"(?<![a-z0-9]){re.escape(token)}(?![a-z0-9])",
+            rf"(?<![a-z0-9])(?<![0-9]\.){re.escape(token)}(?![a-z0-9])",
             lowered,
         ) is not None
 
