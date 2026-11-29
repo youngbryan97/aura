@@ -197,3 +197,25 @@ def test_a_choice_beside_a_label_is_pressed_and_read_back(monkeypatch) -> None:
     goal = "Play a game, with the number of threads set to 4."
     assert asyncio.run(setting.set_what_the_goal_sets("A Board App", goal, keep, _form("24"), None, True))
     assert clicks == [(0.88, 0.48)] and keep["settings_set"] == {"the number of threads": "4"}
+
+
+def test_a_setting_set_before_is_set_by_the_label_it_was_set_by_not_one_that_means_as_much(monkeypatch) -> None:
+    """LIVE 29 November 2026 a finished game's window showed her own rating, and she set it for the other player's
+    strength; on 27 November she had set that strength by "Depth" on the form for a new game."""
+    from core.runtime.what_she_learned import recall
+
+    setting._set_by("A Board App", "the other player's strength", "Depth")
+    # Her meaning-chooser would take the threads row here; the label she set it by last time is the one looked for.
+    done, keep, hand, clicks = _set(monkeypatch, "Number of threads")
+    assert not done or keep["settings_set"] == {"the other player's strength": "8"}
+    assert clicks in ([], [(0.85, 0.40)])
+    assert (0.88, 0.48) not in clicks and (0.93, 0.48) not in clicks
+    assert recall(setting.SET_BY)["A Board App"] == {"the other player's strength": "Depth"}
+
+
+def test_the_label_a_setting_was_set_by_is_kept_for_next_time(monkeypatch) -> None:
+    from core.runtime.what_she_learned import recall
+
+    done, _keep, _hand, _clicks = _set(monkeypatch, "Depth")
+    assert done
+    assert recall(setting.SET_BY)["A Board App"] == {"the other player's strength": "Depth"}

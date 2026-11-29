@@ -33,6 +33,9 @@ __all__ = ["FOR_HER_PRACTICE", "numbers_beside_labels", "set_what_the_goal_sets"
 FOR_HER_PRACTICE: contextvars.ContextVar[bool] = contextvars.ContextVar("for_her_practice", default=False)
 #: Where what she is to put back is kept: per application, each setting with the value it held before.
 PUT_BACK = "settings-her-practice-changed"
+#: Where the label each setting was set by is kept, per application: the field she used last time is the one looked
+#: for, as a person who has filled in a form before goes to the field they used.
+SET_BY = "labels-settings-were-set-by"
 
 SETTING = re.compile(r",?\s*\bwith (?P<name>[^,.;]+?) set to (?P<value>\d+(?:\.\d+)?)", re.I)
 #: How far apart, as a share of the window's height, a label and its number may stand on one row; and how far above a
@@ -123,6 +126,23 @@ def _noted(target_app: str, name: str, before: str | None, value: str) -> None:
         return
     held[target_app] = pending
     remember(PUT_BACK, held or {"nothing": {}})
+
+
+def _the_label_it_was_set_by(target_app: str, name: str) -> str:
+    """The label ``name`` was last set by in ``target_app``, or "" where it has not been set there."""
+    from core.runtime.what_she_learned import recall
+
+    return str(((recall(SET_BY) or {}).get(target_app) or {}).get(name) or "")
+
+
+def _set_by(target_app: str, name: str, label: str) -> None:
+    from core.runtime.what_she_learned import recall, remember
+
+    held = dict(recall(SET_BY) or {})
+    if (held.get(target_app) or {}).get(name) == label:
+        return
+    held[target_app] = {**dict(held.get(target_app) or {}), name: label}
+    remember(SET_BY, held)
 
 
 def settings_the_goal_sets(goal: str) -> list[tuple[str, str]]:
@@ -226,9 +246,14 @@ async def set_what_the_goal_sets(target_app: str, goal: str, keep: dict[str, Any
     looked.append(screen)
     steps, under = 0, None
     not_fields: list[str] = keep.setdefault("settings_not_fields", [])
+    # A setting set here before was set by one label, and it is that label she looks for: meaning alone does not tell
+    # the strength the next game is to be played at from a rating shown of the last. LIVE 29 November 2026 a finished
+    # game's window showed "Aura / Unknown ELO", and she set her own rating in the last game's record to 24 for the
+    # other player's strength, where on 27 November she had set it by "Depth" on the form for a new game.
+    set_by = _the_label_it_was_set_by(window_app, name)
     for scrolled in range(SCROLLS_AT_MOST + 1):
         beside = numbers_beside_labels(reading)
-        labels = [label for label in beside if label not in not_fields]
+        labels = [label for label in beside if label not in not_fields and (not set_by or label == set_by)]
         chosen = await _the_label_for(target_app, name, labels) if labels else None
         if chosen is not None:
             label = labels[chosen]
@@ -285,6 +310,7 @@ async def set_what_the_goal_sets(target_app: str, goal: str, keep: dict[str, Any
     if held_there or any(_the_same_number(n["text"], value) for n in shown):
         done[name] = value
         _noted(target_app, name, before, value)
+        _set_by(window_app, name, label)
         _tell(f"I set \"{label}\" to {value}, for {name}.")
         logger.info("set %r to %s in %r, for %s", label, value, target_app, name)
         return True
