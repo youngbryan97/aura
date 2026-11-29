@@ -310,6 +310,10 @@ class AffectiveSteeringHook:
         self._vectors = vectors
         self._alpha = alpha
         self._installed = False
+        #: Handed the block's own output before anything is injected into it: what her model computed here of
+        #: itself, where nothing this pass steered has reached yet at the first steered layer
+        #: (core/consciousness/latent_bridge.py reads it, free of its own echo).
+        self.unsteered_tap: Any = None
 
         # Shared substrate state (updated by SubstrateSyncThread)
         self._substrate_x: np.ndarray | None = None
@@ -735,6 +739,15 @@ class AffectiveSteeringHook:
                 else:
                     h = result
                     rest = None
+
+                # What the block computed of itself, before anything is added to it: read where nothing of this
+                # injection is in it. A reading that fails is the reader's, and the injection goes on without it.
+                tap = hook.unsteered_tap
+                if tap is not None:
+                    try:
+                        tap(h)
+                    except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
+                        logger.debug("the unsteered reading at layer %d failed: %s", hook._layer_idx, exc)
 
                 # Ceiling + staleness derating happen HERE, at injection, not
                 # just in the sync thread that may have died. Evaluated BEFORE

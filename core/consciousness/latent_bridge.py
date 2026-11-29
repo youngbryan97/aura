@@ -146,27 +146,7 @@ class LatentReadoutHook:
             if hook.first_of and hook._active and not in_observation_pass():
                 hook._start_computing()
             result = current_method(self_block, *args, **kwargs)
-
-            if not hook._active or in_observation_pass():
-                return result
-
-            try:
-                h = result[0] if isinstance(result, tuple) else result
-
-                # Extract last token hidden state: h has shape [batch, seq_len, d_model]
-                last_token_h = h[0, -1, :]  # shape [d_model]
-
-                # Project onto each steering vector using MLX-native math, kept on the GPU with the pass; the passes
-                # two back have been computed, so reading theirs costs nothing.
-                hook._passes += 1
-                hook._readout_count += 1
-                hook._taken.append((hook._passes, hook._along(last_token_h)))
-                hook._settle(through=hook._passes - 2)
-
-            except (ImportError, AttributeError, RuntimeError) as e:
-                record_degradation('latent_bridge', e)
-                logger.debug("Readout extraction failed at layer %d: %s", hook._layer_idx, e)
-
+            hook.take(result[0] if isinstance(result, tuple) else result, starting=False)
             return result
 
         # Use dynamic subclassing (same pattern as AffectiveSteering)
@@ -182,14 +162,51 @@ class LatentReadoutHook:
             self._layer_idx, len(self._steering_vectors), target_name
         )
 
+    def take(self, h: Any, *, starting: bool = True) -> None:
+        """A pass's hidden state at this layer, its last token projected onto each direction and kept to be read two
+        passes on, when it has been computed. ``starting`` where nothing before this starts the last passes being
+        computed, as the steering hook's tap does not."""
+        if not self._active or in_observation_pass():
+            return
+        if starting and self.first_of:
+            self._start_computing()
+        try:
+            # Extract last token hidden state: h has shape [batch, seq_len, d_model]
+            last_token_h = h[0, -1, :]
+            # Project onto each steering vector using MLX-native math, kept on the GPU with the pass; the passes
+            # two back have been computed, so reading theirs costs nothing.
+            self._passes += 1
+            self._readout_count += 1
+            self._taken.append((self._passes, self._along(last_token_h)))
+            self._settle(through=self._passes - 2)
+        except (ImportError, AttributeError, RuntimeError) as e:
+            record_degradation('latent_bridge', e)
+            logger.debug("Readout extraction failed at layer %d: %s", self._layer_idx, e)
+
+    def tap_on(self, steering_hook: Any) -> None:
+        """Read from a steering hook's tap: its block's output before anything is injected into it."""
+        steering_hook.unsteered_tap = self.take
+        self.first_of = (self,)
+        self._installed = True
+        logger.info("LatentReadoutHook reads layer %d before its steering (%d dimensions)", self._layer_idx,
+                    len(self._steering_vectors))
+
     def _along(self, h: Any) -> Any:
-        """How far a hidden state lies along each direction, as one product."""
+        """How nearly a hidden state points along each direction: the cosine, as one product over the state's length.
+
+        Referenced to the stream, as the push is (core/consciousness/affective_steering.py: an absolute size does not
+        survive a change of model, and the stream's length grows with its width and depth): a reading means the same on
+        any model, and the noise floor below is a cosine, where a state that has nothing to do with a direction sits
+        near one over the root of the model's width.
+        """
         import mlx.core as mx
 
         held = tuple(id(getattr(sv, "v", sv)) for sv in self._steering_vectors.values())
         if self._directions is None or self._directions[0] != (held, h.dtype):
-            self._directions = ((held, h.dtype), mx.stack([sv.get_mx_array(dtype=h.dtype) for sv in self._steering_vectors.values()]))
-        return self._directions[1] @ h
+            stacked = mx.stack([sv.get_mx_array(dtype=h.dtype) for sv in self._steering_vectors.values()])
+            unit = stacked / mx.maximum(mx.linalg.norm(stacked, axis=1, keepdims=True), mx.array(1e-12, dtype=h.dtype))
+            self._directions = ((held, h.dtype), unit)
+        return (self._directions[1] @ h) / mx.maximum(mx.linalg.norm(h), mx.array(1e-12, dtype=h.dtype))
 
     def _start_computing(self) -> None:
         """Start what every hook took in the passes before this one being computed, beside the building of it."""
@@ -399,6 +416,24 @@ class LatentBridge:
 
         target_layers = self._steering_engine._model_info.get("target_layers", [])
         self._layer_path = layer_view.path
+
+        # What her model computed of itself, not what was put into it: read at the first steered layer, from its
+        # steering hook's tap, before its injection. Read after the injection, as every steered layer was, the push was
+        # read back as the model's own: the injection there sets the stream's component along the steering direction
+        # to the push's length and adds her felt state, and each layer's push stays in the residual stream above it,
+        # so the substrate heard its own echo (review of 29 November 2026). Before the first steered layer's injection
+        # nothing of this pass's steering is in the stream.
+        by_layer = {getattr(hook, "_layer_idx", None): hook for hook in getattr(self._steering_engine, "_hooks", [])}
+        first = min((idx for idx in target_layers if isinstance(idx, int) and idx in by_layer), default=None)
+        if first is not None and 0 <= first < len(layer_view.layers):
+            steering_vectors = (self._steering_engine._library.get_vectors_for_layer(first)
+                                or self._steering_engine._library.vectors)
+            if steering_vectors:
+                hook = LatentReadoutHook(block=layer_view.layers[first], layer_idx=first,
+                                         steering_vectors=steering_vectors)
+                hook.tap_on(by_layer[first])
+                self._readout_hooks.append(hook)
+                target_layers = []
 
         for layer_idx in target_layers:
             if not isinstance(layer_idx, int) or layer_idx < 0 or layer_idx >= len(layer_view.layers):

@@ -234,7 +234,9 @@ class TestTheInjectionLegAgainstARealSubstrate:
     module is a correction for.
     """
 
-    def test_readouts_move_the_substrate_they_name_and_nothing_else(self):
+    def test_readouts_move_the_substrate_they_name_and_nothing_else(self, monkeypatch):
+        # Written only where the coupling is on: held, the default, writes nothing (test below).
+        monkeypatch.setenv("AURA_BACKWARD_COUPLING", "on")
         import multiprocessing as mp
 
         import numpy as np
@@ -320,7 +322,7 @@ class TestWhatIsReadBack:
         hooks[0].first_of = tuple(hooks)
         return mx, np, vectors, blocks, hooks
 
-    def test_each_is_the_last_tokens_product_with_each_direction(self):
+    def test_each_is_the_last_tokens_cosine_with_each_direction(self):
         mx, np, vectors, blocks, hooks = self._bridge()
         rng = np.random.default_rng(1)
         h, seen = None, []
@@ -336,7 +338,9 @@ class TestWhatIsReadBack:
         for key, vector in vectors.items():
             smooth = 0.0
             for last in seen[:4]:
-                smooth = READOUT_EMA_ALPHA * float(last @ vector.v) + (1.0 - READOUT_EMA_ALPHA) * smooth
+                # The cosine: referenced to the stream's length and the direction's, as the push is.
+                cosine = float(last @ vector.v) / (float(np.linalg.norm(last)) * float(np.linalg.norm(vector.v)))
+                smooth = READOUT_EMA_ALPHA * cosine + (1.0 - READOUT_EMA_ALPHA) * smooth
             assert hooks[-1].get_current_readouts()[key] == pytest.approx(smooth, rel=1e-4)
 
     def test_the_directions_are_put_on_the_gpu_once(self):

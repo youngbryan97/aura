@@ -6860,6 +6860,8 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
                 if self._current_request_started_at
                 else 0.0
             ),
+            "backward_coupling": self.backward_coupling_status()
+            if hasattr(self, "backward_coupling_status") else {},
         }
 
     def get_supervision_status(self) -> dict[str, Any]:

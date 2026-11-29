@@ -176,6 +176,46 @@ def _latent_reason_async_cp126_d78cbfa4_status(
         "reason": str(res.get("reason") or ""),
     }
 
+
+from core.runtime.flags import FlagKind as _FlagKind  # noqa: E402
+from core.runtime.flags import declare as _declare  # noqa: E402
+
+#: Whether what her model computed of itself is written into her persistent state: "held" (read and kept, nothing
+#: written), "on", or "shuffled" (the same readings to other neurons, the control arm).
+BACKWARD_COUPLING = _declare(
+    "AURA_BACKWARD_COUPLING",
+    kind=_FlagKind.STRING,
+    default="held",
+    description=(
+        "Whether the latent bridge's readings of her model's own state are written into her substrate: held (read "
+        "and kept, nothing written), on, or shuffled (the same readings to other neurons, a control arm)"
+    ),
+    owner="core/brain/llm/mlx_latent_reasoning.py",
+)
+
+
+def _note_readings(client: Any, deltas: dict[int, float]) -> None:
+    """Each drained reading kept as running figures: how many, the size of each neuron's, and the last."""
+    held = getattr(client, "_latent_readings", None)
+    if not isinstance(held, dict):
+        held = {"drained": 0, "abs_sum": {}, "last": {}}
+        client._latent_readings = held
+    held["drained"] = int(held["drained"]) + 1
+    for index, delta in deltas.items():
+        held["abs_sum"][int(index)] = float(held["abs_sum"].get(int(index), 0.0)) + abs(float(delta))
+    held["last"] = {int(k): float(v) for k, v in deltas.items()}
+
+
+def _shuffled(deltas: dict[int, float]) -> dict[int, float]:
+    """The same readings, each written to another of the neurons they name: what reaches her state, with what it
+    meant taken out."""
+    indices = sorted(deltas)
+    if len(indices) < 2:
+        return dict(deltas)
+    turned = indices[1:] + indices[:1]
+    return {to: float(deltas[frm]) for frm, to in zip(indices, turned, strict=True)}
+
+
 class _ReasonsInLatentSpace:
     """Lifted whole from MLXLocalClient; see mlx_client.py."""
 
@@ -1858,6 +1898,19 @@ class _ReasonsInLatentSpace:
             )
             return 0
 
+    def backward_coupling_status(self) -> dict[str, Any]:
+        """What the backward arrow has read and written since she woke, and how it is set."""
+        held = dict(getattr(self, "_latent_readings", {}) or {})
+        drained = int(held.get("drained", 0))
+        return {
+            "mode": str(BACKWARD_COUPLING.value() or "held"),
+            "readings_drained": drained,
+            "written": int(getattr(self, "_latent_injections", 0)),
+            "mean_abs_by_neuron": {str(k): round(v / drained, 4) for k, v in (held.get("abs_sum") or {}).items()}
+            if drained else {},
+            "last": {str(k): round(float(v), 4) for k, v in (held.get("last") or {}).items()},
+        }
+
     async def _drain_latent_readouts(self) -> float:
         """Inject the worker's latent readouts into the substrate.
 
@@ -1885,6 +1938,16 @@ class _ReasonsInLatentSpace:
             self._latent_readout_seen = snapshot
             if not deltas:
                 return 0.0
+            _note_readings(self, deltas)
+            # What her model computed is written into her state only as the coupling says. Held by default: a reading
+            # earns the right to change her persistent state by what it has been worth, measured, and none has yet
+            # (review of 29 November 2026: "it has to earn influence through results"). "on" writes it as it was;
+            # "shuffled" writes the same readings to other neurons, the control a reciprocal arm is compared with.
+            coupling = str(BACKWARD_COUPLING.value() or "held").strip().lower()
+            if coupling not in {"on", "shuffled"}:
+                return 0.0
+            if coupling == "shuffled":
+                deltas = _shuffled(deltas)
 
             from core.runtime.service_registry import get_runtime_service
 
