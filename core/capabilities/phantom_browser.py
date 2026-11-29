@@ -260,6 +260,55 @@ def why_it_would_not_load(browser: Any) -> str:
     return said
 
 
+#: What her browsers held as they closed, their drivers and everything under them: the MB summed, and how many. Her
+#: own measure of what one more browser costs her.
+_HELD_AS_THEY_CLOSED: dict[str, float] = {"mb": 0.0, "browsers": 0.0}
+
+
+def _held_by(pid: int | None) -> float | None:
+    """The memory a process and everything under it holds, in MB; None where it cannot be read."""
+    if not pid:
+        return None
+    try:
+        import psutil
+
+        root = psutil.Process(int(pid))
+        held = root.memory_info().rss
+        for child in root.children(recursive=True):
+            with contextlib.suppress(psutil.Error):
+                held += child.memory_info().rss
+        return held / (1024 * 1024)
+    except (ImportError, OSError, ValueError) as exc:
+        logger.debug("what a browser holds was not read: %s", exc)
+        return None
+    except Exception as exc:  # noqa: BLE001 - psutil's own errors: a browser that is gone holds nothing to read
+        logger.debug("what a browser holds was not read: %s", exc)
+        return None
+
+
+def room_in_her_memory() -> dict[str, Any]:
+    """Whether her own memory has room for one more browser under the soft ceiling her watchdog keeps, by what her
+    browsers have measured; room where either is not known, as the host's own admission answers unknown."""
+    try:
+        from core.container import ServiceContainer
+
+        # Her watchdog as boot registers it (core/orchestrator/boot.py): the same reading and ceiling it acts on.
+        watchdog = ServiceContainer.get("memory_watchdog", default=None)
+        sample = watchdog.last_sample() if watchdog is not None else None
+        soft = float(watchdog.thresholds.soft_mb) if watchdog is not None else 0.0
+    except (ImportError, AttributeError, TypeError, ValueError):
+        return {"room": True, "reason": "her memory is not measured"}
+    measured = dict(_HELD_AS_THEY_CLOSED)
+    if sample is None or not soft or not measured["browsers"]:
+        return {"room": True, "reason": "her memory or a browser's size is not measured"}
+    one_more = measured["mb"] / measured["browsers"]
+    managed = float(sample.managed_rss_mb)
+    if managed + one_more <= soft:
+        return {"room": True, "reason": ""}
+    return {"room": False, "reason": f"her memory {managed:.0f} MB and a browser's {one_more:.0f} MB would pass her "
+                                     f"soft ceiling of {soft:.0f} MB"}
+
+
 class PhantomBrowser(_ArrivesWhereItWasSent, _ReadsItsFrames, _ActsOnThePage):
     """High-fidelity browser agent (Async Version).
     """
@@ -479,6 +528,22 @@ class PhantomBrowser(_ArrivesWhereItWasSent, _ReadsItsFrames, _ActsOnThePage):
             # browser is hundreds of megabytes and several processes, and it
             # was launched without anyone asking whether the machine could
             # afford one — on a host already holding a ~20GB resident model.
+            # Her own memory as well as the host's: a browser starts where it fits under the soft ceiling her
+            # watchdog keeps, and waits, within a launch's own bound, for one of hers to close where it does not. LIVE
+            # 29 November 2026 at 08:12 four of her browsers started within twenty seconds while the host had 25 GB
+            # free; her managed memory reached its soft ceiling, one did not close in time, and her runaway guard
+            # refused all consequential work.
+            room = room_in_her_memory()
+            waited_until = time.monotonic() + self.LAUNCH_TIMEOUT_S
+            while not room["room"] and time.monotonic() < waited_until:
+                await asyncio.sleep(1.0)
+                room = room_in_her_memory()
+            if not room["room"]:
+                # Expected backpressure, said and not recorded as a failure: a failure recorded here adds to the
+                # pressure that locks her down.
+                self._startup_error = f"no_room_in_her_memory:{room['reason']}"
+                logger.info("a browser was not started: %s", room["reason"])
+                return False
             admission = self._browser_admission()
             self._last_admission = admission
             if not admission["can_admit"]:
@@ -1833,6 +1898,11 @@ class PhantomBrowser(_ArrivesWhereItWasSent, _ReadsItsFrames, _ActsOnThePage):
         """Close browser resources with per-step timeouts to prevent hangs."""
         await show_activity(self, "closed", stage="completed")
         self._presence_available = False
+        # What it held at its largest, as it closes: her measure of what one more browser costs.
+        held = await asyncio.to_thread(_held_by, self._driver_pid)
+        if held:
+            _HELD_AS_THEY_CLOSED["mb"] += held
+            _HELD_AS_THEY_CLOSED["browsers"] += 1
         if self.page:
             await self._close_resource("page", self.page.close, close_timeout=3.0)
         if self.context:
