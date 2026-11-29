@@ -214,3 +214,34 @@ def test_how_each_way_went_is_written_down_as_it_goes(tmp_path, kept):
     asyncio.run(made._attempted("searched", made.trial.failing(), kept=False, began=0.0))
     again = what_has_worked.Kept(tmp_path / "what_has_worked.json")
     assert again.how_each_way_has_gone("game")["searched|a rule of its own"][:2] == (1, 0)
+
+
+@pytest.mark.parametrize("the_test_reads_it_so", [False, True])
+def test_where_a_test_and_the_program_read_the_design_two_ways_a_third_reading_settles_it(tmp_path, kept, the_test_reads_it_so):
+    """LIVE 29 November 2026 Fence Dash's tests put the squirrel's top on the fence and its program its middle, and each was mended
+    to the test's reading, and not kept, for an hour."""
+    made = _maker(tmp_path)
+    made.parts = maker.Parts({"update": "update(s, e) { s.y = s.fence - 16; }"}, "",
+                             'test("a puddle ends it", t => { t.tick(1); t.expect(t.s.y === t.s.fence - 32, "on the fence"); });')
+    failing = Result("a puddle ends it", False, "on the fence; at its end, what the test reads: y 284, fence 300", ran=("initial", "update"))
+    made._tried_for["a puddle ends it"] = ["snapped the top to the fence (not kept)", "moved y up by its height (not kept)"]
+    asked = []
+
+    async def ask(prompt, schema, n, *, given=""):
+        asked.append(prompt)
+        return maker.Settled(reading="a thing's y is where its middle is", the_test_reads_it_so=the_test_reads_it_so, the_program_reads_it_so=not the_test_reads_it_so)
+
+    async def write(prompt, n, *, given="", **_how):
+        assert "The design means: a thing's y is where its middle is" in prompt
+        return '```js\ntest("x", t => { t.tick(1); t.expect(t.s.y === t.s.fence - 16, "on the fence"); });\n```'
+
+    made.ask, made.write = ask, write
+    assert asyncio.run(made._readings_settled([failing])) is True
+    assert "update(s, e) { s.y = s.fence - 16; }" in asked[0] and "moved y up by its height" in asked[0]
+    assert made.design.means["read so: a puddle ends it"] == "a thing's y is where its middle is"
+    if the_test_reads_it_so:
+        assert made._diagnosed["a puddle ends it"] == "The design means: a thing's y is where its middle is" and "fence - 32" in made.parts.tests
+    else:
+        assert "fence - 16" in made.parts.tests and "fence - 32" not in made.parts.tests and 'test("a puddle ends it"' in made.parts.tests
+    # Settled once.
+    assert asyncio.run(made._readings_settled([failing])) is False
