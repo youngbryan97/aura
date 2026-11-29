@@ -689,3 +689,14 @@ def test_what_a_test_did_is_told_with_what_it_found(tmp_path):
 
     (seen,) = _in_a_browser(run).rules
     assert not seen.ok and "what the test did: put “” in “What” (nothing changed), put “5” in “Minutes” (form.least 0 to 5), pressed “Save”" in seen.why, seen.why
+
+
+def test_a_branch_is_not_decided_by_a_field_its_function_never_asks_for_and_its_failing_tests_do_not_name():
+    """LIVE 29 November 2026 a search found `|| s.stars.length === 0` time after time in a game: a test that set no stars had
+    none, and play always has some, so it told the tests' states from play and nothing else."""
+    code = "({ update(s, e) { if (s.state === \"start\") { s.time = 0; } return s; } })"
+    read = many_ways.Read.of(code, {"state": "start", "time": 0, "stars": [{"x": 1}], "acorns": [{"x": 1}]}, ["update"])
+    spots = [(w.start, w.end) for w in many_ways.forced(read, dict.fromkeys(read.blocks.values(), 1.0), 0)]
+    named = many_ways.conditions(read, spots, many_ways.Evidence(names=frozenset({"acorns"})))
+    said = " ".join(way.text for way in named)
+    assert "s.stars" not in said and "s.acorns.length" in said and "s.state" in said

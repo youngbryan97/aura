@@ -794,7 +794,13 @@ def conditions(read: Read, spans: Iterable[tuple[int, int]], evidence: Evidence,
 
 
 def _tests_in_reach(read: Read, node: Any, evidence: Evidence) -> list[str]:
-    paths = paths_in_reach(read, node)
+    # A field of the state the function never asks for decides a branch of it only where the failing tests name it: one they do
+    # not name may be told apart in their states only by how they were set. LIVE 29 November 2026 a search found
+    # `|| s.stars.length === 0` time after time, for a test that set no stars had none, and play always has some.
+    function = _function_of(node)
+    asked = read.text(function) if function is not None else ""
+    paths = {path: kind for path, kind in paths_in_reach(read, node).items()
+             if re.search(rf"(?<![\w$]){re.escape(path)}(?![\w$])", asked) or path.rsplit(".", 1)[-1] in evidence.names}
     numbers = [p for p, kind in paths.items() if kind in {"number", ""}]
     tests = [f"{p} > 0" for p in numbers] + [f"{p} <= 0" for p in numbers]
     tests += [p for p, kind in paths.items() if kind == "truth"] + [f"!{p}" for p, kind in paths.items() if kind == "truth"]
