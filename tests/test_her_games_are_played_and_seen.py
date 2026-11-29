@@ -334,3 +334,10 @@ def test_where_the_best_change_a_search_found_only_fits_its_tests_the_next_best_
     monkeypatch.setattr(made, "_makes_sense", makes_sense)
     assert asyncio.run(made._a_searched_mend(made.trial.failing())) is True
     assert read == ["fits", "right"] and made.parts.functions["update"] == ways["right"]
+
+
+def test_a_game_that_draws_its_own_title_is_told_the_window_has_its_start(tmp_path):
+    """LIVE 29 November 2026 Fence Dash drew "FENCE DASH" and waited for Space under the window's own start panel."""
+    code = DODGE.replace('g.circle(s.x, 500, 22, "#6b4f2a"); }', 'g.circle(s.x, 500, 22, "#6b4f2a"); if (s.t < 1) g.text("ROLL", 480, 200, { align: "center" }); }')
+    why = _failing(_game(), code, tmp_path)["what is shown above it is not drawn again in it"]
+    assert "“its name” (drawn as “roll”)" in why and "The window has its start, pause and end panels" in why

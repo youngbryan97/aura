@@ -579,10 +579,14 @@ const Frame = (() => {
       if (P.hud) check("what it counts is shown", () => { seed = 7; const rows = P.hud(P.initial()); must(Array.isArray(rows) && rows.every((r) => r && r.label != null && r.value != null), "hud() does not give {label, value} rows"); });
       // What the bar above it shows is not written again in the picture. LIVE 29 November 2026 a hedgehog game drew its score,
       // speed and distance on white plates at the top left of its hill, under the bar that showed all three.
-      if (P.hud || P.score) check("what is shown above it is not drawn again in it", () => { const all = explored().all, twice = new Map();
+      // Nor is its name, which its start panel and its window show: a game that draws its own title waits behind a start of its own.
+      // LIVE 29 November 2026 Fence Dash drew "FENCE DASH" and waited for Space under the window's own start panel, and played
+      // well it never began, for beginning was where it could be lost.
+      check("what is shown above it is not drawn again in it", () => { const all = explored().all, twice = new Map(), name = String(P.name || "").toLowerCase().trim();
         for (let i = 0; i < Math.min(12, all.length); i++) { const s = all[Math.floor((i * (all.length - 1)) / 11)].s, rows = [...((P.hud && P.hud(s)) || []), ...(P.score ? [{ label: "Score", value: scoreOf(s) }] : [])], said = wordsDrawn(s).map((w) => w.toLowerCase());
-          for (const r of rows) { const label = String(r.label).toLowerCase().trim(), value = String(r.value).toLowerCase().trim(), w = label.length > 1 && value ? said.find((x) => x.includes(label) && x.includes(value)) : null; if (w) twice.set(r.label, w); } }
-        must(!twice.size, `${[...twice].map(([label, w]) => `“${label}” (drawn as “${w}”)`).join(", ")}: the bar above it shows ${twice.size > 1 ? "these" : "this"} already, and ${twice.size > 1 ? "they are" : "it is"} drawn again in it`); });
+          for (const r of rows) { const label = String(r.label).toLowerCase().trim(), value = String(r.value).toLowerCase().trim(), w = label.length > 1 && value ? said.find((x) => x.includes(label) && x.includes(value)) : null; if (w) twice.set(r.label, w); }
+          const titled = name.length > 2 ? said.find((x) => x.trim() === name) : null; if (titled) twice.set("its name", titled); }
+        must(!twice.size, `${[...twice].map(([label, w]) => `“${label}” (drawn as “${w}”)`).join(", ")}: the bar above it, and its start panel, show ${twice.size > 1 ? "these" : "this"} already, and ${twice.size > 1 ? "they are" : "it is"} drawn again in it. The window has its start, pause and end panels: what it draws begins as play begins`); });
       // Playing it well comes to more than leaving it alone: what the player does changes how it goes. LIVE 29 November 2026 a game
       // of a hedgehog rolling down a slope had its apples off the only line it could roll and its puddles on it, and the one thing
       // the player could do, stop and go, changed nothing of how any run ended.
