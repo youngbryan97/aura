@@ -271,15 +271,23 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         return None
     keep.pop("board_would_not_take", None)
     keep.pop("board_refused_with_words", None)
-    if came.get("ended") not in GAME_OVER and playing.session.in_progress:
+    # A game of her practice that her time ran out on is put away as a finished one is: nobody asked for it, and left
+    # open it is what the next practice game finds. LIVE 29 November 2026 a practice game left half played at 13:31
+    # was still open at 17:34, its board showing where it began, and the next practice game spent its 14 minutes
+    # finding no move on it and no way on to another.
+    put_away = FOR_HER_PRACTICE.get() and came.get("ended") == "out of time"
+    if put_away:
+        _SUSPENDED_GAMES.pop(app_key, None)
+    elif came.get("ended") not in GAME_OVER and playing.session.in_progress:
         came["resume_target"] = target_app
-    if came.get("ended") in GAME_OVER:
+    if came.get("ended") in GAME_OVER or put_away:
         # Finished, she closes what she opened for it, as a person puts a game away.
         from core.capabilities.host_automation import get_host_automation
 
         receipt = await get_host_automation().close_app(target_app)
         came["closed"] = bool(getattr(receipt, "success", False))
-        _tell(f"That's the game. I've closed {target_app}." if came["closed"] else "That's the game.", news=True)
+        if not put_away:
+            _tell(f"That's the game. I've closed {target_app}." if came["closed"] else "That's the game.", news=True)
     return came
 
 
