@@ -1217,7 +1217,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 for start, ends in offers_left.items():
                     game.learned.offered(game.believed, start, ends, family=family)
             if not offers_left:
-                return await _finish_game(ended or "no move", game, tell, read_end)
+                return await _finish_game(ended or _when_the_game_offers_no_move(game), game, tell, read_end)
             logger.info("her model says the game is over (%s) and the game still offers %d move(s)",
                         ended or "no move", sum(len(v) for v in offers_left.values()))
             family = game.learned.family(unseen_go_every_way=True)
@@ -1362,7 +1362,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                     if squares is not None:
                         offered[square] = squares
             if set(mine) <= offered.keys() and not any(offered.values()):
-                return await _finish_game("no move", game, tell, read_end)
+                return await _finish_game(_when_the_game_offers_no_move(game), game, tell, read_end)
             found = None
         move = found.move if found is not None else None
         if move is None:
@@ -1375,7 +1375,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 for start, ends in offers_left.items():
                     game.learned.offered(game.believed, start, ends, family=family)
             if not offers_left:
-                return await _finish_game("no move", game, tell, read_end)
+                return await _finish_game(_when_the_game_offers_no_move(game), game, tell, read_end)
             logger.info("her rules leave her no move and the game offers %d", sum(len(v) for v in offers_left.values()))
             await _made_as_offered(seat, look, click, picture, game, game.learned.family(unseen_go_every_way=True),
                                    offers_left, tell, session)
@@ -1443,7 +1443,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                                     _named(move))
                         continue
                 tell("I couldn't send the move to the game window.")
-                return await _finish_game("no move", game, tell, read_end)
+                return await _finish_game(_when_the_game_offers_no_move(game), game, tell, read_end)
             game.did.dispatched(act)
             moved_at = monotonic_time()
             made = await _comes_to_show(seat, look, game, move)
@@ -2251,6 +2251,21 @@ def _the_untaken_were_refused(game: _Game) -> None:
         game.learned.refused(at, move, family=rules)
     game.unshown.clear()
     game.untaken.clear()
+
+
+def _when_the_game_offers_no_move(game: _Game) -> str:
+    """How the game stands where the game itself, asked, offers her no move: lost where her rules, by the moves she has
+    seen, show the piece the game keeps safe attacked; else "no move", for the window to say.
+
+    The game's own refusal settles that she has no move, where her rules may still give her some. LIVE 29 November
+    2026 the other player mated her in En Croissant; her rules, wrong of how her own piece that must be kept safe
+    moves, gave her moves the game did not, and the game was told as "result unconfirmed", picked up again, and her
+    account of it was that she could not match the board.
+    """
+    family = game.learned.family()
+    if any(kind.royal for kind in family.kinds.values()) and in_check(family, game.believed):
+        return outcome(family, game.believed, [])
+    return "no move"
 
 
 async def _how_the_game_stands_while_they_are_silent(game: _Game, read_end: EndReading | None,

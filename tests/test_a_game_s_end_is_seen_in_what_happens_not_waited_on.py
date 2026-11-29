@@ -81,3 +81,23 @@ def test_a_silence_the_window_says_nothing_of_is_looked_at_less_often_and_the_ga
     # Looked at as the silence went on, each look after twice as long as the one before: a few looks, not one a turn
     # of the loop.
     assert 2 <= app.asked <= 12
+
+
+def test_a_game_that_offers_her_no_move_with_her_kept_piece_attacked_is_lost(monkeypatch) -> None:
+    """LIVE 29 November 2026 the other player mated her in En Croissant; her rules gave her moves the game did not, and
+    the game was told as "result unconfirmed"."""
+    from types import SimpleNamespace
+
+    attacked = {"now": True}
+    family = SimpleNamespace(kinds={"k": SimpleNamespace(royal=True)})
+    game = SimpleNamespace(learned=SimpleNamespace(family=lambda **_kw: family), believed=SimpleNamespace(turn=0))
+    monkeypatch.setattr(playing, "in_check", lambda fam, position: attacked["now"])
+    monkeypatch.setattr(playing, "outcome", lambda fam, position, legal: "won:1" if not legal else "")
+    assert playing._when_the_game_offers_no_move(game) == "won:1"
+    # Not attacked: the game offering nothing may be a board not answering, and the window is to say.
+    attacked["now"] = False
+    assert playing._when_the_game_offers_no_move(game) == "no move"
+    # A game with no piece kept safe: nothing of hers is attacked.
+    family.kinds = {"p": SimpleNamespace(royal=False)}
+    attacked["now"] = True
+    assert playing._when_the_game_offers_no_move(game) == "no move"
