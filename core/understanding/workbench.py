@@ -174,10 +174,17 @@ class Work:
         return self._stop
 
     async def may_go_on(self) -> None:
-        """Until it is not held; raises ``PutDown`` where it was stopped."""
+        """Until it is not held; raises ``PutDown`` where it was stopped. A hold is a person's and lasts as long as they
+        hold it: it is looked at again every STALLED_S, so that no single wait is without an end, and stopping the work
+        lets it go at once."""
         if not self._go.is_set():
             self.waits("you, since you held it")
-        await self._go.wait()
+        while not self._go.is_set():
+            try:
+                await asyncio.wait_for(self._go.wait(), timeout=STALLED_S)
+            # not a failure: it is still held, and is looked at again
+            except TimeoutError:
+                continue
         if self._stop:
             raise PutDown("it was stopped")
 

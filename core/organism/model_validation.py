@@ -1978,7 +1978,7 @@ def _install_identity_revision_claim(suite):
     ))
     suite.add_claim(Claim(
         statement="The identity revision published in a running process matches its verified journal head.",
-        test=name, owner="core/identity/live_revision.py",
+        test=name, owner="core/identity/live_revision.py", asserted_in="docs/ENGINEERING_ADOPTION.md",
         evidence=Evidence.MEASURED_SYNTHETIC,
         evidence_note="The regression suite uses isolated state and the production revision store.",
     ))
