@@ -35,7 +35,7 @@ from core.runtime.lockdep import checked_lock
 
 logger = logging.getLogger("Aura.WhatSheDoesNext")
 
-__all__ = ["CameOf", "Chosen", "Option", "REST", "WhatSheDoesNext", "get_what_she_does_next", "reset_for_test"]
+__all__ = ["CameOf", "Chosen", "Option", "REST", "WhatSheDoesNext", "get_what_she_does_next", "how_sure", "reset_for_test"]
 
 #: How sure she is of an act's worth before any has been done: worth lies in [-1, 1], and this is the spread of a number
 #: that could be anywhere in it. And how far one outcome is from what the act is worth, as far as is known beforehand.
@@ -54,6 +54,9 @@ KEPT = 400
 DONE_ANOTHER_WAY = 0.25
 
 REST = "rest"
+#: How many draws of what acts are worth tell how likely each is the best of those there are: enough that the chance is within
+#: a percentage point at one standard error, whatever the chance is (0.5 / sqrt(2500) = 0.01).
+DRAWS = 2500
 
 
 @dataclass(frozen=True)
@@ -135,13 +138,30 @@ class Chosen:
     came: dict[str, Any] = field(default_factory=dict)
     reward: float | None = None
     way: str = ""
+    #: How likely it was the best of what there was to do, by what she had learned, and what choosing it was expected to lose to
+    #: whichever was: the difference between a move that is right and one that is only reasonable, as far as she knows.
+    likely_best: float | None = None
+    loses: float | None = None
 
     def says(self) -> str:
         """The grounds in a sentence, from what was measured."""
         second = self.over[0] if self.over else None
         best = ", ".join(f"{name.replace('kind:', '').replace('known:', '').replace('<', ' for ').replace('/', ' by how ')} {value:+.2f}" for name, value in self.counted[:3] if name)
-        return (f"{self.what}: expected {self.expected:+.2f} (give or take {self.unsure:.2f})"
+        sure = (f", the best of them {round(100 * self.likely_best)} times in 100 and expected to lose {self.loses:.2f} to the best"
+                if self.likely_best is not None and self.loses is not None else "")
+        return (f"{self.what}: expected {self.expected:+.2f} (give or take {self.unsure:.2f}){sure}"
                 + (f", over {second['what']} at {second['expected']:+.2f}" if second else "") + (f". What counted: {best}." if best else "."))
+
+
+def how_sure(acts: np.ndarray, mean: np.ndarray, spread: np.ndarray, rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
+    """For each act (a row of ``acts``), how likely it is the best of them, and what choosing it is expected to lose to the
+    best, over DRAWS draws of what acts are worth from what she has learned."""
+    count = len(acts)
+    if not count or not len(mean):
+        return np.full(count, 1.0 / count if count else 0.0), np.zeros(count)
+    worth = rng.multivariate_normal(mean, spread, size=DRAWS, method="cholesky") @ acts.T
+    likely = np.bincount(worth.argmax(axis=1), minlength=count) / DRAWS
+    return likely, (worth.max(axis=1)[:, None] - worth).mean(axis=0)
 
 
 def _unsure_of(feature: str) -> float:
@@ -159,6 +179,8 @@ class WhatSheDoesNext:
         self._precision = np.zeros((0, 0))
         self._pulled = np.zeros(0)
         self._rng = np.random.default_rng(seed)
+        #: Its own stream for how sure she is of a choice, so that measuring it changes nothing she draws to choose.
+        self._sure = np.random.default_rng(None if seed is None else [seed, 1])
         self._choices: deque[Chosen] = deque(maxlen=KEPT)
         #: How each sort of act was done when it was last chosen among.
         self._ways: dict[str, str] = {}
@@ -263,9 +285,13 @@ class WhatSheDoesNext:
             drawn, expected, unsure, best = rows[0]
             x = self._vector(best.features(), grow=False)
             counted = sorted(((name, float(x[at] * mean[at])) for name, at in self._names.items() if x[at]), key=lambda one: -abs(one[1]))[:6]
+            likely, loses = how_sure(np.array([self._vector(o.features(), grow=False) for *_r, o in rows]), mean, spread, self._sure)
         chosen = Chosen(time.time(), best.id, best.kind, best.what, best.why, expected, unsure, drawn,
-                        over=[{"id": o.id, "kind": o.kind, "what": o.what, "expected": round(e, 3), "unsure": round(u, 3), "drawn": round(d, 3)} for d, e, u, o in rows[1:7]],
-                        counted=[(name, round(value, 3)) for name, value in counted], features=best.features(), way=best.way)
+                        over=[{"id": o.id, "kind": o.kind, "what": o.what, "expected": round(e, 3), "unsure": round(u, 3), "drawn": round(d, 3),
+                               "likely_best": round(float(likely[at]), 3), "loses": round(float(loses[at]), 3)}
+                              for at, (d, e, u, o) in enumerate(rows[1:7], start=1)],
+                        counted=[(name, round(value, 3)) for name, value in counted], features=best.features(), way=best.way,
+                        likely_best=round(float(likely[0]), 3), loses=round(float(loses[0]), 3))
         # What has never been done is expected to come to nothing in particular, and is found out by doing it.
         if drawn <= 0.0 and expected < 0.0 and not best.owed:
             logger.info("She rests: the best of %d things to do, %s, would come to %+.2f.", len(held), best.what[:80], drawn)

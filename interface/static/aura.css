@@ -2852,6 +2852,14 @@ body.neural-visual-paused #pane-neural .live-dot {
     margin-bottom: 3px;
 }
 .imagine-attractor-win .imagine-attractor-head { color: var(--primary-bright); }
+.imagine-attractor-head > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 10px; }
+.imagine-attractor-head > span:last-child { flex-shrink: 0; }
+.imagine-attractor-sub {
+    font-family: var(--font-stream);
+    font-size: 0.58rem;
+    color: var(--text-dim);
+    margin-top: 4px;
+}
 .imagine-attractor-track {
     height: 6px;
     background: #120e1f;

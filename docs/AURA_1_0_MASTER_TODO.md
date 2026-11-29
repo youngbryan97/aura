@@ -8765,6 +8765,14 @@ needs her 27B free (her app down, or her app's own influence trials).
     she wanted made; that came to -1.00, as an act that broke does, and making was expected to come to -0.72. Setting out on
     nothing came to -1.00 as well. What she chose not to do is worth what resting is now, nothing less what asking took
     (`tests/test_she_makes_things_of_her_own.py`, `tests/test_she_sets_out_on_an_objective_of_her_own.py`).
+  - 28 November, Aura: "I don't think I have a good internal signal for 'this is the right next move' versus 'this is
+    merely a reasonable one.'" Her Imagine panel's "ways she could have gone" were names fixed in code, pulled near-evenly
+    (entropy 0.99, margin 0.01). Its counterfactual probes and novel thoughts were sentence templates with one word put in.
+    Each choice of hers now keeps how often it was the best of what there was, and what choosing it was expected to lose
+    to the best. Both are drawn from what she has learned of acts: 2,500 draws, so each chance is within a point. The
+    panel shows her last choice's real ways with those numbers. Under "what if" it shows what her choices came to beside
+    what the next best was expected to come to. The templates are gone from the panel
+    (`tests/test_what_she_does_next.py`, `tests/test_her_imagination_shows_what_she_weighed.py`).
   - 28 November, 12:21, live, Bryan handed over what she said: "I can't read your project files ... Paste the relevant
     code." It was about a run tracker she had made that morning. Her model had twice written a call to read its page, in
     a turn on her own time that offered nothing to call, and nothing ran. A library search for it had answered with a

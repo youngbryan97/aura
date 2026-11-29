@@ -11016,10 +11016,9 @@ const imagination = (() => {
 
         renderFrameImage(frame);
         renderCanvas(frame.mental_canvas || {}, frame.associative_links || []);
-        renderAttractors(frame.attractor_state || {});
+        renderWays((payload && payload.she_weighed) || {});
         renderPressures(frame);
-        renderList('imagine-thoughts', frame.novel_thoughts || []);
-        renderList('imagine-counterfactuals', frame.counterfactuals || []);
+        renderWhatIf(((payload && payload.she_weighed) || {}).what_if || []);
 
         const boundary = $('imagine-boundary');
         if (boundary) {
@@ -11259,41 +11258,45 @@ const imagination = (() => {
         setText('imagine-canvas-caption', canvas.image_prompt || '');
     }
 
-    function renderAttractors(attractor) {
+    // Her own choices' ways, weighed by what she has learned (/api/imagination she_weighed): how often each was the best of
+    // them, and what she expected of it, give or take.
+    function signed(n) { return (n >= 0 ? '+' : '') + Number(n).toFixed(2); }
+
+    function renderWays(weighed) {
         const host = $('imagine-attractors');
         if (!host) return;
-        const probs = attractor.probabilities;
-        if (!probs || typeof probs !== 'object' || !Object.keys(probs).length) {
-            host.innerHTML = '<div class="imagine-empty-inline">she considered only one way of imagining this</div>';
+        const ways = Array.isArray(weighed.ways) ? weighed.ways : [];
+        if (!ways.length) {
+            host.innerHTML = '<div class="imagine-empty-inline">She has not chosen anything on her own time yet.</div>';
             setText('imagine-attractor-meta', '');
             return;
         }
-        const selected = String(attractor.selected || '');
-        const rows = Object.entries(probs)
-            .filter(([, v]) => Number.isFinite(Number(v)))
-            .sort((a, b) => b[1] - a[1])
-            .slice(0, 8);
-        const max = Math.max(...rows.map(r => r[1]), 0.0001);
-        host.innerHTML = rows.map(([name, p]) => {
-            const pct = (Number(p) * 100);
-            const width = (Number(p) / max) * 100;
-            const win = name === selected;
-            return `<div class="imagine-attractor${win ? ' imagine-attractor-win' : ''}">
-                <div class="imagine-attractor-head"><span>${escHtml(name)}</span><span>${pct.toFixed(1)}%</span></div>
-                <div class="imagine-attractor-track"><div class="imagine-attractor-fill" style="width:${width.toFixed(1)}%"></div></div>
+        const known = ways.every(w => Number.isFinite(Number(w.likely_best)));
+        host.innerHTML = ways.slice(0, 7).map(w => {
+            const p = known ? Number(w.likely_best) : 0;
+            return `<div class="imagine-attractor${w.chosen ? ' imagine-attractor-win' : ''}">
+                <div class="imagine-attractor-head"><span>${escHtml(String(w.what || w.kind || ''))}</span><span>${known ? Math.round(p * 100) + ' in 100' : TELEMETRY_UNKNOWN}</span></div>
+                <div class="imagine-attractor-track"><div class="imagine-attractor-fill" style="width:${(p * 100).toFixed(1)}%"></div></div>
+                <div class="imagine-attractor-sub">expected ${signed(w.expected)}, give or take ${Number(w.unsure).toFixed(2)}</div>
             </div>`;
         }).join('');
-
-        const entropy = Number(attractor.entropy);
-        const margin = Number(attractor.stability_margin);
-        const depth = Number(attractor.recurrent_depth);
-        const bits = [];
-        if (selected) bits.push(`selected <strong>${escHtml(selected)}</strong>`);
-        if (Number.isFinite(entropy)) bits.push(`entropy ${entropy.toFixed(2)}`);
-        if (Number.isFinite(margin)) bits.push(`stability margin ${margin.toFixed(2)}`);
-        if (Number.isFinite(depth)) bits.push(`recurrent depth ${depth}`);
+        const chosen = ways.find(w => w.chosen) || ways[0];
+        const bits = [`chose <strong>${escHtml(String(chosen.what || ''))}</strong>`];
+        if (known) bits.push(`the best of them ${Math.round(Number(chosen.likely_best) * 100)} times in 100`);
+        if (Number.isFinite(Number(chosen.loses))) bits.push(`expected to lose ${Number(chosen.loses).toFixed(2)} to the best`);
         const meta = $('imagine-attractor-meta');
         if (meta) meta.innerHTML = bits.join(' · ');
+    }
+
+    function renderWhatIf(rows) {
+        const host = $('imagine-counterfactuals');
+        if (!host) return;
+        const said = (Array.isArray(rows) ? rows : []).filter(r => r && r.chose).slice(0, 4).map(r =>
+            `She chose ${String(r.chose)}, which came to ${signed(r.came_to)} where she expected ${signed(r.expected)}; `
+            + `${String(r.instead || 'the next best')} was expected to come to ${signed(r.instead_expected)}.`);
+        host.innerHTML = said.length
+            ? said.map(t => `<div class="imagine-item">${escHtml(t)}</div>`).join('')
+            : '<div class="imagine-empty-inline">Nothing she chose has come to anything yet.</div>';
     }
 
     function renderPressures(frame) {
@@ -11308,15 +11311,6 @@ const imagination = (() => {
                 <div class="gauge-bar"><div class="gauge-fill curiosity${known ? '' : ' gauge-unknown'}" style="width:${pct.toFixed(1)}%"></div></div>
             </div>`;
         }).join('');
-    }
-
-    function renderList(id, items) {
-        const host = $(id);
-        if (!host) return;
-        const rows = (Array.isArray(items) ? items : []).filter(Boolean).slice(0, 4);
-        host.innerHTML = rows.length
-            ? rows.map(t => `<div class="imagine-item">${escHtml(String(t))}</div>`).join('')
-            : '<div class="imagine-empty-inline">none in this frame</div>';
     }
 
     function renderWorlds(worlds) {

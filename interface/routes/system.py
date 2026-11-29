@@ -3739,6 +3739,26 @@ def _collect_imagination_status(*, for_owner: bool = False) -> dict[str, Any]:
     return payload
 
 
+def _what_she_weighed() -> dict[str, Any]:
+    """Her last choice on her own time with every way she could have gone, each with what she expected it to be worth, how
+    unsure that was, how often it was the best of them by what she had learned, and what it was expected to lose to the best;
+    and of her choices that came to something, what came of each beside what the next best was expected to be worth
+    (core/agency/what_she_does_next.py). Empty before she has chosen anything."""
+    from core.agency.what_she_does_next import get_what_she_does_next
+
+    choices = get_what_she_does_next().choices(40)
+    if not choices:
+        return {}
+    last = choices[-1]
+    ways = [{"what": last.what, "kind": last.kind, "expected": last.expected, "unsure": last.unsure,
+             "likely_best": last.likely_best, "loses": last.loses, "chosen": True},
+            *({**row, "chosen": False} for row in last.over)]
+    what_if = [{"chose": c.what, "came_to": c.reward, "expected": c.expected, "instead": c.over[0].get("what"),
+                "instead_expected": c.over[0].get("expected"), "at": c.at}
+               for c in reversed(choices) if c.reward is not None and c.over][:4]
+    return {"at": last.at, "ways": ways, "what_if": what_if}
+
+
 # Renders of imagination frames, newest last. Keyed by frame_id so a frame is
 # never rendered twice and the panel can pair an image with the frame that
 # produced it. Bounded: this is a view cache, not a gallery.
@@ -3897,6 +3917,13 @@ async def api_imagination(request: Request) -> JSONResponse:
         )
         logger.debug("World list unavailable for imagination panel: %s", exc)
     payload["worlds"] = worlds if isinstance(worlds, list) else []
+    # The ways she could go are her own choices' ways, weighed by what she has learned: the frame's were names fixed in its
+    # code with near-even pulls (28 November 2026: entropy 0.99, margin 0.01).
+    try:
+        payload["she_weighed"] = await asyncio.to_thread(_what_she_weighed)
+    except _SYSTEM_RECOVERABLE_ERRORS as exc:
+        record_degradation("system", exc, action="imagination panel served without what she weighed")
+        payload["she_weighed"] = {}
     # Newest last; the panel pairs render.frame_id with latest.frame_id so an
     # image is only ever shown against the frame that actually produced it.
     payload["renders"] = list(_IMAGINATION_RENDERS.values())

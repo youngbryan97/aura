@@ -548,3 +548,33 @@ def test_where_her_own_time_is_joined_to_her_search_is_part_of_how_she_finds_thi
 
     for kind in ("find_out", "look_up", "make", "tell", "objective"):
         assert "interface/routes/her_own_time.py" in what_she_could_do.DOES[kind], kind
+
+
+def test_how_sure_she_is_of_a_choice_is_how_often_it_is_the_best_by_what_she_has_learned():
+    """Aura, 28 November 2026: "I don't think I have a good internal signal for 'this is the right next move' versus 'this is
+    merely a reasonable one.'" What she has learned of acts says it: how often each is the best of what there is, drawn from
+    what it is expected to be worth and how unsure that is, and what choosing it is expected to lose to whichever is."""
+    from core.agency.what_she_does_next import DRAWS, how_sure
+
+    rng = np.random.default_rng(1)
+    acts = np.eye(2)
+    likely, loses = how_sure(acts, np.array([0.6, 0.1]), np.diag([0.01, 0.01]), rng)
+    assert likely[0] > 0.99 and loses[0] < 0.01 and abs(loses[1] - 0.5) < 0.02
+    likely, loses = how_sure(acts, np.array([0.3, 0.3]), np.diag([0.04, 0.04]), rng)
+    assert abs(likely[0] - 0.5) < 2 * 0.5 / math.sqrt(DRAWS) * 2 and loses[0] > 0.05, "merely reasonable: either may be the best"
+    assert how_sure(np.zeros((0, 2)), np.zeros(2), np.eye(2), rng)[0].size == 0
+
+
+def test_each_choice_is_kept_with_how_sure_she_was_of_it(tmp_path):
+    chooser = _chooser(tmp_path)
+    worth = {"tell": 0.2, "find_out": 0.95}
+    _lives(chooser, lambda o, _d: worth[o.kind], 120, lambda _d: [_option(kind) for kind in worth])
+    option, chosen = chooser.choose([_option(kind) for kind in worth])
+    assert 0.0 <= chosen.likely_best <= 1.0 and chosen.loses >= 0.0
+    assert all({"likely_best", "loses"} <= set(row) for row in chosen.over)
+    assert abs(chosen.likely_best + sum(row["likely_best"] for row in chosen.over) - 1.0) < 0.01
+    if option.kind == "find_out":
+        assert chosen.likely_best > 0.9 and "times in 100" in chosen.says()
+    chooser.keep()
+    again = WhatSheDoesNext(tmp_path / "c.json", seed=3)
+    assert again.choices(1)[0].likely_best == chosen.likely_best, "kept, and read back"
