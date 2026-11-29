@@ -137,6 +137,8 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     async def click(x: float, y: float) -> bool:
         current = await asyncio.to_thread(window_server.window_of, target_app)
         if current is None or (current.pid, current.number) != owner:
+            logger.info("the game's window in %r is %s, not the one she sat down at", target_app,
+                        "not to be found" if current is None else "another")
             return False
         refusal = await get_host_automation()._ensure_input_target(target_app, "click_at")
         if refusal is not None:
@@ -144,8 +146,12 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
             return False
         focused = await asyncio.to_thread(window_server.window_of, target_app)
         if focused is None or (focused.pid, focused.number) != owner or focused.bounds[2:] != current.bounds[2:]:
+            logger.info("the game's window in %r changed as it was brought forward", target_app)
             return False
-        return await click_normalized(x, y, expect_app=target_app, bounds=list(focused.bounds))
+        pressed = await click_normalized(x, y, expect_app=target_app, bounds=list(focused.bounds))
+        if not pressed:
+            logger.info("a press on the game's window in %r was not made", target_app)
+        return pressed
 
     async def clock() -> float | None:
         return await _her_clock(target_app)

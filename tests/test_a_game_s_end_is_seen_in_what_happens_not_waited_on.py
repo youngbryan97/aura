@@ -1,0 +1,83 @@
+"""A game's end is seen as it comes, in what happens in the game, not waited on until her own turn says it
+(core/agency/playing_pieces_by_kind.py, _how_the_game_stands_while_they_are_silent).
+
+LIVE 29 November 2026 she mated the other player in En Croissant and waited on, rehearsing, for an answer that could not
+come: an ending was read only on her own turn, where she has no move. Bryan, the same morning: "We should be looking at
+this as a continously stream of events. Not turns and prompts and responses ... she should understand or see in this
+stream of events that the task she was specifically doing is over and then go back to normal".
+"""
+from __future__ import annotations
+
+import asyncio
+import time
+
+import pytest
+
+import core.agency.playing_pieces_by_kind as playing
+import tests.fixtures.a_board_application as fixture
+from tests.fixtures.a_board_application import BoardApplication
+from tests.fixtures.a_game_of_pieces_to_learn import NOBODYS_GAME
+
+pytestmark = pytest.mark.unit
+
+
+class _ABoardThatFallsSilent(BoardApplication):
+    """The other side answers her first two moves, then never again; the window says so in words, or says nothing."""
+
+    def __init__(self, *args, says: tuple[str, str] | None, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.says, self.asked = says, 0
+
+    async def answers(self, stop: asyncio.Event) -> None:
+        while not stop.is_set():
+            await asyncio.sleep(0.02)
+            if sum(1 for _ in self.made) >= 4:
+                continue
+            if self.position.turn != fixture.FIRST and not fixture.outcome(self.family, self.position):
+                found = fixture.search(self.family, self.position, seconds=self.answers_in_s)
+                if found.move is not None:
+                    self.make(found.move)
+
+    async def read_end(self) -> tuple[str, str]:
+        self.asked += 1
+        return self.says if self.says is not None else ("", "")
+
+
+def _played(monkeypatch, says, seconds: float) -> tuple[dict, _ABoardThatFallsSilent, float]:
+    monkeypatch.setattr(playing, "STILL_S", 0.02)
+    monkeypatch.setattr(playing, "OFFERS_SHOW_S", 0.01)
+    monkeypatch.setattr(playing, "WAITS_FOR_THE_FIRST_MOVE_S", 1.0)
+    monkeypatch.setattr(playing._Rehearsing, "start", lambda self, pool, family: None)
+    app = _ABoardThatFallsSilent(NOBODYS_GAME, seed=5, says=says)
+
+    async def run() -> dict:
+        seat = playing.a_board_of_two_sides_at_its_start(app.draw())
+        assert seat is not None
+        stop = asyncio.Event()
+        answering = asyncio.create_task(app.answers(stop))
+        try:
+            return await playing.play_pieces_by_kind(seat, app.look, app.click, seconds=seconds, thinks_s=0.1,
+                                                     read_end=app.read_end)
+        finally:
+            stop.set()
+            await answering
+
+    began = time.monotonic()
+    came = asyncio.run(run())
+    return came, app, time.monotonic() - began
+
+
+def test_a_silence_the_window_says_is_an_end_ends_the_game(monkeypatch) -> None:
+    came, app, took = _played(monkeypatch, ("won", "1-0"), seconds=60.0)
+    assert came["ended"] == "won" and came["theirs"] == 2
+    assert came["read_from_the_window"] == "1-0"
+    # Seen as it came, not after the whole of the time the game was given.
+    assert took < 30.0
+
+
+def test_a_silence_the_window_says_nothing_of_is_looked_at_less_often_and_the_game_goes_on(monkeypatch) -> None:
+    came, app, _took = _played(monkeypatch, None, seconds=12.0)
+    assert came["ended"] == "out of time"
+    # Looked at as the silence went on, each look after twice as long as the one before: a few looks, not one a turn
+    # of the loop.
+    assert 2 <= app.asked <= 12

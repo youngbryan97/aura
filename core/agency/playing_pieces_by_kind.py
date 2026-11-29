@@ -578,6 +578,11 @@ class _Game:
     #: Since when she has waited on the other side, and the longest it has taken to answer.
     waiting_since: float = field(default_factory=monotonic_time)
     longest_answer_s: float = 0.0
+    #: The wait the window was last looked at in for how the game stands, how often it was looked at in it, and how
+    #: the game stands by her rules in that wait ("" while it goes on).
+    asked_in_wait: float = -1.0
+    asks_in_wait: int = 0
+    over_by_her_rules: str = ""
     #: When the board last stood still for her to read.
     stood_still_at: float = field(default_factory=monotonic_time)
     #: What her hands cost on her clock this game, measured: picking a piece up to see its offers, and making a move
@@ -782,7 +787,9 @@ async def play_pieces_by_kind(seat: Seat, look: Look, click: Click, *, seconds: 
     if came.get("ended") == "resume unavailable":
         return came
     came["rehearsal"] = rehearsing.rehearsal
-    if came.get("shown_wrong") is not None:
+    # Where no rehearsal of the game has begun, as in a first game of a world before her model has one, there is
+    # nothing to keep where she was shown wrong beside.
+    if came.get("shown_wrong") is not None and rehearsing.rehearsal is not None:
         from core.agency.where_she_was_shown_wrong import ShownWrong
 
         if rehearsing.rehearsal.shown_wrong is None:
@@ -1130,6 +1137,13 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             if game.start_still_unconfirmed(monotonic_time()):
                 tell("They haven't answered my move, so I don't think the game has started; I'll look at the screen.")
                 return {"ended": "not answered", "moves": game.made, "theirs": game.theirs, "learned": game.learned}
+            # A side that does not answer may have nothing left to answer with. LIVE 29 November 2026 she mated the
+            # other player in En Croissant and waited on, rehearsing, for an answer that could not come: an ending
+            # was read only on her own turn, where she has no move.
+            over = await _how_the_game_stands_while_they_are_silent(game, read_end, monotonic_time())
+            if over is not None:
+                ended, observed = over
+                return _the_end(ended, game, tell, observed=observed)
             await asyncio.sleep(0.2)
             continue
         rehearsing.collect()
@@ -1419,6 +1433,15 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                     if _landing(move) not in squares:
                         break
             if not await _by_hand(seat, click, picture, move, OFFERS_SHOW_S * (1 + attempt)):
+                # A press that did not reach the window is looked at and made again, as a person whose click missed
+                # tries once more, where the board stands as it did: nothing of the move was taken. LIVE 29 November
+                # 2026 her mating move did not reach the window once, and the game was given up as unconfirmed.
+                if attempt + 1 < TRIES_OF_A_MOVE:
+                    await asyncio.sleep(STILL_S)
+                    if await _as_it_was(seat, look, picture):
+                        logger.info("her move %s did not reach the game window; she looks and makes it again",
+                                    _named(move))
+                        continue
                 tell("I couldn't send the move to the game window.")
                 return await _finish_game("no move", game, tell, read_end)
             game.did.dispatched(act)
@@ -2228,6 +2251,47 @@ def _the_untaken_were_refused(game: _Game) -> None:
         game.learned.refused(at, move, family=rules)
     game.unshown.clear()
     game.untaken.clear()
+
+
+async def _how_the_game_stands_while_they_are_silent(game: _Game, read_end: EndReading | None,
+                                                     now: float) -> tuple[str, tuple[str, str] | None] | None:
+    """What the game is doing while the other side, who has answered before, is silent: the window looked at as a
+    person playing looks up from the board. At once where her rules leave them no move after her move; else once
+    their silence runs past the longest they have taken to answer; each later look after twice as long. The ending to
+    finish on, with what the window said, or None while the game goes on.
+
+    A game is a stream of what happens in it, not a turn and its answer: its end is seen when it comes, not waited on
+    until something says it. Bryan, 29 November 2026: she "should understand or see in this stream of events that the
+    task she was specifically doing is over and then go back to normal". The window's word ends the game. Without it,
+    her rules leaving them no move end it once their silence is longer than any of their answers would be: an ending
+    her model infers is asked of the game before it is believed.
+    """
+    if read_end is None or not game.theirs:
+        return None
+    if game.asked_in_wait != game.waiting_since:
+        game.asked_in_wait, game.asks_in_wait = game.waiting_since, 0
+        family = game.learned.family(unseen_go_every_way=True)
+        game.over_by_her_rules = (outcome(family, game.believed)
+                                  if any(k.royal or k.wins_arriving for k in family.kinds.values()) else "")
+    waited = now - game.waiting_since
+    longest = max(game.longest_answer_s, STILL_S)
+    first = STILL_S if game.over_by_her_rules else longest
+    if waited < first * (2 ** game.asks_in_wait):
+        return None
+    game.asks_in_wait += 1
+    observed = await read_end()
+    if observed is not None and observed[0] in ("won", "lost", "drawn") and observed[1]:
+        logger.info("after %.0f s of their silence the window says the game is %s", waited, observed[0])
+        # The side to move had no move: what the window says of it is learned as it is where she has none.
+        return "no move", observed
+    longer_than_any = max(NO_ANSWER_AFTER_S, 10 * longest)
+    if game.over_by_her_rules and waited >= longer_than_any:
+        logger.info("they did not answer for %.0f s, and by her rules they have no move (%s); the window does not say",
+                    waited, game.over_by_her_rules)
+        return game.over_by_her_rules, None
+    logger.info("their silence of %.0f s: the window says nothing of an end%s", waited,
+                f"; by her rules {game.over_by_her_rules}" if game.over_by_her_rules else "")
+    return None
 
 
 async def _finish_game(ended: str, game: _Game, tell: Callable[[str], None],
