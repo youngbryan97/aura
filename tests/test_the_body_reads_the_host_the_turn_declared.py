@@ -86,6 +86,20 @@ def test_a_reader_in_another_thread_between_turns_sees_the_declared_host() -> No
     assert seen["mem"] == 35.0
 
 
+def test_a_declared_strain_reaches_the_monitor_from_its_first_sample() -> None:
+    """Since the monitor reads a strain across its own period (core/security/enforcement.py), a host with no counters
+    gave it no processor figure at all: a declared stress turn read as no strain."""
+    from core.security.enforcement import ResourceMonitor
+
+    previous = set_resource_observer_for_test(_DeclaredHost(_busy_machine(), STRESS))
+    try:
+        monitor = ResourceMonitor()
+        assert monitor.sample()["cpu"] == 91.0
+        assert monitor.sample()["cpu"] == 91.0
+    finally:
+        set_resource_observer_for_test(previous)
+
+
 def test_everything_that_reads_through_psutil_sees_the_declared_host() -> None:
     previous = set_resource_observer_for_test(_DeclaredHost(_busy_machine(), CALM))
     try:

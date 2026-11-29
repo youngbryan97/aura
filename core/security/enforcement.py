@@ -251,6 +251,15 @@ class ResourceMonitor:
         """
         if not getattr(compute, "available", False):
             return None
+        from core.runtime.resource_observation import ObservationSource
+
+        # A host declared for a run (core/subject/declared_host.py) keeps no counters to measure a period across: what
+        # it declares is the condition over any period, and is read as it stands. Read across counters it never
+        # moves, the monitor read no processor figure at all, a declared strain as well as a calm.
+        source = getattr(getattr(compute, "provenance", None), "source", None)
+        counted = float(compute.cpu_user_seconds) + float(compute.cpu_system_seconds) + float(compute.cpu_idle_seconds)
+        if source == ObservationSource.SIMULATED and counted <= 0.0:
+            return float(compute.cpu_percent) if compute.cpu_percent_readable else None
         busy = float(compute.cpu_user_seconds) + float(compute.cpu_system_seconds)
         idle = float(compute.cpu_idle_seconds)
         before, self._cpu_counters_at = self._cpu_counters_at, (busy, idle)
