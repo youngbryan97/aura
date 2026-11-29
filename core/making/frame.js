@@ -550,13 +550,14 @@ const Frame = (() => {
     if (out[0] && out[0].ok === false) return out;
     // What it draws is what was painted for it, and what was painted for it is drawn. LIVE 29 November 2026 a hedgehog game drew a
     // puddle that had never been painted, as the plain square put where a picture is not, and never drew the hillside painted for it.
-    if (P.painted) check("what it draws was painted for it, and what was painted is drawn", () => {
-      const src = Object.keys(P).filter((k) => typeof P[k] === "function" && !(P.beside || []).includes(k)).map((k) => String(P[k])).join("\n"), painted = new Set(P.painted);
-      const named = [...src.matchAll(/\.(?:picture|backdrop)\(\s*(["'`])([^"'`$\\]+)\1/g)].map((m) => m[2]), other = /\.(?:picture|backdrop)\(\s*(?!["'`][^"'`$\\]+["'`])[^)\s]/.test(src);
+    // Two checks, so that what puts one right is seen to: each is put right by a change of its own.
+    const drawnNames = () => { const src = Object.keys(P).filter((k) => typeof P[k] === "function" && !(P.beside || []).includes(k)).map((k) => String(P[k])).join("\n");
+      return { named: [...src.matchAll(/\.(?:picture|backdrop)\(\s*(["'`])([^"'`$\\]+)\1/g)].map((m) => m[2]), other: /\.(?:picture|backdrop)\(\s*(?!["'`][^"'`$\\]+["'`])[^)\s]/.test(src) }; };
+    if (P.painted) check("what it draws was painted for it", () => { const { named } = drawnNames(), painted = new Set(P.painted);
       const none = [...new Set(named)].filter((n) => !painted.has(n) && !(typeof figures !== "undefined" && figures.all && figures.all[n]));
-      must(!none.length, `it draws ${none.map((n) => `the picture “${n}”`).join(", ")}, and there is no picture of that name, so a shade is drawn where it would be: draw it with the pen, or draw one that was painted (${[...painted].join(", ") || "none was"})`);
-      const unused = other ? [] : [...painted].filter((n) => !named.includes(n));
-      must(!unused.length, `${unused.map((n) => `“${n}”`).join(", ")} ${unused.length > 1 ? "were" : "was"} painted for it, and nothing draws ${unused.length > 1 ? "them" : "it"}`); });
+      must(!none.length, `it draws ${none.map((n) => `the picture “${n}”`).join(", ")}, and there is no picture of that name, so a shade is drawn where it would be: draw it with the pen, or draw one that was painted (${[...painted].join(", ") || "none was"})`); });
+    if (P.painted && P.painted.length) check("what was painted for it is drawn", () => { const { named, other } = drawnNames(), unused = other ? [] : P.painted.filter((n) => !named.includes(n));
+      must(!unused.length, `${unused.map((n) => `“${n}”`).join(", ")} ${unused.length > 1 ? "were" : "was"} painted for it, and nothing draws ${unused.length > 1 ? "them" : "it"}: g.picture("name", x, y, {size}) draws a thing, g.backdrop("name", {scroll, vertical}) what is behind everything`); });
     if (P.designed) check("its state is as it was designed", () => { seed = 7; const s = whole(P.initial()), lost = Object.keys(P.designed).filter((k) => !(k in s)); must(!lost.length, `initial() has no ${lost.join(", ")}; the design's state has`); });
     if (P.designed && Object.keys(P.designed).length) check("it goes on from its state as it was designed", () => { seed = 7; let s = { ...P.initial(), ...copy(P.designed) }; if (isGame()) { s = run(s, 1.5, null); P.draw(s, pen(document.createElement("canvas").getContext("2d"), 1)); } else shown(s); const w = wrong(s, "state", 0); must(!w, `begun from the designed state, ${w}: what it holds has only the names the design gives it`); });
     if (isGame()) {

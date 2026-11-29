@@ -189,11 +189,25 @@ def _statements(code: str) -> list[str]:
     return [s for s in cleaned if s]
 
 
+def _as_it_was(text: str) -> bool:
+    """Whether a function is written as one left as it was: its body nothing but "...", which no program can be, or nothing but
+    a comment. LIVE 29 November 2026 three mends of a hedgehog game wrote `initial() { ... }` for what they did not change, and
+    each was taken as written, could not be read, and cost two minutes."""
+    if "{" not in text or "}" not in text:
+        return False
+    body = text[text.find("{") + 1: text.rfind("}")]
+    bare = re.sub(r"//[^\n]*|/\*[\s\S]*?\*/", "", body).strip()
+    return bare in {"...", "…"} or (not bare and bool(body.strip()))
+
+
 def patched(parts: dict[str, str], code: str) -> tuple[dict[str, str], list[str]]:
-    """The parts with those written again in ``code`` in their places; and the names of what changed."""
+    """The parts with those written again in ``code`` in their places; and the names of what changed. A part written as left
+    as it was leaves it as it was."""
     new = parts_in(code)
     out, changed = dict(parts), []
     for name, text in new.items():
+        if name in out and _as_it_was(text):
+            continue
         if out.get(name) != text:
             changed.append(name)
         out[name] = text

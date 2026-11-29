@@ -91,12 +91,13 @@ def test_what_is_drawn_is_what_was_painted_and_what_was_painted_is_drawn(tmp_pat
         'g.ellipse(p.x, p.y, 50, 18, "#2b6cb0");', 'g.picture("puddle", p.x, p.y, { size: 100 });')
     # The puddle could not be painted: what draws it is told, and so is the hill painted for it that nothing draws.
     failing = _failing(design, drawn, tmp_path, painted=["hill"])
-    assert "the picture “puddle”, and there is no picture of that name" in failing["what it draws was painted for it, and what was painted is drawn"]
+    assert "the picture “puddle”, and there is no picture of that name" in failing["what it draws was painted for it"]
+    assert "what was painted for it is drawn" not in failing
     unused = _failing(design, DODGE, tmp_path, painted=["hill", "puddle"])
-    assert "“hill”, “puddle” were painted for it, and nothing draws them" in unused["what it draws was painted for it, and what was painted is drawn"]
-    assert "what it draws was painted for it, and what was painted is drawn" not in _failing(design, drawn, tmp_path, painted=["hill", "puddle"])
+    assert "“hill”, “puddle” were painted for it, and nothing draws them" in unused["what was painted for it is drawn"]
+    assert not {"what it draws was painted for it", "what was painted for it is drawn"} & set(_failing(design, drawn, tmp_path, painted=["hill", "puddle"]))
     # Where nothing paints for it, what it draws is held to nothing.
-    assert "what it draws was painted for it, and what was painted is drawn" not in _failing(design, drawn, tmp_path, painted=None)
+    assert not {"what it draws was painted for it", "what was painted for it is drawn"} & set(_failing(design, drawn, tmp_path, painted=None))
 
 
 def test_a_game_is_looked_at_as_it_is_played_and_not_only_as_it_opens(tmp_path):
@@ -198,3 +199,23 @@ def test_what_mending_found_and_tried_is_kept_with_the_program(tmp_path):
     made.came_from = stood
     asyncio.run(made.kept())
     assert maker._mending_of(tmp_path)[2]["again"] == 1
+
+
+def test_a_function_written_as_left_as_it_was_leaves_it_as_it_was():
+    from core.making.code_parts import patched
+
+    parts = {"initial": "initial() { return { a: 1 }; }", "update": "update(s, e) { s.a++; }", "draw": "draw(s, g) { g.clear('#000'); }"}
+    out, changed = patched(parts, "({\n  initial() { ... },\n\n  update(s, e) { s.a += 2; },\n  draw(s, g) { /* as it was */ },\n})")
+    assert changed == ["update"] and out["initial"] == parts["initial"] and out["draw"] == parts["draw"]
+    assert out["update"] == "update(s, e) { s.a += 2; }"
+
+
+def test_a_working_that_parts_from_the_other_way_is_found_by_the_function_it_calls(tmp_path):
+    made = _maker(tmp_path, _Model())
+    made.parts = maker.Parts({"update": "update(s, e) { }", "touches": "touches(a, b) { return true; }"}, "",
+                             'test("the hedgehog takes what it touches, worked out another way", t => { const got = t.call("touches", {}, {}); t.expect(got); });')
+    made.trial = Trial(rules=[Result("the hedgehog takes what it touches, worked out another way", False, "it gives true")])
+    parted = made._workings_that_part()
+    assert [(a.function, a.claims) for a in parted] == [("touches", "the hedgehog takes what it touches")]
+    made.trial = Trial(rules=[Result("the hedgehog takes what it touches, worked out another way", True)])
+    assert made._workings_that_part() == []

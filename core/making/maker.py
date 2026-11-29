@@ -489,7 +489,12 @@ class _Maker:
         made by chance. LIVE 24 November 2026 an app at 20 of 20 was to settle up in the fewest payments, and its tests held
         it to settling up. A check that cannot be kept to by what she then writes is told, and not let through."""
         assert self.design is not None
-        if self.design.kind not in {"app", "game"} or ANOTHER_WAY in self.parts.tests or not self.design.functions:
+        if self.design.kind not in {"app", "game"} or not self.design.functions:
+            return
+        if ANOTHER_WAY in self.parts.tests:
+            # Gone on with, what still parts from the other way of working it out is worked out a third time. LIVE 29 November 2026 a
+            # hedgehog game's contact parted from it for two days of going on, and nothing but mends of the whole was tried for it.
+            await self.where_two_workings_part(self._workings_that_part())
             return
         self.work.step("Working out another way what its functions work out")
         got = await self.ask(f"Its functions:\n```js\n{self.parts.code()}\n```\n\nWhich of these work an answer out that has to be right: a sum, a best, a "
@@ -506,6 +511,16 @@ class _Maker:
         await self.mended()
         await self.where_two_workings_part(checks)
         await self.kept()
+
+    def _workings_that_part(self) -> list[Another]:
+        """Of its checks worked out another way, those that fail, each with the function it calls."""
+        held = dict(each_test_in(self.parts.tests)[1])
+        out = []
+        for r in self.trial.rules:
+            called = re.search(r"""t\.call\(\s*["'`]([A-Za-z_$][\w$]*)["'`]""", held.get(r.name, "")) if r.name.endswith(ANOTHER_WAY) and not r.ok and not r.the_test else None
+            if called and called.group(1) in self.parts.functions:
+                out.append(Another(function=called.group(1), claims=r.name.removesuffix(ANOTHER_WAY), inputs="", surely="", holds=""))
+        return out
 
     async def where_two_workings_part(self, checks: list[Another]) -> None:
         """Where a function and the other way of working its answer out still differ: a third, written without sight of
@@ -532,6 +547,21 @@ class _Maker:
                 self.work.says(f"Two of three workings of {check.function} agree, and the program has the one they agree on.")
                 self.parts, self.trial = parts, trial
                 continue
+            # Two workings written apart agree, and other tests fail with them: those may hold only of the program as it was, and
+            # are read again with the two that agree in front of her. LIVE 29 November 2026 a hedgehog game's test put an apple
+            # behind the hedgehog and expected it taken, which only its fault in measuring contact did.
+            newly = [r for r in trial.rules if not r.ok and r.name not in {f.name for f in self.trial.failing()}]
+            if agrees and newly:
+                was_parts, was_trial = self.parts, self.trial
+                self.parts, self.trial = parts, trial
+                if await self._tests_read_again(newly):
+                    again = await self.tried(what="Trying it, with those tests read again beside the two workings that agree")
+                    if self._wrong(again) < self._wrong(was_trial):
+                        self.work.says(f"Two of three workings of {check.function} agree, the tests that held only of the one that parted are "
+                                       "put right, and the program has the one they agree on.")
+                        self.trial = again
+                        continue
+                self.parts, self.trial = was_parts, was_trial
             before, tests = each_test_in(self.parts.tests)
             self.parts.tests = "\n\n".join([*([before.strip()] if before.strip() else []), *(f"{text};" for n, text in tests if n != name)])
             self.trial = await self.tried(quiet=True)
@@ -1336,8 +1366,12 @@ class _Maker:
     async def _a_mend(self, failing: list[Result], *, warm: float) -> Parts | None:
         design = self.design
         assert design is not None
-        # What most stands on, first, and a few of them: a mend is small where what it mends is.
-        first = sorted(failing, key=lambda r: -_how_much_is_wrong([r]))[:AT_ONCE]
+        # What most stands on, first, and a few of them: a mend is small where what it mends is. A check of any program that fails
+        # is mended by itself, before the rules: it says where it is wrong and what to do. LIVE 29 November 2026 a picture never
+        # painted was mended with five tests of a rule the program read another way, and the mend made both worse.
+        first = sorted(failing, key=lambda r: -_how_much_is_wrong([r]))
+        of_any = [r for r in first if r in self.trial.generic]
+        first = (of_any or first)[:AT_ONCE]
         told = "\n".join(f"- {r.name}: {r.why}" for r in first)
         self.work.step(f"Mending it: {first[0].name}" + (f", and {len(failing) - 1} more" if len(failing) > 1 else ""))
         named = _tests_named(self.parts.tests, [r.name for r in first])
