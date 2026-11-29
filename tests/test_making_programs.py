@@ -1735,3 +1735,26 @@ def test_what_its_own_tests_type_into_a_field_is_what_the_checks_of_any_program_
              't.type("Time", "30:00"); t.type(label, "x"); t.click("Save"); });')
     assert typed_in(tests) == {"time": ["30:00", "1:30:00"], "distance": ["5.0"]}
     assert typed_in("") == {}
+
+
+def test_a_mend_is_written_with_where_she_found_the_fault_and_what_was_tried_and_not_kept(tmp_path):
+    """LIVE 29 November 2026 she read a run tracker's failing check as "the `pluralizeRuns` function contains a syntax error
+    (`toast <= 0`) that crashes the view", and the next mend was written without it."""
+    from core.making.trying import Result, Trial
+
+    asked = []
+
+    async def write(prompt, n, **_how):
+        asked.append(prompt)
+        return "I change nothing."
+
+    made = maker._Maker("runs", ask=None, write=write, work=Work("w", "runs"), folder=tmp_path, browser=None)
+    made.design = _design(kind="app")
+    made.parts = maker.Parts(functions={"view": "view(s, ui) { return ui.text('x'); }"}, tests='test("Runs show", t => { t.expect(t.sees("Runs")); });')
+    failing = [Result("Runs show", False, "Runs label should be visible")]
+    made.trial = Trial(rules=failing)
+    made._diagnosed["Runs show"] = "It is the program: pluralizeRuns reads toast, which is null, and the view crashes."
+    made._tried_for["Runs show"] = ["Labelled each figure (not kept: 4 failed before it and 3 after)"]
+    asyncio.run(made._a_mend(failing, warm=0.0))
+    assert "Where you read the fault to be:\n- Runs show: It is the program: pluralizeRuns reads toast" in asked[0]
+    assert "Tried for these already, and not kept:\n- Runs show: Labelled each figure (not kept: 4 failed before it and 3 after)" in asked[0]

@@ -8744,6 +8744,11 @@ needs her 27B free (her app down, or her app's own influence trials).
       icon shown alone, beside no words and on nothing used, says nothing; and what the window does (Undo, Start over,
       Help) is not drawn again in it. Across her fourteen programs the first found the run tracker's three loose arrows and
       the second the dinner planner's second bar of Undo, Start over and Help, and neither found anything else.
+    - 29 November: mending keeps what it learns. Reading a failing check, she had found "the `pluralizeRuns` function contains a
+      syntax error (`toast <= 0`) that crashes the view", and the next mend was written without it; a mend tried and not kept
+      was not remembered either. Each failing check now keeps why she read it as the program's fault and the mends tried for it
+      that were not kept, with what came of each, and every mend after, and the whole program written again, is written with
+      them (`tests/test_making_programs.py`).
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her

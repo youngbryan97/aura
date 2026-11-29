@@ -191,6 +191,12 @@ class _Maker:
         self._guessed_at: set[str] = set()
         self._known: set[str] = set()
         self._said_of_it = ""
+        #: Of each check that fails: why she read it as the program's fault, and the mends tried for it that were not kept, with
+        #: what came of each. Each mend is written with them, so that it goes where she found the fault and does not try again
+        #: what was tried. LIVE 29 November 2026 she read a run tracker's failing check as "the `pluralizeRuns` function
+        #: contains a syntax error (`toast <= 0`) that crashes the view", and the next mend was written without it.
+        self._diagnosed: dict[str, str] = {}
+        self._tried_for: dict[str, list[str]] = {}
         #: Which versions of the program each test held for and which it failed for; and the tests that were corrected.
         self._held_by: dict[str, set[str]] = {}
         self._failed_by: dict[str, set[str]] = {}
@@ -699,6 +705,11 @@ class _Maker:
             else:
                 nothing_gained += 1
                 self.work.says(f"Not kept: {len(failing)} things failed before it and {len(trial.failing())} after.")
+                came = (f"{len(failing)} failed before it and {len(trial.failing())} after"
+                        + (f", and these that held then failed: {', '.join(sorted(r.name for r in trial.failing() if r.name not in {f.name for f in failing}))[:240]}"
+                           if any(r.name not in {f.name for f in failing} for r in trial.failing()) else ""))
+                for r in failing:
+                    self._tried_for.setdefault(r.name, []).append(f"{self._said_of_it[:280]} (not kept: {came})")
 
     async def _written_whole_again(self) -> bool:
         """The program written whole again, its rules and then how it looks, from its design, its tests and what still fails of
@@ -710,6 +721,10 @@ class _Maker:
         failing = self.trial.failing()
         self.work.step("Writing it whole again, from its design, its tests and what still fails")
         told = "\n".join(f"- {r.name}: {r.why[:300]}" for r in failing[:12])
+        found = [f"- {r.name}: {self._diagnosed[r.name]}" for r in failing[:12] if r.name in self._diagnosed]
+        told += "\nWhere you read the fault to be:\n" + "\n".join(found) if found else ""
+        tried = [f"- {r.name}: {attempt}" for r in failing[:12] for attempt in self._tried_for.get(r.name, [])[-2:]]
+        told += "\nMends tried for these, and not kept:\n" + "\n".join(tried) if tried else ""
         tests = f"\nIts tests:\n```js\n{self.parts.tests[-14000:]}\n```\n" if self.parts.tests else ""
         functions = "initial, update, score, over and hud" if design.kind == "game" else "initial and update"
         which = "draw" if design.kind == "game" else "view"
@@ -1225,6 +1240,11 @@ class _Maker:
         tests = f"\nThe tests of them:\n```js\n{named}\n```\n" if named else ""
         if self.trial.never_ran and any(r in self.trial.generic for r in first):
             told += "\nWhile it was played, none of this of it ever ran:\n" + "\n".join(f"- {text}" for text in self.trial.never_ran)
+        # Where she found the fault, and what was tried and did not mend it.
+        found = [f"- {r.name}: {self._diagnosed[r.name]}" for r in first if r.name in self._diagnosed]
+        told += "\nWhere you read the fault to be:\n" + "\n".join(found) if found else ""
+        tried = [f"- {r.name}: {attempt}" for r in first for attempt in self._tried_for.get(r.name, [])[-3:]]
+        told += "\nTried for these already, and not kept:\n" + "\n".join(tried) if tried else ""
         worked = await asyncio.to_thread(get_kept().like, design.kind, f"{first[0].name}: {first[0].why}")
         told += "\nWhat mended failures like these before:\n" + "\n".join(f"- {m}" for m in worked) if worked else ""
         if warm > 0.2 and rule_of(first[0].name) not in self._consulted_on:
@@ -1331,6 +1351,8 @@ class _Maker:
                                     "code.", A_TEST, given=given)
             self.work.says(_prose(said))
             new = each_test_in(_code(said))[1] if "```" in said else []
+            if not new:
+                self._diagnosed[result.name] = _prose(said)[:600]
             if not (new and new[0][1] != held[result.name]):
                 self._read_as_right.add(read_as)
             if new and new[0][1] != held[result.name]:
