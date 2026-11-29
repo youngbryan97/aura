@@ -356,6 +356,13 @@ def _one_rehearsal(name: str, written: tuple[int, int]) -> dict[str, Any] | None
     family = kept["rules"].family()
     if not any(kind.steps for kind in family.kinds.values()):
         return None
+    # Weights belong to the game they were fitted in, between games as in one: where the kinds it begins with, or
+    # which of them it keeps safe, are not what they were, practice begins again as a game would
+    # (playing_pieces_by_kind._Rehearsing.fitted_to). LIVE 29 November 2026 her king was held royal again, and practice
+    # would have gone on with weights fitted where a king could be taken.
+    from core.agency.playing_pieces_by_kind import _Rehearsing
+
+    rehearsal = _Rehearsing(rehearsal).fitted_to(family)
     began = time.monotonic()
     from core.agency.how_she_looks_set_by_trying import a_round_of_trying, wants_a_round
 

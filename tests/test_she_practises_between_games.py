@@ -25,7 +25,8 @@ def _a_board_she_played(app: str) -> None:
             from core.agency.pieces_by_their_kind import moves
 
             rules.offered(position, square, {m.end for m in moves(CHESS, position) if m.start == square}, family=family)
-    rehearsal = worth.a_first_rehearsal(CHESS)
+    # Fitted to the game as she holds it: practice begins again where the kinds or the one kept safe differ.
+    rehearsal = worth.a_first_rehearsal(rules.family())
     rehearsal.earned = ["worth"]
     pursuit._keep_what_she_learned(app, Looks(), rules, rehearsal)
 
@@ -147,3 +148,19 @@ def test_a_round_that_ends_during_a_game_leaves_the_record_to_the_game(monkeypat
     finally:
         practice._PLAYING = 0
     assert pursuit._what_she_kept("A Practice Board")["rehearsal"].rounds == 0
+
+
+def test_her_points_against_the_other_player_are_kept_before_a_fresh_rehearsal_earns_anything() -> None:
+    """A rehearsal begun again (a change in which kind is kept safe) has earned nothing, so the weights kept stand; a game
+    against the world's other player counted on it must not be lost with it."""
+    from core.agency.how_the_pieces_move import HowThePiecesMove
+
+    _a_board_she_played("A Kept Board")
+    kept = pursuit._what_she_kept("A Kept Board")
+    fresh = worth.a_first_rehearsal(kept["rules"].family())
+    fresh.results_vary = {"12.0": [0.0]}
+    assert not fresh.earned
+    pursuit._keep_what_she_learned("A Kept Board", kept["looks"], kept["rules"], fresh)
+    again = pursuit._what_she_kept("A Kept Board")["rehearsal"]
+    assert again.results_vary == {"12.0": [0.0]} and again.earned == ["worth"]
+    assert isinstance(kept["rules"], HowThePiecesMove)

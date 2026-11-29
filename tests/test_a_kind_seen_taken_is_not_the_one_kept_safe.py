@@ -76,3 +76,33 @@ def test_her_points_against_the_other_player_outlive_a_change_in_what_she_keeps_
     fresh = _Rehearsing.fitted_to(holder, family)
     assert fresh is not kept and fresh.royal == ["K"]
     assert fresh.results_vary == {"24.0": [0.0, 0.0]} and not fresh.on_trial
+
+
+def test_practice_between_games_begins_again_where_what_is_kept_safe_changed(monkeypatch) -> None:
+    """A round of practice fits her rehearsal to the game as a game does: weights fitted where her king could be taken
+    are not practised on where it cannot."""
+    import core.agency.how_she_looks_set_by_trying as trying
+    import core.agency.practising_between_games as practice
+    import core.agency.what_a_kind_is_worth as worth
+    import core.skills.screen_pursuit_board_of_pieces as board
+    from core.agency.what_a_kind_is_worth import a_first_rehearsal
+
+    learned = HowThePiecesMove.from_the_start(8, 8, START)
+    learned.watched(Position(cells=dict(START), turn=FIRST, unmoved=frozenset(START)), Move((1, 1), (2, 1)))
+    learned.kept_off_attacked, learned.went_onto_attacked = {"K": 864}, {"K": 13}
+    old = a_first_rehearsal(learned.family())
+    old.royal, old.rounds, old.results_vary = [], 9, {"24.0": [0.0, 0.0]}
+    monkeypatch.setattr(practice, "_held", lambda name, written: {"rules": learned})
+    monkeypatch.setattr(practice, "_HELD", {"kept": {"rules": learned, "looks": None}, "rehearsal": old})
+    monkeypatch.setattr(trying, "wants_a_round", lambda rehearsal: False)
+    practised = []
+
+    def rehearse(family, start, rehearsal, seed=0):
+        practised.append(rehearsal)
+        return rehearsal
+
+    monkeypatch.setattr(worth, "rehearse", rehearse)
+    monkeypatch.setattr(board, "_keep_what_she_learned", lambda *a, **k: None)
+    practice._one_rehearsal("a-board", (1, 1))
+    assert practised and practised[0] is not old and practised[0].royal == ["K"]
+    assert practised[0].rounds == 0 and practised[0].results_vary == {"24.0": [0.0, 0.0]}

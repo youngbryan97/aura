@@ -671,6 +671,10 @@ def _keep_what_she_learned(target_app: str, looks: Any, learned: Any, rehearsal:
                            "trials": {k: [round(x, 3) for x in v] for k, v in getattr(rehearsal, "trials", {}).items()},
                            "results_vary": dict(getattr(rehearsal, "results_vary", {}) or {}),
                            "on_trial": getattr(rehearsal, "on_trial", None)}
+    elif rehearsal is not None and getattr(rehearsal, "results_vary", None) and isinstance(record.get("worth"), dict):
+        # A rehearsal begun again has earned nothing, and the weights kept stand until it does; her points against the
+        # world's other player are the world's, and are kept whatever her weights have earned.
+        record["worth"] = {**record["worth"], "results_vary": dict(rehearsal.results_vary)}
     remember(_her_record(target_app), record)
 
 
