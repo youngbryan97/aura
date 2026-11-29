@@ -215,6 +215,13 @@ async def ask_her_mind(asked: Asked) -> Heard:
             heard += more
             chosen, why, standing = _weighed(asked, heard, kept)
     result = Heard(asked=asked, answers=heard, chosen=chosen, why=why, standing=standing)
+    if chosen is None and standing:
+        # Left open by every faculty she has: she asks her sources, and goes on. How her model reads the choices from
+        # what was found is one more view the next time it is asked, weighed with the rest
+        # (core/cognition/asking_her_sources.py).
+        from core.cognition.asking_her_sources import wonder_about_a_choice
+
+        wonder_about_a_choice(asked)
     with _LOCK:
         _PARTICIPATION["asked"] += 1
         _PARTICIPATION["answered"] += len(heard)
@@ -363,3 +370,7 @@ def declare_whole_mind_faculty(registry: Any = None) -> Any:
                               description="Share of the faculties registered for a decision's kind that answered it."),
         ),
     ))
+
+
+# The faculty that reads what her sources told her answers every kind of decision; it registers itself as it loads.
+from core.cognition import asking_her_sources as _asking_her_sources  # noqa: E402,F401

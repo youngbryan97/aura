@@ -6,7 +6,7 @@
 # `make deps-generate`; replace this file with a written one when this
 # package earns a real architectural rule, the way core/runtime/DEPS has.
 #
-# 33 outbound edges when this was generated.
+# 36 outbound edges when this was generated.
 
 description = "core.cognition: may import only what it already imports; every new edge is an edit here."
 
@@ -29,6 +29,8 @@ include_rules = [
     "+core.fsw",
     "+core.governance",
     "+core.governance_context",
+    # The rule her readings by meaning share, for finding a question asked again in other words.
+    "+core.intent.capability_by_meaning",
     "+core.introspection",
     "+core.knowledge",
     "+core.language",
@@ -36,7 +38,10 @@ include_rules = [
     "+core.memory",
     "+core.metacognition",
     "+core.perception",
+    # What she asks her sources as she goes (asking_her_sources.py): her own model, and the web in her own browser.
+    "+core.rebuilding.her_model",
     "+core.runtime",
+    "+core.search.engines_in_her_browser",
     "+core.security",
     "+core.sim",
     "+core.skills",
