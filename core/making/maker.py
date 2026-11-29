@@ -251,6 +251,8 @@ class _Maker:
         #: How many times it has been tried, and what her sources said of each failure they were asked about.
         self._trials = 0
         self._consulted_by: dict[str, Any] = {}
+        #: The ways it was written that it has been written better from, or tried to be.
+        self._written_better: set[str] = set()
         self.at_its_end = False
         self.began = time.monotonic()
 
@@ -449,6 +451,39 @@ class _Maker:
         said = await self.ask(f"{told}\n\n" + (f"Painted as its icon, and it could not be told what it was: {'; '.join(tried)}\n\n" if tried else "") + "What one thing would it be known by?", KnownBy, 200)
         return said.thing if isinstance(said, KnownBy) else ""
 
+    async def written_better(self) -> None:
+        """What holds every check, written better without changing what it does, once for each way it is written: kept only where
+        every check still holds, nothing measured of how well it is written is worse, and something is better
+        (core/making/how_well_written.py). Bryan, 29 November 2026: "How can a mend be better. More sophisticated. Deeper. More
+        polished." A program that holds every check and is one long function with its numbers unnamed is hard to mend the next
+        time something is asked of it."""
+        from core.making.how_well_written import how_well_written, what_to_write_better
+
+        design = self.design
+        code = self.parts.code()
+        if design is None or design.kind not in {"app", "game"} or not self.parts.functions or self.trial.failing() or _sha(code) in self._written_better:
+            return
+        self._written_better.add(_sha(code))
+        before, began = how_well_written(self.parts.functions), time.monotonic()
+        self.work.step("Writing it better, without changing what it does")
+        said = await self.write(f"It is written as:\n```js\n{code}\n```\n\nEvery check of it holds. {what_to_write_better(self.parts.functions)}\n\n"
+                                "Say in a sentence or two what you make better, then write it better without changing anything it does: a name for "
+                                "what each number in how it goes means, what is written more than once written once, and a long function split into "
+                                f"functions that each do one thing. Then {self._how_to_change()}.", CODE_TOKENS, given=self._given())
+        parts = self.parts.copy()
+        if not self._written(said, "written better", parts):
+            return
+        trial = await self.tried(parts, "Trying it written better")
+        after = how_well_written(parts.functions)
+        kept = not trial.failing() and after.better_than(before)
+        get_kept().attempted(kind=design.kind, way="written better", against="how well it is written", kept=kept, seconds=time.monotonic() - began)
+        if kept:
+            self.parts, self.trial = parts, trial
+            self.work.says(f"Written better, and every check still holds: where {before.said()}, now {after.said()}.")
+            await self.kept()
+        else:
+            self.work.says("Written better, it was not: " + ("something failed that held" if trial.failing() else f"{after.said()}, where {before.said()}") + ". It is as it was.")
+
     async def something_to_play_for(self) -> None:
         """Where nothing the player does comes to more than leaving it alone, what is wrong is its design and not its code: the
         design is gone back to, once, with what playing it showed, and what that changes is built in and kept only where it
@@ -540,6 +575,7 @@ class _Maker:
         await self.with_what_was_painted()
         await self.worked_out_another_way()
         await self.finished()
+        await self.written_better()
         await self.her_own_that_do_not_hold_let_go()
         await self.looked_at_by_her()
 

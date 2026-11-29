@@ -158,3 +158,49 @@ def test_each_test_says_which_functions_it_ran_and_the_fault_is_found_where_the_
     assert [r.name for r in trial.rules if not r.ok] == ["a puddle far off is not touched"]
     assert maker.where_the_fault_is(trial)[0][0] == "touches"
     assert "Where the fault likeliest is" in maker._where_it_is_told(trial) and "touches (1.00)" in maker._where_it_is_told(trial)
+
+
+def test_how_well_a_program_is_written_is_measured_where_it_is_hard_to_read_or_change():
+    from core.making.how_well_written import how_well_written, what_to_write_better
+
+    tangled = {"initial": "initial() { return { x: 480, speed: 300 }; }",
+               "update": "update(s, e) {\n  const h = s.hero;\n  if (e.held.ArrowLeft) { if (s.x > 40) { s.x -= 300 * e.dt; } }\n"
+                         "  if (e.held.ArrowRight) { if (s.x < 920) { s.x += 300 * e.dt; } }\n  s.speed = Math.min(s.speed + 15 * e.dt, 900);\n}",
+               "draw": "draw(s, g) { g.circle(s.x, 500, 22, '#a85'); }"}
+    got = how_well_written(tangled)
+    # The numbers of how it goes are counted, and not where things are drawn or how it begins; a name given is not work done twice.
+    assert (got.longest_is, got.unnamed, got.repeated, got.deepest) == ("update", 6, 0, 3)
+    plain = {**tangled, "BEFORE_SPEED": "const SPEED = 300",
+             "update": "update(s, e) {\n  const way = (e.held.ArrowRight ? 1 : 0) - (e.held.ArrowLeft ? 1 : 0);\n  s.x = this.within(s.x + way * SPEED * e.dt);\n}"}
+    assert not how_well_written(tangled).better_than(how_well_written(tangled))
+    told = what_to_write_better(tangled)
+    assert "Numbers with no name in how it goes: 300 in update" in told and "its longest function, update" in told
+
+
+@pytest.mark.parametrize("better", [True, False])
+def test_what_holds_every_check_is_written_better_and_kept_only_where_it_is(tmp_path, kept, monkeypatch, better):
+    made = _maker(tmp_path)
+    made.parts = maker.Parts({"initial": "initial() { return { x: 0 }; }", "update": "update(s, e) { if (e.held.ArrowLeft) { if (s.x > 40) { s.x -= 300 * e.dt; } } }"})
+    made.trial = Trial(rules=[Result("it moves", True)])
+    rewritten = ("update(s, e) { if (e.held.ArrowLeft) s.x = Math.max(EDGE, s.x - SPEED * e.dt); }" if better else
+                 "update(s, e) { if (e.held.ArrowLeft) { if (s.x > 40) { if (s.x > 41) { s.x -= 300 * e.dt; } } } }")
+
+    async def write(prompt, n, **_how):
+        assert "Every check of it holds" in prompt
+        return f"Named its numbers.\n```js\nconst EDGE = 40;\nconst SPEED = 300;\n({{ {rewritten} }})\n```"
+
+    async def tried(parts=None, what="", *, quiet=False):
+        return Trial(rules=[Result("it moves", True)])
+
+    async def kept_it():
+        return tmp_path / "index.html"
+
+    made.write = write
+    monkeypatch.setattr(made, "tried", tried)
+    monkeypatch.setattr(made, "kept", kept_it)
+    asyncio.run(made.written_better())
+    assert (made.parts.functions["update"] == rewritten) is better
+    assert kept.how_each_way_has_gone("game")["written better|how well it is written"][:2] == (1, int(better))
+    # Once for each way it is written; and what is written again as it is, is no try.
+    asyncio.run(made.written_better())
+    assert kept.how_each_way_has_gone("game")["written better|how well it is written"][0] == 1
