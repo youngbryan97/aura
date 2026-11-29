@@ -159,3 +159,32 @@ def test_where_nothing_is_read_for_a_generation_that_asked_it_says_why(caplog, m
     assert "its layer's tap was never called" in said
     assert "each in an observation pass" in said
     assert "none came back with what she wrote" in said
+
+
+def test_where_the_worker_says_how_long_the_prompt_is_drafted_passes_do_not_hide_its_end() -> None:
+    """LIVE 29 November 2026 every mend's record had the prompt's end unknown: what she writes for code is checked
+    several tokens a pass, so no pass of one token ever marked writing begun."""
+    rng = np.random.default_rng(3)
+    recorder = hms.StateRecorder(35, np.zeros((0, 0), np.float32))
+    recorder.begin(True)
+    recorder.prompt_of(9)
+    chunks = [rng.standard_normal((1, n, WIDTH)).astype(np.float32) for n in (5, 4, 3, 3, 2)]
+    for h in chunks:
+        recorder.take(h)
+    state = recorder.ended()
+    both = hms.states_of(state)
+    assert np.allclose(both[0], chunks[1][0, -1], atol=1e-2) and np.allclose(both[1], chunks[-1][0, -1], atol=1e-2)
+    # A second attempt reads the prompt again: its end is the second's.
+    recorder.begin(True)
+    recorder.prompt_of(9)
+    recorder.take(chunks[0])
+    recorder.prompt_of(4)
+    recorder.take(chunks[1])
+    recorder.take(chunks[2])
+    assert np.allclose(hms.states_of(recorder.ended())[0], chunks[1][0, -1], atol=1e-2)
+    # Passes that do not meet the count leave it unknown rather than guessed.
+    recorder.begin(True)
+    recorder.prompt_of(8)
+    for h in chunks[:3]:
+        recorder.take(h)
+    assert np.isnan(hms.states_of(recorder.ended())[0]).all()

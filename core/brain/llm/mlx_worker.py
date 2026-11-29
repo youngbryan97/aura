@@ -4572,6 +4572,12 @@ class _HerModelState:
             module.begun(job)
 
     @classmethod
+    def prompt_of(cls, tokens: int) -> None:
+        module = sys.modules.get(cls._NAME)
+        if module is not None:
+            module.prompt_of(tokens)
+
+    @classmethod
     def ended(cls) -> dict[str, Any] | None:
         module = sys.modules.get(cls._NAME)
         return module.ended() if module is not None else None
@@ -7697,6 +7703,9 @@ def _mlx_worker_loop(
                                         if not isinstance(gen_prompt, str)
                                         else prompt_token_count
                                     )
+                                    # Where her model will have read the prompt, for a reading of its state there.
+                                    if job.get("record_her_state"):
+                                        _her_model_state.prompt_of(prefill_tokens)
                                     prefill_step_size = _runtime_prefill_step_size(model_path)
                                     clean_kwargs["prefill_step_size"] = prefill_step_size
                                     # The next turn shares what comes before the readings made for this one; a pass

@@ -14,8 +14,10 @@ what is kept. What is left is what her model computed, less the pushes themselve
 pushes is not taken out by this: the unsteered control in the experiment of coupling is what measures that.
 
 Two states are kept: where it had read what it was given (the last token of the prompt, read before the first token it
-wrote), and where it stopped. A pass of more than one token after it began writing (a speculative draft checked) leaves the
-first unknown, and it is kept as unknown.
+wrote), and where it stopped. The worker says how many tokens it feeds her model before the first it writes, and the pass
+that feeds the last of them is where the prompt was read: what she writes may be checked several tokens a pass (drafts
+taken from the prompt), so a pass's length does not tell reading from writing. Where the worker does not say, the first
+pass of one token marks writing begun; and where the passes do not meet the count, the prompt's end is kept as unknown.
 
 The worker half (``attach``, ``begun``, ``ended``) runs in her model's worker; the half that asks and keeps runs where her
 work is done, and the two meet in the generation request (``record_her_state``) and its result (``her_state``).
@@ -175,16 +177,30 @@ class StateRecorder:
         self._unclear = False
         self._passes = 0
         self._passed_by = 0
+        #: The tokens fed to her model before the first it writes, where the worker said; and how many it has been fed.
+        self._prompt_tokens: int | None = None
+        self._fed = 0
+        self._prompt_pass: Any = None
         #: Why the last generation that asked brought nothing back, for the log that says so.
         self.why_none = ""
 
     def begin(self, recording: bool) -> None:
         self._recording = bool(recording)
-        self._prompt_end = self._last = None
+        self._prompt_end = self._last = self._prompt_pass = None
         self._last_length = 0
         self._writing = self._unclear = False
         self._passes = self._passed_by = 0
+        self._prompt_tokens, self._fed = None, 0
         self.why_none = ""
+
+    def prompt_of(self, tokens: int) -> None:
+        """An attempt at the generation begins, feeding ``tokens`` before the first it writes: what was kept of the
+        prompt's end before (an earlier attempt's) is let go."""
+        if not self._recording:
+            return
+        self._prompt_tokens, self._fed = max(0, int(tokens)), 0
+        self._prompt_end = self._prompt_pass = None
+        self._writing = self._unclear = False
 
     def take(self, h: Any) -> None:
         """A pass's stream at this layer, before this layer's injection. Kept by reference: nothing here waits on it."""
@@ -199,6 +215,18 @@ class StateRecorder:
         except (AttributeError, IndexError, TypeError):
             return
         self._passes += 1
+        if self._prompt_tokens is not None:
+            if self._prompt_pass is not None:
+                # The pass that read the prompt's end is computed by now, or nearly: read once here, a wait of less than
+                # a pass once a generation, and let go, with the chunk of the prompt it holds.
+                self._prompt_end, self._prompt_pass = self._as_kept(self._prompt_pass), None
+            before, self._fed = self._fed, self._fed + length
+            if before < self._prompt_tokens <= self._fed:
+                # Read at the next pass: reading it now would wait on this one before it is built.
+                self._prompt_pass = last if self._fed == self._prompt_tokens else None
+                self._writing = True
+            self._last, self._last_length = last, length
+            return
         if length == 1 and not self._writing:
             # The first pass of one token feeds back the first token written: the pass before it, of more than one, read
             # the end of the prompt. (A prompt whose last chunk was one token, one in a prefill step's worth, is taken for
@@ -222,8 +250,11 @@ class StateRecorder:
                              if self._passed_by else "its layer's tap was never called")
             return None
         written_end = self._as_kept(self._last)
-        prompt_end = self._prompt_end if self._writing and not self._unclear else None
-        self._prompt_end = self._last = None
+        if self._prompt_tokens is not None:
+            prompt_end = self._as_kept(self._prompt_pass) if self._prompt_pass is not None else self._prompt_end
+        else:
+            prompt_end = self._prompt_end if self._writing and not self._unclear else None
+        self._prompt_end = self._last = self._prompt_pass = None
         if written_end is None:
             self.why_none = "its state could not be read back from the model"
             return None
@@ -276,6 +307,12 @@ def begun(job: Mapping[str, Any]) -> None:
     """A generation begins in her worker: its state is read where it asks for it, and nobody else's is."""
     if _RECORDER is not None:
         _RECORDER.begin(bool(job.get("record_her_state")))
+
+
+def prompt_of(tokens: int) -> None:
+    """The worker begins an attempt at the generation that asked, feeding ``tokens`` before the first it writes."""
+    if _RECORDER is not None:
+        _RECORDER.prompt_of(tokens)
 
 
 def ended() -> dict[str, Any] | None:
