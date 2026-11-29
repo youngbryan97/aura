@@ -1484,13 +1484,17 @@ class HowThePiecesMove:
     def royal(self, kind: str) -> bool:
         """Whether the game keeps this kind safe: left open by moves it withheld and almost never by moves it offered,
         and more often than any other kind; or left open by (nearly) every move it refused that the kind's own going
-        does not explain, at least twice. Never a kind seen taken with the game going on after: that is the one thing a
-        piece the game keeps safe cannot be, and it outweighs counts that a misreading of the board can inflate. LIVE 21
-        November 2026 her record of En Croissant's board, kept through misreadings since mended, held the pawns' kind as
-        the one to keep safe, and she called nearly every move an attack on it."""
-        if self.taken_and_played_on.get(kind, 0):
-            return False
+        does not explain, at least twice. Never a kind seen taken with the game going on after, unless that was seen
+        as rarely, against the times it was seen kept off squares the other side could take on, as a misreading is:
+        being taken is the one thing a piece the game keeps safe cannot be, and it outweighs counts that a misreading
+        of the board can inflate, but a misread take is a misreading too. LIVE 21 November 2026 her record of En
+        Croissant's board, kept through misreadings since mended, held the pawns' kind as the one to keep safe, and she
+        called nearly every move an attack on it. LIVE 29 November 2026 her king had been seen taken once and kept off
+        attacked squares 864 times, and was not royal: nothing she could do was check, no piece of hers was pinned, and
+        at full strength she took a pawn with her queen where the knight that was to take back could not move."""
         kept_off = self.kept_off_attacked.get(kind, 0)
+        if self.taken_and_played_on.get(kind, 0) > AGAINST_AT_MOST * kept_off:
+            return False
         if kept_off >= ROYAL_AFTER and self.went_onto_attacked.get(kind, 0) <= AGAINST_AT_MOST * kept_off and all(
                 other == kind or count < kept_off or self.went_onto_attacked.get(other, 0) > AGAINST_AT_MOST * count
                 for other, count in self.kept_off_attacked.items()):

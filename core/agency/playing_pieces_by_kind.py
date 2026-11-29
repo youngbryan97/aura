@@ -931,6 +931,10 @@ class _Rehearsing:
             # look searched are kept by each kind's name, and a kind read since does not unsettle them.
             fresh.lengths = list(kept.lengths)
             fresh.looked_at_longer = kept.looked_at_longer
+            # Her points against the world's other player are its, not her weights': where her results there vary is
+            # where she begins again. A keep on trial is not carried: the weights it would put back are of the game
+            # she held before.
+            fresh.results_vary = dict(getattr(kept, "results_vary", None) or {})
         return fresh
 
     def moves_left(self, made: int) -> int:

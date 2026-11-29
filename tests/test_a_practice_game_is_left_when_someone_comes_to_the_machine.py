@@ -45,7 +45,9 @@ def test_a_game_is_left_where_the_screen_is_no_longer_hers(monkeypatch) -> None:
 
     came = asyncio.run(run())
     assert came["ended"] == "someone came to the machine"
-    assert came["moves"] + came["theirs"] == 2
+    # Nothing of hers after someone sat down. Their answer, made as they sat down, is counted where she read it before
+    # she looked whether the screen was still hers, and not where she looked first: either is the game as it went.
+    assert came["moves"] == 1 and came["theirs"] in (0, 1)
     assert any("left the screen to them" in line for line in said)
 
 

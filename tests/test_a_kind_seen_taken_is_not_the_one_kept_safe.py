@@ -44,3 +44,35 @@ def test_a_kind_she_no_longer_reads_is_nothing_a_piece_becomes() -> None:
     learned.became_at = {"P": {7: {"14": 1, "K": 1}}}  # each seen on the far row
     learned.seen.setdefault("14", {})
     assert learned.family().kinds["P"].becomes == ("K",)
+
+
+def test_one_misread_take_does_not_unseat_a_kind_kept_safe_hundreds_of_times() -> None:
+    """LIVE 29 November 2026 her king had been seen taken with the game going on once, and kept off squares the other
+    side could take on 864 times, going onto one 13 times. It was not royal, so nothing was check and nothing pinned."""
+    learned = HowThePiecesMove.from_the_start(8, 8, START)
+    learned.kept_off_attacked = {"K": 864, "P": 1256}
+    learned.went_onto_attacked = {"K": 13, "P": 3207}
+    learned.taken_and_played_on = {"K": 1, "P": 302}
+    assert learned.royal("K") and not learned.royal("P")
+    assert learned.family().kinds["K"].royal
+    # Seen taken as often as a misreading is not, it is not the kind kept safe.
+    learned.taken_and_played_on["K"] = 87
+    assert not learned.royal("K")
+
+
+def test_her_points_against_the_other_player_outlive_a_change_in_what_she_keeps_safe() -> None:
+    from types import SimpleNamespace
+
+    from core.agency.playing_pieces_by_kind import _Rehearsing
+    from core.agency.what_a_kind_is_worth import a_first_rehearsal
+
+    learned = HowThePiecesMove.from_the_start(8, 8, START)
+    learned.kept_off_attacked, learned.went_onto_attacked = {"K": 864}, {"K": 13}
+    family = learned.family()
+    kept = a_first_rehearsal(family)
+    kept.royal, kept.results_vary = [], {"24.0": [0.0, 0.0]}
+    kept.on_trial = {"setting": 24.0, "before": [0.0], "after": [], "weights_before": {}}
+    holder = SimpleNamespace(rehearsal=kept)
+    fresh = _Rehearsing.fitted_to(holder, family)
+    assert fresh is not kept and fresh.royal == ["K"]
+    assert fresh.results_vary == {"24.0": [0.0, 0.0]} and not fresh.on_trial
