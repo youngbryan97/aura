@@ -94,6 +94,9 @@ LINES_AT_A_TIME = 16
 PLAY_MATTERS = "how it is played changes how it goes"
 #: How many rules are tested again at once, and how many of the ways a search finds are tried whole.
 A_FEW_RULES, BELIEVED = 6, 6
+#: How many of the changes a search found that leave less wrong her model reads, the best first, for one that does what the
+#: program is for: half of those tried whole.
+SENSE_READ = BELIEVED // 2
 
 
 @dataclass
@@ -977,7 +980,7 @@ class _Maker:
         before, had = self._wrong(self.trial), {r.name for r in failing}
         # What fails of a check of any program, more of it than did: a mend of one thing is not to be another of the same.
         amiss = {r.name: r.got for r in self.trial.generic if not r.ok}
-        best: tuple[tuple[int, float], Parts, Trial, Any] | None = None
+        better: list[tuple[tuple[int, float], Parts, Trial, Any]] = []
         for mend in sorted(likely, key=lambda m: not is_believed(m, found))[:BELIEVED]:
             parts = self._with_code(made_python(code, mend.way) if python else made_with(code, mend.way))
             if parts is None:
@@ -990,16 +993,18 @@ class _Maker:
                 continue
             if any(not r.ok and r.got < amiss.get(r.name, r.got) for r in trial.generic):
                 continue
-            if wrong < (best[0] if best else before) and not now - had and borne_out:
-                best = (wrong, parts, trial, mend)
+            if wrong < before and not now - had and borne_out:
+                better.append((wrong, parts, trial, mend))
             else:
                 get_kept().tried(mend.way.sort, kept=False)
-            if best is not None and not best[2].failing():
+        # The best of them that her model reads as doing what the program is for: where the best only fits its tests, the next.
+        best: tuple[tuple[int, float], Parts, Trial, Any] | None = None
+        for one in sorted(better, key=lambda b: b[0])[:SENSE_READ]:
+            if await self._makes_sense(one[1], mend=one[3].way.says):
+                best = one
                 break
+            get_kept().tried(one[3].way.sort, kept=False)
         if best is None:
-            return False
-        if not await self._makes_sense(best[1], mend=best[3].way.says):
-            get_kept().tried(best[3].way.sort, kept=False)
             return False
         _how, self.parts, trial, mend = best
         get_kept().tried(mend.way.sort, kept=True)

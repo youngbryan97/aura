@@ -299,3 +299,38 @@ def test_a_mend_that_gains_nothing_whole_is_tried_a_place_at_a_time(tmp_path, mo
     assert got is not None
     parts, trial = got
     assert parts.functions["update"] == "update(s, e) {\n  s.t += e.dt;\n  s.lost = s.hit;\n  s.x = 0;\n}" and trial.failing() == []
+
+
+def test_where_the_best_change_a_search_found_only_fits_its_tests_the_next_best_is_read(tmp_path, monkeypatch):
+    from core.making.many_ways import Way
+    from core.making.searching import Found, Mend
+
+    made = _maker(tmp_path, _Model())
+    made.parts = maker.Parts({"update": "update(s, e) { s.lost = false; s.t += e.dt; }"})
+    made.trial = Trial(rules=[Result("a puddle touched ends it", False), Result("time goes on", True), Result("the hedgehog rolls", False)])
+    ways = {"fits": "update(s, e) { s.lost = false || s.t > 0; s.t += e.dt; s.rolls = 1; }", "right": "update(s, e) { s.lost = s.hit; s.t += e.dt; }"}
+
+    async def search(*_a, **_k):
+        return Found(mends=[Mend(Way(n, 0, "swap", 0, 0, "", 0, name), ("a puddle touched ends it",)) for n, name in enumerate(ways)], tried=2)
+
+    async def tried(parts=None, what="", *, quiet=False):
+        code = (parts or made.parts).functions["update"]
+        return Trial(rules=[Result("a puddle touched ends it", "s.lost = s.hit" in code or "||" in code), Result("time goes on", True),
+                            Result("the hedgehog rolls", "s.rolls" in code)])
+
+    read = []
+
+    async def makes_sense(parts, *, mend):
+        read.append(mend)
+        return mend == "right"
+
+    from core.making import what_has_worked
+
+    monkeypatch.setattr(maker, "get_kept", lambda: what_has_worked.Kept(tmp_path / "kept" / "what_has_worked.json"))
+    monkeypatch.setattr(maker, "search", search)
+    monkeypatch.setattr(maker, "made_with", lambda code, way: "({ " + ways[way.says] + " })")
+    monkeypatch.setattr(maker, "is_believed", lambda m, f: True)
+    monkeypatch.setattr(made, "tried", tried)
+    monkeypatch.setattr(made, "_makes_sense", makes_sense)
+    assert asyncio.run(made._a_searched_mend(made.trial.failing())) is True
+    assert read == ["fits", "right"] and made.parts.functions["update"] == ways["right"]
