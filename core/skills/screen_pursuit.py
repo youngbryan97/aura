@@ -978,6 +978,9 @@ async def pursue_on_screen(
                 "needs_person": "nothing is in front of me but my own window, so I need to be told where to do it"}
     awake_from_here = None
     if not resume:
+        from .screen_pursuit_a_setting import her_practice_begins_from_the_opening
+
+        await her_practice_begins_from_the_opening(target_app)
         _seam_early_response, awake_from_here = await _set_out(
             goal=goal, target_app=target_app, move_keys=move_keys, narrate=narrate, ends_at=ends_at,
         )

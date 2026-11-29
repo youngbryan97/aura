@@ -83,3 +83,29 @@ async def test_her_time_running_out_puts_away_a_practice_game_and_keeps_one_aske
     else:
         # A game somebody asked for is kept to be gone on with, as before.
         assert closed == [] and came.get("resume_target") == window.owner
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("practice", [True, False])
+async def test_a_practice_pursuit_begins_from_its_application_as_it_opens(monkeypatch, practice) -> None:
+    """LIVE 29 November 2026 a game left half played when someone came to the machine was still open at the next
+    practice game. A pursuit somebody asked for meets the application as it stands, as before."""
+    closed: list[str] = []
+
+    async def close_app(name):
+        closed.append(name)
+        return SimpleNamespace(success=True)
+
+    monkeypatch.setattr("core.capabilities.host_automation.get_host_automation",
+                        lambda: SimpleNamespace(close_app=close_app))
+    marked = FOR_HER_PRACTICE.set(practice)
+    try:
+        from core.skills.screen_pursuit_a_setting import her_practice_begins_from_the_opening
+
+        began = await her_practice_begins_from_the_opening("A Board App")
+    finally:
+        FOR_HER_PRACTICE.reset(marked)
+    assert began is practice and closed == (["A Board App"] if practice else [])
+    import inspect
+
+    assert "her_practice_begins_from_the_opening(target_app)" in inspect.getsource(pursuit.pursue_on_screen)

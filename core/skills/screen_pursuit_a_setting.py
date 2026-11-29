@@ -26,8 +26,8 @@ from typing import Any
 
 logger = logging.getLogger("Aura.ScreenPursuit.ASetting")
 
-__all__ = ["FOR_HER_PRACTICE", "numbers_beside_labels", "set_what_the_goal_sets", "settings_shown",
-           "settings_the_goal_sets", "with_what_she_puts_back", "without_its_settings"]
+__all__ = ["FOR_HER_PRACTICE", "her_practice_begins_from_the_opening", "numbers_beside_labels", "set_what_the_goal_sets",
+           "settings_shown", "settings_the_goal_sets", "with_what_she_puts_back", "without_its_settings"]
 
 #: Set while a game of her own practice is pursued: what it changes is to be put back for the person's next game.
 FOR_HER_PRACTICE: contextvars.ContextVar[bool] = contextvars.ContextVar("for_her_practice", default=False)
@@ -412,3 +412,25 @@ def _came_of_it(label: str, good: bool) -> None:
     heard = _HEARD.get()
     if heard is not None:
         came_of_it(heard, label, good)
+
+
+async def her_practice_begins_from_the_opening(target_app: str) -> bool:
+    """A pursuit of her own practice begins from its application as it opens: the application is closed here, and her
+    first look starts it again. Whatever was left in it (a game left when someone came to the machine, or when her
+    time ran out, a finished game, a menu) is not what she came for, and nobody is using it, since she practises only
+    when nobody is at the machine. LIVE 29 November 2026 a game left half played was still open at the next practice
+    game, whose 14 minutes went on finding no move on it and no way on to another. Whether it was closed."""
+    if not target_app or not FOR_HER_PRACTICE.get():
+        return False
+    try:
+        from core.capabilities.host_automation import get_host_automation
+
+        receipt = await get_host_automation().close_app(target_app)
+    # not a failure: an application that cannot be closed is met as it stands, as before.
+    except (ImportError, AttributeError, RuntimeError, TypeError, ValueError, OSError) as why:
+        logger.info("%r was not closed before her practice began: %s", target_app, why)
+        return False
+    closed = bool(getattr(receipt, "success", False) or getattr(receipt, "ok", False))
+    if closed:
+        logger.info("closed %r, so her practice begins from it as it opens", target_app)
+    return closed
