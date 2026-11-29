@@ -1,0 +1,116 @@
+"""She learns from every mend, kept or not: how each way of mending goes against each sort of failure and for how long, what
+was tried and made things worse, and which questions to her sources went into mends that were kept.
+
+Bryan, 29 November 2026: "The mends kept and not kept ... are a great chance to learn what works, what doesnt, what to look for,
+what to not look for ... how to improve future mends and searches ... Better questions about how to fix, what to fix, why
+something fails". MEASURED that day over her kept works: a search kept 21% of what it tried in 20 seconds, small edits 8% in 71,
+and her model's mends 11% in 85.
+"""
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from core.making import maker, what_has_worked
+from core.making.design import Control, Design, Rule
+from core.making.trying import Result, Trial
+from core.understanding.workbench import Work
+
+
+@pytest.fixture
+def kept(tmp_path, monkeypatch):
+    record = what_has_worked.Kept(tmp_path / "what_has_worked.json")
+    monkeypatch.setattr(maker, "get_kept", lambda: record)
+    return record
+
+
+@pytest.fixture
+def near(monkeypatch):
+    """Her encoder, as words shared: enough to tell one failure from another here."""
+    import core.cognition.evidence_relevance as relevance
+
+    def vectors(texts):
+        words = sorted({w for t in texts for w in str(t).lower().split()})
+        return [[float(w in str(t).lower().split()) for w in words] for t in texts]
+
+    monkeypatch.setattr(relevance, "vectors_if_ready", vectors)
+
+
+def test_the_way_that_keeps_most_for_its_time_is_tried_first(kept):
+    for _ in range(9):
+        kept.attempted(kind="game", way="small edits", against="a rule of its own", kept=False, seconds=70)
+    kept.attempted(kind="game", way="small edits", against="a rule of its own", kept=True, seconds=70)
+    for _ in range(4):
+        kept.attempted(kind="game", way="searched", against="a rule of its own", kept=True, seconds=20)
+    assert kept.first_ways("game", "a rule of its own", ["small edits", "her own", "searched"]) == ["searched", "her own", "small edits"]
+    # Another sort of failure has a record of its own: nothing is known of it yet, and the order is as given.
+    assert kept.first_ways("game", "it is drawn", ["small edits", "searched"]) == ["small edits", "searched"]
+    assert kept.how_each_way_has_gone("game")["searched|a rule of its own"] == (4, 4, 80.0)
+
+
+def test_what_was_tried_and_not_kept_is_told_to_the_mending_of_failures_like_it(kept, near):
+    kept.attempted(kind="game", way="written by her model", against="a rule of its own", kept=False, seconds=80,
+                   why="apples are collected when the hedgehog touches them", says="moved the hedgehog down each tick", broke=["it is drawn"])
+    kept.attempted(kind="game", way="written by her model", against="a rule of its own", kept=False, seconds=80,
+                   why="the lamp goes out at night", says="dimmed the lamp")
+    kept.attempted(kind="game", way="written by her model", against="a rule of its own", kept=False, seconds=80,
+                   why="a boat that reaches the rocks sinks", says="sank every boat")
+    kept.attempted(kind="game", way="written by her model", against="a rule of its own", kept=True, seconds=80,
+                   why="apples are collected when touched", says="kept, so not told as gone wrong")
+    like = kept.went_wrong_like("game", "apples are not collected when the hedgehog touches them")
+    assert like == ["apples are collected when the hedgehog touches them: moved the hedgehog down each tick (it broke it is drawn)"]
+
+
+def test_the_questions_that_helped_are_found_for_failures_like_them(kept, near):
+    kept.asked(kind="app", why="a clash of two dinners is not shown", question="How do calendars show two things at once?", source="web", helped=True)
+    kept.asked(kind="app", why="a clash of two dinners is not shown", question="What is a dinner?", source="library", helped=False)
+    kept.asked(kind="app", why="the total of a bill is wrong", question="How is a bill split?", source="her model", helped=True)
+    kept.asked(kind="app", why="a run is not saved in its week", question="When does a week begin?", source="web", helped=True)
+    assert kept.questions_like("app", "a clash of two meetings is not shown") == ["How do calendars show two things at once?"]
+    assert kept.sources("app") == {"web": (2, 2), "library": (1, 0), "her model": (1, 1)}
+
+
+def _maker(tmp_path) -> maker._Maker:
+    async def nothing(*_a, **_k):
+        return None
+
+    made = maker._Maker("roll", ask=nothing, write=nothing, work=Work("w", "roll"), folder=tmp_path, browser=None)
+    made.design = Design(name="Roll", kind="game", about="Roll.", rules=[Rule(says="a puddle ends it")], state={"x": 0},
+                         controls=[Control(input="ArrowLeft", does="left")])
+    made.trial = Trial(rules=[Result("a puddle ends it", False, "it went on")])
+    return made
+
+
+def test_the_cheap_ways_are_tried_in_the_order_that_keeps_most_and_each_try_is_kept_with_how_it_went(tmp_path, kept, monkeypatch):
+    for _ in range(3):
+        kept.attempted(kind="game", way="her own", against="a rule of its own", kept=True, seconds=10)
+    made = _maker(tmp_path)
+    order = []
+
+    def a_way(name, keeps, tries=True):
+        async def way(_failing):
+            order.append(name)
+            if tries:
+                made._trials += 1
+            return keeps
+        return way
+
+    monkeypatch.setattr(made, "_her_own_mend", a_way("her own", False))
+    monkeypatch.setattr(made, "_a_searched_mend", a_way("searched", False, tries=False))
+    monkeypatch.setattr(made, "_small_edits", a_way("small edits", True))
+    assert asyncio.run(made._the_ways_that_keep_most_first(made.trial.failing())) is True
+    assert order == ["her own", "searched", "small edits"]
+    gone = kept.how_each_way_has_gone("game")
+    # A way that tried nothing is no try of it.
+    assert gone["her own|a rule of its own"][:2] == (4, 3) and "searched|a rule of its own" not in gone and gone["small edits|a rule of its own"][:2] == (1, 1)
+
+
+def test_a_mend_written_with_what_her_sources_said_keeps_each_question_with_whether_it_was_kept(tmp_path, kept):
+    from core.making.consulting import Consulted, Said
+
+    made = _maker(tmp_path)
+    made._consulted_by["a puddle ends it"] = Consulted(["How do runners end?"], [Said("How do runners end?", "web", "a page", "On contact."),
+                                                                               Said("", "her model", "asked", "End it on contact.")])
+    made._sources_came_to(made.trial.rules[0], kept=True)
+    assert kept.sources("game") == {"web": (1, 1), "her model": (1, 1)}

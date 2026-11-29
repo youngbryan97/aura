@@ -247,6 +247,9 @@ class _Maker:
         self._rewritten = ""
         #: Whether its design has been gone back to for want of anything the player does mattering.
         self._redesigned = False
+        #: How many times it has been tried, and what her sources said of each failure they were asked about.
+        self._trials = 0
+        self._consulted_by: dict[str, Any] = {}
         self.at_its_end = False
         self.began = time.monotonic()
 
@@ -334,13 +337,15 @@ class _Maker:
             return self._consulted_on[rule]
         self.work.step(f"Asking her library, the web and her own model about: {rule[:90]}")
         about = f"Making {self.design.name}: {self.design.about}\nThis of it is not so yet, and mends have not made it so: {rule}\nWhy, as trying it shows: {failing.why[:400]}"
+        helped = await asyncio.to_thread(get_kept().questions_like, self.design.kind, f"{failing.name}: {failing.why}")
         try:
-            consulted = await consult(about, ask=self.ask, write=self.write, advice_on=about)
+            consulted = await consult(about, ask=self.ask, write=self.write, advice_on=about, helped=helped)
         except (OSError, RuntimeError, ValueError, TypeError) as why:
             self.work.trouble(f"Her sources could not be asked ({type(why).__name__}).")
             consulted = None
         if consulted is not None and consulted.said:
             self.work.happened("consulted", asked=consulted.asked, said=[{"question": s.question, "source": s.source, "where": s.where, "text": s.text} for s in consulted.said])
+            self._consulted_by[rule] = consulted
         self._consulted_on[rule] = f"\n{consulted.reading()}\n" if consulted is not None and consulted.said else ""
         return self._consulted_on[rule]
 
@@ -771,6 +776,7 @@ class _Maker:
     async def tried(self, parts: Parts | None = None, what: str = "Trying it", *, quiet: bool = False) -> Trial:
         design, parts = self.design, parts or self.parts
         assert design is not None
+        self._trials += 1
         if design.kind == "tool":
             trial = await try_tool(self.whole(parts), self.language(), [Case.model_validate(c) for c in parts.cases])
         elif design.kind == "site":
@@ -835,16 +841,19 @@ class _Maker:
                 continue
             if await self._tested_again(failing):
                 continue
-            if await self._a_searched_mend(failing) or await self._her_own_mend(failing) or await self._small_edits(failing):
+            if await self._the_ways_that_keep_most_first(failing):
                 nothing_gained = 0
                 continue
             # Her model's state as it wrote the mend is kept with whether the mend, as written, made less wrong: from that
             # record she may learn to read, in her model's own state, what will come of what it writes
             # (core/consciousness/her_model_state.py).
+            began, first = time.monotonic(), self._first_to_mend(failing)
             with her_state_asked_for() as her_state:
                 parts = await self._a_mend(failing, warm=0.2 + 0.3 * nothing_gained)
+            way = "with her sources" if rule_of(first[0].name) in self._consulted_by and 0.2 + 0.3 * nothing_gained > 0.2 else "written by her model"
             if parts is None:
                 nothing_gained += 1
+                self._attempted(way, failing, kept=False, began=began)
                 continue
             trial = await self.tried(parts, "Trying the mend")
             before, after = self._wrong(self.trial), self._wrong(trial)
@@ -853,6 +862,10 @@ class _Maker:
             if after >= before and (better := await self._the_best_of(parts, before)) is not None:
                 parts, trial = better
                 after = self._wrong(trial)
+            self._attempted(way, failing, kept=after < before, began=began, says=self._said_of_it,
+                            broke=[r.name for r in trial.failing() if r.name not in {f.name for f in failing}])
+            if way == "with her sources":
+                self._sources_came_to(first[0], kept=after < before)
             if after < before:
                 self.work.says(f"Kept: {len(failing)} things failed before it and {len(trial.failing())} do now"
                                + (", and what was underneath them is put right." if len(trial.failing()) >= len(failing) else "."))
@@ -867,6 +880,46 @@ class _Maker:
                            if any(r.name not in {f.name for f in failing} for r in trial.failing()) else ""))
                 for r in failing:
                     self._tried_for.setdefault(r.name, []).append(f"{self._said_of_it[:280]} (not kept: {came})")
+
+    async def _the_ways_that_keep_most_first(self, failing: list[Result]) -> bool:
+        """The ways of mending that cost little, the one that has kept most for the time it takes against this sort of failure
+        first (core/making/what_has_worked.py); whether one was kept. Bryan, 29 November 2026: the mends kept and not kept are
+        a chance to learn what works and what does not. MEASURED that day over her kept works: a search kept 21% of what it
+        tried in 20 seconds, small edits 8% in 71, and her model's mends 11% in 85."""
+        assert self.design is not None
+        ways = {"searched": self._a_searched_mend, "her own": self._her_own_mend, "small edits": self._small_edits}
+        for way in await asyncio.to_thread(get_kept().first_ways, self.design.kind, self._against(failing), list(ways)):
+            began, trials = time.monotonic(), self._trials
+            kept = await ways[way](failing)
+            # A way that tried nothing (it had searched this code with these tests, or guessed at it) is no try of it.
+            if self._trials > trials:
+                self._attempted(way, failing, kept=kept, began=began)
+            if kept:
+                return True
+        return False
+
+    def _against(self, failing: list[Result]) -> str:
+        """The sort of failure mended first: a check of any program by its name; any rule of its own as one."""
+        first = self._first_to_mend(failing)
+        return first[0].name if first and first[0] in self.trial.generic else "a rule of its own"
+
+    def _attempted(self, way: str, failing: list[Result], *, kept: bool, began: float, says: str = "", broke: Iterable[str] = ()) -> None:
+        """A way of mending tried, kept with how it went, for every program after (core/making/what_has_worked.py)."""
+        first = self._first_to_mend(failing)
+        if self.design is None or not first:
+            return
+        get_kept().attempted(kind=self.design.kind, way=way, against=self._against(failing), kept=kept, seconds=time.monotonic() - began,
+                             why=f"{first[0].name}: {first[0].why}", says=says, broke=list(broke))
+
+    def _sources_came_to(self, failing: Result, *, kept: bool) -> None:
+        """Whether a mend written with what her sources said of a failure was kept: each question each source answered is kept
+        with that, so that the questions that helped are asked again of failures like it."""
+        consulted = self._consulted_by.get(rule_of(failing.name))
+        if consulted is None or self.design is None:
+            return
+        for said in {(s.question, s.source): s for s in consulted.said}.values():
+            get_kept().asked(kind=self.design.kind, why=f"{failing.name}: {failing.why}", question=said.question or "what would you advise",
+                             source=said.source, helped=kept)
 
     async def _written_whole_again(self) -> bool:
         """The program written whole again, its rules and then how it looks, from its design, its tests and what still fails of
@@ -1504,6 +1557,9 @@ class _Maker:
         told += "\nTried for these already, and not kept:\n" + "\n".join(tried) if tried else ""
         worked = await asyncio.to_thread(get_kept().like, design.kind, f"{first[0].name}: {first[0].why}")
         told += "\nWhat mended failures like these before:\n" + "\n".join(f"- {m}" for m in worked) if worked else ""
+        # And what was tried for failures like them, in any program, and made things worse or no better.
+        wrong = await asyncio.to_thread(get_kept().went_wrong_like, design.kind, f"{first[0].name}: {first[0].why}")
+        told += "\nTried for failures like these before, and not kept:\n" + "\n".join(f"- {m}" for m in wrong) if wrong else ""
         if warm > 0.2 and rule_of(first[0].name) not in self._consulted_on:
             told += await self._what_her_sources_say_of(first[0])
             # What she does next is write the mend, and the work says so: the step of asking was over when they answered.

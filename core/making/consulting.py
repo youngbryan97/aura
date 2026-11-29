@@ -166,10 +166,14 @@ async def the_web(queries: Sequence[str]) -> list[tuple[str, str, str, str]]:
 
 
 async def consult(about: str, *, ask: Ask, write: Write, library: Library = her_library, web: Web = the_web,
-                  advice_on: str = "") -> Consulted:
+                  advice_on: str = "", helped: Sequence[str] = ()) -> Consulted:
     """Ask her sources what is worth knowing about ``about``; and, where ``advice_on`` is given, her own model what it would
-    advise of that. Nothing that does not answer holds anything up: what comes back by its time is what was said."""
-    read = await ask(f"{about}\n\nWhat would be worth looking up, to make it well?", ToAsk, 500)
+    advise of that. ``helped`` are questions whose answers went into mends that were kept, of failures like this one, which
+    her model has beside it as it writes what to ask (core/making/what_has_worked.py). Nothing that does not answer holds
+    anything up: what comes back by its time is what was said."""
+    before = ("\n\nQuestions asked before of failures like this, whose answers went into a mend that was kept:\n" + "\n".join(f"- {q}" for q in helped)
+              if helped else "")
+    read = await ask(f"{about}{before}\n\nWhat would be worth looking up, to make it well?", ToAsk, 500)
     questions = [q for q in (read.questions if isinstance(read, ToAsk) else []) if q.question.strip() and q.search.strip()][:QUESTIONS]
 
     # Her library, the web and her own model are asked at once, and none waits on another: the web is pages loading and her model
@@ -177,11 +181,16 @@ async def consult(about: str, *, ask: Ask, write: Write, library: Library = her_
     async def from_the_library() -> list[Said]:
         out: list[Said] = []
         for q in questions:
-            try:
-                hits = await asyncio.wait_for(asyncio.to_thread(library, q.search), timeout=LIBRARY_S)
-            except (TimeoutError, OSError, RuntimeError, ValueError) as why:
-                logger.info("Her library was not read for %r: %s", q.search, why)
-                hits = []
+            # Looked up by the words to look it up by and by the question as it is asked, for her library is read both by its
+            # words and by their meaning; what does not answer the question is left on the shelf below.
+            hits: list[tuple[str, str, str]] = []
+            for words in dict.fromkeys([q.search, q.question]):
+                try:
+                    found = await asyncio.wait_for(asyncio.to_thread(library, words), timeout=LIBRARY_S)
+                except (TimeoutError, OSError, RuntimeError, ValueError) as why:
+                    logger.info("Her library was not read for %r: %s", words, why)
+                    found = []
+                hits += [hit for hit in found if hit[0] not in {had[0] for had in hits}]
             # What does not answer the question is left on the shelf.
             kept = await asyncio.to_thread(answering, q.question, [words for _title, _shelf, words in hits]) if hits else []
             out += [Said(q.question, "library", f"{title} ({shelf})", _short(words)) for (title, shelf, words), keep in zip(hits, kept, strict=True) if keep]

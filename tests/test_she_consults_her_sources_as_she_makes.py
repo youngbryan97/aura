@@ -36,7 +36,8 @@ def test_each_question_is_asked_of_her_library_and_the_web_and_her_model_advises
         return [(queries[1], "https://example.org/scale", "Scaling recipes", "Multiply each amount by the servings wanted over the servings it makes.")]
 
     got = asyncio.run(consult("Somebody asked for a dinner planner.", ask=ask, write=write, library=library, web=web, advice_on="a dinner planner"))
-    assert looked == ["common food allergens", "scaling recipe servings"]
+    # Looked up by the words to look it up by, and by the question as it is asked.
+    assert looked == ["common food allergens", "Which foods cause the most allergies?", "scaling recipe servings", "How is a recipe scaled?"]
     assert [s.source for s in got.said] == ["library", "web", "her model"]
     reading = got.reading()
     assert "advice to weigh and not what is so" in reading
@@ -198,3 +199,15 @@ def test_her_library_the_web_and_her_model_are_asked_at_once(monkeypatch):
 
     got = asyncio.run(consult("A dinner planner.", ask=ask, write=write, library=lambda _q: [], web=web, advice_on="a dinner planner"))
     assert [s.source for s in got.said] == ["web", "her model"]
+
+
+def test_the_questions_that_helped_before_are_beside_her_model_as_it_writes_what_to_ask():
+    """Bryan, 29 November 2026: better questions about how to fix, what to fix and why something fails."""
+    ask, write, asked, _written = _her_model(QUESTIONS)
+    asyncio.run(consult("A dinner planner's clash is not shown.", ask=ask, write=write, library=lambda _q: [], web=None or (lambda q: _no_web(q)),
+                        helped=["How do calendar apps show two events at the same time?"]))
+    assert "whose answers went into a mend that was kept:\n- How do calendar apps show two events at the same time?" in asked[0]
+
+
+async def _no_web(_queries):
+    return []
