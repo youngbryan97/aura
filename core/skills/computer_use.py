@@ -1864,11 +1864,17 @@ end tell
         if pace.get("chose"):
             said += f" I chose to {pace['chose']} to keep my commentary with my hands."
 
+        dispatched = bool(game) and (int(game.get("moves", 0)) > int(game.get("moves_before_resume", 0))
+                                     or game.get("closed") is True)
+        # A game she played is not played again by a retry: the moves are in the world, and a second try begins another
+        # game. LIVE 29 November 2026 a practice game ended unread after 15 moves, the call was retried, and a second
+        # game was begun and left half played when its time ran out. Nor is a game whose resume is unavailable (which
+        # this said before, and the "retryable" below overrode).
+        replayable = outcome not in {"out_of_time", "out_of_cycles"} and not dispatched and (
+            game.get("ended") != "resume unavailable")
         return {
             "ok": bool(result.get("completed")),
-            **({"retryable": False} if game.get("ended") == "resume unavailable" else {}),
-            **({"input_dispatched": int(game.get("moves", 0)) > int(game.get("moves_before_resume", 0))
-                or game.get("closed") is True} if game else {}),
+            **({"input_dispatched": dispatched} if game else {}),
             "error": reason,
             "said": said,
             "summary": said,
@@ -1896,7 +1902,7 @@ end tell
             # and its empty receipt replaces the one describing the work.
             # LIVE 2026-08-26: thirty-eight narrated moves reported as
             # "ran out of time before reaching the goal (after 0 move(s))".
-            "retryable": outcome not in {"out_of_time", "out_of_cycles"},
+            "retryable": replayable,
         }
 
     @staticmethod

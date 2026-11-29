@@ -59,3 +59,22 @@ async def test_the_work_it_did_is_still_in_the_receipt(monkeypatch, target):
     result = await _run(monkeypatch, target, "out_of_time", moves=38)
     assert len(result["moves"]) == 38
     assert "38 move(s)" in result["said"]
+
+
+class _AGamePlayed(_Pursuit):
+    def __init__(self, ended: str, moves: int) -> None:
+        super().__init__("stopped", moves=0)
+        self.payload["handed_over"] = {"ended": ended, "moves": moves, "theirs": moves}
+        self.payload["board_of_pieces"] = self.payload["handed_over"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("ended", "moves"), [("result unconfirmed", 15), ("resume unavailable", 0)])
+async def test_a_game_played_or_one_that_cannot_be_taken_up_again_is_not_played_again(monkeypatch, target, ended, moves):
+    """LIVE 29 November 2026 a practice game ended unread after 15 moves, the call was retried, and a second game was
+    begun and left half played when its time ran out."""
+    import core.skills.screen_pursuit as pursuit_module
+
+    monkeypatch.setattr(pursuit_module, "pursue_on_screen", _AGamePlayed(ended, moves))
+    result = await ComputerUseSkill()._pursue_on_screen(target)
+    assert result["retryable"] is False
