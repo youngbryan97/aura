@@ -8222,6 +8222,22 @@
       "category": "page_gateway",
       "count": 1,
       "path": "core/making/her_view.py",
+      "scope": "<module>._moments"
+    },
+    {
+      "callee": "core.runtime.page_gateway.get_page_gateway().read",
+      "canonical_owner": false,
+      "category": "page_gateway",
+      "count": 1,
+      "path": "core/making/her_view.py",
+      "scope": "<module>._moments"
+    },
+    {
+      "callee": "core.runtime.page_gateway.get_page_gateway().new_page",
+      "canonical_owner": false,
+      "category": "page_gateway",
+      "count": 1,
+      "path": "core/making/her_view.py",
       "scope": "<module>._shot"
     },
     {
@@ -17730,6 +17746,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "03cfe12c77eb6e356bd3cf6c9934635b9f58ff6540981f25b5ad26502ce23480",
+  "inventory_sha256": "afb2eb25ab143607f0613c0dad659ea5734b059be13348b62526c988f1073c60",
   "schema_version": 1
 }
