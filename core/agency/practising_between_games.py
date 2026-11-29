@@ -399,7 +399,9 @@ def _the_call(app: str, setting: int) -> tuple[dict[str, Any], dict[str, Any]]:
     """The call to her capability engine that plays a practice game in ``app`` at ``setting``, and its context."""
     import json
 
-    goal = f"Play a game against the other player, with the other player's strength set to {setting}."
+    from core.agency.where_her_results_vary import THEIR_STRENGTH
+
+    goal = f"Play a game against the other player, with {THEIR_STRENGTH} set to {setting}."
     target = {"goal": goal, "success_when": "the game has ended", "target_app": app,
               "max_seconds": A_PRACTICE_GAME_S, "narrate": False}
     context = {"origin": PRACTICE_ORIGIN, "source": PRACTICE_ORIGIN,
@@ -460,7 +462,7 @@ def _a_practice_game_due(board: tuple[str, tuple[int, int]]) -> tuple[str, str, 
 async def _a_practice_game(name: str, app: str, setting: int) -> dict[str, Any] | None:
     """A game against the world's other player at ``setting`` of its strength, its points kept where her results vary
     and against any keep of her practice on trial there. What came of it."""
-    from core.agency.where_her_results_vary import came_from_a_game
+    from core.agency.where_her_results_vary import POINTS, came_from_a_game
     from core.container import ServiceContainer
     from core.skills.screen_pursuit_a_setting import FOR_HER_PRACTICE
     from core.skills.screen_pursuit_board_of_pieces import _keep_what_she_learned
@@ -486,7 +488,7 @@ async def _a_practice_game(name: str, app: str, setting: int) -> dict[str, Any] 
     if "handed_over" not in result and isinstance(result.get("result"), dict):
         result = dict(result["result"])
     played = result.get("handed_over") or {}
-    points = {"won": 1.0, "lost": 0.0, "drawn": 0.5}.get(str(played.get("ended") or ""))
+    points = POINTS.get(str(played.get("ended") or ""))
     settings = dict(played.get("settings_set") or {})
     if points is None or not settings:
         logger.info("a practice game in %s came to nothing kept: ended %r, settings set %s", app, played.get("ended"),

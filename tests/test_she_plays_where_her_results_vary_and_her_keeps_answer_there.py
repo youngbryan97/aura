@@ -167,3 +167,43 @@ def test_a_practice_game_s_points_are_kept_at_the_setting_it_was_played_at(monke
     assert asked == ["Play a game against the other player, with the other player's strength set to 4."]
     assert came == {"practice game": 4.0, "points": 1.0, "trial": None}
     assert rehearsal.results_vary == {"4.0": [1.0]}
+
+
+def test_what_a_form_shows_a_setting_at_is_read_by_the_control_her_memory_knows_sets_it() -> None:
+    """LIVE 29 November 2026 she won a game whose strength nothing she did had set: she had typed 24 into her own rating,
+    and nothing kept what the game was played at."""
+    from core.cognition.a_decision_asked_of_her_mind import KEPT
+    from core.runtime.what_she_learned import remember
+    from core.skills.screen_pursuit_a_setting import WHICH_CONTROL, note_a_way_on_pressed, settings_shown
+
+    remember(KEPT, {WHICH_CONTROL: {"situations": {
+        "A Board App|the other player's strength": {"Depth": [3, 3], "Unknown ELO": [0, 3]}}}})
+    form = {"layout": [{"text": "Unknown ELO", "center_x": 0.2, "center_y": 0.2},
+                       {"text": "1500", "center_x": 0.4, "center_y": 0.2},
+                       {"text": "Depth", "center_x": 0.6, "center_y": 0.4},
+                       {"text": "24", "center_x": 0.8, "center_y": 0.4}]}
+    assert settings_shown("A Board App", form) == {"the other player's strength": "24"}
+    assert settings_shown("Another App", form) == {}
+    keep: dict = {}
+    note_a_way_on_pressed(keep, form, "A Board App")
+    # A later screen that shows none of it leaves what the form showed.
+    note_a_way_on_pressed(keep, {"layout": [{"text": "Moves", "center_x": 0.5, "center_y": 0.5}]}, "A Board App")
+    assert keep["settings_shown"] == {"the other player's strength": "24"}
+
+
+def test_a_game_somebody_asked_for_counts_where_her_results_vary_at_the_strength_it_was_played_at() -> None:
+    """LIVE 29 November 2026 Bryan's games, one won and two lost at full strength, left the record that judges what her
+    practice keeps with no game in it."""
+    from types import SimpleNamespace
+
+    from core.skills.screen_pursuit_board_of_pieces import _counted_where_her_results_vary
+
+    rehearsal = SimpleNamespace(results_vary={}, on_trial=None)
+    strength = {"the other player's strength": "24"}
+    assert _counted_where_her_results_vary(rehearsal, "lost", strength) is None
+    assert _counted_where_her_results_vary(rehearsal, "lost", strength) is None
+    # Not counted: an ending not read, or a strength nothing read.
+    assert _counted_where_her_results_vary(rehearsal, "result unconfirmed", strength) is None
+    assert _counted_where_her_results_vary(rehearsal, "won", {}) is None
+    assert Ladder.from_dict(rehearsal.results_vary).results == {24.0: [0.0, 0.0]}
+    assert Ladder.from_dict(rehearsal.results_vary).next_setting(1.0) == 12.0

@@ -26,8 +26,8 @@ from typing import Any
 
 logger = logging.getLogger("Aura.ScreenPursuit.ASetting")
 
-__all__ = ["FOR_HER_PRACTICE", "numbers_beside_labels", "set_what_the_goal_sets", "settings_the_goal_sets",
-           "with_what_she_puts_back", "without_its_settings"]
+__all__ = ["FOR_HER_PRACTICE", "numbers_beside_labels", "set_what_the_goal_sets", "settings_shown",
+           "settings_the_goal_sets", "with_what_she_puts_back", "without_its_settings"]
 
 #: Set while a game of her own practice is pursued: what it changes is to be put back for the person's next game.
 FOR_HER_PRACTICE: contextvars.ContextVar[bool] = contextvars.ContextVar("for_her_practice", default=False)
@@ -129,12 +129,42 @@ def _noted(target_app: str, name: str, before: str | None, value: str) -> None:
     remember(PUT_BACK, held or {"nothing": {}})
 
 
-def note_a_way_on_pressed(keep: dict[str, Any], reading: dict[str, Any]) -> None:
+def note_a_way_on_pressed(keep: dict[str, Any], reading: dict[str, Any], target_app: str = "") -> None:
     """A way on pressed from ``reading``: whether each setting set and waiting on what it comes to stood on that
-    screen."""
+    screen, and what that screen showed each setting she knows the control of at."""
     beside = numbers_beside_labels(reading)
     for waiting in keep.get("settings_waiting", []):
         waiting["on_the_screen_sent"] = waiting["label"] in beside
+    if target_app:
+        keep.setdefault("settings_shown", {}).update(settings_shown(target_app, reading))
+
+
+def settings_shown(target_app: str, reading: dict[str, Any]) -> dict[str, str]:
+    """Each setting whose control in ``target_app`` her memory knows, with the number this screen shows beside it.
+
+    The control that sets a setting is the one that has come out well setting it here more often than not
+    (core/cognition/a_decision_asked_of_her_mind.py). What a game somebody asked for was played at is read so, from
+    the form it began from, as a person reads a form before sending it: LIVE 29 November 2026 she won a game whose
+    strength nothing she did had set, and nothing kept what it was played at.
+    """
+    from core.cognition.a_decision_asked_of_her_mind import KEPT
+    from core.runtime.what_she_learned import recall
+
+    situations = ((recall(KEPT) or {}).get(WHICH_CONTROL) or {}).get("situations") or {}
+    beside = numbers_beside_labels(reading)
+    shown: dict[str, str] = {}
+    for key, controls in situations.items():
+        app, _, name = str(key).partition("|")
+        if app != target_app or not isinstance(controls, dict):
+            continue
+        held = [(int(right), label) for label, (right, tried) in controls.items() if 2 * int(right) > int(tried)]
+        if not held:
+            continue
+        label = max(held)[1]
+        numbers = beside.get(label) or []
+        if len(numbers) == 1:
+            shown[name] = numbers[0]["text"]
+    return shown
 
 
 def what_was_asked_began(keep: dict[str, Any]) -> None:

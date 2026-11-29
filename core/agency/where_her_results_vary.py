@@ -23,7 +23,13 @@ import math
 from dataclasses import dataclass, field
 from typing import Any
 
-__all__ = ["KeepOnTrial", "Ladder", "came_from_a_game", "open_a_trial", "the_setting_to_play"]
+__all__ = ["POINTS", "THEIR_STRENGTH", "KeepOnTrial", "Ladder", "came_from_a_game", "open_a_trial",
+           "the_setting_to_play"]
+
+#: The setting a game against the other player is played at, as a goal names it.
+THEIR_STRENGTH = "the other player's strength"
+#: A game's points, by how it ended.
+POINTS = {"won": 1.0, "lost": 0.0, "drawn": 0.5}
 
 #: Games after a keep that its trial is given: about an evening of games in the world. A test of as many pairs tells a
 #: loss of about one game in eight.
@@ -161,9 +167,9 @@ def the_setting_to_play(rehearsal: Any) -> int:
 
 
 def came_from_a_game(rehearsal: Any, setting: float, points: float) -> str | None:
-    """A practice game's points at ``setting``, kept; and, where a keep is on trial at that setting, what its trial
-    says: "put back" where the weights before it were better, and they are put back; "kept" where its trial ended
-    without that; None while it goes on or where none is open."""
+    """A game's points at ``setting``, kept, whoever asked for the game; and, where a keep is on trial at that setting,
+    what its trial says: "put back" where the weights before it were better, and they are put back; "kept" where its
+    trial ended without that; None while it goes on or where none is open."""
     from core.agency.searching_by_kind import Weights
 
     ladder = Ladder.from_dict(getattr(rehearsal, "results_vary", None) or {})

@@ -237,9 +237,17 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     came.pop("final", None)
     came.pop("last_move", None)
     earlier = came.pop("positions", None)
-    # What the pursuit set before the game began, for whoever asked for it at that setting.
+    # What the pursuit set before the game began, for whoever asked for it at that setting; and what the game was
+    # played at, as the form it began from showed it where nothing here set it.
     if keep.get("settings_set"):
         came["settings_set"] = dict(keep["settings_set"])
+    played_at = {**(keep.get("settings_shown") or {}), **(keep.get("settings_set") or {})}
+    if played_at:
+        came["settings_played_at"] = played_at
+    if rehearsal_now is not None and not FOR_HER_PRACTICE.get():
+        trial = _counted_where_her_results_vary(rehearsal_now, came.get("ended"), played_at)
+        if trial:
+            came["the keep on trial"] = trial
     logger.info("a board of pieces played: %s", came)
     if learned_now is not None:
         keep["pieces_learned"] = learned_now
@@ -273,6 +281,30 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         came["closed"] = bool(getattr(receipt, "success", False))
         _tell(f"That's the game. I've closed {target_app}." if came["closed"] else "That's the game.", news=True)
     return came
+
+
+def _counted_where_her_results_vary(rehearsal: Any, ended: Any, played_at: dict[str, str]) -> str | None:
+    """A game somebody asked for, against the other player at a strength read off the form it began from, counted
+    where her results vary as a game of her practice is (core/agency/where_her_results_vary.py): a game against it is
+    as much a game against it whoever asked for it. What a keep on trial at that strength says of it, if anything.
+
+    LIVE 29 November 2026 she won a game at one setting and lost two at full strength, all asked for by Bryan, and the
+    record that judges what her practice keeps had no game in it.
+    """
+    from core.agency.where_her_results_vary import POINTS, THEIR_STRENGTH, came_from_a_game
+
+    points = POINTS.get(str(ended or ""))
+    try:
+        setting = float(played_at.get(THEIR_STRENGTH, ""))
+    # not a failure: a game whose strength nothing read is not counted at one
+    except ValueError:
+        return None
+    if points is None or setting <= 0:
+        return None
+    said = came_from_a_game(rehearsal, setting, points)
+    logger.info("a game asked for, at %s of the other player's strength: %s%s", setting, points,
+                f"; the keep on trial: {said}" if said else "")
+    return said
 
 
 #: What she may take a window's words to say of how a game ended, and what each comes to.

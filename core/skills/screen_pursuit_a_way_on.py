@@ -386,7 +386,7 @@ async def took_a_way_on(target_app: str, goal: str, keep: dict[str, Any], *, not
     if pressed:
         from .screen_pursuit_a_setting import note_a_way_on_pressed
 
-        note_a_way_on_pressed(keep, reading)
+        note_a_way_on_pressed(keep, reading, target_app)
     return pressed
 
 
