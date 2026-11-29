@@ -17,7 +17,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-__all__ = ["InterlocutorTurn", "parse_interlocutor_introduction"]
+__all__ = ["InterlocutorTurn", "is_relayed_message", "parse_interlocutor_introduction"]
 
 
 _NAME_TOKEN = r"(?:@?[A-Z][A-Za-z0-9_+-]*|[A-Z0-9][A-Z0-9_+-]{1,})"
@@ -29,6 +29,17 @@ _INTRO_PATTERNS = (
     re.compile(
         rf"^\s*(?i:this\s+is|it\s+is|it['\u2019]s|i\s+am|i['\u2019]m)\s+"
         rf"{_NAME}{_BOUNDARY}{_BODY}$"
+    ),
+)
+
+_RELAY_PATTERNS = (
+    re.compile(
+        rf"^\s*(?i:(?:(?:(?:this|that|it)\s+is|here(?:\s+is|['\u2019]s))\s+"
+        rf"(?:a\s+(?:message|note|reply|response)\s+)?)?from\s+){_NAME}\s*:\s*\S"
+    ),
+    re.compile(
+        rf"^\s*(?i:here(?:\s+is|['\u2019]s)\s+what\s+)?"
+        rf"{_NAME}\s+(?i:said|wrote|asked|replied|responded)\s*:\s*\S"
     ),
 )
 
@@ -85,6 +96,15 @@ def _valid_name(value: str) -> bool:
     if len(normalized) > 80:
         return False
     return any(character.isalpha() for character in normalized)
+
+
+def is_relayed_message(message: str) -> bool:
+    """Recognize an explicit attribution that introduces someone else's words."""
+    for pattern in _RELAY_PATTERNS:
+        match = pattern.match(message)
+        if match is not None and _valid_name(match.group("name")):
+            return True
+    return False
 
 
 def parse_interlocutor_introduction(message: Any) -> InterlocutorTurn:

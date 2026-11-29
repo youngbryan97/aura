@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from unittest import mock
 
+import pytest
+
 from core.brain.cortex_self_evidence import (
     CortexCampaignEvidence,
     CortexEvidenceRequest,
@@ -329,3 +331,36 @@ def test_campaign_loader_rejects_score_or_p_value_disagreement(tmp_path):
 
     assert _verified_campaign("test", score_root) is None
     assert _verified_campaign("test", p_root) is None
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        'This is from ChatGPT: "What evidence is there that you keep your identity? '
+        'What would be different if your model were absent?"',
+        'This is from Claude: "The file proves it. She wrote \"felt arrive\" '
+        'before the current spec restored. What did your model actually verify?"',
+        "From Rowan:\nWhat actually changed after you replaced your model?",
+        'Rowan replied: "What actually changed after you replaced your model?"',
+        "Here’s a note from Rowan:\nWhat actually changed after you replaced your model?",
+        "This is a response from Rowan: What actually changed after you replaced your model?",
+        "Here is what Rowan said: What actually changed after you replaced your model?",
+        "“What actually changed after you replaced your model?”",
+        'What do you make of “What actually changed after you replaced your model?”',
+        "What evidence do you have about your memory? Which model works better?",
+    ],
+)
+def test_relayed_and_mixed_turns_cannot_be_replaced_by_cortex_evidence(message):
+    with mock.patch(
+        "core.brain.cortex_self_evidence._CORTEX_EVIDENCE_SURFACE"
+    ) as learned:
+        learned.decide_without_waiting.return_value = True
+        assert render_cortex_evidence_response(message, evidence=_evidence()) is None
+
+
+def test_cortex_answer_keeps_a_direct_question_outside_a_quoted_label():
+    response = render_cortex_evidence_response(
+        'Which cortex are you running now, “27B” or “32B”?', evidence=_evidence()
+    )
+    assert response is not None
+    assert response.assertions[0].subject == "resident cortex identity"

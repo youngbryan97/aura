@@ -19,12 +19,15 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from core.conversation.interlocutor_identity import is_relayed_message
 from core.epistemics.assertion import (
     Assertion,
     AssertionResponse,
     SourceKind,
     Verification,
 )
+from core.language.asking_clauses import asking_clauses
+from core.language.typography import quotation_spans
 
 logger = logging.getLogger(__name__)
 
@@ -435,32 +438,35 @@ def _build_cortex_evidence_surface() -> object | None:
 _CORTEX_EVIDENCE_SURFACE = _build_cortex_evidence_surface()
 
 
-def _request_tokens(text: str) -> frozenset[str]:
-    try:
-        from core.language.asking_clauses import asking_part
-
-        text = asking_part(text)
-    except (ImportError, RuntimeError, TypeError, ValueError) as exc:
-        logger.debug(
-            "%s unavailable (%s: %s); the whole text is tokenised, asking clause and all",
-            "asking_part",
-            type(exc).__name__,
-            exc,
-        )
-    return frozenset(_WORD_RE.findall(str(text or "").casefold()))
-
-
 def classify_cortex_evidence_request(text: str) -> CortexEvidenceRequest | None:
-    """Classify only self-questions whose answer is closed by typed evidence."""
+    """Admit one direct self-question to the closed evidence renderer."""
+    text = str(text or "")
+    if is_relayed_message(text):
+        return None
 
-    tokens = _request_tokens(text)
-    if not tokens or not tokens.intersection(_SELF_TERMS):
+    unquoted: list[str] = []
+    cursor = 0
+    for start, end in quotation_spans(text):
+        unquoted.append(text[cursor:start])
+        cursor = end
+    unquoted.append(text[cursor:])
+    clauses = asking_clauses(" ".join(unquoted))
+    if len(clauses) != 1:
+        return None
+
+    # A reply here replaces the entire turn. The subject and the ask must
+    # belong to the same clause before either classifier can take the turn.
+    clause = clauses[0]
+    tokens = frozenset(_WORD_RE.findall(clause.casefold()))
+    if not tokens.intersection(_SELF_TERMS):
         return None
     cortex_named = bool(tokens.intersection(_CORTEX_TERMS))
     mechanism_named = bool(tokens.intersection(_MECHANISM_TERMS))
+    if not (cortex_named or mechanism_named):
+        return None
     measured = bool(tokens.intersection(_MEASUREMENT_TERMS))
     compared = bool(tokens.intersection(_COMPARISON_TERMS))
-    if measured and compared and (cortex_named or mechanism_named):
+    if measured and compared:
         return CortexEvidenceRequest.MEASURED_COMPARISON
     if measured and mechanism_named:
         return CortexEvidenceRequest.BOUNDED_MECHANISM
@@ -469,7 +475,7 @@ def classify_cortex_evidence_request(text: str) -> CortexEvidenceRequest | None:
     surface = _CORTEX_EVIDENCE_SURFACE
     if surface is not None:
         try:
-            learned = surface.decide_without_waiting(str(text or ""))
+            learned = surface.decide_without_waiting(clause)
         # not a failure: a surface that cannot decide yet has not decided.
         except (RuntimeError, TypeError, ValueError):
             learned = None
