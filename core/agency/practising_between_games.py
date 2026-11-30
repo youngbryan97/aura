@@ -43,6 +43,22 @@ _ROUNDS = ("rehearses", "prepares", "investigates", "looks back", "looks again",
 _PAYS: dict[str, Any] = {}
 
 
+def _cores_to_practise_with() -> int:
+    """How many cores practice between games thinks with: those nothing else is using, halved for each level of heat the
+    machine reports (nominal, fair, serious, critical), and one at the least. Bryan, 29 November 2026: "softer on the
+    hardware"; "how can we computationally get same output for less thermal". MEASURED that evening at "fair", her model wrote
+    what somebody had asked for at 2.5 tokens a second where it writes 11, and practice between games had used every free core
+    of eighteen. What practice learns it learns more slowly; what somebody asks for is not paid for in heat."""
+    from core.agency.playing_pieces_by_kind import _cores_free
+    from core.runtime.thermal import thermal_state
+
+    try:
+        level = max(0, min(3, int(thermal_state().level)))
+    except (OSError, RuntimeError, ValueError, AttributeError):
+        level = 0
+    return max(1, _cores_free() >> level)
+
+
 def _waits(why: str) -> bool:
     global _WAITING
     if why != _WAITING:
@@ -92,7 +108,7 @@ def _prepare_some(name: str) -> int:
     to meet at the board kept as ``name``, worked out ahead among the choices each offers her, kept beside its
     record. How many were worked out. Blocks; run it in a thread."""
     from core.agency.pieces_by_their_kind import FIRST, SECOND, Position
-    from core.agency.playing_pieces_by_kind import SEEN_TO_BELIEVE, _cores_free, _Rehearsing
+    from core.agency.playing_pieces_by_kind import SEEN_TO_BELIEVE, _Rehearsing
     from core.agency.thinking_before_it_comes import Prepared
     from core.runtime.what_she_learned import remember_beside
     from core.skills.screen_pursuit_board_of_pieces import _PREPARED, _kept_under
@@ -109,7 +125,7 @@ def _prepare_some(name: str) -> int:
     began = time.monotonic()
     done = prepared.prepare(family, start, weights, they_answered=kept.get("they_answered"),
                             went_wrong=_HELD.get("went_wrong") or kept.get("went_wrong"),
-                            positions=PREPARED_A_ROUND, plies=PREPARES_TURNS, threads=_cores_free(),
+                            positions=PREPARED_A_ROUND, plies=PREPARES_TURNS, threads=_cores_to_practise_with(),
                             doubtful=lambda position, move: rules.seen_going_there(position, move) < SEEN_TO_BELIEVE)
     if done and not _PLAYING:
         remember_beside(name, _PREPARED, prepared.as_bytes())
@@ -174,7 +190,7 @@ def _look_back_some(name: str, written: tuple[int, int]) -> tuple[int, int]:
     """A round of looking again, for far longer than a turn could take, at places games in the world showed her wrong
     (core/agency/where_she_was_shown_wrong.py), for about as long as her last round of rehearsal took. How many places
     were looked at, and how many positions were kept from them. Blocks; run it in a thread."""
-    from core.agency.playing_pieces_by_kind import _cores_free, _Rehearsing
+    from core.agency.playing_pieces_by_kind import _Rehearsing
     from core.agency.where_she_was_shown_wrong import LOOK_BACK_S, look_back_on_some
     from core.skills.screen_pursuit_board_of_pieces import _keep_what_she_learned
 
@@ -189,7 +205,7 @@ def _look_back_some(name: str, written: tuple[int, int]) -> tuple[int, int]:
     weights = _Rehearsing(rehearsal).weights_for(family)
     before = len(shown.parts)
     looked = look_back_on_some(shown, family, weights, dict(rules.start),
-                               seconds=max(LOOK_BACK_S, float(_HELD.get("round_s") or 0.0)), threads=_cores_free())
+                               seconds=max(LOOK_BACK_S, float(_HELD.get("round_s") or 0.0)), threads=_cores_to_practise_with())
     if looked and not _PLAYING:
         _keep_what_she_learned(kept.get("app") or name, kept["looks"], rules, rehearsal, kept.get("went_wrong"))
         held = _the_board_she_last_played()
@@ -203,7 +219,7 @@ def _look_again_some(name: str, written: tuple[int, int]) -> int:
     (core/agency/looking_again_at_what_she_kept.py), for about as long as her last round of rehearsal took. How many
     were looked at. Blocks; run it in a thread."""
     from core.agency.looking_again_at_what_she_kept import looked_at_again
-    from core.agency.playing_pieces_by_kind import _cores_free, _Rehearsing
+    from core.agency.playing_pieces_by_kind import _Rehearsing
     from core.agency.what_a_kind_is_worth import LONGER_LOOK_NODES
     from core.skills.screen_pursuit_board_of_pieces import _keep_what_she_learned
 
@@ -220,7 +236,7 @@ def _look_again_some(name: str, written: tuple[int, int]) -> int:
     family = rules.family()
     weights = _Rehearsing(rehearsal).weights_for(family)
     looked = looked_at_again(store, family, weights, dict(rules.start), now=int(rehearsal.rounds),
-                             seconds=float(_HELD["round_s"]), nodes=LONGER_LOOK_NODES, threads=_cores_free())
+                             seconds=float(_HELD["round_s"]), nodes=LONGER_LOOK_NODES, threads=_cores_to_practise_with())
     if looked and not _PLAYING:
         _keep_what_she_learned(kept.get("app") or name, kept["looks"], rules, rehearsal, kept.get("went_wrong"))
         held = _the_board_she_last_played()
@@ -290,7 +306,6 @@ def _investigate_some(name: str, written: tuple[int, int]) -> int:
     suspect was cleared, 2 where it was ruled out. Blocks; run it in a thread."""
     from core.agency.pieces_by_their_kind import FIRST, after, moves
     from core.agency.playing_pieces_by_kind import (
-        _cores_free,
         _named,
         _position_from_place,
         _Rehearsing,
@@ -317,7 +332,7 @@ def _investigate_some(name: str, written: tuple[int, int]) -> int:
     if mine and others:
         weights = _Rehearsing(_HELD.get("rehearsal") or kept.get("rehearsal")).weights_for(family)
         look = INVESTIGATES_FOR_S / 3
-        threads = _cores_free()
+        threads = _cores_to_practise_with()
         best_else = search(family, position, seconds=look, weights=weights, set_aside=mine, threads=threads,
                            wary=FIRST).move
         if best_else is not None:

@@ -164,3 +164,18 @@ def test_her_points_against_the_other_player_are_kept_before_a_fresh_rehearsal_e
     again = pursuit._what_she_kept("A Kept Board")["rehearsal"]
     assert again.results_vary == {"12.0": [0.0]} and again.earned == ["worth"]
     assert isinstance(kept["rules"], HowThePiecesMove)
+
+
+def test_practice_thinks_with_half_as_many_cores_for_each_level_of_heat(monkeypatch):
+    """Bryan, 29 November 2026: "how can we computationally get same output for less thermal". At "fair", her model wrote what
+    somebody had asked for at 2.5 tokens a second where it writes 11, and practice had used every free core."""
+    import core.agency.playing_pieces_by_kind as playing
+    import core.runtime.thermal as thermal
+    from core.agency import practising_between_games as practice
+
+    monkeypatch.setattr(playing, "_cores_free", lambda: 16)
+    for level, cores in ((0, 16), (1, 8), (2, 4), (3, 2)):
+        monkeypatch.setattr(thermal, "thermal_state", lambda level=level: thermal.ThermalReading(level, "nsprocessinfo"))
+        assert practice._cores_to_practise_with() == cores
+    monkeypatch.setattr(playing, "_cores_free", lambda: 1)
+    assert practice._cores_to_practise_with() == 1
