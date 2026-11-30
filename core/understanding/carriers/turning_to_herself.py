@@ -31,7 +31,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from core.understanding.acts_held import HeldAct, get_acts_held
-from core.understanding.carrying_out import CameTo, Tell
+from core.understanding.carrying_out import BY_THE_TURN, CameTo, Tell
 from core.understanding.requests_of_her import HERSELF, Request, Step, get_requests_of_her
 from core.understanding.steps_of_a_promise import (
     BEGUN,
@@ -76,10 +76,13 @@ def _of(request: Request, step: Step) -> str:
     """One step of it as she thinks of it: what it is, what those it goes on from came back with, and what was said."""
     # Of her own, it is what she was thinking about, and nobody said it.
     said = request.whole if request.conversation == HERSELF else f"They said: {request.whole}\nShe said: {request.told}"
+    if request.theirs:
+        said = f"Before it, they had said: {'; '.join(request.theirs)}\n{said}"
     if not step.do:
         return said
     came = "".join(f"\nWhat came of “{request.steps[before].do}”: {request.steps[before].says}" for before in step.goes_on_from)
-    return f"{step.do}{came}\nThis is one step of what she said she would do. {said}"
+    whose = "they asked her for" if request.effect in BY_THE_TURN else "she said she would do"
+    return f"{step.do}{came}\nThis is one step of what {whose}. {said}"
 
 
 def _to_be_done(request: Request, step: Step) -> str:
@@ -91,9 +94,9 @@ def _to_be_done(request: Request, step: Step) -> str:
 
 
 def _not_hers(request: Request, step: Step) -> str:
-    """What of a step is not her own words: what they said, or she set herself, and what those it goes on from came back
-    with. What she told them is hers."""
-    return "\n".join([request.whole, *(request.steps[before].says for before in step.goes_on_from)])
+    """What of a step is not her own words: what they said, or she set herself, what of what was said before it is theirs,
+    and what those it goes on from came back with. What she told them, or offered them, is hers."""
+    return "\n".join([request.whole, *request.theirs, *(request.steps[before].says for before in step.goes_on_from)])
 
 
 async def _take(request: Request, step: Step) -> None:

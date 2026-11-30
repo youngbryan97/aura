@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from typing import Any
 
 from core.understanding.requests_of_her import HERSELF, Part, Request, Step
@@ -32,7 +32,7 @@ from core.understanding.requests_of_her import HERSELF, Part, Request, Step
 logger = logging.getLogger("Aura.Understanding.StepsOfAPromise")
 
 __all__ = ["BEGUN", "DONE", "MAY_BE_DONE", "OPEN", "WAITS", "as_parts", "can_be_taken", "pick_up_from", "steps_of", "the_steps_in",
-           "what_she_undertakes"]
+           "what_she_offers", "what_she_undertakes"]
 
 #: How a step stands: not taken, with an act of it begun, waiting for Bryan's word, done, or begun and not known to have
 #: ended.
@@ -66,11 +66,40 @@ def _undertaken_in(root: Any, *, hers: bool) -> Any | None:
         return inner if inner is not None and any(one.dep_ == "nsubj" and _is_her(one) for one in inner.children) else None
     if subject is None or not _is_her(subject):
         return None
-    if any(one.dep_ == "aux" and one.tag_ == "MD" and one.lemma_ in ("will", "shall", "'ll") for one in root.children):
+    # After who is to do it: "shall I" asks.
+    if any(one.dep_ == "aux" and one.tag_ == "MD" and one.lemma_ in ("will", "shall", "'ll") and one.i > subject.i for one in root.children):
         return root
     if root.lemma_ == "go" and root.tag_ == "VBG":
         return next((one for one in root.children if one.dep_ == "xcomp" and one.pos_ == "VERB"), None)
     return None
+
+
+def _offered_in(sentence: Any) -> tuple[Any, bool] | None:
+    """The verb a sentence of hers offers, and whether it puts the offer to them, as "shall I" and "do you want me to" do
+    and "I could" does not; None where it offers none."""
+    for verb in sentence:
+        # "Do you want me to open it", "want me to", "let me know if you want me to": what she is to do for them.
+        if verb.dep_ not in ("ccomp", "xcomp") or verb.tag_ != "VB" or verb.head.lemma_ == "let" or verb.head.pos_ != "VERB":
+            continue
+        whose = next((one for one in verb.head.children if one.dep_ in ("nsubj", "nsubjpass")), None)
+        agent = next((one for one in verb.children if one.dep_ == "nsubj"), None) \
+            or next((one for one in verb.head.children if one.dep_ in ("dobj", "dative")), None)
+        if agent is not None and _is_her(agent) and (whose is None or whose.morph.get("Person") == ["2"]):
+            return verb, True
+    root = sentence.root
+    subject = next((one for one in root.children if one.dep_ == "nsubj"), None)
+    helper = next((one for one in root.children if one.dep_ == "aux" and one.tag_ == "MD"), None)
+    if subject is None or not _is_her(subject) or helper is None or helper.lemma_ in ("will", "must"):
+        return None
+    put = helper.i < subject.i
+    if helper.lemma_ == "should" and not put:
+        return None
+    if helper.lemma_ in ("would", "'d") or root.lemma_ == "be":
+        # "I'd be glad to open it", "I'd like to": what is offered is what comes after it, and alone it offers nothing.
+        of = next((one for one in root.children if one.dep_ == "acomp"), root)
+        verb = next((one for one in of.children if one.dep_ == "xcomp" and one.pos_ == "VERB"), None)
+        return (verb, put) if verb is not None else None
+    return (root, put) if root.pos_ == "VERB" else None
 
 
 def _clause_of(verb: Any) -> tuple[str, bool]:
@@ -93,18 +122,45 @@ def what_she_undertakes(said: str, *, hers: bool = False) -> list[str]:
     parsed = parse(" ".join(str(said).split()))
     if parsed is None:
         return []
-    clauses: list[tuple[str, bool]] = []
-    for sentence in parsed.sents:
-        verb = _undertaken_in(sentence.root, hers=hers)
-        if verb is None or any(one.dep_ == "neg" for one in verb.children):
-            continue
-        clauses += [_clause_of(one) for one in _joined_to(verb) if one is verb or not any(each.dep_ == "neg" for each in one.children)]
-    while len(clauses) > 1 and only_tells_them(clauses[-1][0]):
+    clauses = [clause for sentence in parsed.sents if (verb := _undertaken_in(sentence.root, hers=hers)) is not None
+               for clause in _clauses_from(verb)]
+    return _apart(clauses, only_tells_them)
+
+
+def _clauses_from(verb: Any) -> list[tuple[str, bool]]:
+    """What ``verb`` and each verb joined to it say is to be done; none of it where the first is not to be."""
+    if any(one.dep_ == "neg" for one in verb.children):
+        return []
+    return [_clause_of(one) for one in _joined_to(verb) if one is verb or not any(each.dep_ == "neg" for each in one.children)]
+
+
+def _apart(clauses: list[tuple[str, bool]], only_tells: Callable[[str], bool]) -> list[str]:
+    """The clauses each as a thing to do, but for a last one that only tells them; as one where they cannot stand apart."""
+    while len(clauses) > 1 and only_tells(clauses[-1][0]):
         clauses.pop()
-    undertaken = [what for what, _alone in clauses]
-    if not all(alone for _what, alone in clauses) or len({what.casefold() for what in undertaken}) < len(undertaken):
-        return [" and ".join(undertaken)] if undertaken else []
-    return undertaken
+    what = [said for said, _alone in clauses]
+    if not all(alone for _said, alone in clauses) or len({said.casefold() for said in what}) < len(what):
+        return [" and ".join(what)] if what else []
+    return what
+
+
+def what_she_offers(said: str, *, put: bool = False) -> list[str]:
+    """What the last offer in ``said`` is to do, in its own words and in order, as ``what_she_undertakes`` gives it; none
+    where it offers nothing or cannot be parsed. An offer she puts to them comes before one she only speaks of, since it
+    is what their answer is to. One she only speaks of is told by more than its grammar, which "I'd want to ask first"
+    shares with it: with ``put``, only one that is put to them is given."""
+    from core.language.english_grammar import parse
+    from core.understanding.telling_what_came_of_it import only_tells_them
+
+    parsed = parse(" ".join(str(said).split()))
+    if parsed is None:
+        return []
+    found: dict[bool, list[tuple[str, bool]]] = {}
+    for sentence in parsed.sents:
+        offer = _offered_in(sentence)
+        if offer is not None and (clauses := _clauses_from(offer[0])):
+            found[offer[1]] = clauses
+    return _apart(found.get(True) or ([] if put else found.get(False)) or [], only_tells_them)
 
 
 def the_steps_in(said: str, *, hers: bool = False) -> list[Step]:

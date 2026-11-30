@@ -83,7 +83,8 @@ class Ask:
     """Something she asked whoever made a request, held until they answer it."""
 
     words: str
-    #: What it is about: ``wanted`` (whether it was asked for at all), or ``which`` (something that changes what is made).
+    #: What it is about: ``wanted`` (whether it was asked for at all), ``offered`` (whether they want what she offered), or
+    #: ``which`` (something that changes what is made).
     about: str = "which"
     #: What she goes on with until they say; empty where she waits for them.
     goes_with: str = ""
@@ -105,6 +106,11 @@ class Request:
     made: dict[str, Any] = field(default_factory=dict)
     #: What was said about it since, in order: answers to a question of hers, corrections, more to go on.
     added: list[str] = field(default_factory=list)
+    #: Where it goes on from what was said before it, what of that is theirs: what they asked for, and the addresses they
+    #: named (core/understanding/what_is_meant.py).
+    theirs: list[str] = field(default_factory=list)
+    #: How many turns an offer of hers has waited through.
+    waited: int = 0
     #: What she has asked them of it.
     asks: list[Ask] = field(default_factory=list)
     #: The steps it is taken in, where it is something she said she would do.
@@ -121,6 +127,11 @@ class Request:
     def whole(self) -> str:
         """Everything the person said of it."""
         return "\n".join([self.said, *self.added])
+
+    @property
+    def what(self) -> str:
+        """What it is to do, in words: its steps where they say so, and otherwise what was said."""
+        return " and ".join(step.do for step in self.steps if step.do) or self.said
 
     def waits_on(self) -> Ask | None:
         """What she asked of it that has not been answered, the latest first."""

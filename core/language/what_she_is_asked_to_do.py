@@ -26,7 +26,7 @@ from core.language.english_grammar import parse as _parse
 
 logger = logging.getLogger("Aura.WhatSheIsAsked")
 
-__all__ = ["the_parts_that_ask_her", "the_sentences_that_ask_her"]
+__all__ = ["the_acts_asked_of_her", "the_parts_that_ask_her", "the_sentences_that_ask_her"]
 
 
 def _person(token: Any) -> str:
@@ -100,6 +100,33 @@ def the_parts_that_ask_her(text: str) -> list[str] | None:
             # its own.
             if _asks_her(verb) or (verb is not head and _subject(verb) is None and _asks_her(head)):
                 asked.append(_clause_text(verb))
+    return asked
+
+
+def the_acts_asked_of_her(text: str) -> list[str] | None:
+    """Each act ``text`` asks her for, in its own words and in order, without who is to do it and what helps the verb:
+    "could you water the fern" asks for "water the fern". [] when it asks for none; None when it cannot be read."""
+    words = str(text or "").strip()
+    doc = _parse(words) if words else None
+    if doc is None:
+        return None if words else []
+    asked: list[str] = []
+    for verb in doc:
+        if verb.pos_ not in ("VERB", "AUX") or verb.dep_ not in ("ROOT", "conj"):
+            continue
+        head = verb
+        while head.dep_ == "conj" and head.head is not head:
+            head = head.head
+        if not (_asks_her(verb) or (verb is not head and _subject(verb) is None and _asks_her(head))):
+            continue
+        # "I want you to water it": the act is the one that is wanted.
+        wanted = next((c for c in verb.children if c.dep_ in ("ccomp", "xcomp") and c.tag_ == "VB"), None)
+        act = wanted if wanted is not None and _person(_subject(verb)) == "1" else verb
+        left_out = {t.i for c in act.children if c.dep_ == "conj" or c.dep_ in _HANGING for t in c.subtree}
+        left_out |= {c.i for c in act.children if c.dep_ in ("nsubj", "nsubjpass", "aux", "auxpass", "cc", "punct", "mark", "intj")}
+        said = "".join(t.text_with_ws for t in act.subtree if t.i not in left_out).strip(" ,;.!?")
+        if said:
+            asked.append(said[:1].upper() + said[1:])
     return asked
 
 

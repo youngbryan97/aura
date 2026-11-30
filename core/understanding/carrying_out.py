@@ -43,7 +43,12 @@ from core.understanding.workbench import PutDown, get_workbench, this_work, work
 
 logger = logging.getLogger("Aura.Understanding")
 
-__all__ = ["CameTo", "Carrier", "begin", "carriers", "carry_out", "is_under_way", "put_down"]
+__all__ = ["BY_THE_TURN", "CameTo", "Carrier", "begin", "carriers", "carry_out", "is_under_way", "put_down"]
+
+#: The kinds a turn does for itself where its own words say what is wanted. One whose words do not, as "do it" does not,
+#: is carried out as work, from what it goes on from. Until 30 November 2026 nothing carried these out. The turn had one
+#: try at it by its own words, and nothing went on after it.
+BY_THE_TURN = frozenset({"on_machine", "sent"})
 
 
 @dataclass
@@ -65,15 +70,17 @@ Carrier = Callable[[Request, Tell], Awaitable[CameTo]]
 
 
 def carriers() -> dict[str, Carrier]:
-    """What does each kind of thing. A kind not here is done in the turn, by the turn."""
+    """What does each kind of thing. A kind not here is done in the turn, by the turn, as one in ``BY_THE_TURN`` can be."""
     from core.understanding.carriers.building import build, change
     from core.understanding.carriers.finding import find
     from core.understanding.carriers.reading_whole import read_whole
     from core.understanding.carriers.turning_to_herself import do_what_she_said
     from core.understanding.what_she_says_she_does import HERS
 
-    # Nobody asks for the last: it is what she said she would do that is none of the rest.
-    return {"program": build, "program_changed": change, "found": find, "document_read": read_whole, HERS: do_what_she_said}
+    # Nobody asks for the last: it is what she said she would do that is none of the rest. What is done on the machine or
+    # sent is done by whatever in her does it, as that is.
+    return {"program": build, "program_changed": change, "found": find, "document_read": read_whole,
+            **dict.fromkeys(BY_THE_TURN, do_what_she_said), HERS: do_what_she_said}
 
 
 _UNDER_WAY: dict[str, asyncio.Task[Any]] = {}
@@ -199,7 +206,7 @@ def _the_whole(request: Request) -> str:
 
 
 def _title(request: Request) -> str:
-    words = " ".join(request.said.split())
+    words = " ".join(request.what.split())
     return words if len(words) <= 70 else words[:70].rsplit(" ", 1)[0] + " …"
 
 

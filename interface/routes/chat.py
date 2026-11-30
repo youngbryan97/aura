@@ -9110,7 +9110,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             and not _qualified_state_serialization_owner
             and await take_up_what_is_asked(
                 _semantic_user_message, session_id=str(_chat_session_id),
-                attachments=[str(item) for item in (body.attachments or [])],
+                attachments=[str(item) for item in (body.attachments or [])], typed=_chat_carrying_out.typed_by_them(body),
             )
         )
         if not _qualified_state_serialization_owner and not taken_up:
