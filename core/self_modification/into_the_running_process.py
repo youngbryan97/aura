@@ -152,6 +152,13 @@ def _same_code(running: CodeType, made_from: CodeType) -> bool:
     return True
 
 
+def as_it_would_run(source: str, filename: str) -> CodeType:
+    """``source`` compiled as a process that imported it would have, and none of it run: what her source says is held
+    beside what she is running by this. It takes nothing from the module that asks, such as what that imports from
+    ``__future__``, which would make different code of the same source. Raises where it does not compile."""
+    return compile(source, filename, "exec", dont_inherit=True)
+
+
 def _running_function(module: Any, qualname: str) -> FunctionType | None:
     """The function object this process runs for ``qualname``, under any staticmethod, classmethod, property or
     functools.wraps around it."""
@@ -210,8 +217,7 @@ def load_into_this_process(module_name: str, before: str, after: str, *, goal: s
         return loaded
     filename = str(getattr(module, "__file__", "") or module_name)
     try:
-        compiled = compile(after, filename, "exec", dont_inherit=True)
-        made_from = compile(before, filename, "exec", dont_inherit=True)
+        compiled, made_from = as_it_would_run(after, filename), as_it_would_run(before, filename)
     except (SyntaxError, ValueError) as exc:
         loaded.waits.append(f"{module_name} does not compile: {exc}")
         return loaded
@@ -297,5 +303,5 @@ def undo_every_load_for_test() -> None:
         loaded.undo()
 
 
-__all__ = ["Loaded", "Swap", "load_into_this_process", "loads", "the_load_holding", "undo_if_it_faulted",
+__all__ = ["Loaded", "Swap", "as_it_would_run", "load_into_this_process", "loads", "the_load_holding", "undo_if_it_faulted",
            "what_changed"]

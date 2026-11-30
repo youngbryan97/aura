@@ -150,8 +150,10 @@ def _mark_of(code: CodeType) -> str:
 
 def _code_in(source: str, qualname: str) -> CodeType | None:
     """The code of the function ``qualname`` names in ``source``; None where it is not there, or there more than once."""
+    from core.self_modification.into_the_running_process import as_it_would_run
+
     try:
-        waiting = [compile(source, "<her source>", "exec")]
+        waiting = [as_it_would_run(source, "<her source>")]
     except (SyntaxError, ValueError):
         return None
     found = []

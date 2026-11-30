@@ -117,7 +117,7 @@ def test_what_she_looks_up_is_worked_out_from_her_code_and_never_from_what_the_e
     searched for, on the web too. They can hold what somebody said to her."""
     from core.self_modification.where_a_fault_lies import what_to_look_up
 
-    codes = (("sqlite_errorname", "SQLITE_BUSY"), ("sqlite_errorcode", "5"), ("path", "/Users/sam/letters"))
+    codes = (("sqlite_errorname", "SQLITE_BUSY"), ("sqlite_errorcode", "5"), ("path", "/letters/from Sam"))
     assert what_to_look_up(_failed(9, "sqlite3.OperationalError", codes=codes), READS) == ["sqlite3.connect OperationalError", "SQLITE_BUSY"]
     assert what_to_look_up(_failed(9, "sqlite3.OperationalError", codes=codes), "def reads(:") == ["SQLITE_BUSY"]
     # What is hers, what it was given, and what it asks of a value are not looked up.

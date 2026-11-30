@@ -6,6 +6,7 @@ reason. Here each change is tried as she would try it, and so is one her model o
 """
 from __future__ import annotations
 
+import ast
 import asyncio
 import dataclasses
 import importlib
@@ -227,6 +228,17 @@ def test_what_came_back_is_kept_across_a_restart_for_the_same_version_and_not_fo
             changed.stop()
 
 
+def test_calls_are_counted_for_a_function_of_a_module_that_takes_its_annotations_as_they_are(tmp_path, monkeypatch):
+    """What is compared with the code she runs is compiled as that was, and not with what the module comparing it imports
+    from ``__future__``: an annotation inside a function is part of its code, and is different code under it."""
+    source = "def keeps(n):\n    def inner(m: int) -> int:\n        return m\n    return inner(n)\n"
+    (tmp_path / "as_they_are.py").write_text(source)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.delitem(sys.modules, "as_they_are", raising=False)
+    module = importlib.import_module("as_they_are")
+    assert real._mark_of(module.keeps.__code__) == real._mark_of(real._code_in(source, "keeps"))
+
+
 # ── that it still refuses something ─────────────────────────────────────────
 
 
@@ -263,9 +275,15 @@ def still_refuses(tmp_path, monkeypatch):
         module = loaded(now)
         if not source:
             return None, module
-        held: dict = {}
-        exec(compile(source, "still.py", "exec"), held)  # noqa: S102 - the test she would run
         name = Path(heard.still_refuses_test(fault)).stem
+        (tmp_path / "still.py").write_text(source)
+        monkeypatch.delitem(sys.modules, "still", raising=False)
+        importlib.invalidate_caches()
+        sys.dont_write_bytecode, before = True, sys.dont_write_bytecode
+        try:
+            held = vars(importlib.import_module("still"))
+        finally:
+            sys.dont_write_bytecode = before
         traced = sys.gettrace()
         try:
             held[name]()
@@ -307,7 +325,7 @@ def test_a_check_that_can_never_refuse_is_told_from_one_that_does_and_nothing_pa
 ])
 def test_what_it_is_tried_with(still_refuses, value, check):
     source = "def f(x):\n    if {check}:\n        raise ValueError('no')  # HERE\n    return x\n"
-    found, _module = still_refuses(source.format(check="x is not ..."), lambda module: module.f(eval(value)), source.format(check=check))  # noqa: S307
+    found, _module = still_refuses(source.format(check="x is not ..."), lambda module: module.f(ast.literal_eval(value)), source.format(check=check))
     assert found is True
 
 
