@@ -4,11 +4,13 @@ Bryan, 27 November 2026: "she should be able to use the internet, her own llms, 
 information, solutions, research, definitions, how-tos, etc. not always as authoritative ofc. but as consulting rather than only
 relying on her python."
 
-What is asked is written by her model from what she is making: what a word means, how a thing is usually worked out, what people
-expect of a program of its kind. Each question goes to her library on this machine (the encyclopaedia, textbooks and manuals) and
-to the web, through her own browser as the finding of things does; and what her own model would advise is asked of it once. Each
-answer is kept with where it came from, and what goes to her is a reading of them, said to be advice. What is so of the program
-is still what its tests and checks show, which no source is asked.
+What is asked is built from what there is, and not written by her model: the request in its own words, a rule as it is written,
+what a failing check said first, and the questions on record whose answers went into kept mends of failures like it
+(questions_of). Bryan, 30 November 2026: the system works out what to look up; "The model will hallucinate". Each question goes to
+her library on this machine (the encyclopaedia, textbooks and manuals) and to the web, through her own browser as the finding of
+things does; and what her own model would advise is asked of it once, as advice. Each answer is kept with where it came from, and
+what goes to her is a reading of them, said to be advice. What is so of the program is still what its tests and checks show, which
+no source is asked.
 """
 from __future__ import annotations
 
@@ -21,7 +23,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-__all__ = ["ANSWERS", "Consulted", "Said", "ToAsk", "answering", "consult", "nearest_answers"]
+__all__ = ["ANSWERS", "AQuestion", "Consulted", "Said", "answering", "consult", "nearest_answers", "questions_of"]
 
 logger = logging.getLogger("Making.Consulting")
 
@@ -122,8 +124,22 @@ class AQuestion(BaseModel):
     search: str = Field(description="the words to look it up by")
 
 
-class ToAsk(BaseModel):
-    questions: list[AQuestion] = Field(default_factory=list, max_length=QUESTIONS, description="the most worth asking first")
+#: The most words of a question a search is made of: a search engine reads the first words of what it is given most.
+SEARCH_WORDS = 12
+
+
+def questions_of(said: Sequence[str], *, helped: Sequence[str] = (), written_in: str = "") -> list[AQuestion]:
+    """What to ask her sources, built from what there is: each thing said (the request, a rule as written, what a failing check
+    said first), then each question on record whose answers went into a mend that was kept, of failures like this one. Each is
+    looked up by its own first words and the language the program is written in. None of it is written by her model."""
+    out: list[AQuestion] = []
+    for text in [*said, *helped]:
+        question = " ".join(str(text or "").split())[:240]
+        if not question or question in {q.question for q in out}:
+            continue
+        words = " ".join(question.rstrip(".?!").split()[:SEARCH_WORDS])
+        out.append(AQuestion(question=question, search=f"{words} {written_in}".strip()))
+    return out[:QUESTIONS]
 
 
 @dataclass(frozen=True)
@@ -156,7 +172,6 @@ class Consulted:
         return "\n".join(lines)
 
 
-Ask = Callable[[str, type[BaseModel], int], Awaitable[BaseModel | None]]
 Write = Callable[[str, int], Awaitable[str]]
 Library = Callable[[str], Sequence[tuple[str, str, str]]]
 Web = Callable[[Sequence[str]], Awaitable[Sequence[tuple[str, str, str, str]]]]
@@ -183,16 +198,11 @@ async def the_web(queries: Sequence[str]) -> list[tuple[str, str, str, str]]:
     return [(query, url, title, around) for query in queries for url, title, around in (found.get(query) or [])[:OF_EACH]]
 
 
-async def consult(about: str, *, ask: Ask, write: Write, library: Library = her_library, web: Web = the_web,
-                  advice_on: str = "", helped: Sequence[str] = ()) -> Consulted:
-    """Ask her sources what is worth knowing about ``about``; and, where ``advice_on`` is given, her own model what it would
-    advise of that. ``helped`` are questions whose answers went into mends that were kept, of failures like this one, which
-    her model has beside it as it writes what to ask (core/making/what_has_worked.py). Nothing that does not answer holds
-    anything up: what comes back by its time is what was said."""
-    before = ("\n\nQuestions asked before of failures like this, whose answers went into a mend that was kept:\n" + "\n".join(f"- {q}" for q in helped)
-              if helped else "")
-    read = await ask(f"{about}{before}\n\nWhat would be worth looking up, to make it well?", ToAsk, 500)
-    questions = [q for q in (read.questions if isinstance(read, ToAsk) else []) if q.question.strip() and q.search.strip()][:QUESTIONS]
+async def consult(asked: Sequence[AQuestion], *, write: Write, library: Library = her_library, web: Web = the_web,
+                  advice_on: str = "") -> Consulted:
+    """Ask her sources the questions ``asked`` (questions_of); and, where ``advice_on`` is given, her own model what it would
+    advise of that. Nothing that does not answer holds anything up: what comes back by its time is what was said."""
+    questions = [q for q in asked if q.question.strip() and q.search.strip()][:QUESTIONS]
 
     # Her library, the web and her own model are asked at once, and none waits on another: the web is pages loading and her model
     # is writing. MEASURED 29 November 2026, asked one after another they took four of the first five minutes of making a game.

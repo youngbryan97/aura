@@ -286,6 +286,18 @@ def _function_of(node: Any) -> Any:
     return found
 
 
+_STRINGS = re.compile(r"([\"'`])(?:\\.|(?!\1).)*\1", re.S)
+
+
+def _nearest_function(node: Any) -> Any:
+    """The function it is in, the innermost."""
+    while node is not None:
+        if node.type in {"method_definition", "function_declaration", "function_expression", "arrow_function"}:
+            return node
+        node = node.parent
+    return None
+
+
 def _in_reach(read: Read, node: Any) -> list[str]:
     """The names that can be used here: what the functions it is in are given, and what was declared before it in a block it is in."""
     names: dict[str, None] = {}
@@ -799,10 +811,16 @@ def _tests_in_reach(read: Read, node: Any, evidence: Evidence) -> list[str]:
     # `|| s.stars.length === 0` time after time, for a test that set no stars had none, and play always has some.
     # And how many of a list there are, only where the function itself asks for that list: a list a test set and its function never
     # reads is told apart by how the test was set (`|| s.acorns.length === 0` came next, the same day).
-    function = _function_of(node)
-    asked = read.text(function) if function is not None else ""
+    # Inside a helper written within one of its functions, only what that helper reads: one that works a thing out of what it is
+    # given is not to be made to hang on something else. LIVE 30 November 2026 a search kept `(count === 1) && toast <= 0` in a run
+    # tracker's `pluralizeRuns(count)`, for a test that set a toast; "1 run" came to be said only while no toast was showing.
+    function, nearest = _function_of(node), _nearest_function(node)
+    helper = nearest is not None and function is not None and (nearest.start_byte, nearest.end_byte) != (function.start_byte, function.end_byte)
+    # What it reads, with what it only says taken out: " runs" in a string is no reading of `runs`.
+    asked = _STRINGS.sub('""', read.text(nearest if helper else function)) if function is not None else ""
     paths = {path: kind for path, kind in paths_in_reach(read, node).items()
-             if re.search(rf"(?<![\w$]){re.escape(path)}(?![\w$])", asked) or (kind != "list" and path.rsplit(".", 1)[-1] in evidence.names)}
+             if re.search(rf"(?<![\w$]){re.escape(path)}(?![\w$])", asked)
+             or (not helper and kind != "list" and path.rsplit(".", 1)[-1] in evidence.names)}
     numbers = [p for p, kind in paths.items() if kind in {"number", ""}]
     tests = [f"{p} > 0" for p in numbers] + [f"{p} <= 0" for p in numbers]
     tests += [p for p, kind in paths.items() if kind == "truth"] + [f"!{p}" for p, kind in paths.items() if kind == "truth"]

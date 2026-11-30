@@ -8859,7 +8859,7 @@ needs her 27B free (her app down, or her app's own influence trials).
       word changed, and the same program played twice goes the same way each time. Now a part of a mend that makes no check
       hold or fail is weighed by what it changes as the program is played, or where its tests leave an app: kept where it
       changes something there and her model reads that as putting right what it does wrong.
-    - 30 November, 09:45: taken back out, for her model decided it. Bryan, that morning, to another session: "The model
+    - 30 November, 09:30: taken back out, for her model decided it. Bryan, that morning, to another session: "The model
       shouldnt be directing any of this. And it shouldn't be the authority or deciding factor." Three of my making changes
       let it decide: the line above (01:50, it kept or refused by its reading), the veto on what a search found
       (`_makes_sense`, 29 November), and that veto again on a mend read with what it broke. All three are gone. What they
@@ -8871,6 +8871,21 @@ needs her 27B free (her app down, or her app's own influence trials).
       kept (her_view `compared`); whether a test or the program is wrong in `_tests_read_again` (the grounds to doubt a test
       are exact, its corrected text is taken as written); how the design is read where tests and program part
       (`_readings_settled`).
+    - 30 November, 09:35, Bryan asked whether the model is directing or the chooser for any of this. Not yet everywhere. Three
+      more of it made exact:
+      - What her sources are asked is built from what there is: the request in its own words, a rule as written, what a
+        failing check said first, and the questions on record that helped with failures like it. Her model wrote the
+        questions and the words to search by; it now only advises, said to be advice (`questions_of`).
+      - A test her model reads as wrong is corrected only where trying the correction bears out what the test was doubted on:
+        it asked for what there is not and now does not, or its second test, written apart, holds and it holds too. Where
+        nothing exact bears it out the test stands, and that gap is open: a test that expects 7 where the program gives 1, with
+        no second test holding, cannot be told wrong by anything but a reading.
+      - With the veto gone, the system kept a search's `(count === 1) && toast <= 0` in a run tracker's `pluralizeRuns(count)`
+        by its checks, 4 failing to 3; "1 run" was then said only with no toast showing. A guard inside a helper may now test
+        only what that helper reads, and a name inside a string is no reading of it. Her model's earlier reading of where a
+        fault is goes to a mend as a view nothing has checked.
+      Still open: her look and her own changes (`compared`), `_readings_settled`, corrected cases of a tool, and the tests
+      themselves, which her model writes and the checks then judge code by.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her

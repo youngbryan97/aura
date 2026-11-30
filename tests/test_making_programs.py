@@ -728,12 +728,16 @@ def test_each_mend_is_kept_with_her_models_state_as_it_wrote_it_and_whether_it_m
     assert rows[0]["program"] == "game" and rows[0]["failing_after"] >= rows[0]["failing_before"]
 
 
-def test_a_test_that_is_wrong_is_put_right_by_its_rule_and_one_that_is_right_stands(tmp_path, unsearched):
+def test_a_test_her_model_reads_as_wrong_stands_where_nothing_tried_bears_it_out(tmp_path, unsearched):
+    """Bryan, 30 November 2026: the model is never "the authority or deciding factor". A test that expects seven where the program
+    gives one, read by her model as wrong, with no second test of its rule holding and nothing it asks for missing, stands."""
     wrong = TESTS.replace('t.expect(t.score === 1, "score " + t.score)', 't.expect(t.score === 7, "score " + t.score)')
     right = 'The test is wrong: one moth is one.\n```js\n' + TESTS.splitlines()[0] + "\n```"
+    work = Work("w", "moths")
     made = _make(tmp_path, _Model([f"```js\n{wrong}\n```", f"```js\n{_RULES}\n```", f"```js\n{_LOOKS}\n```",
-                                   "It is right as it is.", right]))
-    assert made is not None and made.trial.failing() == [] and "=== 1" in made.parts.tests
+                                   "It is right as it is.", right]), work)
+    assert made is not None and [r.name for r in made.trial.failing()] == ["a moth that is caught is saved"] and "=== 7" in made.parts.tests
+    assert any("Not taken: tests her model would write again" in row.get("words", "") for row in work.seen()["happened"])
     made = _make(tmp_path / "b", _Model([f"```js\n{wrong}\n```", f"```js\n{_RULES}\n```", f"```js\n{_LOOKS}\n```",
                                          "It is right as it is.", "It is right as it is.", "It is the program: a moth is worth seven."]))
     assert made is not None and [r.name for r in made.trial.failing()] == ["a moth that is caught is saved"]
@@ -1791,7 +1795,7 @@ def test_a_mend_is_written_with_where_she_found_the_fault_and_what_was_tried_and
     made._diagnosed["Runs show"] = "It is the program: pluralizeRuns reads toast, which is null, and the view crashes."
     made._tried_for["Runs show"] = ["Labelled each figure (not kept: 4 failed before it and 3 after)"]
     asyncio.run(made._a_mend(failing, warm=0.0))
-    assert "Where you read the fault to be:\n- Runs show: It is the program: pluralizeRuns reads toast" in asked[0]
+    assert "What you read the fault to be before, a view that nothing has checked:\n- Runs show: It is the program: pluralizeRuns reads toast" in asked[0]
     assert "Tried for these already, and not kept:\n- Runs show: Labelled each figure (not kept: 4 failed before it and 3 after)" in asked[0]
 
 
@@ -1870,3 +1874,39 @@ def test_a_change_that_breaks_a_check_of_any_program_is_not_put_by(tmp_path):
     assert maker._Maker._near_mend(was, Trial(generic=was.generic, rules=[Result("a", True), Result("b", True)])) is None, \
         "one that breaks nothing is kept the plain way"
 
+
+
+
+def _doubted(tmp_path, *, asks: bool, twin_holds: bool, corrected_holds: bool):
+    """A test of a rule doubted on what is exact, and her model's correction of it, tried by a stand-in for the page."""
+    from core.making.trying import AGAIN, Result, Trial
+
+    async def write(prompt, n, **_how):
+        return 'The test is wrong.\n```js\ntest("it counts", t => { t.expect(t.s.n === 1, "n " + t.s.n); });\n```'
+
+    made = maker._Maker("a counter", ask=None, write=write, work=Work("w", "counter"), folder=tmp_path, browser=None)
+    made.design = _design(name="Counter", kind="app", controls=[], state={"n": 0})
+    made.parts.functions = {"initial": "initial() { return { n: 1 }; }"}
+    made.parts.tests = ('test("it counts", t => { t.expect(t.s.count === 1, "count"); });\n\n'
+                        'test("it counts, tested again", t => { t.expect(t.s.n >= 1, "n"); });')
+
+    async def tried(parts=None, what="", *, quiet=False):
+        tests = (parts or made.parts).tests
+        fixed = "t.s.n === 1" in tests
+        return Trial(rules=[Result("it counts", fixed and corrected_holds, "n 1", the_test=asks and not fixed),
+                            Result(f"it counts{AGAIN}", twin_holds)])
+
+    made.tried = tried
+    made.trial = asyncio.run(tried())
+    return made, made.trial.rules[0]
+
+
+@pytest.mark.parametrize("asks, twin_holds, corrected_holds, taken", [
+    (True, False, False, True),    # it asked for what there is not, and now asks for what there is, holding or not
+    (False, True, True, True),     # its second test, written apart, holds, and the corrected one holds as that one does
+    (False, True, False, False),   # its second test holds, and the corrected one does not
+])
+def test_a_corrected_test_is_taken_only_where_trying_it_bears_out_what_it_was_doubted_on(tmp_path, asks, twin_holds, corrected_holds, taken):
+    made, doubted = _doubted(tmp_path, asks=asks, twin_holds=twin_holds, corrected_holds=corrected_holds)
+    assert asyncio.run(made._tests_read_again([doubted])) is taken
+    assert ("t.s.n === 1" in made.parts.tests) is taken and ("it counts" in made.corrected) is taken

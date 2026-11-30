@@ -3,29 +3,26 @@ from __future__ import annotations
 
 import asyncio
 
-from core.making.consulting import AQuestion, Consulted, Said, ToAsk, consult
+from core.making.consulting import AQuestion, Consulted, Said, consult, questions_of
 
 
-def _her_model(questions):
-    asked, written = [], []
-
-    async def ask(prompt, shape, _room):
-        asked.append(prompt)
-        return ToAsk(questions=[AQuestion(question=q, search=s) for q, s in questions]) if shape is ToAsk else None
+def _her_model():
+    written = []
 
     async def write(prompt, _room):
         written.append(prompt)
         return "Make the clash plain at a glance, and let a shopping list be ticked off."
 
-    return ask, write, asked, written
+    return write, written
 
 
-QUESTIONS = [("Which foods cause the most allergies?", "common food allergens"), ("How is a recipe scaled?", "scaling recipe servings")]
+QUESTIONS = [AQuestion(question=q, search=s) for q, s in [("Which foods cause the most allergies?", "common food allergens"),
+                                                          ("How is a recipe scaled?", "scaling recipe servings")]]
 
 
 def test_each_question_is_asked_of_her_library_and_the_web_and_her_model_advises():
     """Bryan, 27 November 2026: the internet, her own models and her Wikipedia corpus, for advice, as consulting."""
-    ask, write, asked, written = _her_model(QUESTIONS)
+    write, written = _her_model()
     looked = []
 
     def library(query):
@@ -35,7 +32,7 @@ def test_each_question_is_asked_of_her_library_and_the_web_and_her_model_advises
     async def web(queries):
         return [(queries[1], "https://example.org/scale", "Scaling recipes", "Multiply each amount by the servings wanted over the servings it makes.")]
 
-    got = asyncio.run(consult("Somebody asked for a dinner planner.", ask=ask, write=write, library=library, web=web, advice_on="a dinner planner"))
+    got = asyncio.run(consult(QUESTIONS, write=write, library=library, web=web, advice_on="a dinner planner"))
     # Looked up by the words to look it up by, and by the question as it is asked.
     assert looked == ["common food allergens", "Which foods cause the most allergies?", "scaling recipe servings", "How is a recipe scaled?"]
     assert [s.source for s in got.said] == ["library", "web", "her model"]
@@ -44,14 +41,14 @@ def test_each_question_is_asked_of_her_library_and_the_web_and_her_model_advises
     assert "- library, Food allergy (wikipedia): The most common are milk" in reading
     assert "- web, Scaling recipes <https://example.org/scale>: Multiply each amount" in reading
     assert "What her own model would advise, not looked up: Make the clash plain" in reading
-    assert "dinner planner" in asked[0] and "dinner planner" in written[0]
+    assert "dinner planner" in written[0]
 
 
 def test_a_source_that_does_not_answer_holds_nothing_up(monkeypatch):
     from core.making import consulting
 
     monkeypatch.setattr(consulting, "WEB_S", 0.05)
-    ask, write, _asked, _written = _her_model(QUESTIONS)
+    write, _written = _her_model()
 
     def library(_query):
         raise OSError("the library is not on this machine")
@@ -59,14 +56,24 @@ def test_a_source_that_does_not_answer_holds_nothing_up(monkeypatch):
     async def web(_queries):
         await asyncio.sleep(5)
 
-    got = asyncio.run(consult("a dinner planner", ask=ask, write=write, library=library, web=web))
-    assert got.said == [] and got.reading() == "" and got.asked == [q for q, _s in QUESTIONS]
+    got = asyncio.run(consult(QUESTIONS, write=write, library=library, web=web))
+    assert got.said == [] and got.reading() == "" and got.asked == [q.question for q in QUESTIONS]
 
 
-def test_nothing_is_looked_up_where_her_model_has_no_question():
-    ask, write, _asked, written = _her_model([])
-    got = asyncio.run(consult("a clock", ask=ask, write=write, library=lambda q: 1 / 0, web=None))
+def test_nothing_is_looked_up_where_there_is_nothing_to_ask():
+    write, written = _her_model()
+    got = asyncio.run(consult([], write=write, library=lambda q: 1 / 0, web=None))
     assert got.asked == [] and got.said == [] and written == []
+
+
+def test_what_is_asked_is_built_from_what_there_is_and_not_written_by_her_model():
+    """Bryan, 30 November 2026: the system works out what to look up; "The model will hallucinate"."""
+    asked = questions_of(["The list is sorted by name", "Bea should come before Cy", "The list is sorted by name"],
+                         helped=["How is a list of names sorted?"], written_in="JavaScript")
+    assert [(q.question, q.search) for q in asked] == [
+        ("The list is sorted by name", "The list is sorted by name JavaScript"),
+        ("Bea should come before Cy", "Bea should come before Cy JavaScript"),
+        ("How is a list of names sorted?", "How is a list of names sorted JavaScript")]
 
 
 def test_what_is_read_is_kept_short_and_each_answer_says_where_it_came_from():
@@ -89,10 +96,10 @@ def test_her_design_is_written_with_what_her_sources_say(tmp_path):
 
     prompts = []
 
+    looked = []
+
     async def ask(prompt, shape, _room):
         prompts.append((shape.__name__, prompt))
-        if shape is ToAsk:
-            return ToAsk(questions=[AQuestion(question="Which foods cause allergies?", search="common food allergens")])
         if shape is Asked:
             return Asked(asks=["an app"])
         return None
@@ -103,8 +110,9 @@ def test_her_design_is_written_with_what_her_sources_say(tmp_path):
     work = Work("w", "dinner")
     made = maker._Maker("Make me an app for my dinner party", ask=ask, write=write, work=work, folder=tmp_path, browser=None)
 
-    async def library_and_web(about, **how):
-        return await consult(about, library=lambda q: [("Food allergy", "wikipedia", "Peanuts and shellfish are common.")], web=_nothing_found, **how)
+    async def library_and_web(asked, **how):
+        return await consult(asked, library=lambda q: looked.append(q) or [("Food allergy", "wikipedia", "Peanuts and shellfish are common.")],
+                             web=_nothing_found, **how)
 
     import core.making.consulting as consulting_module
 
@@ -116,9 +124,9 @@ def test_her_design_is_written_with_what_her_sources_say(tmp_path):
         consulting_module.consult = original
     designed = [p for name, p in prompts if name == "Design"]
     assert designed and "Peanuts and shellfish are common." in designed[0] and "Show each clash beside the dish." in designed[0]
-    (asked_of_sources,) = [p for name, p in prompts if name == "ToAsk"]
-    assert "Make me an app for my dinner party" in asked_of_sources and "Engineered pieces" not in asked_of_sources and "Tools can be written in" not in asked_of_sources, \
-        "her sources are asked about what was asked for, not about what she makes things from"
+    assert looked and looked[0] == "Make me an app for my dinner party" and not any("Engineered pieces" in q or "Tools can be written in" in q for q in looked), \
+        "her sources are asked about what was asked for, in its own words, not about what she makes things from"
+    assert not any(name == "ToAsk" for name, _p in prompts), "her model writes nothing of what is looked up"
     assert any(h.get("what") == "consulted" for h in work._happened) and made.consulted is not None
 
 
@@ -136,8 +144,8 @@ def test_a_mend_that_gained_nothing_is_written_again_with_what_her_sources_say_o
 
     consulted, written = [], []
 
-    async def consulting(about, **how):
-        consulted.append(about)
+    async def consulting(asked, **how):
+        consulted.append(asked)
         return Consulted(["How is a list sorted by name?"], [Said("How is a list sorted by name?", "library", "Sorting (wikipedia)", "Compare the names with localeCompare.")])
 
     async def write(prompt, _room, **_how):
@@ -151,7 +159,7 @@ def test_a_mend_that_gained_nothing_is_written_again_with_what_her_sources_say_o
     failing = [Result("The list is sorted by name", False, "Bea should come before Cy")]
     for warm in (0.2, 0.5, 0.8):
         asyncio.run(made._a_mend(failing, warm=warm))
-    assert len(consulted) == 1 and "The list is sorted by name" in consulted[0] and "Bea should come before Cy" in consulted[0]
+    assert len(consulted) == 1 and [q.question for q in consulted[0]][:2] == ["The list is sorted by name", "Bea should come before Cy"]
     assert "Compare the names with localeCompare." not in written[0]
     assert all("Compare the names with localeCompare." in w for w in written[1:])
     steps = [row["title"] for row in made.work.seen()["happened"] if row["what"] == "step"]
@@ -186,7 +194,6 @@ def test_her_library_the_web_and_her_model_are_asked_at_once(monkeypatch):
     from core.making import consulting
 
     monkeypatch.setattr(consulting, "WEB_S", 2.0)
-    ask, _write, _asked, _written = _her_model(QUESTIONS)
     writing = asyncio.Event()
 
     async def write(prompt, _room):
@@ -197,16 +204,18 @@ def test_her_library_the_web_and_her_model_are_asked_at_once(monkeypatch):
         await writing.wait()
         return [(queries[0], "https://example.org/a", "Allergens", "Milk, eggs and peanuts are the most common.")]
 
-    got = asyncio.run(consult("A dinner planner.", ask=ask, write=write, library=lambda _q: [], web=web, advice_on="a dinner planner"))
+    got = asyncio.run(consult(QUESTIONS, write=write, library=lambda _q: [], web=web, advice_on="a dinner planner"))
     assert [s.source for s in got.said] == ["web", "her model"]
 
 
-def test_the_questions_that_helped_before_are_beside_her_model_as_it_writes_what_to_ask():
-    """Bryan, 29 November 2026: better questions about how to fix, what to fix and why something fails."""
-    ask, write, asked, _written = _her_model(QUESTIONS)
-    asyncio.run(consult("A dinner planner's clash is not shown.", ask=ask, write=write, library=lambda _q: [], web=None or (lambda q: _no_web(q)),
-                        helped=["How do calendar apps show two events at the same time?"]))
-    assert "whose answers went into a mend that was kept:\n- How do calendar apps show two events at the same time?" in asked[0]
+def test_the_questions_that_helped_before_are_asked_again_of_failures_like_it():
+    """Bryan, 29 November 2026: better questions about how to fix, what to fix and why something fails. The questions whose
+    answers went into kept mends of failures like this are looked up again, by the record and not by her model's choice."""
+    write, _written = _her_model()
+    looked = []
+    asked = questions_of(["A dinner planner's clash is not shown."], helped=["How do calendar apps show two events at the same time?"])
+    asyncio.run(consult(asked, write=write, library=lambda q: looked.append(q) or [], web=lambda q: _no_web(q)))
+    assert "How do calendar apps show two events at the same time" in looked
 
 
 async def _no_web(_queries):

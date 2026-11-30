@@ -242,7 +242,8 @@ class _Maker:
         self.last_view: dict[str, Any] = {}
         #: The rules of it that were her own changes, not asked for.
         self._hers: set[str] = set()
-        #: Each test read as right against a program as it was, by the two of them.
+        #: Each test read against a program as it was, by the two of them, where it was read as right or its correction was not borne
+        #: out by trying it: it is not read again against the same program.
         self._read_as_right: set[str] = set()
         #: How her model is given room to think where she is asked what she thinks, not what to write.
         self.thinking: dict[str, Any] = {}
@@ -330,11 +331,12 @@ class _Maker:
     async def _what_her_sources_say(self, about: str) -> str:
         """Her library, the web and her own model, asked what is worth knowing to make it well: a reading of what they say,
         each with where it came from (core/making/consulting.py), or nothing where none of them could be asked."""
-        from core.making.consulting import consult
+        from core.making.consulting import consult, questions_of
 
         self.work.step("Asking her library, the web and her own model what is worth knowing")
         try:
-            consulted = await consult(about, ask=self.ask, write=self.write, advice_on=f"Somebody asked for a program:\n{self.asked}")
+            # What is looked up is what was asked for, in its own words: her model writes none of it, and advises once.
+            consulted = await consult(questions_of([self.asked]), write=self.write, advice_on=about)
         except (OSError, RuntimeError, ValueError, TypeError) as why:
             self.work.trouble(f"Her sources could not be asked ({type(why).__name__}).")
             return ""
@@ -346,7 +348,7 @@ class _Maker:
     async def _what_her_sources_say_of(self, failing: Result) -> str:
         """Where a mend has gained nothing, what her sources say of what still fails, asked once for each thing: how it is
         worked out, what it is called, how others did it."""
-        from core.making.consulting import consult
+        from core.making.consulting import consult, questions_of
 
         assert self.design is not None
         rule = rule_of(failing.name)
@@ -356,7 +358,11 @@ class _Maker:
         about = f"Making {self.design.name}: {self.design.about}\nThis of it is not so yet, and mends have not made it so: {rule}\nWhy, as trying it shows: {failing.why[:400]}"
         helped = await asyncio.to_thread(get_kept().questions_like, self.design.kind, f"{failing.name}: {failing.why}")
         try:
-            consulted = await consult(about, ask=self.ask, write=self.write, advice_on=about, helped=helped)
+            # Looked up by the rule as written and what the check said first, and by what helped with failures like it: what to ask
+            # is worked out from what failed, and not written by her model.
+            first = failing.why.split(";", 1)[0]
+            written_in = self.language().name if self.design.kind == "tool" else "JavaScript"
+            consulted = await consult(questions_of([rule, first], helped=helped, written_in=written_in), write=self.write, advice_on=about)
         except (OSError, RuntimeError, ValueError, TypeError) as why:
             self.work.trouble(f"Her sources could not be asked ({type(why).__name__}).")
             consulted = None
@@ -1080,7 +1086,7 @@ class _Maker:
         self.work.step("Writing it whole again, from its design, its tests and what still fails")
         told = "\n".join(f"- {r.name}: {r.why[:300]}" for r in failing[:12])
         found = [f"- {r.name}: {self._diagnosed[r.name]}" for r in failing[:12] if r.name in self._diagnosed]
-        told += "\nWhere you read the fault to be:\n" + "\n".join(found) if found else ""
+        told += "\nWhat you read the fault to be before, a view that nothing has checked:\n" + "\n".join(found) if found else ""
         tried = [f"- {r.name}: {attempt}" for r in failing[:12] for attempt in self._tried_for.get(r.name, [])[-2:]]
         told += "\nMends tried for these, and not kept:\n" + "\n".join(tried) if tried else ""
         tests = f"\nIts tests:\n```js\n{self.parts.tests[-14000:]}\n```\n" if self.parts.tests else ""
@@ -1703,7 +1709,7 @@ class _Maker:
             told += "\nWhile it was played, none of this of it ever ran:\n" + "\n".join(f"- {text}" for text in self.trial.never_ran)
         # Where she found the fault, and what was tried and did not mend it.
         found = [f"- {r.name}: {self._diagnosed[r.name]}" for r in first if r.name in self._diagnosed]
-        told += "\nWhere you read the fault to be:\n" + "\n".join(found) if found else ""
+        told += "\nWhat you read the fault to be before, a view that nothing has checked:\n" + "\n".join(found) if found else ""
         tried = [f"- {r.name}: {attempt}" for r in first for attempt in self._tried_for.get(r.name, [])[-3:]]
         told += "\nTried for these already, and not kept:\n" + "\n".join(tried) if tried else ""
         worked = await asyncio.to_thread(get_kept().like, design.kind, f"{first[0].name}: {first[0].why}")
@@ -1800,7 +1806,11 @@ class _Maker:
             return True
         before, tests = each_test_in(self.parts.tests)
         held = dict(tests)
-        corrected = 0
+        # What each test that fails was doubted on (_to_be_doubted): it asked for what there is not, or its second test holds.
+        twice = {rule_of(r.name) for r in self.trial.rules if r.ok and r.name.endswith(AGAIN)}
+        proposed: dict[str, str] = {}
+        grounds: dict[str, str] = {}
+        read: dict[str, str] = {}
         # Whether the test or the program is wrong is read with the program in front of her: what a name in its state means is in
         # how it is used. LIVE 28 November 2026 a test took the field an answer is typed in for the answer, and the program was blamed.
         # Given once, before every test read, so her model reads it once.
@@ -1821,15 +1831,35 @@ class _Maker:
             if not (new and new[0][1] != held[result.name]):
                 self._read_as_right.add(read_as)
             if new and new[0][1] != held[result.name]:
-                held[result.name] = _named(new[0][1], result.name)
-                self.corrected.add(result.name)
-                self._held_by.pop(result.name, None)
-                self._failed_by.pop(result.name, None)
-                corrected += 1
-        if corrected:
-            self.parts.tests = "\n\n".join([*([before.strip()] if before.strip() else []), *(f"{text};" for text in held.values())])
-            self.work.wrote("tests", self.parts.tests)
-        return bool(corrected)
+                proposed[result.name] = _named(new[0][1], result.name)
+                grounds[result.name] = "asks for what there is not" if result.the_test else "its second test holds" if result.name in twice else ""
+                read[result.name] = read_as
+        if not proposed:
+            return False
+        # A corrected test is taken only where trying it bears out what it was doubted on: one that asked for what there is not
+        # asks for what there is, and one whose second test, written apart, holds holds as that one does. Her model's word that a
+        # test is wrong is advice, and where nothing exact bears it out the test stands. Bryan, 30 November 2026: the model is
+        # never "the authority or deciding factor".
+        trying = {**held, **proposed}
+        written = "\n\n".join([*([before.strip()] if before.strip() else []), *(f"{text};" for text in trying.values())])
+        now = {r.name: r for r in (await self.tried(Parts(dict(self.parts.functions), self.parts.text, written, list(self.parts.cases)), quiet=True)).rules}
+        taken = [name for name, ground in grounds.items() if (r := now.get(name)) is not None
+                 and ((ground == "asks for what there is not" and not r.the_test) or (ground == "its second test holds" and r.ok))]
+        left = [name for name in proposed if name not in taken]
+        for name in left:
+            self._read_as_right.add(read[name])
+        if left:
+            self.work.says("Not taken: tests her model would write again, for nothing tried bears out that they are wrong: " + "; ".join(left)[:300])
+        if not taken:
+            return False
+        for name in taken:
+            held[name] = proposed[name]
+            self.corrected.add(name)
+            self._held_by.pop(name, None)
+            self._failed_by.pop(name, None)
+        self.parts.tests = "\n\n".join([*([before.strip()] if before.strip() else []), *(f"{text};" for text in held.values())])
+        self.work.wrote("tests", self.parts.tests)
+        return True
 
     async def _a_test_read(self, result: Result, held: dict[str, str], trial: Trial, given: str, *, change: str = "") -> str:
         """What her model says of one test that fails, read against its rule and the program: which of them is wrong and why, and

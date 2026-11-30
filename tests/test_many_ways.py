@@ -703,6 +703,17 @@ def test_a_branch_is_not_decided_by_a_field_its_function_never_asks_for_and_its_
     assert "s.stars" not in said and "s.acorns" not in said and "s.state" in said and "s.time > 0" in said
 
 
+def test_a_branch_in_a_helper_is_decided_only_by_what_that_helper_reads():
+    """LIVE 30 November 2026 a search kept `(count === 1) && toast <= 0` in a run tracker's `pluralizeRuns(count)`: a test that set
+    a toast named it, and "1 run" came to be said only while no toast was showing. Nor is a name in a string a reading of it."""
+    code = ('({ view(s, ui) { const { runs, toast } = s; const plural = (count) => { return count + ((count === 1) ? " run" : " runs"); }; '
+            'return ui.column(ui.text(plural(runs.length)), ui.text(toast)); } })')
+    read = many_ways.Read.of(code, {"runs": [], "toast": 0}, ["view"])
+    spots = [(w.start, w.end) for w in many_ways.forced(read, dict.fromkeys(read.blocks.values(), 1.0), 0)]
+    said = [way.text for way in many_ways.conditions(read, spots, many_ways.Evidence(names=frozenset({"toast"}))) if "count ===" in way.text]
+    assert said and all("toast" not in text and "runs" not in text and "s >" not in text and "s <" not in text for text in said), said
+
+
 def test_what_a_control_sends_is_read_as_the_other_kind_only_where_the_program_looks_for_it(tmp_path):
     """LIVE 29 November 2026 a watchlist read its Sort, a chooser, under "do", and sorting did nothing; read as the other kind
     it sorts. A Cancel whose "cancelForm" nothing looks for is not read so, or it is written into the form as a field."""
