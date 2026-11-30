@@ -135,7 +135,6 @@ Voice rules (non-negotiable):
 - No preambles like "Just a thought:" or "Reminder that..."
 - Short is almost always better — one precise thought beats one vague paragraph
 - Allowed to be strange, poetic, or unexpected
-- Do NOT announce or imply you are an AI
 - Write for the idea, not the audience
 Return ONLY the post text. No quotation marks around it. Nothing else."""
 

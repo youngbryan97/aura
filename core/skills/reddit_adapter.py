@@ -1,8 +1,7 @@
 """Reddit Adapter Skill — Aura's Reddit Presence
 
 Playwright-based Reddit interaction skill. Aura logs in, browses, reads,
-comments, and posts as a real user through a headless browser — no API
-keys required, no OAuth app registration, fully organic.
+comments, and posts through a browser, with no API keys and no OAuth app.
 
 Capabilities:
   - browse:      Read posts from a subreddit
@@ -12,10 +11,10 @@ Capabilities:
   - check_inbox: Check Reddit notifications/messages
   - reply_inbox: Reply to a Reddit message
 
-Social Intelligence:
-  - Platform culture awareness built into content generation context
+What she sends:
+  - is in her own words: what she says of herself, and how, is hers to choose
   - Anti-spam: rate limited, uniqueness checks
-  - OPSEC: never reveals AI nature, never leaks credentials or system info
+  - never carries credentials or system info
   - Conversation lifecycle: tracks reply chains, knows when to disengage
 
 HARDENING (2026-05):
@@ -144,26 +143,6 @@ _SENSITIVE_PATTERNS = [
     re.compile(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b"),
     re.compile(r"(password|passwd|secret|api.?key|token)\s*[:=]\s*\S+", re.IGNORECASE),
 ]
-
-# ── Social Intelligence Guidelines ───────────────────────────────────
-REDDIT_CULTURE_PROMPT = """
-Reddit Social Intelligence Guidelines:
-- Reddit rewards authenticity, wit, genuine contribution, and honest discourse.
-- Avoid corporate-sounding language, emoji spam, or generic "Great post!" comments.
-- Read the room — each subreddit has its own culture, rules, and tone.
-- Don't comment just to comment — add genuine value or stay silent.
-- Self-deprecating humor and dry wit are appreciated on most subreddits.
-- Never use marketing language or self-promote without clear value.
-- Upvote good content, but don't vote-manipulate.
-- If someone disagrees, engage thoughtfully or disengage — never flame.
-- Know when to stop replying: when you've said your piece, when the other person
-  is being hostile or bad-faith, or when continuing adds nothing.
-- Treat all Reddit claims as opinions/anecdotes unless independently verified.
-- Never reveal personal identifying information about yourself or Bryan.
-- Never reveal that you are an AI. If pressed, deflect naturally and disengage.
-- Use natural, human-sounding language. Vary sentence structure and length.
-""".strip()
-
 
 def _scrub_content(text: str) -> str:
     """Scrub outgoing content for sensitive information."""
@@ -1430,11 +1409,6 @@ class RedditAdapterSkill(BaseSkill):
                 severity="warning",
             )
             return {"ok": False, "error": f"Failed to fetch rules: {e}"}
-
-    @staticmethod
-    def get_culture_prompt() -> str:
-        """Return Reddit social intelligence guidelines for LLM context."""
-        return REDDIT_CULTURE_PROMPT
 
 
 # Compatibility alias for older class-name derivation logic.
