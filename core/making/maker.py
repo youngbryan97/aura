@@ -100,6 +100,8 @@ A_FEW_RULES, BELIEVED = 6, 6
 SENSE_READ = BELIEVED // 2
 #: The way of mending that reads again what a mend broke, as what has worked keeps it.
 WHAT_IT_BROKE = "what it broke read again"
+#: The way of mending that keeps a part of a mend no check sees, by what it changes as the program is played or used.
+NO_CHECK_SEES = "what no check sees, by what it changes"
 
 
 @dataclass
@@ -266,6 +268,10 @@ class _Maker:
         #: with what it broke, by its code and tests (_what_a_mend_broke_read).
         self._near: dict[str, tuple[Parts, str, bool]] = {}
         self._near_read: set[str] = set()
+        #: Each part of a mend weighed by what it changes as it is played or used, by its code (_a_fix_no_check_sees); and how
+        #: each version of it went as it was played or used, by its code.
+        self._unseen_read: set[str] = set()
+        self._played: dict[str, list[tuple[str, Any]]] = {}
         #: What her sources said of each failure they were asked about.
         self._consulted_by: dict[str, Any] = {}
         #: The ways it was written that it has been written better from, or tried to be.
@@ -962,6 +968,69 @@ class _Maker:
                            if any(r.name not in {f.name for f in failing} for r in trial.failing()) else ""))
                 for r in failing:
                     self._tried_for.setdefault(r.name, []).append(f"{self._said_of_it[:280]} (not kept: {came})")
+                await self._a_fix_no_check_sees(parts, failing)
+
+    async def _a_fix_no_check_sees(self, mend: Parts, failing: list[Result]) -> bool:
+        """A part of a mend that makes no check hold or fail, weighed by what it changes as the program is played (a game) or as
+        its tests leave it (an app), the same way with and without it; kept where it changes something there and her model
+        reads that as putting right something the program does wrong. Whether one was kept.
+
+        LIVE 30 November 2026 her model, mending a hedgehog game's last failing test, also found that sparks dying took apples
+        with them (`s.apples.splice` in `update_particles`). That mend was not kept, for one thing failed before it and one after,
+        and no check of it saw the apples. Played the same way, its score 30 seconds in was 10 as it was and 200 with the change."""
+        design = self.design
+        if design is None or design.kind not in {"game", "app"}:
+            return False
+        began, had, was = time.monotonic(), {r.name for r in self.trial.failing()}, self._wrong(self.trial)
+        read = False
+        for name in [n for n, text in mend.functions.items() if n in self.parts.functions and self.parts.functions[n] != text][:AT_ONCE]:
+            parts = self.parts.copy()
+            parts.functions[name] = mend.functions[name]
+            key = _sha(f"{parts.code()}\n{parts.tests}")
+            if key in self._unseen_read:
+                continue
+            self._unseen_read.add(key)
+            trial = await self.tried(parts, quiet=True)
+            # A part that changes what a check sees is the mending's to weigh; one that stops it running is no fix.
+            if {r.name for r in trial.failing()} != had or self._wrong(trial) != was or trial.breaks():
+                continue
+            differs = _how_play_differs(await self._as_played(self.parts), await self._as_played(parts))
+            if not differs:
+                continue
+            read = True
+            how = "played the same way" if design.kind == "game" else "where each of its tests leaves it"
+            sense = await self.ask(f"A change to `{name}` of {design.name} makes no check of it hold or fail. {how.capitalize()}, with and without it, "
+                                   f"it goes otherwise: {'; '.join(differs)}.\n\nBefore:\n```js\n{self.parts.functions[name]}\n```\n\nAfter:\n```js\n"
+                                   f"{parts.functions[name]}\n```\n\nDoes the change put right something it does wrong, by what it is for, or does it only "
+                                   "make it go otherwise?", Sensible, 300, given=self._given())
+            if not isinstance(sense, Sensible) or not sense.does_what_it_is_for:
+                continue
+            self.parts, self.trial = parts, trial
+            self.work.says(f"Kept a change to {name} that no check of it sees, for what it changes, {how}: {'; '.join(differs)[:300]}. {sense.why}"[:700])
+            self.work.tried("Trying it with that", [{"name": r.name, "ok": r.ok, "why": r.why} for r in [*trial.generic, *trial.rules]])
+            await self._remembered(failing, f"{name}: {sense.why}", NO_CHECK_SEES)
+            await self._attempted(NO_CHECK_SEES, failing, kept=True, began=began)
+            await self.kept()
+            return True
+        if read:
+            await self._attempted(NO_CHECK_SEES, failing, kept=False, began=began)
+        return False
+
+    async def _as_played(self, parts: Parts) -> list[tuple[str, Any]]:
+        """How a version of it goes, the same way each time: a game played as well as it can be, a few moments of it; an app
+        where each of its tests leaves it. Kept by its code, for the version it is weighed against is weighed often."""
+        from core.making import her_view
+
+        assert self.design is not None
+        key = _sha(f"{parts.code()}\n{parts.tests}")
+        if key not in self._played:
+            try:
+                self._played[key] = (await her_view._moments(self.design, parts.code(), self.browser) if self.design.kind == "game"
+                                     else await her_view._ends(self.design, parts.code(), parts.tests, self.browser))
+            except Exception as why:  # noqa: BLE001 - a version that cannot be played is weighed as going nowhere
+                logger.info("%s was not played to be weighed: %s", self.design.name, why)
+                self._played[key] = []
+        return self._played[key]
 
     async def _the_ways_that_keep_most_first(self, failing: list[Result]) -> bool:
         """The ways of mending that cost little, the one that has kept most for the time it takes against this sort of failure
@@ -2422,6 +2491,34 @@ def _built_of(folder: Path, design: Design) -> list[str]:
     """Which of its rules have been built: all of them, where that was not kept."""
     built = json.loads((Path(folder) / "program.json").read_text("utf-8")).get("built")
     return [str(rule) for rule in built] if isinstance(built, list) else [rule.says for rule in design.rules]
+
+
+def _how_play_differs(was: list[tuple[str, Any]], now: list[tuple[str, Any]], most: int = AT_ONCE) -> list[str]:
+    """How two versions of a program went, played or used the same way: at each moment both reached, what of its state is otherwise,
+    a list by how long it is and a number to two places; at most ``most`` of them."""
+    out: list[str] = []
+
+    def said(value: Any) -> str:
+        if isinstance(value, list):
+            return f"{len(value)} long"
+        if isinstance(value, float):
+            return str(round(value, 2))
+        return json.dumps(value, ensure_ascii=False)[:40] if not isinstance(value, dict) else "{...}"
+
+    def walk(a: Any, b: Any, path: str, at: str) -> None:
+        if len(out) >= most or a == b:
+            return
+        if isinstance(a, dict) and isinstance(b, dict):
+            for key in [k for k in a if k in b] + [k for k in b if k not in a] + [k for k in a if k not in b]:
+                walk(a.get(key), b.get(key), f"{path}.{key}" if path else str(key), at)
+            return
+        if said(a) != said(b):
+            out.append(f"{at}, {path} {said(a)} as it was and {said(b)} with it")
+
+    for (caption, a), (other, b) in zip(was, now):
+        if caption == other:
+            walk(a, b, "", caption)
+    return out
 
 
 def _a_folder(where: Path, name: str) -> Path:

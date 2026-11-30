@@ -8853,6 +8853,12 @@ needs her 27B free (her app down, or her app's own influence trials).
       somebody using it would, 11.4; mending, 6.6; reading tests again, 3.8; small edits, 3.5; the rest under 1.1 each. Her
       eyes take 9.7 s a screen (the median of 24), five screens an app; her model a little over a minute a comparison. Her eyes now read the
       next look's screens while her model compares this one: the same looks, compared in the same order, to the same end.
+    - 30 November, 01:50: a fix no check sees. Mending Hedgehog Hill's last failing test, her model also found that its
+      sparks took apples with them as they went out (`s.apples.splice` in `update_particles`); the mend was not kept, for one
+      thing failed before it and one after. Played the same way, its score 30 seconds in is 10 as it is and 200 with that one
+      word changed, and the same program played twice goes the same way each time. Now a part of a mend that makes no check
+      hold or fail is weighed by what it changes as the program is played, or where its tests leave an app: kept where it
+      changes something there and her model reads that as putting right what it does wrong.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her

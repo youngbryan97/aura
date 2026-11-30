@@ -1869,3 +1869,58 @@ def test_a_change_that_breaks_a_check_of_any_program_is_not_put_by(tmp_path):
                                               rules=[Result("a", True), Result("b", False)])) is None
     assert maker._Maker._near_mend(was, Trial(generic=was.generic, rules=[Result("a", True), Result("b", True)])) is None, \
         "one that breaks nothing is kept the plain way"
+
+
+def _a_hedgehog(tmp_path, read_as_a_fix: bool):
+    """A game whose sparks take apples with them as they go out, as LIVE 30 November 2026: no check of it sees the apples."""
+    from core.making.trying import Result, Trial
+
+    asked = []
+
+    async def ask(prompt, schema, n, *, given=""):
+        asked.append(prompt)
+        return maker.Sensible(does_what_it_is_for=read_as_a_fix, why="an apple is not a spark")
+
+    made = maker._Maker("a hedgehog game", ask=ask, write=None, work=Work("w", "hill"), folder=tmp_path, browser=None)
+    made.design = _design(name="Hedgehog Hill", state={"apples": [], "particles": [], "score": 0})
+    made.parts = maker.Parts({"update_particles": "update_particles(s) { s.apples.splice(0, 1); }", "update": "update(s, e) { s.y = 450; }"},
+                             "", 'test("it rolls", t => { t.expect(t.s.y === 500); });', [])
+
+    async def tried(parts=None, what="", *, quiet=False):
+        parts = parts or made.parts
+        rolls = "s.y = 500" in parts.code()
+        return Trial(generic=[Result("it begins", True)], rules=[Result("it rolls", rolls, "" if rolls else "y 450")])
+
+    async def as_played(parts):
+        fixed = "s.particles.splice" in parts.code()
+        return [("30 seconds into play", {"score": 200 if fixed else 10, "apples": [1] if fixed else []})]
+
+    async def kept():
+        return tmp_path / "index.html"
+
+    made.tried, made._as_played, made.kept = tried, as_played, kept
+    made.trial = asyncio.run(tried())
+    mend = maker.Parts({"update_particles": "update_particles(s) { s.particles.splice(0, 1); }", "update": "update(s, e) { s.y = 450; s.z = 1; }"},
+                       "", made.parts.tests, [])
+    return made, mend, asked
+
+
+def test_a_part_of_a_mend_no_check_sees_is_kept_by_what_it_changes_in_play(tmp_path):
+    made, mend, asked = _a_hedgehog(tmp_path, read_as_a_fix=True)
+    assert asyncio.run(made._a_fix_no_check_sees(mend, made.trial.failing()))
+    assert "s.particles.splice" in made.parts.functions["update_particles"] and "s.z" not in made.parts.functions["update"], \
+        "only the part that changed something in play is kept"
+    assert any("score 10 as it was and 200 with it" in p and "s.apples.splice" in p for p in asked), "read with what it changes and the code"
+
+
+def test_a_part_of_a_mend_no_check_sees_is_not_kept_where_it_only_makes_it_go_otherwise(tmp_path):
+    made, mend, _asked = _a_hedgehog(tmp_path, read_as_a_fix=False)
+    assert not asyncio.run(made._a_fix_no_check_sees(mend, made.trial.failing()))
+    assert "s.apples.splice" in made.parts.functions["update_particles"]
+    assert not asyncio.run(made._a_fix_no_check_sees(mend, made.trial.failing())), "each read once"
+
+
+def test_how_two_versions_went_is_told_moment_by_moment():
+    told = maker._how_play_differs([("15 seconds in", {"score": 10, "apples": [], "h": {"y": 1.234}, "same": 1})],
+                                   [("15 seconds in", {"score": 110, "apples": [1], "h": {"y": 1.2341}, "same": 1})])
+    assert told == ["15 seconds in, score 10 as it was and 110 with it", "15 seconds in, apples 0 long as it was and 1 long with it"]
