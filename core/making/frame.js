@@ -170,6 +170,14 @@ const Frame = (() => {
   function painted(name) { const src = P && P.pictures && P.pictures[name]; if (!src) return null; const img = pics[name] || (pics[name] = Object.assign(new Image(), { src })); return img.complete && img.naturalWidth ? img : null; }
   const field = (label, control) => node("label", { class: "field" }, [node("span", {}, [label]), control]);
   const words = (v) => (v.tag === "#" ? v.text : v.kids.map(words).join(" ")).replace(/\s+/g, " ").trim();
+  // The part of what is shown that a heading begins: from it to the next heading as high as it among what is beside it, as a
+  // person reads a page by its headings; null where no heading says that.
+  const HEADS = ["h1", "h2", "h3"];
+  function partUnder(root, heading) { const want = String(heading).trim().toLowerCase(); let found = null;
+    const walk = (v) => { if (found || v.tag === "#") return; v.kids.forEach((k, i) => { if (found || k.tag === "#") return;
+      if (HEADS.includes(k.tag) && words(k).toLowerCase() === want) { const level = HEADS.indexOf(k.tag); let end = i + 1;
+        while (end < v.kids.length && !(HEADS.includes(v.kids[end].tag) && HEADS.indexOf(v.kids[end].tag) <= level)) end++; found = v.kids.slice(i, end); } else walk(k); }); };
+    walk(root); return found; }
   function every(v, found) { found = found || []; if (v.tag !== "#") { found.push(v); v.kids.forEach((k) => every(k, found)); } return found; }
   // What is worked out from the state is worked out where it is read, and is never kept: kept, it was what the state had been
   // when it was last worked out (LIVE 25 November 2026, a shopping list that went on holding a dish that had been taken off it).
@@ -520,6 +528,13 @@ const Frame = (() => {
       type(label, text) { return set(label, text); },
       choose(label, value) { return t.type(label, value); },
       enter(label) { const v = find(label, (n) => n.props.enter); return act((s) => apply(s, { type: "do", name: v.props.enter, value: null })); },
+      // What is shown in one part of it, the part a heading begins. LIVE 30 November 2026 a dinner planner's test that a dish
+      // let go of took its shrimp off the shopping list saw "shrimp" in the list of dishes, and her model blamed the program.
+      within(heading) { const part = isGame() ? null : partUnder(shown(s), heading);
+        if (!part) { const e = new Error(`there is no heading “${heading}” to look under; the headings are: ${isGame() ? "none, in a game" : every(shown(s)).filter((n) => HEADS.includes(n.tag)).map(words).join(", ")}`); e.theTest = true; throw e; }
+        const said = part.map(words).join(" ").toLowerCase(), values = part.flatMap((v) => every(v)).map((v) => String(v.props.value || "").toLowerCase());
+        const has = (text) => said.includes(String(text).toLowerCase()) || values.some((v) => v.includes(String(text).toLowerCase()));
+        return { sees: has, unseen: (text) => !has(text), shown: said }; },
       sees(text) { if (isGame()) { const said = [...t.draw().filter((c) => c.what === "text").map((c) => c.args[0]), ...(P.hud ? P.hud(s) : []).flatMap((r) => [r.label, r.value]), ...(P.score ? ["score", scoreOf(s)] : [])].join(" ").toLowerCase(); return said.includes(String(text).toLowerCase()); } const all = words(shown(s)).toLowerCase(); return every(shown(s)).some((v) => String(v.props.value || "").toLowerCase().includes(String(text).toLowerCase())) || all.includes(String(text).toLowerCase()); },
       // That something is not seen: what the test put in a control, and is there as it was put, is not the program showing
       // it, and a thing put in place of another is not the other seen again for having its words in it.

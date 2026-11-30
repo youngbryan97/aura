@@ -8843,6 +8843,9 @@ needs her 27B free (her app down, or her app's own influence trials).
       Dish" sends "addDish" and changes nothing). And a watchlist's test that read the browser's storage failed as "Cannot
       set property message": what a test throws is now told whatever it is, and a reach for what a trial has not got is the
       test's to put right.
+      The planner's test that a dish let go of takes its shrimp off the shopping list saw "shrimp" in the list of dishes,
+      where it rightly stays, and her model blamed the program. A test can now look in one part of what is shown:
+      `t.within("Shopping List").sees("shrimp")`, the part that heading begins, as a person reads a page by its headings.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her

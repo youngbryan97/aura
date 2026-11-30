@@ -743,3 +743,18 @@ def test_where_nothing_can_be_put_in_it_says_what_each_button_does_as_it_opens(t
 
     filled = next(r for r in _in_a_browser(run).generic if r.name == "it can be filled from how it opens")
     assert not filled.ok and "“Add a line” (sends “save”) changes" in filled.why
+
+
+def test_what_is_shown_can_be_looked_for_in_the_part_a_heading_begins(tmp_path):
+    """LIVE 30 November 2026 a dinner planner's test that a dish let go of took its shrimp off the shopping list saw "shrimp" in the
+    list of dishes, where it rightly stays."""
+    parted = DIARY.replace("ui.text(s.said),", 'ui.text(s.said), ui.heading("Kept"), ui.text(s.kept.map((x) => x.what).join(", ")), ui.heading("Planned"), ui.text("Swim"),')
+    tests = '''test("Parts", t => { t.s.kept = [{ what: "Walk", least: 20 }]; t.expect(t.sees("Swim"), "not shown at all"); t.expect(t.within("Kept").unseen("Swim"), "seen under Kept: " + t.within("Kept").shown); t.expect(t.within("Planned").sees("swim"), "not under Planned"); t.expect(t.within("Kept").sees("Walk"), "not under Kept"); });
+test("No such part", t => { t.within("Nowhere").sees("x"); });'''
+
+    async def run(browser):
+        return await try_page(page_of(_design(name="Diary", kind="app", state=DIARY_STATE), parted, tests=tests), tmp_path / "t.html", browser)
+
+    got = {r.name: r for r in _in_a_browser(run).rules}
+    assert got["Parts"].ok, got["Parts"].why
+    assert not got["No such part"].ok and got["No such part"].the_test and "Kept, Planned" in got["No such part"].why
