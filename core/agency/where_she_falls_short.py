@@ -76,9 +76,10 @@ from typing import Any
 
 from core.agency.what_she_does_next import OUTCOMES_KEPT
 
-__all__ = ["ACT", "Began", "EXPECTS", "NOT_HERS_TO_BETTER", "Outcome", "PART", "SLOWER", "Shortfall", "WAY", "WORSE", "WRONG",
-           "acts_that_fall_short", "can_be_told", "enough_to_go_by", "goals_to_tell", "happened", "happens_less", "has_improved", "is_so",
-           "least_that_is_so", "mostly", "outcomes_of", "ways_that_fall_short", "when_it_began"]
+__all__ = ["ACT", "EXPECTS", "NOT_HERS_TO_BETTER", "PART", "SLOWER", "WAY", "WORSE", "WRONG", "acts_that_fall_short",
+           "Began", "can_be_told", "enough_to_go_by", "expected_nearer", "goals_to_tell", "got_somewhere", "happened",
+           "happens_less", "has_improved", "is_so", "least_that_is_so", "mostly", "Outcome", "outcomes_of",
+           "short_in_nothing", "Shortfall", "ways_that_fall_short", "when_it_began"]
 
 #: How a shortfall is measured. All but the last are of one sort of act: it gets nowhere; it gets nowhere more often than
 #: it did, or for one kind of thing than for the rest; it takes longer than it did; what she expects of it is further off
@@ -406,3 +407,35 @@ def ways_that_fall_short(records: Iterable[Any], *, a_pass_s: float = 0.0) -> li
     return _worst_first(Shortfall(f"{WAY}:{way.how}", WAY, way.how, len(way.goals) / len(held), len(held), len(way.goals) / days,
                                   sum(passes.get(slug, 1) for slug in way.goals) * a_pass_s / days)
                         for way in ways_she_fails(held))
+
+
+# ── as her model of her own faculties reads it (declared in core/cognition/invoking_herself.py) ──────────────────────
+
+
+def _now() -> list[Outcome]:
+    from core.agency.what_she_does_next import get_what_she_does_next
+
+    return [outcome for outcome in outcomes_of(get_what_she_does_next().outcomes()) if outcome.kind not in NOT_HERS_TO_BETTER]
+
+
+def _share(of: Iterable[bool]) -> float | None:
+    """The share that are so; None where there are none, which is not none of them."""
+    held = list(of)
+    return sum(held) / len(held) if held else None
+
+
+def got_somewhere() -> float | None:
+    """The share of her acts that got anywhere, of those that say."""
+    return _share(not outcome.nowhere for outcome in _now() if outcome.nowhere is not None)
+
+
+def expected_nearer() -> float | None:
+    """The share of her acts that her expectation was nearer than the average of their sort till then."""
+    return _share(not outcome.further_off for outcome in _now() if outcome.further_off is not None)
+
+
+def short_in_nothing() -> float | None:
+    """The share of the sorts of act she does that fall short in no way that is measured."""
+    outcomes = _now()
+    short = {shortfall.of for shortfall in acts_that_fall_short(outcomes)}
+    return _share(kind not in short for kind in {outcome.kind for outcome in outcomes})

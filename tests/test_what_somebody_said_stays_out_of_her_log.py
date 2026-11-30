@@ -36,7 +36,7 @@ def turned_to(monkeypatch):
         return way, None
 
     monkeypatch.setattr(invoking, "considered", considered)
-    monkeypatch.setattr(invoking, "_note_took", lambda *_a: None)
+    monkeypatch.setattr(invoking, "_note_took", lambda *_a, **_how: None)
     monkeypatch.setattr(mind, "_publish", lambda source, payload, reason: stream.append({"source": source, "reason": reason, **payload}))
     return given, stream
 

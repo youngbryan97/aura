@@ -334,6 +334,15 @@ def _declare_owned_faculties(registry: FacultyRegistry) -> None:
             "metacognition.faculties", exc,
             action="deciding with her whole mind could not declare itself as a faculty",
         )
+    try:
+        from core.cognition.invoking_herself import declare_what_she_does_faculties
+
+        declare_what_she_does_faculties(registry)
+    except (ImportError, AttributeError, TypeError, ValueError) as exc:
+        record_degradation(
+            "metacognition.faculties", exc,
+            action="what she turns to and does on her own time could not declare themselves as faculties",
+        )
 
 
 def ensure_default_faculties() -> FacultyRegistry:

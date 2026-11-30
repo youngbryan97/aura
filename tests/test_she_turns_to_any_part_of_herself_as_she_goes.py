@@ -132,7 +132,7 @@ def test_how_long_a_way_took_before_counts_against_it_by_how_often_and_never_rul
 
 def test_the_way_turned_to_is_used_within_her_time_and_what_it_came_to_is_learned(
         no_skills, meaning, her_model, monkeypatch) -> None:
-    monkeypatch.setattr(herself, "_note_took", lambda way, seconds: None)
+    monkeypatch.setattr(herself, "_note_took", lambda way, seconds, **how: None)
     concern = Concern("what she is thinking about", "a hard decision", TASK, has_s=0.3)
     offered = list(_ways_for_meaning(meaning, concern.what, near="way 4"))
     offered[4] = _way("way 4", offered[4].what_for, takes_s=5.0)

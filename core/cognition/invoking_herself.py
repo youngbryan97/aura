@@ -29,7 +29,7 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -44,6 +44,8 @@ KIND = "what in her addresses what she is thinking about"
 ON_HER_OWN, WITH_HIS_YES = "her_own_initiative", "her_with_his_yes"
 #: Where how long each way took is kept, so the time she has can be weighed against it.
 KEPT = "how-long-her-ways-take"
+#: Where how likely she took a way to be done in time is kept beside whether it was, and how many of those are.
+FORETOLD_KEPT, FORETOLD = "how-well-she-tells-how-long", 200
 
 
 @dataclass(frozen=True)
@@ -258,23 +260,114 @@ def _the_class(meta: Any) -> Any:
         return None
 
 
+def done_by(took: Sequence[tuple[float, bool]], has_s: float) -> float:
+    """The share that are done within ``has_s`` seconds, where some were cut off before they were (Kaplan and Meier).
+
+    ``took`` is each time, and whether it was done then or only cut off. One cut off after ten seconds takes longer than
+    ten, and says nothing of fifteen. Where none was cut off it is the share that were done by then.
+    """
+    still_going = 1.0
+    for at in sorted({seconds for seconds, done in took if done and seconds <= has_s}):
+        going_then = sum(seconds >= at for seconds, _done in took)
+        still_going *= 1.0 - sum(done and seconds == at for seconds, done in took) / going_then
+    return 1.0 - still_going
+
+
 def _chance_in_time(way: str, has_s: float) -> float | None:
-    """How likely ``way`` is to be done in ``has_s`` seconds, by the times it has taken her: (done in that + 1) /
-    (times + 2), so a few times say little. None where she has not turned to it."""
+    """How likely ``way`` is to be done in ``has_s`` seconds, by the times it has taken her that say anything of that:
+    (the share done by then, of so many times, + 1) / (times + 2), so a few say little. One cut off sooner says nothing
+    of it. None where none says anything.
+
+    Until 29 November 2026 one cut off was counted as done when it was. A way that never came back in ten seconds was
+    then taken to come back in eleven.
+    """
     from core.runtime.what_she_learned import recall
 
-    times = [float(t) for t in ((recall(KEPT) or {}).get(way) or [])]
-    return (sum(t <= has_s for t in times) + 1.0) / (len(times) + 2.0) if times else None
+    # Kept as its seconds alone, before whether it was done was kept with them.
+    took = [(float(one[0]), bool(one[1])) if isinstance(one, (list, tuple)) else (float(one), True)
+            for one in ((recall(KEPT) or {}).get(way) or [])]
+    say = sum(done or seconds >= has_s for seconds, done in took)
+    return (done_by(took, has_s) * say + 1.0) / (say + 2.0) if say else None
 
 
-def _note_took(way: str, seconds: float) -> None:
+def _note_took(way: str, seconds: float, *, done: bool) -> None:
     from core.runtime.what_she_learned import change
 
     def noted(record: dict[str, Any]) -> dict[str, Any]:
-        record[way] = [*list(record.get(way) or [])[-19:], round(float(seconds), 2)]
+        record[way] = [*list(record.get(way) or [])[-19:], [round(float(seconds), 2), int(done)]]
         return record
 
     change(KEPT, noted)
+
+
+def _note_foretold(chance: float | None, in_time: bool) -> None:
+    """How likely she took a way to be done in the time she had, and whether it was."""
+    if chance is None:
+        return
+    from core.runtime.what_she_learned import change
+
+    def noted(record: dict[str, Any]) -> dict[str, Any]:
+        record["told"] = [*list(record.get("told") or [])[-(FORETOLD - 1):], [round(chance, 4), int(in_time)]]
+        return record
+
+    change(FORETOLD_KEPT, noted)
+
+
+def how_far_off_she_tells_time() -> float | None:
+    """How far what she took to be the chance of a way being done in time was from whether it was: the mean square (Brier)
+    of the last FORETOLD. Saying one in two every time comes to 0.25. None before any was told."""
+    from core.runtime.what_she_learned import recall
+
+    told = [(float(chance), int(came)) for chance, came in ((recall(FORETOLD_KEPT) or {}).get("told") or [])]
+    return sum((chance - came) ** 2 for chance, came in told) / len(told) if told else None
+
+
+def _ways_that_came_to_it() -> float | None:
+    """The share of the times she turned to a part of herself that it came to what was needed; None where she has not."""
+    from core.runtime.what_she_learned import recall
+
+    marks = [int(mark) for of_task in (recall(CAME_TO) or {}).values() if isinstance(of_task, Mapping)
+             for kept in of_task.values() for mark in kept or ()]
+    return sum(marks) / len(marks) if marks else None
+
+
+def declare_what_she_does_faculties(registry: Any) -> None:
+    """Declare turning to the parts of herself, and what she does on her own time, as faculties she can see and score:
+    each by what came of it, and unknown where nothing has."""
+    from core.agency.where_she_falls_short import expected_nearer, got_somewhere, short_in_nothing
+    from core.metacognition.faculty_model import Faculty, ImprovementMetric
+
+    registry.declare(Faculty(
+        faculty_id="turning_to_herself",
+        description="Turning to whichever part of herself addresses what she is thinking about, and knowing how long it takes.",
+        owner="core.cognition.invoking_herself",
+        gates=("reasoning",),
+        metrics=(
+            ImprovementMetric(metric_id="ways_that_came_to_it", unit="", direction="higher_is_better",
+                              probe=_ways_that_came_to_it, floor=0.0, target=1.0, ceiling=1.0, weight=2.0,
+                              description="Share of the times she turned to a part of herself that it came to what was needed."),
+            ImprovementMetric(metric_id="how_far_off_she_tells_time", unit="", direction="lower_is_better",
+                              probe=how_far_off_she_tells_time, floor=0.25, target=0.125, ceiling=0.0, weight=1.0,
+                              description="Mean square between the chance she gave a way of being done in time and whether it "
+                                          "was. Saying one in two each time comes to 0.25."),
+        )))
+    registry.declare(Faculty(
+        faculty_id="acting_on_her_own_time",
+        description="What she chooses to do on her own time: how far it gets, and how well she knows what will come of it.",
+        owner="core.agency.what_she_does_next",
+        metrics=(
+            ImprovementMetric(metric_id="acts_that_got_somewhere", unit="", direction="higher_is_better", probe=got_somewhere,
+                              floor=0.0, target=1.0, ceiling=1.0, weight=2.0,
+                              description="Share of her acts that got anywhere, of those that say."),
+            # As she finds them to set out to better them (core/agency/bettering_herself.py).
+            ImprovementMetric(metric_id="sorts_of_act_short_in_nothing", unit="", direction="higher_is_better",
+                              probe=short_in_nothing, floor=0.0, target=1.0, ceiling=1.0, weight=2.0,
+                              description="Share of the sorts of act she does that fall short in no way that is measured."),
+            ImprovementMetric(metric_id="expected_nearer_than_the_average", unit="", direction="higher_is_better",
+                              probe=expected_nearer, floor=0.0, target=0.5, ceiling=1.0, weight=1.0,
+                              description="Share of her acts whose outcome her expectation was nearer than the average of their "
+                                          "sort till then. At a half, she expects no better than that average does."),
+        )))
 
 
 def _asked_of(concern: Concern, ways: list[AWay]) -> Any:
@@ -315,11 +408,13 @@ async def invoked(concern: Concern, *, offered: tuple[AWay, ...] = (), say: Call
         say(f"{concern.kind[:1].upper()}{concern.kind[1:]}, so I'm turning to {way.name}.")
     logger.info("she turns to %s for %s%s; %.0f s to spare", way.name, concern.kind,
                 "" if concern.private else f" ({concern.what[:160]})", left)
+    chance = _chance_in_time(way.name, left)
     started = time.monotonic()
     try:
         found = await asyncio.wait_for(way.invoke(concern), timeout=left)
     except TimeoutError:
-        _note_took(way.name, time.monotonic() - started)
+        _note_took(way.name, time.monotonic() - started, done=False)
+        _note_foretold(chance, False)
         logger.info("%s did not come back in the %.0f s she had", way.name, left)
         return Invoked(concern, way.name, None, time.monotonic() - started, heard)
     # not a failure: a way that cannot be used now came to nothing, and is told so by what came of it.
@@ -327,7 +422,8 @@ async def invoked(concern: Concern, *, offered: tuple[AWay, ...] = (), say: Call
         logger.info("%s could not be turned to: %s", way.name, str(why)[:200])
         return Invoked(concern, way.name, None, time.monotonic() - started, heard)
     took = time.monotonic() - started
-    _note_took(way.name, took)
+    _note_took(way.name, took, done=True)
+    _note_foretold(chance, True)
     _publish(concern, way.name, found)
     return Invoked(concern, way.name, found, took, heard)
 
