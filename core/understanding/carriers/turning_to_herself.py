@@ -45,6 +45,7 @@ from core.understanding.steps_of_a_promise import (
     steps_of,
     what_she_undertakes,
 )
+from core.understanding.workbench import this_work
 
 logger = logging.getLogger("Aura.Understanding.HerWord")
 
@@ -158,6 +159,12 @@ async def do_what_she_said(request: Request, tell: Tell) -> CameTo:
     taken: list[Step] = []
     # What waits for his word has the rest wait with it, so that an act he is asked about is never done another way.
     while not waits and (step := next((one for one in can_be_taken(request.steps) if one not in taken), None)) is not None:
+        if (work := this_work()) is not None:
+            # What was said since is a part of it for each step from here. Stopped, it goes no further.
+            await work.may_go_on()
+            if said := work.heard():
+                request.added += said
+                await get_requests_of_her().changed(request)
         taken.append(step)
         await _take(request, step)
         waits = step.stands == WAITS

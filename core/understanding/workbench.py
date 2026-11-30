@@ -11,12 +11,14 @@ import asyncio
 import contextvars
 import json
 import logging
+import threading
 import time
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from core.runtime.a_word_in import spoken_to
 from core.runtime.lockdep import checked_lock
 
 logger = logging.getLogger("Aura.Understanding.Workbench")
@@ -29,6 +31,8 @@ KEPT, WORKS, MOST_WRITTEN = 1200, 40, 60000
 KEPT_WORKS, KEPT_ROWS = 20, 500
 #: How long with nothing written before a work that is writing is said to have stalled.
 STALLED_S = 45.0
+#: How often work that is held looks whether it is let go on, in seconds.
+HELD_LOOKS_S = 0.2
 
 
 class PutDown(Exception):
@@ -51,7 +55,8 @@ class Work:
     _said: list[str] = field(default_factory=list)
     #: Told of what is asked, to take it to them.
     when_asked: Any = None
-    _go: asyncio.Event = field(default_factory=asyncio.Event)
+    #: Set while it is not held. It is held and let go on in the window's loop, and what acts for it can be on another.
+    _go: threading.Event = field(default_factory=threading.Event)
     _stop: bool = False
     #: Whether it was put down to be gone on with, as she does with work of her own, and not stopped by somebody.
     for_later: bool = False
@@ -183,18 +188,18 @@ class Work:
     def stopped(self) -> bool:
         return self._stop
 
-    async def may_go_on(self) -> None:
-        """Until it is not held; raises ``PutDown`` where it was stopped. A hold is a person's and lasts as long as they
-        hold it: it is looked at again every STALLED_S, so that no single wait is without an end, and stopping the work
-        lets it go at once."""
+    async def until_let_go(self) -> None:
+        """Until it is not held. A hold is a person's and lasts as long as they hold it, and stopping the work lets it go.
+        It is looked at, not waited on, so that any loop can: an event of one loop's cannot be waited on from another, and
+        until 30 November 2026 work that acted on another would have broken off as it was held."""
         if not self._go.is_set():
             self.waits("you, since you held it")
-        while not self._go.is_set():
-            try:
-                await asyncio.wait_for(self._go.wait(), timeout=STALLED_S)
-            # not a failure: it is still held, and is looked at again
-            except TimeoutError:
-                continue
+        while not self._go.is_set():  # noqa: ASYNC110 - it can be set from another loop, which no asyncio event can be
+            await asyncio.sleep(HELD_LOOKS_S)
+
+    async def may_go_on(self) -> None:
+        """Until it is not held; raises ``PutDown`` where it was stopped."""
+        await self.until_let_go()
         if self._stop:
             raise PutDown("it was stopped")
 
@@ -298,14 +303,18 @@ def this_work() -> Work | None:
 
 
 class working_on:  # noqa: N801 - read as "with working_on(work):"
+    """What runs in here is done for the work, and what acts in here can be spoken to (core/runtime/a_word_in.py)."""
+
     def __init__(self, work: Work) -> None:
-        self.work, self._token = work, None
+        self.work, self._token, self._acts = work, None, spoken_to(work)
 
     def __enter__(self) -> Work:
         self._token = _THIS.set(self.work)
+        self._acts.__enter__()
         return self.work
 
-    def __exit__(self, *_exc: Any) -> None:
+    def __exit__(self, *exc: Any) -> None:
+        self._acts.__exit__(*(exc or (None, None, None)))
         if self._token is not None:
             _THIS.reset(self._token)
 

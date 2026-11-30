@@ -25,6 +25,7 @@ from core.capabilities.browser_authority import (
 from core.capabilities.phantom_browser import PhantomBrowser
 from core.governance.action_domain import ActionDomain
 from core.governance_context import get_active_governance
+from core.runtime.a_word_in import a_word_in
 from core.runtime.action_executor import ActionExecutor
 from core.runtime.errors import record_degradation
 from core.runtime.skill_contract import ActionExpectation
@@ -1527,6 +1528,11 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
         # failed, so the loop ends and the work is reported.
         try:
             for _round in range(max(1, int(max_steps))):
+                word = await a_word_in()
+                if word.stopped:
+                    steps.append({"error": "stopped_by_them", "url": last_good_url})
+                    break
+                goal = word.with_it(goal)
                 still_going(f"pursuit round {_round + 1}")
                 observation = await on_the_page.what_is_on_it(browser, await browser.observe(principal="owner"))
                 if not observation or not observation.get("elements"):

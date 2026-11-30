@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from core.capabilities.post_action_verifier import VerificationOutcome, VerificationResult
+from core.runtime.a_word_in import a_word_in
 from core.runtime.errors import record_degradation
 from core.runtime.what_stops_it import AnExecutionContext, current, interruptible
 from core.verify.invariants import invariant
@@ -72,6 +73,8 @@ class _Waiting:
 WAITING: Any = _Waiting()
 #: How many waits in a row before they count as making no progress.
 MOST_WAITS = 60
+#: How a run ends that whoever it is for stopped.
+STOPPED_BY_THEM = "stopped_by_them"
 
 
 @dataclass
@@ -502,6 +505,12 @@ class FluidExecutor:
         try:
             for _ in range(cycles):
                 execution_context.check()
+                asked = time.monotonic()
+                if (await a_word_in(hears=False)).stopped:
+                    receipt.outcome = STOPPED_BY_THEM
+                    break
+                # What it is held for is not time it took.
+                deadline += time.monotonic() - asked
                 receipt.cycles += 1
                 if time.monotonic() >= deadline:
                     receipt.outcome = "out_of_time"
@@ -586,6 +595,10 @@ class FluidExecutor:
         consecutive_no_progress = 0
         for step in steps:
             context.check()
+            if (await a_word_in(hears=False)).stopped:
+                receipt.outcome = STOPPED_BY_THEM
+                receipt.elapsed_s = time.monotonic() - started
+                return receipt
             result = await self.run_step(step, execution_context=context)
             receipt.steps.append(result)
             if result.ok:
