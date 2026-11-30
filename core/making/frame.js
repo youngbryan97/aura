@@ -170,14 +170,21 @@ const Frame = (() => {
   function painted(name) { const src = P && P.pictures && P.pictures[name]; if (!src) return null; const img = pics[name] || (pics[name] = Object.assign(new Image(), { src })); return img.complete && img.naturalWidth ? img : null; }
   const field = (label, control) => node("label", { class: "field" }, [node("span", {}, [label]), control]);
   const words = (v) => (v.tag === "#" ? v.text : v.kids.map(words).join(" ")).replace(/\s+/g, " ").trim();
-  // The part of what is shown that a heading begins: from it to the next heading as high as it among what is beside it, as a
-  // person reads a page by its headings; null where no heading says that.
+  // Each part of what is shown that a heading begins: from it to the next heading as high as it among what is beside it, as a
+  // person reads a page by its headings. With the nodes in it, so that which part is inside which can be told.
   const HEADS = ["h1", "h2", "h3"];
-  function partUnder(root, heading) { const want = String(heading).trim().toLowerCase(); let found = null;
-    const walk = (v) => { if (found || v.tag === "#") return; v.kids.forEach((k, i) => { if (found || k.tag === "#") return;
-      if (HEADS.includes(k.tag) && words(k).toLowerCase() === want) { const level = HEADS.indexOf(k.tag); let end = i + 1;
-        while (end < v.kids.length && !(HEADS.includes(v.kids[end].tag) && HEADS.indexOf(v.kids[end].tag) <= level)) end++; found = v.kids.slice(i, end); } else walk(k); }); };
-    walk(root); return found; }
+  function partsOf(root) { const out = [];
+    const walk = (v) => { if (v.tag === "#") return; v.kids.forEach((k, i) => { if (k.tag === "#") return;
+      if (HEADS.includes(k.tag)) { const level = HEADS.indexOf(k.tag); let end = i + 1;
+        while (end < v.kids.length && !(HEADS.includes(v.kids[end].tag) && HEADS.indexOf(v.kids[end].tag) <= level)) end++;
+        const kids = v.kids.slice(i, end); out.push({ title: words(k), kids, nodes: new Set(kids.flatMap((x) => every(x))), said: kids.map(words).join(" ").toLowerCase() }); }
+      walk(k); }); };
+    walk(root); return out; }
+  function partUnder(root, heading) { const want = String(heading).trim().toLowerCase(), part = partsOf(root).find((p) => p.title.toLowerCase() === want); return part ? part.kids : null; }
+  // Under which headings a text is shown: the nearest, where one part is inside another; "no heading" where it is shown under none.
+  function whereShown(root, text) { const want = String(text).toLowerCase(), parts = partsOf(root).filter((p) => p.said.includes(want));
+    const nearest = parts.filter((p) => !parts.some((q) => q !== p && p.nodes.has(q.kids[0]))).map((p) => `“${p.title}”`);
+    return nearest.length ? nearest : words(root).toLowerCase().includes(want) ? ["no heading"] : []; }
   function every(v, found) { found = found || []; if (v.tag !== "#") { found.push(v); v.kids.forEach((k) => every(k, found)); } return found; }
   // What is worked out from the state is worked out where it is read, and is never kept: kept, it was what the state had been
   // when it was last worked out (LIVE 25 November 2026, a shopping list that went on holding a dish that had been taken off it).
@@ -455,6 +462,8 @@ const Frame = (() => {
   function tester(named) {
     const only = (s) => { if (named) for (const k of Object.keys(s)) if (Array.isArray(s[k]) && !named.includes(k)) s[k] = []; return s; };
     emptied = named ? only : null; seed = 7; played.length = 0; let s = only(P.initial());
+    // What the test looked for on the screen, to say where each is shown where it fails.
+    const looked = new Set();
     const fail = (why) => { throw new Error(why); };
     const nameOf = (v) => String(v.props["aria-label"] || words(v) || v.props.placeholder || "").toLowerCase().trim();
     const whereIn = (name, want) => name.search(new RegExp(`(?<![\\p{L}\\p{N}])${want.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "u")), isWords = (name, want) => whereIn(name, want) >= 0;
@@ -533,12 +542,12 @@ const Frame = (() => {
       within(heading) { const part = isGame() ? null : partUnder(shown(s), heading);
         if (!part) { const e = new Error(`there is no heading “${heading}” to look under; the headings are: ${isGame() ? "none, in a game" : every(shown(s)).filter((n) => HEADS.includes(n.tag)).map(words).join(", ")}`); e.theTest = true; throw e; }
         const said = part.map(words).join(" ").toLowerCase(), values = part.flatMap((v) => every(v)).map((v) => String(v.props.value || "").toLowerCase());
-        const has = (text) => said.includes(String(text).toLowerCase()) || values.some((v) => v.includes(String(text).toLowerCase()));
+        const has = (text) => { looked.add(String(text)); return said.includes(String(text).toLowerCase()) || values.some((v) => v.includes(String(text).toLowerCase())); };
         return { sees: has, unseen: (text) => !has(text), shown: said }; },
-      sees(text) { if (isGame()) { const said = [...t.draw().filter((c) => c.what === "text").map((c) => c.args[0]), ...(P.hud ? P.hud(s) : []).flatMap((r) => [r.label, r.value]), ...(P.score ? ["score", scoreOf(s)] : [])].join(" ").toLowerCase(); return said.includes(String(text).toLowerCase()); } const all = words(shown(s)).toLowerCase(); return every(shown(s)).some((v) => String(v.props.value || "").toLowerCase().includes(String(text).toLowerCase())) || all.includes(String(text).toLowerCase()); },
+      sees(text) { looked.add(String(text)); if (isGame()) { const said = [...t.draw().filter((c) => c.what === "text").map((c) => c.args[0]), ...(P.hud ? P.hud(s) : []).flatMap((r) => [r.label, r.value]), ...(P.score ? ["score", scoreOf(s)] : [])].join(" ").toLowerCase(); return said.includes(String(text).toLowerCase()); } const all = words(shown(s)).toLowerCase(); return every(shown(s)).some((v) => String(v.props.value || "").toLowerCase().includes(String(text).toLowerCase())) || all.includes(String(text).toLowerCase()); },
       // That something is not seen: what the test put in a control, and is there as it was put, is not the program showing
       // it, and a thing put in place of another is not the other seen again for having its words in it.
-      unseen(text) { if (isGame()) return !t.sees(text); const want = String(text).toLowerCase(), longer = [];
+      unseen(text) { looked.add(String(text)); if (isGame()) return !t.sees(text); const want = String(text).toLowerCase(), longer = [];
         for (const said of putBy.values()) said.forEach((one, i) => { if (one === want) longer.push(...said.slice(i + 1).filter((later) => later !== want && later.includes(want))); });
         const less = (x) => longer.reduce((left, one) => left.split(one).join(" "), x);
         return !less(words(shown(s)).toLowerCase()).includes(want) && !every(shown(s)).some((v) => less(valueOf(v)).includes(want) && !(v.props.in && put.get(keyOf(v)) === valueOf(v))); },
@@ -553,7 +562,7 @@ const Frame = (() => {
         P.draw(s, g); return calls; },
       get score() { return scoreOf(s); }, get over() { return ended(s) || false; }, get won() { const e = ended(s); return !!(e && e.won); }, get played() { return played.slice(); },
       expect, initial() { s = P.initial(); return s; }, update(e) { return t.send(e); } };
-    const told = { did: () => did, steps: () => steps.slice(), changed: () => (first ? changed(first, s) : []), asked: (body) => readIn(body).filter((k) => !began.includes(k) && !(P.designed && k in P.designed) && !later().includes(k)), held: () => Object.keys(s) };
+    const told = { did: () => did, steps: () => steps.slice(), changed: () => (first ? changed(first, s) : []), asked: (body) => readIn(body).filter((k) => !began.includes(k) && !(P.designed && k in P.designed) && !later().includes(k)), held: () => Object.keys(s), looked: () => [...looked] };
     return new Proxy(t, { get(o, k) { if (k === "__told") return told; if (k in o || typeof k === "symbol") return o[k];
       // A function of the program's own, asked of the test: given the state as it is, where it was not given one.
       if (typeof P[k] === "function") return (...args) => P[k](...(args.length && args[0] && typeof args[0] === "object" && !Array.isArray(args[0]) ? args : [s, ...args]));
@@ -812,7 +821,12 @@ const Frame = (() => {
   function once(body, named) { { waiting = []; const t = cameTo = tester(named); try { try { body(t); } catch (e) { judged(); throw e; } judged(); } catch (thrown) { const e = asAnError(thrown), t_ = t.__told; e.got = t_.did();
       // What a test made for itself not being what it takes it for is the test's own.
       const own = /^([A-Za-z_$][\w$]*)\.[\w$]+ is not a function/.exec(String(e && e.message)); if (own && own[1] !== "t" && !(own[1] in P) && new RegExp(`\\b(?:const|let|var)\\s+${own[1].replace(/\$/g, "\\$")}\\b|\\b${own[1].replace(/\$/g, "\\$")}\\s*=>`).test(String(body))) e.theTest = true;
-      const odd = t_.asked(body), then = t_.changed(); if (odd.length && !(e instanceof ReferenceError)) { e.theTest = true; e.message += `; the test reads s.${odd.join(", s.")}, and the state has no such thing: it has ${t_.held().join(", ")}`; } if (!isGame()) { let said = ""; try { said = t.shown; } catch (x) { said = ""; } e.message += `; it shows “${said.slice(0, 260)}”`; } e.message += then.length ? `; from where the test began it to its end, what changed: ${then.join("; ")}` : "; nothing in the state changed"; const did = t_.steps(); if (did.length) e.message += `; what the test did: ${did.slice(-10).join(", ")}`;
+      const odd = t_.asked(body), then = t_.changed(); if (odd.length && !(e instanceof ReferenceError)) { e.theTest = true; e.message += `; the test reads s.${odd.join(", s.")}, and the state has no such thing: it has ${t_.held().join(", ")}`; } if (!isGame()) { let said = ""; try { said = t.shown; } catch (x) { said = ""; } e.message += `; it shows “${said.slice(0, 260)}”`;
+        // Where each thing it looked for is shown, by the headings it is under: what is cut from "it shows" may be where it is.
+        // LIVE 30 November 2026 a dinner planner's test looked for "shrimp" gone from its shopping list, which came after the
+        // first 260 letters, and the shrimp it saw was a dish's and a guest's.
+        let where = []; try { const root = shown(cameTo.s); where = t_.looked().slice(0, 4).map((text) => { const at = whereShown(root, text); return `“${text}” ${at.length ? `under ${at.slice(0, 5).join(", ")}` : "nowhere"}`; }); } catch (x) { where = []; }
+        if (where.length) e.message += `; where what it looked for is shown: ${where.join("; ")}`; } e.message += then.length ? `; from where the test began it to its end, what changed: ${then.join("; ")}` : "; nothing in the state changed"; const did = t_.steps(); if (did.length) e.message += `; what the test did: ${did.slice(-10).join(", ")}`;
       // What the test reads of the state, and what each was at its end, as a test runner shows the values in an assertion that
       // failed: "squirrel.y 316, fence.y 332" says where a mend is to go, where "should stay on top of the fence" says only that.
       const read = readAt(body).map((path) => { let v; try { v = path.split(/[.[\]]/).filter(Boolean).reduce((x, k) => (x == null ? undefined : x[k]), t.s); } catch (x) { v = undefined; }

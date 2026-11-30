@@ -758,3 +758,16 @@ test("No such part", t => { t.within("Nowhere").sees("x"); });'''
     got = {r.name: r for r in _in_a_browser(run).rules}
     assert got["Parts"].ok, got["Parts"].why
     assert not got["No such part"].ok and got["No such part"].the_test and "Kept, Planned" in got["No such part"].why
+
+
+def test_a_failing_test_is_told_under_which_headings_what_it_looked_for_is_shown(tmp_path):
+    """LIVE 30 November 2026 a dinner planner's test looked for "shrimp" gone from its shopping list: the list came after the first
+    260 letters of what it showed, and the shrimp it saw was a dish's and a guest's."""
+    parted = DIARY.replace("ui.text(s.said),", 'ui.text(s.said), ui.heading("Kept"), ui.card(ui.heading("Swims"), ui.text("Swim")), ui.heading("Planned"), ui.text("Swim, Row"),')
+    tests = '''test("Gone", t => { t.expect(t.unseen("Swim"), "still there"); });'''
+
+    async def run(browser):
+        return await try_page(page_of(_design(name="Diary", kind="app", state=DIARY_STATE), parted, tests=tests), tmp_path / "t.html", browser)
+
+    why = _in_a_browser(run).rules[0].why
+    assert "where what it looked for is shown: “Swim” under “Swims”, “Planned”" in why, why

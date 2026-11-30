@@ -8846,6 +8846,9 @@ needs her 27B free (her app down, or her app's own influence trials).
       The planner's test that a dish let go of takes its shrimp off the shopping list saw "shrimp" in the list of dishes,
       where it rightly stays, and her model blamed the program. A test can now look in one part of what is shown:
       `t.within("Shopping List").sees("shrimp")`, the part that heading begins, as a person reads a page by its headings.
+      And a failing test of an app now says under which headings each thing it looked for is shown. The planner's two tests
+      read: "shrimp" under Guests and Dishes, which is the test looking too widely; "peanuts" under Dietary Conflicts,
+      Guests, Dishes and Shopping List after its dish was let go of, which is the program.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her
