@@ -55,7 +55,10 @@ def test_a_turn_whose_clock_cannot_be_read_has_the_last_share_it_could(monkeypat
         stop = asyncio.Event()
         answering = asyncio.create_task(app.answers(stop))
         try:
-            return await playing.play_pieces_by_kind(seat, app.look, app.click, seconds=4.0, thinks_s=3.0,
+            # Long enough for two turns with three test workers beside it: what is asked is the share a turn gets
+            # once the clock cannot be read, not how fast she plays. Four seconds held six turns on a quiet machine
+            # and none under the gate's load (30 November 2026).
+            return await playing.play_pieces_by_kind(seat, app.look, app.click, seconds=12.0, thinks_s=3.0,
                                                      clock=clock)
         finally:
             stop.set()
