@@ -27,7 +27,7 @@ from core.cognition.invoking_herself import KIND, AWay, Concern, came_to_before,
 
 logger = logging.getLogger("Aura.Cognition.HowSheGoesAboutIt")
 
-__all__ = ["Plan", "helped_before", "plan_of", "think_over"]
+__all__ = ["Plan", "helped_before", "over", "plan_of", "think_over"]
 
 
 @dataclass(frozen=True)
@@ -57,12 +57,14 @@ class Plan:
         return ". ".join(p[:1].upper() + p[1:] for p in parts if p) + "." if any(parts) else ""
 
 
-_PLANS: dict[str, Plan] = {}
+#: Her plans, each by what it is a plan of: the sort of thing, and which one of its sort. By the sort alone, a plan of
+#: one project was the plan of any other, until 29 November 2026.
+_PLANS: dict[tuple[str, str], Plan] = {}
 
 
-def plan_of(task: str) -> Plan | None:
-    """Her plan of ``task`` as it stands, where she has made one."""
-    return _PLANS.get(task)
+def plan_of(task: str, instance: str = "") -> Plan | None:
+    """Her plan of this one ``task`` as it stands, where she has made one."""
+    return _PLANS.get((task, instance))
 
 
 def helped_before(task: str, names: Sequence[str]) -> list[str]:
@@ -98,7 +100,7 @@ async def think_over(concern: Concern, offered: tuple[AWay, ...] = (), *, situat
     if not names:
         return None
     helped = helped_before(concern.task, names)
-    before = plan_of(concern.task)
+    before = plan_of(concern.task, concern.instance)
     record = came_to_before(concern.task)
     facts = (
         f"What she is doing: {concern.task}\nHow it stands: {situation or json.dumps(dict(concern.situation), default=str)}\n"
@@ -120,7 +122,7 @@ async def think_over(concern: Concern, offered: tuple[AWay, ...] = (), *, situat
         needs=tuple(dict.fromkeys(n for n in list(getattr(read, "needs", None) or []) if n in names)),
         watch_for=tuple(" ".join(str(s).split())[:200] for s in list(getattr(read, "watch_for", None) or []) if str(s).strip()),
         helped_before=tuple(helped), at=time.time(), situation=situation[:400])
-    _PLANS[concern.task] = plan
+    _PLANS[concern.task, concern.instance] = plan
     said = plan.says()
     if concern.private:
         # Her plan of a conversation can carry its words (core/cognition/invoking_herself.Concern.private).
@@ -142,6 +144,13 @@ def _publish(plan: Plan) -> None:
                                               "watch_for": list(plan.watch_for)}, f"her plan of {plan.task}")
 
 
+def over(task: str, instance: str) -> None:
+    """This one ``task`` is over, and so is her plan of it. Where there is only ever one of its sort, its plan is kept
+    for the next, as it was."""
+    if instance:
+        _PLANS.pop((task, instance), None)
+
+
 def reset_for_test() -> None:
     _PLANS.clear()
 
@@ -154,7 +163,7 @@ def _register() -> None:
         """For the ways her plan of what she is doing names: half her support for a way she expects to need, as
         meeting the bar is for her sense of what a way is for; and, for one her record says came to what this needed
         before, as much as it did so more often than not."""
-        plan = plan_of(str(asked.situation.get("task") or ""))
+        plan = plan_of(str(asked.situation.get("task") or ""), str(asked.situation.get("instance") or ""))
         if plan is None:
             return None
         favours = {n: 0.5 for n in plan.needs if n in asked.options}

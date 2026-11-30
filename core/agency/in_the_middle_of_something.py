@@ -63,20 +63,22 @@ _RECOVERABLE = (AttributeError, KeyError, LookupError, OSError, RuntimeError, Ty
 class Pause:
     """A place in what she is doing where it could go on or not, as the task says it."""
 
-    #: What she is doing, as she names it to the rest of her mind.
+    #: What she is doing, as she names it to the rest of her mind: the sort of thing it is.
     task: str
     #: How it stands, in words.
     situation: str
     #: How many seconds she can spare here without harm to it.
     has_s: float
+    #: Which one of its sort it is, where there can be several at once.
+    instance: str = ""
     #: What stands out in it, where something does.
     concern: Any = None
     #: What she is thinking about in it where nothing stands out. Without it, how it stands is what there is to think of.
     about: Any = None
     #: Whether somebody waits on it. Its time is theirs then, and nothing of her own is taken up meanwhile.
     somebody_waits: bool = False
-    #: Whether how she goes about it can be planned. A plan is kept by the task's name, so it cannot where what that name
-    #: covers is something else each time.
+    #: Whether how she goes about it can be planned. A plan is kept by the task and which one of its sort it is. So it
+    #: cannot where the task covers something else each time and which one it is is not said.
     can_be_planned: bool = True
     #: The ways it offers, bound to where it is (core/cognition/invoking_herself.AWay).
     offered: tuple[Any, ...] = ()
@@ -107,6 +109,8 @@ class Paused:
     took_s: float = 0.0
     cost_s: float = 0.0
     chosen: Chosen | None = field(default=None, repr=False)
+    #: Whether what came of it has been told. It is counted once.
+    told: bool = field(default=False, repr=False)
 
     @property
     def put_it_down(self) -> bool:
@@ -120,13 +124,14 @@ class Paused:
 
 _CHOOSER: WhatSheDoesNext | None = None
 _LOCK = checked_lock("agency.in_the_middle_of_something")
-#: Plans she made, by task, to be judged by what the task came to: the choice, what it took, and whether one was made.
-_UNTIL_THE_END: dict[str, list[tuple[Chosen, float, bool]]] = {}
+#: Plans she made, by which task, to be judged by what it came to: the choice, what it took, and whether one was made.
+#: This, and how many pauses it has come to, are of one task and not of its sort: each is the sort and which of it.
+_UNTIL_THE_END: dict[tuple[str, str], list[tuple[Chosen, float, bool]]] = {}
 #: What she put down, to be judged by what she did next.
 _PUT_DOWN_FOR: list[tuple[Chosen, float]] = []
 #: How many pauses each task has come to, and at which she last made her plan of it.
-_PAUSES: dict[str, int] = {}
-_PLANNED_AT: dict[str, int] = {}
+_PAUSES: dict[tuple[str, str], int] = {}
+_PLANNED_AT: dict[tuple[str, str], int] = {}
 
 
 def get_chooser() -> WhatSheDoesNext:
@@ -157,10 +162,11 @@ def _options(pause: Pause, state: Mapping[str, float], *, unlike: bool) -> list[
     from core.agency.holding_her_place import waits_on_her
     from core.cognition.how_she_goes_about_it import plan_of
 
-    plan = plan_of(pause.task)
+    this = (pause.task, pause.instance)
+    plan = plan_of(*this)
     # What she already holds her place in is known of everything she could do: how much else waits on her.
     known = {**{k: max(0.0, min(1.0, float(v))) for k, v in pause.known.items()}, "waits on her": waits_on_her()}
-    since = _PAUSES.get(pause.task, 0) - _PLANNED_AT.get(pause.task, -1) if plan is not None else None
+    since = _PAUSES.get(this, 0) - _PLANNED_AT.get(this, -1) if plan is not None else None
     planning = {"has a plan": 1.0 if plan is not None else 0.0,
                 "since her plan": 1.0 if since is None else since / (since + 1.0)}
     expects = 1.0 if plan is not None and (plan.needs or plan.helped_before) else 0.0
@@ -199,7 +205,8 @@ async def at_a_pause(pause: Pause, *, say: Callable[[str], Any] | None = None) -
     from core.runtime.her_hands import turned_aside_from
 
     began = time.monotonic()
-    _PAUSES[pause.task] = _PAUSES.get(pause.task, 0) + 1
+    this = (pause.task, pause.instance)
+    _PAUSES[this] = _PAUSES.get(this, 0) + 1
     try:
         state = await asyncio.to_thread(as_she_is_now)
         options = _options(pause, state, unlike=unlike_herself())
@@ -215,10 +222,10 @@ async def at_a_pause(pause: Pause, *, say: Callable[[str], Any] | None = None) -
     if option.kind == GO_ON:
         return paused
     place = HerPlace(pause.task, stood=pause.situation, next=pause.next, to=option.what[:1].lower() + option.what[1:],
-                     expects_s=min(option.cost_s, pause.has_s), look_again=pause.look_again)
+                     expects_s=min(option.cost_s, pause.has_s), look_again=pause.look_again, instance=pause.instance)
     if option.kind == PUT_DOWN:
         if pause.take_up is not None:
-            ways_of_taking_up(pause.task, pause.take_up)
+            ways_of_taking_up(pause.task, pause.take_up, instance=pause.instance)
             set_aside_for_later(place, say=say)
         elif say is not None:
             say(f"I'm putting {pause.task} down.")
@@ -240,9 +247,9 @@ async def at_a_pause(pause: Pause, *, say: Callable[[str], Any] | None = None) -
                 paused.found = getattr(paused.invoked, "found", None)
             elif option.kind == THINK_OVER:
                 paused.plan = await _thought_over(pause, left, what_stands_out(), say)
-                _UNTIL_THE_END.setdefault(pause.task, []).append((chosen, option.cost_s, paused.plan is not None))
+                _UNTIL_THE_END.setdefault(this, []).append((chosen, option.cost_s, paused.plan is not None))
                 if paused.plan is not None:
-                    _PLANNED_AT[pause.task] = _PAUSES[pause.task]
+                    _PLANNED_AT[this] = _PAUSES[this]
             else:
                 came = await _taken_up_meanwhile(pause, option, left)
                 paused.took_s = time.monotonic() - started
@@ -252,19 +259,26 @@ async def at_a_pause(pause: Pause, *, say: Callable[[str], Any] | None = None) -
     return paused
 
 
-async def _turned_to_herself(pause: Pause, left: float, say: Callable[[str], Any] | None) -> Any:
-    from core.cognition.invoking_herself import Concern, invoked
+def _thinking_of(pause: Pause) -> Any:
+    """What she thinks about there, as this one of its sort: what stands out in it, what it is about, or how it stands."""
+    from core.cognition.invoking_herself import Concern
 
     concern = pause.concern or pause.about or Concern(pause.situation, "how it stands", pause.task)
+    return dataclasses.replace(concern, instance=concern.instance or pause.instance)
+
+
+async def _turned_to_herself(pause: Pause, left: float, say: Callable[[str], Any] | None) -> Any:
+    from core.cognition.invoking_herself import invoked
+
+    concern = _thinking_of(pause)
     return await invoked(dataclasses.replace(concern, has_s=left), offered=tuple(pause.offered), say=say)
 
 
 async def _thought_over(pause: Pause, left: float, stands_out: list[tuple[str, float]],
                         say: Callable[[str], Any] | None) -> Any:
     from core.cognition.how_she_goes_about_it import think_over
-    from core.cognition.invoking_herself import Concern
 
-    concern = pause.concern or pause.about or Concern(pause.situation, "how it stands", pause.task)
+    concern = _thinking_of(pause)
     try:
         return await asyncio.wait_for(think_over(dataclasses.replace(concern, has_s=left), tuple(pause.offered),
                                                  situation=pause.situation, state=stands_out, say=say), timeout=left)
@@ -302,8 +316,9 @@ def _learned(chosen: Chosen, came: CameOf, cost_s: float) -> float | None:
 
 async def came_of_it(paused: Paused | None, came: CameOf) -> None:
     """What the task, at its next pause, says came of what she did at the last: by one measure, whatever she did."""
-    if paused is None or paused.chosen is None or paused.kind not in {GO_ON, TURN_TO}:
+    if paused is None or paused.told or paused.chosen is None or paused.kind not in {GO_ON, TURN_TO}:
         return
+    paused.told = True
     if paused.kind == TURN_TO and paused.invoked is not None:
         from core.cognition.invoking_herself import came_of
 
@@ -312,11 +327,15 @@ async def came_of_it(paused: Paused | None, came: CameOf) -> None:
                             paused.cost_s)
 
 
-async def ended(task: str, worth: float | None, what: str = "") -> None:
-    """What ``task`` came to in the end, from -1 to 1 where it can be said: what the plans she made of it came to."""
-    held = _UNTIL_THE_END.pop(task, [])
-    _PAUSES.pop(task, None)
-    _PLANNED_AT.pop(task, None)
+async def ended(task: str, worth: float | None, what: str = "", *, instance: str = "") -> None:
+    """What this one ``task`` came to in the end, from -1 to 1 where it can be said: what the plans she made of it came
+    to. Others of its sort go on as they are."""
+    from core.cognition.how_she_goes_about_it import over
+
+    held = _UNTIL_THE_END.pop((task, instance), [])
+    _PAUSES.pop((task, instance), None)
+    _PLANNED_AT.pop((task, instance), None)
+    over(task, instance)
     for chosen, cost_s, made in held:
         await asyncio.to_thread(_learned, chosen, CameOf(got=1.0 if made else 0.0, worth=worth, what=what), cost_s)
 

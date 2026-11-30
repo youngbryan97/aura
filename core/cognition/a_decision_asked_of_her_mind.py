@@ -70,7 +70,13 @@ class Asked:
 
 @dataclass(frozen=True)
 class Answer:
-    """What one faculty says of the options: support in [-1, 1] for those it has a view on, and those it rules out."""
+    """What one faculty says of the options: support in [-1, 1] for those it has a view on, and those it rules out.
+
+    ``rules_out`` is for what is known to be impossible or is not allowed. Nothing another faculty says brings back what
+    is ruled out, so what is only expected is never put there, however sure: that is support below nothing, which is
+    weighed. Each place that rules something out is named, with why it is known, in
+    tests/test_what_is_only_expected_rules_nothing_out.py.
+    """
 
     faculty: str
     favours: Mapping[str, float] = field(default_factory=dict)
@@ -239,15 +245,29 @@ async def ask_her_mind(asked: Asked) -> Heard:
     return result
 
 
+#: How many outcomes of each kind of decision are remembered as told, the latest last.
+TOLD = 500
+
+
 def came_of_it(heard: Heard, option: str, good: bool) -> None:
     """What came of taking ``option`` in ``heard``'s decision: kept for that situation, and each faculty that had a view
-    on it scored by whether the outcome bore that view out. The grounding faculty's affordances are told too."""
+    on it scored by whether the outcome bore that view out. The grounding faculty's affordances are told too.
+
+    It is counted once for each option of a decision. Told again, by a try made again or after a restart, nothing
+    changes, whatever is said the second time. That it was told is kept in the same write as what was learned of it, so
+    neither can be there without the other."""
     from core.runtime.what_she_learned import change
 
     asked = heard.asked
+    this = f"{asked.id}|{option}"
 
-    def counted(kept: dict[str, Any]) -> dict[str, Any]:
+    def counted(kept: dict[str, Any]) -> dict[str, Any] | None:
         kind = dict(kept.get(asked.kind) or {})
+        told = list(kind.get("told") or [])
+        if this in told:
+            logger.info("what came of %r was told already, so it is not counted again", asked.kind)
+            return None
+        kind["told"] = [*told, this][-TOLD:]
         faculties = dict(kind.get("faculties") or {})
         for answer in heard.answers:
             support = answer.favours.get(option)
@@ -275,9 +295,12 @@ def came_of_it(heard: Heard, option: str, good: bool) -> None:
         return kept
 
     # Read and written as one, off her event loop where she is on it: what comes of a decision is told mid-game.
-    change(KEPT, counted)
+    change(KEPT, counted, then=lambda: _told_to_her_grounding(asked, option, good))
     _publish("a_decision_came_to", {"schema": "aura.decision_came_to.v1", "kind": asked.kind, "id": asked.id,
                                     "option": option, "good": good}, f"{asked.kind}: {option} {'held' if good else 'failed'}")
+
+
+def _told_to_her_grounding(asked: Asked, option: str, good: bool) -> None:
     try:
         from core.container import ServiceContainer
 

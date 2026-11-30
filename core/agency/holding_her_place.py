@@ -63,6 +63,8 @@ class HerPlace:
     #: How long she expects to be away, in seconds; 0 where she cannot say.
     expects_s: float = 0.0
     since: float = field(default_factory=time.time)
+    #: Which one of its sort it is, where there can be several at once.
+    instance: str = ""
     #: Put down to come back to later, rather than to come back to as soon as the other thing is done.
     later: bool = False
     #: Looks again at what she left, on her return: what changed, in words; "" where nothing did.
@@ -82,8 +84,8 @@ _LOCK = checked_lock("agency.holding_her_place")
 _AWAY: list[HerPlace] = []
 #: What she put down to come back to later.
 _LATER: list[HerPlace] = []
-#: How each sort of thing is taken up again, by the task's name, where there is a way.
-_TAKES_UP: dict[str, Callable[[HerPlace], Awaitable[CameOf]]] = {}
+#: How things are taken up again, where there is a way: one of its sort by which it is, and any of its sort by "".
+_TAKES_UP: dict[tuple[str, str], Callable[[HerPlace], Awaitable[CameOf]]] = {}
 #: How long her steps away have taken beside what she expected, by task: seconds away, seconds expected.
 _TOOK: dict[str, list[tuple[float, float]]] = {}
 _LOADED = [False]
@@ -166,9 +168,15 @@ def how_long_away_takes(task: str) -> list[tuple[float, float]]:
 
 # ── what she put down to come back to ───────────────────────────────────────────────────────────────────────────────
 
-def ways_of_taking_up(task: str, take_up: Callable[[HerPlace], Awaitable[CameOf]]) -> None:
-    """A sort of thing she can be doing says how it is taken up again from a place she marked in it."""
-    _TAKES_UP[task] = take_up
+def ways_of_taking_up(task: str, take_up: Callable[[HerPlace], Awaitable[CameOf]], *, instance: str = "") -> None:
+    """A sort of thing she can be doing, or one of its sort, says how it is taken up again from a place she marked in
+    it. A way bound to one is never used for another; one for the sort is used where the one has none of its own, as
+    after a restart."""
+    _TAKES_UP[task, instance] = take_up
+
+
+def _way_of_taking_up(place: HerPlace) -> Callable[[HerPlace], Awaitable[CameOf]] | None:
+    return _TAKES_UP.get((place.task, place.instance)) or (_TAKES_UP.get((place.task, "")) if place.instance else None)
 
 
 def set_aside_for_later(place: HerPlace, *, say: Callable[[str], Any] | None = None) -> None:
@@ -177,18 +185,18 @@ def set_aside_for_later(place: HerPlace, *, say: Callable[[str], Any] | None = N
     place.later = True
     with _LOCK:
         _load()
-        _LATER[:] = [p for p in _LATER if p.task != place.task] + [place]
+        _LATER[:] = [p for p in _LATER if (p.task, p.instance) != (place.task, place.instance)] + [place]
     _keep()
     _publish("put down to come back to", place)
     if say is not None:
         say(f"I'm putting {place.task} down to come back to" + (f"; I'll {place.next} when I do." if place.next else "."))
 
 
-def taken_up_again(task: str) -> HerPlace | None:
-    """Her place in ``task``, where she had put it down to come back to: no longer waiting once taken up."""
+def taken_up_again(task: str, instance: str = "") -> HerPlace | None:
+    """Her place in this one ``task``, where she had put it down to come back to: no longer waiting once taken up."""
     with _LOCK:
         _load()
-        held = next((p for p in _LATER if p.task == task), None)
+        held = next((p for p in _LATER if (p.task, p.instance) == (task, instance)), None)
         if held is not None:
             _LATER.remove(held)
     if held is not None:
@@ -204,18 +212,18 @@ def put_down_for_later() -> list[Option]:
         _load()
         held = list(_LATER)
     for place in held:
-        take_up = _TAKES_UP.get(place.task)
+        take_up = _way_of_taking_up(place)
         if take_up is None:
             continue
         waited = max(0.0, time.time() - place.since)
 
         async def does(place: HerPlace = place, take_up: Callable[[HerPlace], Awaitable[CameOf]] = take_up) -> CameOf:
-            if taken_up_again(place.task) is None:
+            if taken_up_again(place.task, place.instance) is None:
                 return CameOf(put_down=True, what="it was taken up already")
             await came_back_to(place)
             return await take_up(place)
 
-        out.append(Option(f"{COME_BACK}:{place.task}", COME_BACK, f"come back to {place.task}", place.says(),
+        out.append(Option(f"{COME_BACK}:{place.task}" + (f":{place.instance}" if place.instance else ""), COME_BACK, f"come back to {place.task}", place.says(),
                           known={"waited": waited / (waited + max(1.0, place.expects_s))},
                           cost_s=place.expects_s or 60.0, does=does))
     return out

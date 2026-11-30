@@ -300,7 +300,7 @@ def test_what_she_planned_is_heard_by_her_whole_mind_and_her_record_of_what_help
 
     monkeypatch.setattr(herself, "came_to_before", lambda task: {"way 2": (3, 4)})
     monkeypatch.setattr(planning, "came_to_before", lambda task: {"way 2": (3, 4)})
-    planning._PLANS[TASK] = planning.Plan(TASK, needs=("way 1",), helped_before=("way 2",), at=time.time())
+    planning._PLANS[TASK, ""] = planning.Plan(TASK, needs=("way 1",), helped_before=("way 2",), at=time.time())
     heard = asyncio.run(ask_her_mind(Asked(kind=KIND, options=("way 1", "way 2", "way 3"), key=f"{TASK}|a test",
                                            situation={"task": TASK, "what": "x", "ways": {}}, within_s=1.0,
                                            asks_her_sources=False)))

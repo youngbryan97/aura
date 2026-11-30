@@ -54,6 +54,9 @@ class Concern:
     what: str
     kind: str
     task: str = ""
+    #: Which one of its sort she is doing, where there can be several at once. ``task`` is the sort, and what she learns
+    #: is of the sort; what she has of this one, her plan and her place, is of this one alone.
+    instance: str = ""
     situation: Mapping[str, Any] = field(default_factory=dict)
     has_s: float = 60.0
     #: Whether its words are somebody's, or hers to somebody. She thinks with them whole. Her log and her stream, which
@@ -91,6 +94,8 @@ class Invoked:
     found: Any
     took_s: float
     heard: Any
+    #: Whether what it came to has been told. It is counted once.
+    told: bool = field(default=False, repr=False)
 
 
 _WAYS: dict[str, AWay] = {}
@@ -208,12 +213,13 @@ def _the_class(meta: Any) -> Any:
         return None
 
 
-def _took(way: str) -> float | None:
-    """How long turning to ``way`` has taken her, as its median; None where she has not turned to it."""
+def _chance_in_time(way: str, has_s: float) -> float | None:
+    """How likely ``way`` is to be done in ``has_s`` seconds, by the times it has taken her: (done in that + 1) /
+    (times + 2), so a few times say little. None where she has not turned to it."""
     from core.runtime.what_she_learned import recall
 
-    times = sorted(float(t) for t in ((recall(KEPT) or {}).get(way) or []))
-    return times[len(times) // 2] if times else None
+    times = [float(t) for t in ((recall(KEPT) or {}).get(way) or [])]
+    return (sum(t <= has_s for t in times) + 1.0) / (len(times) + 2.0) if times else None
 
 
 def _note_took(way: str, seconds: float) -> None:
@@ -230,7 +236,7 @@ def _asked_of(concern: Concern, ways: list[AWay]) -> Any:
     from core.cognition.a_decision_asked_of_her_mind import Asked
 
     return Asked(kind=KIND, options=tuple(w.name for w in ways), key=f"{concern.task}|{concern.kind}",
-                 situation={"task": concern.task, "concern": concern.kind, "what": concern.what,
+                 situation={"task": concern.task, "instance": concern.instance, "concern": concern.kind, "what": concern.what,
                             "has_s": concern.has_s, "ways": {w.name: w.what_for for w in ways}},
                  within_s=max(1.0, concern.has_s), asks_her_sources=False)
 
@@ -284,8 +290,9 @@ async def invoked(concern: Concern, *, offered: tuple[AWay, ...] = (), say: Call
 def came_of(invocation: Invoked | None, good: bool) -> None:
     """What turning to that way came to, told by the task that turned to it: to the faculties that chose it, and to
     her record of what each of her ways has come to in that task."""
-    if invocation is None:
+    if invocation is None or invocation.told:
         return
+    invocation.told = True
     _note_came(invocation.concern.task, invocation.way, good)
     if invocation.heard is None:
         return
@@ -363,10 +370,12 @@ def _register() -> None:
 
     @answers("the time she has", kinds=(KIND,))
     def in_time(asked: Any) -> Answer | None:
-        """Rules out a way that has taken her longer before than she has now."""
+        """Against each way that has more often than not taken her longer than she has now, by how often it has. It was
+        ruled out where its middle time was longer, and one slow time was enough to do that. How long it took before
+        says what to expect and not what is possible. Being quick is no reason to turn to one, so it speaks for none."""
         has = float(asked.situation.get("has_s") or 0.0)
-        slow = frozenset(o for o in asked.options if (took := _took(o)) is not None and took > has)
-        return Answer("the time she has", rules_out=slow, because=f"{has:.0f} s to spare") if slow else None
+        against = {o: 2.0 * chance - 1.0 for o in asked.options if (chance := _chance_in_time(o, has)) is not None and chance < 0.5}
+        return Answer("the time she has", against, because=f"{has:.0f} s to spare") if against else None
 
     @answers("her model", kinds=(KIND,), costly=True)
     async def her_model(asked: Any) -> Answer | None:

@@ -500,9 +500,11 @@ def _retained_structure_invariant() -> tuple:
     return ()
 
 
-def change(world: str, how: Callable[[dict[str, Any]], dict[str, Any] | None]) -> None:
+def change(world: str, how: Callable[[dict[str, Any]], dict[str, Any] | None],
+           then: Callable[[], Any] | None = None) -> None:
     """A change to what she keeps of ``world``, read and written as one: ``how`` is given the record as kept and returns
     it changed, or None to leave it. Changes are applied one at a time, each to the record as the last one left it.
+    ``then`` is called once the change is kept, with nothing held, and not where there was none or it was not kept.
 
     Called on her event loop, the change is made in a thread and the loop goes on: the disk is never waited on there.
     An fsync on the loop once froze it for twenty minutes, and LIVE 29 November 2026 her whole mind's record of a
@@ -512,13 +514,22 @@ def change(world: str, how: Callable[[dict[str, Any]], dict[str, Any] | None]) -
     import asyncio
 
     def apply() -> None:
+        kept = False
         try:
             with _CHANGING:
                 changed = how(dict(recall(world) or {}))
                 if changed is not None:
-                    remember(world, changed)
+                    kept = remember(world, changed)
         except Exception as exc:  # noqa: BLE001 - a change that fails is reported, never raised into a thread
             record_degradation("what_she_learned", exc, severity="info", action=f"left {named(world)!r} as it was")
+            return
+        if not kept or then is None:
+            return
+        try:
+            then()
+        except Exception as exc:  # noqa: BLE001 - what follows a change never undoes it, and is never raised into a thread
+            record_degradation("what_she_learned", exc, severity="info",
+                               action=f"kept the change to {named(world)!r}, and what follows it was not done")
 
     try:
         loop = asyncio.get_running_loop()

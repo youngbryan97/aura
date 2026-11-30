@@ -160,7 +160,10 @@ def test_a_way_on_that_led_nowhere_is_given_up_across_pursuits(monkeypatch) -> N
     assert first.chosen == "BLACK Stockfish"
     # Pressed in two pursuits, and each ended without what was asked.
     for _ in range(way_on.PRESSES_OF_A_WAY_ON):
-        keep = {"ways_on_heard": [(first, "BLACK Stockfish")]}
+        # Each pursuit puts it to her again, and what came of one decision is counted once.
+        heard = asyncio.run(way_on._which_leads_on("An App", act, texts, "BLACK Stockfish"))
+        assert heard.asked.id != first.asked.id
+        keep = {"ways_on_heard": [(heard, "BLACK Stockfish")]}
         way_on.ways_on_came_to(keep, led_on=False)
         assert "ways_on_heard" not in keep
     later = asyncio.run(way_on._which_leads_on("An App", act, texts, "BLACK Stockfish"))

@@ -105,13 +105,29 @@ def test_where_nothing_stands_out_and_her_model_names_none_she_goes_on_as_she_is
     assert way is None and her_model  # her model was asked, and named none
 
 
-def test_a_way_that_took_longer_before_than_she_has_now_is_ruled_out(no_skills, meaning, her_model, monkeypatch) -> None:
+def test_how_long_a_way_took_before_counts_against_it_by_how_often_and_never_rules_it_out(
+        no_skills, meaning, her_model, monkeypatch) -> None:
+    import core.runtime.what_she_learned as learned
+
     concern = Concern("what she is thinking about", "a hard decision", TASK, has_s=2.0)
     offered = _ways_for_meaning(meaning, concern.what, near="way 4")
-    monkeypatch.setattr(herself, "_took", lambda way: 30.0 if way == "way 4" else None)
-    way, heard = asyncio.run(considered(concern, offered))
-    assert way is None or way.name != "way 4"
-    assert "way 4" in {o for a in heard.answers for o in a.rules_out}
+    took: dict[str, list[float]] = {}
+    recall = learned.recall
+    monkeypatch.setattr(learned, "recall", lambda name: dict(took) if name == herself.KEPT else recall(name))
+
+    def against(*times: float) -> float | None:
+        took.clear()
+        took.update({"way 4": list(times), "way 5": [0.5] * 9})
+        _way_, heard = asyncio.run(considered(concern, offered))
+        assert not any(a.rules_out for a in heard.answers), "what it took before is expected, and is not known"
+        said = next((a.favours for a in heard.answers if a.faculty == "the time she has"), {})
+        assert "way 5" not in said, "being quick is no reason to turn to one"
+        return said.get("way 4")
+
+    assert against() is None and against(1.0, 1.0, 30.0) is None
+    once, often = against(30.0), against(*[30.0] * 18)
+    assert once == pytest.approx(2 * (1 / 3) - 1) and often == pytest.approx(2 * (1 / 20) - 1)
+    assert against(1.0, 30.0, 30.0, 30.0) == pytest.approx(2 * (2 / 6) - 1)
 
 
 def test_the_way_turned_to_is_used_within_her_time_and_what_it_came_to_is_learned(
