@@ -135,7 +135,10 @@ async def _on_the_lane(asked: str, max_tokens: int, *, so_far: str = "", held: l
         # nothing at all): not her model being away. LIVE 29 November 2026 a design written under its decoder's hold at 7.9
         # tokens a second, where 33 were reckoned, was cut at 1,829 tokens by its deadline, came back as nothing, and the request
         # was made again from the beginning; at 18:48 the same, at 4.0 tokens a second, with a receipt that said something else.
-        if not str(text or "").strip() and (time.monotonic() - began >= 0.95 * seconds or "deadline" in said):
+        # Away, her model answers nothing in moments (LIVE 5 October 2026, every ask empty in milliseconds); an answer that took as
+        # long as any ask is given at least, and came to nothing, was cut. At 19:28 a design came back empty after 480 s, its
+        # deadline set elsewhere than here.
+        if not str(text or "").strip() and (time.monotonic() - began >= min(0.95 * seconds, LEAST_S) or "deadline" in said):
             return "deadline_exceeded"
         return said
 

@@ -117,6 +117,30 @@ async def test_an_answer_its_time_ran_out_on_is_asked_again_with_twice_the_time_
     assert second == 2 * first
 
 
+async def test_an_answer_that_ran_long_and_came_to_nothing_was_cut_and_is_not_her_model_away(lane, monkeypatch):
+    """LIVE 29 November 2026 at 19:28 a design came back empty after 480 s, cut by a deadline set elsewhere than here, with the
+    receipt of an earlier answer beside it. Away, her model answers nothing in moments."""
+    from pydantic import BaseModel
+
+    class One(BaseModel):
+        one: int
+
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr(hers.time, "monotonic", lambda: clock.now)
+
+    class Cut(_Client):
+        def _next(self, prompt, how):
+            self.asked.append((prompt, how))
+            text = self.said.pop(0)[0]
+            clock.now += hers.LEAST_S if not text else 1.0
+            how["_generation_result_sink"]["surface_control_receipt"] = {"generation_stop_reason": "eos"}
+            return text
+
+    lane.client = Cut(("", ""), ('{"one": 1}', "eos"))
+    assert await hers.ask("which", One, 3200) == One(one=1)
+    assert lane.client.asked[1][1]["timeout"] == 2 * lane.client.asked[0][1]["timeout"]
+
+
 async def test_it_waits_for_memory_that_would_cut_it(lane, monkeypatch):
     slept: list[float] = []
 
