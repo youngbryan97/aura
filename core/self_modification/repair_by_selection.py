@@ -213,6 +213,7 @@ async def repair_by_selection(
     deadline: float,
     record: Callable[[Candidate], None] | None = None,
     standards: Callable[[Mapping[str, str]], Awaitable[int]] | None = None,
+    keeps: Callable[[Mapping[str, str]], Awaitable[str]] | None = None,
 ) -> Lineage:
     """Search for a change that makes the defect's tests pass and breaks none of ``neighbours``.
 
@@ -234,6 +235,9 @@ async def repair_by_selection(
     changed files beyond the original's. Passing the tests is not enough: her
     27B's only passing answer to a planted one-line fault left a dead loop,
     unused names and "Placeholder" comments in the file (18 October 2026).
+
+    ``keeps(changed)`` says why a change is not one to try, whoever proposed it, and "" where it is. It is refused
+    unrun, as one that does not parse is.
     """
     lineage = Lineage(defect)
     lineage.baseline, seen = await run(defect.tests, sources)
@@ -292,6 +296,7 @@ async def repair_by_selection(
             identity = hashlib.sha256(repr((parent.id if parent else "", edits)).encode()).hexdigest()[:12]
             candidate = Candidate(identity, parent.id if parent else "", edits, origin)
             changed, refused = applied(sources, edits) if own else ({}, "no edit to an allowed file")
+            refused = refused or (await keeps(changed) if keeps is not None else "")
             if refused:
                 candidate.refused = refused
             else:

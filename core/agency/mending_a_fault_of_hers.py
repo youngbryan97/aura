@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import functools
 import json
 import logging
 import re
@@ -65,10 +66,9 @@ _WEB_SECONDS = 60.0
 
 async def _what_her_sources_say(record: Any, fault: Any, source: str = "") -> None:
     """What her library and the web say of a fault she has made again, kept on her goal once, before any change is
-    searched for: what a pass of hers at the goal reads, with where each came from. What is looked up is what her model
-    reads as worth it from the function and the call that failed (where_a_fault_lies.what_to_look_up), and the error's
-    own words where it gives nothing. Asked as her own goal work asks (her standing grant,
-    core/executive/her_own_passes.py). Bryan, 26 November 2026: "if she consults all her sources to help
+    searched for, with where each came from. What is looked up is worked out from her code and the kind of error
+    (where_a_fault_lies.what_to_look_up), and where that gives nothing, nothing is. Asked as her own goal work asks (her
+    standing grant, core/executive/her_own_passes.py). Bryan, 26 November 2026: "if she consults all her sources to help
     improve/inform decisions and 'how tos' or find solutions for or descriptions of problems"."""
     from core.agency import her_goal_at_work as goals
     from core.executive.her_own_passes import OWN_GOAL_ORIGIN
@@ -81,8 +81,10 @@ async def _what_her_sources_say(record: Any, fault: Any, source: str = "") -> No
     if engine is None or not hasattr(engine, "execute"):
         return
     call = fault.call
-    asked = " ".join(f"{call.error_type.rsplit('.', 1)[-1]} {call.error_message}".split())[:200]
-    searches = (await what_to_look_up(call, source) if source else []) or [asked]
+    asked = f"{call.error_type.rsplit('.', 1)[-1]} in {call.qualname}"
+    searches = await asyncio.to_thread(what_to_look_up, call, source)
+    if not searches:
+        return
     context = {"origin": OWN_GOAL_ORIGIN, "intent_source": OWN_GOAL_ORIGIN, "user_facing": False,
                "objective": f"Find out what is known of this error before mending it: {asked}"}
     said: list[str] = []
@@ -108,138 +110,138 @@ async def _what_her_sources_say(record: Any, fault: Any, source: str = "") -> No
     await goals.save(record)
 
 
-async def _where_it_lies(record: Any, fault: Any, source: str, *, ask: bool = True) -> Any:
-    """Her model's reading of where the fault lies when the function raised it itself (core/self_modification/
-    where_a_fault_lies.py), kept on her goal: read once for each version of the function, and with ``ask`` False only
-    what was kept. None where the function did not raise it itself or her model gave no reading."""
+def _what_it_rests_on(call: Any, source: str, root: Path, *, made_again: bool = False, now: int | None = None) -> Any:
+    """What a refusal rests on where the function the fault was raised in made the error itself, worked out from her code
+    (core/self_modification/what_a_refusal_rests_on.py); None where it did not.
+
+    Her source moves, so it is found by its words until it is made again, and then by ``now``, the line it was raised at.
+    One that was recorded when it was made again, and not raised, leaves no line. There a function that builds that kind
+    of error at all is taken to have made it, since a report is the easiest thing to silence."""
+    from core.self_modification.what_a_refusal_rests_on import what_it_rests_on
+    from core.self_modification.where_a_fault_lies import refuses_at
+
+    line = now if now is not None else refuses_at(source, call.qualname, call.error_type, line=call.line,
+                                                  message=None if made_again else call.error_message)
+    return None if line is None else what_it_rests_on(source, call.qualname, line, call.error_type, root=root, module=call.module)
+
+
+def _in_a_check() -> dict[str, str]:
+    """What a run of tests in a workspace of hers is given: her machine's own environment, and logs that are not hers."""
+    import os
+    import tempfile
+
+    return {**os.environ, "AURA_LOG_DIR": tempfile.mkdtemp(prefix="her-mend-logs-"),
+            "VECLIB_MAXIMUM_THREADS": "1", "OMP_NUM_THREADS": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+
+
+async def _why_it_is_left(fault: Any, rests: Any, workspace: Path, source: str) -> str:
+    """Why a function that made its own error is left as it is; "" only where its check may be wrong.
+
+    That takes all of these, and where one cannot be told, it is left. It raises, and does not only report. It rests on
+    what it was given or holds, and on nothing outside. All that runs before it only works things out, so that it can be
+    tried (what_a_refusal_rests_on.py). And no call she knows of gets past it: none of her own has come back from it as it
+    is now, which she counts while she runs (her_real_calls.py), and none in a test that touches it does. LIVE 30 November
+    2026 her real calls said of _coerce_argv that it had been called 745,221 times and had refused one."""
+    import subprocess
+
     from core.agency import her_goal_at_work as goals
-    from core.self_modification.where_a_fault_lies import Judged, her_model, judge, reader_of, version_of
+    from core.self_modification.her_real_calls import her_real_calls
+    from core.self_modification.what_gets_past_a_check import (
+        pytest_invocation,
+        what_got_past,
+    )
 
-    version = version_of(source, fault.call.qualname)
-    if not version:
-        return None
-    # A reading her brainstem made is read again by her cortex where it is there: LIVE 27 November 2026 her
-    # brainstem's readings, kept on her goals, were taken for her cortex's and it was never asked.
-    reader = reader_of(her_model())
-    # A reading stands only where it was held against her model's own words, while her reader of words is here to hold it:
-    # LIVE 27 November 2026 a reading made at 17:31, before that was done, stood for five hours on a call her cortex had
-    # written out in place of a finding.
-    from core.self.how_her_words_stand import can_read_her_words
-
-    words_read = await asyncio.to_thread(can_read_her_words)
-    for entry in reversed(record.said):
-        kept = Judged.from_kept(entry.get("judged")) if isinstance(entry, dict) else None
-        if kept is None or kept.function_digest != version or not kept.stands_for(reader):
-            continue
-        if words_read and entry["judged"].get("her_words") is None:
-            continue
-        return kept
-    if not ask:
-        return None
-    consulted = next((str(entry.get("words") or "") for entry in reversed(record.said)
-                      if isinstance(entry, dict) and entry.get("consulted")), "")
-    judged = await judge(fault.call, source, consulted=consulted)
-    if judged is None:
-        return None
-    borne = await asyncio.to_thread(where_her_words_put_it, judged)
-    await _keep_the_reading(fault, judged, borne)
-    if borne and not borne["agrees_on_what_to_do"]:
-        # Her words and the reading chosen from them part on whether the function is hers to change: what is not
-        # settled leaves it as it is, and a change made by search is the one that could silence a refusal.
-        logger.info("her model's words of %s do not bear out the reading chosen from them (%s against %s); the function "
-                    "is left as it is", fault.call.qualname, borne["lies_in"], judged.lies_in)
-        judged = dataclasses.replace(judged, lies_in=borne["lies_in"] if borne["lies_in"] != "the function"
-                                     else judged.lies_in,
-                                     why=f"my reading and my own words of it disagree on where the change lies "
-                                         f"({judged.lies_in} or {borne['lies_in']}), so I leave it as it is. "
-                                         f"{judged.why}")
-    record.said.append({"words": f"My model read {fault.call.qualname} and the call that failed: it raised this "
-                                 f"{'on purpose' if judged.on_purpose else 'not as it was written to'}, and what should "
-                                 f"change is in {judged.lies_in}. {judged.why}",
-                        "at": time.time(), "judged": {**judged.as_kept(), "her_words": borne or None}})
-    await goals.save(record)
-    return judged
-
-
-#: What her model's words may say of a fault, each held against them by her reader of words: the two answers to whether
-#: the function did it on purpose, and the three places what should change may be.
-_ON_PURPOSE = ("The function did this on purpose, as it was written to.",
-               "The function did not do this as it was written to.")
-_PLACES = {"the function": "What should change is in the function itself.",
-           "what called it": "What should change is in the code that called the function.",
-           "what it depends on": "What should change is in something the function depends on."}
-
-
-def where_her_words_put_it(judged: Any) -> dict[str, Any]:
-    """Whether her model's own words, the reading's why, bear out the reading chosen from them, by her reader of words
-    (core/self/how_her_words_stand.py), a model of its own. The two can disagree: LIVE 27 November 2026, 17:3x, of her
-    watchdog's report her cortex wrote "yes, it did this on purpose" and chose "Not raised on purpose". Empty where her
-    words cannot be read."""
-    from core.self.how_her_words_stand import how_far_her_words_bear_out
-
-    purpose = how_far_her_words_bear_out(judged.why, list(_ON_PURPOSE))
-    places = how_far_her_words_bear_out(judged.why, list(_PLACES.values()))
-    if purpose is None or places is None:
-        return {}
-    said_place = list(_PLACES)[max(range(len(places)), key=places.__getitem__)]
-    said_on_purpose = purpose[0] > purpose[1]
-    return {"on_purpose": said_on_purpose, "lies_in": said_place,
-            "agrees": said_on_purpose == judged.on_purpose and said_place == judged.lies_in,
-            # What her loop acts on is whether the function is left as it is.
-            "agrees_on_what_to_do": (said_place != "the function") == judged.leaves_the_function,
-            "purpose": [round(value, 3) for value in purpose], "places": [round(value, 3) for value in places]}
-
-
-def readings_kept_at() -> Path:
-    """Every reading her model made of a fault, with whether her own words bore it out: how often the two agree, kept."""
-    from core.runtime.state_ownership import state_root
-
-    return Path(state_root()) / "her_faults" / "readings.jsonl"
-
-
-async def _keep_the_reading(fault: Any, judged: Any, borne: dict[str, Any]) -> None:
-    from core.runtime.her_writes import governed
-
-    line = json.dumps({"at": time.time(), "function": f"{fault.call.module}.{fault.call.qualname}",
-                       "reader": judged.reader, "chosen": {"on_purpose": judged.on_purpose, "lies_in": judged.lies_in},
-                       "her_words": borne or None}) + "\n"
-    path = readings_kept_at()
+    call = fault.call
+    if rests.a_report:
+        return "it reports what it found, and goes on"
+    if not rests.could_be_the_check:
+        return "nothing in it shows that its check is what is wrong"
+    came_back = await asyncio.to_thread(her_real_calls().came_back, call.file, call.qualname, source)
+    if came_back:
+        return f"its check lets others by: {came_back} of my calls have come back from it as it is now"
+    tests = await asyncio.to_thread(goals.tests_that_touch, [call.file], Path(workspace))
+    if not tests:
+        return ""
+    plugin, env = await asyncio.to_thread(functools.partial(
+        pytest_invocation, file=Path(workspace) / call.file, qualname=call.qualname, checked_at=rests.checked_at, made_at=rests.made_at))
     try:
-        await asyncio.to_thread(governed, "ensure_directory", path.parent, source="mending_a_fault_of_hers.readings")
-        await asyncio.to_thread(governed, "append_text", path, line, source="mending_a_fault_of_hers.readings")
-    except (OSError, RuntimeError, ValueError) as exc:
-        record_degradation("mending_a_fault_of_hers", exc, severity="warning",
-                           action="a reading of a fault was not kept with whether her words bore it out")
+        _code, output = await _governed_run(
+            ["nice", "-n", "10", sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *plugin, *tests],
+            cwd=Path(workspace), env={**_in_a_check(), **env}, timeout=_RUN_SECONDS, effect="compute")
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+        logger.info("whether a call gets past %s could not be found: %s", call.qualname, exc)
+        output = ""
+    past = what_got_past(output)
+    return ("whether any call gets past its check could not be found" if past is None
+            else f"its check lets others by, as in {past}" if past else "")
 
 
-def how_often_her_readings_agree(path: Path | None = None) -> dict[str, Any]:
-    """Of the readings kept, how many her own words bore out, wholly and on what her loop does."""
-    path = path or readings_kept_at()
-    try:
-        rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    except (OSError, ValueError):
-        rows = []
-    read = [row for row in rows if row.get("her_words")]
-    return {"readings": len(rows), "read_by_her_words": len(read),
-            "agree": sum(1 for row in read if row["her_words"].get("agrees")),
-            "agree_on_what_to_do": sum(1 for row in read if row["her_words"].get("agrees_on_what_to_do"))}
-
-
-async def _left_as_it_is(record: Any, workspace: Path, fault: Any, judged: Any) -> dict[str, Any]:
-    """The function left as it is, since her model read its raise as its own and what should change as lying
-    elsewhere: a draft of hers that changed it is set aside, and her workspace goes back to where the draft began."""
+async def _left_as_it_is(record: Any, workspace: Path, fault: Any, rests: Any, why: str) -> dict[str, Any]:
+    """The function left as it is, since it made the error itself and nothing shows that its check is wrong, so a change
+    there would stop it saying so: a draft of hers that changed it is set aside, and her workspace goes back to where the
+    draft began."""
     offer = dict(record.offer or {})
     if offer.get("commit") and not offer.get("merged_at"):
         record.offers_before = [*record.offers_before,
-                                {**offer, "set_aside": "my model read the raise as the function's own"}]
+                                {**offer, "set_aside": "the function made this error itself, and the draft changed it"}]
         record.offer = {}
         if record.base and (Path(workspace) / ".git").exists():
             await _governed_run(["git", "-c", "core.fsmonitor=false", "reset", "-q", "--hard", record.base],
                                 cwd=Path(workspace), env=None, timeout=60.0, effect="commit")
-    done = "doing this on purpose" if judged.on_purpose else "not doing this as it was written to"
-    return await _stop(record, f"my model read {fault.call.qualname} as {done}, and what should change as in "
-                               f"{judged.lies_in}, so I leave it as it is: {judged.why}",
-                       judged.as_kept(), by_design=True)
+    return await _stop(record, f"{fault.call.qualname} makes this error itself, so I leave it as it is: {why}. "
+                               f"It rests on {rests.says()}",
+                       json.dumps(rests.as_kept()), by_design=True)
+
+
+class _KeepsRefusing:
+    """What a change to a check that may be wrong has to keep: the refusal itself, word for word, and that it still refuses
+    something it can be tried with. This holds for every proposer, her model's included."""
+
+    def __init__(self, fault: Any, source: str, rests: Any, root: Path) -> None:
+        from core.self_modification.faults_she_can_reproduce import still_refuses_test
+
+        self.fault, self.source, self.rests, self.root = fault, source, rests, root
+        self.test = still_refuses_test(fault)
+
+    def _as_changed(self, source: str) -> Any:
+        from core.self_modification.what_a_refusal_rests_on import what_it_rests_on
+        from core.self_modification.where_a_fault_lies import still_made_at
+
+        call = self.fault.call
+        line = still_made_at(self.source, self.rests.made_at[0], source, call.qualname)
+        return None if line is None else what_it_rests_on(source, call.qualname, line, call.error_type, root=self.root, module=call.module)
+
+    async def __call__(self, changed: Mapping[str, str]) -> str:
+        """Why a change is not one to try, and "" where it is. Some of her files are long, so each is read off her loop."""
+        rests = await asyncio.to_thread(self._as_changed, changed[self.fault.call.file])
+        return ("it takes away what the function refuses, or rewords it" if rests is None
+                else "" if rests.could_be_the_check else "its check could not be tried, to see that it still refuses something")
+
+    def tested(self, sources: Mapping[str, str]) -> dict[str, str]:
+        """``sources`` with the test that what they make of the check still refuses something. Where it cannot be written
+        it is one that fails, so none written for other sources is run in its place."""
+        from core.self_modification.faults_she_can_reproduce import still_refuses_source
+
+        rests = self._as_changed(sources[self.fault.call.file])
+        text = still_refuses_source(self.fault, rests) if rests is not None else ""
+        return {**sources, self.test: text or f"def {Path(self.test).stem}():\n    raise AssertionError('it cannot be tried')\n"}
+
+
+async def _gone_to(record: Any, workspace: Path, fault: Any, rests: Any, why: str, *, proposals: int, seconds: float,
+                   model: Any) -> dict[str, Any]:
+    """A refusal left as it is, and what it rests on gone to. Where it rests on what it was called with, and the call that
+    built that was kept, that call is mended as a fault of its own. Its test makes that call again, so where something
+    else was the cause, it is not raised again and nothing is changed."""
+    from core.agency import her_goal_at_work as goals
+
+    left = await _left_as_it_is(record, workspace, fault, rests, why)
+    caller = the_callers_fault(fault) if rests.given else None
+    if caller is None:
+        return left
+    record.said.append({"words": f"I took up {caller.call.qualname}, which built what {fault.call.qualname} "
+                                 "refused, as a goal of its own.", "at": time.time()})
+    await goals.save(record)
+    return {**await mend(caller, proposals=proposals, seconds=seconds, model=model), "for": record.slug}
 
 
 def the_callers_fault(fault: Any) -> Any:
@@ -303,13 +305,9 @@ class InHerWorkspace:
                   forcings: Path | None = None) -> tuple[dict[str, bool], str]:
         """``tests`` run on ``sources``; with ``forcings``, once for each of its plans in one session
         (core/self_modification/forcing_session.py), whose verdicts are in its own file."""
-        import os
-        import tempfile
-
         if not tests:
             return {}, ""
-        env = {**os.environ, "AURA_LOG_DIR": tempfile.mkdtemp(prefix="her-mend-logs-"),
-               "VECLIB_MAXIMUM_THREADS": "1", "OMP_NUM_THREADS": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+        env = _in_a_check()
         plugin: list[str] = []
         if forcings is not None:
             from core.self_modification.forcing_session import pytest_invocation
@@ -385,10 +383,14 @@ def her_own_python_first(workspace: Path, at: tuple[str, int],
                           then=then, run_forcings=run_forcings if run is not None else None)
 
 
-async def mend(fault: Any, *, proposals: int, seconds: float, model: Any = None) -> dict[str, Any]:
-    """Make the fault again in a workspace of hers, search for a change that mends it, and offer the one that does."""
+async def mend(fault: Any, *, proposals: int, seconds: float,
+               model: Callable[[str, int], Any] | None = None) -> dict[str, Any]:
+    """Make the fault again in a workspace of hers, search for a change that mends it, and offer the one that does.
+
+    ``model`` makes the search's last proposer for the line of a file the fault is raised at. What it proposes is one
+    candidate among the rest, and the tests decide. It is asked nothing else."""
     from core.agency import her_goal_at_work as goals
-    from core.self_modification.faults_she_can_reproduce import as_defect, reproduce
+    from core.self_modification.faults_she_can_reproduce import as_defect, raised_again_at, reproduce
     from core.self_modification.repair_by_selection import applied, repair_by_selection
 
     goal = goal_for(fault)
@@ -419,43 +421,43 @@ async def mend(fault: Any, *, proposals: int, seconds: float, model: Any = None)
 
     file = fault.call.file
     sources = {file: (Path(workspace) / file).read_text(encoding="utf-8")}
-    # Read before it is made again: a watchdog's report of a lag or a stall says what happened on the machine then, and
+    # Found before it is made again: a watchdog's report of a lag or a stall says what happened on the machine then, and
     # no test makes it again. LIVE 27 November 2026 eight of the fifteen faults she held were raised by her own
-    # functions, and those her loop took up stalled on "its test did not raise what she raised" before her model ever
-    # read them.
-    from core.self_modification.where_a_fault_lies import NotReadNow
-
-    try:
-        await _what_her_sources_say(record, fault, sources[file])
-        judged = await _where_it_lies(record, fault, sources[file])
-    except NotReadNow as why:
-        # Asked again on her next cycle: a reading put off is not one that found nothing.
-        return {"slug": slug, "status": record.status, "why": f"my model's reading of it waits ({why})",
-                "worked": False, "waits": True}
-    if judged is not None and judged.leaves_the_function:
-        left = await _left_as_it_is(record, workspace, fault, judged)
-        caller = the_callers_fault(fault) if judged.lies_in == "what called it" else None
-        if caller is None:
-            return left
-        # What should change is in the call that built what it refused: that call is mended as a fault of its own.
-        from core.self_modification.a_mend_her_model_proposes import her_model_as_a_last_resort
-
-        record.said.append({"words": f"I took up {caller.call.qualname}, which built what {fault.call.qualname} "
-                                     "refused, as a goal of its own.", "at": time.time()})
-        await goals.save(record)
-        mended = await mend(caller, proposals=proposals, seconds=seconds,
-                            model=her_model_as_a_last_resort(caller.call.file, caller.call.line)
-                            if model is not None else None)
-        return {**mended, "for": record.slug}
+    # functions, and those her loop took up stalled on "its test did not raise what she raised".
+    go_to = functools.partial(_gone_to, record, workspace, fault, proposals=proposals, seconds=seconds, model=model)
+    rests = await asyncio.to_thread(_what_it_rests_on, fault.call, sources[file], Path(workspace))
+    left = await _why_it_is_left(fault, rests, Path(workspace), sources[file]) if rests is not None else ""
+    if left:
+        return await go_to(rests, left)
+    await _what_her_sources_say(record, fault, sources[file])
     reproduction = await reproduce(fault, workspace)
     if not reproduction.reproduced:
         return await _stop(record, "its test did not raise what she raised", reproduction.output)
+    # Her source has moved since it was heard, and where it was raised now is where it is made and searched from.
+    line = raised_again_at(fault.call, reproduction.output)
+    if rests is None:
+        rests = await asyncio.to_thread(_what_it_rests_on, fault.call, sources[file], Path(workspace), made_again=True, now=line)
+        left = await _why_it_is_left(fault, rests, Path(workspace), sources[file]) if rests is not None else ""
+        if left:
+            return await go_to(rests, left)
+    at = (file, line if line is not None else fault.call.line)
     defect = as_defect(reproduction)
     runner = InHerWorkspace(workspace, sources)
+    keeps = _KeepsRefusing(fault, sources[file], rests, Path(workspace)) if rests is not None else None
+
+    async def run(tests: Sequence[str], changed: Mapping[str, str]) -> tuple[dict[str, bool], str]:
+        if keeps is not None and keeps.test in tests:
+            changed = await asyncio.to_thread(keeps.tested, changed)
+        return await runner.run(tests, changed)
+
+    if keeps is not None:
+        tried, _ = await run([keeps.test], sources)
+        if not tried.get(keeps.test):
+            return await go_to(rests, "its check could not be tried with anything else")
 
     async def neighbours() -> list[str] | None:
         named = await asyncio.to_thread(goals.tests_that_touch, [file], Path(workspace))
-        named = [test for test in named if test != reproduction.test]
+        named = [test for test in named if test != reproduction.test and not (keeps is not None and test == keeps.test)]
         if not named:
             return []
         passed, _ = await runner.run(named, sources)
@@ -470,10 +472,16 @@ async def mend(fault: Any, *, proposals: int, seconds: float, model: Any = None)
             held = await neighbours()
         return held
 
+    async def with_what_it_refuses() -> list[str] | None:
+        """The guard, and that the check still refuses something. That alone guards nothing the function does, and her
+        Python does not read its runs as ones that went right: what they refused is what may be wrong."""
+        guard = await guarding()
+        return [*guard, keeps.test] if guard and keeps is not None else guard
+
     deadline = time.time() + seconds
     lineage = await repair_by_selection(
-        defect, sources=sources, neighbours=guarding, run=runner.run,
-        propose=her_own_python_first(Path(workspace), (file, fault.call.line), model, fault.call.error_type,
+        defect, sources=sources, neighbours=with_what_it_refuses, run=run, keeps=keeps,
+        propose=her_own_python_first(Path(workspace), at, model(*at) if model is not None else None, fault.call.error_type,
                                      run=runner.run, passing=guarding, deadline=deadline),
         proposals=proposals, deadline=deadline,
     )
@@ -487,7 +495,8 @@ async def mend(fault: Any, *, proposals: int, seconds: float, model: Any = None)
     if refused:
         return await _stop(record, refused, lineage.to_json())
     await runner._write(changed)
-    return await _offer(record, workspace, [file, reproduction.test], best, fault, (sources[file], changed[file]))
+    return await _offer(record, workspace, [file, reproduction.test], best, fault, (sources[file], changed[file]),
+                        kept_refusing=keeps is not None)
 
 
 def _into_her_running_process(fault: Any, before: str, after: str, slug: str) -> dict[str, Any]:
@@ -520,8 +529,9 @@ async def _stop(record: Any, why: str, evidence: Any, *, by_design: bool = False
 
 
 async def _offer(record: Any, workspace: Path, files: list[str], best: Any, fault: Any,
-                 mended: tuple[str, str]) -> dict[str, Any]:
-    """Commit the mend and its test on the goal's branch, offer it, and let her own yes run her gates.
+                 mended: tuple[str, str], *, kept_refusing: bool = False) -> dict[str, Any]:
+    """Commit the mend and its test on the goal's branch, offer it, and let her own yes run her gates. ``kept_refusing``
+    marks a change to a check that was shown to keep its refusal.
 
     A mend her yes takes is loaded into her running process in the same call, on the same thread, so a mend that
     landed is a mend that was loaded, whatever happens to the coroutine waiting on it."""
@@ -548,7 +558,7 @@ async def _offer(record: Any, workspace: Path, files: list[str], best: Any, faul
         record.offers_before = [*record.offers_before, dict(record.offer)]
     kept = {key: value for key, value in (record.offer or {}).items() if key in ("must_keep", "kept_in")}
     record.offer = {"summary": message.splitlines()[0], "commit": head.strip(), "at": time.time(), "files": files,
-                    "origin": best.origin, **kept}
+                    "origin": best.origin, **kept, **({"kept_refusing": True} if kept_refusing else {})}
     await goals.save(record)
     taken = await _taken_and_loaded(record, fault, mended)
     return {"slug": record.slug, "status": "merged" if taken.get("ok") else goals.OFFERED, "commit": head.strip(),
@@ -602,14 +612,9 @@ async def _her_draft_asked_again(record: Any, workspace: Path, fault: Any) -> di
     file = fault.call.file
     _, before = await _governed_run(["git", "-c", "core.fsmonitor=false", "show", f"{record.base}:{file}"], cwd=workspace, env=None, timeout=30.0,
                                     effect="compute")
-    from core.self_modification.where_a_fault_lies import NotReadNow
-
-    try:
-        judged = await _where_it_lies(record, fault, before)
-    except NotReadNow as why:
-        return {"slug": record.slug, "status": record.status, "why": f"my model's reading of it waits ({why})"}
-    if judged is not None and judged.leaves_the_function:
-        return await _left_as_it_is(record, workspace, fault, judged)
+    left = await _a_draft_that_silences(record, fault, before, Path(workspace))
+    if left is not None:
+        return await _left_as_it_is(record, workspace, fault, *left)
     after = (Path(workspace) / file).read_text(encoding="utf-8")
     record.status = goals.OFFERED
     record.offer = {**offer, "commit": head.strip(), "at": time.time(), "asked_again_on": record.base}
@@ -620,6 +625,21 @@ async def _her_draft_asked_again(record: Any, workspace: Path, fault: Any) -> di
     return {"slug": record.slug, "status": "merged" if taken.get("ok") else goals.OFFERED, "commit": head.strip(),
             "origin": str(offer.get("origin") or ""), "taken": taken, "loaded": taken.get("loaded") or {},
             "why": "her draft asked of her gates again"}
+
+
+async def _a_draft_that_silences(record: Any, fault: Any, source: str, root: Path) -> tuple[Any, str] | None:
+    """What a refusal rests on, and why it is left as it is, where a waiting draft may have stopped it being made; None
+    where the draft may stand. ``source`` is as it was before the draft, and ``root`` is where it is."""
+    rests = await asyncio.to_thread(_what_it_rests_on, fault.call, source, root)
+    if rests is None:
+        return None
+    if not (record.offer or {}).get("kept_refusing"):
+        return rests, "the draft was not shown to keep what it refuses"
+    from core.self_modification.her_real_calls import her_real_calls
+
+    # No call was known to get past it when the draft was made. One of hers may have since.
+    came_back = await asyncio.to_thread(her_real_calls().came_back, fault.call.file, fault.call.qualname, source)
+    return (rests, f"its check lets others by: {came_back} of my calls have come back from it as it is now") if came_back else None
 
 
 async def _the_tests_that_pass(workspace: Path, path: str, source: str) -> set[str]:
@@ -793,7 +813,6 @@ async def mend_the_faults_she_heard(*, seconds: float = _RUN_SECONDS) -> list[di
         return [asked]
     heard = faults_heard()
     head = await asyncio.to_thread(goals.source_head) if heard else ""
-    waited: list[dict[str, Any]] = []
     for fault in heard:
         record = goals.load(goals.slug_of(goal_for(fault)))
         if record is not None and (record.status in (goals.OFFERED, goals.MERGED) or (
@@ -809,13 +828,7 @@ async def mend_the_faults_she_heard(*, seconds: float = _RUN_SECONDS) -> list[di
         # (Bryan, 22 November 2026: "as a last resort ... so long as its checked and verified the same way").
         from core.self_modification.a_mend_her_model_proposes import her_model_as_a_last_resort
 
-        done = await mend(fault, proposals=sys.maxsize, seconds=seconds,
-                          model=her_model_as_a_last_resort(fault.call.file, fault.call.line))
-        if done.get("waits"):
-            # Its reading waits for her model: the next fault is tried this cycle, so none waits behind it.
-            waited.append(done)
-            continue
-        return [*waited, done]
+        return [await mend(fault, proposals=sys.maxsize, seconds=seconds, model=her_model_as_a_last_resort)]
     # A way her work keeps failing, on goal after goal, is a goal of hers (it costs one read of her records).
     from core.agency.what_keeps_failing_her import set_what_keeps_failing_her
 
@@ -823,11 +836,11 @@ async def mend_the_faults_she_heard(*, seconds: float = _RUN_SECONDS) -> list[di
     # Nothing heard to mend: a draft of hers that waits on her own yes is asked again, once her source has moved.
     asked = await _ask_again_of_a_draft_that_waits()
     if asked is not None:
-        return [*waited, asked]
+        return [asked]
     # Then a change for a cost her running measures, or the judgement of one she made (F16, part 3).
     from core.agency.improving_by_measurement import improve_by_measurement
 
-    return [*waited, *await improve_by_measurement()]
+    return await improve_by_measurement()
 
 
 #: The code of each gate that judges a change: when it has changed since it refused a draft, its verdict may too.
@@ -894,14 +907,9 @@ async def _ask_again_of_a_draft_that_waits(*, only_a_changed_judge: bool = False
             source = (goals.source_root() / fault.call.file).read_text(encoding="utf-8")
         except OSError:
             source = ""
-        from core.self_modification.where_a_fault_lies import NotReadNow
-
-        try:
-            judged = await _where_it_lies(record, fault, source) if source else None
-        except NotReadNow as why:
-            return {"slug": record.slug, "status": record.status, "why": f"my model's reading of it waits ({why})"}
-        if judged is not None and judged.leaves_the_function:
-            return await _left_as_it_is(record, record.workspace, fault, judged)
+        left = await _a_draft_that_silences(record, fault, source, goals.source_root())
+        if left is not None:
+            return await _left_as_it_is(record, record.workspace, fault, *left)
     record.offer = {**record.offer, "asked_on": head, "asked_at": time.time()}
     try:
         replayed = await asyncio.to_thread(_brought_up, record, head)

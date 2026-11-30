@@ -21,7 +21,8 @@ What comes to the same each time for the same input is looked through to what it
 read to see whether it does. What is neither is a rule the function was written with.
 
 It says where the values came from, and not which of them was wrong. A check that is wrong itself reads the same as one
-that is right, so neither is changed here.
+that is right. ``could_be_the_check`` says only that nothing here rules it out: it raises, it rests on nothing outside, and
+nothing before it reaches outside. Whether any call gets past it is found by running it (what_gets_past_a_check.py).
 """
 from __future__ import annotations
 
@@ -32,7 +33,12 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from core.self_modification.where_a_fault_lies import raised_here, statement_at, version_of
+from core.self_modification.where_a_fault_lies import (
+    imports_of,
+    raised_here,
+    statement_at,
+    version_of,
+)
 
 __all__ = ["RestsOn", "what_it_rests_on"]
 
@@ -65,6 +71,20 @@ class RestsOn:
     held: tuple[str, ...]
     #: The version of the function it was worked out from (where_a_fault_lies.version_of).
     function_digest: str
+    #: Whether it tells of something and goes on, as what records an error does, and does not raise.
+    a_report: bool = False
+    #: The first and last line of what makes the error, and the lines of the conditions nearest to it.
+    made_at: tuple[int, int] = (0, 0)
+    checked_at: tuple[int, ...] = ()
+    #: Whether all that can run before it only works something out, so that trying the check with something else, as far
+    #: as where the error would be made, does nothing but try it.
+    only_works_out_before: bool = False
+
+    @property
+    def could_be_the_check(self) -> bool:
+        """Whether nothing in her code rules out that the check itself is wrong."""
+        return bool(not self.a_report and not self.used and (self.given or self.held) and self.checked_at
+                    and self.made_at[0] not in self.checked_at and self.only_works_out_before)
 
     @property
     def only_on_what_it_was_given(self) -> bool:
@@ -94,9 +114,16 @@ def what_it_rests_on(source: str, qualname: str, line: int, error_type: str, *, 
     if held is None or function is None or statement is None or not _inside(function, statement):
         return None
     traced = _Trace(held, qualname, function, hers)
-    for condition, at in _what_decides(function, statement):
+    checked: set[int] = set()
+    for condition, at, nearest in _what_decides(function, statement):
         traced.follow(condition, at)
-    return RestsOn(tuple(sorted(traced.given)), tuple(sorted(traced.used)), tuple(sorted(traced.held)), version_of(source, qualname))
+        if nearest and isinstance(condition, ast.expr):
+            checked |= set(range(condition.lineno, (condition.end_lineno or condition.lineno) + 1))
+    before = _Trace(held, qualname, function, hers)
+    return RestsOn(tuple(sorted(traced.given)), tuple(sorted(traced.used)), tuple(sorted(traced.held)), version_of(source, qualname),
+                   a_report=not isinstance(statement, ast.Raise), made_at=(statement.lineno, statement.end_lineno or statement.lineno),
+                   checked_at=tuple(sorted(checked)),
+                   only_works_out_before=before.only_works_out(function, statement.lineno - 1))
 
 
 # ── what a module holds ─────────────────────────────────────────────────────
@@ -109,7 +136,7 @@ class _Module:
         self.tree, self.name = tree, name
         self.functions: dict[str, _Function] = {}
         self.classes: dict[str, ast.ClassDef] = {}
-        self.imports = _imports(tree.body, name)
+        self.imports = imports_of(tree.body, name)
         self._gather(tree.body, "")
         #: What is kept at the top of it, and whether it can change.
         self.kept: dict[str, bool] = {}
@@ -172,23 +199,6 @@ def _blocks_of(node: ast.AST) -> Iterator[list[ast.stmt]]:
             yield block
     for inner in (*getattr(node, "handlers", ()), *getattr(node, "cases", ())):
         yield inner.body
-
-
-def _imports(body: list[ast.stmt], within: str) -> dict[str, tuple[str, str]]:
-    """Each name an import in ``body`` sets, as the module it is from and the name there, "" for the module itself."""
-    out: dict[str, tuple[str, str]] = {}
-    package = within.split(".")[:-1]
-    for top in body:
-        for node in ast.walk(top):
-            if isinstance(node, ast.Import):
-                for one in node.names:
-                    out[one.asname or one.name.split(".")[0]] = (one.name if one.asname else one.name.split(".")[0], "")
-            elif isinstance(node, ast.ImportFrom):
-                above = package[:len(package) - node.level + 1] if node.level else []
-                source = ".".join([*above, *([node.module] if node.module else [])])
-                for one in node.names:
-                    out[one.asname or one.name] = (source, one.name)
-    return out
 
 
 def _cannot_change(value: ast.expr | None) -> bool:
@@ -260,23 +270,23 @@ def _condition_of(node: ast.AST) -> list[ast.AST]:
     return []
 
 
-def _what_decides(function: _Function, statement: ast.stmt) -> list[tuple[ast.AST, int]]:
-    """Each condition that decides ``statement`` is run, and the line it is settled at: those it is inside and, up to the
-    nearest ``if`` among them, those of whatever would have left before it."""
-    out: list[tuple[ast.AST, int]] = []
+def _what_decides(function: _Function, statement: ast.stmt) -> list[tuple[ast.AST, int, bool]]:
+    """Each condition that decides ``statement`` is run, the line it is settled at, and whether it is one of the nearest:
+    those it is inside and, up to the nearest ``if`` among them, those of whatever would have left before it."""
+    out: list[tuple[ast.AST, int, bool]] = []
     chain, below, at, settled = _chain(function, statement), statement, statement.lineno, False
     for node in chain:
         if not settled:
             for block in _blocks_of(node):
                 if any(one is below for one in block):
                     for before in block[:next(i for i, one in enumerate(block) if one is below)]:
-                        out += _what_would_have_left(before)
+                        out += [(*one, True) for one in _what_would_have_left(before)]
         if isinstance(node, ast.ExceptHandler):
             above = chain[chain.index(node) + 1]
-            out.append((ast.Module(body=list(getattr(above, "body", [])), type_ignores=[]), at))
+            out.append((ast.Module(body=list(getattr(above, "body", [])), type_ignores=[]), at, not settled))
             settled = True
         for condition in _condition_of(node):
-            out.append((condition, getattr(condition, "lineno", at)))
+            out.append((condition, getattr(condition, "lineno", at), not settled))
         settled = settled or isinstance(node, (ast.If, ast.Match))
         # The case of a match has no line of its own.
         below, at = node, getattr(node, "lineno", at)
@@ -307,6 +317,12 @@ def _named(node: ast.AST) -> str:
     return node.id if isinstance(node, ast.Name) else ""
 
 
+def _keeps_answers_or_is_plain(function: _Function) -> bool:
+    """Whether what decorates a function changes nothing of what it does when it is called."""
+    plain = _KEEPS_ANSWERS | {"staticmethod", "classmethod", "property"}
+    return all(ast.unparse(one).partition("(")[0].rpartition(".")[2] in plain for one in function.decorator_list)
+
+
 def _takes(function: _Function) -> list[str]:
     arguments = function.args
     return [one.arg for one in (*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs,
@@ -327,7 +343,7 @@ class _Trace:
         self.takes = _takes(function)
         static = any(isinstance(one, ast.Name) and one.id == "staticmethod" for one in function.decorator_list)
         self.itself = self.takes[0] if self.of_class is not None and self.takes and not static else ""
-        self.imports = {**module.imports, **_imports(function.body, module.name)}
+        self.imports = {**module.imports, **imports_of(function.body, module.name)}
         self.inner = {node.name for node in ast.walk(function) if isinstance(node, _SCOPES[:3]) and node is not function}
         self._followed: set[tuple[str, int]] = set()
         self._loops = [node for top in function.body for node in _of_this_scope(top) if isinstance(node, _LOOPS)]
@@ -364,6 +380,21 @@ class _Trace:
                 call = node.value.value if isinstance(node.value, ast.Await) else node.value
                 if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute):
                     added += [(_named(call.func), one, node.lineno) for one in (*call.args, *(each.value for each in call.keywords))]
+
+    def only_works_out(self, function: _Function, last: int) -> bool:
+        """Whether nothing in ``function`` up to line ``last`` reaches outside it, waits, or takes anything away."""
+        if isinstance(function, ast.AsyncFunctionDef) or function.decorator_list and not _keeps_answers_or_is_plain(function):
+            return False
+        for top in function.body:
+            for node in _of_this_scope(top):
+                if getattr(node, "lineno", last + 1) > last:
+                    continue
+                if isinstance(node, (ast.Await, ast.Yield, ast.YieldFrom, ast.Global, ast.Nonlocal, ast.Delete, ast.With, ast.AsyncWith,
+                                     ast.AsyncFor, ast.Import, ast.ImportFrom)):
+                    return False
+                if isinstance(node, ast.Call):
+                    self.follow(node, last)
+        return not self.used
 
     def follow(self, node: ast.AST, at: int) -> None:
         """Follow what ``node``, settled at line ``at``, came from."""
@@ -495,8 +526,7 @@ def _settled_by_its_input(module: _Module, name: str, hers: _HerSource, reading:
 def _reads_as_settled(module: _Module, name: str, hers: _HerSource, reading: frozenset[str]) -> bool:
     function = module.functions[name]
     trace = _Trace(module, name, function, hers, reading)
-    decorated = any(_named(one) not in _KEEPS_ANSWERS and ast.unparse(one).rpartition(".")[2].partition("(")[0] not in _KEEPS_ANSWERS
-                    for one in function.decorator_list)
+    decorated = any(ast.unparse(one).partition("(")[0].rpartition(".")[2] not in _KEEPS_ANSWERS for one in function.decorator_list)
     if isinstance(function, ast.AsyncFunctionDef) or decorated or trace.itself:
         return False
     for top in function.body:

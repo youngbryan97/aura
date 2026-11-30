@@ -432,6 +432,117 @@ def test_source(fault: HeardFault) -> str:
     )
 
 
+#: What a check that may be wrong is tried with, and how, in the test of what it still refuses.
+_TRIED_WITH = """
+
+class _Over(BaseException):
+    \"\"\"A try of the check is over: not an Exception, so nothing the function catches keeps it going.\"\"\"
+
+
+def _others(value, inside=True):
+    \"\"\"Values near one it was given: less of it, more of it, none of it, and with an end of it changed.\"\"\"
+    if isinstance(value, bool):
+        yield not value
+    elif isinstance(value, (int, float)):
+        yield from (0, 1, -1, value - 1, value + 1, -value)
+    elif isinstance(value, (str, bytes, list, tuple)):
+        yield from (value[:0], value[:1], value[:-1], value + value[:1], value + value)
+        for at in sorted({0, len(value) - 1}) if value and inside and isinstance(value, (list, tuple)) else ():
+            for other in _others(value[at], False):
+                yield type(value)([*value[:at], other, *value[at + 1:]])
+    elif isinstance(value, (set, frozenset)):
+        yield from (type(value)(), type(value)(list(value)[:1]), type(value)(list(value)[1:]))
+    elif isinstance(value, dict):
+        yield from ({}, dict(list(value.items())[:1]), dict(list(value.items())[1:]))
+        for key in list(value)[:1] if inside else ():
+            for other in _others(value[key], False):
+                yield {**value, key: other}
+    elif value is None:
+        yield from (False, 0, "", [], {})
+    if value is not None:
+        yield None
+
+
+def _refuses(call, code):
+    \"\"\"Whether ``call`` gets as far as where the error is made. It is stopped there, or on the first line past it.\"\"\"
+    came_to = []
+
+    def lines(frame, event, _arg):
+        if event == "line" and frame.f_lineno >= MADE_AT[0]:
+            came_to.append(frame.f_lineno <= MADE_AT[1])
+            raise _Over
+        return lines
+
+    def calls(frame, _event, _arg):
+        return lines if frame.f_code is code else None
+
+    before = sys.gettrace()
+    sys.settrace(calls)
+    try:
+        call()
+    except (Exception, _Over):
+        pass
+    finally:
+        sys.settrace(before)
+    return came_to[:1] == [True]
+"""
+
+
+def still_refuses_test(fault: HeardFault) -> str:
+    """Where the test that a fault's check still refuses something is written, from the top of her source."""
+    return (FAULT_TESTS / name_of(fault).replace("test_fault_", "test_still_refuses_", 1)).as_posix()
+
+
+def still_refuses_source(fault: HeardFault, rests: Any) -> str:
+    """A test that the check of a refusal still refuses something, tried with what the fault was given and with values
+    near it; "" where the call cannot be made with others. ``rests`` is what the refusal rests on in the code the test is
+    run on, which is what says that trying it does nothing else (what_a_refusal_rests_on.could_be_the_check).
+
+    LIVE 26 November 2026 her loop added a condition after a check so that it could never refuse. The statement that
+    refuses was still there, the fault's test passed, and no test that touched the file was one that refused."""
+    call = fault.call
+    given = {**dict(zip(call.positional_names, call.positional, strict=False)), **dict(call.keywords)}
+    fields = dict(call.receiver_state) if call.receiver_class else {}
+    others = [name for name in rests.given if name in given]
+    other_fields = [field for name in rests.held for field in [name.partition(".")[2]] if field in fields]
+    if not rests.could_be_the_check or call.star_args or call.star_kwargs or not (others or other_fields):
+        return ""
+    owner, _, rest = call.qualname.partition(".")
+    if call.receiver_class:
+        imported = f"from {call.receiver_module} import {call.receiver_class.split('.')[0]}\n"
+        receiver = (f"    receiver = {call.receiver_class}.__new__({call.receiver_class})\n"
+                    "    receiver.__dict__.update({name: make() for name, make in FIELDS.items()})\n"
+                    "    receiver.__dict__.update({name: value for name, value in fields.items()})\n"
+                    f"    called = receiver.{call.qualname.rsplit('.', 1)[-1]}\n")
+    else:
+        imported = f"from {call.module} import {owner}\n"
+        receiver = f"    called = {owner}{'.' + rest if rest else ''}\n"
+    made = {name: f"lambda: {value}" for name, value in given.items()}
+    held = {name: f"lambda: {value}" for name, value in fields.items()}
+    return (
+        f'"""What {call.module}.{call.qualname} refuses, it still refuses some of. Written by\n'
+        'core/self_modification/faults_she_can_reproduce.py, for her own search, and never committed.\n"""\n'
+        f"import inspect\nimport sys\n\n{imported}\n"
+        f"MADE_AT = {tuple(rests.made_at)!r}\n"
+        f"POSITIONAL = {tuple(call.positional_names)!r}\n"
+        "GIVEN = {" + ", ".join(f"{name!r}: {value}" for name, value in made.items()) + "}\n"
+        "FIELDS = {" + ", ".join(f"{name!r}: {value}" for name, value in held.items()) + "}\n"
+        + _TRIED_WITH + "\n\n"
+        "def _refuses_with(given, fields):\n" + receiver +
+        "    values = {**{name: make() for name, make in GIVEN.items()}, **given}\n"
+        "    positional = [values.pop(name) for name in POSITIONAL]\n"
+        "    code = inspect.unwrap(getattr(called, \"__func__\", called)).__code__\n"
+        "    return _refuses(lambda: called(*positional, **values), code)\n\n\n"
+        f"def {Path(still_refuses_test(fault)).stem}():\n"
+        "    tried = [({}, {})]\n"
+        f"    for name in {others!r}:\n"
+        "        tried += [({name: other}, {}) for other in _others(GIVEN[name]())]\n"
+        f"    for name in {other_fields!r}:\n"
+        "        tried += [({}, {name: other}) for other in _others(FIELDS[name]())]\n"
+        "    assert any(_refuses_with(given, fields) for given, fields in tried), \"it refuses nothing it was tried with\"\n"
+    )
+
+
 def _error_name(call: FailedCall) -> str:
     return call.error_type.rsplit(".", 1)[-1]
 
@@ -469,6 +580,14 @@ def made_again(call: FailedCall, output: str) -> bool:
         return False
     function = call.qualname.rsplit(".", 1)[-1]
     return not call.file or re.search(rf"{re.escape(call.file)}:\d+: in {re.escape(function)}\b", output) is not None
+
+
+def raised_again_at(call: FailedCall, output: str) -> int | None:
+    """The line the function raised at when its fault was made again, by the run's own traceback; None where it was
+    recorded and not raised, which leaves no line."""
+    function = call.qualname.rsplit(".", 1)[-1]
+    lines = re.findall(rf"{re.escape(call.file)}:(\d+): in {re.escape(function)}\b", output) if call.file else []
+    return int(lines[-1]) if lines else None
 
 
 def _run_the_test(test: str, workspace: Path) -> tuple[bool, str]:
@@ -514,8 +633,11 @@ __all__ = [
     "listen",
     "mends_undone",
     "name_of",
+    "raised_again_at",
     "reproduce",
     "recall",
+    "still_refuses_source",
+    "still_refuses_test",
     "test_source",
     "when_a_fault_is_first_heard",
     "where_heard_faults_are_kept",

@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -17,9 +18,8 @@ from core.agency import mending_a_fault_of_hers as mending
 from core.runtime import a_call_that_failed
 from core.runtime.a_call_that_failed import FailedCall, the_call_that_failed
 from core.self_modification import faults_she_can_reproduce as heard
-from core.self_modification import where_a_fault_lies as lies
+from core.self_modification import her_real_calls as real_calls
 from tests.test_her_goal_is_worked_by_her import _git, her_source  # noqa: F401
-from tests.test_she_asks_her_model_where_a_fault_lies import _HerModel
 
 pytestmark = pytest.mark.unit
 
@@ -80,7 +80,7 @@ def test_her_state_keeps_the_caller_across_a_restart(planted):
     assert again == fault and again.call.caller.qualname == "send"
 
 
-def test_a_refusal_her_model_reads_as_right_has_its_caller_mended_as_a_fault_of_its_own(her_source, monkeypatch):
+def test_the_call_that_built_what_was_refused_is_mended_as_a_fault_of_its_own(her_source, monkeypatch):
     (her_source / "core" / "notes.py").write_text(PLANTED)
     _git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "planted", cwd=her_source)
     sender = FailedCall(module="core.notes", qualname="send", file="core/notes.py", line=13, error_type="",
@@ -88,7 +88,8 @@ def test_a_refusal_her_model_reads_as_right_has_its_caller_mended_as_a_fault_of_
     refusal = FailedCall(module="core.notes", qualname="coerce", file="core/notes.py", line=3,
                          error_type="builtins.ValueError", error_message="argv entries must not be empty",
                          keywords=(("argv", "['notify', 'Stretch', '']"),), caller=sender)
-    monkeypatch.setattr(lies, "her_model", lambda schema=None: _HerModel(True, "what called it"))
+    # Calls of hers come back from the refusal as it is now, so it tells one from another, and what it refused is gone to.
+    monkeypatch.setattr(real_calls, "her_real_calls", lambda: SimpleNamespace(came_back=lambda *_of: 12))
     made: list[FailedCall] = []
 
     async def made_again(fault, workspace):

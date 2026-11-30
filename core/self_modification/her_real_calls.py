@@ -94,6 +94,13 @@ def _call_of(row: dict[str, Any]) -> FailedCall:
     )
 
 
+def _as_it_was(kept: Any) -> dict[str, Any]:
+    """How many calls had come back from which version of a function, as it was kept; of none, where it cannot be read."""
+    if not isinstance(kept, dict) or not isinstance(kept.get("mark"), str) or not isinstance(kept.get("came_back"), int):
+        return {"mark": "", "came_back": 0}
+    return {"mark": kept["mark"], "came_back": max(0, kept["came_back"])}
+
+
 def _readable(row: Any) -> bool:
     """A kept row whose every value is source that evaluates as a plain value: a file another process could have
     written is read as data, never run."""
@@ -129,6 +136,33 @@ def _resolved(module: str, qualname: str) -> Any:
     return inspect.unwrap(holder) if callable(holder) else None
 
 
+def _mark_of(code: CodeType) -> str:
+    """A mark of what a function's code does, the same for the code she runs and the same source compiled again."""
+
+    def said(value: Any) -> Any:
+        if isinstance(value, CodeType):
+            return (value.co_qualname, value.co_code.hex(), [said(one) for one in value.co_consts], value.co_names, value.co_varnames,
+                    value.co_freevars, value.co_cellvars)
+        return sorted(map(repr, value)) if isinstance(value, frozenset) else repr(value)
+
+    return hashlib.sha256(repr(said(code)).encode("utf-8")).hexdigest()[:16]
+
+
+def _code_in(source: str, qualname: str) -> CodeType | None:
+    """The code of the function ``qualname`` names in ``source``; None where it is not there, or there more than once."""
+    try:
+        waiting = [compile(source, "<her source>", "exec")]
+    except (SyntaxError, ValueError):
+        return None
+    found = []
+    while waiting:
+        code = waiting.pop()
+        inner = [one for one in code.co_consts if isinstance(one, CodeType)]
+        found += [one for one in inner if one.co_qualname == qualname]
+        waiting += inner
+    return found[0] if len(found) == 1 else None
+
+
 class HerRealCalls:
     """The kept sample of each watched function's real calls, and the watch that keeps it."""
 
@@ -153,6 +187,7 @@ class HerRealCalls:
             if monitoring.get_tool(tool) is None:
                 monitoring.use_tool_id(tool, _NAME)
                 monitoring.register_callback(tool, monitoring.events.PY_START, self._started)
+                monitoring.register_callback(tool, monitoring.events.PY_RETURN, self._came_back)
                 self._tool = tool
                 return True
         return False
@@ -184,7 +219,10 @@ class HerRealCalls:
                 self._watched[id(code)] = key
                 entry = self._functions.setdefault(key, {"seen": 0, "calls": [], "why_not": {}})
                 entry["awaited"] = awaited
-                sys.monitoring.set_local_events(tool, code, sys.monitoring.events.PY_START)
+                mark = _mark_of(code)
+                if (entry.get("as_it_is") or {}).get("mark") != mark:
+                    entry["as_it_is"] = {"mark": mark, "came_back": 0}
+                sys.monitoring.set_local_events(tool, code, sys.monitoring.events.PY_START | sys.monitoring.events.PY_RETURN)
             return sorted(self._codes)
 
     def stop(self) -> None:
@@ -197,7 +235,8 @@ class HerRealCalls:
                 sys.monitoring.set_local_events(tool, code, 0)
             self._codes.clear()
             self._watched.clear()
-        sys.monitoring.register_callback(tool, sys.monitoring.events.PY_START, None)
+        for event in (sys.monitoring.events.PY_START, sys.monitoring.events.PY_RETURN):
+            sys.monitoring.register_callback(tool, event, None)
         sys.monitoring.free_tool_id(tool)
 
     def _started(self, code: CodeType, _offset: int) -> Any:
@@ -206,6 +245,25 @@ class HerRealCalls:
         except Exception as exc:  # noqa: BLE001 - watching a call must never change what the call does
             logger.debug("a real call was not kept: %s: %s", type(exc).__name__, exc)
         return None
+
+    def _came_back(self, code: CodeType, _offset: int, _value: Any) -> Any:
+        """Count a call that came back, and did not end by raising."""
+        key = self._watched.get(id(code))
+        if key is not None:
+            with self._lock:
+                as_it_is = self._functions[key]["as_it_is"]
+                as_it_is["came_back"] += 1
+                # Whether any has is what is asked, so the first is kept as soon as a call of hers is.
+                self._changes += as_it_is["came_back"] == 1
+        return None
+
+    def came_back(self, file: str, qualname: str, source: str) -> int:
+        """How many of her calls have come back from a function as ``source`` has it, and not ended by raising. Those of
+        another version of it say nothing of this one, and are not counted."""
+        code = _code_in(source, qualname)
+        with self._lock:
+            as_it_is = (self._functions.get(f"{file}::{qualname}") or {}).get("as_it_is") or {}
+            return int(as_it_is.get("came_back") or 0) if code is not None and as_it_is.get("mark") == _mark_of(code) else 0
 
     def _keep(self, code: CodeType, frame: FrameType) -> None:
         key = self._watched.get(id(code))
@@ -268,6 +326,7 @@ class HerRealCalls:
                 self._functions[str(key)] = {"seen": max(int(entry.get("seen") or 0), len(calls)),
                                              "calls": calls[: self.kept], "why_not": dict(entry.get("why_not") or {}),
                                              "awaited": bool(entry.get("awaited")),
+                                             "as_it_is": _as_it_was(entry.get("as_it_is")),
                                              "kinds": [str(kind) for kind in entry.get("kinds") or ()][:KINDS_KEPT],
                                              "firsts": firsts[:KINDS_KEPT]}
                 taken += 1

@@ -9,12 +9,14 @@ writes no call for is let go.
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
 
 import pytest
 
 from core.agency import her_goal_at_work as goals
 from core.executive.her_own_passes import OWN_GOAL_TOOLS
+from core.runtime.a_call_that_failed import FailedCall
 from core.skills import her_draft
 from core.skills.catalog_policy import HER_GOAL_TOOLS
 
@@ -57,73 +59,74 @@ def test_a_web_search_gives_each_result_with_its_address_and_says_when_it_found_
     assert not missed["ok"] and "offline" in missed["error"]
 
 
-def test_a_fault_she_made_again_is_looked_up_once_before_she_mends_it(monkeypatch):
-    """What her library and the web say of the error goes on her goal, with where each came from, before any change is
-    searched for; asked under her own goal work's origin, and once."""
+def _looked_up(monkeypatch, record, call, source):
     from core.agency import mending_a_fault_of_hers as mending
     from core.runtime import service_access
 
-    asked = []
+    asked, saved = [], []
 
     class Engine:
         async def execute(self, tool, params, context):
             asked.append((tool, params["query"], context["origin"]))
+            assert "Sam" not in json.dumps([params, context]), "nothing of the error's own words is asked with"
             if tool == "look_up":
-                return {"ok": True, "text": "Exec (system call) (wikipedia): an empty argument is passed as is."}
+                return {"ok": True, "text": "JSON (wikipedia): a decoder reads one value."}
             return {"ok": False, "error": "offline"}
-    saved = []
 
-    async def save(record):
-        saved.append(record)
+    async def save(one):
+        saved.append(one)
+
     monkeypatch.setattr(service_access, "optional_service", lambda name, default=None: Engine())
     monkeypatch.setattr(goals, "save", save)
-    record = goals.GoalRecord(goal="Mend x", slug="x")
-    fault = SimpleNamespace(call=SimpleNamespace(error_type="builtins.ValueError",
-                                                 error_message="argv entries must not be empty"))
-    asyncio.run(mending._what_her_sources_say(record, fault))
-    asyncio.run(mending._what_her_sources_say(record, fault))
-    assert [tool for tool, _query, _origin in asked] == ["look_up", "search_the_web"], "once"
-    assert all(query == "ValueError argv entries must not be empty" and origin == "her_goal_background"
-               for _tool, query, origin in asked)
-    (entry,) = record.said
-    assert entry["consulted"] and "Exec (system call) (wikipedia)" in entry["words"]
-    assert "The web, of ValueError argv entries must not be empty: nothing (offline)" in entry["words"]
-    assert saved == [record]
-
-
-def test_what_she_looks_up_is_what_her_model_reads_as_worth_it_from_the_function(monkeypatch):
-    """LIVE 26 November 2026, searched by the error's words alone, her library answered an empty argument to a program
-    with a passage on LL parsers."""
-    from core.agency import mending_a_fault_of_hers as mending
-    from core.runtime import service_access
-    from core.runtime.a_call_that_failed import FailedCall
-    from core.self_modification import where_a_fault_lies as lies
-
-    asked, read = [], []
-
-    class Engine:
-        async def execute(self, tool, params, context):
-            asked.append((tool, params["query"]))
-            return {"ok": True, "text": f"{tool} found it"}
-
-    class HerModel:
-        async def generate(self, prompt, *, is_background, deadline_s):
-            read.append(prompt)
-            return lies.ToLookUp(searches=["osascript display notification empty subtitle", "  exec argv empty  "])
-
-    async def save(record):
-        return None
-    monkeypatch.setattr(service_access, "optional_service", lambda name, default=None: Engine())
-    monkeypatch.setattr(goals, "save", save)
-    monkeypatch.setattr(lies, "her_model", lambda schema=None: HerModel())
-    source = "def coerce(argv):\n    if any(not part for part in argv):\n        raise ValueError('argv entries must not be empty')\n"
-    call = FailedCall(module="core.notes", qualname="coerce", file="core/notes.py", line=3,
-                      error_type="builtins.ValueError", error_message="argv entries must not be empty",
-                      keywords=(("argv", "['osascript', 'Stretch', '']"),))
-    record = goals.GoalRecord(goal="Mend coerce", slug="mend-coerce")
     asyncio.run(mending._what_her_sources_say(record, SimpleNamespace(call=call), source))
-    assert "raise ValueError" in read[0] and "Stretch" in read[0], "her model read the function and the call"
-    assert asked == [("look_up", "osascript display notification empty subtitle"),
-                     ("search_the_web", "osascript display notification empty subtitle"),
-                     ("look_up", "exec argv empty"), ("search_the_web", "exec argv empty")]
-    assert record.said[0]["searched"] == ["osascript display notification empty subtitle", "exec argv empty"]
+    return asked, saved
+
+
+READS = """import json as j
+import sqlite3
+from email import message_from_string
+from core.notes import kept
+
+
+def reads(text, at):
+    found = kept(j.loads(message_from_string(text).as_string()), text.strip(), at())
+    return sqlite3.connect(found)
+"""
+
+
+def _failed(line, error, message="Sam's letter: could not be read", codes=()):
+    return FailedCall(module="core.letters", qualname="reads", file="core/letters.py", line=line, error_type=error,
+                      error_message=message, codes=codes)
+
+
+def test_a_fault_she_made_again_is_looked_up_once_before_she_mends_it(monkeypatch):
+    """What her library and the web say goes on her goal, with where each came from, before any change is searched for;
+    asked under her own goal work's origin, and once."""
+    record = goals.GoalRecord(goal="Mend x", slug="x")
+    call = _failed(8, "json.decoder.JSONDecodeError")
+    asked, saved = _looked_up(monkeypatch, record, call, READS)
+    again, _ = _looked_up(monkeypatch, record, call, READS)
+    assert asked == [(tool, query, "her_goal_background") for query in ("json.loads JSONDecodeError", "email.message_from_string JSONDecodeError")
+                     for tool in ("look_up", "search_the_web")] and again == [], "once"
+    (entry,) = record.said
+    assert entry["consulted"] and "JSON (wikipedia)" in entry["words"] and "Sam" not in entry["words"]
+    assert "The web, of json.loads JSONDecodeError: nothing (offline)" in entry["words"]
+    assert entry["searched"] == ["json.loads JSONDecodeError", "email.message_from_string JSONDecodeError"] and saved == [record]
+
+
+def test_what_she_looks_up_is_worked_out_from_her_code_and_never_from_what_the_error_says():
+    """Her model chose what was looked up until 30 November 2026, and where it gave nothing the error's own words were
+    searched for, on the web too. They can hold what somebody said to her."""
+    from core.self_modification.where_a_fault_lies import what_to_look_up
+
+    codes = (("sqlite_errorname", "SQLITE_BUSY"), ("sqlite_errorcode", "5"), ("path", "/Users/sam/letters"))
+    assert what_to_look_up(_failed(9, "sqlite3.OperationalError", codes=codes), READS) == ["sqlite3.connect OperationalError", "SQLITE_BUSY"]
+    assert what_to_look_up(_failed(9, "sqlite3.OperationalError", codes=codes), "def reads(:") == ["SQLITE_BUSY"]
+    # What is hers, what it was given, and what it asks of a value are not looked up.
+    assert what_to_look_up(_failed(8, "builtins.ValueError"), READS.replace("j.loads", "str").replace("message_from_string", "kept")) == []
+
+
+def test_where_there_is_nothing_to_look_up_nothing_is(monkeypatch):
+    record = goals.GoalRecord(goal="Mend x", slug="x")
+    asked, saved = _looked_up(monkeypatch, record, _failed(2, "builtins.KeyError"), "def reads(items):\n    return items['a']\n")
+    assert asked == [] and saved == [] and record.said == []
