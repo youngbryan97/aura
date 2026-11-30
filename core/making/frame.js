@@ -777,7 +777,18 @@ const Frame = (() => {
   function setEmpty(body, k) { const src = String(body), all = src.match(new RegExp(`\\.s\\.${k}(?![\\w$])`, "g")) || [], none = src.match(new RegExp(`\\.s\\.${k}\\s*=\\s*\\[\\s*\\]`, "g")) || []; return all.length > 0 && all.length === none.length; }
   // What the program came to in the last test that was run: what it holds, and what it shows.
   let cameTo = null; const last = () => { if (!cameTo) return ""; const s = cameTo.s; let seen = ""; try { seen = isGame() ? (P.hud ? JSON.stringify(P.hud(s)) : "") : words(shown(s)); } catch (e) { seen = "!"; } return JSON.stringify(s) + seen; };
-  function once(body, named) { { waiting = []; const t = cameTo = tester(named); try { try { body(t); } catch (e) { judged(); throw e; } judged(); } catch (e) { const t_ = t.__told; e.got = t_.did();
+  // What a test threw, as an error what it came to can be told on: a DOMException's message is a getter, and a test may throw
+  // anything. One the browser threw for what a trial page has not got, its own storage, is the test's: an app's state is kept
+  // between openings by what it runs in. LIVE 30 November 2026 a watchlist's test read localStorage, and what the frame
+  // added to the browser's error failed in its place.
+  function asAnError(thrown) {
+    try { if (thrown instanceof Error) { thrown.message += ""; return thrown; } } catch (x) { /* a message nothing can be added to */ }
+    const e = new Error(thrown && thrown.message !== undefined ? String(thrown.message) : String(thrown));
+    if (thrown && typeof thrown === "object") { e.name = String(thrown.name || e.name); if (thrown.theTest) e.theTest = true; }
+    if (e.name === "SecurityError") { e.theTest = true; e.message += "; the test reaches for what a trial has not got, the browser's own storage, and an app's state is kept between openings by what it runs in"; }
+    return e;
+  }
+  function once(body, named) { { waiting = []; const t = cameTo = tester(named); try { try { body(t); } catch (e) { judged(); throw e; } judged(); } catch (thrown) { const e = asAnError(thrown), t_ = t.__told; e.got = t_.did();
       // What a test made for itself not being what it takes it for is the test's own.
       const own = /^([A-Za-z_$][\w$]*)\.[\w$]+ is not a function/.exec(String(e && e.message)); if (own && own[1] !== "t" && !(own[1] in P) && new RegExp(`\\b(?:const|let|var)\\s+${own[1].replace(/\$/g, "\\$")}\\b|\\b${own[1].replace(/\$/g, "\\$")}\\s*=>`).test(String(body))) e.theTest = true;
       const odd = t_.asked(body), then = t_.changed(); if (odd.length && !(e instanceof ReferenceError)) { e.theTest = true; e.message += `; the test reads s.${odd.join(", s.")}, and the state has no such thing: it has ${t_.held().join(", ")}`; } if (!isGame()) { let said = ""; try { said = t.shown; } catch (x) { said = ""; } e.message += `; it shows “${said.slice(0, 260)}”`; } e.message += then.length ? `; from where the test began it to its end, what changed: ${then.join("; ")}` : "; nothing in the state changed"; const did = t_.steps(); if (did.length) e.message += `; what the test did: ${did.slice(-10).join(", ")}`;

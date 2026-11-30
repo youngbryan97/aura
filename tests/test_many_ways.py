@@ -715,3 +715,17 @@ def test_what_a_control_sends_is_read_as_the_other_kind_only_where_the_program_l
 
     trial = _in_a_browser(run)
     assert [(r.name, r.why[:200]) for r in trial.rules if not r.ok] == []
+
+
+def test_what_a_test_throws_is_told_whatever_it_is_and_a_reach_for_storage_is_the_tests(tmp_path):
+    """LIVE 30 November 2026 a watchlist's test read localStorage in a page with no origin: the browser refused it with an error
+    whose message cannot be added to, and the trial said only "Cannot set property message", in place of what the test did."""
+    tests = '''test("Kept", t => { t.type("What", "Row"); throw new DOMException("Failed to read the 'localStorage' property from 'Window'", "SecurityError"); });
+test("Thrown", t => { throw "a test may throw anything"; });'''
+
+    async def run(browser):
+        return await try_page(page_of(_design(name="Diary", kind="app", state=DIARY_STATE), DIARY, tests=tests), tmp_path / "t.html", browser)
+
+    got = {r.name: r for r in _in_a_browser(run).rules}
+    assert not got["Kept"].ok and got["Kept"].the_test and "the browser's own storage" in got["Kept"].why and "Cannot set property" not in got["Kept"].why
+    assert not got["Thrown"].ok and "a test may throw anything" in got["Thrown"].why
