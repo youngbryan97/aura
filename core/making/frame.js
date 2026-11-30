@@ -35,7 +35,16 @@ const Frame = (() => {
   let emptied = null;
   function apply(state, event) {
     // Whatever kind of event it is, it has the time that passed (none, for a key), the keys that are down and the pointer.
-    const next = P.update(state, { dt: 0, held: {}, pointer: NONE, ...event }), now = next && typeof next === "object" ? next : state;
+    const was = P.kind === "app" && (event.type === "input" || event.type === "do") ? JSON.stringify(state) : null;
+    const next = P.update(state, { dt: 0, held: {}, pointer: NONE, ...event });
+    let now = next && typeof next === "object" ? next : state;
+    // What a control sends is read as the other kind where the program reads it so and changed nothing as it came: a chooser sends
+    // "input" and tabs send "do", and a program may look for either. LIVE 29 November 2026 a watchlist read its Sort under "do",
+    // and sorting did nothing however it was chosen.
+    if (was !== null && JSON.stringify(now) === was) {
+      const again = P.update(now, { dt: 0, held: {}, pointer: NONE, ...event, type: event.type === "input" ? "do" : "input" });
+      now = again && typeof again === "object" ? again : now;
+    }
     return emptied ? emptied(now) : now;
   }
   const isGame = () => P.kind === "game";
@@ -132,7 +141,10 @@ const Frame = (() => {
     // What is chosen is what it shows: where nothing that is offered is, it shows that nothing is.
     select: (label, name, value, options) => { const all = (options || []).map((o) => (Array.isArray(o) ? o : [o, o])), at = value == null ? "" : String(value); if (all.length && !all.some(([v]) => String(v) === at)) all.unshift([at, at || "Choose…"]); return field(label, node("select", { value: at, in: name, "aria-label": label }, all.map(([v, t]) => node("option", { value: String(v), selected: String(v) === at }, [t])))); },
     slider: (label, name, value, o) => field(label, node("input", { type: "range", value: String(value), min: (o && o.min) ?? 0, max: (o && o.max) ?? 100, step: (o && o.step) ?? 1, in: name, number: true, "aria-label": label })),
-    list: (items, each) => node("ul", { class: "list" }, (items || []).map((item, i) => node("li", {}, [each ? each(item, i) : String(item)]))),
+    // A list of parts made already is shown as those parts, and a list of records with nothing to show each by, by what each holds.
+    // LIVE 29 November 2026 a watchlist wrote ui.list(rows) of cards it had made, and every film was "[object Object]".
+    list: (items, each) => node("ul", { class: "list" }, (items || []).map((item, i) => node("li", {}, [each ? each(item, i)
+      : item && typeof item === "object" ? (typeof item.tag === "string" ? item : Object.values(item).filter((v) => v != null && typeof v !== "object").join(" \u00b7 ")) : String(item)]))),
     // Figures stand under each other, and a table with nothing in it says so.
     table: (heads, rows) => { const all = rows || [], figures = (i) => all.length > 0 && all.every((r) => /^[-−+]?\s*[$€£]?\s*[-−]?[\d,. ]*\d\s*%?$/.test(String(r[i] ?? ""))), num = (i) => (figures(i) ? { class: "num" } : {});
       return node("div", { class: "scroll" }, [node("table", {}, [node("thead", {}, [node("tr", {}, (heads || []).map((h, i) => node("th", num(i), [h])))]), node("tbody", {}, all.length ? all.map((r) => node("tr", {}, r.map((c, i) => node("td", num(i), [c])))) : [node("tr", {}, [node("td", { class: "none", colspan: String((heads || []).length || 1) }, ["Nothing yet"])])])])]); },

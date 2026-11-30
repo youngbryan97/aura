@@ -328,14 +328,17 @@ def test_a_page_tried_once_is_tried_once(tmp_path, monkeypatch):
 
 
 def test_settings_written_among_the_parts_of_an_app_are_no_part_of_what_is_shown(tmp_path):
-    """LIVE 29 November 2026 a watchlist's every film card showed "[object Object]": `ui.card(row, { opacity: 0.5 })`."""
+    """LIVE 29 November 2026 a watchlist's every film card showed "[object Object]": `ui.card(row, { opacity: 0.5 })` and
+    `ui.list(rows)` of cards made already; and its Sort, read under "do" where a chooser sends "input", did nothing."""
     from core.making.trying import page_of, try_page
 
     api = pytest.importorskip("playwright.async_api")
     code = """({
-  initial() { return { films: [] }; },
-  update(s, e) { return s; },
-  view(s, ui) { return ui.column(ui.title("Films"), ui.card(ui.text("Alien", { weight: "bold" }), { opacity: 0.5 }), ui.row(ui.note("none yet"), { gap: 4 })); },
+  initial() { return { films: [], sort: "added", tab: "To watch" }; },
+  update(s, e) { if (e.type === "do" && e.name === "sort") s.sort = e.value; if (e.type === "input" && e.name === "tab") s.tab = e.value; },
+  view(s, ui) { return ui.column(ui.title("Films"), ui.card(ui.text("Alien", { weight: "bold" }), { opacity: 0.5 }), ui.row(ui.note("none yet"), { gap: 4 }),
+    ui.list([ui.card(ui.text("Heat")), ui.card(ui.text("Ran"))]), ui.list([{ title: "Brazil", year: 1985 }]),
+    ui.select("Sort", "sort", s.sort, [["added", "Date added"], ["title", "Title"]]), ui.tabs(["To watch", "Watched"], s.tab, "tab")); },
 })"""
 
     async def run():
@@ -353,6 +356,9 @@ def test_settings_written_among_the_parts_of_an_app_are_no_part_of_what_is_shown
     trial = asyncio.run(run())
     shown = next(r for r in trial.generic if r.name == "it is shown")
     assert shown.ok, shown.why
+    # A list of parts made already, and of records with nothing to show each by; and a chooser read under "do", tabs under "input".
+    used = next(r for r in trial.generic if r.name == "every control does something")
+    assert used.ok, used.why
 
 
 def test_a_change_found_by_searching_is_read_once(tmp_path):
