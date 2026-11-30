@@ -715,14 +715,15 @@ def _builtin_grants() -> tuple[StandingAuthorityGrant, ...]:
         ),
         # Bryan, 29 November 2026: "I do give permission for Aura to control mg screen or reach outside the Mac. To
         # whatever extent. Her own tasks and goals or for mine/communicating. Build what you need". And on the 30th: "My
-        # yes should only be needed for a very select few things. ... The yes is really for like... Network jumping."
+        # yes should only be needed for a very select few things. ... The yes is really for like... Network jumping." And
+        # of running commands, installing software and changing the system without asking: "Yes to the question".
         # What the permission model blocks outright, such as money sent or a password changed, no grant opens.
         StandingAuthorityGrant(
             grant_id=HIS_YES_GRANT,
             issuer="owner_policy",
             description=(
-                "For her own ends or Bryan's, Aura may use any skill of hers, his screen and what is outside the Mac. "
-                "The system is not changed, and no device or network she has not been let into is gone into."
+                "For her own ends or Bryan's, Aura may use any skill of hers, his screen, the system and what is outside "
+                "the Mac. Nothing that cannot be told is done, and no device or network she has not been let into is gone into."
             ),
             allowed_origins=(HIS_YES_ORIGIN,),
             allowed_tools=("*",),

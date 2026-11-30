@@ -2,8 +2,8 @@
 
 Bryan, 30 November 2026: "My yes should only be needed for a very select few things. ... The yes is really for like...
 Network jumping. 'Can I connect to [blank] device' or something (again. General)". So what waits is an act that would go
-into a device or network she has not been let into (core/skills/where_it_goes.py), one that changes the system or that
-nothing can tell, and one beyond what she may do for somebody else who asks. Until then any act on his screen or outside
+into a device or network she has not been let into (core/skills/where_it_goes.py), one that nothing can tell, and one
+beyond what she may do for somebody else who asks. He said yes that day to her changing the system without asking. Until then any act on his screen or outside
 the Mac waited where what it came from could have been anybody's words. "For anything else, ask permission", on the
 29th, was of networks and devices that are not his, and had been taken to be of everything.
 

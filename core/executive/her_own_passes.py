@@ -117,15 +117,16 @@ OWN_TIME_GRANT = "aura.own-time-reading"
 HIS_YES_ORIGIN = "her_with_his_yes"
 #: The grant that is that yes.
 HIS_YES_GRANT = "aura.his-yes-to-screen-and-outside"
-#: All she does but change the system and what cannot be told. Until 30 November 2026 her own state was left out, and
-#: with it every skill that keeps anything.
+#: All she does but what cannot be told. Until 30 November 2026 her own state was left out, and with it every skill that
+#: keeps anything. Asked that day whether she should also run commands, install software and make other system changes
+#: without asking, and told that what she had read could lead her to run one, Bryan said: "Yes to the question".
 HIS_YES_SCOPES = ("status", "pure_compute", "read_only", "sandboxed_compute", "read_write_artifacts", "state_mutation",
-                  "foreground_browser_dialogue", "foreground_desktop_control", "external_io")
+                  "foreground_browser_dialogue", "foreground_desktop_control", "external_io", "privileged_mutation")
 #: One act he was shown whole and confirmed at the Mac (core.understanding.doing_what_he_said_yes_to), and the grant
 #: that is that yes. It is for the skill whose act is being done, while it is done, and can be for any of hers.
 HIS_WORD_ORIGIN = "her_with_his_word"
 HIS_WORD_GRANT = "aura.his-word-on-one-act"
-HIS_WORD_SCOPES = (*HIS_YES_SCOPES, "privileged_mutation", "unknown")
+HIS_WORD_SCOPES = (*HIS_YES_SCOPES, "unknown")
 #: The grants whose lease is Bryan's yes to a call nobody is there to confirm (core/capabilities/permission_model.py),
 #: and for each, the modalities a call within it reaches that are off unless someone says otherwise.
 BRYANS_STANDING_YES = frozenset({OWN_GOAL_GRANT, DESK_COMPANY_GRANT, MAIL_REPLY_GRANT, REMINDER_DUE_GRANT,
@@ -133,13 +134,6 @@ BRYANS_STANDING_YES = frozenset({OWN_GOAL_GRANT, DESK_COMPANY_GRANT, MAIL_REPLY_
 STANDING_YES_MODALITIES = {MAIL_REPLY_GRANT: frozenset({"email", "network_write"}),
                            HIS_YES_GRANT: frozenset({"email", "network_write", "cloud_write"}),
                            HIS_WORD_GRANT: frozenset({"email", "network_write", "cloud_write", "file_delete", "camera"})}
-
-
-def _in_his_yes(name: str) -> bool:
-    """Whether a tool is one his standing yes can be for, where what it is given goes into nowhere new to her."""
-    from core.executive.execution_policy import resolve_execution_effect_scope
-
-    return bool(name) and resolve_execution_effect_scope(name, {}) != "privileged_mutation"
 
 
 def _in_his_word(name: str) -> bool:
@@ -166,7 +160,7 @@ def carries_bryans_standing_yes(origin: Any, tool_name: Any) -> bool:
             or (source == REMINDER_DUE_ORIGIN and name in REMINDER_DUE_TOOLS)
             or (source == PRACTICE_GAME_ORIGIN and name in PRACTICE_GAME_TOOLS)
             or (source == OWN_TIME_ORIGIN and name in OWN_TIME_TOOLS)
-            or (source == HIS_YES_ORIGIN and _in_his_yes(name))
+            or (source == HIS_YES_ORIGIN and bool(name))
             or (source == HIS_WORD_ORIGIN and _in_his_word(name)))
 
 
@@ -194,8 +188,6 @@ def her_passes_allow(policy: str, tool_name: str, arguments: dict[str, Any]) -> 
         # What it may do is bounded by the grant's scopes, and where it may go by what it is given.
         from core.skills.where_it_goes import may_go_into
 
-        if not _in_his_yes(tool_name):
-            return False, "with_his_yes_does_not_cover_this_tool"
         return (True, "with_his_yes") if may_go_into(tool_name, arguments) else (False, "with_his_yes_goes_into_nowhere_new")
     if policy == "with_his_word":
         return (True, "with_his_word") if _in_his_word(tool_name) else (False, "with_his_word_is_for_another_act")

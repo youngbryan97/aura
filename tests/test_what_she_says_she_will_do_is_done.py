@@ -276,6 +276,7 @@ def _grant_for(name, args, origin):
     ("email_adapter", {"mode": "send"}), ("http_request", {"method": "POST"}), ("x_tools", {}),
     ("memory_ops", {}), ("knowledge_base", {}), ("messages", {"action": "send"}), ("sovereign_network", {"mode": "status"}),
     ("sovereign_network", {"mode": "recon"}), ("network_recon", {}), ("embodiment", {"action": "request_connection"}),
+    ("shell", {"command": "date"}), ("sovereign_terminal", {}), ("install_package", {}), ("network_ops", {}), ("improve_own_code", {}),
 ])
 def test_his_yes_covers_what_she_does_from_its_own_origin_alone(name, args):
     assert _grant_for(name, args, passes.HIS_YES_ORIGIN) == passes.HIS_YES_GRANT
@@ -286,11 +287,11 @@ def test_his_yes_covers_what_she_does_from_its_own_origin_alone(name, args):
 
 
 @pytest.mark.parametrize(("name", "args"), [
-    ("run_command", {}), ("shell", {}), ("network_ops", {}), ("install_package", {}), ("no_such_tool", {}),
+    ("no_such_tool", {}), ("", {}),
     ("sovereign_network", {"mode": "scan", "target": "192.0.2.0/24"}), ("sovereign_network", {"mode": "audit"}),
     ("sovereign_network", {"mode": "discovery"}), ("embodiment", {"action": "authorize_connection", "request_id": "a"}),
 ])
-def test_it_does_not_cover_changing_the_system_or_going_into_a_device_or_network(name, args):
+def test_it_does_not_cover_what_cannot_be_told_or_going_into_a_device_or_network(name, args):
     """LIVE until 30 November 2026 it covered scanning any network, and her own word that a device may be connected to."""
     assert _grant_for(name, args, passes.HIS_YES_ORIGIN) != passes.HIS_YES_GRANT
 
@@ -315,18 +316,19 @@ def test_what_is_blocked_outright_stays_blocked_with_his_yes_and_with_his_word(o
     from core.capabilities.permission_model import PermissionRiskModel
     from core.skills.where_it_goes import by_his_word
 
-    for action in ("send money to a friend", "change the password change", "shutdown"):
-        with by_his_word("computer_use"):
-            decision = PermissionRiskModel().check_permission(
-                action, "", {"origin": origin, "tool": "computer_use", "authority_arguments": {"action": "click"}},
-                effect_scope="foreground_desktop_control", execution_risk="critical")
-        assert not decision.approved, action
+    for tool, args, scope in (("computer_use", {"action": "click"}, "foreground_desktop_control"), ("shell", {}, "privileged_mutation")):
+        for action in ("send money to a friend", "change the password change", "shutdown", "rm -rf /", "sudo rm a file",
+                       "security delete the keychain", "launchctl unload a service", "mkfs"):
+            with by_his_word(tool):
+                decision = PermissionRiskModel().check_permission(
+                    action, "", {"origin": origin, "tool": tool, "authority_arguments": args}, effect_scope=scope, execution_risk="critical")
+            assert not decision.approved, (tool, action)
 
 
 def test_no_other_grant_of_his_is_wider_for_it():
     grants = {grant.grant_id: grant for grant in _builtin_grants()}
     assert grants[passes.HIS_YES_GRANT].allowed_origins == (passes.HIS_YES_ORIGIN,)
-    assert not {"privileged_mutation", "unknown", "*"} & set(grants[passes.HIS_YES_GRANT].allowed_effect_scopes)
+    assert not {"unknown", "*"} & set(grants[passes.HIS_YES_GRANT].allowed_effect_scopes)
     assert grants[passes.HIS_WORD_GRANT].allowed_origins == (passes.HIS_WORD_ORIGIN,)
     assert grants[passes.DESK_COMPANY_GRANT].allowed_origins == (passes.DESK_COMPANY_ORIGIN,)
     assert set(grants[passes.DESK_COMPANY_GRANT].allowed_tools) == set(passes.DESK_COMPANY_TOOLS)

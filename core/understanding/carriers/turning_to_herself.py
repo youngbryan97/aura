@@ -13,12 +13,12 @@ Where one does not come back done, the next try leaves out what has been tried f
 from. It is a request of hers like any other: kept across a restart, gone on with after one, and what it comes to is
 told in the conversation.
 
-What it is for her or for Bryan has his standing yes, and she does it with any part of herself: his screen, and what is
-outside the Mac, among them. For somebody else who asks, she may do no more than a turn may when a file was asked for.
+What it is for her or for Bryan has his standing yes, and she does it with any part of herself: his screen, the system
+and what is outside the Mac, among them. For somebody else who asks, she may do no more than a turn may when a file was asked for.
 
 An act beyond that is held for Bryan, exactly as she would do it, and is not done unless he says so of that act at the
 Mac (core/understanding/acts_held.py). So is one that would go into a device or network she has not been let into, or
-change the system. While one waits, the request does too: she turns to nothing else for it. Her Will and her permissions
+that nothing can tell. While one waits, the request does too: she turns to nothing else for it. Her Will and her permissions
 still decide on all of it. Her log and her stream are told only that there was something she had said she would do.
 
 From 29 to 30 November 2026 what she did for Bryan was held to files too, unless every word of it was his own typing.

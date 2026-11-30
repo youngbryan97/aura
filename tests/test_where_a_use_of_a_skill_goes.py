@@ -414,6 +414,7 @@ class _Note(BaseModel):
 @pytest.mark.parametrize(("says", "used"), [(True, True), (False, False), (None, False)])
 @pytest.mark.parametrize(("scope", "form", "asked"), [
     ("external_io", _Note, True), ("foreground_desktop_control", None, True), ("state_mutation", None, True), ("external_io", None, True),
+    ("privileged_mutation", _Note, True), ("privileged_mutation", None, True),
     ("", None, True),                                                         # what it does cannot be told
     ("read_only", _Note, True), ("read_only", None, False), ("read_write_artifacts", None, False),
 ])

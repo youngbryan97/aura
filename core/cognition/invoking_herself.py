@@ -46,8 +46,8 @@ KIND = "what in her addresses what she is thinking about"
 #: is for, and for one act he confirmed. The last two are those core.executive.her_own_passes names, which a test holds
 #: equal.
 FOR_SOMEBODY_ELSE, WITH_HIS_YES, BY_HIS_WORD = "her_own_initiative", "her_with_his_yes", "her_with_his_word"
-#: The most she does without asking him: all of it but what changes the system, and what cannot be told.
-UNASKED = "external_io"
+#: The most she does without asking him: all of it but what cannot be told.
+UNASKED = "privileged_mutation"
 #: The most a skill that is given nothing may do with only her mind having chosen it: write what she makes.
 NEEDS_ONE_WORD = "read_write_artifacts"
 #: Where how long each way took is kept, so the time she has can be weighed against it.

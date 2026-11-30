@@ -228,8 +228,9 @@ def test_where_he_can_be_asked_everything_is_among_her_ways(monkeypatch):
 DONE_NOW = {"ok": True, "summary": "it came back done"}
 
 
-def test_for_her_or_for_him_all_is_done_unasked_but_what_changes_the_system_or_cannot_be_told(monkeypatch):
-    """Bryan, 30 November 2026: "My yes should only be needed for a very select few things"."""
+def test_for_her_or_for_him_all_is_done_unasked_but_what_cannot_be_told(monkeypatch):
+    """Bryan, 30 November 2026: "My yes should only be needed for a very select few things"; and, asked whether she should
+    also run commands, install software and change the system without asking: "Yes to the question"."""
     _engine_, used = _engine(monkeypatch, **SCOPES)
     asked = []
 
@@ -243,17 +244,17 @@ def test_for_her_or_for_him_all_is_done_unasked_but_what_changes_the_system_or_c
     def turn_to(name, **how):
         return asyncio.run(invoking._a_skill(name)(Concern("a thought", "a kind", "a task", hold=hold, ask=called_for, **how)))
 
-    unasked = ["reads", "keeps", "changes", "desktop", "sends"]
-    assert [turn_to(name) for name in unasked] == [DONE_NOW] * 5 and asked == []
+    unasked = ["reads", "keeps", "changes", "desktop", "sends", "system"]
+    assert [turn_to(name) for name in unasked] == [DONE_NOW] * 6 and asked == []
     assert [name for name, _params, _context in used] == unasked
     assert all(context["origin"] == invoking.WITH_HIS_YES and "authorised_effect_scope" not in context for _n, _p, context in used)
-    assert turn_to("system") == turn_to("unsaid") == "held" and len(used) == 5
-    assert asked == [("system", {}, "what system is for", "privileged_mutation", ()), ("unsaid", {}, "what unsaid is for", "unknown", ())]
+    assert turn_to("unsaid") == "held" and len(used) == 6
+    assert asked == [("unsaid", {}, "what unsaid is for", "unknown", ())]
 
     # For somebody else, what is beyond what they may have of her is his to say.
     theirs = {"for_somebody_else": True, "no_more_than": word.NO_MORE_THAN}
     assert turn_to("keeps", **theirs) == DONE_NOW and used[-1][2]["origin"] == invoking.FOR_SOMEBODY_ELSE
-    assert turn_to("sends", **theirs) == "held" and len(used) == 6
+    assert turn_to("sends", **theirs) == turn_to("system", **theirs) == "held" and len(used) == 7
 
 
 def test_with_no_way_to_ask_him_what_is_beyond_is_not_done(monkeypatch):
