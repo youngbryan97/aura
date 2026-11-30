@@ -9197,6 +9197,18 @@ needs her 27B free (her app down, or her app's own influence trials).
     points, and asked for as much of it as holds up. It read 8e155e00b and says it did not look at everything. Its
     percentages are estimates, and none is used. Each point is checked in the code before it is built, and is built into
     what is there. Closed when each is built and measured, or left out with its reason. As they stand:
+  - The count, 30 November: of the 42, 8 are built, 8 are built in part, 4 are to be built, and 22 are not yet checked
+    closely. Bryan asked that it be known how many are to be worked through, and all of them are. 35 are to be built,
+    with the 8 that are among them. Seven are experiments: 26, 29, 37, 39, 40, 41 and 42. 41 are expected to be taken
+    whole. Of 38 all is taken but keeping every agent to its own folder. The coupling in 26 stays off unless its
+    experiment shows that it helps. Each of the 22 is checked in the code first, so what it needs, or whether it needs
+    anything, can change. 34 are left, in this order:
+    - what she knows of herself: 1, 2, 3, 6 and 31
+    - one account of what she is doing, and her whole mind reached from all of it: 4, 13, 14, 15, 16 and 17
+    - her faculties working together: 10, 11, 12 and 18
+    - what she knows and learns: 19, 21, 22, 23, 24, 25 and 30
+    - her model as one part that can be replaced, and how she betters herself: 27, 28, 34, 36 and 38
+    - the experiments: 26, 29, 37, 39, 40, 41 and 42
   - Built:
     - 5, using several ways together. What she says she will do, and what she sets herself, is taken in the steps it
       takes, each by whatever part of her addresses it once what it goes on from is done. The steps are read from her own
