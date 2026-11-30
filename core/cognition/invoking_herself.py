@@ -342,31 +342,17 @@ def _register() -> None:
 
     @answers("what each way is for", kinds=(KIND,))
     def by_meaning(asked: Any) -> Answer | None:
-        """For the ways whose purpose stands out, by her encoder, as nearest what she is thinking about: by the rule her
-        readings by meaning share (STANDS_OUT deviations above the mean of every way). The rest it has no view on."""
-        from core.cognition.evidence_relevance import vectors_if_ready
-        from core.intent.capability_by_meaning import STANDS_OUT
+        """For the way whose purpose fits what she is thinking about, whatever else she has, where one does
+        (core/cognition/what_fits.py). Of the rest it has no view."""
+        from core.cognition.what_fits import FITS, what_fits
 
         ways = dict(asked.situation.get("ways") or {})
-        names = [o for o in asked.options if o in ways]
-        if len(names) < 2:
+        fits = what_fits(str(asked.situation.get("what") or ""), {o: ways[o] for o in asked.options if o in ways})
+        if fits is None:
             return None
-        vectors = vectors_if_ready([str(asked.situation.get("what") or ""), *[ways[n] for n in names]])
-        if len(vectors) != len(names) + 1:
-            return None
-        import numpy as np
-
-        matrix = np.asarray(vectors, dtype=np.float64)
-        matrix /= np.linalg.norm(matrix, axis=1, keepdims=True) + 1e-12
-        near = matrix[1:] @ matrix[0]
-        spread = float(near.std())
-        if spread <= 0.0:
-            return None
-        stands = (near - near.mean()) / spread
-        # Standing out by the bar is half her support, and by twice the bar all of it.
-        favours = {n: float(min(1.0, s / (2.0 * STANDS_OUT))) for n, s in zip(names, stands, strict=True)
-                   if s >= STANDS_OUT}
-        return Answer("what each way is for", favours, because="nearest in meaning") if favours else None
+        name, how_well = fits
+        # Fitting by the bar is half her support, and by twice the bar all of it.
+        return Answer("what each way is for", {name: min(1.0, how_well / (2.0 * FITS))}, because="what it is for fits")
 
     @answers("the time she has", kinds=(KIND,))
     def in_time(asked: Any) -> Answer | None:
