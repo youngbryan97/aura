@@ -936,12 +936,20 @@ class _Rehearsing:
         cannot name, and rehearsal starts again. A kind read since the start, one a piece became or a look she misread,
         is given the first guess and the rest stands. LIVE 25 November 2026 her king, glowing in check, read as a kind
         of its own, twice threw away the 143 and 147 rounds her weights were earned in; with where each kind stands
-        lost, she opened 1.a4 and walked her king to f1, half a pawn to a pawn a move by Stockfish's count."""
+        lost, she opened 1.a4 and walked her king to f1, half a pawn to a pawn a move by Stockfish's count.
+
+        Which kinds are kept safe is asked of the kinds the game begins with. A kind read since is no part of the game
+        the weights were fitted in, and holding it safe or not changes nothing they say. LIVE 29 November 2026 her
+        rules came to hold her king's look under the last move's mark safe beside her king, the 669 rounds of her
+        weights were thrown away, and after twelve moves Stockfish judged her 3.8 pawns down where those weights had
+        her 0.3 down (the median of twelve games each)."""
         from core.agency.what_a_kind_is_worth import a_first_rehearsal, royal_kinds
 
         kept = self.rehearsal
         begins_with = {kind for _side, kind in family.start.values()}
-        if (kept is not None and getattr(kept, "royal", None) == royal_kinds(family)
+        kept_safe = getattr(kept, "royal", None)
+        if (kept is not None and kept_safe is not None
+                and set(kept_safe) & begins_with == set(royal_kinds(family)) & begins_with
                 and begins_with <= set(kept.weights.worth)):
             if set(kept.weights.worth) != set(family.kinds):
                 kept.weights = self.weights_for(family)

@@ -60,3 +60,14 @@ def test_a_game_that_begins_with_a_kind_never_rehearsed_starts_again() -> None:
                                                   if k != "N"})
     fitted = rehearsing.fitted_to(CHESS)
     assert fitted.earned == []
+
+
+def test_a_kind_read_since_the_start_held_safe_beside_the_kept_one_keeps_what_was_earned() -> None:
+    """LIVE 29 November 2026 her rules came to hold her king's look under the last move's mark safe beside her king,
+    and every round of her weights was thrown away. Which kinds are kept safe is asked of the kinds the game begins
+    with: one read since changes nothing the weights say."""
+    rehearsing = _earned()
+    misread_royal = replace(CHESS, kinds={**CHESS.kinds, "7": Kind("7", steps=(Step(((1, 1),)),), royal=True)})
+    fitted = rehearsing.fitted_to(misread_royal)
+    assert fitted.earned == ["worth", "where each stands"] and fitted.rounds == 147
+    assert fitted.weights.squares["K"] == TABLE
