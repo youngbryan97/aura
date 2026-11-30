@@ -527,6 +527,7 @@ from interface.routes.chat_runtime_proof import (  # noqa: E402
     _verified_live_proof_pwd_result,  # noqa: F401
     _write_live_proof_file,  # noqa: F401
 )
+from interface.routes import chat_carrying_out as _chat_carrying_out  # noqa: E402
 from interface.routes.chat_carrying_out import her_question_is_asked, her_word_is_kept, take_up_what_is_asked  # noqa: E402
 from interface.routes.chat_reply_as_it_forms import reply_as_it_forms  # noqa: E402
 from interface.routes.chat_reading_ahead import read_ahead_of_the_next_turn, stop_waiting_to_read  # noqa: E402
@@ -758,6 +759,9 @@ class ChatRequest(BaseModel):
     session_id: str | None = None
     #: Files the person attached to this message, by the ids ``/api/attachments`` gave them.
     attachments: list[str] = []
+    #: Where in the message text was pasted, as pairs of where each part starts and ends; none where nothing was, and
+    #: None where the surface does not say, which is not the same (interface/static/pasted_text.js).
+    pasted: list[tuple[int, int]] | None = None
 
 
 class CheatCodeRequest(BaseModel):
@@ -8176,7 +8180,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 _run_desktop_objective_tracked=_run_desktop_objective_tracked,
             )
             if not is_benchmark and not conversation_only_surface and not _desktop_exec_state["attempted"]:
-                her_word_is_kept(final_text, _semantic_user_message, session_id=str(_chat_session_id), given=bool(body.attachments))
+                her_word_is_kept(final_text, _semantic_user_message, session_id=str(_chat_session_id), given=_chat_carrying_out.something_came_with(body))
                 her_question_is_asked(final_text, _semantic_user_message, session_id=str(_chat_session_id))
             return final_text, status
 

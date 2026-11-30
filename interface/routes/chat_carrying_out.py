@@ -208,6 +208,16 @@ def her_word_on_the_request(reply: str, said: str, *, session_id: str) -> str:
     return begun.id
 
 
+def something_came_with(body: Any) -> bool:
+    """Whether anything came with a message that can be somebody else's: a file, or text that was pasted or quoted in it.
+    Where its surface does not say what was pasted, something may have been."""
+    message, pasted = str(body.message or ""), body.pasted
+    if body.attachments or pasted is None or any(line.lstrip().startswith(">") for line in message.splitlines()):
+        return True
+    # A part that is not in the message is not one anybody measured, so nothing else it says can be gone by.
+    return any(not 0 <= start < end <= len(message) or message[start:end].strip() for start, end in pasted)
+
+
 def her_word_is_kept(reply: str, said: str, *, session_id: str, given: bool | None = None) -> None:
     """After a reply is given: what it says she is doing is begun, where nothing she did this turn is that. Off the turn,
     so no reply waits for it. ``given`` is whether anything came with the turn's words, None where that is not known."""

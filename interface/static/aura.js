@@ -5481,6 +5481,8 @@ function normalizeChatQueueItem(value, { rendered = null } = {}) {
             .map(String)
             .filter(id => /^[0-9a-f]{16}$/.test(id))
             .slice(0, ATTACHMENTS_PER_MESSAGE),
+        // Which parts of it were pasted, or null where that is not known, which is never the same as none.
+        pasted: Array.isArray(source.pasted) ? source.pasted : null,
         deliveryState: [
             'queued',
             'submitting',
@@ -5507,6 +5509,7 @@ function chatQueueItemSnapshot(value) {
         deliveryState: item.deliveryState,
         handoffScope: item.handoffScope,
         attachments: item.attachments,
+        pasted: item.pasted,
     };
 }
 
@@ -5845,11 +5848,11 @@ async function postChatDelivery(item, message) {
             cache: 'no-store',
             credentials: 'same-origin',
             headers,
-            body: JSON.stringify(
-                item.attachments && item.attachments.length
-                    ? { message, attachments: item.attachments }
-                    : { message }
-            ),
+            body: JSON.stringify({
+                message,
+                ...(item.attachments && item.attachments.length ? { attachments: item.attachments } : {}),
+                ...(Array.isArray(item.pasted) ? { pasted: item.pasted } : {}),
+            }),
             signal: controller.signal,
         });
         return await readChatDeliveryResponse(response);
@@ -6384,6 +6387,22 @@ $('attachment-chips')?.addEventListener('click', event => {
     pendingAttachments.splice(Number(button.dataset.index), 1);
     renderAttachmentChips();
 });
+// Which parts of what is in the box were pasted (pasted_text.js). Without it nothing is said of them, and then none of
+// the message is taken as only his.
+const pastedInTheBox = $('chat-input') && window.AuraPastedText
+    ? window.AuraPastedText.watch($('chat-input'), held => {
+        const note = $('pasted-note');
+        if (note) note.hidden = !held.any;
+    })
+    : null;
+$('pasted-is-mine')?.addEventListener('click', () => {
+    if (!pastedInTheBox) return;
+    pastedInTheBox.look();
+    pastedInTheBox.isMine();
+    const note = $('pasted-note');
+    if (note) note.hidden = true;
+    $('chat-input')?.focus();
+});
 $('chat-input')?.addEventListener('paste', event => {
     const files = event.clipboardData && event.clipboardData.files;
     if (files && files.length) {
@@ -6444,6 +6463,7 @@ $('chat-form').onsubmit = async e => {
         message: msg,
         rendered: true,
         attachments: attached.map(entry => entry.id),
+        pasted: pastedInTheBox ? pastedInTheBox.look().ofTheMessage() : null,
     });
     if (!item) return;
     flushTypingSignal({ submitted: true, messageCharsOverride: msg.length });
@@ -6460,6 +6480,7 @@ $('chat-form').onsubmit = async e => {
     }
 
     msgInput.value = '';
+    if (pastedInTheBox) pastedInTheBox.look();
     msgInput.style.height = 'auto';
     msgInput.focus();
     persistChatHandoff({ force: state.isSubmitting || state.chatSendQueue.length > 0 });

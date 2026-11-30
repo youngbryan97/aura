@@ -512,6 +512,10 @@
 
             <div class="input-area">
                 <div class="attachment-chips" id="attachment-chips" aria-live="polite" hidden></div>
+                <div class="pasted-note" id="pasted-note" role="status" hidden>
+                    <span>Includes pasted text, so your standing OK doesn't cover this message.</span>
+                    <button type="button" id="pasted-is-mine">It's mine</button>
+                </div>
                 <form class="input-bar" id="chat-form" role="form" aria-label="Chat input">
                     <textarea id="chat-input" placeholder="Talk to Aura..." autocomplete="off" rows="1" aria-label="Message input"></textarea>
                     <div class="input-actions">
@@ -1410,6 +1414,7 @@
     <script src="/static/a11y_audit.js"></script>
     <script src="/static/conversation_visuals.js"></script>
     <script src="/static/ambient_gradient.js"></script>
+    <script src="/static/pasted_text.js"></script>
     <script src="/static/aura.js"></script>
     <script src="/static/workbench.js"></script>
     <script>mountWorkbench(document.getElementById('workbench'), {});</script>
