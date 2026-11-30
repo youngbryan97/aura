@@ -141,6 +141,21 @@ def _seats(rules, *, seats=5):
             "rules": rules, "all_different": [["ana", "ben", "cara", "dev", "eli"]]}
 
 
+#: Each rule as it is given to her, and what it means, so that what she is held to is not read from the same words.
+MEANS = {
+    "ana == 1": lambda one: one["ana"] == 1,
+    "ben == ana + 1": lambda one: one["ben"] == one["ana"] + 1,
+    "cara == ben + 1": lambda one: one["cara"] == one["ben"] + 1,
+    "dev < eli": lambda one: one["dev"] < one["eli"],
+    "ana < ben": lambda one: one["ana"] < one["ben"],
+    "ben < ana": lambda one: one["ben"] < one["ana"],
+    "abs(ana - ben) == 1": lambda one: one["ana"] - one["ben"] in {1, -1},
+    "not (cara == 3)": lambda one: one["cara"] != 3,
+    "dev == 1 or dev == 5": lambda one: one["dev"] in {1, 5},
+    "eli > dev": lambda one: one["dev"] < one["eli"],
+}
+
+
 @pytest.mark.parametrize("rules", [
     ["ana == 1", "ben == ana + 1", "cara == ben + 1", "dev < eli"], ["ana == 1", "ben == ana + 1"],
     ["ana < ben", "ben < ana"], ["abs(ana - ben) == 1", "not (cara == 3)", "dev == 1 or dev == 5", "eli > dev"],
@@ -148,7 +163,7 @@ def _seats(rules, *, seats=5):
 def test_what_fits_every_rule_is_what_going_through_every_arrangement_finds(rules):
     names = ("ana", "ben", "cara", "dev", "eli")
     by_hand = [dict(zip(names, seats, strict=True)) for seats in itertools.permutations(range(1, 6))]
-    by_hand = [one for one in by_hand if all(eval(rule, {"abs": abs}, dict(one)) for rule in rules)]  # noqa: S307 - these rules, written here
+    by_hand = [one for one in by_hand if all(MEANS[rule](one) for rule in rules)]
     came = _works("arrangement", _seats(rules))
     told = [", ".join(f"{name} = {one[name]}" for name in names) for one in by_hand]
     if not told:
