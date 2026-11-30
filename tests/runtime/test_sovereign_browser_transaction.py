@@ -136,7 +136,14 @@ async def test_browser_carries_the_granted_origin_across_the_api_boundary(
     assert authority["authority_origin"] == grant.source
     assert authority["standing_authority_token"] == grant.standing_authority_token
     assert authority["standing_authority_grant_id"] == "browser-grant"
-    assert authorize.await_args.kwargs["source"] == grant.source
+    # It is asked for as the turn it is of, since 24 November 2026 (3806a4029), and what it does is done as what it was
+    # granted to, above. Until then it was asked for by who called it, and a search a person asked for was refused.
+    assert authorize.await_args.kwargs["source"] == "live_skill_api"
+    # The two names stand for the same authority, so which is asked under gains nothing.
+    from core.executive.standing_authority import context_has_user_authority
+
+    for context in ({}, {"user_explicitly_authorized": True}, {"user_explicitly_authorized": False}):
+        assert context_has_user_authority("live_skill_api", context) == context_has_user_authority(grant.source, context)
 
 
 @pytest.mark.asyncio
