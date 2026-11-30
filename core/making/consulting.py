@@ -21,12 +21,15 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-__all__ = ["ANSWERS", "Consulted", "Said", "ToAsk", "answering", "consult"]
+__all__ = ["ANSWERS", "Consulted", "Said", "ToAsk", "answering", "consult", "nearest_answers"]
 
 logger = logging.getLogger("Making.Consulting")
 
 #: How many questions are asked, how many answers of each source are kept for each, and how much of an answer is read.
 QUESTIONS, OF_EACH, AN_ANSWER = 4, 3, 420
+#: How many passages her library is searched for by words, for those that answer to be chosen from by meaning: as many again as
+#: are kept, three times over, so that the nearest by meaning need not be among the first by words.
+FOUND_BY_WORDS = OF_EACH * 4
 #: How long the web is given for all of them, in seconds, and her library for each: it answers in well under a second.
 WEB_S, LIBRARY_S = 90.0, 10.0
 
@@ -100,6 +103,20 @@ def answering(question: str, passages: Sequence[str], vectors: Vectors | None = 
     return [_cosine(made[0], vector) >= bound for vector in made[1:]]
 
 
+def nearest_answers(question: str, passages: Sequence[str], most: int, vectors: Vectors | None = None) -> list[int]:
+    """Which passages answer the question as near as the passages on record answer theirs, the nearest first, at most ``most``:
+    what a wide search by words found, read again by meaning (retrieve, then rerank). The first ``most``, as found, where her
+    encoder is not there to read them."""
+    vectors = vectors or _vectors
+    texts = [" ".join(str(p or "").split())[:AN_ANSWER * 2] for p in passages]
+    bound = _bound(vectors) if texts else None
+    made = vectors([_as_asked(question), *texts]) if bound is not None else []
+    if bound is None or len(made) != len(texts) + 1:
+        return list(range(min(most, len(texts))))
+    near = [(_cosine(made[0], vector), i) for i, vector in enumerate(made[1:])]
+    return [i for score, i in sorted(near, reverse=True) if score >= bound][:most]
+
+
 class AQuestion(BaseModel):
     question: str = Field(description="something worth knowing to make it well, as a question that makes sense read alone")
     search: str = Field(description="the words to look it up by")
@@ -151,10 +168,11 @@ def _short(text: str, most: int = AN_ANSWER) -> str:
 
 
 def her_library(query: str) -> list[tuple[str, str, str]]:
-    """Her library's passages for a query: (title, shelf, words)."""
+    """Her library's passages for a query, found by its words, more of them than are kept, to be read again by meaning:
+    (title, shelf, words)."""
     from core.knowledge.local_corpus import get_local_corpus_store
 
-    return [(hit.title, hit.source, hit.snippet) for hit in get_local_corpus_store().search(query, OF_EACH)]
+    return [(hit.title, hit.source, hit.snippet) for hit in get_local_corpus_store().search(query, FOUND_BY_WORDS)]
 
 
 async def the_web(queries: Sequence[str]) -> list[tuple[str, str, str, str]]:
@@ -191,9 +209,10 @@ async def consult(about: str, *, ask: Ask, write: Write, library: Library = her_
                     logger.info("Her library was not read for %r: %s", words, why)
                     found = []
                 hits += [hit for hit in found if hit[0] not in {had[0] for had in hits}]
-            # What does not answer the question is left on the shelf.
-            kept = await asyncio.to_thread(answering, q.question, [words for _title, _shelf, words in hits]) if hits else []
-            out += [Said(q.question, "library", f"{title} ({shelf})", _short(words)) for (title, shelf, words), keep in zip(hits, kept, strict=True) if keep]
+            # Found widely by its words, read again by meaning: what answers the question nearest is kept, and the rest is left on
+            # the shelf (retrieve, then rerank).
+            best = await asyncio.to_thread(nearest_answers, q.question, [words for _title, _shelf, words in hits], OF_EACH) if hits else []
+            out += [Said(q.question, "library", f"{hits[i][0]} ({hits[i][1]})", _short(hits[i][2])) for i in best]
         return out
 
     async def from_the_web() -> list[Said]:

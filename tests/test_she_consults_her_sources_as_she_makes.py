@@ -211,3 +211,26 @@ def test_the_questions_that_helped_before_are_beside_her_model_as_it_writes_what
 
 async def _no_web(_queries):
     return []
+
+
+def test_her_library_is_searched_widely_by_words_and_what_answers_nearest_by_meaning_is_kept():
+    """Bryan, 29 November 2026: better searches on her Wikipedia corpus. Retrieve by words, rerank by meaning."""
+    from core.making import consulting
+
+    def vectors(texts):
+        words = sorted({w for t in texts for w in str(t).lower().replace("?", " ").replace(".", " ").split()})
+        return [[float(w in str(t).lower().replace("?", " ").replace(".", " ").split()) for w in words] for t in texts]
+
+    consulting._BOUND.clear()
+    try:
+        question = "How does a spaced repetition schedule decide when a word is reviewed again?"
+        passages = ["The Bear is an American comedy-drama television series.",
+                    "Spaced repetition decides when a word is reviewed again: each review is put off longer the better it is known.",
+                    "A schedule is a plan of when things happen.",
+                    "Spaced repetition is a learning technique; each word is reviewed again when it is due, by a schedule."]
+        got = consulting.nearest_answers(question, passages, 2, vectors=vectors)
+        assert got and set(got) <= {1, 3} and len(got) <= 2
+        # Without her encoder, what was found first, as many as are kept.
+        assert consulting.nearest_answers(question, passages, 2, vectors=lambda texts: []) == [0, 1]
+    finally:
+        consulting._BOUND.clear()
