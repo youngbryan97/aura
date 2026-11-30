@@ -165,13 +165,19 @@ def test_a_skill_is_used_through_her_capability_engine_with_its_form_filled_by_h
         lambda cls, name, default=None: engine if name == "capability_engine" else default))
 
     async def ask_her_model(prompt, schema, max_tokens, *, router=None):
-        assert schema is Form
-        return Form(query="what the concern needs")
+        assert "what is this thing?" in prompt and "Looks something up" in prompt
+        assert list(schema.model_fields) == ["called_for", "given"], "whether it is called for is said first"
+        assert schema.model_fields["given"].annotation is Form
+        return schema(called_for=called_for[0], given=Form(query="what the concern needs"))
+
+    called_for = [False]
 
     monkeypatch.setattr("core.rebuilding.her_model.ask_her_model", ask_her_model)
     way = next(w for w in her_ways(Concern("what is this thing?", "something new", TASK)) if w.name == "looking_up")
+    assert asyncio.run(way.invoke(Concern("what is this thing?", "something new", TASK))) is None and executed == []
+    called_for[0] = True
     found = asyncio.run(way.invoke(Concern("what is this thing?", "something new", TASK)))
     assert found == {"ok": True, "result": "what was found"}
     name, params, context = executed[0]
     assert name == "looking_up" and params == {"query": "what the concern needs"}
-    assert context["origin"] == "her_own_initiative"
+    assert context["origin"] == "her_with_his_yes"

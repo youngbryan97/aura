@@ -122,6 +122,11 @@ def _engine(monkeypatch, **skills):
     return engine, used
 
 
+async def _called_for(_prompt, schema, _tokens):
+    """Her model, to which whatever it is shown is called for."""
+    return schema(called_for=True)
+
+
 def _concern(most):
     return Concern("a thought", "something she said she would do", "anything", no_more_than=most)
 
@@ -173,7 +178,7 @@ def test_what_she_does_is_for_her_or_for_him_unless_it_is_for_somebody_else(monk
     assert (invoking.WITH_HIS_YES, invoking.BY_HIS_WORD) == (passes.HIS_YES_ORIGIN, passes.HIS_WORD_ORIGIN), \
         "named apart, since cognition may not reach for the executive"
     for name in ("reads", "sends", "keeps"):
-        asyncio.run(invoking._a_skill(name)(Concern("a thought", "a surprise")))
+        asyncio.run(invoking._a_skill(name)(Concern("a thought", "a surprise", ask=_called_for)))
     asyncio.run(invoking._a_skill("reads")(Concern("a thought", "a surprise", for_somebody_else=True)))
     assert [context["origin"] for _name, _params, context in used] == [passes.HIS_YES_ORIGIN] * 3 + ["her_own_initiative"]
 

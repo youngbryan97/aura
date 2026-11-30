@@ -19,8 +19,8 @@ weighs them, and her model reads the concern against what each way is for where 
 them all, she goes on as she is.
 
 A skill is used through her capability engine, as everything she does on the machine is, so her will and her
-permissions still decide on it. Its inputs are filled in by her model from the concern, in the skill's own form. What
-comes back goes to the task that raised the concern, as what she found; and the task says what came of it
+permissions still decide on it. Her model says whether it is called for and fills in its inputs from the concern, in
+the skill's own form, so a skill is used where her mind and her model both come to it. What comes back goes to the task that raised the concern, as what she found; and the task says what came of it
 (``came_of``), so she turns to what helps more, and less to what did not.
 """
 from __future__ import annotations
@@ -31,7 +31,10 @@ import logging
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any
+
+from pydantic import BaseModel, Field, create_model
 
 logger = logging.getLogger("Aura.Cognition.InvokingHerself")
 
@@ -45,6 +48,8 @@ KIND = "what in her addresses what she is thinking about"
 FOR_SOMEBODY_ELSE, WITH_HIS_YES, BY_HIS_WORD = "her_own_initiative", "her_with_his_yes", "her_with_his_word"
 #: The most she does without asking him: all of it but what changes the system, and what cannot be told.
 UNASKED = "external_io"
+#: The most a skill that is given nothing may do with only her mind having chosen it: write what she makes.
+NEEDS_ONE_WORD = "read_write_artifacts"
 #: Where how long each way took is kept, so the time she has can be weighed against it.
 KEPT = "how-long-her-ways-take"
 #: Where how likely she took a way to be done in time is kept beside whether it was, and how many of those are.
@@ -203,6 +208,25 @@ def _does(meta: Any, params: Mapping[str, Any]) -> str:
 _UNTOLD = (AttributeError, ImportError, KeyError, TypeError, ValueError)
 
 
+class _Whether(BaseModel):
+    """Whether a skill her mind turned to is called for, said before what it is to be given is.
+
+    Her mind chooses among all she has, and where none of it fits it can still choose one: with the right way left out it
+    took another 21 times in 100 (core/cognition/what_fits.py). Of her ways of thinking that costs a little time. From 30
+    November 2026 it can be a message to somebody, so two parts of her have to agree on a skill: her mind, which chose it
+    from all of them, and her model, which is shown that one alone.
+    """
+
+    called_for: bool = Field(description="Whether what she is thinking about calls for this to be used. It does not where "
+                                         "it would do something else, or where nothing is to be done.")
+
+
+@lru_cache(maxsize=256)
+def _whether_and_with_what(form: type[BaseModel]) -> type[BaseModel]:
+    """A skill's own form, after whether it is called for."""
+    return create_model("WhetherAndWithWhat", __base__=_Whether, given=(form, Field(description="What it is to be given.")))
+
+
 def _a_skill(name: str) -> Callable[[Concern], Awaitable[Any]]:
     async def use(concern: Concern) -> Any:
         from core.rebuilding.her_model import ask_her_model
@@ -214,16 +238,21 @@ def _a_skill(name: str) -> Callable[[Concern], Awaitable[Any]]:
                                          getattr(getattr(meta, "instance", None), "input_model", None),
                                          getattr(getattr(meta, "skill_class", None), "input_model", None),
                                          getattr(_the_class(meta), "input_model", None))
-                     if model is not None), None)
+                     if isinstance(model, type) and issubclass(model, BaseModel)), None)
         params: dict[str, Any] = {}
-        if form is not None and hasattr(form, "model_json_schema"):
+        # One that takes nothing and can do no more than write what she makes needs nobody's word but her mind's.
+        if form is not None or not _stays_within(meta, params, NEEDS_ONE_WORD):
             # Her model fills the skill's own form from what she is thinking about; the form holds it to the skill.
-            filled = await (concern.ask or ask_her_model)(
+            said = await (concern.ask or ask_her_model)(
                 f"What she is doing: {concern.task}\nWhat she is thinking about: {concern.what}\n"
-                f"She is turning to {name}: {meta.description}\nWhat it is to be given:", form, 600)
-            if filled is None:
+                f"She is turning to {name}: {meta.description}\n"
+                + ("Whether it is called for, and what it is to be given:" if form is not None else "Whether it is called for:"),
+                _whether_and_with_what(form) if form is not None else _Whether, 600)
+            if said is None or not said.called_for:
+                logger.info("%s was not used for %s: %s", name, concern.kind,
+                            "what it was to be given could not be told" if said is None else "it is not called for")
                 return None
-            params = dict(filled.model_dump())
+            params = dict(said.given.model_dump()) if form is not None else {}
         into = await new_to_her(await places_of(_its_class(meta), params))
         if into or not _stays_within(meta, params, concern.no_more_than or (UNASKED if concern.hold is not None else "")):
             if concern.hold is not None:

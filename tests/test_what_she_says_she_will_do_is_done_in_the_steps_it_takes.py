@@ -292,7 +292,7 @@ def _real(monkeypatch, her, fill, *, scope="external_io"):
             return {"ok": True, "summary": "sent"}
 
     async def ask(prompt, schema, _tokens):
-        return fill(prompt) if schema is _Letter else None
+        return schema(called_for=True, given=fill(prompt)) if "given" in schema.model_fields else None
 
     async def ask_her_mind(_asked):
         return SimpleNamespace(chosen="sends")

@@ -10,10 +10,12 @@ import ast
 import asyncio
 import dataclasses
 import json
+import logging
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from pydantic import BaseModel
 
 import core.executive.her_own_passes as passes
 from core.cognition import invoking_herself as invoking
@@ -345,10 +347,8 @@ def _engine(monkeypatch, at="192.0.2.40"):
 
     used = []
 
-    class Form:
-        @staticmethod
-        def model_json_schema():
-            return {}
+    class Form(BaseModel):
+        at: str
 
     class Engine:
         skills = {"probes": SimpleNamespace(description="Probe an address.", enabled=True, effect_scope="external_io", input_model=Form,
@@ -358,8 +358,8 @@ def _engine(monkeypatch, at="192.0.2.40"):
             used.append((name, params, context["origin"], goes.may_go_into(name, params), goes.may_go_into(name, {"at": "203.0.113.9"})))
             return {"ok": True, "summary": "it came back done"}
 
-    async def ask(_prompt, _form, _tokens):
-        return SimpleNamespace(model_dump=lambda: {"at": at})
+    async def ask(_prompt, schema, _tokens):
+        return schema(called_for=True, given={"at": at})
 
     engine = Engine()
     monkeypatch.setattr(invoking, "_engine", lambda: engine)
@@ -402,6 +402,71 @@ def test_his_yes_reaches_a_network_only_for_the_use_found_to_go_where_she_may():
     with goes.as_found("another", goes.goes_into(SovereignNetworkSkill, scan)):
         assert grant(scan) != passes.HIS_YES_GRANT
     assert grant(scan) != passes.HIS_YES_GRANT
+
+
+# ── her mind and her model both come to a skill ─────────────────────────────
+
+
+class _Note(BaseModel):
+    words: str = ""
+
+
+@pytest.mark.parametrize(("says", "used"), [(True, True), (False, False), (None, False)])
+@pytest.mark.parametrize(("scope", "form", "asked"), [
+    ("external_io", _Note, True), ("foreground_desktop_control", None, True), ("state_mutation", None, True), ("external_io", None, True),
+    ("", None, True),                                                         # what it does cannot be told
+    ("read_only", _Note, True), ("read_only", None, False), ("read_write_artifacts", None, False),
+])
+def test_what_her_mind_turned_to_is_used_only_where_her_model_says_it_is_called_for(monkeypatch, caplog, says, used, scope, form, asked):
+    """Where nothing of hers fitted, her mind still took one 21 times in 100, and it can be a message to somebody."""
+    ran, held, prompts, begun = [], [], [], []
+
+    class Engine:
+        skills = {"does": SimpleNamespace(description="Does a thing.", enabled=True, effect_scope=scope, input_model=form,
+                                          instance=None, skill_class=None, module_path="", class_name="")}
+
+        async def execute(self, *how):
+            ran.append(how[:2])
+            return {"ok": True, "summary": "done"}
+
+    async def ask(prompt, schema, _tokens):
+        prompts.append(prompt)
+        fields = list(schema.model_fields)
+        assert fields == (["called_for", "given"] if form else ["called_for"])
+        return None if says is None else schema(called_for=says, **({"given": {"words": "hello"}} if form else {}))
+
+    async def hold(*act):
+        held.append(act)
+
+    async def begins(*how):
+        begun.append(how)
+
+    monkeypatch.setattr(invoking, "_engine", lambda: Engine())
+    with caplog.at_level(logging.DEBUG):
+        asyncio.run(invoking._a_skill("does")(Concern("the geese are loose", "a surprise", private=True, hold=hold, ask=ask, begins=begins)))
+    goes = used or not asked
+    assert len(prompts) == int(asked) and all("the geese are loose" in prompt and "Does a thing." in prompt for prompt in prompts)
+    if scope:
+        assert bool(ran) is bool(begun) is goes and held == [] and (not ran or ran == [("does", {"words": "hello"} if form else {})])
+    else:
+        assert not ran and not begun and bool(held) is goes, "it is asked of him only where it is called for"
+    assert "geese" not in caplog.text
+
+
+def test_where_no_form_comes_with_a_skill_one_that_is_not_a_form_is_not_taken_for_one(monkeypatch):
+    ran = []
+
+    class Engine:
+        skills = {"reads": SimpleNamespace(description="Reads.", enabled=True, effect_scope="read_only", input_model={"words": "text"},
+                                           instance=SimpleNamespace(input_model="a form"), skill_class=None, module_path="", class_name="")}
+
+        async def execute(self, *how):
+            ran.append(how[:2])
+            return {"ok": True}
+
+    monkeypatch.setattr(invoking, "_engine", lambda: Engine())
+    asyncio.run(invoking._a_skill("reads")(Concern("a thought", "a kind")))
+    assert ran == [("reads", {})]
 
 
 # ── asking from anywhere in her, and what comes of it ───────────────────────
@@ -456,8 +521,8 @@ def test_from_a_pause_in_anything_she_can_ask_and_it_is_done_and_told_once_he_sa
 
 def test_into_a_place_nothing_tells_from_others_his_yes_is_for_the_once(her, monkeypatch):
     """There it cannot be kept that she was let in, so the act is done for where it was shown to go."""
-    async def ask(_prompt, _form, _tokens):
-        return SimpleNamespace(model_dump=lambda: {"at": "203.0.113.9"})
+    async def ask(_prompt, schema, _tokens):
+        return schema(called_for=True, given={"at": "203.0.113.9"})
 
     async def tell(_request):
         return None

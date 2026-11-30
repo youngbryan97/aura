@@ -9239,6 +9239,11 @@ needs her 27B free (her app down, or her app's own influence trials).
       were left out by name. Neither was the one that scans, so his yes was for scanning any network, and for her own
       word that a new device may be connected to.
     - His yes also left out her own state, and so every skill that keeps anything.
+    - Since what she turns to can now reach somebody, her mind and her model both have to come to it. Her mind chooses
+      among all she has, and with the right way left out it took another 21 times in 100. Her model is shown the one
+      chosen, and says whether it is called for before it fills in what it is given, in the same ask. It is put to the
+      forms of all 85 skills that have one (`tests/test_where_a_use_of_a_skill_goes.py`). Left: how often each says no to
+      the other, live.
     - A goal of hers that asked for something to be written, worked out, read, done on the Mac, sent or kept had nothing
       that did it, and no objective could have such a step. Any part of her can now do either.
     - A turn with any call in it could begin nothing she said she would do. It now can where no call could have done it

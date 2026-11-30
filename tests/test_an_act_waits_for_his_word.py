@@ -237,8 +237,11 @@ def test_for_her_or_for_him_all_is_done_unasked_but_what_changes_the_system_or_c
         asked.append(act)
         return "held"
 
+    async def called_for(_prompt, schema, _tokens):
+        return schema(called_for=True)
+
     def turn_to(name, **how):
-        return asyncio.run(invoking._a_skill(name)(Concern("a thought", "a kind", "a task", hold=hold, **how)))
+        return asyncio.run(invoking._a_skill(name)(Concern("a thought", "a kind", "a task", hold=hold, ask=called_for, **how)))
 
     unasked = ["reads", "keeps", "changes", "desktop", "sends"]
     assert [turn_to(name) for name in unasked] == [DONE_NOW] * 5 and asked == []
