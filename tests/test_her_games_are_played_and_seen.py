@@ -258,21 +258,16 @@ def test_where_nothing_the_player_does_matters_the_design_is_gone_back_to(tmp_pa
     assert seen == {}
 
 
-@pytest.mark.parametrize("sense", [True, False])
-def test_a_change_found_by_searching_is_kept_only_where_it_does_what_the_program_is_for(tmp_path, sense):
-    class Reader(_Model):
-        async def ask(self, prompt, schema, n, *, given=""):
-            self.asked.append(prompt)
-            return maker.Sensible(does_what_it_is_for=sense, why="an apple goes when a spark goes out")
-
-    reader = Reader()
-    made = _maker(tmp_path, reader)
+def test_a_change_found_by_searching_that_takes_out_of_one_list_at_anothers_places_fails_a_check_of_its_code(tmp_path):
+    """LIVE 29 November 2026 a search kept "changed `s.sparks` to `s.apples`": each apple went when a spark of its burst went out,
+    and three more of its tests held. It is refused now by what its code says as written, and not by her model's reading of it:
+    Bryan, 30 November 2026, the model is never "the authority or deciding factor"."""
+    made = _maker(tmp_path, _Model())
     made.parts = maker.Parts({"update": "update(s, e) { for (let i = s.sparks.length - 1; i >= 0; i--) if (s.sparks[i].life <= 0) s.sparks.splice(i, 1); }"})
     found = maker.Parts({"update": made.parts.functions["update"].replace("s.sparks.splice", "s.apples.splice")})
-    assert asyncio.run(made._makes_sense(found, mend="changed `s.sparks` to `s.apples`")) is sense
-    assert "s.apples.splice" in reader.asked[0] and "s.sparks.splice" in reader.asked[0]
-    said = " ".join(row.get("words", "") for row in made.work.seen()["happened"])
-    assert ("fits its tests and not what it is for" in said) is not sense
+    assert made._read_as_written(made.parts.code()).ok
+    refused = made._read_as_written(found.code())
+    assert not refused.ok and refused.name == maker.AS_WRITTEN and "takes out of `s.apples`" in refused.why
 
 
 def test_what_a_test_asks_of_the_trial_as_a_function_it_has_as_a_value_is_read_as_the_value(tmp_path):
@@ -301,13 +296,13 @@ def test_a_mend_that_gains_nothing_whole_is_tried_a_place_at_a_time(tmp_path, mo
     assert parts.functions["update"] == "update(s, e) {\n  s.t += e.dt;\n  s.lost = s.hit;\n  s.x = 0;\n}" and trial.failing() == []
 
 
-def test_where_the_best_change_a_search_found_only_fits_its_tests_the_next_best_is_read(tmp_path, monkeypatch):
+def test_where_the_best_change_a_search_found_only_fits_its_tests_a_check_it_breaks_refuses_it(tmp_path, monkeypatch):
+    """What fits its tests and not what the program is for is told by a check that fails with it, and never by her model's word."""
     from core.making.many_ways import Way
     from core.making.searching import Found, Mend
 
     made = _maker(tmp_path, _Model())
     made.parts = maker.Parts({"update": "update(s, e) { s.lost = false; s.t += e.dt; }"})
-    made.trial = Trial(rules=[Result("a puddle touched ends it", False), Result("time goes on", True), Result("the hedgehog rolls", False)])
     ways = {"fits": "update(s, e) { s.lost = false || s.t > 0; s.t += e.dt; s.rolls = 1; }", "right": "update(s, e) { s.lost = s.hit; s.t += e.dt; }"}
 
     async def search(*_a, **_k):
@@ -315,14 +310,10 @@ def test_where_the_best_change_a_search_found_only_fits_its_tests_the_next_best_
 
     async def tried(parts=None, what="", *, quiet=False):
         code = (parts or made.parts).functions["update"]
-        return Trial(rules=[Result("a puddle touched ends it", "s.lost = s.hit" in code or "||" in code), Result("time goes on", True),
+        # Lost as soon as any time has passed: it is over before it can be played.
+        return Trial(generic=[Result("it is not over before it can be played", "s.t > 0" not in code)],
+                     rules=[Result("a puddle touched ends it", "s.lost = s.hit" in code or "||" in code), Result("time goes on", True),
                             Result("the hedgehog rolls", "s.rolls" in code)])
-
-    read = []
-
-    async def makes_sense(parts, *, mend):
-        read.append(mend)
-        return mend == "right"
 
     from core.making import what_has_worked
 
@@ -331,9 +322,9 @@ def test_where_the_best_change_a_search_found_only_fits_its_tests_the_next_best_
     monkeypatch.setattr(maker, "made_with", lambda code, way: "({ " + ways[way.says] + " })")
     monkeypatch.setattr(maker, "is_believed", lambda m, f: True)
     monkeypatch.setattr(made, "tried", tried)
-    monkeypatch.setattr(made, "_makes_sense", makes_sense)
+    made.trial = asyncio.run(tried())
     assert asyncio.run(made._a_searched_mend(made.trial.failing())) is True
-    assert read == ["fits", "right"] and made.parts.functions["update"] == ways["right"]
+    assert made.parts.functions["update"] == ways["right"]
 
 
 def test_a_game_that_draws_its_own_title_is_told_the_window_has_its_start(tmp_path):

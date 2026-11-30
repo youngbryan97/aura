@@ -361,20 +361,12 @@ def test_settings_written_among_the_parts_of_an_app_are_no_part_of_what_is_shown
     assert used.ok, used.why
 
 
-def test_a_change_found_by_searching_is_read_once(tmp_path):
-    asked = []
-
-    async def ask(prompt, schema, n, *, given=""):
-        asked.append(prompt)
-        return maker.Sensible(does_what_it_is_for=False, why="it inverts the empty state")
-
+def test_what_its_code_says_as_written_is_read_once_for_each_version_of_it(tmp_path):
     made = _maker(tmp_path)
-    made.ask = ask
-    made.parts = maker.Parts({"view": "view(s, ui) { return s.rows.length === 0 ? ui.empty('x') : ui.list(s.rows); }"})
-    found = maker.Parts({"view": made.parts.functions["view"].replace("=== 0", "!== 0")})
-    for _ in range(3):
-        assert asyncio.run(made._makes_sense(found, mend="changed `=== 0` to `!== 0`")) is False
-    assert len(asked) == 1
+    code = "({ update(s) { for (let i = s.sparks.length - 1; i >= 0; i--) if (s.sparks[i].life <= 0) s.apples.splice(i, 1); } })"
+    first = made._read_as_written(code)
+    assert not first.ok and "`s.sparks`" in first.why and made._read_as_written(code) is first
+    assert made._read_as_written(code.replace("s.apples.splice", "s.sparks.splice")).ok
 
 
 def test_a_button_that_is_only_a_mark_is_told_to_say_what_it_does(tmp_path):

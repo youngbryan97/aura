@@ -8859,6 +8859,18 @@ needs her 27B free (her app down, or her app's own influence trials).
       word changed, and the same program played twice goes the same way each time. Now a part of a mend that makes no check
       hold or fail is weighed by what it changes as the program is played, or where its tests leave an app: kept where it
       changes something there and her model reads that as putting right what it does wrong.
+    - 30 November, 09:45: taken back out, for her model decided it. Bryan, that morning, to another session: "The model
+      shouldnt be directing any of this. And it shouldn't be the authority or deciding factor." Three of my making changes
+      let it decide: the line above (01:50, it kept or refused by its reading), the veto on what a search found
+      (`_makes_sense`, 29 November), and that veto again on a mend read with what it broke. All three are gone. What they
+      stood in for is now read exactly: a loop counting along one list that takes out of another at those places is a
+      check of every app and game, read from its tree (`core/making/wrong_as_written.py`). Hedgehog Hill's sparks fail it;
+      the search's `s.sparks` to `s.apples` fails it; none of her 17 kept programs does. A searched change is kept by its
+      checks alone. Her model still writes corrected tests for a mend read with what it broke, and the checks decide.
+      Open, where her model still decides in making: which of two looks is better and whether what she changed of it is
+      kept (her_view `compared`); whether a test or the program is wrong in `_tests_read_again` (the grounds to doubt a test
+      are exact, its corrected text is taken as written); how the design is read where tests and program part
+      (`_readings_settled`).
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her
