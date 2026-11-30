@@ -27,7 +27,7 @@ from core.runtime.lockdep import checked_lock
 
 logger = logging.getLogger("Aura.Understanding")
 
-__all__ = ["HERSELF", "LEFT_OFF", "ASKED", "Ask", "Part", "Request", "RequestsOfHer", "Try", "get_requests_of_her", "line_of"]
+__all__ = ["HERSELF", "LEFT_OFF", "PUT_DOWN", "ASKED", "Ask", "Part", "Request", "RequestsOfHer", "Try", "get_requests_of_her", "line_of"]
 
 #: Who her own requests are from, in place of a conversation.
 HERSELF = "herself"
@@ -153,8 +153,8 @@ class Request:
         return lines
 
 
-#: How a try ended that was going when she was closed.
-LEFT_OFF = "it was under way when she stopped running"
+#: How a try ended that was going when she was closed, and how one did that she put down herself, to go on with.
+LEFT_OFF, PUT_DOWN = "it was under way when she stopped running", "she put it down for now"
 
 
 def _short(text: str, room: int = 240) -> str:

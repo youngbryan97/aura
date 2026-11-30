@@ -53,6 +53,8 @@ class Work:
     when_asked: Any = None
     _go: asyncio.Event = field(default_factory=asyncio.Event)
     _stop: bool = False
+    #: Whether it was put down to be gone on with, as she does with work of her own, and not stopped by somebody.
+    for_later: bool = False
 
     def __post_init__(self) -> None:
         self._go.set()
@@ -165,9 +167,17 @@ class Work:
             self.happened("goes on")
 
     def stop(self) -> None:
-        self._stop = True
+        # Told to stop after she put it down for now, it is stopped.
+        self._stop, self.for_later = True, False
         self._go.set()
         self.happened("told to stop")
+
+    def put_down(self) -> None:
+        """Stop it for now, as stopping it does, to be gone on with another time."""
+        if not self._stop:
+            self.for_later, self._stop = True, True
+            self._go.set()
+            self.happened("put down for now")
 
     @property
     def stopped(self) -> bool:

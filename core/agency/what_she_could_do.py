@@ -291,14 +291,20 @@ def what_she_has_to_go_on(hers: HerOwnTime) -> str:
 _READ_FAILS = (ImportError, AttributeError, KeyError, OSError, RuntimeError, TypeError, ValueError)
 
 
+def _was_stopped(request: Any) -> bool:
+    """Whether something else ended it, as somebody or her being closed does, so it has come to nothing yet. One she put
+    down when her time for it was over has come to what there is of it."""
+    from core.understanding.requests_of_her import CUT_SHORT, PUT_DOWN, SET_ASIDE
+
+    return request.stands == SET_ASIDE or (request.stands == CUT_SHORT and not (request.tries and request.tries[-1].how == PUT_DOWN))
+
+
 async def _made(request: Any, make: Callable[[Any], Awaitable[None]], *, began: bool = False) -> CameOf:
     """Carry out a thing she set out to make; what came of it is how much more of what it is tried by holds, or, begun now,
     how much holds."""
-    from core.understanding.requests_of_her import CUT_SHORT, SET_ASIDE
-
     held = None if began else await asyncio.to_thread(_how_much_holds, request)
     await make(request)
-    if request.stands in {CUT_SHORT, SET_ASIDE}:
+    if _was_stopped(request):
         return CameOf(put_down=True, what="it was put down before it came to anything")
     holds = await asyncio.to_thread(_how_much_holds, request)
     met = sum(1 for p in request.parts if p.stands == "met")
@@ -440,7 +446,7 @@ def _can_be_gone_on_with(request: Any) -> bool:
 async def _did(request: Any, make: Callable[[Any], Awaitable[None]]) -> CameOf:
     """Do as much of it as can be done now; what came of it is how much more of it is done."""
     from core.understanding.acts_held import get_acts_held
-    from core.understanding.requests_of_her import CUT_SHORT, SET_ASIDE, get_requests_of_her
+    from core.understanding.requests_of_her import get_requests_of_her
 
     def done() -> int:
         return sum(1 for part in request.parts if part.stands == "met")
@@ -448,7 +454,7 @@ async def _did(request: Any, make: Callable[[Any], Awaitable[None]]) -> CameOf:
     before = done()
     await get_requests_of_her().keep()
     await make(request)
-    if request.stands in {CUT_SHORT, SET_ASIDE}:
+    if _was_stopped(request):
         return CameOf(put_down=True, what="it was put down before it came to anything")
     now, of = done(), len(request.parts)
     if now <= before and await asyncio.to_thread(get_acts_held().for_request, request.id) is not None:

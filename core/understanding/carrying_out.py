@@ -24,10 +24,12 @@ from core.runtime.shutdown_coordinator import is_shutdown_requested
 from core.understanding.her_model_between_turns import nobody_waiting
 from core.understanding.requests_of_her import (
     CUT_SHORT,
+    HERSELF,
     LEFT_OFF,
     MET,
     OPEN,
     PARTLY,
+    PUT_DOWN,
     SET_ASIDE,
     UNMET,
     WORKING,
@@ -37,11 +39,11 @@ from core.understanding.requests_of_her import (
     Try,
     get_requests_of_her,
 )
-from core.understanding.workbench import PutDown, get_workbench, working_on
+from core.understanding.workbench import PutDown, get_workbench, this_work, working_on
 
 logger = logging.getLogger("Aura.Understanding")
 
-__all__ = ["CameTo", "Carrier", "begin", "carriers", "carry_out", "is_under_way"]
+__all__ = ["CameTo", "Carrier", "begin", "carriers", "carry_out", "is_under_way", "put_down"]
 
 
 @dataclass
@@ -147,6 +149,11 @@ async def carry_out(request: Request, carrier: Carrier, *, tell: Tell, ledger: R
             await asyncio.sleep(AWAY_S * away)
             continue
         except PutDown:
+            work = this_work()
+            if work is not None and work.for_later:
+                request.tries.append(Try(at=began, how=PUT_DOWN, came_to="cut short"))
+                await ledger.changed(request, stands=CUT_SHORT)
+                return request
             request.tries.append(Try(at=began, how="it was stopped by them", came_to="set aside"))
             await ledger.changed(request, stands=SET_ASIDE)
             return request
@@ -207,10 +214,14 @@ def _asked_of_them(request: Request, words: str, goes_with: str, asks: Callable[
 
 async def take_up_what_was_left(*, tell: Tell, told: Callable[[Request], Awaitable[None]], asks: Callable[[Request, Any], Awaitable[None]] | None = None,
                                 ready: Callable[[], bool] = lambda: True, ledger: RequestsOfHer | None = None, waits_s: float = 5.0) -> list[Request]:
-    """Go on with what she was in the middle of when she was closed, one after another, without being told to: it is what
-    somebody asked her for, and being closed is not having finished. What was taken up."""
+    """Go on with what she was in the middle of for somebody when she was closed, one after another, without being told to:
+    they asked her for it, and being closed is not having finished. What was taken up.
+
+    What was her own is hers to go on with or not, among all else she could do on her own time (core/agency/
+    what_she_could_do.py). LIVE 30 November 2026 a program of her own was taken up here, and held all the rest of what she
+    chooses from for two hours: none of 45 looks at it came to an act."""
     ledger, taken = ledger or get_requests_of_her(), []
-    for request in ledger.left_off():
+    for request in [one for one in ledger.left_off() if one.conversation != HERSELF]:
         while not ready() or any(not task.done() for task in _UNDER_WAY.values()):
             await asyncio.sleep(waits_s)
         await nobody_waiting()
@@ -242,6 +253,16 @@ async def _bench_kept() -> None:
         record_degradation("carrying_out", exc, severity="info", action="what happened in a work was not written down")
 
 
+def put_down(request: Request) -> bool:
+    """Put down for now something of hers that is under way, keeping the best of it; whether there was any to put down. It
+    ends where it next looks, and is gone on with from there when she chooses to."""
+    work = get_workbench().get(request.id) if is_under_way(request) else None
+    if work is None:
+        return False
+    work.put_down()
+    return True
+
+
 def begin(request: Request, *, tell: Tell, told: Callable[[Request], Awaitable[None]],
           carrier: Carrier | None = None, ledger: RequestsOfHer | None = None,
           asks: Callable[[Request, Any], Awaitable[None]] | None = None) -> bool:
@@ -256,7 +277,9 @@ def begin(request: Request, *, tell: Tell, told: Callable[[Request], Awaitable[N
     bench.when_asked = lambda words, goes_with: _asked_of_them(request, words, goes_with, asks)
 
     async def work() -> None:
-        work_somebody_asked_for.begun(request.id)
+        # What she does of her own holds nothing else back as somebody's work does. Until 30 November 2026 it did.
+        if request.conversation != HERSELF:
+            work_somebody_asked_for.begun(request.id)
         keeper = get_task_tracker().create_task(_keeps_the_bench(), name=f"request.bench.{request.id}")
         try:
             # The turn that asked is answered first, and what she said of it there is what it holds to. LIVE 28 November 2026

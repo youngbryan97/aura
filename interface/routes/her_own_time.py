@@ -33,26 +33,40 @@ HALF_AS_NEAR_S = 600.0
 #: her own source. LIVE 28 November 2026, a program of hers on her mind and nothing to look with, she told Bryan she could
 #: not read its files.
 SHE_LOOKS_WITH = ("what_she_made", "look_up", "read_source", "find_in_source")
-#: How long her request of her own work is waited for, before what it has come to so far is what it came to, in seconds.
-CARRIED_S = 1700.0
+#: How long her request of her own work is waited for, before what it has come to so far is what it came to, in seconds;
+#: and how long work of her own that is put down then is given to keep the best of it. Both are within what an act is
+#: given (core/agency/her_own_time.py AN_ACT_S).
+CARRIED_S, PUT_DOWN_S = 1700.0, 80.0
+
+
+async def _while_under_way(request: Any, for_s: float) -> bool:
+    """Wait for a request as long as that; whether it is over."""
+    from core.understanding import carrying_out
+
+    ends = time.monotonic() + for_s
+    while carrying_out.is_under_way(request) and time.monotonic() < ends:
+        await asyncio.sleep(min(2.0, for_s))
+    return not carrying_out.is_under_way(request)
 
 
 async def _carry_on(request: Any) -> None:
-    """Go on with a request, until it has come to what it comes to."""
+    """Go on with a request, until it has come to what it comes to. It is somebody's, so what is left of it when her time
+    for it is over goes on."""
     from core.skills.screen_pursuit import _tell
     from core.understanding import carrying_out
     from interface.routes.chat_carrying_out import ask_them, tell_what_it_came_to
 
-    if not carrying_out.begin(request, tell=_tell, told=tell_what_it_came_to, asks=ask_them):
-        return
-    ends = time.monotonic() + CARRIED_S
-    while carrying_out.is_under_way(request) and time.monotonic() < ends:
-        await asyncio.sleep(2.0)
+    if carrying_out.begin(request, tell=_tell, told=tell_what_it_came_to, asks=ask_them):
+        await _while_under_way(request, CARRIED_S)
 
 
 async def _make_her_own(request: Any) -> None:
-    """Make a thing she set out to make for herself, as anybody's is made. Nobody is told as it goes, and nobody is asked:
-    what it came to is something she found, hers to tell or not."""
+    """Make a thing she set out to make for herself, as anybody's is made, or do one. Nobody is told as it goes, and nobody
+    is asked: what it came to is something she found, hers to tell or not.
+
+    When her time for it is over it is put down, with the best of it kept, and whether she goes on with it is the next
+    thing she chooses. Until 30 November 2026 it was only waited for no longer. It went on, and nothing else she could
+    have chosen was done until it ended."""
     from core.agency.her_own_time import get_her_own_time
     from core.understanding import carrying_out
 
@@ -64,9 +78,10 @@ async def _make_her_own(request: Any) -> None:
 
     if not carrying_out.begin(request, tell=as_it_goes, told=made):
         return
-    ends = time.monotonic() + CARRIED_S
-    while carrying_out.is_under_way(request) and time.monotonic() < ends:
-        await asyncio.sleep(2.0)
+    if not await _while_under_way(request, CARRIED_S) and carrying_out.put_down(request):
+        logger.info("Her time for %s is over, so it is put down for now.", request.id)
+        if not await _while_under_way(request, PUT_DOWN_S):
+            logger.warning("%s was put down %.0f s ago and is still under way.", request.id, PUT_DOWN_S)
 
 
 async def _imagines(facts: str) -> Any:

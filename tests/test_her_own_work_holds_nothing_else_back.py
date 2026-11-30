@@ -1,0 +1,244 @@
+"""Work of her own is one of the things she chooses, and holds back none of the rest.
+
+LIVE 30 November 2026 a program of her own, cut off as she was closed, was taken up again when she was opened. It counted
+as work somebody had asked for and it had no end, so for two hours none of 45 looks at what she could do came to an act.
+Every request here is made up.
+"""
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+
+from core.agency import what_she_could_do as could
+from core.runtime import work_somebody_asked_for
+from core.understanding import carrying_out, workbench
+from core.understanding.carrying_out import CameTo
+from core.understanding.requests_of_her import (
+    CUT_SHORT,
+    HERSELF,
+    LEFT_OFF,
+    MET,
+    PARTLY,
+    PUT_DOWN,
+    SET_ASIDE,
+    Part,
+    Request,
+    RequestsOfHer,
+    Try,
+)
+from core.understanding.workbench import Workbench, this_work
+from interface.routes import her_own_time as route
+
+pytestmark = pytest.mark.unit
+
+
+@pytest.fixture
+def works(monkeypatch, tmp_path):
+    """Requests carried out for real, by what is stood in for what does each kind of thing."""
+    from core.agency import her_own_time
+    from core.understanding import requests_of_her
+
+    made = SimpleNamespace(ledger=RequestsOfHer(tmp_path / "requests.json"), bench=Workbench(tmp_path / "bench.json"), counted=[], told=[], found=[],
+                           best_kept=0, looks=0)
+
+    async def nothing(*_how, **_more):
+        return None
+
+    async def builds(request, _tell):
+        """Goes on until it is stopped, and looks whether it is as each ask of her model does."""
+        made.counted.append(work_somebody_asked_for.under_way())
+        try:
+            while True:
+                made.looks += 1
+                await this_work().may_go_on()
+                if made.looks >= made.ends:
+                    return CameTo(how="built", parts=[Part("it runs", "met")])
+                await asyncio.sleep(0.005)
+        except workbench.PutDown:
+            made.best_kept += 1
+            raise
+
+    made.ends = 10**9
+    for where in (carrying_out, requests_of_her):
+        monkeypatch.setattr(where, "get_requests_of_her", lambda: made.ledger)
+    monkeypatch.setattr(carrying_out, "get_workbench", lambda: made.bench)
+    monkeypatch.setattr(carrying_out, "carriers", lambda: {"program": builds})
+    monkeypatch.setattr(carrying_out, "nobody_waiting", nothing)
+    monkeypatch.setattr(carrying_out, "_bench_kept", nothing)
+    monkeypatch.setattr(her_own_time, "get_her_own_time", lambda: SimpleNamespace(finds=lambda *what: made.found.append(what)))
+    monkeypatch.setattr(route, "CARRIED_S", 0.1)
+    monkeypatch.setattr(route, "PUT_DOWN_S", 2.0)
+    return made
+
+
+def _asked(works, conversation=HERSELF, **how) -> Request:
+    request = works.ledger.asked("Make a tide clock.", effect="program", conversation=conversation)
+    for name, value in how.items():
+        setattr(request, name, value)
+    return request
+
+
+async def _let_go(request):
+    task = carrying_out._UNDER_WAY.get(request.id)
+    if task is not None:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+# ── it ends with her time for it ────────────────────────────────────────────
+
+
+def test_when_her_time_for_it_is_over_it_is_put_down_and_can_be_gone_on_with(works):
+    request = _asked(works, parts=[Part("it runs", "unmet")])
+
+    async def run():
+        await route._make_her_own(request)
+        return carrying_out.is_under_way(request)
+
+    assert asyncio.run(run()) is False and works.best_kept == 1
+    assert request.stands == CUT_SHORT and request.tries[-1].how == PUT_DOWN and works.found == [], "nothing is told of it yet"
+    assert RequestsOfHer(works.ledger._path).get(request.id).stands == CUT_SHORT
+    # It is among what she could do, beside making something new, and one of the things she chooses from.
+    offered = could.things_to_make(SimpleNamespace(), route._make_her_own, None)
+    assert [option.id for option in offered] == [f"make:{request.id}", "make:new"]
+    # Gone on with, it can be finished, and is told as what she found.
+    works.ends = works.looks + 1
+    asyncio.run(route._make_her_own(request))
+    assert request.stands == MET and len(works.found) == 1
+
+
+def test_somebodys_is_not_put_down_when_her_time_for_it_is_over(works, monkeypatch):
+    request = _asked(works, "c")
+
+    async def run():
+        await route._carry_on(request)
+        looks = works.looks
+        await asyncio.sleep(0.1)
+        still = carrying_out.is_under_way(request) and works.looks > looks and not works.bench.get(request.id).stopped
+        kept = works.best_kept
+        await _let_go(request)
+        return still, kept
+
+    assert asyncio.run(run()) == (True, 0), "nothing has told it to stop, and it goes on"
+
+
+def test_one_that_does_not_end_when_it_is_put_down_is_said_to_be_going(works, monkeypatch, caplog):
+    async def never_looks(_request, _tell):
+        await asyncio.sleep(30.0)
+
+    monkeypatch.setattr(carrying_out, "carriers", lambda: {"program": never_looks})
+    monkeypatch.setattr(route, "PUT_DOWN_S", 0.1)
+    request = _asked(works)
+
+    async def run():
+        await route._make_her_own(request)
+        still = carrying_out.is_under_way(request)
+        await _let_go(request)
+        return still
+
+    assert asyncio.run(run()) is True and "is still under way" in caplog.text
+
+
+def test_her_time_for_it_and_for_putting_it_down_are_within_what_an_act_is_given():
+    import importlib
+
+    from core.agency.her_own_time import AN_ACT_S
+
+    fresh = importlib.import_module("interface.routes.her_own_time")
+    assert 0.0 < fresh.PUT_DOWN_S and fresh.CARRIED_S + fresh.PUT_DOWN_S < AN_ACT_S
+
+
+@pytest.mark.parametrize(("says", "stands"), [
+    (("put_down",), CUT_SHORT), (("stop",), SET_ASIDE),
+    (("put_down", "stop"), SET_ASIDE),        # told to stop after she put it down, it is stopped
+    (("stop", "put_down"), SET_ASIDE),        # and it stays stopped, whatever she does then
+])
+def test_what_she_puts_down_is_gone_on_with_and_what_somebody_stops_is_not(works, says, stands):
+    request = _asked(works)
+
+    async def run():
+        assert carrying_out.put_down(request) is False, "there is nothing under way to put down"
+        carrying_out.begin(request, tell=lambda _line: None, told=None)
+        while not works.looks:
+            await asyncio.sleep(0.005)
+        work = works.bench.get(request.id)
+        for one in says:
+            getattr(work, one)() if one == "stop" else carrying_out.put_down(request)
+        await carrying_out._UNDER_WAY[request.id]
+        return work
+
+    work = asyncio.run(run())
+    assert request.stands == stands and work.state == "stopped" and works.best_kept == 1
+    assert (request.tries[-1].how == PUT_DOWN) is (stands == CUT_SHORT)
+
+
+def test_one_that_is_held_is_let_go_when_it_is_put_down(works):
+    request = _asked(works)
+
+    async def run():
+        carrying_out.begin(request, tell=lambda _line: None, told=None)
+        while not works.looks:
+            await asyncio.sleep(0.005)
+        works.bench.get(request.id).hold()
+        await asyncio.sleep(0.03)
+        carrying_out.put_down(request)
+        await asyncio.wait_for(carrying_out._UNDER_WAY[request.id], 2.0)
+
+    asyncio.run(run())
+    assert request.stands == CUT_SHORT
+
+
+# ── it holds nothing back, and is not taken up for her ──────────────────────
+
+
+@pytest.mark.parametrize(("conversation", "counts"), [(HERSELF, False), ("c", True)])
+def test_only_what_somebody_asked_for_counts_as_that(works, conversation, counts):
+    works.ends = 1
+    request = _asked(works, conversation)
+
+    async def told(_request):
+        return None
+
+    async def run():
+        carrying_out.begin(request, tell=lambda _line: None, told=told)
+        await carrying_out._UNDER_WAY[request.id]
+
+    asyncio.run(run())
+    assert works.counted == [counts] and not work_somebody_asked_for.under_way()
+
+
+def test_what_was_her_own_is_not_taken_up_for_her_when_she_is_opened(works):
+    hers = _asked(works, stands=CUT_SHORT, tries=[Try(at=1.0, how=LEFT_OFF)])
+    theirs = _asked(works, "c", stands=CUT_SHORT, tries=[Try(at=1.0, how=LEFT_OFF)])
+    works.ends = 1
+
+    async def told(_request):
+        return None
+
+    async def run():
+        taken = await carrying_out.take_up_what_was_left(tell=lambda _line: None, told=told, ledger=works.ledger, waits_s=0.01)
+        await asyncio.gather(*carrying_out._UNDER_WAY.values())
+        return taken
+
+    assert asyncio.run(run()) == [theirs] and theirs.stands == MET and hers.stands == CUT_SHORT
+    assert f"make:{hers.id}" in [option.id for option in could.things_to_make(SimpleNamespace(), route._make_her_own, None)]
+
+
+# ── what came of it ─────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(("stands", "how", "stopped"), [
+    (CUT_SHORT, PUT_DOWN, False), (CUT_SHORT, LEFT_OFF, True), (CUT_SHORT, "it was stopped", True), (CUT_SHORT, "", True),
+    (SET_ASIDE, PUT_DOWN, True), (SET_ASIDE, "it was stopped by them", True), (PARTLY, "built", False), (MET, "built", False),
+])
+def test_what_she_put_down_herself_has_come_to_what_there_is_of_it(works, stands, how, stopped):
+    """What ends for another reason has come to nothing yet, and nothing is learned from it."""
+    async def make(request):
+        request.parts = [Part("one", "met"), Part("two", "unmet")]
+        request.stands, request.tries = stands, [Try(at=1.0, how=how)] if how else []
+
+    for does in (lambda: could._made(_asked(works), make, began=True), lambda: could._did(_asked(works), make)):
+        came = asyncio.run(does())
+        assert came.put_down is stopped and (stopped or came.got == 0.5)

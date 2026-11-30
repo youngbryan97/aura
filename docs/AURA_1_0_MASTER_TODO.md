@@ -9181,6 +9181,10 @@ needs her 27B free (her app down, or her app's own influence trials).
     - 9, what rules out. How long a way took before could rule it out for good. It now counts against it by how often
       it ran over. Each function that can rule something out is listed with how it knows
       (`tests/test_what_is_only_expected_rules_nothing_out.py`).
+    - 20, more than one objective. All that stand are gone on with, and she can set out on another where nothing can be
+      done of any now. One that waits for Bryan's word, or for enough to measure it by, had held back the rest. One at a
+      time is measured, so that one change does not come in what another is measured by
+      (`tests/test_she_sets_out_on_an_objective_of_her_own.py`).
     - 32, her measured shortfalls in her model of her own faculties: what she does on her own time is one of them, with
       the share of the sorts of act that fall short in nothing
       (`tests/test_what_she_does_is_measured_as_her_faculties.py`).
@@ -9210,7 +9214,7 @@ needs her 27B free (her app down, or her app's own influence trials).
   - Right, and to be built: 1, one map of what she can do, since each registry says nothing of what another needs or
     gives; 10, one faculty asking
     another for one thing; 12, one record of what came of things, where 32 modules under `core/` each define a function of
-    their own that takes an outcome or a result; 13, one account of what she is doing; 20, more than one objective at a time.
+    their own that takes an outcome or a result; and 13, one account of what she is doing.
   - Found live that night, with a question of arithmetic, and mended. Her reply turned to her exact counting between its
     steps, which was right, and the generation gate refused each ask of her model behind the reply itself. A pause now
     lends its reply's place, to one ask at a time (`tests/test_a_reply_lends_its_place_while_it_pauses.py`). The reply
@@ -9251,6 +9255,14 @@ needs her 27B free (her app down, or her app's own influence trials).
     - Such an act waits on a card that shows all of it, and is done once, as shown, if he confirms it at the Mac by Touch
       ID or password (`tests/test_an_act_waits_for_his_word.py`). Left: each of these seen live; and whether commands and
       installing things, which change the system, are his to be asked about at all.
+  - Found live on 30 November, and mended: her own time did nothing for two hours. A program of her own, cut off as she
+    was closed, was taken up for her when she was opened, and counted as work somebody had asked for. When her time for
+    work of her own was over it was only waited for no longer, and it went on. So none of 45 looks at what she could do
+    came to an act, and most of what runs in the background was put off. It is hers to choose now, with all else. It
+    holds back nothing as somebody's work does, and it is put down when her time for it is over, with the best of it
+    kept. What somebody stops stays stopped (`tests/test_her_own_work_holds_nothing_else_back.py`). Left: seen live. F22
+    waits on this too. She had been asked four times whether she would set out on something, the last on 28 November, and
+    said no both times her answer was kept.
   - Found on 30 November, and open: whether a turn has read what somebody else wrote is not known to what asks it.
     Nothing but its tests opens a turn's record (`core/security/content_provenance.py` `turn_scope`). So what a turn's
     own tasks and threads read is not on it, and neither what checks AppleScript nor what checks a change to her source
