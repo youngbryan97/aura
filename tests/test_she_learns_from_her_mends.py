@@ -303,3 +303,25 @@ def test_a_program_kept_as_it_was_designed_is_built_from_its_design_when_gone_on
     monkeypatch.setattr(made, "built", built_it)
     asyncio.run(made.gone_on_with())
     assert built == [True]
+
+
+def test_a_page_tried_once_is_tried_once(tmp_path, monkeypatch):
+    """Bryan, 29 November 2026: "How can we computationally get same output for less thermal". A round of mending tried the same
+    page as it began, again after keeping it, and again putting back its best, a browser each time."""
+    made = _maker(tmp_path)
+    made.parts = maker.Parts({"update": "update(s, e) { s.x = 1; }"})
+    calls = []
+
+    async def try_page(html, where, browser):
+        calls.append(html)
+        return Trial(rules=[Result("a puddle ends it", "s.x = 2" in html)])
+
+    monkeypatch.setattr(maker, "try_page", try_page)
+    first = asyncio.run(made.tried(quiet=True))
+    again = asyncio.run(made.tried(quiet=True))
+    assert len(calls) == 1 and [r.ok for r in first.rules] == [r.ok for r in again.rules] == [False]
+    # What is done to one trial is not done to the one kept.
+    again.rules.append(Result("another", True))
+    assert len(asyncio.run(made.tried(quiet=True)).rules) == 1
+    changed = maker.Parts({"update": "update(s, e) { s.x = 2; }"})
+    assert asyncio.run(made.tried(changed, quiet=True)).rules[0].ok and len(calls) == 2

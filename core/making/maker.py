@@ -256,6 +256,8 @@ class _Maker:
         self._rewritten = ""
         #: Whether its design has been gone back to for want of anything the player does mattering.
         self._redesigned = False
+        #: Each page it has been tried as, by what is in it, and what trying it showed.
+        self._tried_already: dict[str, Trial] = {}
         #: What her sources said of each failure they were asked about.
         self._consulted_by: dict[str, Any] = {}
         #: The ways it was written that it has been written better from, or tried to be.
@@ -836,10 +838,17 @@ class _Maker:
         assert design is not None
         if design.kind == "tool":
             trial = await try_tool(self.whole(parts), self.language(), [Case.model_validate(c) for c in parts.cases])
-        elif design.kind == "site":
-            trial = await try_page(site_of(design, parts.text, tests=parts.tests), self.folder / "trial.html", self.browser)
         else:
-            trial = await try_page(page_of(design, parts.code(), tests=parts.tests, painted=self._painted_now()), self.folder / "trial.html", self.browser)
+            # A page tried once is tried once: the same program, tests and pictures give the same trial, its chance begun from the
+            # same seeds. Bryan, 29 November 2026: "How can we computationally get same output for less thermal". A round of
+            # mending tried the same page as it began, again after keeping it, and again putting back its best, a browser each time.
+            html = site_of(design, parts.text, tests=parts.tests) if design.kind == "site" else page_of(
+                design, parts.code(), tests=parts.tests, painted=self._painted_now())
+            key = _sha(html)
+            if key not in self._tried_already:
+                self._tried_already[key] = await try_page(html, self.folder / "trial.html", self.browser)
+            trial = dataclasses.replace(self._tried_already[key], generic=list(self._tried_already[key].generic), rules=list(self._tried_already[key].rules),
+                                        hollow=list(self._tried_already[key].hollow), never_ran=list(self._tried_already[key].never_ran))
         gone = {f"({does})" for does in self._dead_controls_go(trial.failing())}
         trial.generic = [r for r in trial.generic if not any(r.name.endswith(does) for does in gone)]
         if trial.hollow:
