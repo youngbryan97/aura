@@ -308,10 +308,39 @@ class TestASessionIsAConversationNotAMachine:
         assert mod._CONVERSATION_BOOT_ID
         assert mod._CONVERSATION_BOOT_ID in self._sid("h", 1000.0)
 
-    def test_the_host_only_fallback_is_gone(self):
-        source = chat_lane_source()
-        assert "client host is good enough for single-user local Aura" not in source
-        assert "_conversation_session_id(_host)" in source
+    @staticmethod
+    def _a_turn(session_id="", host="127.0.0.1"):
+        from types import SimpleNamespace
+
+        return (SimpleNamespace(session_id=session_id),
+                SimpleNamespace(client=SimpleNamespace(host=host) if host else None, headers={}, cookies={},
+                                state=SimpleNamespace(), scope={}))
+
+    @pytest.mark.parametrize("host", ["127.0.0.1", "10.0.0.7", ""])
+    def test_a_turn_that_names_no_conversation_is_never_filed_under_the_machine(self, host):
+        """What a turn is really given, and not a line of how it is worked out: that line was moved on 23 November 2026,
+        and what looked for it failed though conversations were still kept apart."""
+        from interface.routes import chat as mod
+        from interface.routes.chat_preflight import the_turns_session
+
+        given = the_turns_session(*self._a_turn(host=host))
+        assert given not in {"", host, "default"} and mod._CONVERSATION_BOOT_ID in given
+        assert the_turns_session(*self._a_turn(host=host)) == given
+        assert the_turns_session(*self._a_turn(host="192.168.1.9")) != given
+
+    def test_a_turn_that_names_its_conversation_is_in_that_one(self):
+        from interface.routes.chat_preflight import the_turns_session
+
+        assert the_turns_session(*self._a_turn("a-talk-about-tides")) == "a-talk-about-tides"
+
+    @pytest.mark.parametrize(("named", "host"), [("", "127.0.0.1"), ("", "10.0.0.7"), ("", ""), ("a-talk-about-tides", "127.0.0.1")])
+    def test_a_turn_is_in_the_same_conversation_while_it_is_answered_and_when_it_is_delivered(self, named, host):
+        """Two places work out which conversation a turn is in. Where they part, it is filed under two."""
+        from interface.routes.chat_delivery import _resolved_conversation_session
+        from interface.routes.chat_preflight import the_turns_session
+
+        body, request = self._a_turn(named, host)
+        assert _resolved_conversation_session(request, body) == the_turns_session(body, request)
 
 
 class TestDegradedTurnsSpeakToAPerson:
