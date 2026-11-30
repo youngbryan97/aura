@@ -338,3 +338,84 @@ def test_she_lets_go_of_goals_under_way_she_no_longer_wants_worked(ledger, monke
     assert saved == [(words_of_theirs.slug, goals.DONE, "let go: Those are somebody's words, not something I set out to do.")]
     assert abandoned == [("g1", "abandoned")], "her store holds it abandoned; a draft that waits is not let go"
     assert came.what.endswith("she let go of 1 goal(s) of hers: The kettle is on, come and sit down.")
+
+
+# ── more than one, where the rest wait ──────────────────────────────────────
+
+
+def _another(ledger, what, *, key="", measured=None, kind="make"):
+    from core.agency.projects import Milestone
+
+    project = ledger.propose(origin_drive="x", thesis=what, acceptance_criteria=["it is so"], measured=measured or {},
+                             milestones=[Milestone(id="MS-0", description=f"I will do {what}.", kind=kind)])
+    ledger.transition(project.project_id, Lifecycle.ACTIVE, reason="set out on")
+    if key:
+        ledger.milestone_changed(project.project_id, "MS-0", key=key)
+    return ledger.get(project.project_id)
+
+
+def _offered(ledger, doers):
+    return [o.id for o in asyncio.run(objectives.objectives_of_hers(_hers(), doers, _thinks(), ledger=ledger, bears_out=BORNE))]
+
+
+def test_the_steps_of_all_she_set_out_to_do_are_hers_to_choose_among(ledger):
+    first, second = _another(ledger, "a map"), _another(ledger, "a bell")
+    doers, _ = _doers({}, {})
+    assert objectives.all_standing(ledger) == [first, second] and objectives.standing(ledger) == first
+    assert _offered(ledger, doers) == [f"objective:{first.project_id}:MS-0", f"objective:{second.project_id}:MS-0"]
+
+
+def test_where_one_waits_the_rest_go_on_and_where_all_do_she_can_set_out_on_another(ledger):
+    """One that waits for Bryan's word, or for enough to measure it by, can wait for weeks."""
+    waits, goes = _another(ledger, "a map", key="waits"), _another(ledger, "a bell", key="goes")
+    stands = {"waits": (objectives.WAITS, "")}
+    doers, _ = _doers({}, stands)
+    assert _offered(ledger, doers) == [f"objective:{goes.project_id}:MS-0"], "with something to do, she sets out on nothing more"
+    stands["goes"] = (objectives.WAITS, "")
+    (new,) = asyncio.run(objectives.objectives_of_hers(_hers(), doers, _thinks(), ledger=ledger, bears_out=BORNE))
+    assert new.id == "objective:new" and new.known["waiting"] == pytest.approx(2 / 3) and "2 more" in new.why
+    # What she sets out on then is beside them, and she knows of them as she does.
+    _came, thinks = _set_out(ledger)
+    assert "a map" in thinks.asked[0][0] and "a bell" in thinks.asked[0][0]
+    assert [p.thesis for p in objectives.all_standing(ledger)] == ["a map", "a bell", SET_OUT.what]
+    assert waits in objectives.all_standing(ledger)
+    assert _offered(ledger, doers) == [f"objective:{objectives.all_standing(ledger)[2].project_id}:MS-0"]
+
+
+def test_while_one_is_measured_she_sets_out_on_what_she_wants_and_not_on_another_to_measure(ledger, monkeypatch):
+    from core.agency import bettering_herself as bettering
+
+    asked = []
+
+    async def set_out_to_better(*_how):
+        asked.append(1)
+        return None
+
+    monkeypatch.setattr(bettering, "set_out_to_better", set_out_to_better)
+    monkeypatch.setattr(bettering, "settled", lambda *_how: "")
+    _another(ledger, "fewer slips", measured={"key": "slips", "least": 3}, kind="measured")
+    doers, _ = _doers({}, {})
+    assert _offered(ledger, doers) == ["objective:new"], "its step waits for what is to come, and is nothing she takes"
+    _set_out(ledger)
+    assert asked == [] and len(objectives.all_standing(ledger)) == 2
+    for project in objectives.all_standing(ledger):
+        ledger.transition(project.project_id, Lifecycle.ABANDONED, reason="over")
+    _set_out(ledger)
+    assert asked == [1]
+
+
+@pytest.mark.parametrize("ends", [True, False])
+def test_one_that_is_settled_as_it_is_looked_at_is_offered_as_it_stands_then(ledger, monkeypatch, ends):
+    from core.agency import bettering_herself as bettering
+
+    measured, other = _another(ledger, "fewer slips", measured={"key": "slips", "least": 3}, kind="change"), _another(ledger, "a bell")
+
+    def settled(project, _hers, held):
+        if ends:
+            held.transition(project.project_id, Lifecycle.ABANDONED, reason="it was not so")
+        return "done"
+
+    monkeypatch.setattr(bettering, "settled", settled)
+    doers, _ = _doers({}, {})
+    bell = f"objective:{other.project_id}:MS-0"
+    assert _offered(ledger, doers) == ([bell] if ends else [f"objective:{measured.project_id}:MS-0", bell])

@@ -54,7 +54,7 @@ from core.runtime.errors import record_degradation
 
 logger = logging.getLogger("Aura.HerObjectives")
 
-__all__ = ["AStep", "DONE", "Doers", "GOING", "HowSheGoesOn", "KINDS", "THE_QUESTION", "Thinks", "WAITS", "WhatSheSetsOut",
+__all__ = ["AStep", "DONE", "Doers", "GOING", "HowSheGoesOn", "KINDS", "THE_QUESTION", "Thinks", "WAITS", "WhatSheSetsOut", "all_standing",
            "go_on_or_not", "objectives_of_hers", "see_whether_it_is_so", "set_out", "standing", "take_a_step", "what_she_has_to_go_on"]
 
 #: The sorts of step she can take, and what shows each done, as the part of her that takes it reads it.
@@ -175,10 +175,14 @@ def _short(words: str, most: int = 120) -> str:
 _READ_FAILS = (ImportError, AttributeError, KeyError, OSError, RuntimeError, TypeError, ValueError)
 
 
+def all_standing(ledger: ProjectLedger) -> list[Project]:
+    """What she is pursuing now, in the order she set out on it."""
+    return sorted((p for p in ledger.all() if p.lifecycle in STANDING), key=lambda p: p.started_at)
+
+
 def standing(ledger: ProjectLedger) -> Project | None:
-    """What she is pursuing now: the objective she set out on first of those that still stand."""
-    held = [p for p in ledger.all() if p.lifecycle in STANDING]
-    return min(held, key=lambda p: p.started_at) if held else None
+    """The objective she set out on first of those that still stand."""
+    return next(iter(all_standing(ledger)), None)
 
 
 def _ended(ledger: ProjectLedger) -> list[Project]:
@@ -287,6 +291,7 @@ def what_she_has_to_go_on(hers: HerOwnTime, ledger: ProjectLedger) -> str:
                        "what_has_gone_wrong_in_your_running_most_often_first": _what_has_gone_wrong(),
                        "what_acts_of_each_sort_came_to_for_you_from_minus_one_nothing_to_one_all_they_set_out_to": came,
                        "what_you_found_on_your_own": [f.get("about") for f in hers.found[-FACTS_OF_A_SORT:]],
+                       "what_you_have_set_out_to_do_and_nothing_can_be_done_of_now": [_as_she_reads_it(p) for p in all_standing(ledger)],
                        "what_you_set_out_to_do_before": [_as_she_reads_it(p) for p in _ended(ledger)[-4:]]}, ensure_ascii=False)
 
 
@@ -347,9 +352,11 @@ async def set_out(hers: HerOwnTime, thinks: Thinks, *, ledger: ProjectLedger | N
     from core.agency.bettering_herself import set_out_to_better
 
     ledger = ledger or get_ledger()
-    bettering = await set_out_to_better(hers, ledger)
-    if bettering is not None:
-        return bettering
+    # One at a time is measured. Another's change would come in what this one is measured by, and it could be the same one.
+    if not any(project.measured for project in await asyncio.to_thread(all_standing, ledger)):
+        bettering = await set_out_to_better(hers, ledger)
+        if bettering is not None:
+            return bettering
     bears_out = bears_out or _her_reader()
     facts = await asyncio.to_thread(what_she_has_to_go_on, hers, ledger)
     read = await thinks(facts, THE_QUESTION, WhatSheSetsOut)
@@ -565,24 +572,39 @@ async def see_whether_it_is_so(project_id: str, thinks: Thinks, *, ledger: Proje
 
 async def objectives_of_hers(hers: HerOwnTime, doers: Doers, thinks: Thinks, *, ledger: ProjectLedger | None = None,
                              bears_out: BearsOut | None = None) -> list[Option]:
-    """What she could do of what she set out to do: its next steps, thinking it over, or seeing whether it is done; and where
-    nothing stands, setting out on something, if there is something she wants to."""
-    ledger = ledger or get_ledger()
-    project = standing(ledger)
-    if project is not None and project.measured:
-        # By what has come since, and with no model asked, it may be done, or its steps changed, or ended.
-        from core.agency.bettering_herself import settled
+    """What she could do of all she set out to do: the next steps of each, thinking it over, or seeing whether it is done;
+    and where there is nothing she can do of any now, setting out on something, if there is something she wants to.
 
-        if await asyncio.to_thread(settled, project, hers, ledger):
-            project = standing(ledger)
+    There was one at a time until 30 November 2026. One that waits, for Bryan's word or for what it is measured by to come,
+    can wait for weeks, and she could set out on nothing else. How many there are has no bound of its own: one more is set
+    out on only where the rest all wait."""
+    ledger = ledger or get_ledger()
+    out: list[Option] = []
+    for project in await asyncio.to_thread(all_standing, ledger):
+        if project.measured:
+            # By what has come since, and with no model asked, it may be done, or its steps changed, or ended.
+            from core.agency.bettering_herself import settled
+
+            if await asyncio.to_thread(settled, project, hers, ledger):
+                now = ledger.get(project.project_id)
+                if now is None or now.lifecycle not in STANDING:
+                    continue
+                project = now
+        out += await _of_one(project, doers, thinks, ledger, bears_out)
+    if out:
+        return out
+    ended, going = _ended(ledger), len(all_standing(ledger))
+    done = sum(p.lifecycle == Lifecycle.COMPLETED for p in ended)
+    return [Option("objective:new", "objective", "set out to bring about something of her own over the coming days, if there is something she wants to",
+                   f"{len(ended)} set out on before, {done} of them done" + (f"; {going} more that nothing can be done of now" if going else ""),
+                   known={"set_out": len(ended) / (len(ended) + 2.0), "done": done / max(1, len(ended)), "waiting": going / (going + 1.0)},
+                   drives={"competence": doers.asking("competence"), "curiosity": doers.asking("curiosity")},
+                   cost_s=doers.cost_s.get("objective", 240.0), does=lambda: set_out(hers, thinks, ledger=ledger, bears_out=bears_out))]
+
+
+async def _of_one(project: Project, doers: Doers, thinks: Thinks, ledger: ProjectLedger, bears_out: BearsOut | None) -> list[Option]:
+    """What she could do now of one thing she set out to do; [] where it waits."""
     want = {"competence": doers.asking("competence"), "curiosity": doers.asking("curiosity")}
-    if project is None:
-        ended = _ended(ledger)
-        done = sum(p.lifecycle == Lifecycle.COMPLETED for p in ended)
-        return [Option("objective:new", "objective", "set out to bring about something of her own over the coming days, if there is something she wants to",
-                       f"{len(ended)} set out on before, {done} of them done", known={"set_out": len(ended) / (len(ended) + 2.0), "done": done / max(1, len(ended))},
-                       drives=want, cost_s=doers.cost_s.get("objective", 240.0),
-                       does=lambda: set_out(hers, thinks, ledger=ledger, bears_out=bears_out))]
     pid, of_it = project.project_id, f"what she set out to do, {_short(project.thesis, 80)}"
     finished = sum(1 for m in project.milestones if m.completed_at is not None)
     known = {"done": finished / max(1, len(project.milestones)), "revised": len(project.revisions) / (len(project.revisions) + 2.0)}
