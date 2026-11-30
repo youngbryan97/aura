@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import secrets
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -648,6 +649,8 @@ class _Game:
     judged: list[tuple[str, str, int]] = field(default_factory=list)
     #: Her judgements of this game as it goes, each turn's against the rest (core/agency/her_judgement_as_it_goes.py).
     judgement: Any = None
+    #: Which game it is, the same one when it is taken up again.
+    instance: str = ""
     #: Whether she put the game down, hers and owed to nobody, for something else.
     put_down: bool = False
     #: Whether she is back from something else she went off to while the game waited: she looks before she moves.
@@ -787,13 +790,15 @@ async def play_pieces_by_kind(seat: Seat, look: Look, click: Click, *, seconds: 
         went_wrong, they_answered = prior.went_wrong, prior.they_answered
     went_wrong = went_wrong if went_wrong is not None else WhatFailedWhere()
     they_answered = they_answered if they_answered is not None else WhatTheyAnsweredWhere()
+    this = (prior.instance if prior is not None else "") or secrets.token_hex(4)
     try:
         with at_a_board():
             came = await _play(seat, look, click, seconds=seconds, say=say, thinks_s=thinks_s, learned=learned,
                                rehearsing=rehearsing, pool=pool, clock=clock, search=search, borrow=borrow,
                                the_moves=the_moves, went_wrong=went_wrong, ponder_pool=ponder_pool,
                                they_answered=they_answered, prepared=prepared, held=held, endings=endings,
-                               map_pool=map_pool, read_end=read_end, session=session, still_hers=still_hers)
+                               map_pool=map_pool, read_end=read_end, session=session, still_hers=still_hers,
+                               instance=this)
     finally:
         # Nothing worked out for this game goes on after it, however it ended.
         map_pool.stop()
@@ -815,7 +820,7 @@ async def play_pieces_by_kind(seat: Seat, look: Look, click: Click, *, seconds: 
     from core.agency.where_her_results_vary import POINTS
 
     points = POINTS.get(_as_an_ending(str(came.get("ended") or "")))
-    await it_ended(PLAYING, None if points is None else 2.0 * points - 1.0, str(came.get("ended") or ""))
+    await it_ended(PLAYING, None if points is None else 2.0 * points - 1.0, str(came.get("ended") or ""), instance=this)
     came["rehearsal"] = rehearsing.rehearsal
     # Where no rehearsal of the game has begun, as in a first game of a world before her model has one, there is
     # nothing to keep where she was shown wrong beside.
@@ -992,7 +997,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 ponder_pool: Any = None, they_answered: WhatTheyAnsweredWhere | None = None,
                 prepared: Any = None, held: Any = None, endings: Any = None, map_pool: Any = None,
                 read_end: EndReading | None = None, session: BoardSession | None = None,
-                still_hers: Callable[[], bool] | None = None) -> dict[str, Any]:
+                still_hers: Callable[[], bool] | None = None, instance: str = "") -> dict[str, Any]:
     from core.agency.searching_by_kind import Found
     from core.cognition.when_the_situation_decides import nothing_to_decide
 
@@ -1024,7 +1029,8 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                      believed=Position(cells=dict(start), turn=FIRST, unmoved=frozenset(start)),
                      played=the_moves if the_moves is not None else [],
                      went_wrong=went_wrong if went_wrong is not None else WhatFailedWhere(),
-                     they_answered=they_answered if they_answered is not None else WhatTheyAnsweredWhere())
+                     they_answered=they_answered if they_answered is not None else WhatTheyAnsweredWhere(),
+                     instance=instance)
         tell("Two sides facing each other on a board. I'll take the side nearest me, find out how the pieces move by "
              "picking them up and watching, and search my moves.")
         # Who goes first: the other side, if it moves while she waits.
@@ -2300,7 +2306,7 @@ async def _at_her_turn(game: _Game, found: Any, spare_s: float, of_s: float,
     from core.runtime.work_somebody_asked_for import under_way
 
     if game.judgement is None:
-        game.judgement = HerJudgement(PLAYING)
+        game.judgement = HerJudgement(PLAYING, instance=game.instance)
     score, unsteady = float(getattr(found, "score", 0) or 0), float(getattr(found, "unsteady", 0) or 0)
     deciding = getattr(found, "move", None) is not None and not getattr(found, "mate", False)
 

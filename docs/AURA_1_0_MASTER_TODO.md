@@ -9203,7 +9203,8 @@ needs her 27B free (her app down, or her app's own influence trials).
       restarts too. What part each faculty played in an outcome is not known, since nothing is decided without one of
       them to see.
     - 14, telling tasks apart. A concern, a pause, a plan and a held place can say which one of their sort they are.
-      No caller says so yet.
+      What she said she would do does, and a board game, which is the same game when it is taken up again. What she does
+      in steps does not yet, so how she goes about it cannot be planned.
     - 28, a model that can be replaced. What her model's views have been worth is kept by which model gave them. What
       else is learned of it is not yet checked.
     - 34, finding why. A kind of thing is a cause where it fails more than the rest do, and the change in how an act is
@@ -9263,6 +9264,10 @@ needs her 27B free (her app down, or her app's own influence trials).
     kept. What somebody stops stays stopped (`tests/test_her_own_work_holds_nothing_else_back.py`). Left: seen live. F22
     waits on this too. She had been asked four times whether she would set out on something, the last on 28 November, and
     said no both times her answer was kept.
+  - Open: what she says unasked, as when she tells somebody what she found, is not read for what she says she will do,
+    so nothing she says there is begun. All of it goes through `core/conversation/said_unasked.py`. Every one of the 239
+    examples her reader of it was fitted on answers somebody. Examples that answer nobody come first, with what it reads
+    of them measured on her cortex's family as the rest were.
   - Found on 30 November, and open: whether a turn has read what somebody else wrote is not known to what asks it.
     Nothing but its tests opens a turn's record (`core/security/content_provenance.py` `turn_scope`). So what a turn's
     own tasks and threads read is not on it, and neither what checks AppleScript nor what checks a change to her source

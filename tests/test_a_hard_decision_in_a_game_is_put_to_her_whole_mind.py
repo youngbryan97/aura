@@ -9,6 +9,7 @@ module itself too".
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 
@@ -143,3 +144,48 @@ def test_the_time_to_spare_at_a_hard_decision_is_no_more_than_any_look_may_take_
     # Where less is left than that, what is left is what she has.
     assert playing._time_to_spare(110.0, 5.0, 20, 5.0) == 10.0
     assert playing._time_to_spare(50.0, 5.0, 20, 5.0) < 0
+
+
+# ── which game it is ────────────────────────────────────────────────────────
+
+
+def test_a_pause_in_a_game_and_what_stands_out_in_it_are_of_that_game(her_pause) -> None:
+    paused_at, _told = her_pause
+    game = playing._Game(learned=None, believed=None, instance="this game")  # type: ignore[arg-type]
+    for unsteady in (*(int(one) for one in CALM), 90):
+        asyncio.run(playing._at_her_turn(game, Found(Move((1, 0), (2, 0)), 30, 12, 1000, [], unsteady=unsteady), 30.0, 300.0,
+                                         lambda _s: None, lambda _l: None))
+    assert {pause.instance for pause in paused_at} == {"this game"}
+    assert paused_at[-1].concern.kind == "a hard decision" and paused_at[-1].concern.instance == "this game"
+
+
+def test_each_game_is_its_own_and_one_taken_up_again_is_the_same(monkeypatch) -> None:
+    """What she planned of one is judged by how that one ended, and is no plan of the next."""
+    played, over = [], []
+
+    async def play(*_how, instance="", **_more):
+        played.append(instance)
+        return {"ended": "won", "moves": 4, "theirs": 3}
+
+    async def ended(task, worth, what="", *, instance=""):
+        over.append((task, instance))
+
+    monkeypatch.setattr(playing, "_play", play)
+    monkeypatch.setattr(middle, "ended", ended)
+
+    async def never(*_how, **_more):
+        raise AssertionError("nothing is looked at here")
+
+    def a_game(session=None):
+        seat = SimpleNamespace(start={}, rows=8, columns=8)
+        asyncio.run(playing.play_pieces_by_kind(seat, never, never, seconds=1.0, session=session))
+
+    a_game()
+    a_game()
+    assert len(set(played)) == 2 and all(played)
+    kept = playing.BoardSession()
+    a_game(kept)
+    kept.game = playing._Game(learned=None, believed=None, instance=played[-1])  # type: ignore[arg-type]
+    a_game(kept)
+    assert played[3] == played[2] and len(set(played)) == 3
+    assert over == [(playing.PLAYING, one) for one in played]

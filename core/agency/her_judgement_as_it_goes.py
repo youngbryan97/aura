@@ -76,6 +76,8 @@ class HerJudgement:
     """Her judgements of one task as it goes."""
 
     task: str
+    #: Which one of its sort it is, so that her plan of it and her pauses in it are of this one.
+    instance: str = ""
     unsteadiness: list[float] = field(default_factory=list)
     falls: list[float] = field(default_factory=list)
     last: float | None = None
@@ -117,7 +119,7 @@ class HerJudgement:
                 + (f"her look at what she is to decide is unsteady: its answer moved by {reading.unsteady:.0f} as "
                    f"she looked further, far more than her looks in this have."
                    if reading.hard else f"her look says {reading.value:.0f}."))
-        return Concern(what=what, kind="a surprise" if reading.surprise else "a hard decision", task=self.task,
+        return Concern(what=what, kind="a surprise" if reading.surprise else "a hard decision", task=self.task, instance=self.instance,
                        situation={**dict(situation or {}), "judged": reading.value}, has_s=has_s)
 
     async def at_a_judgement(self, value: float, unsteady: float, *, has_s: float, of_s: float, situation: str,
@@ -144,5 +146,5 @@ class HerJudgement:
         known = {**reading.known, "spare": max(0.0, min(1.0, has_s / of_s)) if of_s > 0 else 0.0}
         pause = Pause(self.task, situation, has_s=has_s, concern=self.concern(reading, has_s=has_s, situation=details),
                       offered=tuple(offered), known=known, put_down=put_down, holds_her_hands=holds_her_hands,
-                      next=then)
+                      next=then, instance=self.instance)
         return reading, await at_a_pause(pause, say=say)
