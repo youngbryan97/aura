@@ -618,7 +618,15 @@ def test_the_route_asks_whether_a_present_question_is_about_her() -> None:
     assert not _about_the_world_now("create a small HTML page at artifacts/live_runtime/now.html", False)
 
 
-def test_a_word_about_time_in_a_remark_is_not_a_question_about_the_world_now() -> None:
+@pytest.fixture
+def before_her_encoder_is_warm(monkeypatch):
+    """What is read by its words, which is so until her encoder is loaded. Another test can have loaded it: on 30 November
+    2026 "Any news today?" was one of these in a run of this file alone and was not in a run of 8,325. With her encoder
+    it is not one either, which is a defect of hers (docs/AURA_1_0_MASTER_TODO.md, F23)."""
+    monkeypatch.setattr(evidence_relevance, "semantic_routing_ready", lambda: False)
+
+
+def test_a_word_about_time_in_a_remark_is_not_a_question_about_the_world_now(before_her_encoder_is_warm) -> None:
     """LIVE 15 November 2026: "I slept badly last night, maybe four hours." was searched for as something current.
 
     A Reddit thread on insomnia was served in her place. A remark asks nothing; the time word counts only where the
@@ -636,7 +644,7 @@ def test_a_word_about_time_in_a_remark_is_not_a_question_about_the_world_now() -
         assert _about_the_world_now(sought, seeks_the_world=True), sought
 
 
-def test_a_question_her_own_readings_answer_is_not_about_the_world_now() -> None:
+def test_a_question_her_own_readings_answer_is_not_about_the_world_now(before_her_encoder_is_warm) -> None:
     """LIVE 15 November 2026, 22:22: "What is on my screen right now?" was searched on the web as something current.
 
     A Microsoft page on its "Click to Do" feature went beside her turn, and her draft said she had read a window

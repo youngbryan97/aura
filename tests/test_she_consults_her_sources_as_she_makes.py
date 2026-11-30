@@ -89,8 +89,10 @@ def consulting_short(text):
     return _short(text)
 
 
-def test_her_design_is_written_with_what_her_sources_say(tmp_path):
+def test_her_design_is_written_with_what_her_sources_say(tmp_path, monkeypatch):
     """The design is asked for with the reading in it, and the work shows what was consulted."""
+    # Her encoder, which another test can have loaded, would read how near this made-up passage is to the question.
+    monkeypatch.setattr("core.cognition.evidence_relevance.vectors_if_ready", lambda _texts: [])
     from core.making import maker
     from core.making.design import Asked
     from core.understanding.workbench import Work

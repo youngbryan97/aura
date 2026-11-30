@@ -9236,7 +9236,9 @@ needs her 27B free (her app down, or her app's own influence trials).
     On the 29th "for anything else, ask permission" was of devices and networks that are not his, and it was taken to be
     of any act beyond her files.
     - For her own ends and Bryan's, she now does anything of hers without asking but go into a device or network she has
-      not been let into, or change the system. For somebody else who asks, what is beyond their request waits for him.
+      not been let into, or what cannot be told. Asked whether commands, installing software and other changes to the
+      system should need his yes, and told what that opens, he said they should not. What is blocked outright stays so.
+      For somebody else who asks, what is beyond their request waits for him.
       She can ask from anywhere in her, of one act once, and does not ask again where he says no
       (`core/understanding/asking_him.py`).
     - What is asked about is a place, whichever skill goes there (`core/skills/where_it_goes.py`). A network is known by
@@ -9254,8 +9256,7 @@ needs her 27B free (her app down, or her app's own influence trials).
     - A turn with any call in it could begin nothing she said she would do. It now can where no call could have done it
       (`tests/test_where_a_use_of_a_skill_goes.py`, `tests/test_what_she_says_she_will_do_is_done.py`).
     - Such an act waits on a card that shows all of it, and is done once, as shown, if he confirms it at the Mac by Touch
-      ID or password (`tests/test_an_act_waits_for_his_word.py`). Left: each of these seen live; and whether commands and
-      installing things, which change the system, are his to be asked about at all.
+      ID or password (`tests/test_an_act_waits_for_his_word.py`). Left: each of these seen live.
   - Found live on 30 November, and mended: her own time did nothing for two hours. A program of her own, cut off as she
     was closed, was taken up for her when she was opened, and counted as work somebody had asked for. When her time for
     work of her own was over it was only waited for no longer, and it went on. So none of 45 looks at what she could do
@@ -9264,6 +9265,20 @@ needs her 27B free (her app down, or her app's own influence trials).
     kept. What somebody stops stays stopped (`tests/test_her_own_work_holds_nothing_else_back.py`). Left: seen live. F22
     waits on this too. She had been asked four times whether she would set out on something, the last on 28 November, and
     said no both times her answer was kept.
+  - Found live on 30 November, and mended: once her program was done she still did nothing on her own time, 128 looks
+    and no act in five hours. Her image model, about 10 GB of her own process, and her eyes, 3.7 GB, stay until she is
+    closed once they are used. With them she was at 51.6 GB of the 57.2 GB she may have. Past four fifths of it, all she
+    does in the background is put off, and nothing there gives any back. 47 GB of the machine's was free. They are let go
+    now when they are idle, as her language models are, and sooner where her own memory is what puts her off
+    (`tests/test_models_let_go_when_idle.py`). Left: seen live.
+  - Found on 30 November, and open: what her encoder reads live is not what is tested, since until it is loaded the same
+    questions are read by their words. "Any news today?" is about the world now by its words and is not with her encoder,
+    so live it is not looked up. Of 24 invented questions about the world now, 14 are read so, and of 28 that are not,
+    none is. On a second 16 and 18 it is 8, and two. Nine more examples of it and eight more of the rest made it worse:
+    10 and none, and 7 and none. "Research three climate articles, summarize them in Google Docs, and give your opinion."
+    can be carried out on the desktop by its words, and not with her encoder. Three tests of the first reading, and one
+    of her design read with her sources, failed in a run of 8,325 where another test had loaded it. They say now that it
+    is not loaded.
   - Open: what she says unasked, as when she tells somebody what she found, is not read for what she says she will do,
     so nothing she says there is begun. All of it goes through `core/conversation/said_unasked.py`. Every one of the 239
     examples her reader of it was fitted on answers somebody. Examples that answer nobody come first, with what it reads

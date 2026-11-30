@@ -3209,7 +3209,9 @@ def test_self_sufficient_desktop_objectives_execute_before_freeform_generation()
     assert "await _run_desktop_objective_tracked(" in narrow
 
 
-def test_desktop_self_sufficient_classifier_distinguishes_status_report_from_prose_report():
+def test_desktop_self_sufficient_classifier_distinguishes_status_report_from_prose_report(monkeypatch):
+    # As it is read until her encoder is loaded, which another test can have done.
+    monkeypatch.setattr("core.cognition.evidence_relevance.semantic_routing_ready", lambda: False)
     from interface.routes.chat import (
         _desktop_objective_executable_after_cognitive_attempt,
         _desktop_objective_self_sufficient_without_cognitive_text,

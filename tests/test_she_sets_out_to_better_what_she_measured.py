@@ -68,13 +68,18 @@ async def _never(*_asked, **_how):
     raise AssertionError("her model was asked")
 
 
-def _options(her, ledger):
+def _offered(her, ledger):
     return asyncio.run(objectives.objectives_of_hers(her, her.doers, _never, ledger=ledger, bears_out=lambda *_: pytest.fail("her reader was asked")))
+
+
+def _options(her, ledger):
+    """What she could do of what she set out on. While it all waits, setting out on something else is offered beside it."""
+    return [option for option in _offered(her, ledger) if option.id != "objective:new"]
 
 
 def _take(her, ledger):
     """Take what she is offered of it, and what came of it."""
-    option = _options(her, ledger)[0]
+    option = _offered(her, ledger)[0]
     return asyncio.run(option.does())
 
 
@@ -113,6 +118,7 @@ def test_it_is_measured_afresh_changed_to_the_next_cause_and_done_by_what_is_mea
     fresh, _ = _as_settled(ledger)
     her.choices += _choices("carry_on", [True] * (fresh - 1), start=her.now + 1.0)
     assert fresh > 10 and _options(her, ledger) == [] and her.worked == []
+    assert [option.id for option in _offered(her, ledger)] == ["objective:new"], "what it waits for can be weeks of her acts"
     her.choices += _choices("carry_on", [False], start=her.now + fresh)
     her.now += 1000.0
     _take(her, ledger)
