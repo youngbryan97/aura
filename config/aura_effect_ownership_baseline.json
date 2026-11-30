@@ -3409,14 +3409,6 @@
       "scope": "<module>.PrivatePhenomenology._sync_write_pruned_reflections"
     },
     {
-      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().append_text",
-      "canonical_owner": false,
-      "category": "file_write_gateway",
-      "count": 1,
-      "path": "core/agency/projects.py",
-      "scope": "<module>.ProjectLedger._record_event"
-    },
-    {
       "callee": "<file_write_gateway>.ensure_directory",
       "canonical_owner": false,
       "category": "file_write_gateway",
@@ -17730,6 +17722,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "3d67a8810952b367bbda3022e04f55bf53b0981091cb1b3265769d1a56d032f9",
+  "inventory_sha256": "22bda106b08d293cbc6c4b50e877ec7c9cda072252fb0bb16843881bdabf8b94",
   "schema_version": 1
 }
