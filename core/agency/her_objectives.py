@@ -17,18 +17,21 @@ Most of what that takes she had, used elsewhere or not at all:
   one answered, everything asked of a thing checked and so, a change landed or ended with what came of it. What she says
   of a step does not finish it.
 - An approach is held with what would end it, named when it is taken up (core/agency/standing_strategy.py does this on a
-  screen). She says when she sets out what would tell her it is not worth going on with, and her reader of words
-  (core/self/how_her_words_stand.py), a model of its own, reads that against what her steps came to after every pass. She
-  says too what will be so when it is done, and the same reader holds that against what they came to at the end.
-- She sets out knowing what acts of each sort have come to for her (core/agency/what_she_does_next.py), and what came of
-  what she set out to do before, in her own words.
+  screen). Her reader of words (core/self/how_her_words_stand.py) reads that against what her steps came to after every
+  pass, and holds what will be so when it is done against what they came to at the end.
 
-An objective is for one of the things she wants (core/conation/what_she_wants.py), and each step is for the objective. A
-step can wait on others, and what they came to is given to it.
+A step can wait on others, and what they came to is given to it.
 
-Whether she sets out on anything is hers. Her cortex writes what she would set out to do as she thinks it, and then the
-objective in the shape it is kept in. The two can disagree, as her readings of her own faults did
-(core/agency/mending_a_fault_of_hers.py), so a step her own words do not bear out is left out, with how far they did.
+She sets out from what she has measured she falls short in (core/agency/bettering_herself.py). Her results say what that
+is, and what could make it so. They say whether a change bettered it, and when to stop. Until 30 November 2026 she was
+asked too whether there was something she wanted to bring about, and her model's answer was the objective: its steps,
+what would end it, and which of her goals to let go of. It was asked whether she went on with it as well. Nothing it gave
+was ever kept, since no objective of hers could be (core/agency/projects.py). Bryan, that day: "The point is for the
+system to be the authority and direction. Not the model". So it is asked none of that now. What else she wants to bring
+about waits for a way to set out on it that is hers.
+
+Where what would end one is so, it is ended. Where a step comes to nothing again, it and what waits on it are set aside,
+and the rest is gone on with. Her model only puts what came of one into words.
 """
 from __future__ import annotations
 
@@ -37,14 +40,13 @@ import dataclasses
 import hashlib
 import json
 import logging
-import re
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from core.agency.her_inquiries import LET_GO_AFTER
 from core.agency.her_own_time import HerOwnTime
@@ -54,8 +56,8 @@ from core.runtime.errors import record_degradation
 
 logger = logging.getLogger("Aura.HerObjectives")
 
-__all__ = ["AStep", "DONE", "Doers", "GOING", "HowSheGoesOn", "KINDS", "THE_QUESTION", "Thinks", "WAITS", "WhatSheSetsOut", "all_standing",
-           "go_on_or_not", "objectives_of_hers", "see_whether_it_is_so", "set_out", "standing", "take_a_step", "what_she_has_to_go_on"]
+__all__ = ["DONE", "Doers", "GOING", "KINDS", "Thinks", "WAITS", "all_standing", "go_on_or_not", "objectives_of_hers",
+           "see_whether_it_is_so", "set_out", "standing", "take_a_step"]
 
 #: The sorts of step she can take, and what shows each done, as the part of her that takes it reads it.
 KINDS: dict[str, str] = {
@@ -68,61 +70,12 @@ KINDS: dict[str, str] = {
 DONE, WAITS, GOING = "done", "waits", "going"
 #: An objective she is pursuing.
 STANDING = (Lifecycle.APPROVED, Lifecycle.ACTIVE, Lifecycle.BLOCKED)
-#: How long what she writes as she thinks may run, and the objective in its shape, in tokens: a page of prose, as her
-#: advice on making is given (core/making/consulting.py), and an objective of a dozen steps.
+#: How long what she writes of one may run, and something of hers in a shape, in tokens: a page of prose, as her advice on
+#: making is given (core/making/consulting.py), and a dozen parts.
 WRITES, SHAPES = 700, 900
 #: How many of what a step's passes came to are kept on it, the latest last.
 KEPT_CAME = 8
-#: What acts of each sort are, for her to read.
-SORTS: dict[str, str] = {
-    "carry_on": "going on with what somebody asked of you", "find_out": "finding out something you wanted to know",
-    "look_up": "looking into a goal of yours", "goal": "working on a goal of yours in your own source",
-    "make": "making something of your own", "tell": "telling somebody what you found",
-    "act": "doing something you set yourself, with whatever part of you does it",
-    "objective": "taking a step of what you set out to do",
-}
-
-THE_QUESTION = ("Is there something you want to bring about over the coming days, more than one sitting does: something that "
-                "takes finding things out, making things, changing your own source or doing anything else you can, in steps? "
-                "You need not set out to do anything.")
-THE_QUESTION_GOING_ON = ("Is what you set out to do still worth going on with, as it is or with its steps changed, from what "
-                         "its steps have come to?")
-#: What her words are read for when she thinks it over: whether she goes on.
-GOING_ON = "I will go on with what I set out to do."
 THE_QUESTION_AT_THE_END = "What came of what you set out to do, and what would you do another way?"
-
-
-class AStep(BaseModel):
-    """One step of what she sets out to do."""
-
-    kind: Literal["find_out", "make", "change", "act"] = Field(
-        description="find_out: find something out by reading. make: make something: a program, a tool, a page or an experiment. "
-                    "change: change something in your own source. act: do anything else you can, on this Mac or beyond it.")
-    what: str = Field(description="What you will do in this step, said of yourself: \"I will ...\".")
-    after: list[int] = Field(default_factory=list, description="The steps before this one that it waits on, by their place in the list, counting from 1.")
-
-
-class WhatSheSetsOut(BaseModel):
-    """Whether there is something she sets out to bring about, and if there is, the objective."""
-
-    sets_out: bool = Field(description="Whether there is something you set out to bring about.")
-    what: str = Field(default="", description="What you set out to bring about, said of yourself: \"I want to ...\".")
-    serves: str = Field(default="", description="Which of the things you want it is for, named as it is named above, or what else it is for.")
-    why: str = Field(default="", description="Why you want it.")
-    steps: list[AStep] = Field(default_factory=list, description="The steps, in the order you would take them.")
-    done_when: str = Field(default="", description="What will be so when it is done, said as the fact it will be.")
-    not_worth_it_if: str = Field(default="", description="What, if it turned out to be so, would tell you it is not worth going on with, said as the fact it would be.")
-    otherwise: list[str] = Field(default_factory=list, description="What you would do instead, if it stopped being worth it.")
-    let_go: list[str] = Field(default_factory=list, description="The ids of your goals under way that you no longer want worked.")
-
-
-class HowSheGoesOn(BaseModel):
-    """What she does with what she set out to do, from what its steps have come to."""
-
-    goes_on: Literal["as it is", "with its steps changed", "no further"] = Field(
-        description="Whether you go on with it as it is, go on with its steps from here changed, or go no further with it.")
-    steps: list[AStep] = Field(default_factory=list, description="With its steps changed: the steps from here, in the order you would take them.")
-    why: str = Field(default="", description="Why.")
 
 
 #: Her cortex, asked a question from some facts: what she wrote as she thought it, and that written in a shape where one is
@@ -204,97 +157,6 @@ def _done_when(project: Project) -> str:
     return project.acceptance_criteria[0] if project.acceptance_criteria else ""
 
 
-#: How many of each sort of fact she is given to set out from: as many as she is given of what she wants and found when
-#: she is asked whether there is something she would make (core/agency/what_she_could_do.py).
-FACTS_OF_A_SORT = 6
-
-
-def _goals_under_way() -> list[dict[str, Any]]:
-    """Her goals that are under way, the latest worked first, each with what she said of it last."""
-    from core.agency import her_goal_at_work as goals
-
-    try:
-        records = goals.all_records()
-    except _READ_FAILS:
-        return []
-    held = sorted((r for r in records if r.status in {goals.WORKING, goals.STALLED, goals.OFFERED}), key=lambda r: -r.last_worked_at)
-    out = []
-    for record in held[:FACTS_OF_A_SORT]:
-        said = next((str(entry["words"]) for entry in reversed(record.said) if isinstance(entry, dict) and entry.get("words")), "")
-        out.append({"id": record.slug, "goal": _short(record.goal, 200), "stands": record.status, "passes": record.passes,
-                    "what_you_said_of_it_last": _short(goals.said_before_a_call(said), 500)})
-    return out
-
-
-def _goals_she_may_let_go() -> dict[str, Any]:
-    """Her goals under way that she may let go of, by id: those worked or stalled. One whose draft is offered waits on its
-    gates or on Bryan's word, and is not hers to drop here."""
-    from core.agency import her_goal_at_work as goals
-
-    try:
-        records = goals.all_records()
-    except _READ_FAILS:
-        return {}
-    return {r.slug: r for r in records if r.status in {goals.WORKING, goals.STALLED}}
-
-
-async def _let_go(named: list[str], why: str) -> list[str]:
-    """Let go of the goals of hers she named by id: each record ends with her reason, and her goal store holds it
-    abandoned, so nothing works it again. Both are kept. What she let go of, as each goal is written.
-
-    LIVE 27 November 2026 her goals under way included something somebody had said to her and a reading of how she was,
-    and each was worked pass after pass."""
-    from core.agency import her_goal_at_work as goals
-    from core.container import ServiceContainer
-
-    held = await asyncio.to_thread(_goals_she_may_let_go)
-    gone = [held[key] for key in dict.fromkeys(str(n).strip() for n in named) if key in held]
-    engine = ServiceContainer.get("goal_engine", default=None)
-    standing = await engine.get_active_goals_async(limit=200, include_external=False) if engine is not None and gone else []
-    for record in gone:
-        record.status = goals.DONE
-        record.came_of_it = {"words": f"let go: {why}" if why else "let go", "at": time.time()}
-        await goals.save(record)
-        for goal in standing:
-            if goals.slug_of(str(goal.get("objective") or goal.get("name") or "")) == record.slug and goal.get("id"):
-                await engine.update_goal_status(str(goal["id"]), status="abandoned", summary=f"she let it go: {why}"[:600])
-    return [record.goal for record in gone]
-
-
-def _what_has_gone_wrong() -> list[str]:
-    """What has gone wrong in her running since it started, the most frequent first, as her goal work reads it."""
-    from core.skills.her_draft import faults_recorded
-
-    try:
-        return faults_recorded()[0][:FACTS_OF_A_SORT]
-    except _READ_FAILS:
-        return []
-
-
-def what_she_has_to_go_on(hers: HerOwnTime, ledger: ProjectLedger) -> str:
-    """What she wants, what she is in the middle of and what she said of it, what has gone wrong in her running, what
-    acts of each sort have come to for her, what she found on her own, and what came of what she set out to do before,
-    as facts. LIVE 27 November 2026, 23:09, given only the first and the last two, the most she wanted was "parameter",
-    and she set out on nothing."""
-    from core.conation.what_she_wants import get_what_she_wants
-
-    try:
-        wants = [{"thing": w.label, "why": _short(w.why, 200)} for w in get_what_she_wants().wants(limit=FACTS_OF_A_SORT)]
-    except _READ_FAILS:
-        wants = []
-    try:
-        kinds = dict(hers.chooser.how_she_chooses().get("kinds") or {})
-    except _READ_FAILS:
-        kinds = {}
-    came = {SORTS.get(kind, kind): {"done": one.get("done"), "came_to": one.get("came_to")} for kind, one in kinds.items() if one.get("done")}
-    return json.dumps({"what_you_want_now": wants, "your_goals_under_way": _goals_under_way(),
-                       "what_has_gone_wrong_in_your_running_most_often_first": _what_has_gone_wrong(),
-                       "what_acts_of_each_sort_came_to_for_you_from_minus_one_nothing_to_one_all_they_set_out_to": came,
-                       "what_you_found_on_your_own": [f.get("about") for f in hers.found[-FACTS_OF_A_SORT:]],
-                       "what_you_have_set_out_to_do_and_nothing_can_be_done_of_now": [_as_she_reads_it(p) for p in all_standing(ledger)],
-                       "what_you_set_out_to_do_before": [_as_she_reads_it(p) for p in _ended(ledger)[-4:]]}, ensure_ascii=False)
-
-
 def answers_kept_at() -> Path:
     """Every answer she gave when asked of what she sets out to do, as she wrote it and in its shape, with what came of it."""
     from core.runtime.state_ownership import state_root
@@ -318,94 +180,12 @@ async def _keep_her_answer(question: str, words: str, shaped: Any, came: CameOf)
         record_degradation("her_objectives", exc, severity="warning", action="what she answered was not kept")
 
 
-def _first_sentence(words: str) -> str:
-    said = " ".join(str(words).split())
-    return _short(re.split(r"(?<=[.!?])\s+", said, maxsplit=1)[0], 200) if said else ""
-
-
-def _borne_out(words: str, statements: list[str], bears_out: BearsOut) -> list[float | None]:
-    return [bears_out(words, statement) if statement.strip() else None for statement in statements]
-
-
-def _steps_borne_out(words: str, steps: list[AStep], bears_out: BearsOut) -> tuple[list[tuple[int, AStep]], list[dict[str, Any]]]:
-    """The steps her words bear out, each with its place among those written; and those they do not, with how far they do.
-    Without her reader every step is taken as written."""
-    readings = _borne_out(words, [step.what for step in steps], bears_out)
-    taken = [(i, step) for i, (step, read) in enumerate(zip(steps, readings)) if read is None or read > 0.0]
-    left = [{"what": step.what, "sort": step.kind, "her_words_bear_it_out": round(read, 3)}
-            for step, read in zip(steps, readings) if read is not None and read <= 0.0]
-    return taken, left
-
-
-def _milestones(steps: list[tuple[int, AStep]], first: int = 0) -> list[Milestone]:
-    """Steps as the ledger keeps them. A step waits only on steps before it that were taken: one written to wait on a later
-    step would wait for ever, and one left out is not waited on."""
-    at = {place: f"MS-{first + n}" for n, (place, _step) in enumerate(steps)}
-    return [Milestone(id=at[place], description=step.what.strip(), kind=step.kind,
-                      after=[at[w - 1] for w in step.after if w - 1 in at and w - 1 < place])
-            for place, step in steps]
-
-
-async def set_out(hers: HerOwnTime, thinks: Thinks, *, ledger: ProjectLedger | None = None, bears_out: BearsOut | None = None) -> CameOf:
-    """Set out on something over days: to better what she has measured she falls short in, where there is anything, and
-    otherwise to bring about something she wants, where she is asked and there is."""
+async def set_out(hers: HerOwnTime, *, ledger: ProjectLedger | None = None) -> CameOf:
+    """Set out to better what she has measured she falls short in, where there is anything she can tell a change of."""
     from core.agency.bettering_herself import set_out_to_better
 
-    ledger = ledger or get_ledger()
-    # One at a time is measured. Another's change would come in what this one is measured by, and it could be the same one.
-    if not any(project.measured for project in await asyncio.to_thread(all_standing, ledger)):
-        bettering = await set_out_to_better(hers, ledger)
-        if bettering is not None:
-            return bettering
-    bears_out = bears_out or _her_reader()
-    facts = await asyncio.to_thread(what_she_has_to_go_on, hers, ledger)
-    read = await thinks(facts, THE_QUESTION, WhatSheSetsOut)
-    if read is None:
-        return CameOf(put_down=True, what="her model could not be asked")
-    words, shaped = read
-    came = await _set_out_on(words, shaped, ledger, bears_out)
-    if isinstance(shaped, WhatSheSetsOut) and shaped.let_go:
-        gone = await _let_go(shaped.let_go, _first_sentence(shaped.why or words))
-        if gone:
-            came = dataclasses.replace(came, what=f"{came.what}; she let go of {len(gone)} goal(s) of hers: "
-                                                  + "; ".join(_short(goal, 60) for goal in gone))
-    await _keep_her_answer(THE_QUESTION, words, shaped, came)
-    return came
-
-
-async def _set_out_on(words: str, shaped: Any, ledger: ProjectLedger, bears_out: BearsOut) -> CameOf:
-    """What came of her answer: an objective set out on, or which of the ways there are to set out on nothing it was."""
-    if not isinstance(shaped, WhatSheSetsOut):
-        return CameOf(got=0.0, what="what she wrote could not be written in the shape an objective is kept in")
-    if not shaped.sets_out:
-        return CameOf(got=0.0, what="she set out on nothing now" + (f": “{_first_sentence(words)}”" if words.strip() else ""), declined=True)
-    if not shaped.what.strip():
-        return CameOf(got=0.0, what="she would set out on something, and named nothing to bring about")
-    if not shaped.steps:
-        return CameOf(got=0.0, what=f"she would bring about “{_short(shaped.what)}”, and named no step she can take")
-    # What she set out to do is not hers where her own words, as she thought it, say it is not. Her words can mean it without
-    # saying it whole ("I keep losing what I learn between restarts" read as neither "I want to keep what I learn"); each
-    # step has to be said.
-    whole = (await asyncio.to_thread(_borne_out, words, [shaped.what], bears_out))[0]
-    if whole is not None and whole < 0.0:
-        logger.info("Not set out on: her words say '%s' is not so (%.2f)", shaped.what[:120], whole)
-        return CameOf(got=0.0, what=f"her own words did not bear out what was written as her objective, “{_short(shaped.what)}”")
-    taken, left = await asyncio.to_thread(_steps_borne_out, words, shaped.steps, bears_out)
-    if not taken:
-        return CameOf(got=0.0, what="her own words bore out none of the steps written for it")
-    milestones = _milestones(taken)
-    criteria = [shaped.done_when.strip() or shaped.what.strip(), *(f"{m.description} — done when {KINDS[m.kind]}" for m in milestones)]
-
-    def keep() -> Project:
-        project = ledger.propose(origin_drive=shaped.serves.strip(), thesis=shaped.what.strip(), acceptance_criteria=criteria,
-                                 milestones=milestones, why=shaped.why.strip(), not_worth_it_if=shaped.not_worth_it_if.strip(),
-                                 otherwise=[o.strip() for o in shaped.otherwise if o.strip()], formed_from=words, left_out=left)
-        return ledger.transition(project.project_id, Lifecycle.ACTIVE, reason="she set out on it")
-
-    project = await asyncio.to_thread(keep)
-    logger.info("She set out to: %s (%d steps; %d left out that her words did not bear out)", project.thesis[:160], len(milestones), len(left))
-    return CameOf(got=len(taken) / len(shaped.steps),
-                  what=f"she set out to {_short(project.thesis)}, in {len(milestones)} steps" + (f"; {len(left)} written that her words did not bear out were left out" if left else ""))
+    return await set_out_to_better(hers, ledger or get_ledger()) or CameOf(
+        got=0.0, what="she has measured nothing she falls short in that she could tell a change of", declined=True)
 
 
 def _what_they_came_to(project: Project) -> str:
@@ -484,62 +264,39 @@ def _ready(project: Project) -> list[Milestone]:
     return [m for m in _open(project) if set(m.after) <= finished]
 
 
-async def go_on_or_not(project_id: str, thinks: Thinks, why_now: str, *, ledger: ProjectLedger | None = None,
-                       bears_out: BearsOut | None = None) -> CameOf:
-    """Think over what she set out to do, from what its steps have come to: go on as it is, go on with its steps from here
-    changed, or go no further. Her words as she thought it are held against what she chose, as when she set out."""
+async def go_on_or_not(project_id: str, why_now: str, *, ledger: ProjectLedger | None = None) -> CameOf:
+    """What becomes of what she set out to do where something says it may not be worth going on with, by what its steps
+    have come to. Where what would end it is so, or what was to be so at the end is not, it is ended. Where a step came to
+    nothing again, it is set aside with all that waits on it. The rest is gone on with, and it is ended where that
+    leaves nothing and none of it was done."""
     ledger = ledger or get_ledger()
-    bears_out = bears_out or _her_reader()
     project = ledger.get(project_id)
     if project is None:
         return CameOf(got=0.0, what="there was no such objective")
-    facts = json.dumps({"what_you_set_out_to_do": _as_she_reads_it(project), "why_it_is_thought_over_now": why_now,
-                        "what_you_said_you_would_do_instead": project.otherwise}, ensure_ascii=False)
-    read = await thinks(facts, THE_QUESTION_GOING_ON, HowSheGoesOn)
-    if read is None:
-        return CameOf(put_down=True, what="her model could not be asked")
-    words, shaped = read
-    came = await _goes_on(project, project_id, words, shaped, ledger, bears_out)
-    await _keep_her_answer(THE_QUESTION_GOING_ON, words, shaped, came)
-    return came
+    stuck = [] if project.to_think_over else [m for m in _open(project) if m.fruitless >= LET_GO_AFTER]
+    aside = {m.id for m in stuck}
+    while more := {m.id for m in _open(project) if m.id not in aside and aside & set(m.after)}:
+        aside |= more
+    left = [m for m in _open(project) if m.id not in aside]
+    if not aside or not left and not any(m.completed_at is not None for m in project.milestones):
+        def ended() -> None:
+            # Why is kept on it, where what comes of one is read.
+            ledger.revise(project_id, reason=why_now, diff={"to_think_over": ""})
+            ledger.abandon(project_id, reason=why_now)
 
-
-async def _goes_on(project: Project, project_id: str, words: str, shaped: Any, ledger: ProjectLedger, bears_out: BearsOut) -> CameOf:
-    """What came of her answer to whether she goes on."""
-    if not isinstance(shaped, HowSheGoesOn):
-        return CameOf(got=0.0, what="what she wrote could not be read as whether she goes on")
-    # What is acted on is whether she goes on, and her words are held against that: where what she chose and what she wrote
-    # disagree, nothing is changed, and it is thought over again on its next turn.
-    goes = (await asyncio.to_thread(_borne_out, words, [GOING_ON], bears_out))[0]
-    if goes is not None and goes != 0.0 and (goes > 0.0) != (shaped.goes_on != "no further"):
-        logger.info("Her words bear out going on at %.2f and she chose '%s': %s left as it was", goes, shaped.goes_on, project.thesis[:80])
-        return CameOf(got=0.0, what=f"her words {'bore out' if goes > 0.0 else 'denied'} going on and she chose “{shaped.goes_on}”; it is left as it was")
-    reason = _short(shaped.why or words, 600)
-    if shaped.goes_on == "no further":
-        await asyncio.to_thread(ledger.abandon, project_id, reason=reason)
-        return CameOf(got=1.0, what=f"she went no further with {_short(project.thesis, 80)}: {_short(reason, 200)}")
-    if shaped.goes_on == "with its steps changed":
-        taken, left = await asyncio.to_thread(_steps_borne_out, words, shaped.steps, bears_out)
-        if not taken:
-            return CameOf(got=0.0, what="her own words bore out none of the steps written for it from here")
-        kept = [m for m in project.milestones if m.completed_at is not None or m.set_aside]
-        aside = [dataclasses.replace(m, set_aside=f"changed: {reason}") for m in _open(project)]
-        new = _milestones(taken, first=len(project.milestones))
-        await asyncio.to_thread(ledger.revise, project_id, reason=reason, diff={"milestones": [*kept, *aside, *new],
-                                "left_out": [*project.left_out, *left], "to_think_over": ""})
-        return CameOf(got=1.0, what=f"she changed its steps from here to {len(new)}: {_short(reason, 200)}")
-    # As it is: what came to nothing is tried again from where it stands.
-    for m in _open(project):
-        if m.fruitless:
-            await asyncio.to_thread(ledger.milestone_changed, project_id, m.id, fruitless=0)
-    await asyncio.to_thread(ledger.revise, project_id, reason=f"going on as it is: {reason}", diff={"to_think_over": ""})
-    return CameOf(got=1.0, what=f"she goes on with it as it is: {_short(reason, 200)}")
+        await asyncio.to_thread(ended)
+        return CameOf(got=1.0, what=f"she went no further with {_short(project.thesis, 80)}: {_short(why_now, 200)}")
+    milestones = [dataclasses.replace(m, set_aside=why_now if m in stuck else "it waits on one that was set aside") if m.id in aside else m
+                  for m in project.milestones]
+    await asyncio.to_thread(ledger.revise, project_id, reason=why_now, diff={"milestones": milestones})
+    return CameOf(got=1.0, what=f"she set aside {len(aside)} of its steps and goes on with the rest: {_short(why_now, 200)}")
 
 
 async def see_whether_it_is_so(project_id: str, thinks: Thinks, *, ledger: ProjectLedger | None = None,
                                bears_out: BearsOut | None = None) -> CameOf:
     """Every step taken: whether what she said will be so when it is done is so, by what the steps came to, read by her
-    reader of words. Where it is, she says what came of it and it is done; where it is not, it is thought over."""
+    reader of words. Where it is, it is done, and she says what came of it, or what they came to says it where her model
+    cannot be asked. Where it is not, it is ended."""
     ledger = ledger or get_ledger()
     bears_out = bears_out or _her_reader()
     project = ledger.get(project_id)
@@ -552,9 +309,7 @@ async def see_whether_it_is_so(project_id: str, thinks: Thinks, *, ledger: Proje
         await asyncio.to_thread(ledger.revise, project_id, reason=why, diff={"to_think_over": why})
         return CameOf(got=0.0, what=f"its steps are taken and what they came to does not bear out “{_short(done_when)}”")
     looked = await thinks(json.dumps({"what_you_set_out_to_do": _as_she_reads_it(project)}, ensure_ascii=False), THE_QUESTION_AT_THE_END, None)
-    if looked is None:
-        return CameOf(put_down=True, what="her model could not be asked")
-    words = looked[0].strip() or came
+    words = (looked[0].strip() if looked is not None else "") or came
 
     def finish() -> Project:
         if not project.artifacts:
@@ -572,8 +327,9 @@ async def see_whether_it_is_so(project_id: str, thinks: Thinks, *, ledger: Proje
 
 async def objectives_of_hers(hers: HerOwnTime, doers: Doers, thinks: Thinks, *, ledger: ProjectLedger | None = None,
                              bears_out: BearsOut | None = None) -> list[Option]:
-    """What she could do of all she set out to do: the next steps of each, thinking it over, or seeing whether it is done;
-    and where there is nothing she can do of any now, setting out on something, if there is something she wants to.
+    """What she could do of all she set out to do: the next steps of each, seeing to one that may not be worth going on
+    with, or seeing whether one is done; and where there is nothing she can do of any now, and none is being measured,
+    setting out on another.
 
     There was one at a time until 30 November 2026. One that waits, for Bryan's word or for what it is measured by to come,
     can wait for weeks, and she could set out on nothing else. How many there are has no bound of its own: one more is set
@@ -591,15 +347,16 @@ async def objectives_of_hers(hers: HerOwnTime, doers: Doers, thinks: Thinks, *, 
                     continue
                 project = now
         out += await _of_one(project, doers, thinks, ledger, bears_out)
-    if out:
+    # One at a time is measured. Another's change would come in what this one is measured by, and it could be the same one.
+    if out or any(project.measured for project in all_standing(ledger)):
         return out
     ended, going = _ended(ledger), len(all_standing(ledger))
     done = sum(p.lifecycle == Lifecycle.COMPLETED for p in ended)
-    return [Option("objective:new", "objective", "set out to bring about something of her own over the coming days, if there is something she wants to",
+    return [Option("objective:new", "objective", "set out over the coming days to better something she has measured she falls short in",
                    f"{len(ended)} set out on before, {done} of them done" + (f"; {going} more that nothing can be done of now" if going else ""),
                    known={"set_out": len(ended) / (len(ended) + 2.0), "done": done / max(1, len(ended)), "waiting": going / (going + 1.0)},
                    drives={"competence": doers.asking("competence"), "curiosity": doers.asking("curiosity")},
-                   cost_s=doers.cost_s.get("objective", 240.0), does=lambda: set_out(hers, thinks, ledger=ledger, bears_out=bears_out))]
+                   cost_s=doers.cost_s.get("objective", 240.0), does=lambda: set_out(hers, ledger=ledger))]
 
 
 async def _of_one(project: Project, doers: Doers, thinks: Thinks, ledger: ProjectLedger, bears_out: BearsOut | None) -> list[Option]:
@@ -611,8 +368,8 @@ async def _of_one(project: Project, doers: Doers, thinks: Thinks, ledger: Projec
     # What was set out on from what she measured is settled by measuring it, above.
     why_now = "" if project.measured else _to_think_over(project)
     if why_now:
-        return [Option(f"objective:{pid}:over", "objective", f"think over {of_it}", why_now, known=known, drives=want,
-                       cost_s=doers.cost_s.get("objective", 240.0), does=lambda: go_on_or_not(pid, thinks, why_now, ledger=ledger, bears_out=bears_out))]
+        return [Option(f"objective:{pid}:over", "objective", f"see to {of_it}", why_now, known=known, drives=want,
+                       cost_s=doers.cost_s.get("objective", 240.0), does=lambda: go_on_or_not(pid, why_now, ledger=ledger))]
     if not _open(project) and not project.measured:
         return [Option(f"objective:{pid}:end", "objective", f"see whether {of_it} is so", "every step of it is taken", known=known, drives=want,
                        cost_s=doers.cost_s.get("objective", 240.0), does=lambda: see_whether_it_is_so(pid, thinks, ledger=ledger, bears_out=bears_out))]

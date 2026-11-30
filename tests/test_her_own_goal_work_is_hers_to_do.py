@@ -17,7 +17,7 @@ from core.capabilities.permission_model import PermissionRiskModel
 from core.executive.execution_policy import classify_execution_risk, resolve_execution_effect_scope
 from core.executive.standing_authority import OWN_GOAL_GRANT, OWN_GOAL_ORIGIN, OWN_GOAL_TOOLS
 from core.skills.catalog_policy import HER_GOAL_TOOLS
-from tests.test_her_goal_is_worked_by_her import GOAL, NEW_TEST, _git, _HerModelStandIn, her_source  # noqa: F401
+from tests.test_her_goal_is_worked_by_her import GOAL, NEW_TEST, _git, _AWorker, her_source  # noqa: F401
 from tests.test_standing_authority import _manager
 
 CALLS = {
@@ -108,13 +108,13 @@ async def test_her_web_search_needs_no_person_and_reaches_only_a_reading_of_the_
 
 
 def _offer(her_source, path, text):
-    her = _HerModelStandIn([[
+    her = _AWorker([[
         ("edit_draft", {"path": path, "old_text": "", "new_text": text}),
         ("edit_draft", {"path": "tests/test_notes.py", "old_text": "", "new_text": NEW_TEST}),
         ("check_draft", {}),
         ("offer_draft", {"summary": "A first test."}),
     ]])
-    return asyncio.run(work.work_a_while(GOAL, router=her))
+    return asyncio.run(work.work_a_while(GOAL, works=her))
 
 
 def test_a_draft_that_passes_its_check_is_taken_without_bryan(her_source):
@@ -138,7 +138,7 @@ def test_a_draft_waits_while_a_run_measures_her_and_is_taken_after(her_source, m
     record = _offer(her_source, "core/more_notes.py", "MORE = []\n")
     assert record.status == work.OFFERED and not (her_source / "core" / "more_notes.py").exists()
     hold.unlink()
-    after = asyncio.run(work.work_a_while(GOAL, router=_HerModelStandIn([])))
+    after = asyncio.run(work.work_a_while(GOAL, works=_AWorker([])))
     assert after.status == work.MERGED
     assert (her_source / "core" / "more_notes.py").exists()
 

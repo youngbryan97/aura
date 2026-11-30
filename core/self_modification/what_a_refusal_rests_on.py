@@ -40,7 +40,7 @@ from core.self_modification.where_a_fault_lies import (
     version_of,
 )
 
-__all__ = ["RestsOn", "what_it_rests_on"]
+__all__ = ["RestsOn", "functions_it_rests_on", "what_it_rests_on"]
 
 _Function = ast.FunctionDef | ast.AsyncFunctionDef
 
@@ -124,6 +124,22 @@ def what_it_rests_on(source: str, qualname: str, line: int, error_type: str, *, 
                    a_report=not isinstance(statement, ast.Raise), made_at=(statement.lineno, statement.end_lineno or statement.lineno),
                    checked_at=tuple(sorted(checked)),
                    only_works_out_before=before.only_works_out(function, statement.lineno - 1))
+
+
+def functions_it_rests_on(source: str, qualname: str, line: int, *, root: Path | None = None, module: str = "") -> list[tuple[str, str]]:
+    """The functions of hers that what is at ``line`` of ``qualname`` rests on, as their modules and names, in the order
+    they are met: those what it says came from, and those of the conditions that decided it. [] where it is not there."""
+    hers = _HerSource(root)
+    held = hers.parsed(source, module)
+    function = held.functions.get(qualname) if held is not None else None
+    statement = statement_at(held.tree, line) if held is not None else None
+    if held is None or function is None or statement is None or not _inside(function, statement):
+        return []
+    traced = _Trace(held, qualname, function, hers)
+    traced.follow(statement, statement.end_lineno or statement.lineno)
+    for condition, at, _nearest in _what_decides(function, statement):
+        traced.follow(condition, at)
+    return [one for one in traced.hers_used if one != (module, qualname)]
 
 
 # ── what a module holds ─────────────────────────────────────────────────────
@@ -338,7 +354,9 @@ class _Trace:
         self.given: set[str] = set()
         self.used: set[str] = set()
         self.held: set[str] = set()
-        owner = qualname.rpartition(".")[0]
+        #: The functions of hers that were met, each once: those called, and those handed to something that calls them.
+        self.hers_used: list[tuple[str, str]] = []
+        self.owner = owner = qualname.rpartition(".")[0]
         self.of_class = module.classes.get(owner)
         self.takes = _takes(function)
         static = any(isinstance(one, ast.Name) and one.id == "staticmethod" for one in function.decorator_list)
@@ -409,10 +427,28 @@ class _Trace:
                 if not isinstance(inner, (ast.expr_context, ast.operator, ast.boolop, ast.unaryop, ast.cmpop)):
                     self.follow(inner, at)
 
+    def _met(self, asked: ast.expr) -> None:
+        """Note the function of hers that ``asked`` names, where it names one."""
+        *before, last = ast.unparse(asked).split(".")
+        found: tuple[_Module | None, str] = (None, "")
+        if not before and last in self.module.functions and last not in self.sets and last not in self.takes:
+            found = self.module, last
+        elif before == [self.itself] and self.itself:
+            found = self.module, f"{self.owner}.{last}"
+        elif not before and last in self.imports:
+            found = self.hers.module(self.imports[last][0]), self.imports[last][1]
+        elif len(before) == 1 and before[0] in self.imports and before[0] not in self.sets:
+            module, inside = self.imports[before[0]]
+            found = self.hers.module(f"{module}.{inside}" if inside else module), last
+        module_held, name = found
+        if module_held is not None and name in module_held.functions and (module_held.name, name) not in self.hers_used:
+            self.hers_used.append((module_held.name, name))
+
     def _follow_a_name(self, name: str, at: int) -> None:
         if (name, at) in self._followed:
             return
         self._followed.add((name, at))
+        self._met(ast.Name(id=name, ctx=ast.Load()))
         if name == self.itself:
             return
         # What sets it after this line reaches it only round a loop that both are in.
@@ -462,7 +498,10 @@ class _Trace:
 
     def _follow_a_call(self, call: ast.Call, at: int) -> None:
         asked, name = call.func, _named(call.func)
+        self._met(asked)
         for one in (*call.args, *(each.value for each in call.keywords)):
+            if isinstance(one, ast.Attribute):
+                self._met(one)
             self.follow(one, at)
         here = name in self.sets or name in self.takes
         if isinstance(asked, ast.Name):

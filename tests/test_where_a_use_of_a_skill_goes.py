@@ -845,7 +845,7 @@ def test_one_begun_is_gone_on_with_while_her_model_is_away_and_one_not_begun_is_
 def test_a_step_of_an_objective_can_be_anything_she_can_do(own, monkeypatch):
     from core.agency import her_objectives as objectives
 
-    assert objectives.AStep(kind="act", what="I will tell them.").kind in objectives.KINDS and "act" in objectives.SORTS
+    assert "act" in objectives.KINDS
     doers = own.could.doers_of_her_objectives(own.hers, None, own.make)
     assert set(doers.does) == set(objectives.KINDS) == set(doers.cost_s) - {"objective"}
     assert "act" not in own.could.doers_of_her_objectives(own.hers, None, None).does

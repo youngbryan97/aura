@@ -499,6 +499,21 @@ async def mend(fault: Any, *, proposals: int, seconds: float,
                         kept_refusing=keeps is not None)
 
 
+#: The fault being mended now, where one is: her cycle and a goal of hers can each come to one.
+_BEING_MENDED: list[Any] = []
+
+
+async def mend_one(fault: Any, *, proposals: int, seconds: float, model: Callable[[str, int], Any] | None = None) -> dict[str, Any]:
+    """``mend``, with no other being made: where one is, this one ``waits``, and nothing of it is touched."""
+    if _BEING_MENDED:
+        return {"slug": "", "status": "", "why": "another fault of mine is being mended", "waits": True}
+    _BEING_MENDED.append(fault)
+    try:
+        return await mend(fault, proposals=proposals, seconds=seconds, model=model)
+    finally:
+        _BEING_MENDED.clear()
+
+
 def _into_her_running_process(fault: Any, before: str, after: str, slug: str) -> dict[str, Any]:
     """Her taken mend loaded into the process she is running (core/self_modification/into_the_running_process.py).
 
@@ -828,7 +843,7 @@ async def mend_the_faults_she_heard(*, seconds: float = _RUN_SECONDS) -> list[di
         # (Bryan, 22 November 2026: "as a last resort ... so long as its checked and verified the same way").
         from core.self_modification.a_mend_her_model_proposes import her_model_as_a_last_resort
 
-        return [await mend(fault, proposals=sys.maxsize, seconds=seconds, model=her_model_as_a_last_resort)]
+        return [await mend_one(fault, proposals=sys.maxsize, seconds=seconds, model=her_model_as_a_last_resort)]
     # A way her work keeps failing, on goal after goal, is a goal of hers (it costs one read of her records).
     from core.agency.what_keeps_failing_her import set_what_keeps_failing_her
 

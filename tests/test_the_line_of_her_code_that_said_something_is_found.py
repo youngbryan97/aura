@@ -1,0 +1,89 @@
+"""Which line of her code said something is found from the code. Everything said here is made up."""
+from __future__ import annotations
+
+import textwrap
+
+import pytest
+
+from core.self_modification.where_her_code_says_it import (
+    Said,
+    who_said,
+    words_to_look_for,
+)
+
+pytestmark = pytest.mark.unit
+
+SOURCE = textwrap.dedent('''
+    """Nothing in here could be opened."""
+    NOTE = "there was no room for it"
+
+
+    class Shed:
+        """The shed could not be opened today."""
+
+        def opens(self, key, times):
+            """It was opened by the key."""
+            if not key:
+                return "the shed could not be opened"
+            if times > 3:
+                return f"{times} of {self.most} tries at the lock were made, and " + f"it stayed {self.how}"
+            return dict(what=f"the {key} key was tried first" if times else "no key was tried")
+
+        async def shuts(self):
+            def inner():
+                return ("the door was shut "
+                        "again")
+            return [inner(), f"{inner()} then {'it was locked up too' if self.most else ''}"]
+''')
+
+
+def _said(said, **more):
+    found = who_said(said, {"shed.py": SOURCE, **more})
+    return (found.qualname, found.line) if found is not None else None
+
+
+def _line(words):
+    return next(n for n, text in enumerate(SOURCE.splitlines(), 1) if words in text and '"""' not in text)
+
+
+@pytest.mark.parametrize(("said", "function", "at"), [
+    ("the shed could not be opened", "Shed.opens", '"the shed could not be opened"'),
+    ("It ended: the shed could not be opened.", "Shed.opens", '"the shed could not be opened"'),
+    ("4 of 9 tries at the lock were made, and it stayed shut", "Shed.opens", "tries at the lock"),
+    ("the brass key was tried first", "Shed.opens", "key was tried first"),
+    ("no key was tried", "Shed.opens", "no key was tried"),
+    ("the door was shut again", "Shed.shuts.inner", "the door was shut"),
+    ("the door  was\nshut again", "Shed.shuts.inner", "the door was shut"),
+    ("what it was then it was locked up too", "Shed.shuts", "it was locked up too"),
+    ("there was no room for it", "", "there was no room"),
+])
+def test_it_is_the_line_whose_words_are_in_what_was_said(said, function, at):
+    assert _said(said) == (function, _line(at))
+
+
+@pytest.mark.parametrize("said", [
+    "", "the shed", "something else was said", "the lock was shut again",
+    "Nothing in here could be opened.", "The shed could not be opened today.", "It was opened by the key.",  # they explain the code
+    "tries at the lock were made, and 4 of 9 it stayed",  # in another order
+])
+def test_what_no_line_said_is_said_by_none(said):
+    assert _said(said) is None
+
+
+def test_it_is_the_one_with_the_most_written_there_and_neither_of_two_with_as_much():
+    longer = 'def f(x):\n    return f"{x}: the shed could not be opened"\n'
+    assert who_said("no: the shed could not be opened", {"shed.py": SOURCE, "b.py": longer}) == Said("b.py", "f", 2, 30)
+    same = 'def f():\n    return "the shed could not be opened"\n'
+    assert _said("the shed could not be opened", **{"b.py": same}) is None
+    assert _said("the shed could not be opened", **{"b.py": "def f(:"}) == ("Shed.opens", _line('"the shed could not be opened"'))
+
+
+def test_words_too_few_to_tell_a_line_by_are_not_taken_to_say_it():
+    source = 'def f(x):\n    return f"{x} it broke"\n\n\ndef g(x):\n    return f"{x} it broke off"\n'
+    assert who_said("here it broke", {"a.py": source}) is None
+    assert who_said("here it broke off", {"a.py": source}).qualname == "g"
+
+
+def test_only_a_file_with_some_of_the_words_could_have_said_it():
+    assert words_to_look_for("the shed  could\nnot") == ["the shed could", "shed could not"]
+    assert words_to_look_for("the shed") == [] and words_to_look_for("a a a a") == ["a a a"]

@@ -12,7 +12,11 @@ import json
 
 from core.agency import her_goal_at_work as work
 from core.agency.what_she_has_worked_out import as_text, worked_out
-from tests.test_her_goal_is_worked_by_her import GOAL, her_source  # noqa: F401 - her_source is a fixture
+from tests.test_her_goal_is_worked_by_her import (  # noqa: F401 - her_source is a fixture
+    GOAL,
+    _AWorker,
+    her_source,
+)
 
 
 def _read(path, first, last, of, at=0.0):
@@ -86,37 +90,9 @@ def test_what_does_not_fit_its_room_is_counted():
     assert text.splitlines()[-1].startswith("- and ") and text.splitlines()[-1].endswith(" more")
 
 
-class _HerPasses:
-    """Her passes' calls through her real tools, kept as her tool loop keeps them, and what each pass was handed."""
-
-    def __init__(self, passes):
-        self.passes, self.handed = list(passes), []
-
-    async def think_and_act(self, objective, *, conversation, prior_turns, context, **_how):
-        from core.skills import her_draft
-
-        self.handed.append((json.loads(conversation[2]["content"]), list(prior_turns)))
-        made = []
-        for number, (name, args) in enumerate(self.passes.pop(0) if self.passes else []):
-            skill = next(skill for skill in her_draft.HER_TOOLS if skill.name == name)()
-            made.append({"id": f"c{len(self.handed)}_{number}", "tool": name, "args": args,
-                         "result": json.dumps(await skill.execute(args, context), default=str)})
-        return {"content": "It counts nothing yet." if made else "", "turns": len(made), "tool_calls": made}
-
-
-def test_each_pass_is_handed_what_she_worked_out_before_it_and_reads_no_more_than_before(her_source, monkeypatch):  # noqa: F811
-    her = _HerPasses([[("read_source", {"path": "core/notes.py"})], [("find_in_source", {"pattern": "note_count"})]])
-    rooms = []
-    turns_from = work.turns_from
-    monkeypatch.setattr(work, "turns_from", lambda steps, room, said=None: rooms.append(room) or turns_from(steps, room, said))
-    asyncio.run(work.work_a_while(GOAL, router=her))
-    asyncio.run(work.work_a_while(GOAL, router=her))
-    first, second = her.handed
-    assert "what_she_has_worked_out" not in first[0], "nothing worked out yet"
-    worked = second[0]["what_she_has_worked_out"]
-    assert "- core/notes.py, 2 lines: read 1-2. def note_count 1-2" in worked
-    assert "- It counts nothing yet." in worked
-    room = work._what_she_reads_of_before()
-    assert rooms == [room, room - len(worked)], "her latest calls have what is left of the room she reads of before"
-    record = work.load(work.slug_of(GOAL))
-    assert work.what_she_set_out_to_do(record)["what_she_has_worked_out"].startswith("Files she has read or changed")
+def test_what_she_has_worked_out_is_there_when_her_goal_is_read(her_source):  # noqa: F811
+    her = _AWorker([[("read_source", {"path": "core/notes.py"})], [("find_in_source", {"pattern": "note_count"})]])
+    for _ in range(2):
+        asyncio.run(work.work_a_while(GOAL, works=her))
+    read = work.what_she_set_out_to_do(work.load(work.slug_of(GOAL)))
+    assert read["what_she_has_worked_out"].startswith("Files she has read or changed") and read["calls_so_far"] == 2

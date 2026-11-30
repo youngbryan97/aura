@@ -384,3 +384,62 @@ def test_the_refusal_her_loop_once_silenced_rests_only_on_what_it_was_given():
     line = next(n for n, text in enumerate(source.splitlines(), 1) if "argv entries must not be empty" in text)
     found = what_it_rests_on(source, "_coerce_argv", line, "ValueError", root=path.parents[2], module="core.runtime.subprocess_gateway")
     assert found is not None and found.only_on_what_it_was_given and found.given == ("argv",)
+
+
+# ── the functions of hers that something rests on ───────────────────────────
+
+
+def test_the_functions_of_hers_that_what_it_says_rests_on_are_met_once_and_in_order(tmp_path):
+    from core.self_modification.what_a_refusal_rests_on import functions_it_rests_on
+
+    (tmp_path / "pkg" / "sub").mkdir(parents=True)
+    (tmp_path / "pkg" / "there.py").write_text("def counted(x):\n    return x\n\n\ndef weighed(x):\n    return x\n\n\nOTHER = 1\n")
+    (tmp_path / "pkg" / "sub" / "more.py").write_text("class A:\n    def b(self):\n        return 1\n\n\ndef found(x):\n    return x\n")
+    source = textwrap.dedent("""
+        import asyncio
+        import json
+        from pkg import there as scales
+        from pkg.there import OTHER, counted
+        from pkg.sub.more import found
+        from outside import something
+
+        def here(x):
+            return x
+
+        def unused(x):
+            return here(x)
+
+        class Shed:
+            def opened(self):
+                return here(1)
+
+            async def says(self, x, scales_too):
+                if not await asyncio.to_thread(here, x) or self.opened():
+                    return "no"
+                held = counted(x) + OTHER
+                held += scales.weighed(json.dumps(something(x)))
+                later = unused(x)
+                return f"{held} and {found(x)}", here(2), self.gone(), scales_too.weighed()  # HERE
+        """)
+    line = next(n for n, text in enumerate(source.splitlines(), 1) if "# HERE" in text)
+    (tmp_path / "pkg" / "here.py").write_text(source)
+
+    def rests_on(**how):
+        return functions_it_rests_on(source, "Shed.says", line, root=tmp_path, module="pkg.here", **how)
+
+    met = rests_on()
+    assert set(met) == {("pkg.there", "counted"), ("pkg.there", "weighed"), ("pkg.sub.more", "found"), ("pkg.here", "here"),
+                        ("pkg.here", "Shed.opened")} and len(met) == len(set(met))
+    assert met.index(("pkg.there", "counted")) < met.index(("pkg.here", "Shed.opened")), "what it says comes before what decided it"
+    assert functions_it_rests_on(source, "Shed.says", line, module="pkg.here") == [one for one in met if one[0] == "pkg.here"], \
+        "those in her other modules are met where they can be read"
+    for qualname, at in (("Shed.gone", line), ("Shed.opened", line), ("Shed.says", 900)):
+        assert functions_it_rests_on(source, qualname, at, root=tmp_path, module="pkg.here") == []
+    assert functions_it_rests_on("def f(:", "f", 1) == []
+
+
+def test_one_that_calls_itself_does_not_rest_on_itself():
+    from core.self_modification.what_a_refusal_rests_on import functions_it_rests_on
+
+    source = "def g():\n    return 1\n\n\ndef f(n):\n    return f(n - 1) + g()\n"
+    assert functions_it_rests_on(source, "f", 6, module="pkg.here") == [("pkg.here", "g")]

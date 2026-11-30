@@ -11,7 +11,6 @@ from collections import deque
 
 import pytest
 
-from core.agency import her_goal_at_work as goals
 from core.resilience.memory_governor import MemoryGovernor
 from core.skills import her_draft
 
@@ -63,7 +62,6 @@ def test_without_her_governor_she_is_told_so(monkeypatch):
     assert got["ok"] and got["summary"] == "her memory governor is not running"
 
 
-def test_her_way_of_working_a_goal_reads_how_she_is_running_before_her_source():
-    assert goals.HER_WAY.index("how_i_am_running") < goals.HER_WAY.index("find_in_source")
+def test_reading_how_she_is_running_is_one_of_her_tools_and_only_reads():
     assert "how_i_am_running" in {skill.name for skill in her_draft.HER_TOOLS}
     assert her_draft.HowIAmRunningSkill.effect_scope == "read_only"

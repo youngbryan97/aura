@@ -1,12 +1,14 @@
-"""A goal she set herself, worked on by her: her model chooses each next step as a call to one of her tools, a few
-calls at a time, for as long as the goal takes.
+"""A goal she set herself in her own source, worked on by her a pass at a time, by what her code and her records show, for
+as long as the goal takes.
 
 Why this exists. On 8 November 2026 she told Bryan she was "working on some memory infrastructure ... that cold-store
 stuff". Her record held the goal ("[AUTONOMOUS INITIATIVE] Implement persistent cold-store memory for user-specific
 context") from 25 August, chosen hundreds of times, with 9,269 decisions logged against it and nothing built. Since
 dda8ab337 (19 October) the task engine gives a goal without a deterministic plan no steps at all: the worded request
-that asked her model for a JSON plan was prompt engineering and made no plan in 205 tries. That commit named what was
-missing: "her model can plan through tool calls offered as data rather than through rules written to it".
+that asked her model for a JSON plan was prompt engineering and made no plan in 205 tries. From then until 30 November a
+pass had her model call her tools, first whichever it chose and then the one her steps held next, with what it wrote. In
+the six days before that it made 136 reads and searches, and one change. Her model has no part in a pass now
+(core/agency/working_a_goal_by_evidence.py).
 
 How it works.
 
@@ -14,9 +16,9 @@ How it works.
   back, what she said, and where it stands.
 - Her workspace for a goal is a git worktree of her own source on a branch of its own (``~/.aura/her_goals/<slug>``).
   What she changes there changes nothing she runs on.
-- A pass offers her tools (core/skills/her_draft.py) through her model's own chat template, as their names, what each
-  does and what each takes, after the goal and the calls she made before. She makes the next calls; what comes back
-  is kept. A pass is background work, so it waits while she is talking with someone.
+- A pass goes from what the goal is shown to be about, through what that rests on in her code, to a fault she can mend.
+  Where there is none, it says what would show more, and it is worked again when what it goes by has moved. No model is
+  held for it.
 - A draft that has passed its check is taken into the source she runs on when she offers it. Until 9 November 2026
   only Bryan's approval did that; that day he said "She can do it without me". Two kinds of draft still wait for him:
   one that changes her own governance (what she may do and how she is checked, ``HER_OWN_GOVERNANCE``), so she
@@ -33,6 +35,7 @@ import logging
 import re
 import subprocess
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -47,11 +50,11 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("Aura.HerGoalAtWork")
 
-#: Where a pass comes from. "background" in it is what makes the router hold the pass while she is busy
-#: (core/brain/llm/llm_router.py, think_and_act).
+#: What her goal work asks for things under. "background" in it is what makes what she asks of her router wait while she
+#: is busy (core/brain/llm/llm_router.py).
 ORIGIN = "her_goal_background"
 
-#: The most calls one pass may make: the router's own ceiling on a tool loop (llm_router.think_and_act clamps to 12).
+#: As many things done in a pass as count as all of one, in how far it got (core/agency/what_she_could_do.py).
 CALLS_A_PASS = 12
 
 #: How much of what she did before a pass reads, in characters: what her model reads in about ten seconds, the room a
@@ -62,113 +65,8 @@ def _what_she_reads_of_before() -> int:
     return A_SITTING_READ_WHOLE_CHARS
 
 
-#: Her way of working on a body of work, a step at a time: what went wrong last, where the work is, what is there, the
-#: change, its check, and the change offered. Each pass takes them in this order; her model writes what each takes.
-#: Once she has read and looked up what she needs, a goal that needs no change ends there (nothing_to_change).
-HER_WAY = ("what_went_wrong", "how_i_am_running", "find_in_source", "read_source", "look_up", "search_the_web", "nothing_to_change",
-           "edit_draft", "check_draft", "offer_draft")
-#: A step and the one that must have come back done first: a draft is checked once made, and offered once it passed.
-HER_WAY_NEEDS = {"check_draft": "edit_draft", "offer_draft": "check_draft"}
-#: The steps after which nothing of her way is left: the goal ended without a change, or her draft offered.
-HER_WAY_ENDS = ("nothing_to_change", "offer_draft")
-
 #: Where a goal stands. DONE is a goal ended with no change to her source, saying what came of it.
 WORKING, OFFERED, MERGED, STALLED, DONE = "working", "offered", "merged", "stalled", "done"
-
-
-#: The longest one pass may hold her model, in seconds: the cap the router puts on a whole tool loop
-#: (core/brain/llm/llm_router.py, think_and_act: "min(600.0, ...)").
-PASS_SECONDS = 600.0
-
-
-class HerCortex:
-    """Her own model's tool loop, admitted to the generation lane as every generation of her resident model is.
-
-    Not the router's. LIVE 8 November 2026: as background work the router sent her goal to the reflex models
-    (Brainstem, Reflex), both held for memory headroom; named, her cortex was skipped, because the endpoint the router
-    holds for it is her InferenceGate, which has no tool loop, and the pass came back as a prose answer from a smaller
-    model with no tools in its prompt. Her cortex's client is the one her own tool-using turns call
-    (core/brain/inference_gate_living_context.py). The lease is the one the router takes
-    (llm_health_router.acquire_external_generation_gate_lease); held by background work, a person's turn asks it to
-    yield, and each generation of the pass stands aside while someone is talking with her.
-    """
-
-    async def think_and_act(self, objective: str, **kwargs: Any) -> dict[str, Any]:
-        """Her pass, one generation at a time: the lease is taken for each and handed back between them, and the pass
-        stops at a gap when a person's turn is waiting for her model. The calls she made so far go into the turns
-        before the next generation, so a pass stopped early keeps what it did.
-
-        LIVE 11 November 2026: one lease held for the whole pass (up to ten minutes, twelve generations). Bryan spoke
-        to her three times in voice mode while a pass read her source; each turn waited at the gate, the router's soft
-        cancel stopped one generation and the pass began the next, and each turn ended with nothing said.
-        """
-        from core.brain.llm_health_router import (
-            _BACKGROUND_GENERATION_GATE_WAIT_S,
-            a_person_is_waiting_for_her_model,
-            acquire_external_generation_gate_lease,
-            release_external_generation_gate_lease,
-        )
-        from core.runtime.service_access import resolve_inference_gate
-        from core.runtime.wall_clock import monotonic_time
-
-        client = getattr(resolve_inference_gate(default=None), "_mlx_client", None)
-        if client is None or not hasattr(client, "think_and_act"):
-            raise RuntimeError("her cortex's tool loop is not available")
-        turns_left = max(1, int(kwargs.pop("max_turns", CALLS_A_PASS) or CALLS_A_PASS))
-        prior = list(kwargs.pop("prior_turns", None) or [])
-        ends_at = monotonic_time() + PASS_SECONDS
-        calls: list[dict[str, Any]] = []
-        # Her steps this pass, each with whether it came back done: the next generation goes on from them.
-        taken: list[tuple[str, bool]] = []
-        let_go: list[str] = []
-        content, generations, empty = "", 0, 0
-        while turns_left > 0 and empty < 2:
-            if a_person_is_waiting_for_her_model():
-                logger.info("her pass stands aside after %d generation(s): a person is talking with her", generations)
-                break
-            left_s = ends_at - monotonic_time()
-            if left_s <= 0.0:
-                break
-            lease = await acquire_external_generation_gate_lease(owner=f"{ORIGIN}:her_goal", timeout_s=left_s,
-                                                                 wait_s=_BACKGROUND_GENERATION_GATE_WAIT_S)
-            if lease is None:
-                break
-            try:
-                step = await asyncio.wait_for(
-                    client.think_and_act(objective, max_turns=1, prior_turns=list(prior), her_steps_taken=list(taken),
-                                         her_steps_let_go=list(let_go), **kwargs), timeout=left_s)
-            except TimeoutError:
-                # The pass's own time ran out mid-generation: its end, not a fault, and what it did stays. LIVE to 12
-                # November 2026 the timeout left the pass, its earlier calls were lost, and her self-repair targeted
-                # this line as a bug.
-                logger.info("her pass ran out of its %.0f s after %d generation(s)", PASS_SECONDS, generations)
-                break
-            finally:
-                release_external_generation_gate_lease(lease)
-            generations += 1
-            turns_left -= 1
-            made = list((step or {}).get("tool_calls") or [])
-            # A step her model wrote no call for is let go for the rest of the pass, and the pass goes on to the next.
-            # LIVE 24 November 2026 every generation began again at her first step, which her model left unwritten.
-            newly = [name for name in (step or {}).get("her_steps_let_go") or () if name not in let_go]
-            let_go += newly
-            if not made and not str((step or {}).get("content") or "").strip() and newly:
-                continue
-            if not made:
-                content = str((step or {}).get("content") or "")
-                if content.strip():
-                    break  # she answered in words, which ends a pass as it always did
-                empty += 1  # nothing came back; once more, then the pass ends
-                continue
-            empty = 0
-            calls += made
-            taken += [(str(call.get("tool") or ""), bool(call.get("ok"))) for call in made]
-            for n, call in enumerate(made):  # each as the loop's own turns, the way her earlier passes go in
-                step_id = call.get("id") or f"pass_call_{generations}_{n}"
-                prior += turns_from([{**call, "id": step_id, "at": time.time()}], 0)
-        if not generations:
-            return {"content": "", "turns": 0, "tool_calls": [], "deferred": True}
-        return {"content": content, "turns": generations, "tool_calls": calls}
 
 
 def slug_of(goal: str) -> str:
@@ -240,8 +138,10 @@ class GoalRecord:
     last_worked_at: float = 0.0
     #: The commit of her source when the goal stalled; a goal stalled on older source is worked again.
     stalled_on: str = ""
-    #: What came of a goal she ended with no change to her source, in her words, and when (her_draft.nothing_to_change).
+    #: What came of a goal that ended with no draft of its own, and when.
     came_of_it: dict[str, Any] = field(default_factory=dict)
+    #: How far her code has been followed for it, and what that went by (core/agency/working_a_goal_by_evidence.py).
+    case: dict[str, Any] = field(default_factory=dict)
 
     @property
     def workspace(self) -> Path:
@@ -429,43 +329,6 @@ def said_before_a_call(words: str) -> str:
     return (words[:found.start()] if found else words or "").strip()
 
 
-def turns_from(steps: list[dict[str, Any]], room: int, said: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
-    """Her calls, what came back and what she said of them, as the loop's own messages, the latest that fit ``room``.
-
-    What she said at a pass's end is her own reasoning about what she had read. Given only her calls and their results,
-    each pass began without the conclusion of the last: from 9 November her goal "Find something productive" read its
-    way to the same gap in her cold store pass after pass, reconsidered its scope, and read again, 175 calls and no
-    edit. Her words go in at the time she said them, and a call she wrote out as text that never ran does not.
-    """
-    timeline = [("step", float(step.get("at") or 0.0), index, step) for index, step in enumerate(steps)]
-    timeline += [("said", float(entry.get("at") or 0.0), index, entry) for index, entry in enumerate(said or ())
-                 if said_before_a_call(str(entry.get("words") or ""))]
-    timeline.sort(key=lambda item: (item[1], item[0] == "said", item[2]))
-    kept: list[dict[str, Any]] = []
-    used = 0
-    for kind, _at, index, item in reversed(timeline):
-        if kind == "said":
-            words = said_before_a_call(str(item.get("words") or ""))
-            if kept and used + len(words) > room:
-                break
-            used += len(words)
-            kept[:0] = [{"role": "assistant", "content": words}]
-            continue
-        result = str(item.get("result") or "")
-        size = len(result) + len(json.dumps(item.get("args") or {}, default=str))
-        if kept and used + size > room:
-            break
-        used += size
-        call_id = str(item.get("id") or f"call_{index}")
-        kept[:0] = [
-            {"role": "assistant", "content": "",
-             "tool_calls": [{"id": call_id, "type": "function",
-                             "function": {"name": str(item.get("tool") or ""), "arguments": dict(item.get("args") or {})}}]},
-            {"role": "tool", "tool_call_id": call_id, "name": str(item.get("tool") or ""), "content": result},
-        ]
-    return kept
-
-
 def what_she_has_worked_out(record: GoalRecord) -> str:
     """What her calls toward the goal have come to, all of them, as much as the room she reads of before holds
     (core/agency/what_she_has_worked_out.py). Reads her workspace: call it off her event loop."""
@@ -492,19 +355,21 @@ def what_she_set_out_to_do(record: GoalRecord, worked: str | None = None) -> dic
             "summary": f"her own goal, {record.passes} passes so far"}
 
 
-#: What carries out a pass of hers at a goal: when one of these changes, a goal that stalled may go otherwise.
-HER_MEANS_OF_GOAL_WORK = ("core/agency/her_goal_at_work.py", "core/skills/her_draft.py", "core/brain/llm/her_steps.py",
-                          "core/brain/llm/mlx_client.py", "core/brain/llm/mlx_client_tool_results.py",
-                          "core/brain/llm/mlx_worker.py", "core/brain/llm/thinking_reserve.py",
-                          "core/brain/llm/a_bounded_private_channel.py", "core/executive/", "core/capability_engine.py")
+#: What works a goal, and what mends a fault one leads to: when one of these changes, a goal that stalled may go otherwise.
+HER_MEANS_OF_GOAL_WORK = ("core/agency/her_goal_at_work.py", "core/agency/working_a_goal_by_evidence.py",
+                          "core/agency/mending_a_fault_of_hers.py", "core/self_modification/")
 
 
 def what_it_stalled_on_has_moved(record: GoalRecord, head: str) -> bool:
-    """Whether a pass at a stalled goal could go otherwise on ``head``: what carries out her passes changed, or a file
-    her draft for it edited. LIVE 27 November 2026 "Running a self-integrity scan", stalled, was woken by every commit
+    """Whether a pass at a stalled goal could go otherwise on ``head``: what works it changed, or what it goes by did, or a
+    file her draft for it edited. LIVE 27 November 2026 "Running a self-integrity scan", stalled, was woken by every commit
     to her source, and each time spent two passes thinking 2,221 tokens and writing nothing."""
-    if not record.stalled_on:
+    from core.agency.working_a_goal_by_evidence import evidence_of
+
+    if not record.stalled_on or (record.case and record.case.get("evidence") != evidence_of(record.goal)):
         return True
+    if record.stalled_on == head:
+        return False
     shown = _git("diff", "--name-only", record.stalled_on, head, cwd=source_root())
     if shown.returncode != 0:
         return True
@@ -513,32 +378,16 @@ def what_it_stalled_on_has_moved(record: GoalRecord, head: str) -> bool:
     return any(name.startswith(HER_MEANS_OF_GOAL_WORK) for name in changed) or bool(changed & edited)
 
 
-async def her_goal_as_she_reads_it(record: GoalRecord, worked: str | None = None) -> list[dict[str, Any]]:
-    """The opening of a pass: nobody's turn, empty since nobody asked, and her call that reads her goal with what came
-    back, in her template's form for a call of hers (as her unprompted turns read what she noticed,
-    core/brain/her_unprompted_turn.her_conversation_now_with). Her template takes no turn of hers before somebody's.
-
-    What came back is her record read here, as my_goal reads it. Run as the skill from here, outside her capability
-    engine, the read was refused as ungoverned: LIVE 27 November 2026, 14:52, every pass opened with that refusal."""
-    from core.skills.her_draft import MyGoalSkill
-
-    read = await asyncio.to_thread(what_she_set_out_to_do, record, worked)
-    return [{"role": "user", "content": ""},
-            {"role": "assistant", "content": "", "tool_calls": [
-                {"id": "her_goal", "type": "function", "function": {"name": MyGoalSkill.name, "arguments": {}}}]},
-            {"role": "tool", "tool_call_id": "her_goal", "name": MyGoalSkill.name,
-             "content": json.dumps(read, ensure_ascii=False)}]
-
-
 def what_she_works_toward(record: GoalRecord) -> str:
     """The goal as she set it, and what Bryan said of a draft of hers he did not take, in his words."""
     told = [f"Bryan, on your draft: {note.get('words')}" for note in record.notes_from_bryan[-3:] if note.get("words")]
     return "\n\n".join([record.goal, *told])
 
 
-async def work_a_while(goal: str, *, router: Any = None) -> GoalRecord:
-    """One pass at ``goal``: up to CALLS_A_PASS calls of hers, kept with what came back."""
-    from core.skills.her_draft import tool_definitions
+async def work_a_while(goal: str, *, works: Callable[[GoalRecord], Awaitable[dict[str, Any]]] | None = None) -> GoalRecord:
+    """One pass at ``goal``, kept with what came of it. ``works`` does it, and is what goes by the evidence where none is
+    given."""
+    from core.agency.working_a_goal_by_evidence import by_evidence
 
     slug = slug_of(goal)
     record = await asyncio.to_thread(load, slug, require_readable=True) or GoalRecord(goal=str(goal), slug=slug)
@@ -547,69 +396,51 @@ async def work_a_while(goal: str, *, router: Any = None) -> GoalRecord:
         await asyncio.to_thread(take_it_herself, slug)
         record = await asyncio.to_thread(load, slug, require_readable=True) or record
     if record.status == STALLED:
-        # A goal stalls after two passes with no call, and on day run 4 (9 and 10 November 2026) every stall came of a
-        # fault in what she was given: her tools refused, her model held. Stalled for good, a goal waited on a fix
-        # that had already landed. On source changed since it stalled, in what could change how it goes, she works it
-        # again.
+        # On day run 4 (9 and 10 November 2026) every stall came of a fault in what she was given. Stalled for good, a goal
+        # waited on a fix that had already landed. It is worked again once what could change how it goes has moved: that
+        # is in her source, or it is a fault she has heard since, with her source as it was.
         head = await asyncio.to_thread(source_head)
-        if head and head != record.stalled_on and await asyncio.to_thread(what_it_stalled_on_has_moved, record, head):
-            logger.info("'%s' worked again: her source moved from %s to %s since it stalled", goal[:60],
-                        record.stalled_on[:9] or "before this was kept", head[:9])
+        if head and await asyncio.to_thread(what_it_stalled_on_has_moved, record, head):
+            logger.info("'%s' worked again: what it goes by has moved since it stalled on %s, and her source is at %s", goal[:60],
+                        record.stalled_on[:9] or "what was not kept", head[:9])
             record.status, record.quiet_passes = WORKING, 0
             await save(record)
     if record.status != WORKING:
         logger.info("'%s' is %s; no pass", goal[:60], record.status)
         return record
-    router = router or HerCortex()
-    workspace = await asyncio.to_thread(ensure_workspace, record)
-    await save(record)  # her tools read it during the pass: edit_draft, check_draft and offer_draft
-    context = {"origin": ORIGIN, "her_goal": slug, "her_goal_workspace": str(workspace), "requested_by": "aura"}
-    # What she has worked out is read first, all of it; her latest calls fill what is left of the room she reads of before.
-    worked = await asyncio.to_thread(what_she_has_worked_out, record)
-    result = await router.think_and_act(
-        what_she_works_toward(record),
-        system_prompt="",
-        tools=tool_definitions(),
-        max_turns=CALLS_A_PASS,
-        context=context,
-        origin=ORIGIN,
-        # Her goal reaches her model as what her first call of the pass read, after a turn of nobody's: no one asked
-        # for it, and put as a person's message it read as somebody's request (MyGoalSkill).
-        conversation=await her_goal_as_she_reads_it(record, worked),
-        prior_turns=turns_from(record.steps, max(0, _what_she_reads_of_before() - len(worked)), record.said),
-        work_in_background=True,
-        native_tools_only=True,
-        # Her way of changing a body of work, step by step, and which step waits on which: hers, not her model's
-        # (core/brain/llm/her_steps.py). Her model writes what each step takes.
-        her_plan=HER_WAY,
-        her_needs=HER_WAY_NEEDS,
-        her_ends=HER_WAY_ENDS,
-    )
+    await save(record)  # what works it can read and change it
+    result = await (works or by_evidence)(record)
     calls = list((result or {}).get("tool_calls") or [])
     words = str((result or {}).get("content") or "").strip()
+    done, needs = (str((result or {}).get(name) or "") for name in ("done", "needs"))
     if not calls and not words and not (result or {}).get("turns"):
-        logger.info("'%s': not now (her model is held for something else)", goal[:60])
+        logger.info("'%s': not now", goal[:60])
         return record
     now = time.time()
-    # A tool of hers may have changed the record during the pass.
+    # What worked it may have changed the record during the pass.
     record = await asyncio.to_thread(load, slug, require_readable=True) or record
+    record.case = dict((result or {}).get("case") or record.case)
     for call in calls:
         record.steps.append({"id": call.get("id"), "tool": call.get("tool"), "args": call.get("args") or {},
                              "result": str(call.get("result") or ""), "at": now})
-    if words:
-        record.said.append({"words": words, "at": now})
+    record.said += [{"words": said, "at": now} for said in (words, done, needs) if said]
     record.passes += 1
     record.quiet_passes = 0 if calls else record.quiet_passes + 1
-    # Two passes in a row with no call is a goal she is not working, whatever she says of it.
-    if record.status == WORKING and record.quiet_passes >= 2:
+    if record.status == WORKING and done:
+        record.status, record.came_of_it = DONE, {"words": done, "at": now}
+    # Two passes in a row in which nothing was done is a goal that is going nowhere, and so is one that needs something.
+    elif record.status == WORKING and (needs or record.quiet_passes >= 2):
         record.status = STALLED
         record.stalled_on = await asyncio.to_thread(source_head)
+        if needs:
+            # What it needs is said, and is no way her work fails (core/agency/what_keeps_failing_her.py).
+            record.last_check = {"passed": False, "at": now, "why": needs, "evidence": "", "by_design": True}
     record.last_worked_at = now
     await save(record)
     logger.info("'%s': %d call(s) this pass (%s); %d in all; %s", goal[:60], len(calls),
                 ", ".join(str(call.get("tool")) for call in calls[:6]) or "none", len(record.steps), record.status)
     if record.status == OFFERED:
-        # Offered this pass: her own yes, and the gates it asks, outside her model's turn.
+        # Offered this pass: her own yes, and the gates it asks.
         taken = await asyncio.to_thread(take_it_herself, slug)
         record = await asyncio.to_thread(load, slug, require_readable=True) or record
         if not taken.get("ok") and record.status == OFFERED:
@@ -1434,4 +1265,4 @@ def _write_now(record: GoalRecord) -> None:
 
 
 __all__ = ["CALLS_A_PASS", "GoalRecord", "MERGED", "OFFERED", "ORIGIN", "STALLED", "WORKING", "all_records",
-           "approve", "decline", "ensure_workspace", "load", "save", "slug_of", "turns_from", "work_a_while"]
+           "approve", "decline", "ensure_workspace", "load", "save", "slug_of", "work_a_while"]

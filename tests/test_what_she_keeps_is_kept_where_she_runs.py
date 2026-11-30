@@ -118,7 +118,7 @@ def test_she_can_set_out_on_what_she_measured_where_she_runs(where_she_runs, mon
     monkeypatch.setattr(better, "causes_of", lambda *_how: [better.Cause("Mend it.", 9)])
     monkeypatch.setattr(better, "enough_to_go_by", lambda *_how, wrong=Fraction(1, 20), **_more: 20)
     monkeypatch.setattr(better, "least_that_is_so", lambda *_how: 11)
-    came = asyncio.run(objectives.set_out(None, None, ledger=ledger))
+    came = asyncio.run(objectives.set_out(None, ledger=ledger))
     assert came.got == 1.0
     (project,) = objectives.all_standing(ProjectLedger(path=tmp_path / "ledger.jsonl"))
     assert project.measured["key"] == "act:carry_on" and project.milestones

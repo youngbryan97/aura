@@ -88,6 +88,11 @@ def the_goal_of(way: AWayShefails) -> str:
     return _THE_GOAL + way.how
 
 
+def what_it_stops_on(goal: str) -> str:
+    """The way her work keeps failing that ``goal`` is to mend, as it was said; "" where it is no such goal."""
+    return goal[len(_THE_GOAL):].strip() if goal.startswith(_THE_GOAL) else ""
+
+
 async def set_what_keeps_failing_her() -> list[str]:
     """Each way she fails that is not yet a goal of hers under way, set as one, with what it showed said in it, and
     offered to the goals her own time chooses among. A goal already under way, or mended since the way last stopped

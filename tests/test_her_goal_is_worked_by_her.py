@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+import core.agency.working_a_goal_by_evidence as by_evidence_now
 from core.agency import her_goal_at_work as work
 from core.skills import her_draft
 
@@ -42,32 +43,25 @@ def her_source(tmp_path, monkeypatch):
     return source
 
 
-class _HerModelStandIn:
-    """Makes the calls a pass of hers would, through her real tools, as the tool loop does."""
+class _AWorker:
+    """Does in each pass what it is told to, with her tools, as what works a goal does. What a pass comes to after that is
+    the same whatever worked it."""
 
     def __init__(self, passes):
-        self.passes = list(passes)
-        self.seen_prior = []
+        self.passes, self.worked = list(passes), 0
 
-    async def think_and_act(self, objective, *, system_prompt, tools, max_turns, context, origin, prior_turns,
-                            work_in_background, native_tools_only, her_plan, her_needs, her_ends, conversation):
-        assert work_in_background and native_tools_only
-        # Her goal reaches her as her own call's reading after nobody's turn, never as a person's words.
-        assert conversation[0] == {"role": "user", "content": ""}
-        assert conversation[1]["tool_calls"][0]["function"]["name"] == "my_goal"
-        assert json.loads(conversation[2]["content"])["goal"].startswith(objective.split("\n\n")[0])
-        # Her way through a goal is hers: the steps, which waits on which, and which ends it come with the pass.
-        assert list(her_plan) == list(work.HER_WAY) and her_needs == work.HER_WAY_NEEDS
-        assert tuple(her_ends) == work.HER_WAY_ENDS
-        assert set(tools) == {skill.name for skill in her_draft.HER_TOOLS} and origin == work.ORIGIN
-        self.seen_prior.append(list(prior_turns))
+    async def __call__(self, record):
+        self.worked += 1
         if not self.passes:
             return {"content": "", "turns": 0, "tool_calls": []}
+        context = {"origin": work.ORIGIN, "her_goal": record.slug, "requested_by": "aura",
+                   "her_goal_workspace": str(await asyncio.to_thread(work.ensure_workspace, record))}
+        await work.save(record)
         made = []
         for number, (name, args) in enumerate(self.passes.pop(0)):
             skill = next(skill for skill in her_draft.HER_TOOLS if skill.name == name)()
             result = await skill.execute(args, context)
-            made.append({"id": f"call_{len(self.seen_prior)}_{number}", "tool": name, "args": args, "result": str(result)})
+            made.append({"id": f"call_{self.worked}_{number}", "tool": name, "args": args, "result": json.dumps(result, default=str)})
         return {"content": "", "turns": len(made), "tool_calls": made}
 
 
@@ -192,13 +186,13 @@ def test_an_unreadable_goal_record_is_not_replaced_by_a_new_goal(her_source, mon
 
     if fault == "permission":
         monkeypatch.setattr(Path, "read_text", unreadable)
-    her, errors = _HerModelStandIn([]), []
+    her, errors = _AWorker([]), []
     try:
-        asyncio.run(work.work_a_while(GOAL, router=her))
+        asyncio.run(work.work_a_while(GOAL, works=her))
     except (OSError, ValueError, TypeError) as exc:
         errors.append(exc)
     assert path.read_bytes() == before, "an unknown record must keep its bytes"
-    assert errors and not her.seen_prior
+    assert errors and not her.worked
     assert work.load(record.slug) is None, "inspection can still report no readable record"
 
 
@@ -216,7 +210,7 @@ def test_a_failed_read_after_a_pass_preserves_what_her_tool_kept(her_source, mon
         return read_text(target, *args, **kwargs)
 
     class KeepsMoreWork:
-        async def think_and_act(self, *args, **kwargs):
+        async def __call__(self, _record):
             await work.save(work.GoalRecord(goal=GOAL, slug=record.slug, passes=17,
                                            said=[{"words": "Kept by the tool.", "at": 2.0}]))
             kept.append(path.read_bytes())
@@ -226,7 +220,7 @@ def test_a_failed_read_after_a_pass_preserves_what_her_tool_kept(her_source, mon
     work_a_while = work.work_a_while
 
     async def pass_with_tool(goal):
-        return await work_a_while(goal, router=KeepsMoreWork())
+        return await work_a_while(goal, works=KeepsMoreWork())
 
     monkeypatch.setattr(work, "work_a_while", pass_with_tool)
     result = asyncio.run(_worked_by_her(GOAL, "plan", "trace"))
@@ -274,15 +268,15 @@ def test_an_unchanged_goal_is_reported_by_its_actual_status(her_source, monkeypa
     record = work.GoalRecord(goal=GOAL, slug=work.slug_of(GOAL), status=status,
                              passes=3, stalled_on=work.source_head())
     work._write_now(record)
-    her = _HerModelStandIn([])
-    monkeypatch.setattr(work, "HerCortex", lambda: her)
+    her = _AWorker([])
+    monkeypatch.setattr(by_evidence_now, "by_evidence", her)
     result = asyncio.run(_worked_by_her(GOAL, "plan", "trace"))
     assert result.succeeded == (status in (work.OFFERED, work.MERGED))
     assert result.deferred_reason == ("her_model_held" if status == work.WORKING else "")
     assert result.steps_completed == result.steps_total == 0
     if status != work.WORKING:
         assert f"the goal is {status}" in result.summary
-    assert len(her.seen_prior) == (1 if status == work.WORKING else 0)
+    assert her.worked == (1 if status == work.WORKING else 0)
 
 
 def test_goal_record_reads_leave_the_event_loop_free(her_source, monkeypatch):
@@ -302,12 +296,12 @@ def test_goal_record_reads_leave_the_event_loop_free(her_source, monkeypatch):
         return read_text(path, *args, **kwargs)
 
     monkeypatch.setattr(Path, "read_text", read_record)
-    her = _HerModelStandIn([[
+    her = _AWorker([[
         ("edit_draft", {"path": "tests/test_notes.py", "old_text": "", "new_text": NEW_TEST}),
         ("check_draft", {}), ("offer_draft", {"summary": "A first test."}),
     ]])
-    first = asyncio.run(work.work_a_while(GOAL, router=her))
-    second = asyncio.run(work.work_a_while(GOAL, router=her))
+    first = asyncio.run(work.work_a_while(GOAL, works=her))
+    second = asyncio.run(work.work_a_while(GOAL, works=her))
     assert first.status == second.status == work.OFFERED
     assert first.passes == second.passes == 1
     assert len(reads) >= 10, "the pass and the held offer both read their kept record"
@@ -318,7 +312,7 @@ def test_her_passes_build_a_draft_she_offers_and_bryan_takes(her_source):
     # Held as a measuring run holds it, so the draft waits for Bryan instead of being taken by her
     # (tests/test_her_own_goal_work_is_hers_to_do.py has the draft she takes herself).
     (her_source.parent / "measuring.hold").write_text("held")
-    her = _HerModelStandIn([
+    her = _AWorker([
         [("read_source", {"path": "core/notes.py"}), ("find_in_source", {"pattern": "note_count"})],
         [("edit_draft", {"path": "core/notes.py", "old_text": "return 0", "new_text": "return len(NOTES)"}),
          ("edit_draft", {"path": "core/notes.py", "old_text": "def note_count", "new_text": "NOTES = []\n\n\ndef note_count"}),
@@ -326,12 +320,11 @@ def test_her_passes_build_a_draft_she_offers_and_bryan_takes(her_source):
          ("check_draft", {}),
          ("offer_draft", {"summary": "Notes kept in a list, and counted from it."})],
     ])
-    first = asyncio.run(work.work_a_while(GOAL, router=her))
+    first = asyncio.run(work.work_a_while(GOAL, works=her))
     assert first.status == work.WORKING and [step["tool"] for step in first.steps] == ["read_source", "find_in_source"]
     assert "1: def note_count():" in first.steps[0]["result"]
 
-    second = asyncio.run(work.work_a_while(GOAL, router=her))
-    assert len(her.seen_prior[1]) == 4, "her next pass reads the calls she made before"
+    second = asyncio.run(work.work_a_while(GOAL, works=her))
     assert second.status == work.OFFERED, second.steps[-2]["result"]
     assert "return 0" in (her_source / "core" / "notes.py").read_text(), "a draft changes nothing she runs on"
 
@@ -342,24 +335,24 @@ def test_her_passes_build_a_draft_she_offers_and_bryan_takes(her_source):
 
 
 def test_a_draft_that_fails_its_check_cannot_be_offered(her_source):
-    her = _HerModelStandIn([[
+    her = _AWorker([[
         ("edit_draft", {"path": "tests/test_notes.py", "old_text": "",
                         "new_text": "def test_wrong():\n    assert 1 == 2\n"}),
         ("check_draft", {}),
         ("offer_draft", {"summary": "A test that fails."}),
     ]])
-    record = asyncio.run(work.work_a_while(GOAL, router=her))
+    record = asyncio.run(work.work_a_while(GOAL, works=her))
     assert record.status == work.WORKING
     assert "has not passed a check" in record.steps[-1]["result"]
 
 
 def test_bryan_s_no_goes_back_to_her_in_his_words(her_source):
     (her_source.parent / "measuring.hold").write_text("held")
-    her = _HerModelStandIn([[
+    her = _AWorker([[
         ("edit_draft", {"path": "tests/test_notes.py", "old_text": "", "new_text": NEW_TEST}),
         ("check_draft", {}), ("offer_draft", {"summary": "A first test."}),
     ]])
-    record = asyncio.run(work.work_a_while(GOAL, router=her))
+    record = asyncio.run(work.work_a_while(GOAL, works=her))
     assert work.decline(record.slug, "Keep the notes on disk, not in a list.")["ok"]
     back = work.load(record.slug)
     assert back.status == work.WORKING
@@ -374,27 +367,18 @@ def test_her_tools_stay_in_her_workspace_and_out_of_secrets(her_source, path):
     assert result["ok"] is False
 
 
-def test_a_pass_her_model_cannot_take_now_changes_nothing(her_source):
-    record = asyncio.run(work.work_a_while(GOAL, router=_HerModelStandIn([])))
+def test_a_pass_that_cannot_be_made_now_changes_nothing(her_source):
+    record = asyncio.run(work.work_a_while(GOAL, works=_AWorker([])))
     assert record.passes == 0 and work.load(record.slug).steps == []
 
 
-def test_two_passes_without_a_call_are_a_goal_she_is_not_working(her_source):
+def test_two_passes_in_which_nothing_is_done_are_a_goal_she_is_not_working(her_source):
     class SaysOnly:
-        async def think_and_act(self, *args, **kwargs):
+        async def __call__(self, _record):
             return {"content": "I will get to it.", "turns": 1, "tool_calls": []}
 
-    asyncio.run(work.work_a_while(GOAL, router=SaysOnly()))
-    assert asyncio.run(work.work_a_while(GOAL, router=SaysOnly())).status == work.STALLED
-
-
-def test_what_she_did_before_reaches_her_model_as_her_own_calls():
-    from core.brain.llm.mlx_client import _prior_tool_turns
-
-    steps = [{"id": "a", "tool": "read_source", "args": {"path": "x.py"}, "result": "1: x"}]
-    turns = work.turns_from(steps, room=10_000)
-    assert _prior_tool_turns(turns) == turns
-    assert _prior_tool_turns(turns[:1]) == [], "a call without its answer is left out"
+    asyncio.run(work.work_a_while(GOAL, works=SaysOnly()))
+    assert asyncio.run(work.work_a_while(GOAL, works=SaysOnly())).status == work.STALLED
 
 
 def test_the_task_engine_hands_her_own_unplanned_goal_to_her():
@@ -425,54 +409,6 @@ def test_her_loop_on_her_own_goal_is_background_work_and_never_given_written_rul
     assert 'if native_tools and tools and kwargs.get("native_tools_only"):\n                    # Tools offered' in source
 
 
-def test_a_pass_runs_on_her_cortex_s_own_tool_loop_under_the_lane_s_lease(monkeypatch):
-    import core.brain.llm_health_router as router
-    import core.runtime.service_access as access
-
-    taken, given_back, asked = [], [], []
-
-    class Client:
-        async def think_and_act(self, objective, **kwargs):
-            asked.append((objective, kwargs))
-            return {"content": "", "turns": 1, "tool_calls": []}
-
-    async def acquire(*, owner, timeout_s, wait_s):
-        taken.append(owner)
-        return 7
-
-    monkeypatch.setattr(access, "resolve_inference_gate", lambda default=None: type("Gate", (), {"_mlx_client": Client()})())
-    monkeypatch.setattr(router, "acquire_external_generation_gate_lease", acquire)
-    monkeypatch.setattr(router, "release_external_generation_gate_lease", given_back.append)
-    asyncio.run(work.HerCortex().think_and_act(GOAL, tools={}))
-    # An empty generation is tried once more: one lease each, each handed back.
-    assert taken == [f"{work.ORIGIN}:her_goal"] * 2 and given_back == [7, 7] and asked[0][0] == GOAL
-    assert all(kwargs["max_turns"] == 1 for _goal, kwargs in asked)
-
-
-def test_a_pass_the_lane_cannot_admit_now_is_not_now(monkeypatch):
-    import core.brain.llm_health_router as router
-    import core.runtime.service_access as access
-
-    async def full(**_kwargs):
-        return None
-
-    class Client:
-        async def think_and_act(self, objective, **kwargs):
-            raise AssertionError("a pass the lane did not admit does not run")
-
-    monkeypatch.setattr(access, "resolve_inference_gate", lambda default=None: type("Gate", (), {"_mlx_client": Client()})())
-    monkeypatch.setattr(router, "acquire_external_generation_gate_lease", full)
-    assert asyncio.run(work.HerCortex().think_and_act(GOAL))["deferred"] is True
-
-
-def test_without_her_cortex_there_is_no_pass(monkeypatch):
-    import core.runtime.service_access as access
-
-    monkeypatch.setattr(access, "resolve_inference_gate", lambda default=None: None)
-    with pytest.raises(RuntimeError):
-        asyncio.run(work.HerCortex().think_and_act(GOAL))
-
-
 def test_a_file_she_names_that_is_not_there_is_answered_with_where_that_name_is(her_source):
     """LIVE 10 November 2026: her goal pass asked for core/governance/permission_model.py, which is in
     core/capabilities, and it came back as a skill error, a warning in her stream and a surprise of 1.00."""
@@ -485,35 +421,6 @@ def test_a_file_she_names_that_is_not_there_is_answered_with_where_that_name_is(
     none = asyncio.run(her_draft.ReadSourceSkill().execute({"path": "core/absent.py"},
                                                            {"her_goal_workspace": str(workspace)}))
     assert none["summary"].endswith("no file of that name is in it")
-
-
-def test_her_own_words_reach_her_next_pass_with_her_calls_in_order():
-    """From 9 November her goal "Find something productive" read its way to one gap pass after pass and never edited:
-    each pass was given her calls and their results and not what she had concluded of them."""
-    steps = [{"id": "c1", "tool": "read_source", "args": {"path": "core/memory/cold_store.py"}, "result": "1: class",
-              "at": 10.0},
-             {"id": "c2", "tool": "find_in_source", "args": {"pattern": "evict"}, "result": "0 line(s) match",
-              "at": 20.0}]
-    said = [{"words": "The cold store has no way to forget an entry.", "at": 15.0},
-            {"words": "So I will add a forget method. <tool_call> <function=read_source> <parameter=path> core/",
-             "at": 25.0},
-            {"words": "<tool_call> <function=find_in_source>", "at": 26.0}]
-    turns = work.turns_from(steps, room=10_000, said=said)
-    shown = [turn.get("content") if turn["role"] == "assistant" and not turn.get("tool_calls") else turn["role"]
-             for turn in turns]
-    assert shown == ["assistant", "tool", "The cold store has no way to forget an entry.", "assistant", "tool",
-                     "So I will add a forget method."], shown
-    assert work.turns_from(steps, room=40, said=said)[-1]["content"] == "So I will add a forget method.", (
-        "the room keeps the latest first")
-
-
-def test_her_words_between_her_calls_reach_her_model_and_every_call_after_them_does_too():
-    from core.brain.llm.mlx_client import _prior_tool_turns
-
-    steps = [{"id": "a", "tool": "read_source", "args": {"path": "x.py"}, "result": "1: x", "at": 1.0},
-             {"id": "b", "tool": "read_source", "args": {"path": "y.py"}, "result": "1: y", "at": 3.0}]
-    turns = work.turns_from(steps, room=10_000, said=[{"words": "x.py has no forget.", "at": 2.0}])
-    assert _prior_tool_turns(turns) == turns, "pairing by position dropped every call after her words"
 
 
 def test_she_finds_in_her_source_with_the_patterns_she_writes(her_source):

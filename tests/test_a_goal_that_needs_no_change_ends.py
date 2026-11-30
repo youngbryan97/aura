@@ -13,7 +13,7 @@ import pytest
 from core.agency import her_goal_at_work as work
 from core.brain.llm.her_steps import HerSteps
 from core.skills import her_draft
-from tests.test_her_goal_is_worked_by_her import _HerModelStandIn, her_source  # noqa: F401
+from tests.test_her_goal_is_worked_by_her import _AWorker, her_source  # noqa: F401
 
 pytestmark = pytest.mark.unit
 
@@ -21,7 +21,7 @@ SCAN = "Running a self-integrity scan"
 
 
 def _pass(her_source, calls):
-    return asyncio.run(work.work_a_while(SCAN, router=_HerModelStandIn([calls])))
+    return asyncio.run(work.work_a_while(SCAN, works=_AWorker([calls])))
 
 
 def test_a_goal_that_needed_no_change_is_done_with_what_came_of_it(her_source):
@@ -29,7 +29,7 @@ def test_a_goal_that_needed_no_change_is_done_with_what_came_of_it(her_source):
                                 ("nothing_to_change", {"what_came_of_it": "note_count reads as it should."})])
     assert record.status == work.DONE
     assert record.came_of_it["words"] == "note_count reads as it should."
-    again = asyncio.run(work.work_a_while(SCAN, router=_HerModelStandIn([[("read_source", {"path": "core/notes.py"})]])))
+    again = asyncio.run(work.work_a_while(SCAN, works=_AWorker([[("read_source", {"path": "core/notes.py"})]])))
     assert again.status == work.DONE and len(again.steps) == len(record.steps), "a done goal is not worked again"
 
 
@@ -45,7 +45,7 @@ def test_her_task_engine_counts_a_goal_ended_without_a_change_as_done(her_source
     monkeypatch.setattr(work, "_done_otherwise", lambda goal: asyncio.sleep(0, result=None))
     _pass(her_source, [("read_source", {"path": "core/notes.py"})])
 
-    async def ended(goal, *, router=None):
+    async def ended(goal, *, works=None):
         record = work.load(work.slug_of(goal))
         record.status, record.came_of_it = work.DONE, {"words": "Clean.", "at": 1.0}
         await work.save(record)
@@ -57,32 +57,14 @@ def test_her_task_engine_counts_a_goal_ended_without_a_change_as_done(her_source
 
 
 def test_once_a_step_that_ends_her_way_came_back_done_no_step_is_left():
-    tools = {name: {} for name in work.HER_WAY}
-    steps = HerSteps.for_loop(tools, SCAN, order=work.HER_WAY, needs=work.HER_WAY_NEEDS, ends=work.HER_WAY_ENDS,
-                              already=[("read_source", True), ("nothing_to_change", True)])
+    way, needs, ends = ("read", "finish", "edit", "check", "offer"), {"check": "edit", "offer": "check"}, ("finish", "offer")
+    tools = {name: {} for name in way}
+    steps = HerSteps.for_loop(tools, SCAN, order=way, needs=needs, ends=ends,
+                              already=[("read", True), ("finish", True)])
     assert steps.next() is None
-    going = HerSteps.for_loop(tools, SCAN, order=work.HER_WAY, needs=work.HER_WAY_NEEDS, ends=work.HER_WAY_ENDS,
-                              already=[("read_source", True), ("nothing_to_change", False)])
-    assert going.next() == "what_went_wrong"
-
-
-def test_her_way_ends_without_a_change_only_after_she_has_read_and_looked_up():
-    way = list(work.HER_WAY)
-    assert way.index("search_the_web") < way.index("nothing_to_change") < way.index("edit_draft")
-    assert "nothing_to_change" in {skill.name for skill in her_draft.HER_TOOLS}
-
-
-def test_a_pass_opens_with_her_goal_read_from_her_record_and_not_by_a_skill_run_outside_her_engine(her_source, monkeypatch):
-    """LIVE 27 November 2026, 14:52, the opening read ran my_goal's skill outside her capability engine and was refused
-    as ungoverned, so every pass opened with the refusal instead of her goal."""
-    async def refused(self, params, context=None):
-        raise AssertionError("not run as a skill here")
-
-    monkeypatch.setattr(her_draft.MyGoalSkill, "execute", refused)
-    record = work.GoalRecord(goal=SCAN, slug=work.slug_of(SCAN), passes=3)
-    opening = asyncio.run(work.her_goal_as_she_reads_it(record))
-    assert opening[0] == {"role": "user", "content": ""}
-    assert '"goal": "Running a self-integrity scan"' in opening[2]["content"] and '"passes_so_far": 3' in opening[2]["content"]
+    going = HerSteps.for_loop(tools, SCAN, order=way, needs=needs, ends=ends,
+                              already=[("read", True), ("finish", False)])
+    assert going.next() == "finish"
 
 
 def test_a_stalled_goal_is_woken_only_by_what_could_change_how_it_goes(her_source):
@@ -103,7 +85,7 @@ def test_a_stalled_goal_is_woken_only_by_what_could_change_how_it_goes(her_sourc
     assert not work.what_it_stalled_on_has_moved(record, commit("core/elsewhere.py", "x = 1\n"))
     assert work.what_it_stalled_on_has_moved(record, commit("core/notes.py", "def note_count():\n    return 1\n"))
     record.stalled_on = _git("rev-parse", "HEAD", cwd=her_source).strip()
-    assert work.what_it_stalled_on_has_moved(record, commit("core/skills/her_draft.py", "# her tools\n"))
+    assert work.what_it_stalled_on_has_moved(record, commit("core/agency/working_a_goal_by_evidence.py", "# what works it\n"))
 
 
 def test_a_goal_her_own_time_finds_nothing_of_hers_to_do_is_not_worked_in_her_source(her_source, monkeypatch):
@@ -121,7 +103,7 @@ def test_a_goal_her_own_time_finds_nothing_of_hers_to_do_is_not_worked_in_her_so
     monkeypatch.setattr(ServiceContainer, "get",
                         classmethod(lambda cls, name, default=None: own if name == "her_own_time" else real_get(name, default)))
 
-    async def never(goal, *, router=None):
+    async def never(goal, *, works=None):
         raise AssertionError("not worked in her source")
 
     monkeypatch.setattr(work, "work_a_while", never)

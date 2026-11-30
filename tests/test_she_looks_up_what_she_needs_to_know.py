@@ -23,9 +23,7 @@ from core.skills.catalog_policy import HER_GOAL_TOOLS
 pytestmark = pytest.mark.unit
 
 
-def test_her_way_consults_before_it_changes_anything():
-    way = list(goals.HER_WAY)
-    assert way.index("read_source") < way.index("look_up") < way.index("search_the_web") < way.index("edit_draft")
+def test_looking_something_up_is_hers_to_do_for_a_goal():
     assert {"look_up", "search_the_web"} <= OWN_GOAL_TOOLS == HER_GOAL_TOOLS
     assert {"look_up", "search_the_web"} <= set(her_draft.tool_definitions())
 

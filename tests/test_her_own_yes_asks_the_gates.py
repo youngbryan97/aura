@@ -11,11 +11,11 @@ import asyncio
 import pytest
 
 from core.agency import her_goal_at_work as work
-from tests.test_her_goal_is_worked_by_her import GOAL, NEW_TEST, _git, _HerModelStandIn, her_source  # noqa: F401
+from tests.test_her_goal_is_worked_by_her import GOAL, NEW_TEST, _git, _AWorker, her_source  # noqa: F401
 
 
 def _a_draft_of_hers():
-    return _HerModelStandIn([[
+    return _AWorker([[
         ("edit_draft", {"path": "core/more_notes.py", "old_text": "", "new_text": "MORE = []\n"}),
         ("edit_draft", {"path": "tests/test_notes.py", "old_text": "", "new_text": NEW_TEST}),
         ("check_draft", {}),
@@ -48,7 +48,7 @@ def gates_asked(her_source, monkeypatch):
 
 def test_her_yes_takes_a_draft_that_passes_every_gate_and_keeps_what_they_said(her_source, gates_asked):
     asked, _failing = gates_asked
-    record = asyncio.run(work.work_a_while(GOAL, router=_a_draft_of_hers()))
+    record = asyncio.run(work.work_a_while(GOAL, works=_a_draft_of_hers()))
     assert record.status == work.MERGED
     gates = work.load(record.slug).offer["gates"]
     assert list(gates) == ["tests", "smoke", "lint", "layering", "writing", "governance-lint", "deps-check"], \
@@ -72,7 +72,7 @@ def test_the_outside_check_is_asked_last_and_its_refusal_sends_the_draft_back(he
         return (not refused, "did not hold: an input that worked gives another value" if refused else "fine")
 
     monkeypatch.setattr(work, "_run_a_gate", run)
-    record = asyncio.run(work.work_a_while(GOAL, router=_a_draft_of_hers()))
+    record = asyncio.run(work.work_a_while(GOAL, works=_a_draft_of_hers()))
     assert record.status == work.WORKING and not (her_source / "core" / "more_notes.py").exists()
     assert "outside-check failed" in record.said[-1]["words"] and "gives another value" in record.said[-1]["words"]
     assert any(part.endswith("verify_change.py") for part in asked[-1]), "after every other gate"
@@ -81,7 +81,7 @@ def test_the_outside_check_is_asked_last_and_its_refusal_sends_the_draft_back(he
 def test_a_gate_that_fails_sends_the_draft_back_to_her_with_its_words(her_source, gates_asked):
     asked, failing = gates_asked
     failing.add("smoke")
-    record = asyncio.run(work.work_a_while(GOAL, router=_a_draft_of_hers()))
+    record = asyncio.run(work.work_a_while(GOAL, works=_a_draft_of_hers()))
     assert record.status == work.WORKING
     assert not (her_source / "core" / "more_notes.py").exists(), "nothing went into the source she runs on"
     assert "smoke failed" in record.said[-1]["words"] and "smoke said this" in record.said[-1]["words"]
@@ -142,16 +142,16 @@ def _the_outside_check_doubts(monkeypatch, her_source):
 
 def test_a_change_her_checks_cannot_settle_lands_on_probation_without_asking_anyone(her_source, monkeypatch):
     _the_outside_check_doubts(monkeypatch, her_source)
-    record = asyncio.run(work.work_a_while(GOAL, router=_a_draft_of_hers()))
+    record = asyncio.run(work.work_a_while(GOAL, works=_a_draft_of_hers()))
     assert record.status == work.MERGED and work.load(record.slug).offer["on_probation"] is True
     assert work.change_on_probation().slug == record.slug
 
 
 def test_only_one_change_stands_on_probation_at_a_time(her_source, monkeypatch):
     _the_outside_check_doubts(monkeypatch, her_source)
-    first = asyncio.run(work.work_a_while(GOAL, router=_a_draft_of_hers()))
+    first = asyncio.run(work.work_a_while(GOAL, works=_a_draft_of_hers()))
     monkeypatch.setattr(work, "change_on_probation", lambda: first)
-    second = asyncio.run(work.work_a_while("Add another note.", router=_HerModelStandIn([[
+    second = asyncio.run(work.work_a_while("Add another note.", works=_AWorker([[
         ("edit_draft", {"path": "core/other_notes.py", "old_text": "", "new_text": "OTHER = []\n"}),
         ("edit_draft", {"path": "tests/test_other_notes.py", "old_text": "", "new_text": NEW_TEST}),
         ("check_draft", {}), ("offer_draft", {"summary": "Another."})]])))
@@ -161,7 +161,7 @@ def test_only_one_change_stands_on_probation_at_a_time(her_source, monkeypatch):
 @pytest.mark.parametrize(("verdicts", "kept"), [(["HELD"], True), (["REGRESSED"], False), (["HELD", "REGRESSED"], False)])
 def test_the_outside_benchmarks_settle_a_change_on_probation(her_source, monkeypatch, verdicts, kept):
     _the_outside_check_doubts(monkeypatch, her_source)
-    record = asyncio.run(work.work_a_while(GOAL, router=_a_draft_of_hers()))
+    record = asyncio.run(work.work_a_while(GOAL, works=_a_draft_of_hers()))
     taken: list = []
     monkeypatch.setattr(work, "verdicts_on", lambda _commit, _root: verdicts)
     monkeypatch.setattr(work, "other_changes_measured_with", lambda _commit, _root: [])
@@ -174,7 +174,7 @@ def test_the_outside_benchmarks_settle_a_change_on_probation(her_source, monkeyp
 
 def test_with_no_measurement_yet_a_change_stays_on_probation(her_source, monkeypatch):
     _the_outside_check_doubts(monkeypatch, her_source)
-    asyncio.run(work.work_a_while(GOAL, router=_a_draft_of_hers()))
+    asyncio.run(work.work_a_while(GOAL, works=_a_draft_of_hers()))
     monkeypatch.setattr(work, "verdicts_on", lambda _commit, _root: [])
     assert work.settle_probation() == [] and work.change_on_probation() is not None
 
@@ -199,7 +199,7 @@ def test_her_yes_decides_by_the_verdict_written_and_not_by_the_words_printed(her
         return (True, words)
 
     monkeypatch.setattr(work, "_run_a_gate", run)
-    record = asyncio.run(work.work_a_while(GOAL, router=_a_draft_of_hers()))
+    record = asyncio.run(work.work_a_while(GOAL, works=_a_draft_of_hers()))
     assert bool(work.load(record.slug).offer.get("on_probation")) is on_probation
 
 
@@ -214,7 +214,7 @@ def test_a_gate_stopped_before_it_finished_judges_nothing_and_her_draft_stays_of
         return (True, "fine")
 
     monkeypatch.setattr(work, "_run_a_gate", run)
-    record = asyncio.run(work.work_a_while(GOAL, router=_a_draft_of_hers()))
+    record = asyncio.run(work.work_a_while(GOAL, works=_a_draft_of_hers()))
     assert record.status == work.OFFERED, "a gate that judged nothing leaves the draft as it was"
     assert not any("writing failed" in said["words"] for said in record.said)
     assert not (her_source / "core" / "more_notes.py").exists()
@@ -248,7 +248,7 @@ def test_a_draft_her_source_moved_past_is_carried_onto_it_before_a_gate_is_asked
     pass for hours, and each time approve said only that her source had moved past the draft."""
     asked, _failing = gates_asked
     work.MEASURING_HOLD.write_text("measuring")
-    record = asyncio.run(work.work_a_while(GOAL, router=_a_draft_of_hers()))
+    record = asyncio.run(work.work_a_while(GOAL, works=_a_draft_of_hers()))
     assert record.status == work.OFFERED and asked == [], "held while she was measured"
     offered = record.offer["commit"]
     work.MEASURING_HOLD.unlink()
@@ -268,7 +268,7 @@ def test_a_draft_her_source_moved_past_is_carried_onto_it_before_a_gate_is_asked
 def test_a_draft_that_cannot_be_carried_onto_her_source_goes_back_to_her(her_source, gates_asked, monkeypatch):
     asked, _failing = gates_asked
     work.MEASURING_HOLD.write_text("measuring")
-    record = asyncio.run(work.work_a_while(GOAL, router=_a_draft_of_hers()))
+    record = asyncio.run(work.work_a_while(GOAL, works=_a_draft_of_hers()))
     work.MEASURING_HOLD.unlink()
     (her_source / "core" / "other.py").write_text("OTHER = 1\n")
     _git("-c", "user.name=t", "-c", "user.email=t@t", "add", "core/other.py", cwd=her_source)

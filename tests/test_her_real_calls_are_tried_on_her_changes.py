@@ -402,7 +402,7 @@ def _on_probation(her_source, monkeypatch, judged):  # noqa: F811 - the fixture
         return (True, "on probation: its behaviour changed beside the input it pins" if doubted else "fine")
 
     monkeypatch.setattr(work, "_run_a_gate", run)
-    record = asyncio.run(work.work_a_while(GOAL, router=_a_draft_of_hers()))
+    record = asyncio.run(work.work_a_while(GOAL, works=_a_draft_of_hers()))
     kept = her_source / "kept_calls.json"
     kept.write_text(json.dumps({"functions": {"core/more_notes.py::f": {"seen": 1, "calls": [
         {"module": "core.more_notes", "qualname": "f", "file": "core/more_notes.py", "keywords": [["x", "1"]]}]}}}))
@@ -447,7 +447,7 @@ def test_her_yes_asks_her_real_calls_with_the_code_she_runs_and_a_doubt_puts_the
         return (True, "on probation: on her real calls, a refusal moved" if on_her_calls else "fine")
 
     monkeypatch.setattr(work, "_run_a_gate", run)
-    record = asyncio.run(work.work_a_while(GOAL, router=_a_draft_of_hers()))
+    record = asyncio.run(work.work_a_while(GOAL, works=_a_draft_of_hers()))
     argv, cwd = asked[-1]
     assert argv[argv.index("-m") + 1:argv.index("-m") + 3] == ["core.self_modification.her_real_calls", "judge"]
     assert cwd == work.source_root(), "her landed code judges her draft, not the draft's own copy"
@@ -464,7 +464,7 @@ def test_a_refusal_on_her_real_calls_sends_the_draft_back(her_source, monkeypatc
         return (not refused, "refused on her real calls" if refused else "fine")
 
     monkeypatch.setattr(work, "_run_a_gate", run)
-    record = asyncio.run(work.work_a_while(GOAL, router=_a_draft_of_hers()))
+    record = asyncio.run(work.work_a_while(GOAL, works=_a_draft_of_hers()))
     assert record.status == work.WORKING and "her-real-calls failed" in record.said[-1]["words"]
 
 

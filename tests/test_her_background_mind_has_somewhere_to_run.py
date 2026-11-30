@@ -220,7 +220,7 @@ class _OnePass:
     def __init__(self):
         self.asked = 0
 
-    async def think_and_act(self, objective, **kwargs):
+    async def __call__(self, _record):
         self.asked += 1
         return {"content": "", "turns": 1, "tool_calls": [{"id": "c1", "tool": "read_source", "args": {}, "result": "x"}]}
 
@@ -233,7 +233,7 @@ def test_a_goal_stalled_on_older_source_is_worked_again(her_goals, monkeypatch):
     asyncio.run(work.save(record))
     monkeypatch.setattr(work, "source_head", lambda: "b" * 40)
     router = _OnePass()
-    after = asyncio.run(work.work_a_while(goal, router=router))
+    after = asyncio.run(work.work_a_while(goal, works=router))
     assert router.asked == 1 and after.status == work.WORKING and after.quiet_passes == 0
 
 
@@ -245,7 +245,7 @@ def test_a_goal_stalled_on_this_source_stays_stalled(her_goals, monkeypatch):
     asyncio.run(work.save(record))
     monkeypatch.setattr(work, "source_head", lambda: "b" * 40)
     router = _OnePass()
-    after = asyncio.run(work.work_a_while(goal, router=router))
+    after = asyncio.run(work.work_a_while(goal, works=router))
     assert router.asked == 0 and after.status == work.STALLED
 
 
@@ -255,9 +255,9 @@ def test_a_goal_records_the_source_it_stalled_on(her_goals, monkeypatch):
     monkeypatch.setattr(work, "source_head", lambda: "c" * 40)
 
     class Quiet:
-        async def think_and_act(self, objective, **kwargs):
+        async def __call__(self, _record):
             return {"content": "I will look at this later.", "turns": 1, "tool_calls": []}
 
-    asyncio.run(work.work_a_while(goal, router=Quiet()))
-    after = asyncio.run(work.work_a_while(goal, router=Quiet()))
+    asyncio.run(work.work_a_while(goal, works=Quiet()))
+    after = asyncio.run(work.work_a_while(goal, works=Quiet()))
     assert after.status == work.STALLED and after.stalled_on == "c" * 40

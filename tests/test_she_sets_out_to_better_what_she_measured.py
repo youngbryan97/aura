@@ -118,7 +118,7 @@ def test_it_is_measured_afresh_changed_to_the_next_cause_and_done_by_what_is_mea
     fresh, _ = _as_settled(ledger)
     her.choices += _choices("carry_on", [True] * (fresh - 1), start=her.now + 1.0)
     assert fresh > 10 and _options(her, ledger) == [] and her.worked == []
-    assert [option.id for option in _offered(her, ledger)] == ["objective:new"], "what it waits for can be weeks of her acts"
+    assert _offered(her, ledger) == [], "another would come in what this one is measured by"
     her.choices += _choices("carry_on", [False], start=her.now + fresh)
     her.now += 1000.0
     _take(her, ledger)
@@ -392,15 +392,14 @@ def test_what_is_kept_in_her_record_is_read_whole_however_long_it_is(her):
     assert [one.key for one in better.what_she_could_better(her)] == ["act:carry_on"], "the last forty are all of another sort"
 
 
-def test_where_she_falls_short_in_nothing_she_is_asked_what_she_wants_as_before(her):
+def test_where_she_falls_short_in_nothing_she_sets_out_on_nothing_and_her_model_is_not_asked(her):
     her.choices, asked = _choices("carry_on", [False] * 10), []
 
     async def thinks(*_asked):
         asked.append(1)
 
     option = asyncio.run(objectives.objectives_of_hers(her, her.doers, thinks, ledger=ProjectLedger(her.path)))[0]
-    her.found, her.chooser.how_she_chooses = [], dict
-    assert asyncio.run(option.does()).put_down and asked == [1]
+    assert asyncio.run(option.does()).declined and asked == [] and ProjectLedger(her.path).all() == []
 
 
 # ── which of them, by her whole mind ────────────────────────────────────────
