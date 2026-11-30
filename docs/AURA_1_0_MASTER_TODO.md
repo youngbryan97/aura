@@ -8820,6 +8820,16 @@ needs her 27B free (her app down, or her app's own influence trials).
       Tests and readings that disagree are settled by one reading of the design for all of them. Her library is searched
       widely by words, then reread by meaning. Found on the way: her own UI left open in Claude's browser pane took 2.7 cores,
       and her decode fell to 4 tokens a second.
+    - 30 November, 00:30: Fence Dash stood at 38 of 40 through three rounds. It set the squirrel down by its top
+      (`y = fence.y - height`) and had it land by its middle (`y + height / 2 >= fence.y`), so it fell from the fence every
+      frame. Her model read the fault as gravity applied when it should not be, three times. Her search found the right mend
+      among 400, and put it by: it broke three tests that had held only because the squirrel fell everywhere. One laid a gap
+      and left the plank under it; two set it on the fence and said it was not on the ground. Now a mend that makes a rule
+      hold by both its tests and breaks tests that held is kept aside. When mending stalls, each test it broke is read again
+      with the change in front of her. It is kept, with those tests corrected, only where the whole is then less wrong, and
+      less wrong than with the tests corrected and the change not made. A test read as right ends the reading.
+      Found on the way: the replay of a control's event as the other kind (the night before) let a Cancel that nothing looks
+      for pass as doing something. It is replayed now only where the program's own code names what was sent.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her

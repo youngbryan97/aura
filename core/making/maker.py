@@ -44,7 +44,7 @@ from core.making.design import (
     with_an_icon,
     with_every_ask,
 )
-from core.making.many_ways import SORTS
+from core.making.many_ways import FORCED, SORTS
 from core.making.many_ways import made as made_with
 from core.making.pieces import bundle, calls, catalogue, near, pieces, used_in, with_needs
 from core.making.searching import CHECKS_SEARCHED, could_be_believed, is_believed, search
@@ -98,6 +98,8 @@ A_FEW_RULES, BELIEVED = 6, 6
 #: How many of the changes a search found that leave less wrong her model reads, the best first, for one that does what the
 #: program is for: half of those tried whole.
 SENSE_READ = BELIEVED // 2
+#: The way of mending that reads again what a mend broke, as what has worked keeps it.
+WHAT_IT_BROKE = "what it broke read again"
 
 
 @dataclass
@@ -260,6 +262,10 @@ class _Maker:
         #: doing what it is for or not.
         self._tried_already: dict[str, Trial] = {}
         self._sense_read: dict[str, bool] = {}
+        #: Mends that made a rule that failed hold by every test of it and broke tests that held, by their code; and each read
+        #: with what it broke, by its code and tests (_what_a_mend_broke_read).
+        self._near: dict[str, tuple[Parts, str, bool]] = {}
+        self._near_read: set[str] = set()
         #: What her sources said of each failure they were asked about.
         self._consulted_by: dict[str, Any] = {}
         #: The ways it was written that it has been written better from, or tried to be.
@@ -896,6 +902,9 @@ class _Maker:
                             continue
                     break
                 doubted = 1
+                if await self._what_a_mend_broke_read(self.trial.failing()):
+                    nothing_gained, doubted, self._known = 0, 0, set()
+                    continue
                 if await self._readings_settled([r for r in self.trial.rules if not r.ok]):
                     nothing_gained, doubted, self._known = 0, 0, set()
                     self.trial = await self.tried(what="Trying it, read as its design means")
@@ -946,6 +955,7 @@ class _Maker:
                 await self.kept()
             else:
                 nothing_gained += 1
+                self._note_near(parts, trial, self._said_of_it)
                 self.work.says(f"Not kept: {len(failing)} things failed before it and {len(trial.failing())} after.")
                 came = (f"{len(failing)} failed before it and {len(trial.failing())} after"
                         + (f", and these that held then failed: {', '.join(sorted(r.name for r in trial.failing() if r.name not in {f.name for f in failing}))[:240]}"
@@ -1188,6 +1198,12 @@ class _Maker:
                 break
             get_kept().tried(one[3].way.sort, kept=False)
         if best is None:
+            # What makes a rule that failed hold by every test of it and breaks what held is put by, to be read with what it broke.
+            for mend in sorted((m for m in found.mends if m.breaks and m.way.sort != FORCED and not python),
+                               key=lambda m: (not is_believed(m, found), len(m.breaks), -len(m.mends)))[:SENSE_READ]:
+                parts = self._with_code(made_with(code, mend.way))
+                if parts is not None:
+                    self._note_near(parts, await self.tried(parts, quiet=True), mend.way.says, searched=True)
             return False
         _how, self.parts, trial, mend = best
         get_kept().tried(mend.way.sort, kept=True)
@@ -1804,14 +1820,7 @@ class _Maker:
             read_as = hashlib.sha256(f"{held[result.name]}\n{code}".encode("utf-8")).hexdigest()
             if read_as in self._read_as_right:
                 continue
-            other = held.get(f"{result.name}{AGAIN}", "")
-            holds = any(r.ok and r.name == f"{result.name}{AGAIN}" for r in self.trial.rules)
-            beside = f"Another test of the same rule {'holds' if holds else 'fails too'}:\n```js\n{other}\n```\n" if other else ""
-            said = await self.write(f"{_HOW_TESTS[self.design.kind]}\n\nA test of one rule:\n```js\n{held[result.name]}\n```\n"
-                                    f"It fails: {result.why}\n{beside}\nBy the rule and what the state means, is the test wrong, or is it the program? In a sentence "
-                                    "say which and why. Where it is the test, then write it corrected, in one block; where it is the program, write no "
-                                    "code.", A_TEST, given=given)
-            self.work.says(_prose(said))
+            said = await self._a_test_read(result, held, self.trial, given)
             new = each_test_in(_code(said))[1] if "```" in said else []
             if not new:
                 self._diagnosed[result.name] = _prose(said)[:600]
@@ -1827,6 +1836,115 @@ class _Maker:
             self.parts.tests = "\n\n".join([*([before.strip()] if before.strip() else []), *(f"{text};" for text in held.values())])
             self.work.wrote("tests", self.parts.tests)
         return bool(corrected)
+
+    async def _a_test_read(self, result: Result, held: dict[str, str], trial: Trial, given: str, *, change: str = "") -> str:
+        """What her model says of one test that fails, read against its rule and the program: which of them is wrong and why, and
+        the test corrected where it is the test. ``change`` is told first: a change to the program that the test fails with."""
+        assert self.design is not None
+        twin = rule_of(result.name) if result.name.endswith(AGAIN) else f"{result.name}{AGAIN}"
+        other = held.get(twin, "")
+        holds = any(r.ok and r.name == twin for r in trial.rules)
+        beside = f"Another test of the same rule {'holds' if holds else 'fails too'}:\n```js\n{other}\n```\n" if other else ""
+        said = await self.write(f"{_HOW_TESTS[self.design.kind]}\n\n{change}A test of one rule:\n```js\n{held[result.name]}\n```\n"
+                                f"It fails: {result.why}\n{beside}\nBy the rule and what the state means, is the test wrong, or is it the program? In a sentence "
+                                "say which and why. Where it is the test, then write it corrected, in one block; where it is the program, write no "
+                                "code.", A_TEST, given=given)
+        self.work.says(_prose(said))
+        return said
+
+    def _note_near(self, parts: Parts, trial: Trial, says: str, *, searched: bool = False) -> None:
+        """A mend that makes a rule that failed hold by every test of it, and breaks tests that held, kept aside: what it broke may
+        have held only because of what it puts right (_what_a_mend_broke_read). One that breaks a check of any program, or stops
+        it running, is no such mend. ``searched`` is for one found by searching, which nothing that reads what it is for wrote."""
+        if self._near_mend(self.trial, trial):
+            self._near[_sha(parts.code())] = (parts.copy(), says, searched)
+
+    @staticmethod
+    def _near_mend(was: Trial, trial: Trial) -> tuple[set[str], list[Result]] | None:
+        """The rules a change makes hold by every test of them, which failed, and the tests of rules it breaks that held; None
+        where it makes no rule hold whole, breaks none, or breaks what is so of any program."""
+        had, now = {r.name for r in was.failing()}, {r.name for r in trial.failing()}
+        rules = {r.name for r in trial.rules}
+        whole = {rule_of(name) for name in had - now if name in rules} - {rule_of(name) for name in now}
+        broke = [r for r in trial.rules if not r.ok and r.name not in had]
+        if not whole or not broke or trial.breaks() or {r.name for r in was.generic if r.ok} & now:
+            return None
+        return whole, broke
+
+    async def _what_a_mend_broke_read(self, failing: list[Result]) -> bool:
+        """A mend kept aside for what it broke, read with what it broke: each test it broke read again with the change in front
+        of her, for whether that test held only because of what the change puts right. Kept, with those tests corrected, where
+        the whole of it is then less wrong than it was, and less wrong than with the tests corrected and the change not made:
+        the change has to be what puts it right, and not the tests alone. One test of them read as right says the change is
+        wrong, and the rest of them are not read.
+
+        LIVE 30 November 2026 a squirrel game stood at 38 of its 40 checks through three rounds of mending. It set the squirrel
+        down on the fence at `y = fence.y - height`, its top, and had it land where `y + height / 2 >= fence.y`, its middle; so it
+        fell from the fence every frame. A search found the mend, both tests of running along the fence held with it, and it
+        was put by for breaking three: one laid a gap and left the plank under the squirrel, and two set it on the fence and
+        said it was not on the ground. They had held because it fell everywhere. Her model wrote the mend three times, each
+        time reading the fault as gravity applied when it should not be."""
+        if self.design is None or self.design.kind not in {"app", "game"} or not self._near:
+            return False
+        began, before = time.monotonic(), self._wrong(self.trial)
+        head, tests = each_test_in(self.parts.tests)
+        held = dict(tests)
+        near: list[tuple[int, int, Parts, Trial, str, bool, set[str], list[Result]]] = []
+        for parts, says, searched in self._near.values():
+            parts = Parts(dict(parts.functions), parts.text, self.parts.tests, list(self.parts.cases))
+            key = _sha(f"{parts.code()}\n{parts.tests}")
+            if key in self._near_read:
+                continue
+            self._near_read.add(key)
+            trial = await self.tried(parts, quiet=True)
+            found = self._near_mend(self.trial, trial)
+            if found is not None and all(r.name in held for r in found[1]):
+                near.append((-len(found[0]), len(found[1]), parts, trial, says, searched, *found))
+        self._near = {}
+        read = False
+        for _whole, _broke, parts, trial, says, searched, whole, broke in sorted(near, key=lambda n: n[:2])[:SENSE_READ]:
+            if len(broke) > AT_ONCE:
+                continue
+            read = True
+            if searched and not await self._makes_sense(parts, mend=says):
+                continue
+            changed = [name for name in parts.functions if parts.functions.get(name) != self.parts.functions.get(name)]
+            change = (f"A change to the program makes what failed of {'; '.join(sorted(whole))} hold, by every test of it: {says[:300]}\n\n"
+                      "Before:\n```js\n" + "\n\n".join(self.parts.functions.get(name, "") for name in changed) + "\n```\n\nAfter:\n```js\n"
+                      + "\n\n".join(parts.functions[name] for name in changed) + "\n```\n\nWith the change, this test, which held before it, fails.\n\n")
+            given = f"{self._given()}\n\nThe program as it stands with that change:\n```js\n{parts.code()}\n```"
+            corrected = dict(held)
+            for result in broke:
+                said = await self._a_test_read(result, corrected, trial, given, change=change)
+                new = each_test_in(_code(said))[1] if "```" in said else []
+                if not (new and new[0][1] != held[result.name]):
+                    break
+                corrected[result.name] = _named(new[0][1], result.name)
+            else:
+                written = "\n\n".join([*([head.strip()] if head.strip() else []), *(f"{text};" for text in corrected.values())])
+                with_it = await self.tried(Parts(dict(parts.functions), parts.text, written, list(parts.cases)), quiet=True)
+                without = await self.tried(Parts(dict(self.parts.functions), self.parts.text, written, list(self.parts.cases)), quiet=True)
+                still = [r.name for r in with_it.rules if not r.ok and r.name in {b.name for b in broke}]
+                if self._wrong(with_it) < before and self._wrong(with_it) < self._wrong(without) and not still:
+                    for result in broke:
+                        self.corrected.add(result.name)
+                        self._held_by.pop(result.name, None)
+                        self._failed_by.pop(result.name, None)
+                    self.parts, self.trial = Parts(dict(parts.functions), parts.text, written, list(parts.cases)), with_it
+                    self.work.wrote("tests", written)
+                    self.work.says(f"Kept a mend that broke tests that held, with those tests read again: {says[:240]}. Of the tests it broke, "
+                                   f"each held only because of what it puts right: {'; '.join(r.name for r in broke)[:300]}. "
+                                   f"{len(failing)} things failed before it and {len(with_it.failing())} do now.")
+                    self.work.tried("Trying it with that", [{"name": r.name, "ok": r.ok, "why": r.why} for r in [*with_it.generic, *with_it.rules]])
+                    await self._remembered(failing, says, WHAT_IT_BROKE)
+                    await self._attempted(WHAT_IT_BROKE, failing, kept=True, began=began)
+                    await self.kept()
+                    return True
+                self.work.says(f"Not kept: a mend that broke tests that held, with those tests read again, leaves {len(with_it.failing())} things "
+                               f"failing, and {len(without.failing())} without it.")
+        if read:
+            await self._attempted(WHAT_IT_BROKE, failing, kept=False, began=began)
+        return False
 
     # ── 5. finished ──────────────────────────────────────────────────
 

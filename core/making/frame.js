@@ -33,6 +33,14 @@ const Frame = (() => {
   let watching = null;
   // While a rule is tried with nothing else about: what keeps the lists it does not name empty, whatever comes into them.
   let emptied = null;
+  // Whether the program's code names what an event sends, as a string anywhere but where it is shown or drawn, which name what
+  // their controls send and read no event: worked out once for each program it is given.
+  let namedFor = null, namedIn = "";
+  const looksFor = (name) => {
+    if (typeof name !== "string" || !name) return false;
+    if (namedFor !== P) { namedFor = P; namedIn = Object.entries(P).filter(([k, f]) => typeof f === "function" && k !== "view" && k !== "draw").map(([, f]) => String(f.inner || f)).join("\n"); }
+    return ['"', "'", "`"].some((q) => namedIn.includes(q + name + q));
+  };
   function apply(state, event) {
     // Whatever kind of event it is, it has the time that passed (none, for a key), the keys that are down and the pointer.
     const was = P.kind === "app" && (event.type === "input" || event.type === "do") ? JSON.stringify(state) : null;
@@ -40,8 +48,9 @@ const Frame = (() => {
     let now = next && typeof next === "object" ? next : state;
     // What a control sends is read as the other kind where the program reads it so and changed nothing as it came: a chooser sends
     // "input" and tabs send "do", and a program may look for either. LIVE 29 November 2026 a watchlist read its Sort under "do",
-    // and sorting did nothing however it was chosen.
-    if (was !== null && JSON.stringify(now) === was) {
+    // and sorting did nothing however it was chosen. Only where its code names what was sent: a Cancel that sends "cancelForm",
+    // which nothing looks for, read as an "input", is written into a form as a field of that name, and passes for doing something.
+    if (was !== null && JSON.stringify(now) === was && looksFor(event.name)) {
       const again = P.update(now, { dt: 0, held: {}, pointer: NONE, ...event, type: event.type === "input" ? "do" : "input" });
       now = again && typeof again === "object" ? again : now;
     }
@@ -757,7 +766,7 @@ const Frame = (() => {
   // that fail ran and those that hold did not (core/making/maker.py, where_the_fault_is).
   function rules(tests, nothing) {
     const own = Object.keys(P).filter((k) => typeof P[k] === "function" && !(P.beside || []).includes(k)), was = {}; let ran = null;
-    for (const k of own) { const f = P[k]; was[k] = f; P[k] = function (...a) { if (ran) ran.add(k); return f.apply(this, a); }; }
+    for (const k of own) { const f = P[k]; was[k] = f; P[k] = function (...a) { if (ran) ran.add(k); return f.apply(this, a); }; P[k].inner = f; }
     try { return (tests || []).map(([name, body]) => { ran = new Set(); const one = ruled(name, body, nothing); one.ran = [...ran]; return one; }); }
     finally { for (const k of own) P[k] = was[k]; ran = null; }
   }

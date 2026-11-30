@@ -1793,3 +1793,79 @@ def test_a_mend_is_written_with_where_she_found_the_fault_and_what_was_tried_and
     asyncio.run(made._a_mend(failing, warm=0.0))
     assert "Where you read the fault to be:\n- Runs show: It is the program: pluralizeRuns reads toast" in asked[0]
     assert "Tried for these already, and not kept:\n- Runs show: Labelled each figure (not kept: 4 failed before it and 3 after)" in asked[0]
+
+
+_FALLS = 'update(s, e) { s.y += 1; s.on = s.y + s.h / 2 >= s.top && s.planks.length > 0; }'
+_STANDS = 'update(s, e) { s.y += 1; s.on = s.y + s.h >= s.top && s.planks.length > 0; }'
+_ON_THE_FENCE = ('test("it runs along the fence", t => { t.s.y = 300; t.tick(1); t.expect(t.s.on); });\n\n'
+                 'test("it runs along the fence, tested again", t => { t.s.y = 300; t.tick(0.1); t.expect(t.s.on); });\n\n'
+                 'test("it falls in a gap", t => { t.s.gap = true; t.tick(1); t.expect(!t.s.on); });')
+_THE_GAP_RIGHT = 'test("it falls in a gap", t => { t.s.gap = true; t.s.planks = []; t.tick(1); t.expect(!t.s.on); });'
+
+
+def _on_a_fence(tmp_path, said: str):
+    """A squirrel that falls from its fence everywhere, as LIVE 30 November 2026, tried as its tests would show it: the test of
+    a gap holds wherever it falls, and only its corrected form holds where it stands."""
+    from core.making.trying import Result, Trial
+
+    asked = []
+
+    async def ask(prompt, schema, n, *, given=""):
+        asked.append(prompt)
+        return maker.Sensible(does_what_it_is_for=True, why="it lands by its feet")
+
+    async def write(prompt, n, *, given="", **_how):
+        asked.append(prompt)
+        return said
+
+    made = maker._Maker("a squirrel on a fence", ask=ask, write=write, work=Work("w", "fence"), folder=tmp_path, browser=None)
+    made.design = _design(name="Fence Dash", state={"y": 300, "h": 32, "top": 332, "on": True, "gap": False, "planks": [1]})
+    made.parts = maker.Parts({"update": _FALLS}, "", _ON_THE_FENCE, [])
+
+    async def tried(parts=None, what="", *, quiet=False):
+        parts = parts or made.parts
+        stands, right = "s.h >= s.top" in parts.code(), "t.s.planks = []" in parts.tests
+        return Trial(generic=[Result("it begins", True)],
+                     rules=[Result("it runs along the fence", stands, "" if stands else "on true to false"),
+                            Result("it runs along the fence, tested again", stands, "" if stands else "on true to false"),
+                            Result("it falls in a gap", right or not stands, "" if right or not stands else "it stayed on")])
+
+    async def kept():
+        return tmp_path / "index.html"
+
+    made.tried, made.kept = tried, kept
+    made.trial = asyncio.run(tried())
+    standing = maker.Parts({"update": _STANDS}, "", _ON_THE_FENCE, [])
+    made._note_near(standing, asyncio.run(tried(standing)), "it lands by its feet", searched=True)
+    return made, asked
+
+
+def test_a_mend_whose_broken_tests_held_only_by_the_fault_is_kept_with_them_corrected(tmp_path):
+    """LIVE 30 November 2026 a squirrel landed by its middle and was set down by its top, so it fell from its fence every frame;
+    the mend a search found was put by for breaking tests that had held only because it fell everywhere."""
+    made, asked = _on_a_fence(tmp_path, f"It is the test: it lays a gap and leaves the plank under the squirrel.\n```js\n{_THE_GAP_RIGHT}\n```")
+    assert made._near, "a mend that makes a rule hold by both its tests and breaks what held is put by, not thrown away"
+    assert asyncio.run(made._what_a_mend_broke_read(made.trial.failing()))
+    assert made.parts.functions["update"] == _STANDS and "t.s.planks = []" in made.parts.tests and made.trial.failing() == []
+    assert any("Before:" in p and "s.h / 2" in p and "With the change, this test, which held before it, fails." in p for p in asked), \
+        "the test is read with the change in front of her"
+    assert "it falls in a gap" in made.corrected
+
+
+def test_a_mend_is_not_kept_where_what_it_broke_is_read_as_right(tmp_path):
+    made, asked = _on_a_fence(tmp_path, "It is the program: a squirrel over a gap falls.")
+    assert not asyncio.run(made._what_a_mend_broke_read(made.trial.failing()))
+    assert made.parts.functions["update"] == _FALLS and made.parts.tests == _ON_THE_FENCE
+    assert not made._near and not asyncio.run(made._what_a_mend_broke_read(made.trial.failing())), "each is read once"
+
+
+def test_a_change_that_breaks_a_check_of_any_program_is_not_put_by(tmp_path):
+    from core.making.trying import Result, Trial
+
+    was = Trial(generic=[Result("it begins", True), Result("it is drawn", True)], rules=[Result("a", False), Result("b", True)])
+    assert maker._Maker._near_mend(was, Trial(generic=[Result("it begins", True), Result("it is drawn", True)],
+                                              rules=[Result("a", True), Result("b", False)])) == ({"a"}, [Result("b", False)])
+    assert maker._Maker._near_mend(was, Trial(generic=[Result("it begins", True), Result("it is drawn", False)],
+                                              rules=[Result("a", True), Result("b", False)])) is None
+    assert maker._Maker._near_mend(was, Trial(generic=was.generic, rules=[Result("a", True), Result("b", True)])) is None, \
+        "one that breaks nothing is kept the plain way"

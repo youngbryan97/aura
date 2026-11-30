@@ -701,3 +701,17 @@ def test_a_branch_is_not_decided_by_a_field_its_function_never_asks_for_and_its_
     said = " ".join(way.text for way in named)
     # Nor by how many of a list there are where the function never reads that list, though the failing tests name it.
     assert "s.stars" not in said and "s.acorns" not in said and "s.state" in said and "s.time > 0" in said
+
+
+def test_what_a_control_sends_is_read_as_the_other_kind_only_where_the_program_looks_for_it(tmp_path):
+    """LIVE 29 November 2026 a watchlist read its Sort, a chooser, under "do", and sorting did nothing; read as the other kind
+    it sorts. A Cancel whose "cancelForm" nothing looks for is not read so, or it is written into the form as a field."""
+    sorts = DIARY.replace('if (e.type === "input")', 'if (e.type === "input" && e.name in s.form)').replace('if (e.name === "edit")', 'if (e.name === "order") return { ...s, kept: [...s.kept].sort((a, b) => a.least - b.least) };\n      if (e.name === "edit")').replace(
+        'ui.button("Save", "save")', 'ui.button("Save", "save"), ui.select("Order", "order", "", ["least"])')
+    tests = '''test("Ordered", t => { t.s.kept = [{ what: "Run", least: 30 }, { what: "Walk", least: 10 }]; t.choose("Order", "least"); t.expect(t.s.kept[0].what === "Walk", "not ordered"); });'''
+
+    async def run(browser):
+        return await try_page(page_of(_design(name="Diary", kind="app", state=DIARY_STATE), sorts, tests=tests), tmp_path / "t.html", browser)
+
+    trial = _in_a_browser(run)
+    assert [(r.name, r.why[:200]) for r in trial.rules if not r.ok] == []
