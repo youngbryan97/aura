@@ -8,6 +8,9 @@ from __future__ import annotations
 import ast
 import inspect
 import math
+import random
+from fractions import Fraction
+from functools import lru_cache
 from types import SimpleNamespace
 
 import pytest
@@ -82,8 +85,6 @@ def test_it_has_improved_only_where_those_since_get_nowhere_less_often_beyond_ch
 
 
 def test_what_is_just_at_chance_is_not_beyond_it_and_the_rest_is_as_it_is_known_to_be():
-    from fractions import Fraction
-
     from scipy.stats import fisher_exact
 
     # One way in twenty exactly: 15 of the 300 ways two could be drawn. In floating point this was beyond chance.
@@ -98,11 +99,71 @@ def test_what_is_just_at_chance_is_not_beyond_it_and_the_rest_is_as_it_is_known_
                         assert short.has_improved([NO] * failed + [YES] * (before - failed), [NO] * again + [YES] * (since - again)) == (p < short.WRONG)
 
 
-def test_a_way_of_failing_has_stopped_once_its_absence_would_be_unlikely():
-    # It stopped 6 of her 90 goals: 43 without it could be chance, and 44 could not.
-    share = 6 / 90
-    assert not short.has_stopped(share, 43) and short.has_stopped(share, 44)
-    assert not short.has_stopped(share, 0) and not short.has_stopped(0.0, 100)
+def test_a_way_of_failing_is_said_to_have_stopped_once_as_many_goals_as_that_takes_have_gone_by():
+    # It stopped 6 of her 90 goals. Taking that share for exactly what it was seen to be, 44 goals were enough, and that
+    # says it has stopped where it has not 11% to 12% of the time.
+    assert short.goals_to_tell(6, 90) == 57
+    assert short.happens_less(6, 90, 0, 57) and not short.happens_less(6, 90, 0, 56)
+    assert short.goals_to_tell(0, 90) == 0 and short.goals_to_tell(3, 3) >= 1
+    assert short.goals_to_tell(6, 90, wrong=Fraction(1, 60)) > 57
+
+
+def test_how_many_it_takes_is_settled_before_any_has_come_and_is_the_fewest_that_would_show_it():
+    fresh = short.enough_to_go_by(17, 23)
+    tries = short.tries_to_tell(18, fresh)
+    assert (fresh, tries) == (25, short.tries_to_tell(18, 25)) and 15 <= tries <= 25
+
+    def found(tries: int) -> float:
+        most = short._most_that_shows_it(18, 25, tries, short.WRONG)
+        return sum(short._chance_of(k, tries, 18 / 25 * short.WORTH_HAVING) for k in range(most + 1))
+
+    assert found(tries) >= short.FOUND and all(found(fewer) < short.FOUND for fewer in range(1, tries))
+    # More causes to be wrong about takes more to tell by, and what would take too many is not waited on.
+    assert short.enough_to_go_by(17, 23, wrong=Fraction(1, 60)) > fresh
+    assert short.tries_to_tell(1, 60) == 0 and short.tries_to_tell(0, 10) == 0 and short.enough_to_go_by(0, 10) == 0
+
+
+_fresh, _tries = lru_cache(None)(short.enough_to_go_by), lru_cache(None)(short.tries_to_tell)
+
+
+def _came_to(pick: random.Random, rate: float, causes: int, *, changed_to: float | None = None) -> str:
+    """What one made-up act comes to, from being found to its end: "better" or "not better" where it is judged, "ended"
+    where measured afresh it is not so or could not be told, and "" where it is not found, so she never sets out on it."""
+    came: list[bool] = []
+    while not short.acts_that_fall_short(_acts("carry_on", came)):
+        if len(came) == 60:
+            return ""
+        came.append(pick.random() < rate)
+    wrong = Fraction(str(short.WRONG)) / causes
+    fresh = _fresh(sum(came), len(came), wrong=wrong)
+    before = sum(pick.random() < rate for _ in range(fresh))
+    tries, after = _tries(before, fresh, wrong=wrong), rate if changed_to is None else changed_to
+    if 2 * before <= fresh or not tries:
+        return "ended"
+    tries = max(tries, fresh)
+    return "better" if any(short.happens_less(before, fresh, sum(pick.random() < after for _ in range(tries)), tries, wrong=wrong)
+                           for _ in range(causes)) else "not better"
+
+
+@pytest.mark.parametrize("causes", [1, 3])
+@pytest.mark.parametrize("rate", [0.5, 0.6, 0.74, 0.9])
+def test_what_never_changed_is_hardly_ever_called_better(rate, causes):
+    """Looked at after each outcome, against the record it was found in, it was called better 72% of the time at a rate of
+    a half, and 99% with three causes."""
+    pick = random.Random(17)
+    set_out = [came for _ in range(2500) if (came := _came_to(pick, rate, causes))]
+    assert len(set_out) >= 300, "what is never set out on says nothing"
+    assert set_out.count("better") / len(set_out) <= short.WRONG
+
+
+def test_what_did_change_is_found_about_as_often_as_was_settled():
+    pick = random.Random(23)
+    set_out = [came for _ in range(3000) if (came := _came_to(pick, 0.74, 1, changed_to=0.37))]
+    # Of 12,000, with each of three seeds, 81.8% to 82.1% of those judged were found, and 6.2% to 6.7% were not judged.
+    # Three thousand say either to within two in a hundred.
+    judged = [came for came in set_out if came != "ended"]
+    assert judged.count("better") / len(judged) >= short.FOUND
+    assert len(judged) / len(set_out) >= 0.91
 
 
 def test_a_way_her_work_keeps_failing_falls_short_by_the_share_of_her_goals_it_stopped():

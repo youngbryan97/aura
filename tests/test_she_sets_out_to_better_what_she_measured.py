@@ -41,7 +41,8 @@ def her(monkeypatch, tmp_path):
     monkeypatch.setattr(better, "_goal_records", lambda: list(held.goals))
 
     async def ask_her_mind(asked):
-        return SimpleNamespace(asked=asked, answers=[], chosen=None, why="", standing={})
+        # Nobody speaks for any of them, and none is ruled out.
+        return SimpleNamespace(asked=asked, answers=[], chosen=None, why="", standing=dict.fromkeys(asked.options, 0.0))
 
     from core.cognition import a_decision_asked_of_her_mind as mind
 
@@ -74,105 +75,153 @@ def _take(her, ledger):
 # ── one objective, from the first measurement to the last ───────────────────
 
 
-def test_it_is_set_out_on_changed_to_the_next_cause_and_done_by_what_is_measured_across_restarts(her, monkeypatch):
-    monkeypatch.setattr(better, "causes_of", lambda *_: [better.Cause("Mend the first thing it could be.", 9), better.Cause("Mend the second.", 5)])
-    ledger = ProjectLedger(her.path)
-    came = _take(her, ledger)
-    assert came.got == 1.0 and "2 possible causes" in came.what
-    project = objectives.standing(ledger)
-    assert [m.kind for m in project.milestones] == ["change", "measured"] and project.milestones[1].after == [project.milestones[0].id]
-    assert project.measured["failed"] == 19 and project.measured["said_by"] == 23
+def _as_settled(ledger):
+    measured = objectives.standing(ledger).measured
+    return measured["fresh"], measured["tries"]
 
-    # The first cause is worked, and its change lands. Then there is nothing to do but to wait for what comes.
+
+def _measure_afresh(her, ledger, nowhere: float = 0.8) -> None:
+    """As many fresh outcomes as were settled, of which that share got nowhere."""
+    fresh, _tries = _as_settled(ledger)
+    her.choices += _choices("carry_on", [i < round(nowhere * fresh) for i in range(fresh)], start=her.now + 1.0)
+    her.now += fresh + 10.0
+
+
+def _set_out(her, monkeypatch, *causes: str, afresh: bool = True) -> ProjectLedger:
+    monkeypatch.setattr(better, "causes_of", lambda *_: [better.Cause(cause, 9) for cause in causes])
+    ledger = ProjectLedger(her.path)
+    _take(her, ledger)
+    if afresh:
+        _measure_afresh(her, ledger)
+    return ledger
+
+
+def test_it_is_measured_afresh_changed_to_the_next_cause_and_done_by_what_is_measured_across_restarts(her, monkeypatch):
+    ledger = _set_out(her, monkeypatch, "Mend the first thing it could be.", "Mend the second.", afresh=False)
+    project = objectives.standing(ledger)
+    assert [m.kind for m in project.milestones] == [better.AFRESH, better.CHANGE, better.MEASURED]
+    assert [m.after for m in project.milestones] == [[], ["MS-0"], ["MS-1"]]
+    assert (project.measured["failed"], project.measured["said_by"], project.measured["wrong"]) == (19, 23, "1/40"), "two causes share the chance"
+
+    # Nothing is changed until it has been measured afresh.
+    fresh, _ = _as_settled(ledger)
+    her.choices += _choices("carry_on", [True] * (fresh - 1), start=her.now + 1.0)
+    assert fresh > 10 and _options(her, ledger) == [] and her.worked == []
+    her.choices += _choices("carry_on", [False], start=her.now + fresh)
+    her.now += 1000.0
     _take(her, ledger)
     assert her.worked == ["Mend the first thing it could be."]
+    measured = objectives.standing(ledger).measured
+    assert (measured["failed"], measured["said_by"], measured["found_by"]) == (fresh - 1, fresh, [19, 23])
+    tries = measured["tries"]
+    assert tries >= fresh, "judged by no fewer than it is held against"
+
     her.stands = (DONE, "commit abc1234")
     assert _options(her, ledger) == []
-    landed = objectives.standing(ledger).milestones[0].completed_at
-    assert landed is not None
+    landed = objectives.standing(ledger).milestones[1].completed_at
+    assert landed == her.now
 
-    # She is restarted. What she set out from is there, which is all that can say whether it is better.
+    # She is restarted. What it is held against, and by how many it is judged, are as they were settled.
     ledger = ProjectLedger(her.path)
-    assert objectives.standing(ledger).measured == project.measured
+    assert objectives.standing(ledger).measured == measured
 
-    # A few outcomes say nothing yet, whichever way they fell.
-    her.choices += _choices("carry_on", [True] * 4, start=landed + 1.0)
-    assert _options(her, ledger) == [] and len(objectives.standing(ledger).revisions) == 0
+    # However they fall, it is not judged by fewer than were settled.
+    her.choices += _choices("carry_on", [True] * (tries - 1), start=landed + 1.0)
+    for _ in range(3):
+        assert _options(her, ledger) == []
+    assert len(objectives.standing(ledger).revisions) == 1, "that it was measured afresh"
 
-    # It is as it was, beyond chance: its steps are changed to the next cause.
-    her.choices += _choices("carry_on", [True] * 2, start=landed + 10.0)
-    her.stands = (GOING, "")
+    # It was not shown to be better: its steps are changed to the next cause.
+    her.choices += _choices("carry_on", [True], start=landed + tries)
+    her.now, her.stands = landed + 1000.0, (GOING, "")
     offered = _options(her, ledger)
     project = objectives.standing(ledger)
     assert len(offered) == 1 and "Mend the second." in offered[0].what
-    assert len(project.revisions) == 1 and "as it was once this was changed: 19 of 23 got nowhere, and 6 of the 6 since" in project.revisions[0].reason
-    assert project.milestones[1].set_aside and [m.kind for m in project.milestones] == ["change", "measured"] * 2
-    assert project.measured["at_cause"] == 1
+    assert f"{tries} of the {tries} since" in project.revisions[-1].reason
+    assert [m.kind for m in project.milestones][3:] == [better.CHANGE, better.MEASURED] and project.milestones[2].set_aside
+    assert (project.measured["failed"], project.measured["said_by"], project.measured["tries"]) == (fresh - 1, fresh, tries), "held against the same"
 
     _take(her, ledger)
-    assert her.worked[-1] == "Mend the second."
-    her.now, her.stands = 2000.0, (DONE, "commit def5678")
+    her.now, her.stands = her.now + 10.0, (DONE, "commit def5678")
     ledger = ProjectLedger(her.path)
     assert _options(her, ledger) == []
-    landed = objectives.standing(ledger).milestones[2].completed_at
-    assert landed == 2000.0
-
-    # What came before this change says nothing of it. What has come since says it is better.
-    her.choices += _choices("carry_on", [False] * 2, start=landed + 1.0)
+    landed = objectives.standing(ledger).milestones[3].completed_at
+    her.choices += _choices("carry_on", [False] * (tries - 1), start=landed + 1.0)
     assert _options(her, ledger) == []
-    her.choices += _choices("carry_on", [False] * 4, start=landed + 10.0)
+    her.choices += _choices("carry_on", [False], start=landed + tries)
     _options(her, ledger)
     done = ProjectLedger(her.path).get(project.project_id)
-    assert done.lifecycle == Lifecycle.COMPLETED
-    assert "19 of 23 got nowhere, and 0 of the 6 since" in done.reflections[0] and "commit def5678" in done.reflections[0]
-    assert her.told == [("act:carry_on", True)]
+    assert done.lifecycle == Lifecycle.COMPLETED and her.told == [("act:carry_on", True)]
+    said = done.reflections[0]
+    assert said.startswith("Since commit def5678, it is measured") and f"0 of the {tries} since" in said
+    # Others change her code too, so what it does not say is that hers is why.
+    assert "whether hers is why was not tested" in said
+
+
+def test_where_it_is_not_so_when_measured_afresh_nothing_is_changed_and_nothing_is_held_against_what_chose_it(her, monkeypatch):
+    ledger = _set_out(her, monkeypatch, "Mend it.", afresh=False)
+    project = objectives.standing(ledger)
+    _measure_afresh(her, ledger, nowhere=0.4)
+    assert better.settled(project, her, ledger) == "it was not so"
+    ended = ProjectLedger(her.path).get(project.project_id)
+    assert ended.lifecycle == Lifecycle.ABANDONED and her.worked == [] and her.told == []
+    assert better._ended_on(ledger) == {}
 
 
 def test_where_every_cause_has_been_tried_it_is_ended_and_says_so(her, monkeypatch):
-    monkeypatch.setattr(better, "causes_of", lambda *_: [better.Cause("The only thing it could be.", 9)])
-    ledger = ProjectLedger(her.path)
-    _take(her, ledger)
+    ledger = _set_out(her, monkeypatch, "The only thing it could be.")
     _take(her, ledger)
     her.stands = (DONE, "commit abc1234")
     _options(her, ledger)
     project = objectives.standing(ledger)
-    her.choices += _choices("carry_on", [True] * 6, start=project.milestones[0].completed_at + 1.0)
+    her.choices += _choices("carry_on", [True] * project.measured["tries"], start=her.now + 1.0)
     better.settled(project, her, ledger)
     ended = ProjectLedger(her.path).get(project.project_id)
     assert ended.lifecycle == Lifecycle.ABANDONED and her.told == [("act:carry_on", False)]
-    assert objectives.standing(ledger) is None
+    assert objectives.standing(ledger) is None and better._ended_on(ledger) == {"act:carry_on": (0, 1)}
 
 
 @pytest.mark.parametrize("ends", ["nothing changed", "came to nothing"])
 def test_a_change_that_changed_nothing_is_not_waited_on(her, monkeypatch, ends):
-    monkeypatch.setattr(better, "causes_of", lambda *_: [better.Cause("The first.", 9), better.Cause("The second.", 5)])
-    ledger = ProjectLedger(her.path)
+    ledger = _set_out(her, monkeypatch, "The first.", "The second.")
     _take(her, ledger)
     project = objectives.standing(ledger)
     if ends == "nothing changed":
-        ledger.complete_milestone(project.project_id, "MS-0", artifacts=["ended with nothing to change"])
+        ledger.complete_milestone(project.project_id, "MS-1", artifacts=["ended with nothing to change"])
     else:
-        ledger.milestone_changed(project.project_id, "MS-0", fruitless=LET_GO_AFTER)
+        ledger.milestone_changed(project.project_id, "MS-1", fruitless=LET_GO_AFTER)
     assert better.settled(project, her, ledger) == "its steps were changed"
     assert objectives.standing(ledger).measured["at_cause"] == 1 and her.told == []
 
 
-def test_a_change_still_going_is_left_to_go_on(her):
-    ledger = ProjectLedger(her.path)
+def test_a_change_still_going_is_left_to_go_on(her, monkeypatch):
+    ledger = _set_out(her, monkeypatch, "Mend it.")
     _take(her, ledger)
     assert better.settled(objectives.standing(ledger), her, ledger) == ""
 
 
+def test_one_set_out_on_by_the_test_before_this_one_is_ended_and_says_nothing_either_way(her):
+    ledger = ProjectLedger(her.path)
+    old = ledger.propose(origin_drive="competence", thesis="t", acceptance_criteria=["c"], milestones=["m"],
+                         measured={"key": "act:carry_on", "measure": "act", "of": "carry_on", "failed": 17, "said_by": 23, "better": "b"})
+    ledger.transition(old.project_id, Lifecycle.ACTIVE)
+    ledger.complete_milestone(old.project_id, "MS-0")
+    assert better.settled(old, her, ledger) == "it could not be told"
+    assert ledger.get(old.project_id).lifecycle == Lifecycle.ABANDONED and her.told == [] and better._ended_on(ledger) == {}
+
+
 # ── how it stands ───────────────────────────────────────────────────────────
 
-WAS = {"measure": "act", "of": "carry_on", "failed": 17, "said_by": 23}
+WAS = {"measure": "act", "of": "carry_on", "failed": 20, "said_by": 25, "tries": 10, "wrong": "1/20"}
 
 
 @pytest.mark.parametrize(("since", "stands"), [
-    ([], better.NOT_YET), ([False] * 2, better.NOT_YET), ([False] * 3, better.BETTER), ([True] * 4, better.NOT_YET),
-    ([True] * 5, better.NOT_BETTER), ([True, False] * 4, better.NOT_YET),
+    ([], better.NOT_YET), ([False] * 9, better.NOT_YET), ([True] * 9, better.NOT_YET), ([False] * 10, better.BETTER),
+    ([True] * 10, better.NOT_BETTER), ([True] * 7 + [False] * 3, better.NOT_BETTER),
+    # It is judged by those that were settled, so what comes after them changes nothing.
+    ([False] * 10 + [True] * 30, better.BETTER), ([True] * 10 + [False] * 30, better.NOT_BETTER),
 ])
-def test_it_is_called_better_or_as_it_was_only_beyond_chance(her, since, stands):
+def test_it_is_judged_once_by_as_many_as_were_settled(her, since, stands):
     her.choices += _choices("carry_on", since, start=1000.0) + _choices("make", [False] * 20, start=1000.0)
     assert better.how_it_stands(WAS, 999.0, her)[0] == stands
 
@@ -182,14 +231,36 @@ def test_a_way_of_failing_that_happens_once_more_has_not_stopped(her):
         return SimpleNamespace(goal=f"goal {n}", slug=f"g{n}", status="stalled" if why else "merged", offer={}, started_at=1000.0 + n,
                                last_check={"why": why, "at": 1.0} if why else {})
 
-    was = {"measure": "way", "of": "its test did not fail first", "failed": 6, "said_by": 90}
-    her.goals = [goal(n) for n in range(43)]
+    was = {"measure": "way", "of": "its test did not fail first", "failed": 6, "said_by": 90, "tries": 57, "wrong": "1/20"}
+    her.goals = [goal(n) for n in range(56)]
     assert better.how_it_stands(was, 999.0, her)[0] == better.NOT_YET
-    her.goals.append(goal(43))
+    her.goals.append(goal(56))
     assert better.how_it_stands(was, 999.0, her)[0] == better.BETTER
-    her.goals.append(goal(44, "its test did not fail first"))
+    her.goals.append(goal(57, "its test did not fail first"))
+    assert better.how_it_stands(was, 999.0, her)[0] == better.BETTER, "judged by the 57, and the next is for the next time it is found"
+    her.goals = her.goals[:57]
+    her.goals[3] = goal(3, "its test did not fail first")
     assert better.how_it_stands(was, 999.0, her)[0] == better.NOT_BETTER
-    assert better.how_it_stands(was, 1044.5, her)[0] == better.NOT_YET, "what came before it changed says nothing"
+    assert better.how_it_stands(was, 1004.5, her)[0] == better.NOT_YET, "what came before it changed says nothing"
+
+
+def test_a_choice_nobody_may_make_is_not_made_for_them(her, monkeypatch):
+    from core.cognition import a_decision_asked_of_her_mind as mind
+
+    async def all_ruled_out(asked):
+        return SimpleNamespace(asked=asked, answers=[], chosen=None, why="every option was ruled out", standing={})
+
+    monkeypatch.setattr(mind, "ask_her_mind", all_ruled_out)
+    ledger = ProjectLedger(her.path)
+    came = asyncio.run(better.set_out_to_better(her, ledger))
+    assert came.declined and ledger.all() == []
+
+    async def one_left(asked):
+        return SimpleNamespace(asked=asked, answers=[], chosen=None, why="level", standing={"way:b": 0.0})
+
+    monkeypatch.setattr(mind, "ask_her_mind", one_left)
+    found = [Shortfall("act:a", "act", "a", 1.0, 9, 9.0), Shortfall("way:b", "way", "b", 0.1, 60, 0.1)]
+    assert asyncio.run(better._which(found, ledger))[0].key == "way:b", "the one that happens most is ruled out"
 
 
 # ── what it could be, and whose words are in it ─────────────────────────────
