@@ -53,6 +53,10 @@ separate subjecthood experiment and its scope.
 18. [The reality boundary: physical claims, self-knowledge, and untrusted code](#18-the-reality-boundary)
 19. [Recursive Latent Cortex](#19-recursive-latent-cortex)
 20. [Knowledge, kept procedures, and learning in use](#20-knowledge-kept-procedures-and-learning-in-use)
+21. [Request interpretation and durable work](#21-request-interpretation-and-durable-work)
+22. [Program building and board-game learning](#22-program-building-and-board-game-learning)
+23. [Foreground scheduling and local resource limits](#23-foreground-scheduling-and-local-resource-limits)
+24. [Autonomy, source repair, and feedback](#24-autonomy-source-repair-and-feedback)
 
 ---
 
@@ -290,7 +294,13 @@ Maintains 8 basic emotions (like joy, fear, anger) updated by user chats, system
 
 **File**: `core/consciousness/affective_steering.py`
 
-Instead of just telling the AI it is happy, Aura shifts the AI's internal math towards "happy" patterns using Contrastive Activation Addition (CAA).
+Contrastive activation addition changes the numbers carried between model
+layers. The foreground worker checks the loaded model and the attached
+basis before allowing that change. On 10 November 2026 the installed 27B
+basis passed five of five checks at strength 0.5. The worker's request-level
+controls can reduce that strength or keep the channel off.
+[Steering result](docs/evidence/F01_STEERING_ON_USER_TURNS_2026-11-10.md) ·
+[Serving rules](README.md#inference-time-steering)
 
 ---
 
@@ -415,3 +425,67 @@ Tests running the AI model in loops to see if it improves reasoning. Looping the
 - **Learning in use** (`core/learning/examples_she_meets.py`, `core/brain/reasoning_background.py`): answers a person states and answers independent programs agree on become solved examples; an idle job groups them by meaning and induces one procedure per ready group, at most three requests a group.
 
 *(End of document)*
+
+---
+
+## 21. Request interpretation and durable work
+
+The November request path reads the conversation and the model's intermediate
+state to tell questions, work requests, and promises apart. It sends a
+request to its handler, and the result is read back from the handler's
+evidence. The workbench persists progress. The desktop Work panel shows
+what ran and what remains. Held actions bind the exact tool inputs to a
+single local owner confirmation. See [request handling and permissions](docs/REQUESTS_AND_WORK.md).
+
+## 22. Program building and board-game learning
+
+The program builder in [`core/making`](core/making/) maps requested
+features to tests, builds a draft, runs it, and compares candidate fixes.
+The board engine infers movement rules from observations, rates positions
+under those rules, and tests refinements in bounded matches. These systems
+keep their own evidence, available through
+[program building](docs/BUILDING_AND_TESTING_PROGRAMS.md) and
+[game learning](docs/LEARNING_FROM_GAMES.md).
+
+## 23. Foreground scheduling and local resource limits
+
+The chat path starts independent readings for recall, the request, and
+available senses before their consumers need them. Model workers can reuse
+prepared context when a later turn still shares it. The conversation model's
+draft-and-check sampler keeps the target distribution while using the
+available drafting head. Each mechanism has its own timing and correctness
+checks. The 25 November turn timings are diagnostics, with end-to-end
+responsiveness still open. See [early readings](core/runtime/begun_early.py),
+[context preparation](core/brain/llm/reading_ahead.py), and
+[draft sampling](core/brain/llm/her_sampler.py).
+
+Background model loading uses per-artifact capacity checks. Model workers
+report what is in use and what is cached for reuse. The process governor
+counts spawned workers and the watchdog checks host memory pressure before
+ending a process for that reason. A background build or practice session
+can still compete for resources. See the
+[model roster](docs/MODEL_ROSTER.md) and
+[F16/F21 records](docs/AURA_1_0_MASTER_TODO.md#6-bryans-evaluation-fixes-f01-to-f12).
+
+## 24. Autonomy, source repair, and feedback
+
+The scheduler offers work through the component responsible for each act.
+It records actual outcomes separately from expected outcomes and can carry
+an objective from one session to another. Isolated or scheduled utility
+programs have separately documented access and resource limits. Source
+repair uses its own verifier and permission path. See
+[background work](docs/REQUESTS_AND_WORK.md#background-work-and-objectives)
+and [repair and verification](docs/RSI_ARCHITECTURE.md#november-repair-and-verification).
+
+The [feedback-edge run](docs/evidence/L06_FEEDBACK_EDGES_2026-11-10.md)
+recorded tool-use reinforcement reaching the saved self-model, comparator
+evidence reaching the agency score, and a changed CRSM checkpoint saving
+and loading across restart. The [affect audit](docs/evidence/L08_AFFECT_AND_CONSCIOUSNESS_CLAIMS_2026-11-10.md)
+distinguishes a change in the software's mood variables from the variable's
+resting values. Each reading belongs to the named path and run.
+
+A [self-description record](core/self/what_she_holds_over_time.py) retains
+answers about itself and compares relevant pairs with a separate entailment
+reader. It records whether the answers contradict one another and whether
+they were given to the same person. The chat path can consult that history
+on a related question. This tracks consistency across replies.

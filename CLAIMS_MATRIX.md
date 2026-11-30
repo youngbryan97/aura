@@ -27,6 +27,14 @@ planning criterion, with L09 and G12 open.
 
 ## Read this before the table
 
+For the November measurements, see
+[what reaches a reply](docs/CURRENT_CAPABILITIES.md#understand-what-reaches-a-reply).
+Claim 4's older rows concern the original 32B and 1.5B experiments. On the
+fused 27B, the replacement basis passed the five-check qualification at
+strength 0.5 and changed six of eight continuations. That result supports
+a measured change in output for that model and basis.
+[Recorded user turns and paired trial](docs/evidence/F01_STEERING_ON_USER_TURNS_2026-11-10.md)
+
 The table gives the engineering meaning of the project's research names.
 For example, “Operational Volition” names action selection. Other names you
 will find in tests and modules include “Synthetic Cognitive Entity”,

@@ -9,6 +9,12 @@
 > [All docs](DOCUMENTATION_INDEX.md) · [Glossary](GLOSSARY.md) · [Worked formulas](FORMULAS.md)
 <!-- reader-navigation:end -->
 
+**Source refresh, 30 November 2026.** Start with
+[what Aura can do today](CURRENT_CAPABILITIES.md) for source defaults,
+recorded results, and open acceptance tests. The November architecture is
+covered in [the technical reference](../ARCHITECTURE.md#21-request-interpretation-and-durable-work)
+and the [generated architecture map](ARCHITECTURE_MAP.md).
+
 **Content review, 25 October 2026:** the link audit did not certify every
 linked statement. The [content audit](DOCUMENTATION_CONTENT_AUDIT.md) lists
 the stale claims corrected and the source-backed consistency checks added.
@@ -55,7 +61,7 @@ document you opened.
 |---|---|
 | [../README.md](../README.md) | What Aura is, how to run it, what the evidence boundary is |
 | [../HOW_IT_WORKS.md](../HOW_IT_WORKS.md) | The same ideas without the math |
-| [../ARCHITECTURE.md](../ARCHITECTURE.md) | The technical spec, §0–§20 |
+| [../ARCHITECTURE.md](../ARCHITECTURE.md) | The technical spec, §0–§24 |
 | [../INSTALL.md](../INSTALL.md) | Install, boot modes, environment variables |
 | [USER_GUIDE.md](USER_GUIDE.md) | Using the app |
 | [OPERATOR_GUIDE.md](OPERATOR_GUIDE.md) | Running it on your own hardware |

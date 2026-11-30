@@ -16,7 +16,7 @@ already running Aura. Read [CLAUDE.md](../CLAUDE.md), set a separate
 
 This guide covers setup, runtime configuration, and troubleshooting on your own hardware.
 
-*Operational wording reconciled 25 October 2026; individual live claims still need their own receipts.*
+*Source defaults and November work paths reviewed 30 November 2026.*
 
 ## Contents
 
@@ -185,6 +185,17 @@ export AURA_LLM__MLX_DEEP_MODEL_PATH=/Users/bryan/Desktop/aura/models/DeepSeek-R
 Keep this separate from the primary 27B desktop Cortex unless a live proof run shows the alternate lane preserves Aura's conversational personality, fits within system RAM limits, and supports all internal cognitive routing.
 
 Setting these variables does not admit the model on its own. A second deep model is used only after its artifact has been measured and an attested qualification certificate (`AURA_DEEP_SPECIALIST_CERTIFICATE`) verifies against a pinned key (`AURA_DEEP_SPECIALIST_TRUST_ROOT`); until then deep work stays on the Cortex. The rule is in `core/brain/llm/model_registry_deep_solver.py`.
+
+The current background default is Ternary Bonsai 2.5 27B and the auxiliary
+Reflex default is Qwen3 1.7B. Capacity checks use the selected artifact
+and the memory needed by other work. The worker can report active and cached
+model memory separately. [Model measurements](MODEL_ROSTER.md)
+
+For a stalled build, start with the Work panel and its recorded stage.
+Preserved requests may resume after a restart. Owner confirmation is
+bound to the proposed action and its inputs. Check the activity record
+before retrying an action interrupted while it was running.
+[How requests become work](REQUESTS_AND_WORK.md)
 
 ## Performance tuning
 - There is no Performance settings group. The absence of a settings group is not a resource guarantee. Model admission, reservations and the existing workloads determine which lanes can load; read `core/runtime/model_lane_control.py` and the hardware guide before changing a model.

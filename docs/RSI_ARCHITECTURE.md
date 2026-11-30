@@ -99,6 +99,24 @@ The systems behind `repair_calibration.py` and `standing_authorization.py` ensur
 ### Consent Invariants
 The RSI pipeline observes strict `consent_invariant.py` checks. It cannot perform actions on external internet scopes without explicit opt-in, rejecting out-of-bounds propagation fail-closed and writing the refusal to the audit manifest.
 
+## November repair and verification
+
+A repair attempt can read the fault and relevant calls, try a targeted
+change, and compare behavior before and after. The separate verifier
+checks the patch under its own rules. It can refuse the change or hold it
+for probation. Current code can keep evidence from repairs that were refused
+and can carry a qualifying draft back onto the current source before it
+runs the checks again.
+
+On 20 November the verifier replayed 154 cases from rounds two to six.
+It accepted outright zero of 125 bad patches and refused seven of 29 honest
+repairs. Ten of the bad patches entered probation. The figures apply to
+that revision and set. Later recordings include more red-team rounds
+and a review of the repairs proposed during operation.
+[Verifier replay](evidence/F16_CHANGE_VERIFIER_MEASURED_2026-11-20.md) ·
+[Live repair record](evidence/F16_WHAT_HER_GOALS_SHOW_2026-11-22.md) ·
+[Current acceptance ledger](AURA_1_0_MASTER_TODO.md#6-bryans-evaluation-fixes-f01-to-f12)
+
 ## Evidence Boundaries
 
 - **PROVEN:** Bounded hash-chained lineage tracking, formal verifier preservation of public surfaces, deterministic shadow runtime evaluations.

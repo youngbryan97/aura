@@ -25,6 +25,11 @@ read the cited result’s model, date, controls and limitations before quoting i
   - Trace validation tests: `tests/` verifying closed-loop safety invariants.
 
 ## 2. Persistent Memory and Context Retrieval
+
+A separate decoder-memory trial answered 79 of 80 invented facts with its
+store and 0 without, with 24 ordinary controls unchanged. The result applies
+to matching stored context. [November one-shot recall](docs/evidence/F03_ONE_SHOT_MEMORY_PAIRED_TRIALS_2026-11-10.md)
+
 * **Classification**: `locally demonstrated`
 * **Definition**: Remembers information across separate sessions and machine restarts, retrieving relevant past experiences, facts, and procedures when needed.
 * **Code / Evidence Path**:
@@ -39,6 +44,11 @@ read the cited result’s model, date, controls and limitations before quoting i
   - Runtime affect checks: [tests/test_affect_update_runtime.py](tests/test_affect_update_runtime.py). The separate proof-kernel toy does not validate the full runtime.
 
 ## 4. Affect Steering
+
+The fused 27B's installed basis qualified in November. The 71-turn
+desktop observation and the 6-of-8 paired result apply to that model,
+basis, and scope. [November measurement](docs/evidence/F01_STEERING_ON_USER_TURNS_2026-11-10.md)
+
 * **Classification**: `locally demonstrated`
 * **Definition**: Uses simulated emotional and mood states (affect) to adjust how the agent focuses attention, how strictly it runs tools, and how far ahead it plans.
 * **Code / Evidence Path**:

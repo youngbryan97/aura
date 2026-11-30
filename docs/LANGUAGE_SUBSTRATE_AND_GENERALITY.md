@@ -190,10 +190,11 @@ collinear pairs separated; floor held by
 
 ### What is NOT measured
 
-No generation has been biased by the substrate — no head has been admitted to
-a decode loop. The pathway reports `no_head:no trained head on disk` on all 51
-generations it has seen. A held-out likelihood gain ≠ a measured difference
-between two generations under two states.
+The August 9B run measured likelihood. All 51 recorded generations reported
+`no_head:no trained head on disk`. The 10 November paired trial subsequently
+measured a change in generated words on the fused 27B at the earned strength
+of 0.05. The fresh test changed six of eight continuations and distinguished
+states on six of eight. [Later paired trial](evidence/F02_ENDOGENOUS_PATHWAY_PAIRED_TRIAL_2026-11-10.md)
 
 ---
 
@@ -409,7 +410,7 @@ on is a decision about the machine and a reference run, not more code.
 | Compose learned representations | ✅ Established | Depth limited by library + refactoring |
 | Persist representations across restarts | ✅ Established | JSON-serialised structured programs |
 | Extend compute at inference (trained recurrence) | ✅ Bounded WOW | 4 named executable families only |
-| Map internal state to language | ✅ Established | Linear head; no generation biased yet |
+| Map internal state to language | ✅ Established | Linear head in the August 9B experiment; November 27B dose-response and paired trial linked above |
 | Maintain identity across substrate swaps | ✅ Established | Hash-chained ghost line |
 | Measure system integration | ✅ Established | As instrument, not consciousness claim |
 | Form concepts from failure patterns | ✅ Established | Hand-written repairs |

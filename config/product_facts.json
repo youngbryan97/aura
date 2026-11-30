@@ -273,7 +273,7 @@
       ]
     },
     "model.reflex_role": {
-      "value": "Qwen2.5-1.5B-Instruct-4bit",
+      "value": "Qwen3-1.7B-4bit",
       "owner": "core/brain/llm/model_registry.py fallback flag",
       "restated_in": [
         {

@@ -87,6 +87,11 @@ would require a matched experiment.
 
 ## Steering
 
+The November paired trial measured the qualified 27B basis. At strength
+0.5, steering changed the words on six of eight prompts and held the other
+qualification checks. A 71-turn desktop sample had steering applied on
+each recorded user turn. [Qualification and live-turn record](evidence/F01_STEERING_ON_USER_TURNS_2026-11-10.md)
+
 **Why a user cares:** a persistent internal condition should influence the
 intended behavior through a checked mechanism, without corrupting ordinary
 answers or silently changing the installed model configuration.

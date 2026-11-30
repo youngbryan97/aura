@@ -21,6 +21,12 @@ user. [Software tour](PLAIN_ENGLISH_GUIDE.md) ·
 
 ## Follow a claim to its evidence
 
+The [current capability guide](CURRENT_CAPABILITIES.md) ties the November
+results on activation steering, vocabulary bias, and one-shot memory to
+their run records. It also links the current code and acceptance scope for
+program building, game practice, and source repair.
+
+
 | Question | Start here | What to keep with an answer |
 |---|---|---|
 | What is the project claiming? | [Claim boundaries](CLAIM_BOUNDARIES.md), [unsupported claims](../CLAIMS_NOT_SUPPORTED.md) | Exact capability and evidence scope |

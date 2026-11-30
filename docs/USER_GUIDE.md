@@ -15,7 +15,7 @@ memory and voice settings.
 ## Contents
 
 - [Install](#install) · [Talk to Aura](#talk-to-aura) · [Use voice](#use-voice)
-- [Manage memory](#manage-memory) · [Troubleshoot](#common-issues) · [Update](#update-aura) · [Uninstall](#uninstall)
+- [Follow background work](#follow-background-work) · [Manage memory](#manage-memory) · [Troubleshoot](#common-issues) · [Update](#update-aura) · [Uninstall](#uninstall)
 
 ## Install
 
@@ -65,6 +65,17 @@ Give the correction as part of your message, for example “No, it's 1049.”
 Aura keeps it as a solved example. It can learn a procedure from several
 examples during idle time. When the correction conflicts with an existing
 kept procedure, Aura marks it disputed.
+
+## Follow background work
+
+For a build or a multi-step request, open the Work panel to see the job and
+its latest recorded result. The work can continue between conversation turns.
+A request interrupted by shutdown can be picked up again if it was retained.
+Check the panel for unfinished steps before relying on a claimed result.
+
+If Aura holds an action for permission, review the action and its inputs on
+the Mac before confirming. A changed proposal requires a new approval.
+[Requests and work](REQUESTS_AND_WORK.md)
 
 ## Manage Memory
 

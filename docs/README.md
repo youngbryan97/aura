@@ -10,6 +10,8 @@ historical records, generated references, and evidence standards.
 
 ## Contents
 
+- [Current capabilities](CURRENT_CAPABILITIES.md) · [Requests and work](REQUESTS_AND_WORK.md) · [Program building](BUILDING_AND_TESTING_PROGRAMS.md) · [Board games](LEARNING_FROM_GAMES.md)
+
 - [Start without the jargon](#start-without-the-jargon)
 - [Run or troubleshoot Aura](#running-it)
 - [Understand the architecture](#understanding-it)
@@ -19,6 +21,13 @@ historical records, generated references, and evidence standards.
 - [Regenerate references](#regenerating-reference-pages)
 
 ## Start without the jargon
+
+[What Aura can do today](CURRENT_CAPABILITIES.md) gives the current software
+and recorded results. [How requests become work](REQUESTS_AND_WORK.md)
+explains the Work panel, restarts, and owner approvals.
+[How Aura builds programs](BUILDING_AND_TESTING_PROGRAMS.md) and
+[how it learns a board game](LEARNING_FROM_GAMES.md) cover two paths added
+in November.
 
 Read [the plain-English tour](PLAIN_ENGLISH_GUIDE.md) for the project's moving
 parts, [variables and practical examples](VARIABLES_EXPLAINED.md) for the

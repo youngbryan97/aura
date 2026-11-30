@@ -24,6 +24,10 @@ depend on each other while it runs. The preprint reports a pass on all 24
 checks in its confirmatory run. What those results mean for subjective
 experience remains open.
 
+[What Aura can do today](docs/CURRENT_CAPABILITIES.md) covers the November
+work on program building, work that survives restarts, and board games
+learned from play.
+
 [What to watch in each demo](docs/DEMOS_AND_RELATED_WORK.md#the-seven-recordings) · [AuraDemos channel](https://www.youtube.com/@AuraDemos) · [Desktop control demo](https://www.youtube.com/watch?v=iTyxeugcZtI)
 
 [What the learning tests found](#knowledge-procedures-and-learning-in-use) · [ISC preprint on Zenodo](https://zenodo.org/records/24075466) · [Independent Φ audit](https://arxiv.org/html/2610.41604v1#S8)
@@ -36,6 +40,7 @@ experience remains open.
 
 | I want to… | Start here |
 |---|---|
+| **See what Aura can do** | [Current capabilities](docs/CURRENT_CAPABILITIES.md) · [Recorded demos](docs/DEMOS_AND_RELATED_WORK.md#the-seven-recordings) · [November architecture additions](#november-architecture-additions) |
 | **Run Aura** | [Quick start](#quick-start) · [Learning demo](#see-it-learn-one-command) · [Tracked and local files](#tracked-vs-local-workspace) |
 | **Understand the system** | [Why Aura is built this way](#why-aura-is-different) · [Architecture overview](#architecture-overview) · [Decision authority](#decision-authority) · [Inference-time steering](#inference-time-steering) |
 | **See how a subsystem works** | [Memory architecture](docs/MEMORY_ARCHITECTURE.md) · [Reasoning engines](docs/REASONING_ENGINES.md) · [Self-improvement architecture](docs/RSI_ARCHITECTURE.md) · [Personality training](#personality-training) · [Data layer](#data-layer) |
@@ -82,6 +87,7 @@ experience remains open.
   - [Looking up facts offline](#looking-up-facts-offline)
   - [Writing and keeping procedures](#writing-and-keeping-procedures)
   - [Learning from corrections in chat](#learning-from-corrections-in-chat)
+  - [One-shot recall during decoding](#one-shot-recall-during-decoding)
   - [Where the results fall short](#where-the-results-fall-short)
 - [Why Aura is Different](#why-aura-is-different)
 - [Quick start](#quick-start)
@@ -93,6 +99,7 @@ experience remains open.
   - [What Git tracks](#what-git-tracks)
   - [What a reproduction needs](#what-a-reproduction-needs)
 - [Architecture overview](#architecture-overview)
+  - [November architecture additions](#november-architecture-additions)
   - [Kernel (`core/kernel/`)](#kernel-corekernel)
   - [Brain (`core/brain/`)](#brain-corebrain)
   - [Decisive evidence runner](#decisive-evidence-runner)
@@ -251,10 +258,14 @@ the 27B met four parts and failed the fifth. With steering enabled, a reply
 about fledged wrens read, “The wren brood has successfully completed its
 operational cycle and exited the designated boot container.”
 
-While that certificate is incomplete, the serving policy uses zero steering
-on user turns. State can still affect replies through sampling settings and
-evidence text in the prompt. Identity continuity across turns also uses
-ID-RAG Chronicle retrieval, in addition to prompt cues.
+The replacement basis was installed on 23 October. A recorded 7–9 November
+desktop sample applied strength 0.5 on 71 of 71 user turns. On 10 November
+the paired trial held all five checks and changed the words on six of eight
+prompts. Qualification binds the fused model and the exact vector basis.
+The worker can still use zero steering on individual requests. State also
+reaches replies through sampling, context, and a separately qualified
+vocabulary bias. Identity continuity also uses ID-RAG Chronicle retrieval.
+[Live turns and paired steering trial](docs/evidence/F01_STEERING_ON_USER_TURNS_2026-11-10.md)
 
 ### What the runtime measures
 
@@ -699,8 +710,16 @@ The 18 modules in `core/brain/llm/endogenous_*.py` implement a trainable path
 from Aura's 74-dimensional cognitive state to the transformer's output
 distribution: `z_Aura → Δlogits → language`. The first fit used 1,629 live
 turns on the 9B lane. Held-out gain was 0.0208 nats and paired recovery
-was 54.0% (*p* = 0.043). Those results measure the fitted path; they precede
-a trial that uses the pathway to change generation.
+was 54.0% (*p* = 0.043) on that earlier fit.
+
+On the fused persona 27B, the later head passed a fresh paired trial at
+strength 0.05. It changed the continuation on six of eight prompts, and
+different states produced different continuations on six of eight. The
+earlier strength of 0.6 made the recorded replies less likely and failed.
+A state borrowed from another turn preserved the tested voice at least as
+well as its original state. The worker checks the certificate against the
+head weights and uses the earned strength by default.
+[November vocabulary-bias trial](docs/evidence/F02_ENDOGENOUS_PATHWAY_PAIRED_TRIAL_2026-11-10.md)
 
 ### Ghost substrate
 
@@ -773,6 +792,16 @@ came from a routing error. The first comparison was underpowered, and the
 third stopped because too few sampled kinds had baseline errors.
 [19 October result](docs/evidence/L09_ORDINARY_USE_RESULT_2_2026-10-19.md) ·
 [All three attempts](CLAIMS_NOT_SUPPORTED.md#22-learning-from-conversation-that-improves-ordinary-use)
+
+### One-shot recall during decoding
+
+A separate decoder memory stores examples after one ingestion. On the fresh
+November test, the worker answered 79 of 80 invented facts with the store
+and 0 without. None of 24 ordinary controls changed. The exact-context
+case can choose the next token. Other matches receive a bounded influence.
+The result applies to the same stored wording and context. Ordinary chat
+has a conversation prefix, so the trial gives no paraphrase or ordinary-use
+recall rate. [Paired memory trials](docs/evidence/F03_ONE_SHOT_MEMORY_PAIRED_TRIALS_2026-11-10.md)
 
 ### Where the results fall short
 
@@ -910,6 +939,16 @@ SQLite, the lock releases.
 Crash in the middle of that and the write-ahead log replays on restart. No
 half-written thought survives.
 
+### November architecture additions
+
+| What changed | Where to read about it |
+|---|---|
+| Requests can become durable jobs, with progress and results in the Work panel. Held actions can wait for owner approval. | [Requests and work](docs/REQUESTS_AND_WORK.md) |
+| The program builder writes checks before code and compares revisions by running the app, game, or Python tool. | [Building and testing programs](docs/BUILDING_AND_TESTING_PROGRAMS.md) |
+| The board-game engine learns movement rules from observed play and can practise a recorded game between turns. | [Learning from games](docs/LEARNING_FROM_GAMES.md) |
+| Background choices can use the outcomes of earlier work, and an objective can keep its steps across restarts. | [Background work and objectives](docs/REQUESTS_AND_WORK.md#background-work-and-objectives) |
+| The repair system can learn from refused drafts and run a separate verifier before promotion. | [Repair architecture](docs/RSI_ARCHITECTURE.md#november-repair-and-verification) |
+
 ### Kernel (`core/kernel/`)
 Tick-based cognitive cycle. One tick = one unit of thought. Phases run in order,
 state versions, state commits, lock released.
@@ -923,7 +962,7 @@ The model router uses local lanes under admission control:
 | Deep | `Aura-Cortex` | A distinct specialist needs explicit configuration, qualification and memory admission |
 | Vision | `Aura-Cortex` | Image requests need compatible artifact and image encoding |
 | Brainstem | `Ternary-Bonsai-2.5-27B-mlx-2bit` | Background lane, loaded only when admitted |
-| Reflex | `Qwen2.5-1.5B-Instruct-4bit` | Auxiliary fallback; device and draft compatibility are separate contracts |
+| Reflex | `Qwen3-1.7B-4bit` | Auxiliary fallback; device and draft compatibility are separate contracts |
 
 There is no opt-in cloud-model fallback. Compatibility names such as
 `api_fast` resolve locally, and remote-only model requests are refused.
@@ -1178,17 +1217,29 @@ So there are three places emotion can touch generation:
 3. **Context** — natural-language emotional cues in the system prompt.
    Changes what the model reads.
 
-In the recorded 13–17 October checks, the first channel was closed on user
-turns. `_surface_control_alpha` in the worker returns zero
-unless a fusion certificate for the loaded model holds all five of its
-criteria: the distribution moves, it moves as a direction rather than a
-displacement, opposite states move it differently, answers get no worse, and
-her own past replies stay as likely as before. The persona 27B met the first
-four on 13 October 2026 and failed the fifth. So on user turns the second and
-third channels are the ones that run: the seven sampling temperatures logged
-on 16 and 17 October ran from 0.68 to 0.74, and her mood and tone go into the
-prompt as text: a `## LIVE TONE` block was in 37 of the 56 chat prompts logged on
-those two days.
+In the 13–17 October checks, activation steering was closed on user turns.
+The persona 27B passed four of five checks on 13 October and missed the
+voice check. The seven temperatures logged on 16 and 17 October ran from
+0.68 to 0.74, and 37 of 56 chat prompts contained a `LIVE TONE` block.
+
+The replacement basis was installed on 23 October. The 10 November F01
+trial on the installed 16-hook basis passed all five checks at strength
+0.5. It changed the words on six of eight prompts. Forced-choice accuracy
+remained 1.000. The tested set of 32 recorded replies was 0.111 nats per token
+more likely under steering, against −0.0025 for a random direction.
+
+`_surface_control_alpha` checks the loaded model and active vector basis
+against their certificate. It applies a ceiling and can use zero for
+machine-read work, single-answer requests under the default policy, or
+explicitly unsteered probes. The five checks cover a measurable change in
+the distribution, comparison with a same-length random direction,
+separation of opposing states, answer quality, and the likelihood of past
+replies. Foreground qualification applies to that named setup. It does not
+establish a general answer-quality improvement.
+
+[November steering result](docs/evidence/F01_STEERING_ON_USER_TURNS_2026-11-10.md) ·
+[Model identity and signed vectors](docs/evidence/L01_PERSONA_FUSION_AND_STEERING_2026-11-10.md) ·
+[Worker controls](core/brain/llm/mlx_worker_surface_quality.py)
 
 ---
 

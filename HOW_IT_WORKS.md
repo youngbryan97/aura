@@ -130,7 +130,10 @@ foreground request priority.
 ## Emotions that change the math
 
 Simulated affect can reach generation through three paths. Live use of the
-first path requires a valid certificate for the loaded model.
+first path requires a valid certificate for the loaded model and vector
+basis. That path qualified on the installed 27B in November. A paired trial
+changed the wording on six of eight prompts. The app can still leave it off
+for a given request. [Steering result](docs/evidence/F01_STEERING_ON_USER_TURNS_2026-11-10.md)
 
 ### 1. Brain-signal injection
 
@@ -607,6 +610,12 @@ the criterion, and its third stopped because the sampled kinds did not supply
 enough baseline errors. The [current claim ledger](CLAIMS_NOT_SUPPORTED.md#22-learning-from-conversation-that-improves-ordinary-use) links all three results.
 
 ## What the tests show
+
+[Current capabilities](docs/CURRENT_CAPABILITIES.md) gives the November
+measurements for steering, vocabulary bias, and exact-context memory. It also
+links to the newer work paths for building programs, resuming work, and
+learning board games. The suites below describe the design and earlier
+measurements.
 
 The `pytest` suites below test specific design contracts and measurements.
 The 16 April 2026 audit baseline recorded 1,013 passing tests with 3 warnings

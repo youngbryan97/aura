@@ -15,6 +15,14 @@ source default is the compressed 27B, not the old 9B. Consult
 [the model roster](MODEL_ROSTER.md) for configuration and the specific receipt
 for current activation; this guide does not establish a new live measurement.
 
+**November result.** The fused 27B head passed a fresh paired trial at
+strength 0.05. It changed six of eight continuations and distinguished
+states on six of eight. The earlier 0.6 default failed the voice check.
+The worker now uses the earned strength by default when the certificate
+matches the head weights. The fresh trial did not find an advantage for
+the reply's own state over a state from another turn.
+[November results](evidence/F02_ENDOGENOUS_PATHWAY_PAIRED_TRIAL_2026-11-10.md)
+
 **What this builds.** A trained, causal path from Aura's own cognitive state
 into the transformer's output distribution:
 
@@ -185,13 +193,11 @@ document cites is
 
 Real, above chance, and modest. `tools/endogenous_paired_recovery.py` runs it.
 
-**Limit of the recorded August experiment.** Her conversational voice: the then-9B was the utility lane,
-not the 27B cortex that answers Bryan. And no generation has been biased by
-the substrate, because no head has been admitted to a decode loop — the
-pathway reports `no_head:no trained head on disk` on all 51 generations it has
-seen. A gain on held-out likelihood is not the same claim as a measured
-difference between two generations under two states, and that experiment
-needs an attached head.
+**Scope of the August run.** The 9B utility model was separate from the
+27B conversation model. All 51 recorded generations reported
+`no_head:no trained head on disk`. That run measured held-out likelihood.
+The later [November paired trial](evidence/F02_ENDOGENOUS_PATHWAY_PAIRED_TRIAL_2026-11-10.md)
+measured what changed when the worker used the head.
 
 ## Earlier live z_Aura observation (retained measurement)
 

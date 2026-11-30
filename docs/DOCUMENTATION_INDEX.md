@@ -14,13 +14,13 @@ Below is the full inventory. Use a guide for an explanation and a dated record f
 
 [Guides](#guide-or-reference) · [Open work](#living-status-or-append-only-ledger) · [Standards and policies](#standard-policy-or-contributor-reference) · [Generated references](#generated-reference) · [Historical records](#historical-or-frozen-record)
 
-**1001 Markdown pages indexed.** The links below are relative to their actual repository paths, so they continue to work in a local checkout and on GitHub.
+**1010 Markdown pages indexed.** The links below are relative to their actual repository paths, so they continue to work in a local checkout and on GitHub.
 
 Definitions, examples and reading notes come from [the reviewed topic catalogue](../config/documentation_reading_topics.json). Regenerate navigation with `python tools/render_reader_navigation.py`; verify it with `--check`.
 
 ## Guide or reference
 
-164 pages. Read a historical entry against its original date and source, including later corrections; its presence does not certify its truth.
+168 pages. Read a historical entry against its original date and source, including later corrections; its presence does not certify its truth.
 
 | Page | Plain-language context |
 |---|---|
@@ -53,11 +53,13 @@ Definitions, examples and reading notes come from [the reviewed topic catalogue]
 | [Autonomous developmental agency](AUTONOMOUS_DEVELOPMENTAL_AGENCY.md) | [Goals and autonomous work](PLAIN_ENGLISH_GUIDE.md#agency) |
 | [The bridge: definition, evidence and interpretation](BRIDGE_PARITY.md) | [ISC and the subjecthood research](PLAIN_ENGLISH_GUIDE.md#isc) |
 | [Pursuing a goal in a browser](BROWSER_PURSUIT.md) | [Using a browser or screen](PLAIN_ENGLISH_GUIDE.md#browser) |
+| [How Aura builds and tests programs](BUILDING_AND_TESTING_PROGRAMS.md) | [Tests, controls and claims](PLAIN_ENGLISH_GUIDE.md#measurement) |
 | [Aura Claim Boundaries](CLAIM_BOUNDARIES.md) | [Tests, controls and claims](PLAIN_ENGLISH_GUIDE.md#measurement) |
 | [Claim surface — what the profound names actually name](CLAIM_SURFACE.md) | [Tests, controls and claims](PLAIN_ENGLISH_GUIDE.md#measurement) |
 | [Cognitive architecture adoption: Soar, ACT-R, and a real competition](COGNITIVE_ARCHITECTURE_ADOPTION.md) | [Attention and competing concerns](PLAIN_ENGLISH_GUIDE.md#attention) |
 | [Coherence levers](COHERENCE_LEVERS.md) | [Attention and competing concerns](PLAIN_ENGLISH_GUIDE.md#attention) |
 | [The connectome](CONNECTOME.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
+| [What Aura can do today](CURRENT_CAPABILITIES.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
 | [Deliberate Practice — the Practice Director](DELIBERATE_PRACTICE.md) | [Learning and kept procedures](PLAIN_ENGLISH_GUIDE.md#learning) |
 | [Demonstrations, evidence and related work](DEMOS_AND_RELATED_WORK.md) | [Tests, controls and claims](PLAIN_ENGLISH_GUIDE.md#measurement) |
 | [Documentation content audit](DOCUMENTATION_CONTENT_AUDIT.md) | [Tests, controls and claims](PLAIN_ENGLISH_GUIDE.md#measurement) |
@@ -90,6 +92,7 @@ Definitions, examples and reading notes come from [the reviewed topic catalogue]
 | [ISC: what the latest results show](ISC_STATUS.md) | [ISC and the subjecthood research](PLAIN_ENGLISH_GUIDE.md#isc) |
 | [ISC variables, with examples](ISC_VARIABLES.md) | [ISC and the subjecthood research](PLAIN_ENGLISH_GUIDE.md#isc) |
 | [Aura: The Language Substrate & Generality Programme](LANGUAGE_SUBSTRATE_AND_GENERALITY.md) | [Reasoning and checking answers](PLAIN_ENGLISH_GUIDE.md#reasoning) |
+| [How Aura learns a board game](LEARNING_FROM_GAMES.md) | [Visual control and moving worlds](PLAIN_ENGLISH_GUIDE.md#vision) |
 | [Live Runtime Production-Grade Program](LIVE_RUNTIME_PRODUCTION_GRADE.md) | [Staying alive and recovering](PLAIN_ENGLISH_GUIDE.md#reliability) |
 | [Aura Local API Browser Trust Boundary](LOCAL_API_TRUST_BOUNDARY.md) | [Privacy and trust boundaries](PLAIN_ENGLISH_GUIDE.md#security) |
 | [Mathematical claims: assumptions, counterexamples and practical limits](MATHEMATICAL_CLAIM_LIMITS.md) | [Tests, controls and claims](PLAIN_ENGLISH_GUIDE.md#measurement) |
@@ -112,6 +115,7 @@ Definitions, examples and reading notes come from [the reviewed topic catalogue]
 | [Recursive Latent Cortex (RLC)](RECURSIVE_LATENT_CORTEX.md) | [Reasoning and checking answers](PLAIN_ENGLISH_GUIDE.md#reasoning) |
 | [Release lifecycle](RELEASE_LIFECYCLE.md) | [Staying alive and recovering](PLAIN_ENGLISH_GUIDE.md#reliability) |
 | [Reliability & Maturity Roadmap — Chrome / Kubernetes / Aerospace](RELIABILITY_MATURITY_ROADMAP.md) | [Staying alive and recovering](PLAIN_ENGLISH_GUIDE.md#reliability) |
+| [How a request becomes work](REQUESTS_AND_WORK.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
 | [Requirement-to-Proof Control Plane (SCOPE-001 / PROGRESS-CONTROL-001)](REQUIREMENT_CONTROL_PLANE.md) | [Tests, controls and claims](PLAIN_ENGLISH_GUIDE.md#measurement) |
 | [Aura — Research Guide](RESEARCH_GUIDE.md) | [Tests, controls and claims](PLAIN_ENGLISH_GUIDE.md#measurement) |
 | [Reviewer packet](REVIEWER_PACKET.md) | [Tests, controls and claims](PLAIN_ENGLISH_GUIDE.md#measurement) |
@@ -273,7 +277,7 @@ Definitions, examples and reading notes come from [the reviewed topic catalogue]
 
 ## Historical or frozen record
 
-776 pages. Read a historical entry against its original date and source, including later corrections; its presence does not certify its truth.
+781 pages. Read a historical entry against its original date and source, including later corrections; its presence does not certify its truth.
 
 | Page | Plain-language context |
 |---|---|
@@ -446,6 +450,10 @@ Definitions, examples and reading notes come from [the reviewed topic catalogue]
 | [F16: fourth red team of the change verifier (18 November 2026)](evidence/F16_RED_TEAM_ROUND_4_2026-11-18.md) | [Privacy and trust boundaries](PLAIN_ENGLISH_GUIDE.md#security) |
 | [F16: fifth red team of the change verifier (18 November 2026)](evidence/F16_RED_TEAM_ROUND_5_2026-11-18.md) | [Privacy and trust boundaries](PLAIN_ENGLISH_GUIDE.md#security) |
 | [F16: sixth red team of the change verifier (18 November 2026)](evidence/F16_RED_TEAM_ROUND_6_2026-11-18.md) | [Privacy and trust boundaries](PLAIN_ENGLISH_GUIDE.md#security) |
+| [F16: seventh red team of the change verifier (22 November 2026)](evidence/F16_RED_TEAM_ROUND_7_2026-11-22.md) | [Privacy and trust boundaries](PLAIN_ENGLISH_GUIDE.md#security) |
+| [F16: eighth red team of the change verifier (22 November 2026)](evidence/F16_RED_TEAM_ROUND_8_2026-11-22.md) | [Privacy and trust boundaries](PLAIN_ENGLISH_GUIDE.md#security) |
+| [F16: ninth red team of the change verifier (22 November 2026)](evidence/F16_RED_TEAM_ROUND_9_2026-11-22.md) | [Privacy and trust boundaries](PLAIN_ENGLISH_GUIDE.md#security) |
+| [F16: what her own goals show about the change verifier (22 November 2026)](evidence/F16_WHAT_HER_GOALS_SHOW_2026-11-22.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
 | [Flash campaign resumption, 11 October 2026](evidence/FLASH_CAMPAIGN_RESUMPTION_2026-10-11.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
 | [Desktop campaign protocol, 11 October 2026](evidence/FLASH_DESKTOP_CAMPAIGN_PROTOCOL_2026-10-11.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
 | [Foreground identity during transfers, 11 October 2026](evidence/FOREGROUND_TRANSFER_IDENTITY_2026-10-11.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
@@ -852,6 +860,7 @@ Definitions, examples and reading notes come from [the reviewed topic catalogue]
 | [Exited-child pipe ownership](evidence/SUBPROCESS_PIPE_OWNERSHIP_2026-09-26.md) | [Reading records and research plans](PLAIN_ENGLISH_GUIDE.md#documentation) |
 | [Swarm shards off: no script sent to her model, nothing kept for her, 19 October 2026](evidence/SWARM_SHARDS_OFF_2026-10-19.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
 | [Ternary Bonsai 2 27B on this host, 2026-09-17](evidence/TERNARY_BONSAI_2_27B_2026-09-17.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
+| [Ternary Bonsai 2.5 27B on this host, 2026-11-24](evidence/TERNARY_BONSAI_2_5_27B_2026-11-24.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
 | [Visual probe rejections, 11 October 2026](evidence/VISUAL_PROBE_REJECTIONS_2026-10-11.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
 | [What a world's code says, put to the world running it, 13 October 2026](evidence/WHAT_A_WORLD_S_CODE_SAYS_PUT_TO_ITS_RUNNING_2026-10-13.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
 | [Consciousness Expansion — April 2026](evidence/WHITEPAPER_CONSCIOUSNESS_EXPANSION.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |

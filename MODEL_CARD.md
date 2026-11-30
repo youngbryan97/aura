@@ -19,13 +19,19 @@ running installation's model identity and its request record.
 
 ## Language and vision lanes
 
+The November qualification measured the fused persona 27B's exact
+activation-steering basis. A different vocabulary-bias head earned a
+separate strength, bound to its own weights.
+[Measured channels and serving rules](docs/CURRENT_CAPABILITIES.md#understand-what-reaches-a-reply)
+
+
 | Role | Source-configured model | What it does |
 |---|---|---|
 | Cortex | `Aura-Cortex`, the role bound to the fused/persona 27B artifact | Foreground conversation and reasoning |
 | Deep | `Aura-Cortex` by default | Uses the Cortex unless a distinct specialist is configured and admitted |
 | Vision | `Aura-Cortex` | Image-conditioned requests through the vision path |
 | Brainstem | `Ternary-Bonsai-2.5-27B-mlx-2bit` | Background work, subject to lane admission |
-| Reflex/fallback | `Qwen2.5-1.5B-Instruct-4bit` | Auxiliary fallback role; compatibility and admission are checked separately |
+| Reflex/fallback | `Qwen3-1.7B-4bit` | Auxiliary fallback role; compatibility and admission are checked separately |
 
 The role defaults are in [LLMConfig](core/config.py) and
 [the registry](core/brain/llm/model_registry.py). The active descriptor binds

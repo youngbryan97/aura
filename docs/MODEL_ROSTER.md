@@ -9,7 +9,7 @@
 > [All docs](DOCUMENTATION_INDEX.md) · [Glossary](GLOSSARY.md) · [Worked formulas](FORMULAS.md)
 <!-- reader-navigation:end -->
 
-Status: Guide · Reviewed against the tree 2026-10-17
+Status: Guide · Source defaults reviewed 30 November 2026
 
 Every model Aura loads, which lane it serves, and the measurement that put it
 there. Lanes churn, so the reason for each choice is recorded here.
@@ -30,7 +30,7 @@ The tri-cameral architecture, tuned for an M5-class Apple Silicon Mac with
 | **Cortex** (Tier 2) | `Aura-Cortex` (`Aura-Qwen3.8-27B-persona`, a persona fine-tune of the fused `Qwen3.8-27B`, `qwen3_5`) | `fast_model` | `AURA_MODEL` | Daily interaction, primary conversation lane. Handles nearly everything |
 | **Solver** (Tier 3) | `Aura-Cortex` (default) / a second local model such as `Qwen2.5-72B-Instruct-4bit` (override) | `deep_model` | `AURA_DEEP_MODEL` | Deep reasoning. A second model is admitted only when its artifact is measured and an attested qualification certificate verifies (`core/brain/llm/model_registry_deep_solver.py`) |
 | **Brainstem** (Tier 1) | `Ternary-Bonsai-2.5-27B-mlx-2bit` (Qwen3.8 27B, two-bit, Hadamard-folded; 8.9GB) | `chat_model` | `AURA_BRAINSTEM_MODEL` | Heartbeat, telemetry, background tasks. Lazy-loaded. Replaced `Qwen3.5-9B-4bit` on 2026-09-20 as Bonsai 2 (`docs/evidence/TERNARY_BONSAI_2_27B_2026-09-17.md`), and Bonsai 2 on 2026-11-24 (`docs/evidence/TERNARY_BONSAI_2_5_27B_2026-11-24.md`) |
-| **Reflex** | `Qwen2.5-1.5B-Instruct-4bit` | — | `AURA_FALLBACK_MODEL` | Auxiliary fallback; when run in a process of its own, the likelihoods `core/brain/llm/what_she_expects_next.py` reads (on the live desktop that pass runs on the Cortex worker) |
+| **Reflex** | `Qwen3-1.7B-4bit` | — | `AURA_FALLBACK_MODEL` | Auxiliary fallback; when run in a process of its own, the likelihoods `core/brain/llm/what_she_expects_next.py` reads (on the live desktop that pass runs on the Cortex worker) |
 | **Vision** | `Aura-Cortex` (`Qwen3.8-27B`) | `vision_model` | — | Pinned to the Cortex build so vision and conversation share one identity |
 | **Last resort** | rule-based | — | — | Static fallback responses; delivery and relevance can still fail |
 
@@ -45,7 +45,24 @@ fast and local deep lanes respectively. A remote-only request returns
 model endpoint. Local distillation uses the Solver and resident Cortex as
 teacher lanes.
 
+On 27 November the source default for Reflex moved from
+`Qwen2.5-1.5B-Instruct-4bit` to `Qwen3-1.7B-4bit`. In the recorded
+blind comparison on twelve stream-narration moments, the new model's
+narration was preferred on eleven. Reported times were 1.6 s and 2.4 s.
+That comparison concerns the narration prompts. Consult the active
+worker for the model that served a particular request.
+[Source and comparison note](https://github.com/youngbryan97/aura/commit/154f6a08)
+
+
 ### Why the Brainstem could move and the Reflex could not
+
+The 24 November Bonsai 2.5 comparison used eight prompts on one host with
+one model loaded at a time. Both models got the seven checkable answers
+right. Reported decode rates were 20.8 tokens per second for 2.5
+and 20.7 for Bonsai 2, with peak memory of 8.42 GB each in that harness.
+Five of eight prompts finished within the 160-token background budget
+on each. See the [run and vendor comparison](evidence/TERNARY_BONSAI_2_5_27B_2026-11-24.md)
+for the individual prompts and what was measured locally.
 
 Qwen3.5-9B replaced Qwen2.5-7B on 2026-08-12, with explicit reasoning-mode
 control. The Reflex lane stayed on Qwen2.5-1.5B in the same pass, and the
