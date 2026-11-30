@@ -729,3 +729,17 @@ test("Thrown", t => { throw "a test may throw anything"; });'''
     got = {r.name: r for r in _in_a_browser(run).rules}
     assert not got["Kept"].ok and got["Kept"].the_test and "the browser's own storage" in got["Kept"].why and "Cannot set property" not in got["Kept"].why
     assert not got["Thrown"].ok and "a test may throw anything" in got["Thrown"].why
+
+
+def test_where_nothing_can_be_put_in_it_says_what_each_button_does_as_it_opens(tmp_path):
+    """LIVE 30 November 2026 a dinner planner's Add Dish sent the event its Save sent, which adds what the form holds, and nothing
+    opened the form: told only that nothing could be put in, her model looked for the fault in how its list was worked out."""
+    stuck = DIARY.replace('ui.card(ui.title("Add a line"), ui.input("What", "what", s.form.what), ui.number("Minutes", "least", s.form.least), ui.button("Save", "save"))',
+                          's.open ? ui.card(ui.input("What", "what", s.form.what), ui.number("Minutes", "least", s.form.least), ui.button("Save", "save")) : ui.button("Add a line", "save")')
+    assert stuck != DIARY
+
+    async def run(browser):
+        return await try_page(page_of(_design(name="Diary", kind="app", state=DIARY_STATE), stuck, tests=""), tmp_path / "t.html", browser)
+
+    filled = next(r for r in _in_a_browser(run).generic if r.name == "it can be filled from how it opens")
+    assert not filled.ok and "“Add a line” (sends “save”) changes" in filled.why

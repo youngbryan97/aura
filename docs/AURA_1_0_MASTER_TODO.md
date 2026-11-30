@@ -8837,6 +8837,12 @@ needs her 27B free (her app down, or her app's own influence trials).
       and found by walking the tokens in the order of their text, so a refused prefix is refused once for all that begin
       with it; inside a string every plain token is allowed unstepped. The same answer: 0.9 ms a token the first time and
       0.5 after, against 9.0, with the same tokens allowed in every state (`tests/test_json_shape_state_equivalence.py`).
+    - 30 November, 01:10, two failures told as what they are. A dinner planner could take nothing in: its Add Dish sent the
+      event its Save sent, and nothing opened the form. Told only that nothing could be put in it, her model rewrote how the
+      shopping list was worked out. The check now says what each button shown as it opens does when pressed there ("Add
+      Dish" sends "addDish" and changes nothing). And a watchlist's test that read the browser's storage failed as "Cannot
+      set property message": what a test throws is now told whatever it is, and a reach for what a trial has not got is the
+      test's to put right.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her
