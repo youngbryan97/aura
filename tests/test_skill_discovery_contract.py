@@ -281,8 +281,10 @@ def test_live_repo_catalog_matches_rust_and_dry_runs_every_skill():
     # nothing_to_change). Late on 27 November how_i_am_running, so a goal of hers can read what her runtime measures of
     # itself: she had stopped short of a change for want of it. On 28 November what_she_made, because on her own time she
     # told Bryan she could not read a program she had made that morning. Later that day her_agents, programs she made set to
-    # work for her apart from her own running (Bryan: "so that its less computational/event load").
-    assert len(catalog.accepted) == 101
+    # work for her apart from her own running (Bryan: "so that its less computational/event load"). On 29 November
+    # arrange_windows, because nothing but her watching could place a window (Bryan: "adjust her own window and the
+    # window of the thing to fit").
+    assert len(catalog.accepted) == 102
     assert len(catalog.excluded) == 10
     assert python_catalog.backend == "python"
     assert python_catalog.parity_status == "python_only"

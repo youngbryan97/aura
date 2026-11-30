@@ -44,6 +44,8 @@ EXPECTED_REGISTERED_SKILLS = {
     "point_at_on_screen",
     "show_page",
     "reveal_file",
+    # Any window of the person's screen put anywhere on it, hers among them (core/skills/arranging_windows.py, 29 November 2026).
+    "arrange_windows",
     "http_request",
     "pursue_on_screen",
     "reminder",
