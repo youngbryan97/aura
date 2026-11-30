@@ -133,6 +133,8 @@ def test_hers_is_still_looked_at_where_the_machines_cannot_be_told(monkeypatch):
 
 
 def test_her_eyes_are_not_let_go_while_they_look_or_start_or_hold_a_look_that_was_cancelled(clock, eyes):
+    _ask(eyes)
+
     async def run():
         async with eyes._looking():
             clock.now += 10 * HARD_S
@@ -154,7 +156,7 @@ def test_a_look_that_comes_as_they_are_let_go_waits_and_starts_them_again(clock,
     seen = []
 
     def look(*_how):
-        seen.append((eyes._process is not None, list(eyes.stopped)))
+        seen.append((eyes._process is not None, eyes._letting_go, list(eyes.stopped)))
         return "a lamp"
 
     monkeypatch.setattr(eyes, "_see_started_blocking", look)
@@ -172,7 +174,7 @@ def test_a_look_that_comes_as_they_are_let_go_waits_and_starts_them_again(clock,
         assert (await going)["unloaded"] in (True, False)
 
     asyncio.run(run())
-    assert seen == [(True, ["idle_vram_scavenge"])] and eyes.started == 1 and not eyes._letting_go and eyes._looks == 0
+    assert seen == [(True, False, ["idle_vram_scavenge"])] and eyes.started == 1 and not eyes._letting_go and eyes._looks == 0
 
 
 def test_one_that_comes_between_the_two_looks_at_whether_they_are_in_use_keeps_them(clock, eyes, monkeypatch):
