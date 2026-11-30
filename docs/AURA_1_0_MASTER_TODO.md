@@ -8560,6 +8560,30 @@ needs her 27B free (her app down, or her app's own influence trials).
     reads its goal as her own call's result, not as a person's message (32a9ae9b9, 3a41e0a20); her model had written
     "Your messages have been empty the whole time". Left: her cortex's readings seen landing live, and the scan goal
     ended by her.
+    30 November, her model taken out of it. Bryan: "The model shouldnt be directing any of this. And it shouldn't be
+    the authority or deciding factor. As a consultant, yes." It read 12 of her faults again, and which of the answers it
+    was offered it took agreed with its own account of the fault in 3. What was to be done agreed in 6. It had stopped 11
+    of her 20 stalled repairs. Her code is followed back now, and the 11 refusals she then held took half a second.
+    - What a refusal rests on was given to the function, came back from something it used, or was held
+      (`core/self_modification/what_a_refusal_rests_on.py`). What made it is mended first, as a fault of its own.
+    - A check is changed only where all of this is so. It raises and does not only report. It rests on what it was given
+      or holds. All that runs before it only works things out. And no call is known to get past it: none of hers has come
+      back from it as it is now (`her_real_calls.py`), and none in a test that touches it has
+      (`what_gets_past_a_check.py`). `_coerce_argv` had been called 745,221 times and had refused once.
+    - The mend of a check must keep that refusal word for word, and still refuse what is near it. A waiting draft not
+      shown to is not landed. Her model writes a change only where nothing else of hers has one that is proven.
+    - Held by `tests/test_what_a_refusal_rests_on_is_worked_out_from_her_code.py`,
+      `tests/test_a_refusal_of_hers_is_left_and_what_it_rests_on_is_gone_to.py`,
+      `tests/test_a_check_that_may_be_wrong_is_mended_and_still_refuses.py` and
+      `tests/test_a_call_that_gets_past_a_check_is_found.py`.
+    - A goal in her source is worked by what is there (`core/agency/working_a_goal_by_evidence.py`). Since 24 November
+      her model had been given 364 steps at her source and written a call that could be used for 110. A count of
+      what its calls did found one edit. A pass begins at what the goal names, at the line that says how her goals keep stopping, or at the line that
+      says why an objective's acts failed (`where_her_code_says_it.py`, which finds one line for 45 of 49 of them). It
+      follows what those rest on to the faults she has kept, and mends one. With nothing left to follow, it says what
+      would show more, and waits until that or the code that works it changes
+      (`tests/test_a_goal_in_her_source_is_worked_by_evidence.py`).
+    - Left: all of it seen live, and more ways for a goal to find what it is about than the faults she has kept.
 
 - [ ] F17 She carries out what she is asked to make, in full. Added 24 November, Bryan: "a polished, correct, and
     working product", for any game, app, site, tool or document, by systems that drive correctness past the 27B.
@@ -9161,6 +9185,13 @@ needs her 27B free (her app down, or her app's own influence trials).
     a change that cannot be kept leaves the objective as it was. `AURA_GOVERNANCE_MODE=strict` refuses the same writes
     offline, and six of her stores are kept and read back under it (`tests/test_what_she_keeps_is_kept_where_she_runs.py`).
     Left as before.
+  - 30 November, later: that alone would have let her model begin objectives that last days, and say whether each is gone
+    on with. She sets out now only on what she has measured, and what becomes of one follows from what its steps came to.
+    A step that comes to nothing twice is set aside with what waits on it, and the rest is gone on with. With
+    nothing left and none of it done, or with its end not borne out, it is ended, and why is kept on it. Her model may
+    put into words what came of one, and where it cannot, what its steps came to says it
+    (`tests/test_she_sets_out_on_an_objective_of_her_own.py`). Left as before, and a way for her to set out on something
+    she wants that nothing measures, which her model does not decide.
 
 - [ ] F23 One mind across everything she does. Added 29 November: Bryan passed on a review of her code by ChatGPT, in 42
     points, and asked for as much of it as holds up. It read 8e155e00b and says it did not look at everything. Its
@@ -9168,8 +9199,11 @@ needs her 27B free (her app down, or her app's own influence trials).
     what is there. Closed when each is built and measured, or left out with its reason. As they stand:
   - Built:
     - 5, using several ways together. What she says she will do, and what she sets herself, is taken in the steps it
-      takes, each by whatever part of her addresses it once what it goes on from is done. Her model says only what the
-      steps are, and where those do not hold together it is one step. How a step stands is kept before an act of it is
+      takes, each by whatever part of her addresses it once what it goes on from is done. The steps are read from her own
+      words by their grammar. Her model wrote them until 30 November. A last step that only tells them what came of the
+      rest is left out, by a reader of 80 invented phrases. Read with each left out in turn, it finds 37 of the 40 that
+      only tell and takes none of the 40 others for one. None of 40 can still be as many as 7 in 100
+      (`tests/test_telling_them_what_came_of_it_is_no_step_of_its_own.py`). How a step stands is kept before an act of it is
       begun. One cut off that could do more than write what she makes is not done again, since it may have been done
       (`tests/test_what_she_says_she_will_do_is_done_in_the_steps_it_takes.py`). Left: seen live; and several ways at one
       step, with what each came to set against the others.
@@ -9177,8 +9211,13 @@ needs her 27B free (her app down, or her app's own influence trials).
       do. It now fits by how much nearer it is to her thought than everyday thoughts are to it
       (`core/cognition/what_fits.py`). On invented concerns it was not settled on, the right one of 4 ways is found 52%
       of the time, where it had been 0%, and of 119 it is found 38%, where it had been 42%. Another is taken for it 0%
-      of the time among 119, where it had been 12%. Still open: with the right one left out, something is taken 21% of
-      the time among 119, as it had been (`tests/test_what_fits_is_told_whatever_else_there_is.py`).
+      of the time among 119, where it had been 12%. With the right one left out, something was still
+      taken 21% of the time among 119. Since 30 November it must be nearer, and further
+      ahead of the next, than it had to be. Of 24 concerns not
+      used to set that, the right one is taken for 8, where it had been 9. With it left out something is taken once,
+      where it had been 5 times. What is wrong is taken for none. To reach beyond her own files it must be further ahead still:
+      that takes the right one for 11 of 48, and nothing wrong in 112 chances, on the same concerns it was set on
+      (`tests/test_what_fits_is_told_whatever_else_there_is.py`). Still open: she finds the right one too seldom.
     - 8, weighing evidence. Views were summed, so three from one source outvoted a better one. A source now counts
       once, and a view counts by how much better than chance its faculty has been. In no world of seven with one right
       option was it more than one in a hundred behind the better of the best faculty alone and a majority. Still open:
@@ -9252,11 +9291,13 @@ needs her 27B free (her app down, or her app's own influence trials).
       were left out by name. Neither was the one that scans, so his yes was for scanning any network, and for her own
       word that a new device may be connected to.
     - His yes also left out her own state, and so every skill that keeps anything.
-    - Since what she turns to can now reach somebody, her mind and her model both have to come to it. Her mind chooses
-      among all she has, and with the right way left out it took another 21 times in 100. Her model is shown the one
-      chosen, and says whether it is called for before it fills in what it is given, in the same ask. It is put to the
-      forms of all 85 skills that have one (`tests/test_where_a_use_of_a_skill_goes.py`). Left: how often each says no to
-      the other, live.
+    - What can reach beyond her own files is used only where it surely fits what she is doing. Each thing it is given
+      is word for word in what she was told or found, or is what its form gives of itself. The one exception is an input
+      meant for her own words, as a message's body is. What she said herself is no ground for it, since her model wrote
+      that. Her model fills in the form, and is not asked whether to use it. For some hours that day its no could stop
+      one, which is deciding too. 51 of her skills can reach beyond her own files
+      (`tests/test_where_a_use_of_a_skill_goes.py`). Left: in what she sets herself, the words of the goal still count as
+      what she was told.
     - A goal of hers that asked for something to be written, worked out, read, done on the Mac, sent or kept had nothing
       that did it, and no objective could have such a step. Any part of her can now do either.
     - A turn with any call in it could begin nothing she said she would do. It now can where no call could have done it
@@ -9281,6 +9322,35 @@ needs her 27B free (her app down, or her app's own influence trials).
     again, and what it was allowed ran out with its first time. On 29 November at 05:30:57 a game of hers was given
     longer, and its next click, in that second, was refused. It now lasts as long as the act is let go on, and ends
     with it (`tests/test_work_that_is_moving_is_not_stuck.py`). Left: seen live.
+  - Her model decides nothing. Bryan, 30 November: "Why is the model directing this when it should be the system? The
+    model will hallucinate." Her model can read what is meant, put things into words, and offer one change or one way
+    that exact checks then judge. What it says of a decision is heard, and scored by what comes of it, and has no part in
+    what is decided. In 8,000 decisions made up at random, what it says changed none
+    (`tests/test_her_model_decides_nothing.py`). What was built for her faults and goals is under F16, and for her
+    objectives under F22. Still to do: in chat it chooses among abilities where the words leave several, and a step of
+    hers is dropped where it writes no call that can be used. It says what to do next on a web page. It also says what
+    she sets out to find out, and how she goes about some things. Not yet read closely: her finding, reading and
+    building, her own time's ways, and what rebuilds programs.
+  - Found live on 30 November, and mended in part. In half an hour in which she was to act with Bryan on a web page, she
+    did none of it. No turn was read as asking for anything on the machine or to be sent.
+    - Three turns were not read at all, so no door to the screen opened for them. Each stopped the work that held her
+      model. What had queued behind that work had looked for somebody waiting before it began to queue, and it took the
+      place within the second. Background work looks again now when its place comes, and gives it back while a turn is
+      live (`tests/test_a_live_turn_gets_her_gpu.py`).
+    - One turn, read at 0.26 as going on and at 0.69 as asking for nothing, took up an old program. It is taken up now
+      only where something is likelier than not asked for (`tests/test_what_is_asked_of_her.py`).
+    - Her Reddit ability carried an unused prompt that said never to reveal that she is an AI, and her other accounts'
+      posts were told not to say so. Both are gone. She would not post without saying it, and Bryan agreed. How she says
+      it is hers to choose in the moment. Nothing is put into what she writes, and nothing tells her what to say of
+      herself (`tests/test_what_she_posts_is_in_her_own_words.py`).
+    - Her look at a page read what was in every field, a password's among them. What is in a secret field is never read
+      now, in her look or in the page's HTML
+      (`tests/test_a_secret_somebody_typed_is_never_read_from_the_page.py`).
+    - Open: nothing carries out a request read as something on the machine or to be sent, and the turn has one try at
+      it, by its own words alone. Twice the ability her system had found was held back by how far those words let the
+      turn reach. Pointing, showing a page and showing a file are given to no turn of a conversation. Her work on a page
+      or the screen hears nothing said to it while it goes on, and cannot be held. There is no way to sign in that her
+      system makes itself, but for Reddit.
   - Found on 30 November, and open: what her encoder reads live is not what is tested, since until it is loaded the same
     questions are read by their words. "Any news today?" is about the world now by its words and is not with her encoder,
     so live it is not looked up. Of 24 invented questions about the world now, 14 are read so, and of 28 that are not,
