@@ -9197,7 +9197,7 @@ needs her 27B free (her app down, or her app's own influence trials).
     points, and asked for as much of it as holds up. It read 8e155e00b and says it did not look at everything. Its
     percentages are estimates, and none is used. Each point is checked in the code before it is built, and is built into
     what is there. Closed when each is built and measured, or left out with its reason. As they stand:
-  - The count, 30 November: of the 42, 8 are built, 8 are built in part, 4 are to be built, and 22 are not yet checked
+  - The count, 30 November: of the 42, 8 are built, 9 are built in part, 3 are to be built, and 22 are not yet checked
     closely. Bryan asked that it be known how many are to be worked through, and all of them are. 35 are to be built,
     with the 8 that are among them. Seven are experiments: 26, 29, 37, 39, 40, 41 and 42. 41 are expected to be taken
     whole. Of 38 all is taken but keeping every agent to its own folder. The coupling in 26 stays off unless its
@@ -9249,6 +9249,16 @@ needs her 27B free (her app down, or her app's own influence trials).
       is of its own step, so partial success is not read from it. What was lost when an act was put down is not kept,
       and what another choice would have come to was never seen, so neither is read either.
   - Built in part:
+    - 1, one map of what she can do. It is made each time from her skills, ways of thinking, faculties, what is heard in
+      a decision, and the methods she has learned (`core/cognition/what_she_can_do.py`). It says what each takes, gives
+      and rests on, whether it can be used now and why not, how far it reaches, how it did and how sure that is, and how
+      long it took. What is not known is said to be unknown. On her catalogue it has 102 skills, 14 ways of thinking, 5
+      faculties and 5 that are heard, and is made in 21 ms after the first time. 100 skills said nothing of what they
+      give but what every skill does, so that is learned from their results, by name and type and nothing they hold
+      (`core/skills/what_each_gives.py`). A link is made only by a type that says what a thing is. The only one made by
+      name and how it is written was false (`tests/test_one_map_of_what_she_can_do.py`,
+      `tests/test_what_each_skill_gives_is_seen_in_its_results.py`). Left: what she turns to chosen from it, what one
+      gives another learned from where that worked, how each has changed, and seen live.
     - 2, a measure for each faculty. Turning to the parts of herself has one, with how far off she tells how long each
       takes. That is told as Kaplan and Meier do: one cut off had been kept as done when it was. Reasoning and
       reasoning about time still have none, and say so.
@@ -9269,9 +9279,7 @@ needs her 27B free (her app down, or her app's own influence trials).
     - 38, what she may not change. Her agents had no bound on memory, though one was designed. A run is now stopped
       when it and what it began hold more than is left for everything else
       (`tests/test_her_agents_work_apart_from_her.py`). The rest is not yet checked.
-  - Right, and to be built: 1, one map of what she can do, since each registry says nothing of what another needs or
-    gives; 10, one faculty asking
-    another for one thing; 12, one record of what came of things, where 32 modules under `core/` each define a function of
+  - Right, and to be built: 10, one faculty asking another for one thing; 12, one record of what came of things, where 32 modules under `core/` each define a function of
     their own that takes an outcome or a result; and 13, one account of what she is doing.
   - Found live that night, with a question of arithmetic, and mended. Her reply turned to her exact counting between its
     steps, which was right, and the generation gate refused each ask of her model behind the reply itself. A pause now
