@@ -216,32 +216,38 @@ def test_how_each_way_went_is_written_down_as_it_goes(tmp_path, kept):
     assert again.how_each_way_has_gone("game")["searched|a rule of its own"][:2] == (1, 0)
 
 
-@pytest.mark.parametrize("the_test_reads_it_so", [False, True])
-def test_where_a_test_and_the_program_read_the_design_two_ways_a_third_reading_settles_it(tmp_path, kept, the_test_reads_it_so):
-    """LIVE 29 November 2026 Fence Dash's tests put the squirrel's top on the fence and its program its middle, and each was mended
-    to the test's reading, and not kept, for an hour."""
+@pytest.mark.parametrize("the_tests_read_it_so", [False, True])
+def test_where_tests_and_the_program_read_the_design_two_ways_one_reading_settles_all_of_them(tmp_path, kept, the_tests_read_it_so):
+    """LIVE 29 November 2026 Fence Dash's tests put the squirrel's top on the fence and its program its middle. Settled a rule at a
+    time, the readings said its y was its bottom edge for one rule and its middle for the next."""
     made = _maker(tmp_path)
     made.parts = maker.Parts({"update": "update(s, e) { s.y = s.fence - 16; }"}, "",
-                             'test("a puddle ends it", t => { t.tick(1); t.expect(t.s.y === t.s.fence - 32, "on the fence"); });')
-    failing = Result("a puddle ends it", False, "on the fence; at its end, what the test reads: y 284, fence 300", ran=("initial", "update"))
-    made._tried_for["a puddle ends it"] = ["snapped the top to the fence (not kept)", "moved y up by its height (not kept)"]
-    asked = []
+                             'test("a puddle ends it", t => { t.tick(1); t.expect(t.s.y === t.s.fence - 32, "on the fence"); });\n\n'
+                             'test("a puddle ends it, tested again", t => { t.tick(2); t.expect(t.s.y === t.s.fence - 32, "still on the fence"); });')
+    failing = [Result("a puddle ends it", False, "on the fence; at its end, what the test reads: y 284, fence 300", ran=("initial", "update")),
+               Result("a puddle ends it, tested again", False, "still on the fence", ran=("initial", "update"))]
+    for r in failing:
+        made._tried_for[r.name] = ["snapped the top to the fence (not kept)", "moved y up by its height (not kept)"]
+    asked, wrote = [], []
 
     async def ask(prompt, schema, n, *, given=""):
         asked.append(prompt)
-        return maker.Settled(reading="a thing's y is where its middle is", the_test_reads_it_so=the_test_reads_it_so, the_program_reads_it_so=not the_test_reads_it_so)
+        return maker.Settled(reading="a thing's y is where its middle is", tests_that_read_it_so=[the_tests_read_it_so, the_tests_read_it_so],
+                             the_program_reads_it_so=not the_tests_read_it_so)
 
     async def write(prompt, n, *, given="", **_how):
+        wrote.append(prompt)
         assert "The design means: a thing's y is where its middle is" in prompt
         return '```js\ntest("x", t => { t.tick(1); t.expect(t.s.y === t.s.fence - 16, "on the fence"); });\n```'
 
     made.ask, made.write = ask, write
-    assert asyncio.run(made._readings_settled([failing])) is True
-    assert "update(s, e) { s.y = s.fence - 16; }" in asked[0] and "moved y up by its height" in asked[0]
+    assert asyncio.run(made._readings_settled(failing)) is True
+    # One reading for both, asked once, with both tests, the code they ran, and what was tried.
+    assert len(asked) == 1 and "Test 1" in asked[0] and "Test 2" in asked[0] and "s.y = s.fence - 16" in asked[0] and "moved y up by its height" in asked[0]
     assert made.design.means["read so: a puddle ends it"] == "a thing's y is where its middle is"
-    if the_test_reads_it_so:
-        assert made._diagnosed["a puddle ends it"] == "The design means: a thing's y is where its middle is" and "fence - 32" in made.parts.tests
+    if the_tests_read_it_so:
+        assert made._diagnosed["a puddle ends it"] == "The design means: a thing's y is where its middle is" and not wrote
     else:
-        assert "fence - 16" in made.parts.tests and "fence - 32" not in made.parts.tests and 'test("a puddle ends it"' in made.parts.tests
+        assert len(wrote) == 2 and "fence - 32" not in made.parts.tests
     # Settled once.
-    assert asyncio.run(made._readings_settled([failing])) is False
+    assert asyncio.run(made._readings_settled(failing)) is False

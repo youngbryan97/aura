@@ -172,9 +172,9 @@ class Sensible(BaseModel):
 
 
 class Settled(BaseModel):
-    reading: str = Field(description="what the design means where the test and the program part, said so that both can be written to it: "
-                                     "which point of a thing its place is, what is kept of a thing once it is used, in what order what happens happens")
-    the_test_reads_it_so: bool = Field(description="whether the test reads the design that way")
+    reading: str = Field(description="what the design means where the tests and the program part, one way for all of them, said so that each can "
+                                     "be written to it: which point of a thing its place is, what is kept of a thing once it is used, in what order what happens happens")
+    tests_that_read_it_so: list[bool] = Field(default_factory=list, description="for each test, in order, whether it reads the design that way")
     the_program_reads_it_so: bool = Field(description="whether the program reads the design that way")
 
 
@@ -975,46 +975,55 @@ class _Maker:
         await asyncio.to_thread(get_kept().keep)
 
     async def _readings_settled(self, failing: list[Result]) -> bool:
-        """Where a test of a rule and the program read the design two ways, and mends of the program to the test's way have not
-        been kept, which way the design means is settled by a third reading of it, and written into the design, so that its
-        tests and its code are written to the same reading from then on; the test that reads it otherwise is written to it, and
-        where it is the program, the mend is told so. Whether anything was settled. LIVE 29 November 2026 Fence Dash's tests put
-        the squirrel's top on the fence and its program its middle; its test of a taken acorn looked for a mark the program kept
-        no mark of, for it put the acorn back at the far end; each was mended to the test's reading, and not kept, for an hour."""
+        """Where tests of its rules and the program read the design two ways, and mends of the program to the tests' way have not
+        been kept, how the design is to be read is settled by a third reading of it, one reading for all of them, and written
+        into the design, so that its tests and its code are written to it from then on; each test that reads it otherwise is
+        written to it, and where it is the program, the mend is told so. Whether anything was settled. LIVE 29 November 2026
+        Fence Dash's tests put the squirrel's top on the fence and its program its middle, and each was mended to the tests'
+        reading, and not kept, for an hour. Settled a rule at a time, the readings said its y was its bottom edge for one rule and
+        its middle for the next, and no program could be written to both."""
         design = self.design
         assert design is not None
         held = dict(each_test_in(self.parts.tests)[1])
-        stuck = [r for r in failing if r.name in held and f"read so: {rule_of(r.name)[:80]}" not in design.means
-                 and len(self._tried_for.get(r.name, [])) >= 2][:AT_ONCE]
+        stuck: list[Result] = []
+        for r in failing:
+            if (r.name in held and f"read so: {rule_of(r.name)[:80]}" not in design.means and len(self._tried_for.get(r.name, [])) >= 2
+                    and len(stuck) < AT_ONCE):
+                stuck.append(r)
+        if not stuck:
+            return False
+        self.work.step("Settling how its design is read: " + "; ".join(dict.fromkeys(rule_of(r.name) for r in stuck))[:160])
+        ran = list(dict.fromkeys(name for r in stuck for name in r.ran if name in self.parts.functions and name != "initial"))
+        code = "\n\n".join(self.parts.functions[name] for name in ran[:5]) or self.parts.code()[-6000:]
+        told = "\n\n".join(f"Test {n}, of the rule \u201c{rule_of(r.name)}\u201d:\n```js\n{held[r.name]}\n```\nIt fails: {r.why[:600]}\n"
+                            f"Mends of the program to its way, not kept: {'; '.join(self._tried_for.get(r.name, [])[-2:])[:400]}" for n, r in enumerate(stuck, 1))
+        got = await self.ask(f"{design.said()}\n\n{told}\n\nThe program, where these tests ran it:\n```js\n{code}\n```\n\nThese tests and the program read "
+                             "the design two ways. How is the design to be read, one way for all of them?", Settled, 700)
+        if not isinstance(got, Settled) or not got.reading.strip():
+            return False
+        reading = " ".join(got.reading.split())[:400]
+        for r in stuck:
+            design.means[f"read so: {rule_of(r.name)[:80]}"] = reading
+        reads = list(got.tests_that_read_it_so) + [True] * (len(stuck) - len(got.tests_that_read_it_so))
+        otherwise = [r for r, so in zip(stuck, reads, strict=False) if not so]
+        self.work.says(f"How its design is read, settled: {reading}" + (f" {len(otherwise)} of its tests are written to that." if otherwise else "")
+                       + (" The program is mended to that." if not got.the_program_reads_it_so else ""))
         settled = False
-        for result in stuck:
-            rule = rule_of(result.name)
-            self.work.step(f"Settling how its design is read: {rule[:90]}")
-            ran = [name for name in result.ran if name in self.parts.functions and name != "initial"]
-            code = "\n\n".join(self.parts.functions[name] for name in ran[:4]) or self.parts.code()[-6000:]
-            tried = "; ".join(self._tried_for.get(result.name, [])[-2:])[:600]
-            got = await self.ask(f"{design.said()}\n\nA rule of it: {rule}\nIts test:\n```js\n{held[result.name]}\n```\nIt fails: {result.why[:700]}\n\n"
-                                 f"The program, where the test ran it:\n```js\n{code}\n```\n\nThe test and the program read the design two ways, and mends "
-                                 f"of the program to the test's way were not kept: {tried}\n\nWhich way does the design mean?", Settled, 500)
-            if not isinstance(got, Settled) or not got.reading.strip():
-                continue
-            design.means[f"read so: {rule[:80]}"] = " ".join(got.reading.split())[:300]
-            self.work.says(f"How its design is read, settled: {got.reading.strip()[:300]}"
-                           + (" The test is written to that." if not got.the_test_reads_it_so else " The program is mended to that." if not got.the_program_reads_it_so else ""))
-            if not got.the_test_reads_it_so:
-                said = await self.write(f"{_HOW_TESTS[design.kind]}\n\nA test of one rule:\n```js\n{held[result.name]}\n```\nThe design means: {got.reading}\n"
-                                        "The test reads it otherwise. Write the test again, to what the design means, in one block.", A_TEST, given=self._given())
-                new = each_test_in(_code(said))[1] if "```" in said else []
-                if new and new[0][1] != held[result.name]:
-                    before, tests = each_test_in(self.parts.tests)
-                    held[result.name] = _named(new[0][1], result.name)
-                    self.parts.tests = "\n\n".join([*([before.strip()] if before.strip() else []), *(f"{text};" for _n, text in tests if _n != result.name),
-                                                      f"{held[result.name]};"])
-                    self.corrected.add(result.name)
-                    settled = True
-            elif not got.the_program_reads_it_so:
-                self._diagnosed[result.name] = f"The design means: {got.reading.strip()[:500]}"
+        for result in otherwise:
+            said = await self.write(f"{_HOW_TESTS[design.kind]}\n\nA test of one rule:\n```js\n{held[result.name]}\n```\nThe design means: {reading}\n"
+                                    "The test reads it otherwise. Write the test again, to what the design means, in one block.", A_TEST, given=self._given())
+            new = each_test_in(_code(said))[1] if "```" in said else []
+            if new and new[0][1] != held[result.name]:
+                before, tests = each_test_in(self.parts.tests)
+                held[result.name] = _named(new[0][1], result.name)
+                self.parts.tests = "\n\n".join([*([before.strip()] if before.strip() else []), *(f"{text};" for _n, text in tests if _n != result.name),
+                                                  f"{held[result.name]};"])
+                self.corrected.add(result.name)
                 settled = True
+        if not got.the_program_reads_it_so:
+            for result in stuck:
+                self._diagnosed[result.name] = f"The design means: {reading[:500]}"
+            settled = True
         return settled
 
     async def _written_whole_again(self) -> bool:
