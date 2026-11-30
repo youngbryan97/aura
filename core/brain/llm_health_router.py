@@ -94,7 +94,9 @@ from .llm_health_router_gate_owners import (  # noqa: F401  (re-exported: they w
     a_live_turn_is_under_way,
     a_person_is_waiting_for_her_model,
     asks_for_a_reply,
+    borrowing_the_gate,
     holding_the_gate,
+    put_off_letting_go,
 )
 from .llm_health_router_gate_readings import (  # noqa: F401  (re-exported: they were defined here)
     _gate_clock,
@@ -368,6 +370,8 @@ def _release_generation_gate_after_call(lease_id: int) -> None:
     with _GENERATION_GATE_STATE_LOCK:
         if lease_id in _GENERATION_GATE_FORCED_LEASES:
             _GENERATION_GATE_FORCED_LEASES.discard(lease_id)
+            return
+        if put_off_letting_go(lease_id):  # what it was lent to is generating, and lets it go when it ends
             return
         _GENERATION_GATE_FOREGROUND_LEASES.discard(lease_id)
         if lease_id in _GENERATION_GATE_ACTIVE_LEASES:
@@ -1892,6 +1896,19 @@ class HealthAwareLLMRouter(_CallsTheEndpoint, _DefersBackgroundWork):
         )
         if early_deferral is not None:
             return early_deferral
+
+        # Whatever paused lends its own place (gate_owners). Background work in somebody's reply was refused above.
+        asked_at = time.monotonic()
+        async with borrowing_the_gate() as lent:
+            if lent is not None:
+                try:
+                    left = float(timeout) - (time.monotonic() - asked_at)
+                except (TypeError, ValueError):
+                    left = 180.0
+                if left <= 0.0:
+                    return _generation_gate_busy_result("another that was lent the same place")
+                return await self._generate_with_metadata_gated(prompt, system_prompt=system_prompt, timeout=left,
+                                                                prefer_tier=prefer_tier, schema=schema, **kwargs)
 
         if request_is_background:
             # From inside a kernel phase the wait would hold the kernel's lock

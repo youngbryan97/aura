@@ -6,16 +6,17 @@ take from that module is imported at CALL time, for the same reason.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 import os
 import time
-from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Iterator, Mapping
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from typing import Any
 
-from core.runtime.lockdep import checked_lock
+from core.runtime.lockdep import checked_async_lock, checked_lock
 
 
 def _gate_budget_env_s(name: str, default: float) -> float:
@@ -47,6 +48,121 @@ def holding_the_gate(lease_id: int) -> Iterator[None]:
         yield
     finally:
         _HELD_LEASE.reset(token)
+
+
+class _Loan:
+    """A request's place at the gate, while it is lent.
+
+    What is kept here is under the gate's own state lock: whether it is still lent, whether what it was lent to is
+    generating, and whether whoever lent it has since let its place go.
+    """
+
+    def __init__(self, lease: int) -> None:
+        self.lease = lease
+        self.open, self.generating, self.let_go = True, False, False
+        #: What it is lent to, one at a time, on the event loop it was lent on and no other, which its lock is of.
+        self.one_at_a_time = checked_async_lock("llm_router.gate_loan")
+        self.loop = asyncio.get_running_loop()
+
+
+#: The place lent to whatever is asked for in this context, and each place that is lent, by its lease.
+_LENT: ContextVar[_Loan | None] = ContextVar("aura_generation_gate_loan", default=None)
+_LOANS: dict[int, _Loan] = {}
+
+
+@asynccontextmanager
+async def lending_the_gate() -> AsyncIterator[None]:
+    """Lend this request's place at the gate to what it asks for in here, while it is generating nothing itself.
+
+    A reply holds its place until it is done, its tools and its pauses among it. Whatever it turned to there that asked
+    her model anything waited five seconds behind its own reply and was refused. LIVE 29 November 2026 she turned to her
+    exact counting three times in one reply, each the right thing, and none was ever given the problem.
+
+    There is still never more than one generation. What is lent is this request's own place, to one at a time, and it
+    goes on only once that has ended. Where it ends first, as when it is cancelled, its place is let go only when what
+    it was lent to has ended (``put_off_letting_go``). What was begun in here and is still going after has no place but
+    what the gate gives anybody. Where this request holds no place, or is using one lent to it, nothing is lent.
+    """
+    from .llm_health_router import _GENERATION_GATE_ACTIVE_LEASES, _GENERATION_GATE_STATE_LOCK
+
+    lease, loan = _HELD_LEASE.get(), None
+    with _GENERATION_GATE_STATE_LOCK:
+        if lease is not None and lease in _GENERATION_GATE_ACTIVE_LEASES and lease not in _LOANS:
+            loan = _LOANS[lease] = _Loan(lease)
+    if loan is None:
+        yield
+        return
+    token = _LENT.set(loan)
+    try:
+        yield
+    finally:
+        _LENT.reset(token)
+        with _GENERATION_GATE_STATE_LOCK:
+            loan.open = False
+        try:
+            async with loan.one_at_a_time:
+                pass  # what it was lent to has ended, and nothing more is lent it
+        finally:
+            with _GENERATION_GATE_STATE_LOCK:
+                if not loan.generating:
+                    _LOANS.pop(lease, None)
+
+
+@asynccontextmanager
+async def borrowing_the_gate() -> AsyncIterator[int | None]:
+    """The lease of the place lent to this request, held while it generates; None where there is none to borrow, and it
+    waits at the gate as any other does."""
+    from .llm_health_router import (
+        _GENERATION_GATE_ACTIVE_LEASES,
+        _GENERATION_GATE_STATE_LOCK,
+        _release_generation_gate_after_call,
+    )
+
+    loan = _LENT.get()
+    if loan is None or loan.loop is not asyncio.get_running_loop():
+        yield None
+        return
+    mine = False
+    await loan.one_at_a_time.acquire()
+    try:
+        with _GENERATION_GATE_STATE_LOCK:
+            mine = loan.open and not loan.let_go and loan.lease in _GENERATION_GATE_ACTIVE_LEASES
+            if mine:
+                loan.generating = True
+    finally:
+        # One that is not lent it goes on to wait at the gate, where whoever lent it may be waiting for this lock.
+        if not mine:
+            loan.one_at_a_time.release()
+    if not mine:
+        yield None
+        return
+    # What this asks for in turn would wait for this, which waits for it, so none of it is lent the place. Nor is the
+    # place this one's to lend or to give back.
+    lent, held = _LENT.set(None), _HELD_LEASE.set(None)
+    try:
+        yield loan.lease
+    finally:
+        _HELD_LEASE.reset(held)
+        _LENT.reset(lent)
+        with _GENERATION_GATE_STATE_LOCK:
+            loan.generating, let_go = False, loan.let_go
+            if not loan.open:
+                _LOANS.pop(loan.lease, None)
+        try:
+            if let_go:
+                _release_generation_gate_after_call(loan.lease)
+        finally:
+            loan.one_at_a_time.release()
+
+
+def put_off_letting_go(lease: int) -> bool:
+    """Whether a place is being used by what it was lent to, so that it is let go when that ends and not now. The gate's
+    state lock is held."""
+    loan = _LOANS.get(lease)
+    if loan is None or not loan.generating:
+        return False
+    loan.open, loan.let_go = False, True
+    return True
 
 
 def a_cpu_client_gives_back_the_gate(client: Any) -> bool:
@@ -194,6 +310,8 @@ def a_person_is_waiting_for_her_model() -> bool:
 def _generation_gate_busy_result(owner: str) -> dict[str, Any]:
     from .llm_health_router import _GATE_SATURATION_RESULT
 
+    # Refused with nothing said, it came back as her model answering nothing, and was read as her model being away.
+    logger.info("a generation was refused: the gate is held by %s", str(owner or "unknown")[:120])
     result = dict(_GATE_SATURATION_RESULT)
     result["endpoint"] = "generation_gate_busy_foreground"
     result["error"] = (

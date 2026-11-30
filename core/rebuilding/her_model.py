@@ -176,7 +176,9 @@ async def ask_her_model(prompt: str, schema: type[BaseModel], max_tokens: int, *
         return None
     text = str(reply.get("text") or "") if isinstance(reply, dict) else str(reply or "")
     if not re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip():
-        raise HerModelIsAwayError("an empty answer")
+        # Where it was refused, what refused it says so by name, and nothing of what was asked is in that.
+        refused = str(reply.get("endpoint") or "") if isinstance(reply, dict) and not reply.get("ok", True) else ""
+        raise HerModelIsAwayError(f"an empty answer ({refused})" if refused else "an empty answer")
     return as_answered(text, schema)
 
 
