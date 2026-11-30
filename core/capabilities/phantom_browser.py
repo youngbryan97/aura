@@ -309,6 +309,34 @@ def room_in_her_memory() -> dict[str, Any]:
                                      f"soft ceiling of {soft:.0f} MB"}
 
 
+#: Part of every script of hers that reads a page's fields: which of them hold a secret. A secret somebody typed is never
+#: read from the page: not from its field, from what the page's own code copies into the field's attributes, or after a
+#: "show password" button has made it an ordinary field. Until 30 November 2026 the first 80 characters of every field
+#: were read, a password's among them.
+_HIDDEN_FIELDS = r"""
+        const SECRETS = new Set(['current-password', 'new-password', 'one-time-code']);
+        const hidden = window[Symbol.for('aura.secret_fields')] || new WeakSet();
+        window[Symbol.for('aura.secret_fields')] = hidden;
+        const isSecret = (el) => {
+            const says = (el.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/);
+            if (el.type === 'password' || says.some((word) => SECRETS.has(word) || word.startsWith('cc-'))) hidden.add(el);
+            return hidden.has(el);
+        };
+        for (const el of document.querySelectorAll('input')) isSecret(el);
+"""
+#: A page's HTML as it stands, with nothing a secret field holds.
+_ITS_HTML = page_script(r"""
+    () => {""" + _HIDDEN_FIELDS + r"""
+        const whole = document.documentElement.cloneNode(true);
+        const copies = whole.querySelectorAll('input');
+        document.querySelectorAll('input').forEach((el, i) => {
+            if (copies[i] && isSecret(el)) copies[i].removeAttribute('value');
+        });
+        return {html: '<!DOCTYPE html>' + whole.outerHTML};
+    }
+""")
+
+
 class PhantomBrowser(_ArrivesWhereItWasSent, _ReadsItsFrames, _ActsOnThePage):
     """High-fidelity browser agent (Async Version).
     """
@@ -1242,7 +1270,7 @@ class PhantomBrowser(_ArrivesWhereItWasSent, _ReadsItsFrames, _ActsOnThePage):
     #: is scenery: it cannot be clicked, typed into, or toggled, so listing it
     #: only spends tokens and invites a decision that cannot be executed.
     _OBSERVE_SCRIPT = page_script(r"""
-    (maxElements) => {
+    (maxElements) => {""" + _HIDDEN_FIELDS + r"""
         // A form control styled transparent is still the real control.
         //
         // MEASURED on a live questionnaire: every answer radio reported
@@ -1309,7 +1337,7 @@ class PhantomBrowser(_ArrivesWhereItWasSent, _ReadsItsFrames, _ActsOnThePage):
             const wrapping = el.closest('label');
             if (wrapping && (wrapping.innerText || '').trim()) return wrapping.innerText.trim();
             for (const attr of ['title', 'placeholder', 'alt', 'name', 'value']) {
-                const v = el.getAttribute(attr);
+                const v = attr === 'value' && isSecret(el) ? '' : el.getAttribute(attr);
                 if (v && v.trim()) return v.trim();
             }
             const text = (el.innerText || el.textContent || '').trim();
@@ -1394,7 +1422,10 @@ class PhantomBrowser(_ArrivesWhereItWasSent, _ReadsItsFrames, _ActsOnThePage):
             // per question is guesswork and answering one in total is the safe
             // read. The grouping is in the DOM; it just was not being carried.
             if (el.name) entry.group = String(el.name).slice(0, 60);
-            if (el.value !== undefined && typeof el.value === 'string' && el.value) {
+            if (isSecret(el)) {
+                entry.secret = true;
+                entry.filled = Boolean(el.value);
+            } else if (el.value !== undefined && typeof el.value === 'string' && el.value) {
                 entry.value = el.value.slice(0, 80);
             }
             const pressed = el.getAttribute('aria-checked') || el.getAttribute('aria-selected');
@@ -1470,7 +1501,7 @@ class PhantomBrowser(_ArrivesWhereItWasSent, _ReadsItsFrames, _ActsOnThePage):
                 }
                 if (node.nodeType !== 1) return;
                 if (members.includes(node)) {
-                    parts.push('[' + (node.value || '') + ']');
+                    parts.push('[' + (isSecret(node) ? '' : node.value || '') + ']');
                     return;
                 }
                 const tag = node.tagName;
@@ -1665,9 +1696,10 @@ class PhantomBrowser(_ArrivesWhereItWasSent, _ReadsItsFrames, _ActsOnThePage):
     """)
 
     async def observe(
-        self, *, principal: str = "", max_elements: int | None = None
+        self, *, principal: str = "", max_elements: int | None = None, as_html: bool = False
     ) -> dict[str, Any]:
-        """What is on this page and what can be done to it, as structured text.
+        """What is on this page and what can be done to it, as structured text; ``as_html``, its HTML instead, under
+        ``html``. Neither holds what is in a secret field.
 
         The missing half of this browser. It could already ``click(selector)``
         and ``read_content()``, but nothing could enumerate what was CLICKABLE,
@@ -1705,8 +1737,9 @@ class PhantomBrowser(_ArrivesWhereItWasSent, _ReadsItsFrames, _ActsOnThePage):
         # button, 161 controls, and the last eight questions and the button
         # were never seen. What a decision is offered is ranked and bounded
         # downstream; what the page holds is not a choice to make here.
+        script, given = (_ITS_HTML, 0) if as_html else (self._OBSERVE_SCRIPT, int(max_elements) if max_elements else 0)
         try:
-            observation = await get_page_gateway().read(self.page, self._OBSERVE_SCRIPT, int(max_elements) if max_elements else 0)
+            observation = await get_page_gateway().read(self.page, script, given)
         except (
             OSError,
             ConnectionError,
@@ -1723,6 +1756,8 @@ class PhantomBrowser(_ArrivesWhereItWasSent, _ReadsItsFrames, _ActsOnThePage):
             return {}
         if not isinstance(observation, dict):
             return {}
+        if as_html:
+            return {"html": str(observation.get("html") or "")}
         elements = observation.get("elements")
         observation["elements"] = list(elements) if isinstance(elements, list) else []
         frames = await self._what_its_frames_say(principal) if observation.get("frames_at") else []

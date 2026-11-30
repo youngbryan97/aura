@@ -1367,7 +1367,7 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
                         success = await self._safe_browse(browser, where_to_go(action.value or ""))
                     elif action.type == "get_html":
                         if browser.page:
-                            html = await asyncio.wait_for(browser.page.content(), timeout=10.0)
+                            html = str((await asyncio.wait_for(browser.observe(as_html=True), timeout=10.0)).get("html") or "")
                             results.append({"type": "html", "content": html[:60000]})
                             success = bool(html)
                         else:
