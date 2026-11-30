@@ -1191,51 +1191,82 @@ private extension NSColor {
     static let auraViolet = NSColor(calibratedRed: 0.61, green: 0.36, blue: 1.0, alpha: 1.0)
     static let auraAmber = NSColor(calibratedRed: 1.0, green: 0.73, blue: 0.30, alpha: 1.0)
     static let auraTextMuted = NSColor(calibratedWhite: 0.74, alpha: 1.0)
+    // The web splash and the app (interface/static/aura.css, design_tokens.css): near-black, warm white and lavender.
+    static let auraNight = NSColor(srgbRed: 0.020, green: 0.012, blue: 0.035, alpha: 1.0)
+    static let auraInk = NSColor(srgbRed: 0.957, green: 0.929, blue: 0.894, alpha: 1.0)
+    static let auraLavender = NSColor(srgbRed: 0.694, green: 0.643, blue: 1.0, alpha: 1.0)
+    static let auraTeal = NSColor(srgbRed: 0.384, green: 0.784, blue: 0.902, alpha: 1.0)
+
+    /// This colour mixed with ``other``, by how far along it is from 0 to 1.
+    func mixed(with other: NSColor, by share: CGFloat) -> NSColor {
+        blended(withFraction: max(0, min(1, share)), of: other) ?? self
+    }
 }
 
+/// Whether the person has asked their Mac for less motion. What moves here stays still for them.
+private var motionIsReduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
+/// The window's ground: near-black, as on the web splash, where "the wordmark and the neuron should be the only light
+/// sources in the frame". It is drawn here and is never glass. It was an NSVisualEffectView blending with what was
+/// behind the window, so whatever the person had open showed through as a smear of its colour.
 private final class LauncherBackgroundView: NSView {
-    private let gradientLayer = CAGradientLayer()
-    private let glowPrimary = CALayer()
-    private let glowSecondary = CALayer()
-    private let vignetteLayer = CAGradientLayer()
+    private let hazeLayer = CAGradientLayer()
+    private let scanlineLayer = CAShapeLayer()
+    private let grainLayer = CALayer()
+
+    /// Where her mark is, so that the ground is lit from there.
+    var lightCentre = CGPoint(x: 0.21, y: 0.62) {
+        didSet { needsLayout = true }
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
         layer = CALayer()
         layer?.masksToBounds = true
-        layer?.cornerRadius = 22
+        layer?.cornerRadius = 20
+        layer?.cornerCurve = .continuous
+        layer?.backgroundColor = NSColor.auraNight.cgColor
 
-        let middleColor = NSColor(calibratedRed: 0.05, green: 0.05, blue: 0.12, alpha: 1.0)
-        gradientLayer.colors = [NSColor.auraCanvasTop.cgColor, middleColor.cgColor, NSColor.auraCanvasBottom.cgColor]
-        gradientLayer.locations = [0.0, 0.5, 1.0]
-        gradientLayer.startPoint = CGPoint(x: 0.0, y: 1.0)
-        gradientLayer.endPoint = CGPoint(x: 1.0, y: 0.0)
-        layer?.addSublayer(gradientLayer)
-
-        glowPrimary.backgroundColor = NSColor.auraViolet.withAlphaComponent(0.22).cgColor
-        glowPrimary.cornerRadius = 150
-        glowPrimary.shadowColor = NSColor.auraViolet.cgColor
-        glowPrimary.shadowOpacity = 0.9
-        glowPrimary.shadowRadius = 80
-        glowPrimary.shadowOffset = .zero
-        layer?.addSublayer(glowPrimary)
-
-        glowSecondary.backgroundColor = NSColor.auraCyan.withAlphaComponent(0.16).cgColor
-        glowSecondary.cornerRadius = 120
-        glowSecondary.shadowColor = NSColor.auraCyan.cgColor
-        glowSecondary.shadowOpacity = 0.8
-        glowSecondary.shadowRadius = 60
-        glowSecondary.shadowOffset = .zero
-        layer?.addSublayer(glowSecondary)
-
-        vignetteLayer.colors = [
-            NSColor.black.withAlphaComponent(0.0).cgColor,
-            NSColor.black.withAlphaComponent(0.28).cgColor,
+        hazeLayer.type = .radial
+        hazeLayer.colors = [
+            NSColor(srgbRed: 0.420, green: 0.270, blue: 0.950, alpha: 0.17).cgColor,
+            NSColor(srgbRed: 0.330, green: 0.230, blue: 0.850, alpha: 0.06).cgColor,
+            NSColor(srgbRed: 0.330, green: 0.230, blue: 0.850, alpha: 0.0).cgColor,
         ]
-        vignetteLayer.startPoint = CGPoint(x: 0.5, y: 1.0)
-        vignetteLayer.endPoint = CGPoint(x: 0.5, y: 0.0)
-        layer?.addSublayer(vignetteLayer)
+        hazeLayer.locations = [0.0, 0.42, 1.0]
+        layer?.addSublayer(hazeLayer)
+
+        scanlineLayer.fillColor = nil
+        scanlineLayer.strokeColor = NSColor.white.withAlphaComponent(0.016).cgColor
+        scanlineLayer.lineWidth = 1
+        layer?.addSublayer(scanlineLayer)
+
+        // A light this faint on near-black falls in steps that can be seen. Grain breaks them up, and the splash's
+        // wordmark has it too.
+        if let grain = Self.grain(side: 128) {
+            grainLayer.backgroundColor = NSColor(patternImage: grain).cgColor
+            grainLayer.opacity = 0.035
+            layer?.addSublayer(grainLayer)
+        }
+    }
+
+    /// A tile of grey noise, the same each time.
+    private static func grain(side: Int) -> NSImage? {
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 1,
+            hasAlpha: false, isPlanar: false, colorSpaceName: .deviceWhite, bytesPerRow: side, bitsPerPixel: 8
+        ), let pixels = rep.bitmapData else { return nil }
+        var state: UInt32 = 0x9E37_79B9
+        for place in 0..<(side * side) {
+            state ^= state << 13
+            state ^= state >> 17
+            state ^= state << 5
+            pixels[place] = UInt8(truncatingIfNeeded: state >> 24)
+        }
+        let image = NSImage(size: NSSize(width: side / 2, height: side / 2))
+        image.addRepresentation(rep)
+        return image
     }
 
     @available(*, unavailable)
@@ -1245,22 +1276,88 @@ private final class LauncherBackgroundView: NSView {
 
     override func layout() {
         super.layout()
-        gradientLayer.frame = bounds
-        vignetteLayer.frame = bounds
-        glowPrimary.frame = CGRect(x: bounds.maxX - 220, y: bounds.maxY - 210, width: 210, height: 210)
-        glowSecondary.frame = CGRect(x: 36, y: bounds.maxY - 180, width: 170, height: 170)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        // A round light, whatever the shape of the window.
+        let reach = bounds.width * 0.52
+        let centre = CGPoint(x: bounds.width * lightCentre.x, y: bounds.height * lightCentre.y)
+        hazeLayer.frame = CGRect(x: centre.x - reach, y: centre.y - reach, width: reach * 2, height: reach * 2)
+        hazeLayer.startPoint = CGPoint(x: 0.5, y: 0.5)
+        hazeLayer.endPoint = CGPoint(x: 1.0, y: 1.0)
+
+        grainLayer.frame = bounds
+        scanlineLayer.frame = bounds
+        let lines = CGMutablePath()
+        var y: CGFloat = 0.5
+        while y < bounds.height {
+            lines.move(to: CGPoint(x: 0, y: y))
+            lines.addLine(to: CGPoint(x: bounds.width, y: y))
+            y += 4
+        }
+        scanlineLayer.path = lines
     }
 }
 
-private final class GradientProgressBar: NSView {
-    private let trackLayer = CALayer()
-    private let fillGlowLayer = CALayer()
-    private let fillGradientLayer = CAGradientLayer()
+/// The light around her mark: round, centred on it, and gone by its edge. It was a flat disc with an edge of its own,
+/// six points off her mark's centre, that grew from its corner as it pulsed.
+private final class SigilLightView: NSView {
+    private let light = CAGradientLayer()
+
+    init() {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        light.type = .radial
+        light.colors = [
+            NSColor(srgbRed: 0.62, green: 0.32, blue: 1.0, alpha: 0.34).cgColor,
+            NSColor(srgbRed: 0.30, green: 0.42, blue: 0.95, alpha: 0.12).cgColor,
+            NSColor(srgbRed: 0.30, green: 0.42, blue: 0.95, alpha: 0.0).cgColor,
+        ]
+        light.locations = [0.0, 0.46, 1.0]
+        light.startPoint = CGPoint(x: 0.5, y: 0.5)
+        light.endPoint = CGPoint(x: 1.0, y: 1.0)
+        layer?.addSublayer(light)
+        guard !motionIsReduced else { return }
+        let breathe = CABasicAnimation(keyPath: "opacity")
+        breathe.fromValue = 0.62
+        breathe.toValue = 1.0
+        breathe.duration = 3.2
+        breathe.autoreverses = true
+        breathe.repeatCount = .infinity
+        breathe.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        light.add(breathe, forKey: "breathe")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layout() {
+        super.layout()
+        light.frame = bounds
+    }
+}
+
+/// How far her start has come, as a row of cells: the square pixels her mark's signals are drawn in, filling from the
+/// cyan of its dendrites to the violet of its axon. The cell being filled is lit by how much of it is done.
+private final class PixelMeterView: NSView {
+    private static let cell = CGSize(width: 8, height: 10)
+    private static let gap: CGFloat = 4
+    private var cells: [CALayer] = []
+    private let head = CALayer()
 
     var progress: Double = 0 {
         didSet {
+            setAccessibilityValue(Int(progress.rounded()))
             needsLayout = true
         }
+    }
+
+    /// Her start has stopped: what was done is dimmed, and nothing is being filled.
+    var isStopped = false {
+        didSet { needsLayout = true }
     }
 
     override init(frame frameRect: NSRect) {
@@ -1268,37 +1365,25 @@ private final class GradientProgressBar: NSView {
         wantsLayer = true
         layer = CALayer()
         layer?.masksToBounds = false
+        setAccessibilityElement(true)
+        setAccessibilityRole(.progressIndicator)
+        setAccessibilityLabel("How far Aura has started")
+        setAccessibilityMinValue(0)
+        setAccessibilityMaxValue(100)
 
-        trackLayer.backgroundColor = NSColor.auraTrack.cgColor
-        trackLayer.cornerRadius = 4
-        layer?.addSublayer(trackLayer)
-
-        fillGlowLayer.backgroundColor = NSColor.auraBlue.withAlphaComponent(0.55).cgColor
-        fillGlowLayer.cornerRadius = 4
-        fillGlowLayer.shadowColor = NSColor.auraViolet.cgColor
-        fillGlowLayer.shadowOpacity = 0.9
-        fillGlowLayer.shadowRadius = 8
-        fillGlowLayer.shadowOffset = .zero
-        layer?.addSublayer(fillGlowLayer)
-
-        fillGradientLayer.colors = [
-            NSColor.auraCyan.cgColor,
-            NSColor.auraBlue.cgColor,
-            NSColor.auraViolet.cgColor,
-        ]
-        fillGradientLayer.startPoint = CGPoint(x: 0.0, y: 0.5)
-        fillGradientLayer.endPoint = CGPoint(x: 1.0, y: 0.5)
-        fillGradientLayer.cornerRadius = 4
-        layer?.addSublayer(fillGradientLayer)
-
-        let glowPulse = CABasicAnimation(keyPath: "shadowOpacity")
-        glowPulse.fromValue = 0.55
-        glowPulse.toValue = 0.95
-        glowPulse.duration = 1.8
-        glowPulse.autoreverses = true
-        glowPulse.repeatCount = .infinity
-        glowPulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        fillGlowLayer.add(glowPulse, forKey: "glowPulse")
+        head.shadowColor = NSColor.auraLavender.cgColor
+        head.shadowOpacity = 0.9
+        head.shadowRadius = 7
+        head.shadowOffset = .zero
+        guard !motionIsReduced else { return }
+        // It blinks in steps, as her mark's cell body fires.
+        let blink = CAKeyframeAnimation(keyPath: "opacity")
+        blink.values = [1.0, 0.35]
+        blink.keyTimes = [0, 0.5, 1.0]
+        blink.calculationMode = .discrete
+        blink.duration = 1.1
+        blink.repeatCount = .infinity
+        head.add(blink, forKey: "blink")
     }
 
     @available(*, unavailable)
@@ -1308,92 +1393,105 @@ private final class GradientProgressBar: NSView {
 
     override func layout() {
         super.layout()
-        let rect = bounds
-        trackLayer.frame = rect
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
 
-        let clamped = max(0.0, min(100.0, progress))
-        let fillWidth = max(8.0, rect.width * CGFloat(clamped / 100.0))
-        let fillRect = CGRect(x: rect.minX, y: rect.minY, width: min(fillWidth, rect.width), height: rect.height)
+        let size = Self.cell
+        let count = max(1, Int((bounds.width + Self.gap) / (size.width + Self.gap)))
+        // Whatever is left over goes into the gaps, so the row begins and ends where the text does.
+        let pitch = count > 1 ? (bounds.width - size.width) / CGFloat(count - 1) : 0
+        while cells.count < count {
+            let one = CALayer()
+            one.cornerRadius = 1.5
+            layer?.addSublayer(one)
+            cells.append(one)
+        }
+        while cells.count > count {
+            cells.removeLast().removeFromSuperlayer()
+        }
+        if head.superlayer == nil {
+            head.cornerRadius = 1.5
+            layer?.addSublayer(head)
+        }
 
-        fillGlowLayer.isHidden = clamped <= 0.0
-        fillGradientLayer.isHidden = clamped <= 0.0
-        fillGlowLayer.frame = fillRect
-        fillGradientLayer.frame = fillRect
+        let filled = max(0.0, min(100.0, progress)) / 100.0 * Double(count)
+        let whole = min(count, Int(filled))
+        let y = ((bounds.height - size.height) / 2).rounded()
+        for (place, one) in cells.enumerated() {
+            one.frame = CGRect(x: CGFloat(place) * pitch, y: y, width: size.width, height: size.height)
+            let along = count > 1 ? CGFloat(place) / CGFloat(count - 1) : 0
+            let lit = NSColor.auraTeal.mixed(with: .auraLavender, by: along)
+            one.backgroundColor = (place < whole ? lit.withAlphaComponent(isStopped ? 0.34 : 1.0)
+                : NSColor.white.withAlphaComponent(0.075)).cgColor
+        }
+        let isDone = whole >= count || isStopped
+        head.isHidden = isDone
+        if !isDone {
+            let along = count > 1 ? CGFloat(whole) / CGFloat(count - 1) : 0
+            let done = CGFloat(filled - Double(whole))
+            head.frame = cells[whole].frame
+            head.backgroundColor = NSColor.auraTeal.mixed(with: .auraLavender, by: along)
+                .mixed(with: .white, by: 0.45).withAlphaComponent(0.45 + 0.55 * done).cgColor
+        }
     }
 }
 
-private final class LauncherChipLabel: NSView {
-    enum Tone {
-        case cyan
-        case violet
-        case neutral
+/// What her start is doing now: a lit pixel and its name. The name was a text field stretched to a pill's height, and
+/// AppKit draws a field's text at its top, so it never sat in the middle.
+private final class PhaseLineView: NSView {
+    private let light = CALayer()
+    private let label = NSTextField(labelWithString: "")
 
-        var foreground: NSColor {
-            switch self {
-            case .cyan:
-                return NSColor.auraCyan
-            case .violet:
-                return NSColor.auraViolet
-            case .neutral:
-                return NSColor(calibratedWhite: 0.92, alpha: 1.0)
-            }
-        }
-
-        var background: NSColor {
-            switch self {
-            case .cyan:
-                return NSColor.auraCyan.withAlphaComponent(0.10)
-            case .violet:
-                return NSColor.auraViolet.withAlphaComponent(0.12)
-            case .neutral:
-                return NSColor.white.withAlphaComponent(0.06)
-            }
-        }
-
-        var border: NSColor {
-            switch self {
-            case .cyan:
-                return NSColor.auraCyan.withAlphaComponent(0.26)
-            case .violet:
-                return NSColor.auraViolet.withAlphaComponent(0.26)
-            case .neutral:
-                return NSColor.white.withAlphaComponent(0.10)
-            }
+    var text: String = "" {
+        didSet {
+            label.attributedStringValue = NSAttributedString(string: text.uppercased(), attributes: [
+                .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .semibold), .kern: 1.6, .foregroundColor: colour,
+            ])
         }
     }
 
-    private let textField = NSTextField(labelWithString: "")
+    var colour: NSColor = .auraLavender {
+        didSet {
+            light.backgroundColor = colour.cgColor
+            light.shadowColor = colour.cgColor
+            let held = text
+            text = held
+        }
+    }
 
-    init(_ text: String, tone: Tone) {
+    init(_ text: String) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
-        layer?.backgroundColor = tone.background.cgColor
-        layer?.borderColor = tone.border.cgColor
-        layer?.borderWidth = 1.0
-        layer?.cornerRadius = 8
-
-        textField.stringValue = text.uppercased()
-        textField.translatesAutoresizingMaskIntoConstraints = false
-        textField.font = NSFont.monospacedSystemFont(ofSize: 10, weight: .bold)
-        textField.textColor = tone.foreground
-        textField.alignment = .center
-        textField.drawsBackground = false
-        textField.isBordered = false
-        textField.isSelectable = false
-        addSubview(textField)
-
+        light.cornerRadius = 1
+        light.shadowOpacity = 0.95
+        light.shadowRadius = 5
+        light.shadowOffset = .zero
+        layer?.addSublayer(light)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        addSubview(label)
         NSLayoutConstraint.activate([
-            textField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            textField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            textField.topAnchor.constraint(equalTo: topAnchor, constant: 4),
-            textField.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4)
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            heightAnchor.constraint(equalToConstant: 16),
         ])
+        self.text = text
+        let held = colour
+        colour = held
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layout() {
+        super.layout()
+        light.frame = CGRect(x: 2, y: (bounds.height - 7) / 2, width: 7, height: 7)
     }
 }
 
@@ -1712,7 +1810,8 @@ private final class AuraSigilView: NSView {
         spikePaths.append((axon, 1.7, .auraViolet))
 
         // ── Travelling spikes ─────────────────────────────────────────────
-        for (index, spike) in spikePaths.enumerated() {
+        // A spike that cannot travel is no spike: there are none where motion is reduced.
+        for (index, spike) in spikePaths.enumerated() where !motionIsReduced {
             let dot = pixel(size: diameter * 0.034, color: .white, at: center)
             dot.shadowColor = spike.color.cgColor
             dot.shadowRadius = diameter * 0.05
@@ -1764,7 +1863,9 @@ private final class AuraSigilView: NSView {
         fire.calculationMode = .discrete
         fire.duration = 1.9
         fire.repeatCount = .infinity
-        somaLayer.add(fire, forKey: "fire")
+        if !motionIsReduced {
+            somaLayer.add(fire, forKey: "fire")
+        }
 
         // ── CRT scanlines over the whole mark ─────────────────────────────
         let scan = CAShapeLayer()
@@ -1779,6 +1880,15 @@ private final class AuraSigilView: NSView {
         scan.path = lines
         scan.strokeColor = NSColor.black.withAlphaComponent(0.22).cgColor
         scan.lineWidth = 1
+        // With no plate behind her mark, the square they fill could be seen. They fade before its edge.
+        let fade = CAGradientLayer()
+        fade.frame = cage.bounds
+        fade.type = .radial
+        fade.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
+        fade.locations = [0.0, 0.34, 0.86]
+        fade.startPoint = CGPoint(x: 0.5, y: 0.5)
+        fade.endPoint = CGPoint(x: 1.0, y: 1.0)
+        scan.mask = fade
         root.addSublayer(scan)
     }
 }
@@ -1803,10 +1913,11 @@ private final class CapsuleButton: NSButton {
         self.action = action
         isBordered = false
         bezelStyle = .regularSquare
-        focusRingType = .none
+        // Somebody using the keyboard sees where they are.
+        focusRingType = .exterior
         wantsLayer = true
-        layer?.cornerRadius = 21
-        layer?.borderWidth = 1
+        layer?.cornerRadius = 10
+        layer?.cornerCurve = .continuous
         updateAppearance()
     }
 
@@ -1817,7 +1928,7 @@ private final class CapsuleButton: NSButton {
 
     override var intrinsicContentSize: NSSize {
         let base = super.intrinsicContentSize
-        return NSSize(width: base.width + 30, height: 42)
+        return NSSize(width: base.width + 28, height: 36)
     }
 
     override func updateTrackingAreas() {
@@ -1850,74 +1961,42 @@ private final class CapsuleButton: NSButton {
     }
 
     private func updateAppearance() {
-        let font = NSFont.systemFont(ofSize: 15, weight: .semibold)
+        let ink: NSColor
+        let ground: NSColor
         switch style {
         case .accent:
-            let bgAlpha: CGFloat = isHovered ? 0.35 : 0.22
-            let borderAlpha: CGFloat = isHovered ? 0.66 : 0.44
-            layer?.backgroundColor = NSColor.auraViolet.withAlphaComponent(bgAlpha).cgColor
-            layer?.borderColor = NSColor.auraViolet.withAlphaComponent(borderAlpha).cgColor
-            layer?.shadowColor = NSColor.auraViolet.cgColor
-            layer?.shadowOpacity = isHovered ? 0.42 : 0.0
-            layer?.shadowRadius = isHovered ? 8 : 0
-            layer?.shadowOffset = .zero
-            attributedTitle = NSAttributedString(
-                string: title,
-                attributes: [
-                    .font: font,
-                    .foregroundColor: NSColor.white,
-                ]
-            )
+            // The one thing most people are here for is the one that is filled.
+            ink = .auraNight
+            ground = isHovered ? NSColor.auraLavender.mixed(with: .white, by: 0.22) : .auraLavender
         case .secondary:
-            let bgAlpha: CGFloat = isHovered ? 0.14 : 0.04
-            let borderAlpha: CGFloat = isHovered ? 0.22 : 0.10
-            let textColor = isHovered ? NSColor.white : NSColor(calibratedWhite: 0.92, alpha: 1.0)
-            layer?.backgroundColor = NSColor.white.withAlphaComponent(bgAlpha).cgColor
-            layer?.borderColor = NSColor.white.withAlphaComponent(borderAlpha).cgColor
-            layer?.shadowColor = NSColor.white.cgColor
-            layer?.shadowOpacity = isHovered ? 0.15 : 0.0
-            layer?.shadowRadius = isHovered ? 6 : 0
-            layer?.shadowOffset = .zero
-            attributedTitle = NSAttributedString(
-                string: title,
-                attributes: [
-                    .font: font,
-                    .foregroundColor: textColor,
-                ]
-            )
+            ink = isHovered ? .auraInk : NSColor.auraInk.withAlphaComponent(0.78)
+            ground = NSColor.white.withAlphaComponent(isHovered ? 0.13 : 0.07)
         case .subtle:
-            let bgAlpha: CGFloat = isHovered ? 0.22 : 0.14
-            let borderAlpha: CGFloat = isHovered ? 0.16 : 0.08
-            layer?.backgroundColor = NSColor.black.withAlphaComponent(bgAlpha).cgColor
-            layer?.borderColor = NSColor.white.withAlphaComponent(borderAlpha).cgColor
-            attributedTitle = NSAttributedString(
-                string: title,
-                attributes: [
-                    .font: font,
-                    .foregroundColor: NSColor.auraTextMuted,
-                ]
-            )
+            ink = NSColor.auraInk.withAlphaComponent(isHovered ? 0.9 : 0.62)
+            ground = NSColor.white.withAlphaComponent(isHovered ? 0.07 : 0.0)
         case .danger:
-            let bgAlpha: CGFloat = isHovered ? 0.50 : 0.34
-            let borderAlpha: CGFloat = isHovered ? 0.50 : 0.36
-            layer?.backgroundColor = NSColor(calibratedRed: 0.46, green: 0.14, blue: 0.21, alpha: bgAlpha).cgColor
-            layer?.borderColor = NSColor(calibratedRed: 1.0, green: 0.42, blue: 0.67, alpha: borderAlpha).cgColor
-            layer?.shadowColor = NSColor(calibratedRed: 1.0, green: 0.42, blue: 0.67, alpha: 1.0).cgColor
-            layer?.shadowOpacity = isHovered ? 0.40 : 0.0
-            layer?.shadowRadius = isHovered ? 8 : 0
-            layer?.shadowOffset = .zero
-            attributedTitle = NSAttributedString(
-                string: title,
-                attributes: [
-                    .font: font,
-                    .foregroundColor: NSColor(calibratedRed: 1.0, green: 0.87, blue: 0.91, alpha: 1.0),
-                ]
-            )
+            // It stops her, so it is quiet until it is meant.
+            let rose = NSColor(srgbRed: 0.961, green: 0.510, blue: 0.588, alpha: 1.0)
+            ink = isHovered ? NSColor.white : rose
+            ground = isHovered ? NSColor(srgbRed: 0.76, green: 0.20, blue: 0.32, alpha: 1.0) : rose.withAlphaComponent(0.0)
         }
+        layer?.backgroundColor = ground.cgColor
+        layer?.borderWidth = 0
+        attributedTitle = NSAttributedString(string: title, attributes: [
+            .font: NSFont.systemFont(ofSize: 13, weight: style == .accent ? .semibold : .medium),
+            .foregroundColor: ink,
+        ])
+    }
+
+    override var focusRingMaskBounds: NSRect { bounds }
+
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds, xRadius: 10, yRadius: 10).fill()
     }
 }
 
 private final class CircleCloseButton: NSButton {
+    private let cross = CAShapeLayer()
     private var isHovered = false
     private var trackingArea: NSTrackingArea?
 
@@ -1925,11 +2004,16 @@ private final class CircleCloseButton: NSButton {
         super.init(frame: .zero)
         self.target = target
         self.action = action
+        title = ""
         isBordered = false
-        focusRingType = .none
+        focusRingType = .exterior
         wantsLayer = true
-        layer?.cornerRadius = 9
-        layer?.borderWidth = 1.2
+        layer?.cornerRadius = 11
+        // Drawn rather than set in type, whose cross is never quite in the middle.
+        cross.fillColor = nil
+        cross.lineWidth = 1.5
+        cross.lineCap = .round
+        layer?.addSublayer(cross)
         updateAppearance()
     }
 
@@ -1939,7 +2023,19 @@ private final class CircleCloseButton: NSButton {
     }
 
     override var intrinsicContentSize: NSSize {
-        NSSize(width: 18, height: 18)
+        NSSize(width: 22, height: 22)
+    }
+
+    override func layout() {
+        super.layout()
+        cross.frame = bounds
+        let box = bounds.insetBy(dx: 7, dy: 7)
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: box.minX, y: box.minY))
+        path.addLine(to: CGPoint(x: box.maxX, y: box.maxY))
+        path.move(to: CGPoint(x: box.minX, y: box.maxY))
+        path.addLine(to: CGPoint(x: box.maxX, y: box.minY))
+        cross.path = path
     }
 
     override func updateTrackingAreas() {
@@ -1955,46 +2051,23 @@ private final class CircleCloseButton: NSButton {
 
     override func mouseEntered(with event: NSEvent) {
         isHovered = true
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.15
-            context.allowsImplicitAnimation = true
-            updateAppearance()
-        }, completionHandler: nil)
+        updateAppearance()
     }
 
     override func mouseExited(with event: NSEvent) {
         isHovered = false
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.15
-            context.allowsImplicitAnimation = true
-            updateAppearance()
-        }, completionHandler: nil)
+        updateAppearance()
     }
 
     private func updateAppearance() {
-        if isHovered {
-            layer?.backgroundColor = NSColor(calibratedRed: 0.92, green: 0.26, blue: 0.35, alpha: 1.0).cgColor
-            layer?.borderColor = NSColor(calibratedRed: 1.0, green: 0.45, blue: 0.55, alpha: 1.0).cgColor
-            layer?.shadowColor = NSColor(calibratedRed: 1.0, green: 0.26, blue: 0.35, alpha: 0.6).cgColor
-            layer?.shadowOpacity = 0.8
-            layer?.shadowRadius = 4
-            layer?.shadowOffset = .zero
-            attributedTitle = NSAttributedString(
-                string: "×",
-                attributes: [
-                    .font: NSFont.systemFont(ofSize: 12, weight: .bold),
-                    .foregroundColor: NSColor(calibratedRed: 0.3, green: 0.0, blue: 0.05, alpha: 1.0),
-                ]
-            )
-        } else {
-            layer?.backgroundColor = NSColor(calibratedRed: 0.36, green: 0.11, blue: 0.15, alpha: 0.8).cgColor
-            layer?.borderColor = NSColor(calibratedRed: 0.66, green: 0.22, blue: 0.28, alpha: 0.4).cgColor
-            layer?.shadowOpacity = 0.0
-            attributedTitle = NSAttributedString(
-                string: "",
-                attributes: [:]
-            )
-        }
+        cross.strokeColor = NSColor.auraInk.withAlphaComponent(isHovered ? 0.95 : 0.52).cgColor
+        layer?.backgroundColor = NSColor.white.withAlphaComponent(isHovered ? 0.13 : 0.0).cgColor
+    }
+
+    override var focusRingMaskBounds: NSRect { bounds }
+
+    override func drawFocusRingMask() {
+        NSBezierPath(ovalIn: bounds).fill()
     }
 }
 
@@ -2054,16 +2127,14 @@ final class AuraLauncherDelegate: NSObject, NSApplicationDelegate,
 
         var color: NSColor {
             switch self {
-            case .violet:
-                return .auraViolet
+            case .violet, .blue:
+                return .auraLavender
             case .cyan:
-                return .auraCyan
-            case .blue:
-                return .auraBlue
+                return .auraTeal
             case .emerald:
-                return NSColor(calibratedRed: 0.32, green: 0.93, blue: 0.72, alpha: 1.0)
+                return NSColor(srgbRed: 0.384, green: 0.902, blue: 0.678, alpha: 1.0)
             case .rose:
-                return NSColor(calibratedRed: 1.0, green: 0.42, blue: 0.67, alpha: 1.0)
+                return NSColor(srgbRed: 0.961, green: 0.510, blue: 0.588, alpha: 1.0)
             }
         }
     }
@@ -2080,8 +2151,8 @@ final class AuraLauncherDelegate: NSObject, NSApplicationDelegate,
     private var titleLabel: NSTextField!
     private var detailLabel: NSTextField!
     private var footerLabel: NSTextField!
-    private var phaseBadge: NSTextField!
-    private var progressIndicator: GradientProgressBar!
+    private var phaseBadge: PhaseLineView!
+    private var progressIndicator: PixelMeterView!
     private var progressValueLabel: NSTextField!
     private var openLogsButton: NSButton!
     private var openDesktopButton: NSButton!
@@ -2974,10 +3045,11 @@ final class AuraLauncherDelegate: NSObject, NSApplicationDelegate,
     }
 
     private func buildWindow() {
-        let frame = NSRect(x: 0, y: 0, width: 860, height: 500)
+        let frame = NSRect(x: 0, y: 0, width: 760, height: 430)
         window = NSWindow(
             contentRect: frame,
-            styleMask: [.titled, .closable],
+            // The ground runs to the window's edge, with no bar of nothing above it.
+            styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
@@ -2987,320 +3059,176 @@ final class AuraLauncherDelegate: NSObject, NSApplicationDelegate,
         window.isMovableByWindowBackground = true
         window.backgroundColor = .clear
         window.isOpaque = false
+        window.hasShadow = true
         window.standardWindowButton(.closeButton)?.isHidden = true
         window.standardWindowButton(.miniaturizeButton)?.isHidden = true
         window.standardWindowButton(.zoomButton)?.isHidden = true
 
+        // One surface with everything on it. It was five panels, four deep, each with a border and a radius of its own.
         let contentView = LauncherBackgroundView(frame: frame)
         window.contentView = contentView
         window.collectionBehavior.insert(.moveToActiveSpace)
         publishAccessiblePrimaryWindow(window)
 
-        let contentCard = NSVisualEffectView()
-        contentCard.translatesAutoresizingMaskIntoConstraints = false
-        contentCard.state = .active
-        contentCard.material = .hudWindow
-        contentCard.blendingMode = .behindWindow
-        contentCard.wantsLayer = true
-        contentCard.layer?.cornerRadius = 32
-        contentCard.layer?.borderColor = NSColor.auraPanelBorder.cgColor
-        contentCard.layer?.borderWidth = 1.2
-        contentCard.layer?.shadowColor = NSColor.black.cgColor
-        contentCard.layer?.shadowOpacity = 0.30
-        contentCard.layer?.shadowRadius = 36
-        contentCard.layer?.shadowOffset = .zero
-        contentView.addSubview(contentCard)
+        let margin: CGFloat = 40
 
         let closeButton = CircleCloseButton(target: self, action: #selector(closeLauncher))
         closeButton.translatesAutoresizingMaskIntoConstraints = false
-        contentCard.addSubview(closeButton)
+        closeButton.setAccessibilityLabel("Close")
+        contentView.addSubview(closeButton)
 
-        let heroPanel = NSView()
-        heroPanel.translatesAutoresizingMaskIntoConstraints = false
-        heroPanel.wantsLayer = true
-        heroPanel.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.18).cgColor
-        heroPanel.layer?.cornerRadius = 28
-        heroPanel.layer?.borderColor = NSColor.white.withAlphaComponent(0.06).cgColor
-        heroPanel.layer?.borderWidth = 1
-        contentCard.addSubview(heroPanel)
+        let versionLabel = NSTextField(labelWithString: "")
+        versionLabel.translatesAutoresizingMaskIntoConstraints = false
+        // Her name is in the lockup, so this is what comes after it.
+        let versionText = bundledVersionLabel.isEmpty ? "Live workspace"
+            : bundledVersionLabel.replacingOccurrences(of: "Aura Luna ", with: "")
+        versionLabel.attributedStringValue = NSAttributedString(string: versionText.uppercased(), attributes: [
+            .font: NSFont.monospacedSystemFont(ofSize: 9.5, weight: .medium), .kern: 1.6,
+            .foregroundColor: NSColor.auraInk.withAlphaComponent(0.52),
+        ])
+        contentView.addSubview(versionLabel)
 
-        let actionTray = NSView()
-        actionTray.translatesAutoresizingMaskIntoConstraints = false
-        actionTray.wantsLayer = true
-        actionTray.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.20).cgColor
-        actionTray.layer?.cornerRadius = 22
-        actionTray.layer?.borderColor = NSColor.white.withAlphaComponent(0.06).cgColor
-        actionTray.layer?.borderWidth = 1
-        contentCard.addSubview(actionTray)
+        // Her own mark, a neuron whose spikes ride its real paths, with nothing around it but its light.
+        let sigilLight = SigilLightView()
+        contentView.addSubview(sigilLight)
+        let iconPlate = AuraSigilView(diameter: 176)
+        contentView.addSubview(iconPlate)
 
-        // AURA LAUNCHER — the brand lockup, scanline-cut to match the web splash.
-        let eyebrowLabel = ScanlineWordmarkView(
-            text: "AURA LUNA",
-            tint: NSColor(calibratedRed: 0.79, green: 0.55, blue: 1.0, alpha: 1.0),
-            glow: .auraViolet,
-            pointSize: 26
+        // The brand lockup, scanline-cut and in the web splash's two colours.
+        let auraWord = ScanlineWordmarkView(
+            text: "AURA",
+            tint: NSColor(srgbRed: 0.816, green: 0.639, blue: 1.0, alpha: 1.0),
+            glow: NSColor(srgbRed: 0.616, green: 0.290, blue: 0.945, alpha: 1.0),
+            pointSize: 34
         )
-
-        let headerChips = NSStackView()
-        headerChips.translatesAutoresizingMaskIntoConstraints = false
-        headerChips.orientation = .horizontal
-        headerChips.spacing = 8
-        headerChips.alignment = .centerY
-        let versionChip = LauncherChipLabel(
-            bundledVersionLabel.isEmpty ? "Live Workspace" : bundledVersionLabel,
-            tone: .violet
+        let lunaWord = ScanlineWordmarkView(
+            text: "LUNA",
+            tint: NSColor(srgbRed: 0.604, green: 0.871, blue: 0.961, alpha: 1.0),
+            glow: NSColor(srgbRed: 0.0, green: 0.714, blue: 0.910, alpha: 1.0),
+            pointSize: 34
         )
-        let routeChip = LauncherChipLabel("Local Boot Monitor", tone: .cyan)
-        let portChip = LauncherChipLabel("127.0.0.1:8000", tone: .neutral)
-        headerChips.addArrangedSubview(versionChip)
-        headerChips.addArrangedSubview(routeChip)
-        headerChips.addArrangedSubview(portChip)
-
-        let orbHalo = NSView()
-        orbHalo.translatesAutoresizingMaskIntoConstraints = false
-        orbHalo.wantsLayer = true
-        orbHalo.layer?.backgroundColor = NSColor.auraViolet.withAlphaComponent(0.24).cgColor
-        orbHalo.layer?.cornerRadius = 76
-        orbHalo.layer?.shadowColor = NSColor.auraViolet.cgColor
-        orbHalo.layer?.shadowOpacity = 0.80
-        orbHalo.layer?.shadowRadius = 60
-        orbHalo.layer?.shadowOffset = .zero
-
-        let pulse = CABasicAnimation(keyPath: "opacity")
-        pulse.fromValue = 0.5
-        pulse.toValue = 0.95
-        pulse.duration = 2.8
-        pulse.autoreverses = true
-        pulse.repeatCount = .infinity
-        pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        orbHalo.layer?.add(pulse, forKey: "pulseOpacity")
-
-        let pulseScale = CABasicAnimation(keyPath: "transform.scale")
-        pulseScale.fromValue = 0.96
-        pulseScale.toValue = 1.04
-        pulseScale.duration = 2.8
-        pulseScale.autoreverses = true
-        pulseScale.repeatCount = .infinity
-        pulseScale.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        orbHalo.layer?.add(pulseScale, forKey: "pulseScale")
-
-        heroPanel.addSubview(orbHalo)
-
-        let iconPlate = NSView()
-        iconPlate.translatesAutoresizingMaskIntoConstraints = false
-        iconPlate.wantsLayer = true
-        iconPlate.layer?.backgroundColor = NSColor(calibratedRed: 0.06, green: 0.05, blue: 0.11, alpha: 0.72).cgColor
-        iconPlate.layer?.cornerRadius = 30
-        iconPlate.layer?.borderColor = NSColor.auraViolet.withAlphaComponent(0.34).cgColor
-        iconPlate.layer?.borderWidth = 1
-        iconPlate.layer?.shadowColor = NSColor.auraBlue.cgColor
-        iconPlate.layer?.shadowOpacity = 0.32
-        iconPlate.layer?.shadowRadius = 18
-        iconPlate.layer?.shadowOffset = .zero
-        heroPanel.addSubview(iconPlate)
-
-        // Aura's own mark rather than the generic app icon: a neuron whose
-        // spikes ride real dendrite and axon paths.
-        let iconView = AuraSigilView(diameter: 92)
-        iconPlate.addSubview(iconView)
+        contentView.addSubview(auraWord)
+        contentView.addSubview(lunaWord)
 
         titleLabel = NSTextField(labelWithString: "Aura is waking up")
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = NSFont.systemFont(ofSize: 30, weight: .bold)
-        titleLabel.textColor = .white
+        titleLabel.font = NSFont.systemFont(ofSize: 24, weight: .semibold)
+        titleLabel.textColor = .auraInk
         titleLabel.maximumNumberOfLines = 2
         titleLabel.lineBreakMode = .byWordWrapping
 
         detailLabel = NSTextField(wrappingLabelWithString: "Preparing the boot monitor…")
         detailLabel.translatesAutoresizingMaskIntoConstraints = false
-        detailLabel.font = NSFont.systemFont(ofSize: 17, weight: .medium)
-        detailLabel.textColor = NSColor(calibratedWhite: 0.90, alpha: 1.0)
-        detailLabel.maximumNumberOfLines = 4
+        detailLabel.font = NSFont.systemFont(ofSize: 14, weight: .regular)
+        detailLabel.textColor = NSColor.auraInk.withAlphaComponent(0.72)
+        detailLabel.maximumNumberOfLines = 3
         detailLabel.lineBreakMode = .byWordWrapping
 
-        phaseBadge = NSTextField(labelWithString: "LAUNCHING")
-        phaseBadge.translatesAutoresizingMaskIntoConstraints = false
-        phaseBadge.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .semibold)
-        phaseBadge.alignment = .center
-        phaseBadge.textColor = NSColor.white
-        phaseBadge.wantsLayer = true
-        phaseBadge.layer?.backgroundColor = NSColor.auraViolet.withAlphaComponent(0.22).cgColor
-        phaseBadge.layer?.borderColor = NSColor.auraViolet.withAlphaComponent(0.42).cgColor
-        phaseBadge.layer?.borderWidth = 1
-        phaseBadge.layer?.cornerRadius = 13
-
-        let phaseSupportLabel = NSTextField(labelWithString: "Runtime handoff, health polling, and GUI wake coordination")
-        phaseSupportLabel.translatesAutoresizingMaskIntoConstraints = false
-        phaseSupportLabel.font = NSFont.systemFont(ofSize: 13, weight: .medium)
-        phaseSupportLabel.textColor = NSColor.auraTextMuted.withAlphaComponent(0.95)
-        phaseSupportLabel.lineBreakMode = .byTruncatingTail
-
-        let summaryCard = NSView()
-        summaryCard.translatesAutoresizingMaskIntoConstraints = false
-        summaryCard.wantsLayer = true
-        summaryCard.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.04).cgColor
-        summaryCard.layer?.cornerRadius = 22
-        summaryCard.layer?.borderColor = NSColor.white.withAlphaComponent(0.08).cgColor
-        summaryCard.layer?.borderWidth = 1
-        heroPanel.addSubview(summaryCard)
-
-        let summaryEyebrow = NSTextField(labelWithString: "BOOT HEALTH")
-        summaryEyebrow.translatesAutoresizingMaskIntoConstraints = false
-        summaryEyebrow.font = NSFont.monospacedSystemFont(ofSize: 10, weight: .semibold)
-        summaryEyebrow.textColor = NSColor.auraCyan.withAlphaComponent(0.84)
-
-        footerLabel = NSTextField(wrappingLabelWithString: "You can keep this window open while Aura boots.")
-        footerLabel.translatesAutoresizingMaskIntoConstraints = false
-        footerLabel.font = NSFont.systemFont(ofSize: 14, weight: .regular)
-        footerLabel.textColor = NSColor.auraTextMuted
-        footerLabel.maximumNumberOfLines = 3
-        footerLabel.lineBreakMode = .byWordWrapping
-
-        progressIndicator = GradientProgressBar()
-        progressIndicator.translatesAutoresizingMaskIntoConstraints = false
-        progressIndicator.progress = 6
-
-        let progressBelowBadge = progressIndicator.topAnchor.constraint(greaterThanOrEqualTo: phaseBadge.bottomAnchor, constant: 24)
-        progressBelowBadge.priority = .defaultHigh
-        let progressBelowIcon = progressIndicator.topAnchor.constraint(greaterThanOrEqualTo: iconPlate.bottomAnchor, constant: 28)
-        let progressBelowSummary = progressIndicator.topAnchor.constraint(greaterThanOrEqualTo: summaryCard.bottomAnchor, constant: 24)
+        phaseBadge = PhaseLineView("Launching")
 
         progressValueLabel = NSTextField(labelWithString: "6%")
         progressValueLabel.translatesAutoresizingMaskIntoConstraints = false
-        progressValueLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 38, weight: .bold)
-        progressValueLabel.textColor = NSColor.white
+        progressValueLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
+        progressValueLabel.textColor = NSColor.auraInk
+        progressValueLabel.alignment = .right
+        // The meter says it to a screen reader.
+        progressValueLabel.setAccessibilityElement(false)
 
-        let summaryCaption = NSTextField(labelWithString: "Boot API listening on the local desktop lane")
-        summaryCaption.translatesAutoresizingMaskIntoConstraints = false
-        summaryCaption.font = NSFont.systemFont(ofSize: 13, weight: .medium)
-        summaryCaption.textColor = NSColor.auraTextMuted
-        summaryCaption.maximumNumberOfLines = 3
-        summaryCaption.lineBreakMode = .byWordWrapping
+        progressIndicator = PixelMeterView()
+        progressIndicator.translatesAutoresizingMaskIntoConstraints = false
+        progressIndicator.progress = 6
 
-        openLogsButton = CapsuleButton(title: "Open Logs", style: .secondary, target: self, action: #selector(openLogs))
-        openLogsButton.translatesAutoresizingMaskIntoConstraints = false
+        footerLabel = NSTextField(wrappingLabelWithString: "You can keep this window open while Aura starts.")
+        footerLabel.translatesAutoresizingMaskIntoConstraints = false
+        footerLabel.font = NSFont.systemFont(ofSize: 12, weight: .regular)
+        footerLabel.textColor = NSColor.auraInk.withAlphaComponent(0.58)
+        footerLabel.maximumNumberOfLines = 2
+        footerLabel.lineBreakMode = .byWordWrapping
+
+        let copy = NSStackView(views: [titleLabel, detailLabel])
+        copy.translatesAutoresizingMaskIntoConstraints = false
+        copy.orientation = .vertical
+        copy.alignment = .leading
+        copy.spacing = 6
+        contentView.addSubview(copy)
+
+        for view in [phaseBadge, progressValueLabel, progressIndicator, footerLabel] as [NSView] {
+            contentView.addSubview(view)
+        }
 
         openDesktopButton = CapsuleButton(title: "Open Aura", style: .accent, target: self, action: #selector(openDesktopWindow))
-        openDesktopButton.translatesAutoresizingMaskIntoConstraints = false
-
         openBrowserButton = CapsuleButton(title: "Open Browser", style: .secondary, target: self, action: #selector(openBrowser))
-        openBrowserButton.translatesAutoresizingMaskIntoConstraints = false
-
+        openLogsButton = CapsuleButton(title: "Open Logs", style: .secondary, target: self, action: #selector(openLogs))
         forceStopButton = CapsuleButton(title: "Force Stop", style: .danger, target: self, action: #selector(forceStopAura))
-        forceStopButton.translatesAutoresizingMaskIntoConstraints = false
+        for button in [openDesktopButton, openBrowserButton, openLogsButton, forceStopButton] as [NSView] {
+            button.translatesAutoresizingMaskIntoConstraints = false
+            contentView.addSubview(button)
+        }
 
-        heroPanel.addSubview(eyebrowLabel)
-        heroPanel.addSubview(headerChips)
-        heroPanel.addSubview(titleLabel)
-        heroPanel.addSubview(detailLabel)
-        heroPanel.addSubview(phaseBadge)
-        heroPanel.addSubview(phaseSupportLabel)
-        heroPanel.addSubview(progressIndicator)
-        heroPanel.addSubview(footerLabel)
-        summaryCard.addSubview(summaryEyebrow)
-        summaryCard.addSubview(progressValueLabel)
-        summaryCard.addSubview(summaryCaption)
-        actionTray.addSubview(openLogsButton)
-        actionTray.addSubview(openDesktopButton)
-        actionTray.addSubview(openBrowserButton)
-        actionTray.addSubview(forceStopButton)
+        // The meter is placed from the buttons up, with room for two lines between them, and her mark is in the middle of
+        // what is left above it. So nothing moves as her words change, and the meter stays under them and under her mark.
+        let stage = NSLayoutGuide()
+        contentView.addLayoutGuide(stage)
+        let progressBelowBadge = progressIndicator.topAnchor.constraint(equalTo: phaseBadge.bottomAnchor, constant: 12)
+        let progressBelowIcon = phaseBadge.topAnchor.constraint(greaterThanOrEqualTo: iconPlate.bottomAnchor, constant: 12)
 
         NSLayoutConstraint.activate([
-            contentCard.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 22),
-            contentCard.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -22),
-            contentCard.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 22),
-            contentCard.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -22),
+            stage.topAnchor.constraint(equalTo: closeButton.bottomAnchor),
+            stage.bottomAnchor.constraint(equalTo: phaseBadge.topAnchor),
 
-            closeButton.leadingAnchor.constraint(equalTo: contentCard.leadingAnchor, constant: 18),
-            closeButton.topAnchor.constraint(equalTo: contentCard.topAnchor, constant: 18),
+            // Its cross, and not the round it is in, begins where everything below it does.
+            closeButton.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: margin - 7),
+            closeButton.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 20),
 
-            heroPanel.leadingAnchor.constraint(equalTo: contentCard.leadingAnchor, constant: 24),
-            heroPanel.trailingAnchor.constraint(equalTo: contentCard.trailingAnchor, constant: -24),
-            heroPanel.topAnchor.constraint(equalTo: contentCard.topAnchor, constant: 24),
+            versionLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -margin),
+            versionLabel.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
 
-            actionTray.leadingAnchor.constraint(equalTo: contentCard.leadingAnchor, constant: 24),
-            actionTray.trailingAnchor.constraint(equalTo: contentCard.trailingAnchor, constant: -24),
-            actionTray.bottomAnchor.constraint(equalTo: contentCard.bottomAnchor, constant: -24),
-            actionTray.heightAnchor.constraint(equalToConstant: 82),
+            iconPlate.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: margin + 6),
+            iconPlate.centerYAnchor.constraint(equalTo: stage.centerYAnchor),
 
-            heroPanel.bottomAnchor.constraint(equalTo: actionTray.topAnchor, constant: -18),
+            sigilLight.centerXAnchor.constraint(equalTo: iconPlate.centerXAnchor),
+            sigilLight.centerYAnchor.constraint(equalTo: iconPlate.centerYAnchor),
+            sigilLight.widthAnchor.constraint(equalToConstant: 300),
+            sigilLight.heightAnchor.constraint(equalToConstant: 300),
 
-            eyebrowLabel.leadingAnchor.constraint(equalTo: heroPanel.leadingAnchor, constant: 32),
-            eyebrowLabel.topAnchor.constraint(equalTo: heroPanel.topAnchor, constant: 28),
+            // The wordmark keeps room round its letters for their glow, so it is set back to where they begin.
+            auraWord.leadingAnchor.constraint(equalTo: copy.leadingAnchor, constant: -9),
+            auraWord.topAnchor.constraint(equalTo: iconPlate.topAnchor, constant: 18),
+            lunaWord.leadingAnchor.constraint(equalTo: auraWord.trailingAnchor, constant: -6),
+            lunaWord.centerYAnchor.constraint(equalTo: auraWord.centerYAnchor),
 
-            headerChips.trailingAnchor.constraint(equalTo: heroPanel.trailingAnchor, constant: -32),
-            headerChips.centerYAnchor.constraint(equalTo: eyebrowLabel.centerYAnchor),
+            copy.leadingAnchor.constraint(equalTo: iconPlate.trailingAnchor, constant: 40),
+            copy.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -margin),
+            copy.topAnchor.constraint(equalTo: auraWord.bottomAnchor, constant: 6),
 
-            orbHalo.leadingAnchor.constraint(equalTo: heroPanel.leadingAnchor, constant: 24),
-            orbHalo.topAnchor.constraint(equalTo: eyebrowLabel.bottomAnchor, constant: 14),
-            orbHalo.widthAnchor.constraint(equalToConstant: 152),
-            orbHalo.heightAnchor.constraint(equalToConstant: 152),
-
-            iconPlate.leadingAnchor.constraint(equalTo: heroPanel.leadingAnchor, constant: 36),
-            iconPlate.topAnchor.constraint(equalTo: eyebrowLabel.bottomAnchor, constant: 26),
-            iconPlate.widthAnchor.constraint(equalToConstant: 116),
-            iconPlate.heightAnchor.constraint(equalToConstant: 116),
-
-            // The sigil carries its own 92pt intrinsic size; centre it in the
-            // 116pt plate rather than pinning edges and fighting that.
-            iconView.centerXAnchor.constraint(equalTo: iconPlate.centerXAnchor),
-            iconView.centerYAnchor.constraint(equalTo: iconPlate.centerYAnchor),
-
-            summaryCard.trailingAnchor.constraint(equalTo: heroPanel.trailingAnchor, constant: -32),
-            summaryCard.topAnchor.constraint(equalTo: eyebrowLabel.bottomAnchor, constant: 18),
-            summaryCard.widthAnchor.constraint(equalToConstant: 218),
-            summaryCard.heightAnchor.constraint(equalToConstant: 148),
-
-            summaryEyebrow.leadingAnchor.constraint(equalTo: summaryCard.leadingAnchor, constant: 18),
-            summaryEyebrow.topAnchor.constraint(equalTo: summaryCard.topAnchor, constant: 18),
-
-            progressValueLabel.leadingAnchor.constraint(equalTo: summaryEyebrow.leadingAnchor),
-            progressValueLabel.topAnchor.constraint(equalTo: summaryEyebrow.bottomAnchor, constant: 10),
-
-            summaryCaption.leadingAnchor.constraint(equalTo: summaryEyebrow.leadingAnchor),
-            summaryCaption.trailingAnchor.constraint(equalTo: summaryCard.trailingAnchor, constant: -18),
-            summaryCaption.topAnchor.constraint(equalTo: progressValueLabel.bottomAnchor, constant: 8),
-
-            titleLabel.leadingAnchor.constraint(equalTo: iconPlate.trailingAnchor, constant: 28),
-            titleLabel.trailingAnchor.constraint(equalTo: summaryCard.leadingAnchor, constant: -24),
-            titleLabel.topAnchor.constraint(equalTo: iconPlate.topAnchor, constant: 2),
-
-            detailLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
-            detailLabel.trailingAnchor.constraint(equalTo: titleLabel.trailingAnchor),
-            detailLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 8),
-
-            phaseBadge.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
-            phaseBadge.topAnchor.constraint(equalTo: detailLabel.bottomAnchor, constant: 12),
-            phaseBadge.heightAnchor.constraint(equalToConstant: 28),
-            phaseBadge.widthAnchor.constraint(greaterThanOrEqualToConstant: 164),
-
-            phaseSupportLabel.leadingAnchor.constraint(equalTo: phaseBadge.trailingAnchor, constant: 12),
-            phaseSupportLabel.centerYAnchor.constraint(equalTo: phaseBadge.centerYAnchor),
-            phaseSupportLabel.trailingAnchor.constraint(lessThanOrEqualTo: summaryCard.leadingAnchor, constant: -18),
-
-            progressIndicator.leadingAnchor.constraint(equalTo: heroPanel.leadingAnchor, constant: 32),
-            progressIndicator.trailingAnchor.constraint(equalTo: heroPanel.trailingAnchor, constant: -32),
-            progressBelowBadge,
+            phaseBadge.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: margin - 2),
+            phaseBadge.trailingAnchor.constraint(lessThanOrEqualTo: progressValueLabel.leadingAnchor, constant: -16),
             progressBelowIcon,
-            progressBelowSummary,
-            progressIndicator.heightAnchor.constraint(equalToConstant: 8),
+            phaseBadge.topAnchor.constraint(greaterThanOrEqualTo: copy.bottomAnchor, constant: 12),
 
-            footerLabel.leadingAnchor.constraint(equalTo: heroPanel.leadingAnchor, constant: 32),
-            footerLabel.trailingAnchor.constraint(equalTo: heroPanel.trailingAnchor, constant: -32),
-            footerLabel.topAnchor.constraint(equalTo: progressIndicator.bottomAnchor, constant: 18),
-            footerLabel.bottomAnchor.constraint(lessThanOrEqualTo: heroPanel.bottomAnchor, constant: -28),
+            progressValueLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -margin),
+            progressValueLabel.centerYAnchor.constraint(equalTo: phaseBadge.centerYAnchor),
 
-            openLogsButton.leadingAnchor.constraint(equalTo: actionTray.leadingAnchor, constant: 20),
-            openLogsButton.centerYAnchor.constraint(equalTo: actionTray.centerYAnchor),
+            progressIndicator.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: margin),
+            progressIndicator.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -margin),
+            progressBelowBadge,
+            progressIndicator.heightAnchor.constraint(equalToConstant: 10),
+            progressIndicator.bottomAnchor.constraint(equalTo: openDesktopButton.topAnchor, constant: -60),
 
-            openDesktopButton.leadingAnchor.constraint(equalTo: openLogsButton.trailingAnchor, constant: 10),
-            openDesktopButton.centerYAnchor.constraint(equalTo: actionTray.centerYAnchor),
+            footerLabel.leadingAnchor.constraint(equalTo: progressIndicator.leadingAnchor),
+            footerLabel.trailingAnchor.constraint(equalTo: progressIndicator.trailingAnchor),
+            footerLabel.topAnchor.constraint(equalTo: progressIndicator.bottomAnchor, constant: 12),
+            footerLabel.bottomAnchor.constraint(lessThanOrEqualTo: openDesktopButton.topAnchor, constant: -14),
 
-            openBrowserButton.leadingAnchor.constraint(equalTo: openDesktopButton.trailingAnchor, constant: 10),
-            openBrowserButton.centerYAnchor.constraint(equalTo: actionTray.centerYAnchor),
-
-            forceStopButton.trailingAnchor.constraint(equalTo: actionTray.trailingAnchor, constant: -20),
-            forceStopButton.centerYAnchor.constraint(equalTo: actionTray.centerYAnchor),
+            openDesktopButton.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: margin),
+            openDesktopButton.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -28),
+            openBrowserButton.leadingAnchor.constraint(equalTo: openDesktopButton.trailingAnchor, constant: 8),
+            openBrowserButton.centerYAnchor.constraint(equalTo: openDesktopButton.centerYAnchor),
+            openLogsButton.leadingAnchor.constraint(equalTo: openBrowserButton.trailingAnchor, constant: 8),
+            openLogsButton.centerYAnchor.constraint(equalTo: openDesktopButton.centerYAnchor),
+            // Its words end where everything else does, since it has no ground until it is meant.
+            forceStopButton.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -margin + 17),
+            forceStopButton.centerYAnchor.constraint(equalTo: openDesktopButton.centerYAnchor),
         ])
     }
 
@@ -3758,7 +3686,7 @@ final class AuraLauncherDelegate: NSObject, NSApplicationDelegate,
             title = "Aura is ready"
             badgeStyle = .emerald
         } else if normalized == "conversation_warming" || normalized == "conversation_recovering" {
-            title = "Aura is preparing the 32B lane"
+            title = "Aura is getting ready to talk"
             badgeStyle = .cyan
         } else {
             title = "Aura is booting"
@@ -3773,9 +3701,11 @@ final class AuraLauncherDelegate: NSObject, NSApplicationDelegate,
                 ? "Aura’s desktop window should appear momentarily."
                 : "Aura’s core is online. The desktop window can open now while Cortex finishes recovering."
         } else if !snapshot.blockers.isEmpty {
-            footer = "Boot phase: \(snapshot.phaseDisplay) • \(Self.blockerSummary(snapshot.blockers))"
+            // Her phase is named just above.
+            let waiting = Self.blockerSummary(snapshot.blockers)
+            footer = waiting.prefix(1).uppercased() + waiting.dropFirst()
         } else {
-            footer = "Boot phase: \(snapshot.phaseDisplay)"
+            footer = "You can keep this window open while Aura starts."
         }
 
         let progress = snapshot.launcherReady ? 100.0 : snapshot.progress
@@ -3829,7 +3759,8 @@ final class AuraLauncherDelegate: NSObject, NSApplicationDelegate,
         renderStatus(
             detail: notice.reason,
             footer: notice.remedy,
-            progress: 100.0,
+            // It was refused, so none of it is done.
+            progress: 0.0,
             phase: notice.isBackgroundInstance ? "background instance holds the lock" : "instance conflict",
             badgeStyle: .rose,
         )
@@ -3883,10 +3814,12 @@ final class AuraLauncherDelegate: NSObject, NSApplicationDelegate,
         footerLabel.stringValue = footer
         progressIndicator.progress = max(0.0, min(100.0, progress))
         progressValueLabel.stringValue = "\(Int(progressIndicator.progress.rounded()))%"
-        phaseBadge.stringValue = "  \(phase.uppercased())  "
-        phaseBadge.textColor = badgeStyle.color
-        phaseBadge.layer?.backgroundColor = badgeStyle.color.withAlphaComponent(0.16).cgColor
-        phaseBadge.layer?.borderColor = badgeStyle.color.withAlphaComponent(0.34).cgColor
+        phaseBadge.text = phase
+        phaseBadge.colour = badgeStyle.color
+        // A start that failed or was refused is not one that is coming along.
+        let isStopped = badgeStyle == .rose
+        progressIndicator.isStopped = isStopped
+        progressValueLabel.isHidden = isStopped && progressIndicator.progress <= 0
     }
 
     private func hideLauncherWindow() {
