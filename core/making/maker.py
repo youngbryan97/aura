@@ -256,8 +256,10 @@ class _Maker:
         self._rewritten = ""
         #: Whether its design has been gone back to for want of anything the player does mattering.
         self._redesigned = False
-        #: Each page it has been tried as, by what is in it, and what trying it showed.
+        #: Each page it has been tried as, by what is in it, and what trying it showed; and each change a search found, read as
+        #: doing what it is for or not.
         self._tried_already: dict[str, Trial] = {}
+        self._sense_read: dict[str, bool] = {}
         #: What her sources said of each failure they were asked about.
         self._consulted_by: dict[str, Any] = {}
         #: The ways it was written that it has been written better from, or tried to be.
@@ -1206,10 +1208,18 @@ class _Maker:
             return True
         before = "\n\n".join(self.parts.functions.get(name, "") for name in changed)
         after = "\n\n".join(parts.functions[name] for name in changed)
+        # A change read once is read once: LIVE 29 November 2026 the same three changes a search found in a watchlist were read,
+        # and read as fitting its tests and not what it is for, six times each, for each search found them again.
+        key = _sha(f"{before}\n\u2192\n{after}")
+        if key in self._sense_read:
+            return self._sense_read[key]
         read = await self.ask(f"A change to {self.design.name} was found by trying thousands of small changes against its tests, none of them "
                               f"made by reading what it is for: {mend}.\n\nBefore:\n```js\n{before}\n```\n\nAfter:\n```js\n{after}\n```\n\n"
                               "Does the change make it do what it is for, or does it only make its tests hold?", Sensible, 300, given=self._given())
-        if not isinstance(read, Sensible) or read.does_what_it_is_for:
+        if not isinstance(read, Sensible):
+            return True
+        self._sense_read[key] = bool(read.does_what_it_is_for)
+        if read.does_what_it_is_for:
             return True
         self.work.says(f"Not kept: a change found by searching, {mend}, fits its tests and not what it is for. {read.why}"[:600])
         return False

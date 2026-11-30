@@ -325,3 +325,47 @@ def test_a_page_tried_once_is_tried_once(tmp_path, monkeypatch):
     assert len(asyncio.run(made.tried(quiet=True)).rules) == 1
     changed = maker.Parts({"update": "update(s, e) { s.x = 2; }"})
     assert asyncio.run(made.tried(changed, quiet=True)).rules[0].ok and len(calls) == 2
+
+
+def test_settings_written_among_the_parts_of_an_app_are_no_part_of_what_is_shown(tmp_path):
+    """LIVE 29 November 2026 a watchlist's every film card showed "[object Object]": `ui.card(row, { opacity: 0.5 })`."""
+    from core.making.trying import page_of, try_page
+
+    api = pytest.importorskip("playwright.async_api")
+    code = """({
+  initial() { return { films: [] }; },
+  update(s, e) { return s; },
+  view(s, ui) { return ui.column(ui.title("Films"), ui.card(ui.text("Alien", { weight: "bold" }), { opacity: 0.5 }), ui.row(ui.note("none yet"), { gap: 4 })); },
+})"""
+
+    async def run():
+        async with api.async_playwright() as started:
+            try:
+                browser = await started.chromium.launch(headless=True)
+            except api.Error as exc:
+                pytest.skip(f"no Chromium here: {exc}")
+            try:
+                design = Design(name="Films", kind="app", about="Films.", rules=[Rule(says="films are kept")], state={"films": []})
+                return await try_page(page_of(design, code, tests=""), tmp_path / "trial.html", browser)
+            finally:
+                await browser.close()
+
+    trial = asyncio.run(run())
+    shown = next(r for r in trial.generic if r.name == "it is shown")
+    assert shown.ok, shown.why
+
+
+def test_a_change_found_by_searching_is_read_once(tmp_path):
+    asked = []
+
+    async def ask(prompt, schema, n, *, given=""):
+        asked.append(prompt)
+        return maker.Sensible(does_what_it_is_for=False, why="it inverts the empty state")
+
+    made = _maker(tmp_path)
+    made.ask = ask
+    made.parts = maker.Parts({"view": "view(s, ui) { return s.rows.length === 0 ? ui.empty('x') : ui.list(s.rows); }"})
+    found = maker.Parts({"view": made.parts.functions["view"].replace("=== 0", "!== 0")})
+    for _ in range(3):
+        assert asyncio.run(made._makes_sense(found, mend="changed `=== 0` to `!== 0`")) is False
+    assert len(asked) == 1
