@@ -20,7 +20,11 @@ The learner groups pieces by appearance and side. It records moves offered
 by the game, moves it sees, captures, and relevant squares the board
 withholds. Evidence can support or weaken an inferred rule. A frozen
 screen or unaccepted input supplies no example of a legal or illegal move.
-The engine checks the position before treating a move as accepted.
+The engine checks the position before treating a move as accepted. When
+the request names an on-screen numeric setting, the
+[settings reader](../core/skills/screen_pursuit_a_setting.py) looks for a
+label and checks the result after using the control. It keeps the earlier
+value when idle practice changes it.
 
 The [rule learner](../core/agency/how_the_pieces_move.py) and
 [piece representation](../core/agency/pieces_by_their_kind.py) keep these

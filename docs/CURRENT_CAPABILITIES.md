@@ -32,8 +32,12 @@ still leave open.
 
 Talk by text or voice. With access, Aura can use the screen, work with a
 browser or desktop app, and look up information. It can use relevant memories
-and passages from its local Wikipedia collection. The current conversation
-path prepares recall and other readings alongside each other, then uses them
+and passages from its local Wikipedia collection. The window-arranging
+skill can place Aura and another app side by side, then check where the
+windows ended up and retain their prior positions.
+[Window-arranging skill](../core/skills/arranging_windows.py)
+
+The current conversation path prepares recall and other readings alongside each other, then uses them
 to answer or start work. A question that needs outside information can go
 through the browser. A question about this conversation, Aura's records, or
 a calculation can take a different route.
