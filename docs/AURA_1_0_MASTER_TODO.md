@@ -8972,6 +8972,12 @@ needs her 27B free (her app down, or her app's own influence trials).
     percentages are estimates, and none is used. Each point is checked in the code before it is built, and is built into
     what is there. Closed when each is built and measured, or left out with its reason. As they stand:
   - Built:
+    - 7, whether a way fits at all. A way fitted only by standing out of her others, which none of eight or fewer can
+      do. It now fits by how much nearer it is to her thought than everyday thoughts are to it
+      (`core/cognition/what_fits.py`). On invented concerns it was not settled on, the right one of 4 ways is found 52%
+      of the time, where it had been 0%, and of 119 it is found 38%, where it had been 42%. Another is taken for it 0%
+      of the time among 119, where it had been 12%. Still open: with the right one left out, something is taken 21% of
+      the time among 119, as it had been (`tests/test_what_fits_is_told_whatever_else_there_is.py`).
     - 8, weighing evidence. Views were summed, so three from one source outvoted a better one. A source now counts
       once, and a view counts by how much better than chance its faculty has been. In no world of seven with one right
       option was it more than one in a hundred behind the better of the best faculty alone and a majority. Still open:
@@ -9002,10 +9008,15 @@ needs her 27B free (her app down, or her app's own influence trials).
       (`tests/test_her_agents_work_apart_from_her.py`). The rest is not yet checked.
   - Right, and to be built: 1, one map of what she can do, since each registry says nothing of what another needs or
     gives; 2, a measure for reasoning and for time, which have none; 5, using several ways together, where she turns to
-    one at a time; 7, whether a way fits at all, which is told only beside the other ways; 10, one faculty asking
+    one at a time; 10, one faculty asking
     another for one thing; 12, one record of what came of things, where 32 modules under `core/` each define a function of
     their own that takes an outcome or a result; 13, one account of what she is doing; 20, more than one objective at a time; 32, her measured shortfalls in
     her model of her own faculties.
+  - Beside it, asked for that day by Bryan ("for anything else, ask permission"): an act beyond what she may do for
+    words that may not be only his waits for him on a card that shows all of it. It is done once, as shown, if he
+    confirms it at the Mac by Touch ID or password (`core/understanding/acts_held.py`,
+    `tests/test_an_act_waits_for_his_word.py`). Left: seeing it done live; probing his own networks, once which are his
+    is known; and asking for the part of a message he typed where it holds pasted text.
   - Not taken: in 38, keeping every agent to its own folder unless she says otherwise. Bryan said on 28 November that
     they may reach what his own programs reach, and she can still keep one to itself.
   - Not yet checked closely enough to say: 4, 15, 16, 17, 18, 19, 21, 22, 23, 24, 25, 26, 27, 29, 30, 31, 36, 37, 39,
