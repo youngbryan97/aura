@@ -8943,6 +8943,18 @@ needs her 27B free (her app down, or her app's own influence trials).
       now also keeps to each way it tries for the whole of its look ahead; before, it turned about at random after the
       first quarter second, and a cat in a garden stood still with fish 400 pixels away. It still does not see progress
       toward a flag as worth anything, and stops at the first gap of a platform game.
+    - 30 November, 15:35: an app that keeps things is built on the records kit, as a game is on its kit. How an app is used
+      is a closed choice in its design, and one for keeping things and what is so of each (plants and when each was
+      watered, films and whether each was seen, runs, books, guests and dishes) goes on the records kit. Her model says
+      what is kept: each kind, its fields as words, a note, a number, money, a day, a choice, yes or no, a rating, a
+      link; which field marks one done; what is done again every so many days; and what is counted. The kit makes the
+      rest. It adds and changes in a form whose Cancel leaves things as they were, whose Enter saves, and which says what
+      is wrong beside it. Each row shows what the record is called, the rest of it labelled, its choices as badges, a
+      tick for done, when it is next due with a button to do it again, and Edit and Remove. Find, sort and the chips of
+      its first choice come once there are two to choose among. The figures stand above the lists. Where there is
+      nothing yet it says so, beside the button that adds one. Four such apps (plant care, a watchlist, a run log, a
+      dinner party of guests and dishes) pass every check of an app with nothing written for them. What is kept is read
+      from the program each time and never stored in the state, so a program mended is not reopened as it was.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her

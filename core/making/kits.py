@@ -9,16 +9,19 @@ by the system, its state is what the kit makes of it, and what more its rules as
 """
 from __future__ import annotations
 
+import datetime
 import json
 import logging
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-__all__ = ["ABOUT", "ABOVE", "BETWEEN", "KITS", "ONWARD", "PLATFORMS", "SIDE", "AboveCourse", "Kit", "PlatformsCourse", "SideCourse",
-           "kit_for", "kit_named", "kit_program", "side_controls", "side_course", "side_program", "what_it_begins_as"]
+__all__ = ["ABOUT", "ABOVE", "BETWEEN", "KEEPING", "KITS", "ONWARD", "PLATFORMS", "RECORDS", "SIDE", "AboveCourse", "Kit", "PlatformsCourse",
+           "Records", "SideCourse", "examples_of", "kit_for", "kit_named", "kit_program", "records_program", "side_controls", "side_course", "side_program",
+           "what_it_begins_as"]
 
 logger = logging.getLogger("Making.Kits")
 
@@ -26,6 +29,8 @@ logger = logging.getLogger("Making.Kits")
 SIDE, ONWARD = "side", "onward along land, seen from the side"
 ABOVE, ABOUT = "above", "about a space, seen from above"
 PLATFORMS, BETWEEN = "platforms", "between platforms, seen from the side"
+#: The name of the kit an app that keeps things is built on, and how such an app is used (Design.used).
+RECORDS, KEEPING = "records", "keeping things and what is so of each"
 
 
 class SideGround(BaseModel):
@@ -231,13 +236,93 @@ def platforms_controls(_course: dict[str, Any]) -> list[dict[str, str]]:
             {"input": "Space", "does": "jumps, higher held (ArrowUp too)"}]
 
 
+# ── an app for keeping things ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+ICONS = Literal["list", "leaf", "drop", "book", "star", "heart", "clock", "calendar", "food", "money", "chart", "user", "users", "tag",
+                "home", "cart", "pin", "bell", "sun", "moon", "play", "check"]
+
+
+class RecordField(BaseModel):
+    name: str = Field(max_length=40, description="what it is called, as a person says it: Name, Last watered, Distance, Rating")
+    kind: Literal["words", "long words", "number", "money", "date", "choice", "yes or no", "stars", "link"] = Field(description=(
+        "what it holds: a few words; a note; a number; an amount of money; a day; one of a few choices; yes or no; a rating out of five; a web address"))
+    choices: list[str] = Field(default_factory=list, max_length=12, description="for a choice, what can be chosen, as a person says each")
+    needed: bool = Field(False, description="true where one cannot be kept without it")
+    unit: str = Field("", max_length=12, description="for a number, what it is counted in (km, min, cups); for money, its sign ($, £)")
+
+
+class RecordAgain(BaseModel):
+    field: str = Field(description="the name of the date field it is done on: Last watered")
+    every: int = Field(7, ge=1, le=365, description="how many days after that it is due again")
+    says: str = Field("Done", max_length=20, description="what doing it is called, as a word on a button: Watered, Fed, Cleaned")
+
+
+class RecordKind(BaseModel):
+    name: str = Field(max_length=30, description="one of them, as a person says it: Plant, Film, Run")
+    many: str = Field(max_length=30, description="more than one of them: Plants, Films, Runs")
+    icon: ICONS = Field("list", description="the mark it is shown with where there are none yet")
+    fields: list[RecordField] = Field(min_length=1, max_length=10, description="what is kept of each; the first that is words is what each is called")
+    done: str = Field("", description="where each is finished or not, the name of the yes or no field that says so: Watched, Read")
+    again: RecordAgain | None = Field(None, description="where each is done again every so many days, as a plant is watered")
+
+
+class RecordFigure(BaseModel):
+    label: str = Field(max_length=30, description="what the figure is called above the lists: Plants, Watered this week, Total distance")
+    how: Literal["how many", "how many done", "total", "average", "most", "least", "latest", "due"] = Field(description=(
+        "how it is worked out: how many there are; how many are done; the total, average, most or least of a number field; the latest day of a date field; how many are due now"))
+    of: str = Field(description="the many name of the kind it is of: Plants")
+    field: str = Field("", description="for a total, average, most, least or latest, the field it is of")
+
+
+class Records(BaseModel):
+    """What an app that keeps things keeps, as the records kit takes it."""
+
+    kinds: list[RecordKind] = Field(min_length=1, max_length=3, description="each kind of thing it keeps")
+    figures: list[RecordFigure] = Field(default_factory=list, max_length=4, description="what is counted and shown above the lists")
+
+
+def records_taken(kept: Records) -> dict[str, Any]:
+    """What is kept, as the records kit takes it: a figure of a kind or a field it does not have is left out."""
+    data = kept.model_dump()
+    kinds = {k["many"]: k for k in data["kinds"]}
+    data["figures"] = [f for f in data["figures"] if f["of"] in kinds and (not f["field"] or f["field"] in {x["name"] for x in kinds[f["of"]]["fields"]})]
+    for k in data["kinds"]:
+        names = {f["name"] for f in k["fields"]}
+        if k["done"] not in names or next(f for f in k["fields"] if f["name"] == k["done"])["kind"] != "yes or no":
+            k["done"] = ""
+        if k["again"] and k["again"]["field"] not in {f["name"] for f in k["fields"] if f["kind"] == "date"}:
+            k["again"] = None
+    return data
+
+
+def records_controls(kept: dict[str, Any]) -> list[dict[str, str]]:
+    """The controls the records kit gives an app on it, by their labels."""
+    return [{"input": f"Add {k['name'].lower()}", "does": f"opens the form to add a {k['name'].lower()}"} for k in kept.get("kinds") or []]
+
+
+def records_program(kept: dict[str, Any]) -> dict[str, str]:
+    """The program of an app on the records kit, written whole from what it keeps."""
+    return {
+        "initial": "initial() { return records.begin(this.kept()); }",
+        "kept": "kept() {\n    return " + json.dumps(kept, indent=2, ensure_ascii=False).replace("\n", "\n    ") + ";\n  }",
+        "update": "update(s, e) { records.step(s, e, this); }",
+        "view": "view(s, ui) { return records.view(s, ui, this); }",
+        "derived": "derived(s) { return records.derived(s, this); }",
+    }
+
+
+def _records_said(data: dict[str, Any]) -> str:
+    return "keeping " + " and ".join(f"{k['many'].lower()} ({', '.join(f['name'] for f in k['fields'])})" for k in data["kinds"])
+
+
 # ── the kits ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 
 @dataclass(frozen=True)
 class Kit:
-    """A kit a game is built on: its name among the pieces, how a game on it is played, what her model is told it is, the shape
-    of its course, and how its course is taken, its controls given and what it is made of said."""
+    """A kit a program is built on: its name among the pieces, how a program on it is played or used, what her model is told it
+    is, the shape of what it is made of, and how that is taken, its controls given, what it is made of said and its program
+    written; and what kind of program it is for."""
 
     name: str
     played: str
@@ -246,6 +331,18 @@ class Kit:
     taken: Callable[[Any], dict[str, Any]]
     controls: Callable[[dict[str, Any]], list[dict[str, str]]]
     said: Callable[[dict[str, Any]], str]
+    of: str = "game"
+    program: Callable[[dict[str, Any]], dict[str, str]] | None = None
+
+    def written(self, data: dict[str, Any]) -> dict[str, str]:
+        """Its program, written from what it is made of."""
+        return self.program(data) if self.program else kit_program(self.name, data)
+
+    def painted(self, data: dict[str, Any]) -> list[str]:
+        """The pictures painted for what is in it: who is played and what comes along, for a game; none for an app."""
+        if self.of != "game":
+            return []
+        return [data["player"]["picture"], *(thing["picture"] for thing in data.get("things") or [])]
 
 
 def _side_said(data: dict[str, Any]) -> str:
@@ -266,7 +363,25 @@ KITS: dict[str, Kit] = {kit.played: kit for kit in (
     Kit(ABOVE, ABOUT, "a game seen from above, of a figure moving about a space", AboveCourse, above_course, above_controls, _above_said),
     Kit(PLATFORMS, BETWEEN, "a game seen from the side, of a figure jumping from one platform to the next to reach the end", PlatformsCourse,
         platforms_course, platforms_controls, _platforms_said),
+    Kit(RECORDS, KEEPING, "an app for keeping things and what is so of each", Records, records_taken, records_controls, _records_said,
+        of="app", program=records_program),
 )}
+
+
+def examples_of(kit: Kit, data: dict[str, Any]) -> dict[str, Any]:
+    """One of each thing an app on a kit keeps, as its design's state has an example of everything it can hold: what the checks
+    of an app try it with. Nothing for a game, whose kit makes its own."""
+    if kit.name != RECORDS:
+        return {}
+
+    def key(name: str) -> str:
+        return re.sub(r"^_|_$", "", re.sub(r"[^a-z0-9]+", "_", name.strip().lower())) or "it"
+
+    def one(field: dict[str, Any], kind: dict[str, Any]) -> Any:
+        return {"words": f"{kind['name']} one", "long words": "A few words of it.", "number": 1, "money": 1, "stars": 3, "yes or no": False,
+                "date": datetime.date.today().isoformat(), "link": "https://example.com", "choice": (field["choices"] or [""])[0]}.get(field["kind"], "")
+
+    return {key(k["many"]): [{"id": 1, **{key(f["name"]): one(f, k) for f in k["fields"]}}] for k in data.get("kinds") or []}
 
 
 def kit_named(name: str) -> Kit | None:
@@ -275,11 +390,12 @@ def kit_named(name: str) -> Kit | None:
 
 
 def kit_for(design: Any) -> Kit | None:
-    """The kit a game is built on: by how it is played, which is a closed choice in its design, or where a kit is one of the pieces
-    it was designed from. None for what is not a game, or is played some other way."""
-    if getattr(design, "kind", "") != "game":
-        return None
-    return KITS.get(getattr(design, "played", "")) or next((kit for name in getattr(design, "pieces", []) if (kit := kit_named(name))), None)
+    """The kit a program is built on: a game by how it is played and an app by how it is used, each a closed choice in its
+    design, or where a kit is one of the pieces it was designed from. None for what is played or used some other way."""
+    kind = getattr(design, "kind", "")
+    how = getattr(design, "played", "") if kind == "game" else getattr(design, "used", "") if kind == "app" else ""
+    kit = KITS.get(how) or next((kit for name in getattr(design, "pieces", []) if (kit := kit_named(name))), None)
+    return kit if kit is not None and kit.of == kind else None
 
 
 async def what_it_begins_as(design: Any, code: str, browser: Any) -> dict[str, Any] | None:

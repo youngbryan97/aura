@@ -347,10 +347,11 @@ class _Maker:
         return best
 
     async def _on_a_kit(self, design: Design, kit: Kit) -> Design:
-        """A game built on a kit (core/making/kits.py): her model says what it is made of, as data the kit takes and checks; the
-        system writes the program from that, and its state is what the kit makes of it in its page. What the kit draws behind it
-        is its own, so no backdrop is painted. Where no course can be had, or the kit cannot begin it, it is made as before."""
-        from core.making.kits import kit_program, what_it_begins_as
+        """A program built on a kit (core/making/kits.py): her model says what it is made of, as data the kit takes and checks;
+        the system writes the program from that, and its state is what the kit makes of it in its page, with one of each thing it
+        keeps as an example. What a game's kit draws behind it is its own, so no backdrop is painted. Where nothing can be had of
+        what it is made of, or the kit cannot begin it, it is made as before."""
+        from core.making.kits import examples_of, what_it_begins_as
 
         if self.browser is None:
             return design
@@ -361,15 +362,16 @@ class _Maker:
         if not isinstance(course, kit.shape):
             return design
         data = kit.taken(course)
-        state = await what_it_begins_as(design.model_copy(update={"pieces": [kit.name], "state": {}}), assembled(kit_program(kit.name, data)), self.browser)
+        state = await what_it_begins_as(design.model_copy(update={"pieces": [kit.name], "state": {}}), assembled(kit.written(data)), self.browser)
         if not state:
             return design
         pictures = [p for p in design.pictures if p.kind != "backdrop"]
-        for name in [data["player"]["picture"], *(thing["picture"] for thing in data["things"])]:
+        for name in kit.painted(data):
             if name not in {p.name for p in pictures} and len(pictures) < 6:
                 pictures.append(Picture(name=name[:40], kind="thing", shows=f"{name}, seen from the side, whole"[:200]))
-        self.work.says(f"It is a game on the {kit.name} kit: {kit.said(data)}.")
-        return design.model_copy(update={"pieces": [kit.name], "played": kit.played, "state": state, "course": data, "pictures": pictures,
+        self.work.says(f"It is built on the {kit.name} kit: {kit.said(data)}.")
+        return design.model_copy(update={"pieces": [kit.name], ("played" if kit.of == "game" else "used"): kit.played, "course": data,
+                                         "state": {**state, **examples_of(kit, data)}, "pictures": pictures,
                                          "controls": [Control(**c) for c in kit.controls(data)]})
 
     async def _what_her_sources_say(self, about: str) -> str:
@@ -886,11 +888,9 @@ class _Maker:
         assert design is not None
         if design.course:
             # A game on a kit is written from its course, by the system: what more its rules ask is built in as any rule is.
-            from core.making.kits import kit_program
-
             kit = next((k for name in design.pieces if (k := kit_named(name))), None) or kit_named("side")
             assert kit is not None
-            self.parts.functions = kit_program(kit.name, design.course)
+            self.parts.functions = kit.written(design.course)
             self.work.says(f"It is built on the {kit.name} kit, from its course: {kit.said(design.course)}.")
             self.work.wrote("rules", self.parts.code(), "javascript")
             return

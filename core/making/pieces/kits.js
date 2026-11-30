@@ -563,3 +563,157 @@ const platforms = {
 //? (() => { const s = platforms.begin({ length: 5000, things: [{ name: "gem", worth: 5, every: 1 }] }); return s.things.length > 10 && s.things.every((o) => o.y < Math.max(...s.ledges.map((l) => l.y))); })()
 //? painted((g) => platforms.draw(platforms.begin({ length: 3000, sky: "dusk" }), g)).bare === 0
 //? painted((g) => platforms.draw(platforms.begin({ length: 3000, sky: "day", scenery: "forest" }), g)).colours > 30
+
+//# records: a whole app for keeping things and what is so of each: plants and when each was last watered, films and whether each was seen, runs and how far each went. The program says what is kept; how it is added, changed, found, sorted, counted and shown is this piece's
+//  needs: store, dates, search
+//  The program's own functions, each a line: initial() { return records.begin(this.kept()); }  update(s, e) { records.step(s, e, this); }  view(s, ui) { return records.view(s, ui, this); }  derived(s) { return records.derived(s, this); }
+//  kept() returns what is kept: { kinds: [{ name: "Plant", many: "Plants", icon, fields: [{ name: "Name", kind: "words|long words|number|money|date|choice|yes or no|stars|link", choices, needed, unit }], done: "the yes-or-no field that marks one finished", again: { field: "the date field it is done on", every: days, says: "Watered" } }], figures: [{ label, how: "how many|how many done|total|average|most|least|latest|due", of: "Plants", field }] }
+//  Each kind is a list of its own in the state, by its many name ("plants"), each record with an id never had before and its fields by their names ("last_watered"). What each is called is its first words field, and it is needed. Adding and changing is in a form over everything: Cancel leaves it as it was, Enter in its first field saves, and what is wrong is said beside it. A record's row shows what it is called, the rest of it in a line under that, its choices as badges, a tick for done, when it is next due and a button to do it again, and Edit and Remove. Find, sort and the chips of its first choice are there once there are two to find among. Figures stand above the lists. Where there is nothing yet, it says so, with the button that adds one.
+//  Where it happens the program's own noted(s, kind, record) -> [[words, "good|bad|warm"]] adds badges to a row; more(s, ui) -> parts shown above the lists; checked(s, kind, values) -> words saying why it cannot be kept, or "".
+//  What is kept is read from the program each time, and never kept in the state: a program changed is not used as it was.
+//  records.key(name) -> the name a field or a list goes by in the state; records.all(s, c, kind) -> the records of a kind, found, chosen and sorted as shown, c being what is kept; records.due(kind, record) -> the day it is next due, or ""
+const records = {
+  key: (name) => String(name || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "it",
+  kinds: (c) => (c && c.kinds) || [],
+  kind: (c, name) => records.kinds(c).find((k) => k.name === name || k.many === name || records.key(k.many) === records.key(name)) || records.kinds(c)[0],
+  // What each is called: its first words field.
+  title: (k) => (k.fields || []).find((f) => f.kind === "words") || (k.fields || [])[0] || { name: "Name", kind: "words" },
+  begin: (c) => {
+    const s = { next: 1, open: null, find: "", order: {}, only: {}, tab: ((c.kinds || [])[0] || {}).many || "", said: "" };
+    for (const k of c.kinds || []) s[records.key(k.many)] = [];
+    return s;
+  },
+  due: (k, r) => { const a = k.again; if (!a || !r) return ""; const last = r[records.key(a.field)]; return last && dates.valid(last) ? dates.add(last, Math.max(1, a.every || 7)) : ""; },
+  // What a field holds, as it is shown in a row.
+  shown: (f, v) => {
+    if (v === "" || v == null || v === false) return "";
+    if (f.kind === "date") return dates.valid(v) ? dates.name(v, { short: true }) : String(v);
+    if (f.kind === "money") return `${f.unit || "$"}${Number(v).toFixed(2)}`;
+    if (f.kind === "number") return `${Math.round(Number(v) * 100) / 100}${f.unit ? " " + f.unit : ""}`;
+    if (f.kind === "stars") return `${Number(v)} of 5 stars`;
+    if (f.kind === "yes or no") return f.name;
+    return String(v);
+  },
+  all: (s, c, kind) => {
+    const k = records.kind(c, kind), list = s[records.key(k.many)] || [], title = records.key(records.title(k).name), words = String(s.find || "").trim();
+    const choice = (k.fields || []).find((f) => f.kind === "choice" && (f.choices || []).length), only = (s.only || {})[k.many];
+    let out = list.filter((r) => !only || !choice || r[records.key(choice.name)] === only);
+    if (words) out = out.filter((r) => (k.fields || []).some((f) => ["words", "long words", "choice", "link"].includes(f.kind) && search.score(words, String(r[records.key(f.name)] || "")) > 0));
+    const by = (s.order || {})[k.many] || (k.again ? "due" : "newest");
+    const key = (r) => (by === "due" ? records.due(k, r) || "9999" : by === "newest" ? -r.id : r[records.key(by)]);
+    return out.slice().sort((a, b) => { const x = key(a), y = key(b); return typeof x === "number" && typeof y === "number" ? x - y : String(x ?? "").localeCompare(String(y ?? ""), undefined, { numeric: true }); });
+  },
+  // What is wrong with what is filled in, or "": what is needed is there, a number is a number, a day is a day.
+  wrong: (s, k, values, program) => {
+    for (const f of k.fields || []) {
+      const v = values[records.key(f.name)], empty = v === undefined || v === null || String(v).trim() === "";
+      if ((f.needed || f === records.title(k)) && empty && f.kind !== "yes or no") return `${f.name} is needed.`;
+      if (!empty && ["number", "money", "stars"].includes(f.kind) && !Number.isFinite(Number(v))) return `${f.name} is a number.`;
+      if (!empty && f.kind === "date" && !dates.valid(String(v))) return `${f.name} is a day, as 2026-11-23.`;
+    }
+    const said = program && program.checked ? program.checked(s, k.many, values) : "";
+    return said ? String(said) : "";
+  },
+  step: (s, e, program) => {
+    if (e.type !== "do" && e.type !== "input") return;
+    const c = program.kept();
+    const [name, rest] = String(e.name || "").split(/:(.*)/s), value = e.value;
+    const at = (v) => { const [kind, id] = String(v || "").split(/:(.*)/s), k = records.kind(c, kind), list = s[records.key(k.many)] || []; return { k, list, r: list.find((r) => String(r.id) === id) }; };
+    s.said = "";
+    if (e.type === "input") {
+      if (name === "field" && s.open) { const k = records.kind(c, s.open.kind), f = (k.fields || []).find((x) => records.key(x.name) === rest); s.open.values[rest] = f && ["number", "money", "stars"].includes(f.kind) && value !== "" ? Number(value) : value; s.open.wrong = ""; }
+      else if (name === "find") s.find = String(value || "");
+      else if (name === "order") s.order = { ...s.order, [rest]: String(value || "") };
+      return;
+    }
+    if (name === "tab") { s.tab = String(value); s.find = ""; return; }
+    if (name === "only") { const [kind, choice] = String(value || "").split(/:(.*)/s); s.only = { ...s.only, [kind]: choice || "" }; return; }
+    if (name === "add") { const k = records.kind(c, value), values = {}; for (const f of k.fields || []) values[records.key(f.name)] = f.kind === "yes or no" ? false : f.kind === "date" && k.again && f.name === k.again.field ? dates.today() : ""; s.open = { kind: k.many, id: null, values, wrong: "" }; return; }
+    if (name === "edit") { const { k, r } = at(value); if (r) s.open = { kind: k.many, id: r.id, values: { ...r }, wrong: "" }; return; }
+    if (name === "cancel") { s.open = null; return; }
+    if (name === "save" && s.open) {
+      const k = records.kind(c, s.open.kind), list = s[records.key(k.many)], values = {};
+      for (const f of k.fields || []) { const v = s.open.values[records.key(f.name)]; values[records.key(f.name)] = typeof v === "string" ? v.trim() : v ?? ""; }
+      const wrong = records.wrong(s, k, values, program);
+      if (wrong) { s.open.wrong = wrong; return; }
+      const called = values[records.key(records.title(k).name)];
+      if (s.open.id == null) { list.push({ id: s.next, ...values }); s.next += 1; s.said = `Added ${called}`; }
+      else { const r = list.find((x) => x.id === s.open.id); if (r) Object.assign(r, values); s.said = `Saved ${called}`; }
+      s.open = null; return;
+    }
+    if (name === "remove") { const { k, list, r } = at(value); if (r) { store.remove(list, r.id); s.said = `Removed ${r[records.key(records.title(k).name)]}`; } return; }
+    if (name === "done") { const { k, r } = at(value); if (r && k.done) { const f = records.key(k.done); r[f] = !r[f]; } return; }
+    if (name === "again") { const { k, r } = at(value); if (r && k.again) { r[records.key(k.again.field)] = dates.today(); s.said = `${k.again.says || "Done"}: ${r[records.key(records.title(k).name)]}`; } return; }
+  },
+  derived: (s, program) => {
+    const out = {}, c = program.kept();
+    for (const f of c.figures || []) {
+      const k = records.kind(c, f.of), list = s[records.key(k.many)] || [], vals = list.map((r) => Number(r[records.key(f.field)])).filter(Number.isFinite);
+      const how = f.how || "how many";
+      out[f.label] = how === "how many" ? list.length : how === "how many done" ? list.filter((r) => k.done && r[records.key(k.done)]).length
+        : how === "total" ? Math.round(vals.reduce((a, b) => a + b, 0) * 100) / 100 : how === "average" ? (vals.length ? Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 10) / 10 : 0)
+        : how === "most" ? (vals.length ? Math.max(...vals) : 0) : how === "least" ? (vals.length ? Math.min(...vals) : 0)
+        : how === "due" ? list.filter((r) => { const d = records.due(k, r); return d && d <= dates.today(); }).length
+        : how === "latest" ? (list.map((r) => r[records.key(f.field)]).filter((d) => dates.valid(String(d))).sort().pop() || "") : 0;
+    }
+    return out;
+  },
+  row: (s, ui, k, r, program) => {
+    const key = `${k.many}:${r.id}`, title = records.title(k), called = r[records.key(title.name)];
+    const rest = (k.fields || []).filter((f) => f !== title && !["long words", "choice", "yes or no"].includes(f.kind) && !(k.again && f.name === k.again.field)).map((f) => { const v = records.shown(f, r[records.key(f.name)]); return v ? `${f.name}: ${v}` : ""; }).filter(Boolean);
+    const badges = (k.fields || []).filter((f) => (f.kind === "choice" && r[records.key(f.name)]) || (f.kind === "yes or no" && f.name !== k.done && r[records.key(f.name)])).map((f) => ui.badge(records.shown(f, r[records.key(f.name)])));
+    const due = records.due(k, r), late = due ? dates.between(due, dates.today()) : 0;
+    if (due) badges.push(ui.badge(late > 0 ? `${late} ${late === 1 ? "day" : "days"} late` : late === 0 ? "due today" : `due ${dates.ago(due)}`, late > 0 ? "bad" : late === 0 ? "warm" : ""));
+    for (const [words, tone] of (program && program.noted ? program.noted(s, k.many, r) || [] : [])) badges.push(ui.badge(String(words), tone));
+    const note = (k.fields || []).find((f) => f.kind === "long words" && r[records.key(f.name)]);
+    return ui.row(
+      ...(k.done ? [ui.toggle(k.done, "done", key, !!r[records.key(k.done)])] : []),
+      ui.column(ui.heading(String(called)), ...(rest.length ? [ui.note(rest.join(" · "))] : []), ...(note ? [ui.note(String(r[records.key(note.name)]))] : [])),
+      ...badges,
+      // Done today already, it says so and is not pressed again.
+      ...(k.again ? [ui.button(`${k.again.says || "Done"} today`, "again", key, { icon: "check", hint: `${k.again.says || "Done"} ${called} today`, disabled: r[records.key(k.again.field)] === dates.today() })] : []),
+      ui.button("Edit", "edit", key, { icon: "edit", hint: `Edit ${called}` }),
+      ui.button("Remove", "remove", key, { tone: "danger", icon: "trash", hint: `Remove ${called}` }));
+  },
+  form: (s, c, ui) => {
+    const k = records.kind(c, s.open.kind), v = s.open.values, title = records.title(k), adding = s.open.id == null;
+    const field = (f) => { const n = `field:${records.key(f.name)}`, x = v[records.key(f.name)], label = f.needed || f === title ? f.name : `${f.name} (if you like)`;
+      if (f.kind === "long words") return ui.area(label, n, x, { rows: 3 });
+      if (f.kind === "number" || f.kind === "money") return ui.number(f.unit ? `${label}, in ${f.unit}` : label, n, x, { min: 0, step: f.kind === "money" ? 0.01 : "any" });
+      if (f.kind === "stars") return ui.select(label, n, x === "" ? "" : String(x), [["", "None yet"], ...[1, 2, 3, 4, 5].map((i) => [String(i), `${i} of 5 stars`])]);
+      if (f.kind === "date") return ui.date(label, n, x);
+      if (f.kind === "choice") return ui.select(label, n, x, [["", "Choose…"], ...(f.choices || [])]);
+      if (f.kind === "yes or no") return ui.check(f.name, n, !!x);
+      return ui.input(label, n, x, { placeholder: f === title ? `What the ${k.name.toLowerCase()} is called` : "", enter: f === title ? "save" : null, type: f.kind === "link" ? "url" : "text" }); };
+    return ui.dialog(adding ? `Add a ${k.name.toLowerCase()}` : `Change ${v[records.key(title.name)] || k.name.toLowerCase()}`,
+      ...(k.fields || []).map(field), ...(s.open.wrong ? [ui.badge(s.open.wrong, "bad")] : []),
+      ui.row(ui.button("Cancel", "cancel"), ui.button(adding ? `Add ${k.name.toLowerCase()}` : "Save changes", "save", null, { tone: "primary", icon: adding ? "plus" : "check" })));
+  },
+  view: (s, ui, program) => {
+    const c = program.kept(), kinds = records.kinds(c), shown = kinds.find((k) => k.many === s.tab) || kinds[0], figures = records.derived(s, program);
+    const stats = (c.figures || []).map((f) => ui.stat(f.label, f.how === "latest" && figures[f.label] ? dates.ago(figures[f.label]) : figures[f.label]));
+    const part = (k) => {
+      const list = s[records.key(k.many)] || [], all = records.all(s, c, k.many), choice = (k.fields || []).find((f) => f.kind === "choice" && (f.choices || []).length), only = (s.only || {})[k.many] || "";
+      const sorts = [...(k.again ? [["due", "When it is due"]] : []), ["newest", "Newest first"], ...(k.fields || []).filter((f) => !["long words", "yes or no"].includes(f.kind)).map((f) => [f.name, f.name])];
+      return ui.card(
+        ui.row(ui.heading(k.many), ui.badge(String(list.length)), ui.spacer(), ui.button(`Add ${k.name.toLowerCase()}`, "add", k.many, { tone: "primary", icon: "plus" })),
+        ...(list.length >= 2 ? [ui.row(ui.input("Find", "find", s.find, { placeholder: `Find a ${k.name.toLowerCase()}` }), ui.select("Sort by", `order:${k.many}`, (s.order || {})[k.many] || sorts[0][0], sorts))] : []),
+        ...(list.length >= 2 && choice ? [ui.row(ui.chip("All", "only", `${k.many}:`, !only), ...(choice.choices || []).map((c) => ui.chip(c, "only", `${k.many}:${c}`, only === c)))] : []),
+        !list.length ? ui.empty(`No ${k.many.toLowerCase()} yet`, `Add your first with Add ${k.name.toLowerCase()}.`, k.icon || "list")
+          : !all.length ? ui.empty("Nothing matches", "Clear what you are looking for to see them all.", "search")
+          : ui.list(all, (r) => records.row(s, ui, k, r, program)));
+    };
+    return ui.column(
+      ...(stats.length ? [ui.grid(...stats)] : []),
+      ...(program && program.more ? [].concat(program.more(s, ui) || []) : []),
+      ...(kinds.length > 1 ? [ui.tabs(kinds.map((k) => k.many), shown.many, "tab")] : []),
+      ...(shown ? [part(shown)] : []),
+      ...(s.open ? [records.form(s, c, ui)] : []),
+      ui.toast(s.said, "good"));
+  },
+};
+//? (() => { const c = { kinds: [{ name: "Plant", many: "Plants", fields: [{ name: "Name", kind: "words" }, { name: "Last watered", kind: "date" }], again: { field: "Last watered", every: 7, says: "Watered" } }] }, P = { kept: () => c }, s = records.begin(c); records.step(s, { type: "do", name: "add", value: "Plants" }, P); records.step(s, { type: "input", name: "field:name", value: "Fern" }, P); records.step(s, { type: "do", name: "save" }, P); return s.plants.length === 1 && s.plants[0].name === "Fern" && s.plants[0].id === 1 && s.plants[0].last_watered === dates.today() && records.due(records.kind(c, "Plants"), s.plants[0]) === dates.add(dates.today(), 7) && s.open === null; })()
+//? (() => { const c = { kinds: [{ name: "Plant", many: "Plants", fields: [{ name: "Name", kind: "words" }] }] }, P = { kept: () => c }, s = records.begin(c); records.step(s, { type: "do", name: "add", value: "Plants" }, P); records.step(s, { type: "do", name: "save" }, P); return s.plants.length === 0 && s.open && s.open.wrong === "Name is needed."; })()
+//? (() => { const c = { kinds: [{ name: "Film", many: "Films", fields: [{ name: "Title", kind: "words" }, { name: "Seen", kind: "yes or no" }], done: "Seen" }] }, P = { kept: () => c }, s = records.begin(c); for (const t of ["Alien", "Brazil"]) { records.step(s, { type: "do", name: "add", value: "Films" }, P); records.step(s, { type: "input", name: "field:title", value: t }, P); records.step(s, { type: "do", name: "save" }, P); } records.step(s, { type: "do", name: "remove", value: "Films:1" }, P); records.step(s, { type: "do", name: "add", value: "Films" }, P); records.step(s, { type: "input", name: "field:title", value: "Cube" }, P); records.step(s, { type: "do", name: "save" }, P); records.step(s, { type: "do", name: "done", value: "Films:3" }, P); return s.films.map((f) => f.id).join() === "2,3" && s.films[1].seen === true; })()
+//? (() => { const c = { kinds: [{ name: "Run", many: "Runs", fields: [{ name: "Where", kind: "words" }, { name: "Distance", kind: "number", unit: "km" }] }], figures: [{ label: "Total", how: "total", of: "Runs", field: "Distance" }, { label: "Runs", how: "how many", of: "Runs" }] }, P = { kept: () => c }, s = records.begin(c); s.runs.push({ id: 1, where: "Park", distance: 5 }, { id: 2, where: "Hill", distance: 7.5 }); const d = records.derived(s, P); return d.Total === 12.5 && d.Runs === 2; })()
+//? (() => { const c = { kinds: [{ name: "Book", many: "Books", fields: [{ name: "Title", kind: "words" }, { name: "Shelf", kind: "choice", choices: ["Reading", "Read"] }] }] }, P = { kept: () => c }, s = records.begin(c); s.books.push({ id: 1, title: "Dune", shelf: "Read" }, { id: 2, title: "Emma", shelf: "Reading" }, { id: 3, title: "Ulysses", shelf: "Read" }); records.step(s, { type: "do", name: "only", value: "Books:Read" }, P); const a = records.all(s, c, "Books").map((b) => b.title).join(); records.step(s, { type: "input", name: "find", value: "uly" }, P); return a === "Ulysses,Dune" && records.all(s, c, "Books").map((b) => b.title).join() === "Ulysses"; })()

@@ -1726,6 +1726,9 @@ def test_what_is_written_is_written_with_the_tests_it_is_to_pass_in_front_of_her
     prompts = []
 
     async def write(prompt, n, **_how):
+        # Asked for advice by what she consults, as every model here is: what is written is the code.
+        if "What would you advise" in prompt:
+            return ""
         prompts.append(prompt)
         return "As a list.\n```js\n" + APP + "\n```"
 
