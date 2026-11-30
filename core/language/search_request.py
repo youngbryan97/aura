@@ -17,7 +17,12 @@ Two readers, the same arrangement as core/conversation/asks_about_the_world.py:
   sentence ("google", "search for", "look up", "find out") and its object is
   what to search for; an object that only points back ("it", "that") takes its
   content from the rest of the request or, failing that, from what was asked
-  before. That parse is exact where it applies and silent where it does not;
+  before. So does one with no object: what follows an instruction can say how
+  it is to be done, when, or what to do next. Which it is, is read from how
+  the sentence is put together (core/language/english_grammar.py). LIVE
+  2026-11-29 "Could you find out for certain and get back to me?" was searched
+  for as "for certain and get back to me". That parse is exact where it
+  applies and silent where it does not;
 * a learned surface over her encoder decides the cases the grammar does not
   reach ("can you check what time the game starts?", "you should be able to
   google them"), from each side described rather than listed, with a boundary
@@ -36,8 +41,10 @@ import logging
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from core.language.concepts import mentions_object_class
+from core.language.english_grammar import parse
 from core.language.learned_matcher import LearnedMatcher
 from core.language.model_features import model_hidden_features
 
@@ -387,6 +394,76 @@ def only_points_back(text: str) -> bool:
     return bool(_POINTS_BACK.match(str(text or "").strip()))
 
 
+#: The one instruction that can be given with nothing after it to find. Any other has an object, and it is what follows.
+_MAY_HAVE_NO_OBJECT = re.compile(r"find\s+out\W*$", re.IGNORECASE)
+#: An instruction that has what it is about in it already, so what follows says how or when: "look it up later".
+_HAS_ITS_OBJECT = re.compile(r"look\s+(?:it|this|that|them|him|her)\s+up\W*$", re.IGNORECASE)
+#: What a question word is, and what can be looked for: anything else left only joins or points.
+_ASKS = frozenset({"WP", "WP$", "WDT", "WRB"})
+_HAS_CONTENT = frozenset({"NOUN", "PROPN", "VERB", "ADJ", "NUM", "SYM", "X"})
+
+
+def _says_to_do_something(word: Any) -> bool:
+    """Whether a word joined to another is an instruction too: said in the form that has no tense, with nobody who does
+    it, and no "to" or "not" before it."""
+    return word.dep_ == "conj" and word.tag_ == "VB" and not any(
+        one.dep_ in {"nsubj", "nsubjpass", "aux", "neg"} for one in word.children)
+
+
+def _is_beside_it(top: Any, verb: Any) -> bool:
+    """Whether one part of what follows "find out" is shown by the parse to say how or when, or what to do next, and to
+    have nothing in it that could be what to find."""
+    inside = list(top.subtree)
+    if top.dep_ == "cc" or top.dep_ == "intj" or _says_to_do_something(top):
+        return True
+    if any(word.tag_ in _ASKS for word in inside):
+        # "When you can" has a question word, and asks nothing: there is nothing in it that could be found out.
+        return top.dep_ in {"advcl", "ccomp"} and not any(word.pos_ in _HAS_CONTENT for word in inside)
+    if top.pos_ == "ADV":
+        return not any(word.pos_ in {"NOUN", "PROPN", "VERB", "NUM"} for word in inside if word.dep_ != "npadvmod")
+    # "Find out" takes what to find with "about", wherever that comes after it, and with no other preposition: "for
+    # certain" and "by Friday" say how and when.
+    return top.dep_ == "prep" and top.lower_ != "about" and any(word.dep_ == "prt" for word in verb.children) and not any(
+        word.pos_ == "VERB" for word in inside)
+
+
+def _what_is_sought(sentence: str, start: int) -> str | None:
+    """What of an instruction says what to find, from ``start``, where the instruction itself ends; "" where it is shown
+    that none of it does, and None where that is not shown and it is taken as it came, as where there is no parse.
+
+    Whatever is not shown to say something else is what to find. To search for a few words too many is a poor search,
+    and to lose what was asked for is none. Taken the other way about, by what was shown to be the object, 87 of 288
+    were lost, "look up 2048" among them, and by whom a clause was about, "find out when you can fish on the canal",
+    where "you" is anybody. So what an instruction that must have an object is followed by is its object, unless that
+    only points back; and only "find out" can be followed by none.
+    """
+    if _HAS_ITS_OBJECT.search(sentence[:start]):
+        return ""
+    parsed = parse(sentence)
+    if parsed is None:
+        return None
+    rest = [word for word in parsed if word.idx >= start and not word.is_punct and not word.is_space]
+    verb = next((word for word in reversed(parsed) if word.idx < start and word.pos_ == "VERB"), None)
+    if not rest or verb is None:
+        return None
+    first = rest[0]
+    if only_points_back(first.text) and first.head.idx < start and not any(first.children):
+        return ""  # it has its object, which points back, and nothing after that is another
+    if not _MAY_HAVE_NO_OBJECT.search(sentence[:start]):
+        return None
+    parts = [word for word in rest if word.head.idx < start or word.head.i == word.i]
+    if parts and all(word.head.i == verb.i and _is_beside_it(word, verb) for word in parts):
+        return ""
+    # What she is asked to do next, where the instruction itself is what it is joined to, is after what to find.
+    after = next((word for word in parts if word.head.i == verb.i and _says_to_do_something(word)), None)
+    if after is None or any(word.i > after.i and not word.is_ancestor(after) and word not in list(after.subtree) for word in parts):
+        return None
+    joined = [word.i for word in verb.children if word.dep_ == "cc" and first.i < word.i < after.i]
+    end = min([after.left_edge.i, *joined])
+    kept = "".join(word.text_with_ws for word in parsed if word.idx >= start and word.i < end)
+    return re.sub(r"\s+", " ", kept).strip(" .,;!?") or None
+
+
 def _local_place(text: str) -> str:
     for place in _LOCAL_PLACES:
         if mentions_object_class(text, place):
@@ -409,7 +486,8 @@ def read_search_request(text: str, previous_request: str = "") -> SearchRequest:
             rest.append(sentence)
             continue
         instructed = True
-        found = sentence[match.end():].strip(" .!?")
+        sought = _what_is_sought(sentence, match.end())
+        found = sentence[match.end():].strip(" .!?") if sought is None else sought
         if found and not _POINTS_BACK.match(found) and not target:
             target = re.sub(r"\s+(?:up|for me|please)$", "", found, flags=re.IGNORECASE)
     place = _local_place(message)

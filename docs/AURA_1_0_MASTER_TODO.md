@@ -9215,8 +9215,11 @@ needs her 27B free (her app down, or her app's own influence trials).
     (`tests/test_the_amplifier_reaches_a_typed_turn.py`). Still open: three programs of her model's agreed on the right
     answer, and agreement counts only where each answer was checked. One model wrote all three and can misread a
     question the same way in each, so whether agreement alone should count is to be measured before it is changed.
-    "find out for certain and get back to me" was searched for as "for certain and get back to me". Left: both seen
-    live, and how long such a reply takes.
+    "find out for certain and get back to me" was searched for as "for certain and get back to me". What follows is
+    dropped now only where the parse shows that it says how or when, or what to do next
+    (`tests/test_what_follows_find_out_is_not_always_what_to_find.py`). Of 72 requests 56 are read right, where 32
+    were, and none of 488 others is lost or cut. It was also a question to work out, and was searched for. Left: that,
+    both others seen live, and how long such a reply takes.
   - Beside it, asked for that day by Bryan ("for anything else, ask permission"): an act beyond what she may do for
     words that may not be only his waits for him on a card that shows all of it. It is done once, as shown, if he
     confirms it at the Mac by Touch ID or password (`core/understanding/acts_held.py`,
