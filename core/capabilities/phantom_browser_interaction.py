@@ -35,6 +35,8 @@ except ImportError:  # pragma: no cover - exercised where playwright is absent
     PlaywrightError = RuntimeError
     PlaywrightTimeoutError = TimeoutError
 
+#: What a page says of a field that holds a secret, as the scripts that read its fields know it (phantom_browser.py).
+_SECRET_FIELDS = frozenset({"current-password", "new-password", "one-time-code"})
 
 
 class _ActsOnThePage:
@@ -284,6 +286,10 @@ class _ActsOnThePage:
         if not verdict.allowed:
             logger.warning("Typing refused: %s", verdict.reason)
             return False
+        if await self._holds_a_secret(selector):
+            # What is typed here is chosen by what decides her next act, and that has no password to type.
+            logger.warning("Typing refused: the field holds a secret, and only her sign-in fills one in.")
+            return False
         before_url = str(getattr(self.page, "url", "") or "")
         try:
             if not await self.click(selector, principal=principal, lease_id=lease_id):
@@ -317,6 +323,18 @@ class _ActsOnThePage:
             record_degradation('phantom_browser', e)
             logger.error("Typing failed: %s", e)
             return False
+
+    async def _holds_a_secret(self, selector: str) -> bool:
+        """Whether a field held a secret when the page was last looked at, or says now that it does."""
+        if selector in getattr(self, "_secret_fields", ()):
+            return True
+        try:
+            field = self.page.locator(selector).first
+            kind, says = [str(await field.get_attribute(name, timeout=2000) or "").lower() for name in ("type", "autocomplete")]
+        # not a failure: what cannot be read is no field, and typing into it fails by itself.
+        except (RuntimeError, AttributeError, TypeError, ValueError, PlaywrightError):
+            return False
+        return kind == "password" or any(word in _SECRET_FIELDS or word.startswith("cc-") for word in says.split())
 
     async def _field_value(self, selector: str) -> str | None:
         """What the field holds now, or None when it cannot be read."""

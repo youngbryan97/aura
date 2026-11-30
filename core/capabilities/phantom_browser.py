@@ -380,6 +380,8 @@ class PhantomBrowser(_ArrivesWhereItWasSent, _ReadsItsFrames, _ActsOnThePage):
         self._graphics: dict[str, Any] | None = None
         self._stealth_applied = False
         self._stealth_error = _STEALTH_IMPORT_ERROR
+        #: The fields of the page that held a secret when it was last looked at, by how they are found.
+        self._secret_fields: frozenset[str] = frozenset()
         self._driver_pid: int | None = None
         self._driver_registered = False
         self._last_navigation: dict[str, Any] = {"ok": False, "reason": "never_navigated"}
@@ -1761,6 +1763,7 @@ class PhantomBrowser(_ArrivesWhereItWasSent, _ReadsItsFrames, _ActsOnThePage):
             return {"html": str(observation.get("html") or "")}
         elements = observation.get("elements")
         observation["elements"] = list(elements) if isinstance(elements, list) else []
+        self._secret_fields = frozenset(str(one["selector"]) for one in observation["elements"] if isinstance(one, dict) and one.get("secret"))
         frames = await self._what_its_frames_say(principal) if observation.get("frames_at") else []
         observation.update(_the_words_to_carry(observation, frames, self.PAGE_TEXT_ROOM))
         observation.pop("frames_at", None)
