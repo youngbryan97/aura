@@ -8830,6 +8830,13 @@ needs her 27B free (her app down, or her app's own influence trials).
       less wrong than with the tests corrected and the change not made. A test read as right ends the reading.
       Found on the way: the replay of a control's event as the other kind (the night before) let a Cancel that nothing looks
       for pass as doing something. It is replayed now only where the program's own code names what was sent.
+    - 30 November, 01:00, Bryan: "How can we computationally get same output for less thermal". Her JSON-held answers (every
+      design, every judgement) cost 9.0 ms a token in the hold alone, on her tokenizer of 248,077 tokens and a 2,797-token
+      design: 142 times an answer, a state new to it stepped every token in Python, 0.16 to 0.46 s each. The sets were
+      kept for one answer only, in 32 MB that held 64 of them. Now each set is kept with the tokenizer, one bit a token,
+      and found by walking the tokens in the order of their text, so a refused prefix is refused once for all that begin
+      with it; inside a string every plain token is allowed unstepped. The same answer: 0.9 ms a token the first time and
+      0.5 after, against 9.0, with the same tokens allowed in every state (`tests/test_json_shape_state_equivalence.py`).
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her

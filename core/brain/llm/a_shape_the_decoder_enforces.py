@@ -19,8 +19,16 @@ is unreachable.
 The automaton is JSON's own grammar — objects, arrays, strings with escapes,
 numbers, true/false/null — with one stack of open brackets. Its state is small
 enough that the set of allowed tokens for each distinct state is computed once
-and cached: the first generation in a process pays a few seconds warming
-those sets, and every step after that is a mask lookup.
+for each tokenizer and kept: every generation after the first that stood in a
+state reads its set, and every step after that is a mask lookup.
+
+A set is found by walking the vocabulary sorted by its text, so that a prefix
+the grammar refuses is refused once for every token that begins with it, and
+inside a string every token with no quote, backslash or control character in
+it is allowed without being stepped. MEASURED 30 November 2026 on her
+tokenizer (248,077 tokens), over the 143 states a design answer and the
+grammar's corners visit: 151 ms a state stepping every token, 11 ms walking,
+and the same tokens allowed in every one.
 
 A generation with a private channel is left alone until the channel closes;
 the shape applies to the answer, not to the thinking.
@@ -29,11 +37,14 @@ the shape applies to the answer, not to the thinking.
 from __future__ import annotations
 
 import logging
+import math
+from bisect import bisect_left
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from core.runtime.lockdep import LockRank, checked_lock
 from core.verify.invariants import invariant
 
 logger = logging.getLogger("Aura.Brain.LLM.Shape")
@@ -309,6 +320,38 @@ class _Vocabulary:
         if eos is not None:
             ends.add(eos)
         self.ends: set[int] = {ident for ident in ends if type(ident) is int and ident in known_ids}
+        self._walk: tuple[list[int], list[str], list[int]] | None = None
+        self._plain: tuple[Any, list[tuple[int, str]]] | None = None
+        #: The tokens allowed from each state stood in, by its key and spacing, one bit a token: what every generation
+        #: with this tokenizer reads, and none computes again.
+        self.allowed: OrderedDict[tuple[Any, int | None], Any] = OrderedDict()
+        self.allowed_bytes = 0
+
+    def walk(self) -> tuple[list[int], list[str], list[int]]:
+        """Every token with text, sorted by it, and how many characters each shares with the one before: the vocabulary's
+        trie laid flat."""
+        if self._walk is None:
+            order = sorted((ident for ident, text in enumerate(self.texts) if text), key=self.texts.__getitem__)
+            texts = [self.texts[ident] for ident in order]
+            shared = [0] * len(texts)
+            for at in range(1, len(texts)):
+                before, text = texts[at - 1], texts[at]
+                most, same = min(len(before), len(text)), 0
+                while same < most and before[same] == text[same]:
+                    same += 1
+                shared[at] = same
+            self._walk = (order, texts, shared)
+        return self._walk
+
+    def plain(self) -> tuple[Any, list[tuple[int, str]]]:
+        """The ids of the tokens a string reads as more of itself, and every other token with text."""
+        if self._plain is None:
+            import numpy as np
+
+            plain = [ident for ident, text in enumerate(self.texts) if text and all(char >= " " and char not in '"\\' for char in text)]
+            seen = set(plain)
+            self._plain = (np.asarray(plain, dtype=np.int64), [(ident, text) for ident, text in enumerate(self.texts) if text and ident not in seen])
+        return self._plain
 
 
 _VOCABULARIES: OrderedDict[int, tuple[Any, _Vocabulary]] = OrderedDict()
@@ -341,15 +384,78 @@ def _advance_with_spacing(state: JsonState, text: str, spacing: int) -> tuple[Js
     return state, spacing
 
 
+#: The bytes the allowed sets kept for one tokenizer may take: at one bit a token, about a thousand states of her 248,077.
+_ALLOWED_CACHE_BYTES = 32 * 1024 * 1024
+_ALLOWED_LOCK = checked_lock("core.brain.llm.a_shape_the_decoder_enforces.allowed", rank=LockRank.LEAF)
+
+
+def _walked(vocabulary: _Vocabulary, state: JsonState, spacing: int | None) -> list[int]:
+    """The tokens the automaton accepts from ``state``, whole, found by walking them in the order of their text: each prefix
+    is stepped once, and where one is refused, every token that begins with it is passed over at once."""
+    order, texts, shared = vocabulary.walk()
+    most = MAX_JSON_SPACING if spacing is not None else math.inf
+    allowed: list[int] = []
+    path = [(state, spacing or 0)]
+    at = 0
+    while at < len(texts):
+        text = texts[at]
+        same = min(shared[at], len(path) - 1)
+        del path[same + 1:]
+        here, spaced = path[same]
+        for place in range(same, len(text)):
+            char = text[place]
+            spaced = spaced + 1 if here.mode not in _QUOTED_MODES and char in _WHITESPACE else 0
+            then = None if spaced > most else step(here, char)
+            if then is None:
+                at = bisect_left(texts, text[:place + 1] + "\U0010ffff", at)
+                break
+            here = then
+            path.append((here, spaced))
+        else:
+            allowed.append(order[at])
+            at += 1
+    return allowed
+
+
+def _allowed_ids(vocabulary: _Vocabulary, state: JsonState, spacing: int | None) -> Any:
+    """Every token whose text the automaton accepts from ``state``, whole, as ascending ids; the end of the turn left out."""
+    import numpy as np
+
+    if state.mode in (_STRING, _OBJ_KEY):
+        # A token with no quote, backslash or control character in it is more of the string, and leaves it as it was.
+        plain, rest = vocabulary.plain()
+        more = [ident for ident, text in rest if (feed(state, text) if spacing is None else _advance_with_spacing(state, text, spacing)) is not None]
+        return np.sort(np.concatenate([plain, np.asarray(more, dtype=np.int64)]))
+    return np.sort(np.asarray(_walked(vocabulary, state, spacing), dtype=np.int64))
+
+
+def _allowed_bits(vocabulary: _Vocabulary, state: JsonState, spacing: int | None) -> Any:
+    """The tokens allowed from ``state``, the end of the turn among them where the value is complete, one bit a token: kept
+    with the tokenizer, for every generation that stands there again."""
+    import numpy as np
+
+    key = (state.cache_key(), spacing)
+    with _ALLOWED_LOCK:
+        found = vocabulary.allowed.get(key)
+        if found is not None:
+            vocabulary.allowed.move_to_end(key)
+            return found
+        allowed = np.zeros(vocabulary.size, dtype=bool)
+        allowed[_allowed_ids(vocabulary, state, spacing)] = True
+        if is_complete(state) or state.mode == _DONE:
+            allowed[sorted(vocabulary.ends)] = True
+        found = np.packbits(allowed)
+        while vocabulary.allowed and vocabulary.allowed_bytes + found.nbytes > _ALLOWED_CACHE_BYTES:
+            _, evicted = vocabulary.allowed.popitem(last=False)
+            vocabulary.allowed_bytes -= evicted.nbytes
+        vocabulary.allowed[key] = found
+        vocabulary.allowed_bytes += found.nbytes
+        return found
+
+
 def allowed_token_ids(vocabulary: _Vocabulary, state: JsonState, *, spacing: int | None = None) -> list[int]:
     """Every token whose text the automaton accepts from ``state``, whole."""
-    allowed: list[int] = []
-    for token_id, text in enumerate(vocabulary.texts):
-        if not text:
-            continue
-        permitted = feed(state, text) if spacing is None else _advance_with_spacing(state, text, spacing)
-        if permitted is not None:
-            allowed.append(token_id)
+    allowed = _allowed_ids(vocabulary, state, spacing).tolist()
     if is_complete(state) or state.mode == _DONE:
         allowed.extend(sorted(vocabulary.ends))
     return allowed
@@ -395,10 +501,10 @@ def enforce_json(
         key = (json_state.cache_key(), str(dtype), spacing)
         found = masks.get(key)
         if found is None:
-            ids = allowed_token_ids(vocabulary, json_state, spacing=spacing)
-            found = mx.full((vocabulary.size,), -mx.inf, dtype=dtype)
-            if ids:
-                found[mx.array(ids)] = 0.0
+            import numpy as np
+
+            allowed = np.unpackbits(_allowed_bits(vocabulary, json_state, spacing), count=vocabulary.size).astype(bool)
+            found = mx.where(mx.array(allowed), mx.array(0.0, dtype=dtype), mx.array(-mx.inf, dtype=dtype))
             while masks and mask_bytes + found.nbytes > _MASK_CACHE_BYTES:
                 _, evicted = masks.popitem(last=False)
                 mask_bytes -= evicted.nbytes

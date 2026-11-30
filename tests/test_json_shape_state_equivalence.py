@@ -230,3 +230,69 @@ def test_mask_eviction_changes_storage_not_the_grammar(cpu_mlx, monkeypatch):
         assert len(held.masks) == 1
         tokens.append(token)
     assert held.state['refused'] == 0
+
+
+class _TrickyTokenizer:
+    """Tokens that share prefixes the grammar refuses part way, runs of spacing, escapes, numbers and closers together."""
+
+    texts = ['{', '}', '[', ']', '"', '":', '",', '"}', '"]', '\\', '\\u', '\\u00', '\\"', 'a', 'ab', 'abc', ' ', '  ', ' \n',
+             '\n\t', '        ', ' "', ' {', ' [', ' tr', ' true', 'true', 'tru', 'fals', 'false', 'null', 'nu', '-', '-0', '0',
+             '01', '1', '1.', '1.5', '1e', '1e+', 'e-', '5}', '5]', '5,', '}]', ']}', '}}}', ']]]', ',"', ':"', ':[', ':{', ', ',
+             '0x', 'é', '"é"', '\t', '\x01', 'ok"', 'ok",', '"k":"v"}', '']
+    eos_token_id = len(texts) - 1
+    all_special_ids = [len(texts) - 1]
+
+    def __len__(self):
+        return len(self.texts)
+
+    def decode(self, ids):
+        return ''.join(self.texts[i] for i in ids)
+
+    def convert_tokens_to_ids(self, name):
+        return None
+
+
+def _stepped_one_by_one(vocabulary, state, spacing):
+    """Every token the automaton accepts from ``state``, found by stepping each token whole: what the walk has to equal."""
+    from core.brain.llm.a_shape_the_decoder_enforces import _DONE, _advance_with_spacing
+
+    allowed = [ident for ident, text in enumerate(vocabulary.texts)
+               if text and (feed(state, text) if spacing is None else _advance_with_spacing(state, text, spacing)) is not None]
+    return allowed + (sorted(vocabulary.ends) if is_complete(state) or state.mode == _DONE else [])
+
+
+def test_the_walked_vocabulary_allows_what_stepping_every_token_allows():
+    """MEASURED 30 November 2026 on her tokenizer: 151 ms a state stepping every token, 11 ms walking them in the order of their
+    text, and the same tokens over 143 states. Here every state the grammar's corners reach is held to the one by one."""
+    from core.brain.llm.a_shape_the_decoder_enforces import MAX_JSON_SPACING, _advance_with_spacing, _Vocabulary, allowed_token_ids
+
+    vocabulary = _Vocabulary(_TrickyTokenizer())
+    starts = ['', '{', '{"a', '{"a\\', '{"a\\u0', '{"a":', '{"a":"x', '{"a":"x\\u00', '{"a":[', '{"a":[[[{"b":', '{"a":-',
+              '{"a":0', '{"a":1.', '{"a":1e', '{"a":1e+', '{"a":tr', '{"a":nul', '[1,', '[1  ', '{"a":1}', '[[[[', '"x', '1']
+    for start in starts:
+        state, spaced = JsonState(), 0
+        for char in start:
+            state, spaced = _advance_with_spacing(state, char, spaced)
+        for spacing in (None, 0, spaced, MAX_JSON_SPACING - 1, MAX_JSON_SPACING):
+            assert allowed_token_ids(vocabulary, state, spacing=spacing) == _stepped_one_by_one(vocabulary, state, spacing), (start, spacing)
+
+
+def test_a_state_one_generation_stood_in_is_read_by_the_next(cpu_mlx, monkeypatch):
+    """The sets of allowed tokens are kept with the tokenizer: a second answer of the same shape computes none of them again."""
+    import core.brain.llm.a_shape_the_decoder_enforces as shape
+
+    mx = cpu_mlx
+    tokenizer = _BoundaryTokenizer()
+    computed = []
+    real = shape._allowed_ids
+    monkeypatch.setattr(shape, '_allowed_ids', lambda *a: computed.append(a[1]) or real(*a))
+    answers = []
+    for _generation in range(2):
+        held = shape.enforce_json(tokenizer, require='object')
+        tokens = [0]
+        for token in (1, 2, 3, 4, 5, 10):
+            out = held(mx.array(tokens), mx.zeros((len(tokenizer),)))
+            assert bool(mx.isfinite(out[token]).item())
+            tokens.append(token)
+        answers.append(len(computed))
+    assert answers[0] > 0 and answers[1] == answers[0], "the second generation computed nothing the first had"
