@@ -686,6 +686,15 @@ const Frame = (() => {
       // one for a dish, and its tests asked for "Guest Name" and "Dish Name".
       // An icon says what something is beside its words, or marks something that is used; shown alone it says nothing. LIVE 28 November
       // 2026 a run tracker set a column of three arrows between this week and last, beside no figure and on nothing that could be pressed.
+      // A button says what it does in words, or by its hint: one that is only a mark ("☆", "×", "→") says nothing to whoever cannot
+      // see it, and nothing to a test that asks for it by what it does (WCAG 2.1, 2.4.6 and 4.1.2). LIVE 29 November 2026 a
+      // watchlist's five stars were five buttons called "☆", and its tests asked for "Stars".
+      check("each button says what it does in words", () => { const bare = new Set();
+        const look = (s) => { for (const n of every(shown(s))) if (n.props.do && !n.props.title && !n.props["aria-label"] && !/[\p{L}\p{N}]/u.test(words(n))) bare.add(words(n) || "(nothing)"); };
+        for (let sd = 1; sd <= 2; sd++) { seed = sd; let s = P.initial(); for (let i = 0; i < 20; i++) { look(s); s = fill(s, sd + i); s = act(s); } }
+        // And where its own tests take it, which is where what is had only once something is kept is come to.
+        for (const [, body] of window.TESTS || []) { watching = (then) => { try { look(then); } catch (e) { /* what breaks as it is shown is told by what else is tried */ } }; try { body(tester()); } catch (e) { /* told where it is tried */ } finally { watching = null; waiting = []; emptied = null; } }
+        must(!bare.size, `buttons that say only ${[...bare].slice(0, 6).map((w) => `“${w}”`).join(", ")}: give each its words, or a hint that says what it does`); });
       check("an icon stands beside words or on something used", () => { const alone = new Set();
         const walk = (v, up) => { if (v.tag === "#") return; if (v.tag === "svg" && /(^| )ico( |$)/.test(String(v.props.class || ""))) { const parent = up[up.length - 1];
             const used = up.some((p) => p.props.do || /(^| )(empty|badge|stat|chip|tool)( |$)/.test(String(p.props.class || "")));

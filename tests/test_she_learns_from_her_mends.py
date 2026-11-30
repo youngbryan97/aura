@@ -375,3 +375,34 @@ def test_a_change_found_by_searching_is_read_once(tmp_path):
     for _ in range(3):
         assert asyncio.run(made._makes_sense(found, mend="changed `=== 0` to `!== 0`")) is False
     assert len(asked) == 1
+
+
+def test_a_button_that_is_only_a_mark_is_told_to_say_what_it_does(tmp_path):
+    """LIVE 29 November 2026 a watchlist's five stars were five buttons called "☆", and its tests asked for "Stars"."""
+    from core.making.trying import page_of, try_page
+
+    api = pytest.importorskip("playwright.async_api")
+
+    def app(star: str) -> str:
+        return """({
+  initial() { return { rating: 0 }; },
+  update(s, e) { if (e.type === "do" && e.name === "rate") s.rating = e.value; },
+  view(s, ui) { return ui.column(ui.title("Rate"), ui.row(...[1, 2, 3].map((n) => ui.button(%s, "rate", n)))); },
+})""" % star
+
+    async def run(code):
+        async with api.async_playwright() as started:
+            try:
+                browser = await started.chromium.launch(headless=True)
+            except api.Error as exc:
+                pytest.skip(f"no Chromium here: {exc}")
+            try:
+                design = Design(name="Rate", kind="app", about="Rate.", rules=[Rule(says="a rating is kept")], state={"rating": 0})
+                return await try_page(page_of(design, code, tests=""), tmp_path / "trial.html", browser)
+            finally:
+                await browser.close()
+
+    bare = next(r for r in asyncio.run(run(app('n <= s.rating ? "\\u2605" : "\\u2606"'))).generic if r.name == "each button says what it does in words")
+    assert not bare.ok and "\u2606" in bare.why
+    said = next(r for r in asyncio.run(run(app('"Rate " + n'))).generic if r.name == "each button says what it does in words")
+    assert said.ok
