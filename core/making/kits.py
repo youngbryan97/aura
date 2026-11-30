@@ -11,17 +11,21 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
-__all__ = ["ONWARD", "SIDE", "SideCourse", "side_controls", "side_course", "side_program", "what_it_begins_as"]
+__all__ = ["ABOUT", "ABOVE", "BETWEEN", "KITS", "ONWARD", "PLATFORMS", "SIDE", "AboveCourse", "Kit", "PlatformsCourse", "SideCourse",
+           "kit_for", "kit_named", "kit_program", "side_controls", "side_course", "side_program", "what_it_begins_as"]
 
 logger = logging.getLogger("Making.Kits")
 
-#: The name of the side kit among the pieces, and how a game built on it is played (Design.played).
-SIDE = "side"
-ONWARD = "onward along land, seen from the side"
+#: The name of each kit among the pieces, and how a game built on it is played (Design.played).
+SIDE, ONWARD = "side", "onward along land, seen from the side"
+ABOVE, ABOUT = "above", "about a space, seen from above"
+PLATFORMS, BETWEEN = "platforms", "between platforms, seen from the side"
 
 
 class SideGround(BaseModel):
@@ -87,17 +91,195 @@ def side_controls(course: dict[str, Any]) -> list[dict[str, str]]:
     return [*([{"input": "Space", "does": "jumps (ArrowUp too)"}] if jump else []), {"input": "ArrowLeft", "does": "brakes (ArrowDown too)"}]
 
 
-def side_program(course: dict[str, Any]) -> dict[str, str]:
-    """The program of a game on the side kit, written whole from its course: each function a line, but what it is made of."""
+def kit_program(kit: str, course: dict[str, Any]) -> dict[str, str]:
+    """The program of a game on a kit, written whole from its course: each function a line, but what it is made of."""
     return {
-        "initial": "initial() { return side.begin(this.course()); }",
+        "initial": f"initial() {{ return {kit}.begin(this.course()); }}",
         "course": "course() {\n    return " + json.dumps(course, indent=2, ensure_ascii=False).replace("\n", "\n    ") + ";\n  }",
-        "update": "update(s, e) { side.step(s, e, this); }",
-        "draw": "draw(s, g) { side.draw(s, g, this); }",
+        "update": f"update(s, e) {{ {kit}.step(s, e, this); }}",
+        "draw": f"draw(s, g) {{ {kit}.draw(s, g, this); }}",
         "score": "score(s) { return s.score; }",
-        "over": "over(s) { return side.over(s); }",
-        "hud": "hud(s) { return side.hud(s); }",
+        "over": f"over(s) {{ return {kit}.over(s); }}",
+        "hud": f"hud(s) {{ return {kit}.hud(s); }}",
     }
+
+
+def side_program(course: dict[str, Any]) -> dict[str, str]:
+    """The program of a game on the side kit."""
+    return kit_program(SIDE, course)
+
+
+# ── about a space, seen from above ─────────────────────────────────────────────────────────────────────────────────────────────
+
+
+class AboveScenery(BaseModel):
+    kind: Literal["", "tree", "bush", "rock", "flower", "crate", "barrel"] = Field("", description='what stands about in it and is gone round; "" for open ground')
+    many: float = Field(0.12, ge=0, le=0.3, description="how much of the land it stands on: 0.08 a few, 0.25 many")
+
+
+class AbovePlayer(BaseModel):
+    picture: str = Field(description="the name of the picture of who is played, one of its pictures")
+    size: int = Field(52, ge=24, le=120, description="how tall it is drawn, in pixels")
+    speed: int = Field(260, ge=80, le=700, description="the fastest it goes, in pixels a second")
+    steer: bool = Field(False, description="true where it turns and drives forward, as a boat, a car or a ship does; false where it walks the way it is pressed")
+
+
+class AboveThing(BaseModel):
+    name: str = Field(description="what it is called where it is counted, as a person would say it: Fish, Dogs")
+    picture: str = Field("", description="the name of its picture, one of its pictures")
+    size: int = Field(34, ge=16, le=120, description="how big it is drawn, in pixels")
+    count: int = Field(8, ge=1, le=40, description="how many there are at once")
+    worth: int = Field(0, ge=0, le=1000, description="what taking it adds to the score; 0 where it is not to be taken")
+    hurts: bool = Field(False, description="true where touching it harms")
+    moves: Literal["stays", "wanders", "chases", "flees"] = Field("stays", description="whether it stays where it is, wanders, chases the player or runs from it")
+    speed: int = Field(0, ge=0, le=600, description="pixels a second it moves at; 0 for the kit's own")
+    back: bool = Field(True, description="true where another comes somewhere else as one is taken")
+
+
+class AboveCourse(BaseModel):
+    """What a game seen from above is made of, as the above kit takes it."""
+
+    width: int = Field(2400, ge=960, le=6000, description="how wide the world is, in pixels; the view follows the player across it")
+    height: int = Field(1600, ge=600, le=4000, description="how tall the world is, in pixels")
+    floor: Literal["grass", "stone", "wood", "sand", "snow", "metal", "tiles", "water", "dirt", "space"] = Field("grass", description="what it is all on")
+    scenery: AboveScenery = Field(default_factory=AboveScenery)
+    player: AbovePlayer
+    things: list[AboveThing] = Field(default_factory=list, max_length=6, description="what is about in it: what is to be had and what harms")
+    lives: int = Field(0, ge=0, le=9, description="how many harms end it; 0 where a harm only knocks back")
+    time: int = Field(0, ge=0, le=600, description="how many seconds it lasts; 0 where it does not end by time")
+    goal: int = Field(0, ge=0, le=100000, description="the score that wins it; 0 for none")
+
+    @model_validator(mode="after")
+    def _something_ends_it(self) -> AboveCourse:
+        # A game with no lives, no time, no goal, and everything coming back, would never end: it lasts a minute, as a round does.
+        if not (self.lives or self.time or self.goal) and all(t.back or t.hurts or not t.worth for t in self.things):
+            self.time = 60
+        return self
+
+
+def above_course(course: AboveCourse) -> dict[str, Any]:
+    """The course as the above kit takes it."""
+    data = course.model_dump()
+    data["size"] = {"w": data.pop("width"), "h": data.pop("height")}
+    data["player"]["picture"] = course.player.picture or "player"
+    for thing in data["things"]:
+        thing["picture"] = thing["picture"] or thing["name"].lower()
+    return data
+
+
+def above_controls(course: dict[str, Any]) -> list[dict[str, str]]:
+    """The controls the above kit gives a game on it."""
+    if (course.get("player") or {}).get("steer"):
+        return [{"input": "ArrowLeft", "does": "turns left (A too)"}, {"input": "ArrowRight", "does": "turns right (D too)"},
+                {"input": "ArrowUp", "does": "goes forward (W too)"}, {"input": "pointer", "does": "steers toward where it is held"}]
+    return [{"input": "ArrowLeft", "does": "goes left (A too)"}, {"input": "ArrowRight", "does": "goes right (D too)"},
+            {"input": "ArrowUp", "does": "goes up (W too)"}, {"input": "ArrowDown", "does": "goes down (S too)"},
+            {"input": "pointer", "does": "leads it to where it is held"}]
+
+
+# ── between platforms, seen from the side ──────────────────────────────────────────────────────────────────────────────────────
+
+
+class PlatformsLedge(BaseModel):
+    top: str = Field("#6dbb4a", description="#rrggbb of the top of each platform: grass, stone, snow, wood")
+    side: str = Field("#7a5a3f", description="#rrggbb of what each platform is made of under its top")
+
+
+class PlatformsPlayer(BaseModel):
+    picture: str = Field(description="the name of the picture of who is played, one of its pictures")
+    size: int = Field(50, ge=24, le=120, description="how tall it is drawn, in pixels")
+    speed: int = Field(300, ge=120, le=600, description="how fast it runs, in pixels a second")
+    jump: int = Field(150, ge=80, le=320, description="how high its jump goes, in pixels, held down")
+
+
+class PlatformsThing(BaseModel):
+    name: str = Field(description="what it is called where it is counted, as a person would say it: Gems, Beetles")
+    picture: str = Field("", description="the name of its picture, one of its pictures")
+    size: int = Field(32, ge=16, le=100, description="how big it is drawn, in pixels")
+    worth: int = Field(0, ge=0, le=1000, description="what taking it adds; for one that harms, what landing on it adds")
+    hurts: bool = Field(False, description="true where touching it harms; landing on it from above beats it")
+    moves: Literal["stays", "walks", "flies"] = Field("stays", description="walks along its platform, flies up and down in a gap, or stays")
+    every: int = Field(2, ge=1, le=8, description="about how many platforms apart they come")
+
+
+class PlatformsCourse(BaseModel):
+    """What a game of jumping between platforms is made of, as the platforms kit takes it."""
+
+    length: int = Field(6000, ge=1600, le=30000, description="how far it is to the end, in pixels")
+    climb: int = Field(0, ge=0, le=6000, description="how far up the end is from the beginning, in pixels; 0 level")
+    sky: Literal["day", "dawn", "dusk", "night", "snow", "desert", "storm"] = Field("day", description="the sky over it")
+    scenery: Literal["hills", "forest", "town"] = Field("hills", description="what stands far off behind the platforms")
+    ledge: PlatformsLedge = Field(default_factory=PlatformsLedge)
+    below: Literal["water", "lava", "clouds", "pit"] = Field("water", description="what a fall goes into")
+    player: PlatformsPlayer
+    things: list[PlatformsThing] = Field(default_factory=list, max_length=6, description="what is to be had along the way, and what harms")
+    lives: int = Field(3, ge=0, le=9, description="how many falls and harms end it; 0 where they only send it back")
+
+
+def platforms_course(course: PlatformsCourse) -> dict[str, Any]:
+    """The course as the platforms kit takes it."""
+    data = course.model_dump()
+    data["player"]["picture"] = course.player.picture or "player"
+    for thing in data["things"]:
+        thing["picture"] = thing["picture"] or thing["name"].lower()
+    return data
+
+
+def platforms_controls(_course: dict[str, Any]) -> list[dict[str, str]]:
+    """The controls the platforms kit gives a game on it."""
+    return [{"input": "ArrowRight", "does": "runs right (D too)"}, {"input": "ArrowLeft", "does": "runs left (A too)"},
+            {"input": "Space", "does": "jumps, higher held (ArrowUp too)"}]
+
+
+# ── the kits ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class Kit:
+    """A kit a game is built on: its name among the pieces, how a game on it is played, what her model is told it is, the shape
+    of its course, and how its course is taken, its controls given and what it is made of said."""
+
+    name: str
+    played: str
+    told: str
+    shape: type[BaseModel]
+    taken: Callable[[Any], dict[str, Any]]
+    controls: Callable[[dict[str, Any]], list[dict[str, str]]]
+    said: Callable[[dict[str, Any]], str]
+
+
+def _side_said(data: dict[str, Any]) -> str:
+    return f"{data['length']} pixels of land, " + ", ".join(f"{t['name']} every {t['every']} pixels" for t in data["things"])
+
+
+def _above_said(data: dict[str, Any]) -> str:
+    return f"a {data['floor']} world {data['size']['w']} by {data['size']['h']} pixels, " + ", ".join(f"{t['count']} {t['name']}" for t in data["things"])
+
+
+def _platforms_said(data: dict[str, Any]) -> str:
+    return f"{data['length']} pixels of platforms" + (f", {data['climb']} up" if data["climb"] else "") + (
+        ", " + ", ".join(f"{t['name']} every {t['every']} platforms" for t in data["things"]) if data["things"] else "")
+
+
+KITS: dict[str, Kit] = {kit.played: kit for kit in (
+    Kit(SIDE, ONWARD, "a game seen from the side, of a figure going along land", SideCourse, side_course, side_controls, _side_said),
+    Kit(ABOVE, ABOUT, "a game seen from above, of a figure moving about a space", AboveCourse, above_course, above_controls, _above_said),
+    Kit(PLATFORMS, BETWEEN, "a game seen from the side, of a figure jumping from one platform to the next to reach the end", PlatformsCourse,
+        platforms_course, platforms_controls, _platforms_said),
+)}
+
+
+def kit_named(name: str) -> Kit | None:
+    """The kit of that name among the pieces, or None."""
+    return next((kit for kit in KITS.values() if kit.name == name), None)
+
+
+def kit_for(design: Any) -> Kit | None:
+    """The kit a game is built on: by how it is played, which is a closed choice in its design, or where a kit is one of the pieces
+    it was designed from. None for what is not a game, or is played some other way."""
+    if getattr(design, "kind", "") != "game":
+        return None
+    return KITS.get(getattr(design, "played", "")) or next((kit for name in getattr(design, "pieces", []) if (kit := kit_named(name))), None)
 
 
 async def what_it_begins_as(design: Any, code: str, browser: Any) -> dict[str, Any] | None:

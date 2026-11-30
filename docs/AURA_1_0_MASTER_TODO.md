@@ -8928,6 +8928,21 @@ needs her 27B free (her app down, or her app's own influence trials).
       is used, and where a mend gained nothing, how each call of the likeliest function is used. Her model is asked once
       per consult, for advice, labelled as a view to weigh. A picture is painted from what it shows of itself, read by its
       grammar: Hillside's puddle no longer has "When the hedgehog crosses it, it splashes" in what its painter is told.
+    - 30 November, 15:25, Bryan, of what was left: "honestly, 9 & 10 take priority. 3-8 is all kinda incorporated": a
+      kit for each way a game is played, and a design system for apps, with sound, contrast, reach, motion and style in
+      them rather than checked after. Two more kits now stand beside the side kit, and the system puts a game on the one
+      for how it is played. The above kit is for a figure moving about a space seen from above: a garden, a pond, a ship
+      among stars. What stands in its land is laid on squares, and everything is placed only where the ways between them
+      reach. What chases finds its way round what stands and is slower than the player, gives up once left well behind,
+      and backs off after a catch. What harms begins out of view. Where nothing to be had is in view, an arrow at the edge
+      points to the nearest. The platforms kit is for jumping from one platform to the next to reach a flag. Each gap is
+      within two thirds of what a jump carries for the height it climbs; what is to be had lies on the ledges and along
+      the arc between them, from the first ledge on. What walks keeps to its ledge and is beaten from above. A fall goes
+      back to the last ledge stood on. Both pass every check of a game with nothing written for them. A thing not painted
+      is drawn as a figure of the part it plays (a walker, a gem, a rock) rather than a faint blot. The look-ahead player
+      now also keeps to each way it tries for the whole of its look ahead; before, it turned about at random after the
+      first quarter second, and a cat in a garden stood still with fish 400 pixels away. It still does not see progress
+      toward a flag as worth anything, and stops at the first gap of a platform game.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her
