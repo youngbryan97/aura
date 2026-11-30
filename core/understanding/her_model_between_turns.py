@@ -21,6 +21,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 from typing import Any
 
 from pydantic import BaseModel
@@ -82,10 +83,10 @@ async def _memory_to_write_in(work: Any) -> None:
 
 
 async def _on_the_lane(asked: str, max_tokens: int, *, so_far: str = "", held: list[str] | None = None, given: str = "",
-                       **how: Any) -> tuple[str | None, str]:
+                       longer: float = 1.0, **how: Any) -> tuple[str | None, str]:
     """Her cortex's answer under one lease and how it ended; "" where it wrote nothing, None where the lane was not to be
     had. ``so_far`` is what she had written of it before she gave way, which she goes on from; ``held`` is given what she
-    has written."""
+    has written; ``longer`` is how many times the time it is reckoned to need it is given, where it ran out of time before."""
     from core.brain.llm.mlx_client import time_a_prompt_needs
     from core.brain.llm.what_is_being_written import watched
     from core.brain.llm_health_router import (
@@ -100,7 +101,7 @@ async def _on_the_lane(asked: str, max_tokens: int, *, so_far: str = "", held: l
     work = this_work()
     ended: dict[str, Any] = {}
     await _memory_to_write_in(work)
-    seconds = max(LEAST_S, 2.0 * time_a_prompt_needs(len(given) + len(asked), max_tokens))
+    seconds = max(LEAST_S, 2.0 * time_a_prompt_needs(len(given) + len(asked), max_tokens)) * longer
     if work is not None:
         work.waits("her model, which is busy with something else of hers")
     lease = await acquire_external_generation_gate_lease(owner=f"{ORIGIN}:between_turns", timeout_s=seconds,
@@ -126,12 +127,22 @@ async def _on_the_lane(asked: str, max_tokens: int, *, so_far: str = "", held: l
     if work is not None:
         seen.reading = work.reading  # type: ignore[attr-defined]
 
-    def how_it_ended() -> str:
-        return str((ended.get("surface_control_receipt") or {}).get("generation_stop_reason") or "")
+    began = time.monotonic()
+
+    def how_it_ended(text: str | None = "") -> str:
+        said = str((ended.get("surface_control_receipt") or {}).get("generation_stop_reason") or "")
+        # Nothing back and its time gone is its time running out, whatever else says so or does not: not her model being away.
+        # LIVE 29 November 2026 a design written under its decoder's hold at 7.9 tokens a second, where 33 were reckoned, was cut
+        # at 1,829 tokens by its deadline, came back as nothing, and the request was made again from the beginning.
+        return said or ("deadline_exceeded" if not str(text or "").strip() and time.monotonic() - began >= 0.95 * seconds else "")
 
     try:
         if work is None:
-            return await asyncio.wait_for(written(), timeout=seconds), how_it_ended()
+            try:
+                text = await asyncio.wait_for(written(), timeout=seconds)
+            except TimeoutError:
+                return "", "deadline_exceeded"
+            return text, how_it_ended(text)
         with watched(seen):
             task = asyncio.ensure_future(written())
             put_down = False
@@ -142,7 +153,7 @@ async def _on_the_lane(asked: str, max_tokens: int, *, so_far: str = "", held: l
                     from core.brain.llm.mlx_client import soft_cancel_active_generations
 
                     soft_cancel_active_generations(reason="somebody spoke to the work it is for")
-            return task.result(), how_it_ended()
+            return task.result(), how_it_ended(task.result())
     finally:
         if work is not None:
             work.wrote_it()
@@ -158,6 +169,7 @@ async def _asked_until_answered(asked: str, max_tokens: int, *, goes_on: bool = 
     work = this_work()
     so_far = ""
     out_of_room = stopped = 0
+    longer = 1.0
     while True:
         held: list[str] = []
         if work is not None:
@@ -166,7 +178,7 @@ async def _asked_until_answered(asked: str, max_tokens: int, *, goes_on: bool = 
                 work.waits("the conversation, which comes first")
         await nobody_waiting()
         try:
-            text, ended = await _on_the_lane(asked, max_tokens, so_far=so_far, held=held, **how)
+            text, ended = await _on_the_lane(asked, max_tokens, so_far=so_far, held=held, longer=longer, **how)
         except (RuntimeError, TimeoutError, OSError) as why:
             if _somebody_is_waiting():
                 so_far += held[0] if goes_on and held else ""
@@ -175,8 +187,9 @@ async def _asked_until_answered(asked: str, max_tokens: int, *, goes_on: bool = 
         if work is not None and (work.stopped or work.somebody_spoke()):
             raise PutDown("it was stopped" if work.stopped else "somebody spoke to it")
         if ended in STOPPED and (_somebody_is_waiting() or stopped < TAKEN_UP_AGAIN):
-            # Part of an answer, stopped for somebody or by the clock: not the answer.
+            # Part of an answer, stopped for somebody or by the clock: not the answer. Stopped by the clock, it is given twice the time.
             stopped += not _somebody_is_waiting()
+            longer *= 2.0 if ended == "deadline_exceeded" else 1.0
             so_far += max([text or "", *held], key=len) if goes_on else ""
             logger.info("An ask for work was stopped (%s), and %s.", ended,
                         f"goes on from {len(so_far)} characters" if so_far else "is made again")

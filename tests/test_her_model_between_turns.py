@@ -91,6 +91,32 @@ async def test_part_of_a_typed_answer_is_asked_again(lane):
     assert "schema" not in lane.client.asked[1][1] and lane.client.asked[1][1]["output_shape"] == "json_object"
 
 
+async def test_an_answer_its_time_ran_out_on_is_asked_again_with_twice_the_time_and_is_not_her_model_away(lane, monkeypatch):
+    """LIVE 29 November 2026 a design written at 7.9 tokens a second, where 33 were reckoned, was cut by its deadline at 1,829
+    tokens, came back as nothing, was taken for her model being away, and the request was made again from the beginning."""
+    from pydantic import BaseModel
+
+    class Two(BaseModel):
+        one: int
+        two: int
+
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr(hers.time, "monotonic", lambda: clock.now)
+
+    class Slow(_Client):
+        def _next(self, prompt, how):
+            self.asked.append((prompt, how))
+            text = self.said.pop(0)[0]
+            clock.now += how["timeout"] if not text else 1.0  # nothing back, and all its time gone
+            how["_generation_result_sink"]["surface_control_receipt"] = {"generation_stop_reason": ""}
+            return text
+
+    lane.client = Slow(("", ""), ('{"one": 1, "two": 2}', "eos"))
+    assert await hers.ask("which", Two, 100) == Two(one=1, two=2)
+    first, second = (how["timeout"] for _prompt, how in lane.client.asked)
+    assert second == 2 * first
+
+
 async def test_it_waits_for_memory_that_would_cut_it(lane, monkeypatch):
     slept: list[float] = []
 
