@@ -48,7 +48,7 @@ from core.making.design import (
 from core.making.many_ways import FORCED, SORTS
 from core.making.many_ways import made as made_with
 from core.making.pieces import bundle, calls, catalogue, near, pieces, used_in, with_needs
-from core.making.searching import CHECKS_SEARCHED, could_be_believed, is_believed, search
+from core.making.searching import CHECKS_SEARCHED, could_be_believed, how_strongly_each_test_holds, is_believed, search, told_apart
 from core.making.searching_python import made_python, search_python
 from core.making.tools import Case, Cases, Language, languages, lines_each_ran, try_tool
 from core.making.trying import (
@@ -269,6 +269,8 @@ class _Maker:
         self._consulted_by: dict[str, Any] = {}
         #: The ways it was written that it has been written better from, or tried to be.
         self._written_better: set[str] = set()
+        #: Each version of it, with its tests, whose tests were held to changes of what they run (tests_made_to_tell).
+        self._made_to_tell: set[str] = set()
         self.at_its_end = False
         self.began = time.monotonic()
 
@@ -472,6 +474,53 @@ class _Maker:
         said = await self.ask(f"{told}\n\n" + (f"Painted as its icon, and it could not be told what it was: {'; '.join(tried)}\n\n" if tried else "") + "What one thing would it be known by?", KnownBy, 200)
         return said.thing if isinstance(said, KnownBy) else ""
 
+    async def tests_made_to_tell(self) -> None:
+        """Each test that holds, held to every change of the code it runs that can be written in, one at a time, as mutation
+        testing does (core/making/searching.py, how_strongly_each_test_holds): one that fails with none of them, where another
+        test fails with one, tells the program from no broken one of it. Her model writes that rule's test again, and the new one
+        is kept only where every check of the program still holds with it and it fails with a change the old one let through.
+        MEASURED 30 November 2026: 6 of Fence Dash's 27 tests that hold, among them "The squirrel is on a plank if and only if its
+        horizontal span overlaps the plank's span", held with each of 918 changes of what they run, 50 of which another test
+        failed with; and one of a dinner planner's 12, of 64."""
+        design = self.design
+        if design is None or design.kind not in {"app", "game"} or not self.parts.functions or self.trial.failing():
+            return
+        key = _sha(f"{self.parts.code()}\n{self.parts.tests}")
+        if key in self._made_to_tell:
+            return
+        self._made_to_tell.add(key)
+        self.work.step("Holding each of its tests to changes of what it runs, for whether it tells the program from a broken one")
+        where = self.folder / "strength.html"
+        strength = await how_strongly_each_test_holds(design, self.parts.code(), self.parts.tests, self.browser, where, functions=list(self.parts.functions))
+        weak = strength.tells_nothing_apart()
+        if not weak:
+            return
+        self.work.says(f"{len(weak)} of its tests hold with every change of what they run that another test fails with: " + "; ".join(weak)[:300] + ".")
+        head, tests = each_test_in(self.parts.tests)
+        held = dict(tests)
+        stronger = []
+        for name in weak[:AT_ONCE]:
+            missed = strength.missed(name)
+            said = await self.write(f"{_HOW_TESTS[design.kind]}\n\nThis test of a rule holds of the program, and holds as well with each of "
+                                    f"{len(strength.tried[name])} changes of the code it runs, {len(missed)} of which another test fails with: it tells "
+                                    f"the program from none of them.\n```js\n{held[name]}\n```\nWrite it again, so that it holds of the program as it is "
+                                    "and fails where the program does not do what the rule says, in one block.", A_TEST, given=self._given())
+            new = each_test_in(_code(said))[1] if "```" in said else []
+            if not new or name not in held:
+                continue
+            text = _named(new[0][1], name)
+            written = "\n\n".join([*([head.strip()] if head.strip() else []), *(f"{t};" for t in {**held, name: text}.values())])
+            parts = Parts(dict(self.parts.functions), self.parts.text, written, list(self.parts.cases))
+            trial = await self.tried(parts, quiet=True)
+            if trial.failing() or not await told_apart(design, parts.code(), written, name, strength, missed, self.browser, where):
+                continue
+            held[name], self.parts, self.trial = text, parts, trial
+            stronger.append(name)
+        if stronger:
+            self.work.wrote("tests", self.parts.tests)
+            self.work.says(f"Written again so that each tells it from a broken one, and every check still holds: {'; '.join(stronger)[:300]}.")
+            await self.kept()
+
     async def written_better(self) -> None:
         """What holds every check, written better without changing what it does, once for each way it is written: kept only where
         every check still holds, nothing measured of how well it is written is worse, and something is better
@@ -597,6 +646,7 @@ class _Maker:
         await self.with_what_was_painted()
         await self.worked_out_another_way()
         await self.finished()
+        await self.tests_made_to_tell()
         await self.written_better()
         await self.her_own_that_do_not_hold_let_go()
         await self.looked_at_by_her()

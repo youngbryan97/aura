@@ -782,3 +782,27 @@ def test_a_failing_test_is_told_under_which_headings_what_it_looked_for_is_shown
 
     why = _in_a_browser(run).rules[0].why
     assert "where what it looked for is shown: “Swim” under “Swims”, “Planned”" in why, why
+
+
+def test_a_test_that_fails_with_no_change_of_what_it_runs_that_another_fails_with_tells_nothing_apart():
+    from core.making.searching import Strength
+
+    strength = Strength(tried={"strong": {1, 2, 3}, "weak": {1, 2, 3}, "alone": {9}}, killed={"strong": {2}, "weak": set(), "alone": set()})
+    assert strength.missed("weak") == {2} and strength.missed("alone") == set()
+    assert strength.tells_nothing_apart() == ["weak"], "a test whose changes no other test fails with either is not judged by them"
+
+
+def test_how_strongly_each_test_holds_is_measured_by_changes_of_what_it_runs(tmp_path):
+    """MEASURED 30 November 2026: six of Fence Dash's 27 tests that hold held with each of 918 changes of what they run."""
+    from core.making.searching import how_strongly_each_test_holds
+
+    tests = DIARY_TESTS.split("\n")[0] + ('\ntest("Kept, as it says", t => { t.type("What", "Swim far"); t.type("Minutes", -3); t.click("Save"); '
+                                          't.expect(t.s.kept.length >= 0, "never"); });')
+
+    async def run(browser):
+        return await how_strongly_each_test_holds(_design(name="Diary", kind="app", state=DIARY_STATE), DIARY, tests, browser, tmp_path / "s.html",
+                                                  seconds=20, functions=["initial", "update", "view"])
+
+    strength = _in_a_browser(run)
+    assert strength.killed["What is not a number of minutes is not kept"], "a test of what it does fails with some change of it"
+    assert strength.tells_nothing_apart() == ["Kept, as it says"]

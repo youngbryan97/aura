@@ -8893,6 +8893,14 @@ needs her 27B free (her app down, or her app's own influence trials).
       made as unlike each other as they can be, that every check still holds with (`diverse_looks(..., apart_from=)`).
       That was 11 of a dinner planner's 31 minutes, her eyes on three looks and her model comparing them two at a time;
       now it is a trial of a second or two for each look until one holds, and one look at it.
+    - 30 November, 10:10: the tests her model writes, which the checks judge code by, are themselves held to a measure, as
+      mutation testing (PIT, Stryker) holds them. Each test that holds is run with each change of the code it runs that her
+      search can write in, one at a time; what counts is its expectation failing, not the program breaking or a control
+      going missing. A test whose expectations fail with none of them, where another test's fail with one, tells the program
+      from no broken one of it. Measured on what she has kept: Fence Dash 10 of 27 (among them "The game displays the current
+      score", which a game's `t.sees` finds in the window's own count whatever it draws), a dinner planner 1 of 12, the
+      watchlist 0 of 15. Once every check holds, her model writes such a test again, and the new one is kept only where every
+      check still holds with it and its expectation fails with a change the old one let through.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her

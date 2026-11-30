@@ -1910,3 +1910,39 @@ def test_a_corrected_test_is_taken_only_where_trying_it_bears_out_what_it_was_do
     made, doubted = _doubted(tmp_path, asks=asks, twin_holds=twin_holds, corrected_holds=corrected_holds)
     assert asyncio.run(made._tests_read_again([doubted])) is taken
     assert ("t.s.n === 1" in made.parts.tests) is taken and ("it counts" in made.corrected) is taken
+
+
+@pytest.mark.parametrize("tells", [True, False])
+def test_a_test_that_tells_nothing_apart_is_written_again_and_kept_only_where_it_tells_something(tmp_path, monkeypatch, tells):
+    from core.making.searching import Strength
+    from core.making.trying import Result, Trial
+
+    async def write(prompt, n, **_how):
+        assert "holds as well with each of 3 changes of the code it runs, 1 of which another test fails with" in prompt
+        return 'Stronger.\n```js\ntest("it counts", t => { t.click("Add"); t.expect(t.s.n === 1, "n " + t.s.n); });\n```'
+
+    made = maker._Maker("a counter", ask=None, write=write, work=Work("w", "counter"), folder=tmp_path, browser=None)
+    made.design = _design(name="Counter", kind="app", controls=[], state={"n": 0})
+    made.parts = maker.Parts({"initial": "initial() { return { n: 0 }; }"}, "",
+                             'test("it counts", t => { t.expect(t.s.n >= 0, "n"); });\n\ntest("it starts", t => { t.expect(t.s.n === 0, "n"); });', [])
+
+    async def tried(parts=None, what="", *, quiet=False):
+        return Trial(rules=[Result("it counts", True), Result("it starts", True)])
+
+    async def strength_of(*_a, **_k):
+        return Strength(tried={"it counts": {1, 2, 3}, "it starts": {1, 2, 3}}, killed={"it counts": set(), "it starts": {2}})
+
+    async def told(design, code, tests, name, strength, of, browser, where, seconds=30.0):
+        assert 't.click("Add")' in tests and of == {2}
+        return {2} if tells else set()
+
+    async def kept():
+        return tmp_path / "index.html"
+
+    monkeypatch.setattr(maker, "how_strongly_each_test_holds", strength_of)
+    monkeypatch.setattr(maker, "told_apart", told)
+    made.tried, made.kept = tried, kept
+    made.trial = asyncio.run(tried())
+    asyncio.run(made.tests_made_to_tell())
+    assert ('t.click("Add")' in made.parts.tests) is tells
+    asyncio.run(made.tests_made_to_tell())

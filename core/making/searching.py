@@ -36,7 +36,7 @@ from core.runtime.page_gateway import get_page_gateway, page_script
 
 logger = logging.getLogger("Making.Searching")
 
-__all__ = ["CHECKS_SEARCHED", "Found", "Mend", "could_be_believed", "is_believed", "search"]
+__all__ = ["CHECKS_SEARCHED", "Found", "Mend", "Strength", "could_be_believed", "is_believed", "search", "told_apart", "how_strongly_each_test_holds"]
 
 #: How many times round its loops a test may go before it is taken not to end; how many ways are tried at a time, for how
 #: long, and how long that may take before it is taken not to end either.
@@ -65,9 +65,18 @@ window.__tryWays = ([ways, failing, passing, ms]) => { const ends = performance.
     if (mends.length) { const breaks = []; let other = 0, held = 0; for (const [name, hit] of passing) { if (block >= 0 && !hit.includes(block)) continue; held++; if (!window.__runs(name).ok) { breaks.push(name); if (breaks.length >= mends.length + 2) break; } else if (name in window.__was && Frame.last() !== window.__was[name]) other++; } out.push({ id, mends, breaks, other, held }); }
     __S = 0; __W = 0; }
   return { out, done }; };
+// Which tests that hold fail with each way let through, of those that run where it is, on what they expect: a test whose
+// expectation fails with a way tells the program from that change of it. One that fails because the program broke, or because
+// what it would use is not there, tells only that, which any test that runs it or uses it would.
+window.__killedBy = ([ways, names, ms]) => { const ends = performance.now() + ms, out = []; let done = 0;
+  for (const [id, place, block] of ways) { if (performance.now() > ends) break; done++; __S = place; __W = id; const killed = [];
+    for (const [name, hit] of names) { if (block >= 0 && !hit.includes(block)) continue; const r = window.__runs(name); if (!r.ok && r.expected) killed.push(name); }
+    out.push({ id, killed }); __S = 0; __W = 0; }
+  return { out, done }; };
 """
 _COVER = page_script("(names) => window.__cover(names)")
 _TRY_WAYS, _AS_IT_IS = page_script("(given) => window.__tryWays(given)"), page_script("(names) => window.__asItIs(names)")
+_KILLED = page_script("(given) => window.__killedBy(given)")
 
 
 @dataclass(frozen=True)
@@ -232,3 +241,81 @@ async def _in_page(design: Design, program: str, tests: str, blocks: int, browse
         await context.close()
         await asyncio.to_thread(governed, "delete_file", where)
     return out
+
+
+@dataclass
+class Strength:
+    """How strongly each test that holds holds a program to what it does, measured as mutation testing measures it (PIT, Stryker):
+    the changes of the code each test runs that were let through one at a time, and those it failed with. A test that fails with
+    none of them, where another test fails with one, tells the program from no broken one of it."""
+
+    read: Read | None = None
+    #: The changes let through, by their number.
+    ways: dict[int, Way] = field(default_factory=dict)
+    #: For each test that holds, the changes in what it runs, and of those the ones it failed with.
+    tried: dict[str, set[int]] = field(default_factory=dict)
+    killed: dict[str, set[int]] = field(default_factory=dict)
+
+    def missed(self, name: str) -> set[int]:
+        """What one test let through of what it runs that another test failed with: no change it cannot see in what it reads."""
+        caught = set().union(*(k for other, k in self.killed.items() if other != name)) if self.killed else set()
+        return (self.tried.get(name, set()) - self.killed.get(name, set())) & caught
+
+    def tells_nothing_apart(self) -> list[str]:
+        """The tests that fail with no change of what they run, where another test fails with one of those changes."""
+        return [name for name in self.tried if not self.killed.get(name) and self.missed(name)]
+
+
+async def _killed(design: Design, read: Read, chosen: Sequence[Way], tests: str, names: Mapping[str, set[int]], browser: Any, where: Path,
+                  seconds: float) -> dict[int, list[str]]:
+    """Which of the named tests fail with each of the chosen changes let through, as far as there is time for."""
+    began, out = time.monotonic(), {}
+
+    async def batches(page: Any) -> None:
+        at = 0
+        while at < len(chosen):
+            left = seconds - (time.monotonic() - began)
+            if left <= 0.5:
+                break
+            batch = chosen[at:at + A_BATCH]
+            got = await asyncio.wait_for(get_page_gateway().read(page, _KILLED, [[[w.id, w.place, w.block] for w in batch], [[n, sorted(hit)] for n, hit in names.items()],
+                                                                               min(left, A_BATCH_S) * 1000], source="making.searching"), timeout=BATCH_S)
+            at += max(1, int(got["done"]))
+            out.update({int(row["id"]): list(row["killed"]) for row in got["out"]})
+
+    await _in_page(design, with_all(read, chosen), tests, len(read.blocks), browser, where, (), batches)
+    return out
+
+
+async def how_strongly_each_test_holds(design: Design, code: str, tests: str, browser: Any, where: Path, *, seconds: float = 45.0,
+                                       functions: Sequence[str] = ()) -> Strength:
+    """Each test that holds, held to every change of the code it runs that can be written in (core/making/many_ways.py), one at a
+    time, as far as there is time for: which it fails with. Nothing here is asked of her model."""
+    read = await asyncio.to_thread(Read.of, code, design.state, functions)
+    if read is None:
+        return Strength()
+    names = [name for name, _text in each_test_in(tests)[1]]
+    covers = await _in_page(design, with_all(read, ()), tests, len(read.blocks), browser, where, [(_COVER, names)])
+    if not covers:
+        return Strength(read=read)
+    holding = {row["name"]: set(row["hit"]) for row in covers[0] if row["ok"]}
+    blocks = {block: 1.0 for hit in holding.values() for block in hit}
+    if not blocks:
+        return Strength(read=read)
+    chosen = [way for way in await asyncio.to_thread(ways, read, evidence_of([]), blocks) if way.sort != FORCED]
+    killed = await _killed(design, read, chosen, tests, holding, browser, where, seconds)
+    strength = Strength(read=read, ways={way.id: way for way in chosen if way.id in killed})
+    for name, hit in holding.items():
+        strength.tried[name] = {i for i in killed if strength.ways[i].block in hit or strength.ways[i].block < 0}
+        strength.killed[name] = {i for i, names_killed in killed.items() if name in names_killed}
+    return strength
+
+
+async def told_apart(design: Design, code: str, tests: str, name: str, strength: Strength, of: set[int], browser: Any, where: Path,
+                     seconds: float = 30.0) -> set[int]:
+    """Which of these changes one test, as it is written in these tests, fails with."""
+    if strength.read is None or not of:
+        return set()
+    chosen = [strength.ways[i] for i in sorted(of) if i in strength.ways]
+    killed = await _killed(design, strength.read, chosen, tests, {name: {w.block for w in chosen}}, browser, where, seconds)
+    return {i for i, names_killed in killed.items() if name in names_killed}
