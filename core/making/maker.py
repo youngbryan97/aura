@@ -202,7 +202,8 @@ def another_way(check: Another) -> str:
 
 class _Maker:
     def __init__(self, asked: str, *, ask: Asks, write: Writes, work: Work, folder: Path, browser: Any) -> None:
-        self.asked, self.ask, self.write, self.work, self.folder, self.browser = asked, ask, write, work, folder, browser
+        self.asked, self.work, self.folder, self.browser = asked, work, folder, browser
+        self.ask, self.write = _waiting_for_her_model(ask, work), _waiting_for_her_model(write, work)
         self.design: Design | None = None
         self.parts = Parts()
         self.trial = Trial()
@@ -696,7 +697,11 @@ class _Maker:
             self.trial = await self.tried(what="Trying it as it was")
 
     async def gone_on_with(self) -> None:
-        """A program as it was kept: what fails of it mended, and what of it was not built yet built."""
+        """A program as it was kept: what fails of it mended, and what of it was not built yet built. One kept as it was
+        designed, before any of it was written, is built from its design."""
+        if not (self.parts.functions or self.parts.text.strip()):
+            await self.built()
+            return
         await self.asks_of_the_whole_let_go()
         if await self._as_far_as_it_goes():
             return
@@ -773,9 +778,18 @@ class _Maker:
         self._written(said, "what changed" if self.parts.functions else "it")
 
     def _its_tests(self, rules: list[str]) -> str:
-        """The tests of these rules, as what is written is to pass them; "" where there are none."""
+        """The tests of these rules, as what is written is to pass them, with the labels they find its controls by; "" where
+        there are none. MEASURED 29 November 2026 over her apps: eleven of the Spanish trainer's failing tests looked for a field
+        called "Add Word Input" or "Word Input", and the field it showed was called by its placeholder."""
+        from core.making.trying import labels_worked
+
         tests = _tests_named(self.parts.tests, [*rules, *(f"{rule}{AGAIN}" for rule in rules)]) if self.parts.tests else ""
-        return f"Its tests, which it is to pass:\n```js\n{tests[-14000:]}\n```\n\n" if tests.strip() else ""
+        if not tests.strip():
+            return ""
+        labels = labels_worked(tests) if self.design is not None and self.design.kind == "app" else []
+        return (f"Its tests, which it is to pass:\n```js\n{tests[-14000:]}\n```\n"
+                + (f"They find its controls by these labels, which are what its buttons say and its fields are called (aria-label): {', '.join(labels)}\n" if labels else "")
+                + "\n")
 
     def _how_to_change(self) -> str:
         design = self.design
@@ -2074,9 +2088,10 @@ async def _run(maker: _Maker, first: Callable[[], Awaitable[None]]) -> Made | No
             maker.asked = "\n".join([maker.asked, *words])
             stage = maker_again(maker)
         except HerModelIsAwayError:
-            # Not a step that broke off: she is to go on with it when her model is there.
+            # Not a step that broke off: she is to go on with it when her model is there, from where it stands, designed or written.
             if maker.design is not None and maker.parts.code().strip():
                 await _its_best_put_back(maker)
+            if maker.design is not None:
                 await maker.kept()
             raise
         except Exception as why:  # noqa: BLE001 - a step that broke off leaves the program as it stood before it
@@ -2144,6 +2159,8 @@ async def make(asked: str, *, ask: Asks, write: Writes, work: Work, where: Path,
         if await maker.designed() is None:
             return
         maker.folder = await asyncio.to_thread(_a_folder, where, maker.design.name if maker.design else "program")
+        # Kept as soon as it is designed: what cuts the work short from here leaves the design to go on from, and not nothing.
+        await maker.kept()
         await maker.built()
 
     return await _run(maker, first)
@@ -2187,6 +2204,30 @@ def _her_view_of(folder: Path) -> dict[str, Any]:
     except (OSError, ValueError):
         return {}
     return dict(view) if isinstance(view, dict) else {}
+
+
+def _waiting_for_her_model(call: Callable[..., Awaitable[Any]], work: Work) -> Callable[..., Awaitable[Any]]:
+    """An ask of her model that waits where it is for her model to be back, as long as carrying a request out would wait for it
+    (core/understanding/carrying_out.py), and only then gives the work up. Bryan, 29 November 2026: "Why are projects and tasks
+    canceled when her model runs out when it's not even the one doing a lot of this work?" One ask that found her model away
+    gave up the whole try, and the request began again from nothing: its design, what her sources said, all of it, made again."""
+    async def asked(*args: Any, **how: Any) -> Any:
+        from core.runtime.shutdown_coordinator import is_shutdown_requested
+        from core.understanding.carrying_out import AWAY_S, AWAY_TRIES
+
+        for away in range(1, AWAY_TRIES + 1):
+            try:
+                return await call(*args, **how)
+            except HerModelIsAwayError as why:
+                if is_shutdown_requested() or away == AWAY_TRIES:
+                    raise
+                work.waits(f"her model, which is away ({str(why)[:80]}); the work stays where it is")
+                logger.info("A step of making waits where it is for her model (%s), %d of %d.", why, away, AWAY_TRIES)
+                await asyncio.sleep(AWAY_S * away)
+                work.waits("")
+        return await call(*args, **how)
+
+    return asked
 
 
 def _mending_of(folder: Path) -> tuple[dict[str, str], dict[str, list[str]], dict[str, Any]]:

@@ -251,3 +251,55 @@ def test_where_tests_and_the_program_read_the_design_two_ways_one_reading_settle
         assert len(wrote) == 2 and "fence - 32" not in made.parts.tests
     # Settled once.
     assert asyncio.run(made._readings_settled(failing)) is False
+
+
+def test_whoever_writes_an_app_is_told_the_labels_its_tests_find_its_controls_by(tmp_path):
+    """MEASURED 29 November 2026: eleven of the Spanish trainer's failing tests looked for "Add Word Input" or "Word Input"."""
+    from core.making.trying import labels_worked
+
+    tests = 'test("a word is added", t => { t.type("Word Input", "casa = house"); t.click("Add Word"); t.expect(t.sees("casa")); });'
+    assert labels_worked(tests) == ["Word Input", "Add Word"]
+    made = _maker(tmp_path)
+    made.design = made.design.model_copy(update={"kind": "app", "rules": [Rule(says="a word is added")]})
+    made.parts.tests = tests
+    told = made._its_tests(["a word is added"])
+    assert "They find its controls by these labels" in told and "Word Input, Add Word" in told
+    made.design = made.design.model_copy(update={"kind": "game"})
+    assert "They find its controls" not in made._its_tests(["a word is added"])
+
+
+def test_a_step_that_finds_her_model_away_waits_where_it_is_and_the_work_is_not_given_up(tmp_path, monkeypatch):
+    """Bryan, 29 November 2026: "Why are projects and tasks canceled when her model runs out when it's not even the one doing a
+    lot of this work?" One ask that found her model away gave up the whole try, and the request began again from nothing."""
+    from core.rebuilding.her_model import HerModelIsAwayError
+    from core.understanding import carrying_out
+
+    monkeypatch.setattr(carrying_out, "AWAY_S", 0.0)
+    answers = [HerModelIsAwayError("an empty answer"), HerModelIsAwayError("an empty answer"), "the design"]
+
+    async def write(prompt, n, **_how):
+        got = answers.pop(0)
+        if isinstance(got, Exception):
+            raise got
+        return got
+
+    made = maker._Maker("roll", ask=write, write=write, work=Work("w", "roll"), folder=tmp_path, browser=None)
+    assert asyncio.run(made.write("design it", 100)) == "the design" and answers == []
+    # Away for longer than carrying a request out waits, it is given up, as before.
+    monkeypatch.setattr(carrying_out, "AWAY_TRIES", 2)
+    answers[:] = [HerModelIsAwayError("an empty answer")] * 3
+    with pytest.raises(HerModelIsAwayError):
+        asyncio.run(made.write("design it", 100))
+
+
+def test_a_program_kept_as_it_was_designed_is_built_from_its_design_when_gone_on_with(tmp_path, monkeypatch):
+    made = _maker(tmp_path)
+    made.parts = maker.Parts()
+    built = []
+
+    async def built_it():
+        built.append(True)
+
+    monkeypatch.setattr(made, "built", built_it)
+    asyncio.run(made.gone_on_with())
+    assert built == [True]

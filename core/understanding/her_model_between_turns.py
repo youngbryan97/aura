@@ -131,10 +131,13 @@ async def _on_the_lane(asked: str, max_tokens: int, *, so_far: str = "", held: l
 
     def how_it_ended(text: str | None = "") -> str:
         said = str((ended.get("surface_control_receipt") or {}).get("generation_stop_reason") or "")
-        # Nothing back and its time gone is its time running out, whatever else says so or does not: not her model being away.
-        # LIVE 29 November 2026 a design written under its decoder's hold at 7.9 tokens a second, where 33 were reckoned, was cut
-        # at 1,829 tokens by its deadline, came back as nothing, and the request was made again from the beginning.
-        return said or ("deadline_exceeded" if not str(text or "").strip() and time.monotonic() - began >= 0.95 * seconds else "")
+        # Nothing back and its time gone is its time running out, whatever the receipt says ("abandoned_generation_deadline", or
+        # nothing at all): not her model being away. LIVE 29 November 2026 a design written under its decoder's hold at 7.9
+        # tokens a second, where 33 were reckoned, was cut at 1,829 tokens by its deadline, came back as nothing, and the request
+        # was made again from the beginning; at 18:48 the same, at 4.0 tokens a second, with a receipt that said something else.
+        if not str(text or "").strip() and (time.monotonic() - began >= 0.95 * seconds or "deadline" in said):
+            return "deadline_exceeded"
+        return said
 
     try:
         if work is None:

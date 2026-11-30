@@ -108,7 +108,7 @@ async def test_an_answer_its_time_ran_out_on_is_asked_again_with_twice_the_time_
             self.asked.append((prompt, how))
             text = self.said.pop(0)[0]
             clock.now += how["timeout"] if not text else 1.0  # nothing back, and all its time gone
-            how["_generation_result_sink"]["surface_control_receipt"] = {"generation_stop_reason": ""}
+            how["_generation_result_sink"]["surface_control_receipt"] = {"generation_stop_reason": "" if text else "abandoned_generation_deadline"}
             return text
 
     lane.client = Slow(("", ""), ('{"one": 1, "two": 2}', "eos"))

@@ -125,6 +125,15 @@ def _script(body: str) -> str:
 _TYPED = re.compile(r"""\.type\(\s*(["'`])((?:(?!\1).){1,80})\1\s*,\s*(["'`])((?:(?!\3).){0,200})\3\s*\)""")
 
 
+#: A test working a control by its label: t.click("Add Word"), t.type("Title", ...), t.choose("Status", ...), t.enter("Search").
+_WORKED_BY = re.compile(r"""\.(?:click|type|choose|enter)\(\s*(["'`])((?:(?!\1).){1,80})\1""")
+
+
+def labels_worked(tests: str) -> list[str]:
+    """The labels a program's own tests find its controls by, in the order they first use them: what it is to show them as."""
+    return list(dict.fromkeys(match.group(2).strip() for match in _WORKED_BY.finditer(str(tests or "")) if match.group(2).strip()))
+
+
 def typed_in(tests: str) -> dict[str, list[str]]:
     """What a program's own tests type into each of its fields, by the field's label: what a person would put in it, as its
     tests know it. The checks of any program fill its fields with these first. LIVE 28 November 2026 a run tracker's time
