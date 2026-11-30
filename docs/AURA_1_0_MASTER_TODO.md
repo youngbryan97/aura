@@ -8849,6 +8849,10 @@ needs her 27B free (her app down, or her app's own influence trials).
       And a failing test of an app now says under which headings each thing it looked for is shown. The planner's two tests
       read: "shrimp" under Guests and Dishes, which is the test looking too widely; "peanuts" under Dietary Conflicts,
       Guests, Dishes and Shopping List after its dish was let go of, which is the program.
+    - 30 November, 01:30, where a go-on's time goes, from her own record of the planner's 31 minutes: looking at it as
+      somebody using it would, 11.4; mending, 6.6; reading tests again, 3.8; small edits, 3.5; the rest under 1.1 each. Her
+      eyes take 9.7 s a screen (the median of 24), five screens an app; her model a little over a minute a comparison. Her eyes now read the
+      next look's screens while her model compares this one: the same looks, compared in the same order, to the same end.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her

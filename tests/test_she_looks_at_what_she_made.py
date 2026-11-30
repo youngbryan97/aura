@@ -389,9 +389,10 @@ def test_a_program_with_no_look_of_its_own_is_shown_to_her_in_looks_unlike_each_
     made.design.look.ground = ""
     shown, verdicts = [], iter([False, True, False])
 
-    async def screens():
-        shown.append(made.design.look.model_copy())
-        return [Shot("as it opens", "", f"seen in {made.design.look.ground or 'grey and white'}")]
+    async def screens(design=None):
+        look = (design or made.design).look
+        shown.append(look.model_copy())
+        return [Shot("as it opens", "", f"seen in {look.ground or 'grey and white'}")]
 
     async def asked(prompt, schema, n, **_how):
         return Compared(better=next(verdicts), thinks="It suits a cookbook.") if schema is Compared else HerView(thinks="Fine as it is.")
@@ -431,3 +432,43 @@ def test_what_is_wrong_now_and_what_will_be_so_are_said_apart_and_only_what_will
     assert built[0] == ["where there are no dishes it says so, with what to do"]
     assert "an empty list is a blank page" not in [r.says for r in made.design.rules]
     assert "now" in AChange.model_json_schema()["properties"] and "What will be so once it is changed" in AChange.model_json_schema()["properties"]["change"]["description"]
+
+
+def test_her_eyes_read_the_next_look_while_her_model_compares_this_one(tmp_path, monkeypatch):
+    """MEASURED 30 November 2026: a dinner planner's looks took 11 of its 31 minutes, her eyes 9.7 s a screen and her model a
+    little over a minute a comparison, one after the other. The same looks are compared, in the same order, to the same end."""
+    from core.making import maker
+    from core.understanding.workbench import Work
+
+    happened = []
+    made = maker._Maker("Dishes to cook, please", ask=None, write=None, work=Work("w", "dishes"), folder=tmp_path, browser=None)
+    made.design = _dishes()
+
+    async def screens(design=None):
+        ground = (design or made.design).look.ground
+        happened.append(("eyes", ground))
+        await asyncio.sleep(0.05)
+        happened.append(("seen", ground))
+        return [Shot(f"as it opens in {ground}", "", f"seen in {ground}")]
+
+    async def compared(before, after, view, **_how):
+        happened.append(("comparing", after[0].seen))
+        await asyncio.sleep(0.05)
+        happened.append(("compared", after[0].seen))
+        # The second look is the better made, and no other.
+        return Compared(better=after[0].seen == second, thinks="")
+
+    async def kept():
+        return tmp_path
+
+    from core.making.design import diverse_looks
+
+    grounds = [look.ground for look in diverse_looks(made.design.look, made.design.name, her_view.CHANGES - 1)]
+    second = f"seen in {grounds[1]}"
+    made._screens, made.kept = screens, kept
+    monkeypatch.setattr(her_view, "compared", compared)
+    shots = asyncio.run(made._a_look_by_her_eyes([Shot("as it opens", "", "seen as it was")]))
+    assert made.design.look.ground == grounds[1] and shots[0].seen == second, "the look she thought better is the one kept"
+    assert [ground for what, ground in happened if what == "comparing"] == [f"seen in {g}" for g in grounds], "each compared, in order"
+    assert happened.index(("eyes", grounds[1])) < happened.index(("compared", f"seen in {grounds[0]}")), \
+        "the next look is being seen while this one is compared"

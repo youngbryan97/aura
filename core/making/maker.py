@@ -1491,14 +1491,15 @@ class _Maker:
                     self.parts, self.trial, before = parts, trial, after
         self.trial.generic.append(Result("nothing in it overlaps, is cut off or is hard to read", not before, "; ".join(before)[:400]))
 
-    async def _screens(self) -> list[Any]:
-        """What it looks like, as her eyes see it."""
+    async def _screens(self, design: Design | None = None) -> list[Any]:
+        """What it looks like, as her eyes see it; ``design`` is it with another look, where it is not the one it has."""
         from core.making.her_view import as_she_saw_it, looked_at
         from core.making.pictures import as_data
 
-        assert self.design is not None
-        pictures = await asyncio.to_thread(as_data, self.folder, self.design)
-        return await as_she_saw_it(await looked_at(self.design, self.parts.code(), self.parts.tests, self.browser, pictures=pictures), self.eyes)
+        design = design or self.design
+        assert design is not None
+        pictures = await asyncio.to_thread(as_data, self.folder, design)
+        return await as_she_saw_it(await looked_at(design, self.parts.code(), self.parts.tests, self.browser, pictures=pictures), self.eyes)
 
     def her_own(self) -> set[str]:
         """The rules of it that were hers, from what she would change of it as she looked at it, and not anybody's asking."""
@@ -1664,16 +1665,30 @@ class _Maker:
         design = self.design
         assert design is not None
         mine, shots = design.look, before
-        # As many as she makes changes of one look of hers, less the one it has (core/making/her_view.py, CHANGES).
-        for look in diverse_looks(design.look, design.name, CHANGES - 1):
-            design.look = look.model_copy(update={"palette": mine.palette, "scene": mine.scene})
-            seen = await self._screens()
-            verdict = await compared(shots, seen, HerView(thinks="", would_change=[AChange(change=f"it is given another look: {described(look)}")]),
-                                     ask=self.ask, write=self.write, how=self.thinking) if seen else None
-            if verdict is not None and verdict.better:
-                mine, shots = design.look, seen
-                self.work.says(f"Of two looks I would give it, I thought this one better made: {described(look)}. {verdict.thinks}")
-            design.look = mine
+        # As many as she makes changes of one look of hers, less the one it has (core/making/her_view.py, CHANGES); each with the
+        # palette and scene of the one it has.
+        looks = [(look, look.model_copy(update={"palette": mine.palette, "scene": mine.scene})) for look in diverse_looks(design.look, design.name, CHANGES - 1)]
+        # Her eyes read the next look's screens while her model compares this one: they are two workers, and what each look shows
+        # does not wait on which was better. MEASURED 30 November 2026: 9.7 s of her eyes a screen (the median of 24), five screens of an app a
+        # look, and a little over a minute of her model for each comparison.
+        def ahead_of(at: int) -> asyncio.Task[list[Any]] | None:
+            return asyncio.create_task(self._screens(design.model_copy(update={"look": looks[at][1]}))) if at < len(looks) else None
+
+        ahead = ahead_of(0)
+        try:
+            for at, (look, given) in enumerate(looks):
+                assert ahead is not None
+                seen = await ahead
+                ahead = ahead_of(at + 1)
+                verdict = await compared(shots, seen, HerView(thinks="", would_change=[AChange(change=f"it is given another look: {described(look)}")]),
+                                         ask=self.ask, write=self.write, how=self.thinking) if seen else None
+                if verdict is not None and verdict.better:
+                    mine, shots = given, seen
+                    self.work.says(f"Of two looks I would give it, I thought this one better made: {described(look)}. {verdict.thinks}")
+        finally:
+            if ahead is not None and not ahead.done():
+                ahead.cancel()
+        design.look = mine
         if mine.ground:
             self.work.happened("her_view", thinks=f"A look of its own: {described(mine)}", verdict="kept")
             await self.kept()
