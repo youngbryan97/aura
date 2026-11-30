@@ -8935,6 +8935,15 @@ needs her 27B free (her app down, or her app's own influence trials).
     part says so. Her reader of words holds what would end it against every pass, and what will be so against what the steps
     came to at the end. A step that comes to nothing twice has her think it over: as it is, with changed steps from here, or
     no further. Left: one formed, pursued and ended, live.
+  - 29 November: asked of her model, setting out had come to nothing four times, so it begins from what she has measured
+    (`core/agency/bettering_herself.py`, `tests/test_she_sets_out_to_better_what_she_measured.py`). Where an act of hers
+    gets nowhere more often than not, or her work keeps failing one way, beyond chance, her whole mind decides which she
+    sets out to better. Its steps are a change for whatever makes it happen most, then waiting until it can be told.
+    Better beyond chance, it is done. As it was beyond chance, or with nothing changed, its steps go on to the next
+    cause, and with none left it is ended. No model is asked for any of it. What was measured by the worth of an act is
+    measured by whether it got anywhere: an act that did a fifth of what was left was worth -0.6, as one that failed is.
+    That day 17 of 23 tries at going on with what people asked got nowhere, the one sort of act that fell short. Left
+    as before: one formed, pursued and ended, live.
 
 ## Live session 2026-09-07: what the runtime showed
 

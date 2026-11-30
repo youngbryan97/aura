@@ -340,8 +340,14 @@ def _milestones(steps: list[tuple[int, AStep]], first: int = 0) -> list[Mileston
 
 
 async def set_out(hers: HerOwnTime, thinks: Thinks, *, ledger: ProjectLedger | None = None, bears_out: BearsOut | None = None) -> CameOf:
-    """Ask herself whether there is something she wants to bring about over days, and if there is, set out on it."""
+    """Set out on something over days: to better what she has measured she falls short in, where there is anything, and
+    otherwise to bring about something she wants, where she is asked and there is."""
+    from core.agency.bettering_herself import set_out_to_better
+
     ledger = ledger or get_ledger()
+    bettering = await set_out_to_better(hers, ledger)
+    if bettering is not None:
+        return bettering
     bears_out = bears_out or _her_reader()
     facts = await asyncio.to_thread(what_she_has_to_go_on, hers, ledger)
     read = await thinks(facts, THE_QUESTION, WhatSheSetsOut)
@@ -438,7 +444,8 @@ async def take_a_step(project_id: str, milestone_id: str, doers: Doers, *, ledge
                                  came=[*milestone.came, came.what][-KEPT_CAME:])
         if stands == DONE:
             ledger.complete_milestone(project_id, milestone_id, artifacts=[shown or came.what])
-        ending = _not_worth_it_now(project, f"{came.what} {shown}", bears_out)
+        # One set out on from what she measured is ended by what is measured (core/agency/bettering_herself.py).
+        ending = "" if project.measured else _not_worth_it_now(project, f"{came.what} {shown}", bears_out)
         if ending:
             ledger.revise(project_id, reason=ending, diff={"to_think_over": ending})
 
@@ -560,6 +567,12 @@ async def objectives_of_hers(hers: HerOwnTime, doers: Doers, thinks: Thinks, *, 
     nothing stands, setting out on something, if there is something she wants to."""
     ledger = ledger or get_ledger()
     project = standing(ledger)
+    if project is not None and project.measured:
+        # By what has come since, and with no model asked, it may be done, or its steps changed, or ended.
+        from core.agency.bettering_herself import settled
+
+        if await asyncio.to_thread(settled, project, hers, ledger):
+            project = standing(ledger)
     want = {"competence": doers.asking("competence"), "curiosity": doers.asking("curiosity")}
     if project is None:
         ended = _ended(ledger)
@@ -571,11 +584,12 @@ async def objectives_of_hers(hers: HerOwnTime, doers: Doers, thinks: Thinks, *, 
     pid, of_it = project.project_id, f"what she set out to do, {_short(project.thesis, 80)}"
     finished = sum(1 for m in project.milestones if m.completed_at is not None)
     known = {"done": finished / max(1, len(project.milestones)), "revised": len(project.revisions) / (len(project.revisions) + 2.0)}
-    why_now = _to_think_over(project)
+    # What was set out on from what she measured is settled by measuring it, above.
+    why_now = "" if project.measured else _to_think_over(project)
     if why_now:
         return [Option(f"objective:{pid}:over", "objective", f"think over {of_it}", why_now, known=known, drives=want,
                        cost_s=doers.cost_s.get("objective", 240.0), does=lambda: go_on_or_not(pid, thinks, why_now, ledger=ledger, bears_out=bears_out))]
-    if not _open(project):
+    if not _open(project) and not project.measured:
         return [Option(f"objective:{pid}:end", "objective", f"see whether {of_it} is so", "every step of it is taken", known=known, drives=want,
                        cost_s=doers.cost_s.get("objective", 240.0), does=lambda: see_whether_it_is_so(pid, thinks, ledger=ledger, bears_out=bears_out))]
     out: list[Option] = []

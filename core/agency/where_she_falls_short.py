@@ -6,36 +6,39 @@ wanted to bring about? It was asked four times by 29 November 2026, and each cam
 
 What she could set out to bring about is read here from what came of what she did, with no model asked:
 
-- A sort of act of hers that comes to little and is not getting better. Every act she chooses on her own time is kept
-  with what came of it (core/agency/what_she_does_next.py), where nothing in particular is 0. A sort falls short where
-  its outcomes are below that beyond chance, and its later outcomes are not better than its earlier ones beyond chance.
-  One that is getting better already is left to.
+- A sort of act of hers that gets nowhere more often than not, and is not getting better. Every act she chooses on her
+  own time is kept with how far it got (core/agency/what_she_does_next.py). A sort falls short where more than half of
+  its acts got nowhere at all, beyond chance, and its later ones did not do so less often than its earlier ones, beyond
+  chance. One that is getting better already is left to.
 - A way her own work keeps failing: the same stop on goal after goal (core/agency/what_keeps_failing_her.py).
+
+Whether an act got anywhere is what is read, and never what it was worth. Its worth is twice how far it got, less one,
+so an act that did a fifth of what was left of something large comes to -0.6, and by the mean of their worths getting
+somewhere slowly could not be told from getting nowhere.
 
 Each says what it is measured by and where it stands, so it can be told later whether it changed:
 
-- A sort of act is better where what came of it since ranks above what came of it before, beyond chance (Mann and
-  Whitney's test). Outcomes are cut off at -1 and many are alike, so what is read is their order and their sign, never
-  their spread: by a t-test, three outcomes of about -1.00 said a sort of act fell short.
+- A sort of act is better where those since got nowhere less often than those before, beyond chance (Fisher's exact
+  test, which is right for as few as there are).
 - A way of failing has stopped where as many goals as have gone by without it would be unlikely, were it as common as
   it was: (1 - share) to the power of that many.
 
-What is lost to each a day is how far short it falls, times how often that happens: in worth for a sort of act, and in
-goals stopped for a way of failing. The two are not the same unit, and one is never ranked against the other by it.
-Measured on
-29 November 2026, going on with what people asked was the one sort of act that fell short without getting better (22
-outcomes, a mean of -0.68, -0.70 in the first half and -0.66 in the second), while her goals, what she looked into and
-what she made were all getting better.
+What is lost to each a day is how many times it happens, for both: acts that got nowhere, and goals stopped.
+
+Measured on 29 November 2026, going on with what people asked was the one sort of act that fell short: 17 of 23 got
+nowhere, 9 of the first 11 and 8 of the last 12. Finding out got nowhere 6 times in 10, 5 of the first 5 and 1 of the
+last 5. Her goals did 4 times in 20, all of them in the first 10.
 """
 from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Any
 
 __all__ = ["NOT_HERS_TO_BETTER", "Outcome", "Shortfall", "WRONG", "acts_that_fall_short", "has_improved", "has_stopped",
-           "outcomes_of", "ways_that_fall_short"]
+           "mostly", "outcomes_of", "ways_that_fall_short"]
 
 #: The chance of calling a difference real that is not: the conventional level.
 WRONG = 0.05
@@ -46,60 +49,63 @@ _DAY_S = 86400.0
 
 @dataclass(frozen=True)
 class Outcome:
-    """What one act came to: when, of what sort, and its worth, -1 to 1, where nothing in particular is 0."""
+    """What one act came to: when, of what sort, and whether it got nowhere at all."""
 
     at: float
     kind: str
-    worth: float
+    nowhere: bool
 
 
 @dataclass(frozen=True)
 class Shortfall:
-    """Something of hers that comes to less than it could, and what it is measured by."""
+    """Something of hers that fails more than it should, and what it is measured by."""
 
     #: ``act:<sort>`` or ``way:<how>``: the same words each time, so it is one shortfall however often it is read.
     key: str
-    #: How it is measured: "act" by what its outcomes come to, "way" by how many goals it stops.
+    #: How it is measured: "act" by how often it gets nowhere, "way" by how many goals it stops.
     measure: str
     #: What it is of: the sort of act, or the way of failing.
     of: str
-    #: Where it stands: the mean outcome of a sort of act, or the share of her goals a way of failing stopped.
+    #: Where it stands: the share of acts of the sort that got nowhere, or of her goals a way of failing stopped.
     stands: float
-    #: How many outcomes, or goals, say so.
+    #: How many acts, or goals, say so.
     said_by: int
-    #: How much is lost to it a day, in the unit of its measure: worth for "act", goals stopped for "way".
+    #: How many times it happens a day.
     lost_a_day: float
 
 
 def outcomes_of(choices: Iterable[Any]) -> list[Outcome]:
-    """What came of her choices, oldest first. One put down, or whose outcome was never read, says nothing of its sort."""
+    """What came of her choices, oldest first. One put down, one whose outcome was never read, and one where she was
+    asked and chose to do nothing, say nothing of how far that sort of act gets."""
     out = []
     for chosen in choices:
-        worth = getattr(chosen, "reward", None)
-        if worth is None or math.isnan(float(worth)):
+        came = getattr(chosen, "came", None) or {}
+        got = came.get("got")
+        if getattr(chosen, "reward", None) is None or got is None or math.isnan(float(got)) or came.get("put_down") or came.get("declined"):
             continue
-        out.append(Outcome(float(chosen.at), str(chosen.kind), float(worth)))
+        out.append(Outcome(float(chosen.at), str(chosen.kind), float(got) <= 0.0))
     return sorted(out, key=lambda outcome: outcome.at)
 
 
-def _mean(values: Sequence[float]) -> float:
-    return sum(values) / len(values)
+def mostly(happened: int, of: int) -> bool:
+    """Whether something happens more often than not, beyond chance, by the exact sign test: how often as many of them
+    would, were it as likely as not. Five of five is the fewest that can say so."""
+    return of > 0 and sum(math.comb(of, k) for k in range(happened, of + 1)) / 2.0 ** of < WRONG
 
 
-def _below_nothing(values: Sequence[float]) -> bool:
-    """Whether outcomes are below nothing in particular beyond chance, by the exact sign test: how often as many of them
-    would fall below 0, were above and below as likely. Five below and none above is the fewest that can say so."""
-    below, told = sum(value < 0.0 for value in values), sum(value != 0.0 for value in values)
-    return told > 0 and sum(math.comb(told, k) for k in range(below, told + 1)) / 2.0 ** told < WRONG
+def has_improved(before: Sequence[bool], since: Sequence[bool]) -> bool:
+    """Whether acts since got nowhere less often than acts before, beyond chance (Fisher's exact test). Each is whether
+    one got nowhere.
 
-
-def has_improved(before: Sequence[float], since: Sequence[float]) -> bool:
-    """Whether what came since ranks above what came before, beyond chance (Mann and Whitney's test)."""
-    if not before or not since or len({*before, *since}) == 1:
+    Worked out in whole numbers: of all the ways the acts that got nowhere could fall among them, how many leave as few
+    or fewer since. Two good ones after 19 of 23 that got nowhere is one way in twenty exactly, which is not beyond
+    chance. In floating point it came to a little less, and two would have been enough to be done on.
+    """
+    if not before or not since:
         return False
-    from scipy.stats import mannwhitneyu
-
-    return float(mannwhitneyu(since, before, alternative="greater").pvalue) < WRONG
+    nowhere, total, after = sum(before) + sum(since), len(before) + len(since), len(since)
+    as_few = sum(math.comb(nowhere, k) * math.comb(total - nowhere, after - k) for k in range(sum(since) + 1))
+    return Fraction(as_few, math.comb(total, after)) < Fraction(str(WRONG))
 
 
 def has_stopped(share: float, gone_by: int) -> bool:
@@ -111,7 +117,7 @@ def has_stopped(share: float, gone_by: int) -> bool:
 
 
 def acts_that_fall_short(outcomes: Iterable[Outcome]) -> list[Shortfall]:
-    """Each sort of act that comes to less than nothing in particular and is not getting better, the most lost first."""
+    """Each sort of act that gets nowhere more often than not and is not getting better, the most often a day first."""
     by_kind: dict[str, list[Outcome]] = {}
     for outcome in outcomes:
         if outcome.kind not in NOT_HERS_TO_BETTER:
@@ -119,18 +125,18 @@ def acts_that_fall_short(outcomes: Iterable[Outcome]) -> list[Shortfall]:
     out = []
     for kind, held in by_kind.items():
         held.sort(key=lambda outcome: outcome.at)
-        worths = [outcome.worth for outcome in held]
-        half = len(worths) // 2
-        if not _below_nothing(worths) or has_improved(worths[:half], worths[half:]):
+        nowhere = [outcome.nowhere for outcome in held]
+        half = len(nowhere) // 2
+        if not mostly(sum(nowhere), len(nowhere)) or has_improved(nowhere[:half], nowhere[half:]):
             continue
-        # Outcomes a day over the time they cover, and over a day where they cover less: a burst is not a rate.
+        # How many a day over the time they cover, and over a day where they cover less: a burst is not a rate.
         days = max(1.0, (held[-1].at - held[0].at) / _DAY_S)
-        out.append(Shortfall(f"act:{kind}", "act", kind, _mean(worths), len(worths), -_mean(worths) * len(worths) / days))
+        out.append(Shortfall(f"act:{kind}", "act", kind, sum(nowhere) / len(nowhere), len(nowhere), sum(nowhere) / days))
     return sorted(out, key=lambda shortfall: -shortfall.lost_a_day)
 
 
 def ways_that_fall_short(records: Iterable[Any]) -> list[Shortfall]:
-    """Each way her work keeps failing, with the share of her goals it stopped, the most lost first."""
+    """Each way her work keeps failing, with the share of her goals it stopped, the most often a day first."""
     from core.agency.what_keeps_failing_her import ways_she_fails
 
     held = list(records)

@@ -122,6 +122,9 @@ class Project:
     left_out: List[Dict[str, Any]] = field(default_factory=list)
     #: Why it is to be thought over before it is gone on with; "" where it is not.
     to_think_over: str = ""
+    #: What it was set out on from, as it was measured, where it was: what is to be better and how that is told
+    #: (core/agency/bettering_herself.py). Empty where it was not.
+    measured: Dict[str, Any] = field(default_factory=dict)
 
     def is_completable(self) -> bool:
         if not self.acceptance_criteria:
@@ -333,6 +336,7 @@ class ProjectLedger:
             formed_from=str(snap.get("formed_from") or ""),
             left_out=list(snap.get("left_out", []) or []),
             to_think_over=str(snap.get("to_think_over") or ""),
+            measured=dict(snap.get("measured") or {}),
         )
 
 
