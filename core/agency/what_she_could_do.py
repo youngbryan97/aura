@@ -93,6 +93,7 @@ def left_unmet(carry_on: Callable[[Any], Awaitable[None]]) -> list[Option]:
     to pass every check and the program needs to be stronger itself". A request counted done with its program holding 35 of
     its 41 checks was never gone on with, and none older than two days was. What a person set aside stays aside."""
     from core.understanding import carrying_out
+    from core.understanding.acts_held import get_acts_held
     from core.understanding.requests_of_her import CUT_SHORT, PARTLY, SET_ASIDE, UNMET, get_requests_of_her
 
     out = []
@@ -108,6 +109,9 @@ def left_unmet(carry_on: Callable[[Any], Awaitable[None]]) -> list[Option]:
             continue
         age = time.time() - (request.changed_at or request.opened_at)
         if age > STILL_WANTED_S and not short:
+            continue
+        # One whose act waits for his word waits with it.
+        if get_acts_held().for_request(request.id) is not None:
             continue
         missing, met = len(request.missing()), sum(1 for p in request.parts if p.stands == "met")
 

@@ -64,6 +64,7 @@ RUNTIME_SHELL_ASSETS = (
     "interface/static/aura.js",
     "interface/static/conversation_visuals.js",
     "interface/static/pasted_text.js",
+    "interface/static/held_acts.js",
     "interface/static/ambient_gradient.js",
     "interface/static/conversation_visuals.css",
     "interface/static/workbench.css",

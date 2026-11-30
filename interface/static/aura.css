@@ -1431,6 +1431,107 @@ main {
 .pasted-note button:focus-visible {
     background: rgba(255, 255, 255, 0.14);
 }
+.held-acts[hidden] {
+    display: none;
+}
+.held-acts {
+    display: grid;
+    gap: 10px;
+    max-height: min(52vh, 560px);
+    margin-bottom: 12px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+.held-act {
+    padding: 14px 16px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.05);
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    color: var(--text);
+}
+.held-act p {
+    margin: 4px 0 0;
+}
+.held-act-head,
+.held-act-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 10px;
+}
+.held-act-head {
+    justify-content: space-between;
+}
+.held-act-head strong {
+    font-size: 0.9375rem;
+    font-weight: 600;
+}
+.held-act-code {
+    color: var(--text-dim);
+}
+.held-act-code code {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    letter-spacing: 0.08em;
+    color: var(--text);
+}
+.held-act-for,
+.held-act-says {
+    color: var(--text-dim);
+}
+.held-act-before {
+    font-weight: 600;
+}
+.held-act-inputs {
+    display: grid;
+    gap: 4px;
+    margin: 12px 0 0;
+}
+.held-act-inputs dt {
+    color: var(--text-dim);
+}
+.held-act-inputs dd {
+    margin: 0 0 6px;
+}
+.held-act-inputs pre {
+    max-height: 220px;
+    margin: 0;
+    padding: 8px 10px;
+    overflow: auto;
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.28);
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 0.75rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    unicode-bidi: plaintext;
+}
+.held-act-foot {
+    margin-top: 12px;
+}
+.held-act-says {
+    flex: 1 1 14rem;
+}
+.held-act-foot button {
+    padding: 7px 14px;
+    border: none;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.07);
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+}
+.held-act-foot button:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.14);
+}
+.held-act-foot button:focus-visible {
+    outline: 2px solid var(--text-dim);
+    outline-offset: 2px;
+}
+.held-act-foot button:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
 .attachment-chip {
     display: inline-flex;
     align-items: center;

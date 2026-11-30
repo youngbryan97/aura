@@ -1,0 +1,218 @@
+"""Acts of hers that wait for Bryan's word: each kept exactly as she would do it, and not done until he says.
+
+Where what she said she would do came from words that may not be only his, such as text that was pasted, she may not use
+his screen or reach outside the Mac for it. Bryan, 29 November 2026: "for anything else, ask permission". So an act
+beyond what she may do is held: the skill, and every input of it, as they were when she chose them.
+
+- What is held is what is done. An act is known by its digest, over the skill and all its inputs. He is shown that act,
+  his yes names its digest, and it is taken once. Changed in any way it is another act, and waits for another yes.
+- Nothing anybody says is an answer. A request that waits for one takes the next thing asked for as a yes
+  (core/understanding/taking_up.py), and an act here waits for the owner at the Mac
+  (core/capabilities/the_owner_confirms.py).
+- It is kept across a restart. One that was being done as she was closed is not done again: it may have been done.
+
+Its inputs can hold anybody's words. They are kept with her other records and shown to him, and none is in her log.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+import secrets
+import time
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+from core.runtime.errors import record_degradation
+from core.runtime.lockdep import checked_lock
+
+logger = logging.getLogger("Aura.Understanding.ActsHeld")
+
+__all__ = ["DENIED", "DOING", "DONE", "FAILED", "ActsHeld", "HeldAct", "NOT_ASKED_FOR", "UNKNOWN", "WAITS", "digest_of",
+           "get_acts_held"]
+
+#: What he is not asked for here. Probing a network can be probing somebody else's, and which networks are his is not
+#: known yet (core/executive/her_own_passes.py NOT_IN_HIS_YES, which a test holds equal to this).
+NOT_ASKED_FOR = frozenset({"network_ops", "network_recon"})
+
+#: How an act stands. ``UNKNOWN`` is one that was being done when she was closed, which may or may not have been done.
+WAITS, DOING, DONE, FAILED, DENIED, UNKNOWN = "waits", "doing", "done", "failed", "denied", "unknown"
+#: How many that no longer wait are kept, the latest last.
+KEPT = 50
+
+
+def digest_of(skill: str, params: Mapping[str, Any]) -> str:
+    """What an act is known by: its skill and every input of it. ValueError or TypeError where an input cannot be
+    written as it is, since what cannot be shown whole cannot be said yes to."""
+    written = json.dumps({"skill": skill, "params": dict(params)}, sort_keys=True, ensure_ascii=False, allow_nan=False)
+    return hashlib.sha256(written.encode("utf-8")).hexdigest()
+
+
+@dataclass
+class HeldAct:
+    """One act, as she would do it."""
+
+    id: str
+    skill: str
+    params: dict[str, Any]
+    digest: str
+    #: What the skill says it is for, and the most this use of it does (core/skills/action_scope.py).
+    what_for: str = ""
+    scope: str = ""
+    #: The request it is for.
+    request_id: str = ""
+    at: float = field(default_factory=time.time)
+    stands: str = WAITS
+
+    @property
+    def code(self) -> str:
+        """A short form of its digest, on its card and in the system's window, so that the two can be seen to be of one act."""
+        return self.digest[:6].upper()
+
+    def __str__(self) -> str:
+        return f"{self.skill} waits for their word"
+
+
+class ActsHeld:
+    """The acts that wait, and the last of those that no longer do."""
+
+    def __init__(self, path: Path | None = None) -> None:
+        self._path, self._loaded = path, False
+        self._held: dict[str, HeldAct] = {}
+        self._lock = checked_lock("understanding.acts_held")
+
+    def _where(self) -> Path:
+        if self._path is None:
+            from core.runtime.state_ownership import state_root
+
+            self._path = Path(state_root()) / "data" / "understanding" / "acts_held.json"
+        return self._path
+
+    def _load(self) -> None:
+        if self._loaded:
+            return
+        self._loaded = True
+        path = self._where()
+        if not path.is_file():
+            return
+        try:
+            for row in json.loads(path.read_text(encoding="utf-8")).get("acts") or []:
+                act = HeldAct(**{name: value for name, value in row.items() if name in HeldAct.__dataclass_fields__})
+                if act.digest != digest_of(act.skill, act.params):
+                    # It is not the act it was held as.
+                    logger.warning("a held act is not as it was kept, so it is not held any more (%s)", act.skill)
+                    continue
+                if act.stands == DOING:
+                    act.stands = UNKNOWN
+                self._held[act.id] = act
+        except (OSError, TypeError, ValueError, AttributeError) as exc:
+            record_degradation("acts_held", exc, severity="warning", action="the acts that waited for his word are not held")
+
+    def _keep(self) -> None:
+        """Written before what it says is acted on, so it is so after a restart as well."""
+        from core.rebuilding.her_build_writes import governed
+
+        over = [act for act in self._held.values() if act.stands not in (WAITS, DOING)]
+        for act in over[:-KEPT]:
+            del self._held[act.id]
+        written = json.dumps({"acts": [asdict(act) for act in self._held.values()]}, ensure_ascii=False)
+        governed("ensure_directory", self._where().parent, source="understanding.acts_held")
+        governed("write_text", self._where(), written, source="understanding.acts_held")
+
+    def _hold(self, skill: str, params: Mapping[str, Any], what_for: str, scope: str, request_id: str) -> HeldAct:
+        # A copy of its own: what is held cannot be changed by whoever made it.
+        own = json.loads(json.dumps(dict(params), allow_nan=False))
+        digest = digest_of(skill, own)
+        with self._lock:
+            self._load()
+            same = next((act for act in self._held.values() if act.digest == digest and act.request_id == request_id and act.stands == WAITS), None)
+            if same is not None:
+                return same
+            act = HeldAct(secrets.token_hex(8), skill, own, digest, what_for, scope, request_id)
+            self._held[act.id] = act
+            self._keep()
+        logger.info("an act waits for his word: %s (%s)", skill, scope)
+        return act
+
+    async def hold(self, skill: str, params: Mapping[str, Any], *, what_for: str = "", scope: str = "",
+                   request_id: str = "") -> HeldAct | None:
+        """Hold an act, exactly as it is. The same one for the same request is held once. None where it cannot be asked
+        for, or cannot be shown whole."""
+        if skill in NOT_ASKED_FOR:
+            logger.info("%s is not something that can be asked for here", skill)
+            return None
+        try:
+            return await asyncio.to_thread(self._hold, skill, params, what_for, scope, request_id)
+        except (TypeError, ValueError) as why:
+            logger.info("an act that cannot be shown whole is not held: %s (%s)", skill, type(why).__name__)
+            return None
+
+    def for_request(self, request_id: str) -> HeldAct | None:
+        """The act a request waits on, or is having done now; None where it waits on none. Not on the event loop."""
+        with self._lock:
+            self._load()
+            return next((act for act in self._held.values() if request_id and act.request_id == request_id
+                         and act.stands in (WAITS, DOING)), None)
+
+    def waiting(self) -> list[HeldAct]:
+        """Those that wait, the oldest first. Not on the event loop."""
+        with self._lock:
+            self._load()
+            return [act for act in self._held.values() if act.stands == WAITS]
+
+    def get(self, act_id: str) -> HeldAct | None:
+        """One of them. Not on the event loop."""
+        with self._lock:
+            self._load()
+            return self._held.get(act_id)
+
+    def before(self, act: HeldAct) -> str:
+        """How the last act just like this one, for the same request, stands; "" where there was none. One that was being
+        done when she was closed may have been done. Not on the event loop."""
+        with self._lock:
+            self._load()
+            same = [one for one in self._held.values() if one.id != act.id and one.digest == act.digest
+                    and one.request_id == act.request_id]
+            return max(same, key=lambda one: one.at).stands if same else ""
+
+    def _moved(self, act_id: str, digest: str, was: str, now: str) -> HeldAct | None:
+        with self._lock:
+            self._load()
+            act = self._held.get(act_id)
+            if act is None or act.stands != was or not secrets.compare_digest(act.digest, str(digest)) or act.digest != digest_of(act.skill, act.params):
+                return None
+            act.stands = now
+            try:
+                self._keep()
+            except Exception:
+                # What could not be kept did not happen: were it done, it could be done again after a restart.
+                act.stands = was
+                raise
+            return act
+
+    async def take(self, act_id: str, digest: str) -> HeldAct | None:
+        """The act, to be done now and only this once; None where it does not wait, or is not the act ``digest`` names."""
+        return await asyncio.to_thread(self._moved, act_id, digest, WAITS, DOING)
+
+    async def deny(self, act_id: str, digest: str) -> HeldAct | None:
+        """The act, never to be done; None where it does not wait, or is not the act ``digest`` names."""
+        return await asyncio.to_thread(self._moved, act_id, digest, WAITS, DENIED)
+
+    async def came(self, act: HeldAct, done: bool) -> None:
+        """What came of an act that was taken."""
+        await asyncio.to_thread(self._moved, act.id, act.digest, DOING, DONE if done else FAILED)
+
+
+_HELD: ActsHeld | None = None
+_HELD_LOCK = checked_lock("understanding.acts_held.singleton")
+
+
+def get_acts_held() -> ActsHeld:
+    global _HELD
+    with _HELD_LOCK:
+        if _HELD is None:
+            _HELD = ActsHeld()
+        return _HELD

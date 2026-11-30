@@ -72,6 +72,10 @@ class Concern:
     #: (core/executive/her_own_passes.py, HIS_YES_GRANT): only where every word of it is his or hers. What a page, a file,
     #: a message or anybody else says is never him asking, so it is not unless what raises the concern says so.
     with_his_yes: bool = False
+    #: Holds an act beyond ``no_more_than`` for Bryan to say yes or no to, where what raises the concern has a way to ask
+    #: him: given the skill, every input of it, what it is for and the most this use of it does. What it gives back
+    #: stands for the act, which has not been done. None where it cannot be asked for, and it is refused.
+    hold: Callable[[str, Mapping[str, Any], str, str], Awaitable[Any]] | None = None
 
 
 @dataclass(frozen=True)
@@ -132,9 +136,14 @@ def her_ways(concern: Concern, offered: tuple[AWay, ...] = ()) -> list[AWay]:
         for name, meta in skills.items():
             description = str(getattr(meta, "description", "") or "").strip()
             if (getattr(meta, "enabled", True) and description and name not in {w.name for w in ways}
-                    and _can_stay_within(meta, concern.no_more_than)):
+                    and _can_stay_within(meta, _most_there_is(concern))):
                 ways.append(AWay(str(name), description, _a_skill(str(name))))
     return ways
+
+
+def _most_there_is(concern: Concern) -> str:
+    """The most a skill may do for a concern, with what Bryan can be asked for where he can be."""
+    return MOST_ASKED_FOR if concern.no_more_than and concern.hold is not None else concern.no_more_than
 
 
 def _can_stay_within(meta: Any, most: str) -> bool:
@@ -165,6 +174,22 @@ def _stays_within(meta: Any, params: Mapping[str, Any], most: str) -> bool:
         return False
 
 
+def _does(meta: Any, params: Mapping[str, Any]) -> str:
+    """The most this use of a skill does, by its effect scope; "unknown" where that cannot be told."""
+    from core.skills.action_scope import action_effect_scope, declared_action_name, resolve_skill_target
+
+    try:
+        target = resolve_skill_target(meta)
+        return str(action_effect_scope(target, declared_action_name(target, dict(params)),
+                                       str(getattr(meta, "effect_scope", "") or "unknown")) or "unknown")
+    except _UNTOLD:
+        return "unknown"
+
+
+#: The most Bryan can be asked for: his screen, and what is outside the Mac. What changes the system, and what cannot be
+#: told, is refused.
+MOST_ASKED_FOR = "external_io"
+
 _UNTOLD = (AttributeError, ImportError, KeyError, TypeError, ValueError)
 
 
@@ -189,14 +214,34 @@ def _a_skill(name: str) -> Callable[[Concern], Awaitable[Any]]:
                 return None
             params = dict(filled.model_dump())
         if not _stays_within(meta, params, concern.no_more_than):
+            if concern.hold is not None and _stays_within(meta, params, MOST_ASKED_FOR):
+                return await concern.hold(name, params, str(meta.description or ""), _does(meta, params))
             logger.info("%s was not used: it would do more than it may for %s", name, concern.kind)
             return None
-        origin = WITH_HIS_YES if concern.with_his_yes else ON_HER_OWN
-        return await engine.execute(name, params, {"origin": origin, "source": "invoking_herself",
-                                                   **({"authorised_effect_scope": concern.no_more_than} if concern.no_more_than else {}),
-                                                   "objective": concern.what[:300]})
+        return await _used(name, params, origin=WITH_HIS_YES if concern.with_his_yes else ON_HER_OWN,
+                           no_more_than=concern.no_more_than, toward=concern.what[:300])
 
     return use
+
+
+async def _used(name: str, params: Mapping[str, Any], *, origin: str, no_more_than: str, toward: str) -> Any:
+    """One use of a skill, through her capability engine, where her Will, her permissions and the grants decide."""
+    return await _engine().execute(name, dict(params), {"origin": origin, "source": "invoking_herself",
+                                                        **({"authorised_effect_scope": no_more_than} if no_more_than else {}),
+                                                        "objective": toward})
+
+
+async def do_as_held(skill: str, params: Mapping[str, Any], *, no_more_than: str) -> Any:
+    """A use of a skill he said yes to himself, with every input as he was shown it, and no more than he was shown it
+    does. It is used as anything she turns to with his yes is. None where the skill is not hers to use now, or this use
+    of it would do more than that, as it can where its code has changed since."""
+    engine = _engine()
+    skills = getattr(engine, "skills", None) if engine is not None else None
+    meta = skills.get(skill) if isinstance(skills, Mapping) else None
+    if meta is None or not getattr(meta, "enabled", True) or not no_more_than or not _stays_within(meta, params, no_more_than):
+        logger.info("%s is not used as it was held: it is not hers to use now, or would do more than was shown", skill)
+        return None
+    return await _used(skill, params, origin=WITH_HIS_YES, no_more_than=no_more_than, toward="an act he said yes to")
 
 
 def _the_class(meta: Any) -> Any:

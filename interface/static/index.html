@@ -511,6 +511,7 @@
             </div>
 
             <div class="input-area">
+                <div class="held-acts" id="held-acts" aria-live="polite" hidden></div>
                 <div class="attachment-chips" id="attachment-chips" aria-live="polite" hidden></div>
                 <div class="pasted-note" id="pasted-note" role="status" hidden>
                     <span>Includes pasted text, so your standing OK doesn't cover this message.</span>
@@ -1416,6 +1417,7 @@
     <script src="/static/ambient_gradient.js"></script>
     <script src="/static/pasted_text.js"></script>
     <script src="/static/aura.js"></script>
+    <script src="/static/held_acts.js"></script>
     <script src="/static/workbench.js"></script>
     <script>mountWorkbench(document.getElementById('workbench'), {});</script>
     <script src="/static/voice_mode.js"></script>

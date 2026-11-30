@@ -1210,6 +1210,7 @@ from interface.routes import chat as chat_routes
 from interface.routes import dashboard as dashboard_routes
 from interface.routes import devices as devices_routes
 from interface.routes import engineering as engineering_routes
+from interface.routes import held_acts as held_acts_routes
 from interface.routes import her_own_time as her_own_time_routes
 from interface.routes import inner_state as inner_state_routes
 from interface.routes import interaction_signals as interaction_signal_routes
@@ -1252,7 +1253,8 @@ app.include_router(dashboard_routes.router, prefix="/api", tags=["dashboard"])
 app.include_router(dashboard_routes.trace_router, prefix="/api", tags=["trace"])
 app.include_router(settings_routes.router, prefix="/api", tags=["settings"])
 for _routes, _tag in ((multimodal_routes, "multimodal"), (media_routes, "media"), (performance_routes, "performance"),
-                      (mission_control_routes, "mission_control"), (work_routes, "work"), (her_own_time_routes, "her own time")):
+                      (mission_control_routes, "mission_control"), (work_routes, "work"), (her_own_time_routes, "her own time"),
+                      (held_acts_routes, "held acts")):
     app.include_router(_routes.router, prefix="/api", tags=[_tag])
 
 # Full-duplex voice (/ws/voice). Imported late and defensively: the voice

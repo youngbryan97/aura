@@ -14,14 +14,19 @@ across a restart, gone on with after one, and what it comes to is told in the co
 What she turns to is given words of somebody's. Where they are the owner's own, with nothing given with them and
 nothing added since, Bryan's standing yes is for it, and she may use his screen and reach outside the Mac (29 November
 2026). Anybody else's words may hold anybody's, and for them she may do no more than a turn may when a file was asked
-for. What would go beyond either is refused, and her Will and her permissions still decide on what is left. Her log and
-her stream are told only that there was something she had said she would do.
+for. An act beyond that is held for Bryan, exactly as she would do it, and is not done unless he says so of that act at
+the Mac (core/understanding/acts_held.py). While one waits, the request does too: she turns to nothing else for it. What
+goes beyond even what he can be asked for is refused, and her Will and her permissions still decide on what is left. Her
+log and her stream are told only that there was something she had said she would do.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
+from collections.abc import Mapping
 from typing import Any
 
+from core.understanding.acts_held import HeldAct, get_acts_held
 from core.understanding.carrying_out import CameTo, Tell
 from core.understanding.requests_of_her import Part, Request
 
@@ -51,22 +56,41 @@ def _came_back(found: Any) -> tuple[bool, str]:
     return came_back_done(found) and bool(says), says
 
 
+def _it_waits(act: HeldAct, how: str) -> CameTo:
+    """What a request came to whose act waits for his word: nothing yet, and nothing else is tried for it."""
+    return CameTo(how=how, again=False, came_to=f"it waits for their word, with the code {act.code}",
+                  parts=[Part(TASK, "unmet", f"{act.skill} waits for their word, on its card with the code {act.code}")])
+
+
 async def do_what_she_said(request: Request, tell: Tell) -> CameTo:
     """One part of her turned to for what she said she would do, and whether it came back done."""
     from core.cognition.invoking_herself import Concern, came_of, invoked
     from core.understanding.her_model_between_turns import nobody_waiting
+
+    acts = get_acts_held()
+    waits = await asyncio.to_thread(acts.for_request, request.id)
+    if waits is not None:
+        return _it_waits(waits, "it waited for their word")
+
+    async def hold(skill: str, params: Mapping[str, Any], what_for: str, scope: str) -> HeldAct | None:
+        return await acts.hold(skill, params, what_for=what_for, scope=scope, request_id=request.id)
 
     tried = frozenset(one.how.removeprefix(TURNED_TO) for one in request.tries if one.how.startswith(TURNED_TO))
     # Words added since can be somebody else's.
     with_his_yes = request.his and not request.added
     concern = Concern(what=f"They said: {request.whole}\nShe said: {request.told}", kind="something she said she would do",
                       task=TASK, has_s=HAS_S, private=True, with_his_yes=with_his_yes,
-                      no_more_than=NO_MORE_WITH_HIS_YES if with_his_yes else NO_MORE_THAN)
+                      no_more_than=NO_MORE_WITH_HIS_YES if with_his_yes else NO_MORE_THAN,
+                      hold=None if with_his_yes else hold)
     await nobody_waiting()
     turned = await invoked(concern, leaving_out=tried)
     if turned is None:
         return CameTo(how="she turned to nothing", again=False, came_to="nothing in her addresses it",
                       parts=[Part(TASK, "unmet", "she has nothing that does it" if not tried else "nothing else in her does it")])
+    if isinstance(turned.found, HeldAct):
+        # Nothing has come of it, so nothing is told of it yet. It was the way she turned to, and it waits.
+        logger.info("Request %s: %s waits for their word.", request.id, turned.way)
+        return _it_waits(turned.found, f"{TURNED_TO}{turned.way}")
     done, says = _came_back(turned.found)
     came_of(turned, done)
     logger.info("Request %s: she turned to %s, and it %s.", request.id, turned.way, "came back done" if done else "did not come back done")
