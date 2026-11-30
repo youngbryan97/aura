@@ -257,6 +257,15 @@ def _surely_for(name: str, concern: Concern) -> bool:
     return fits is not None and fits[0] == name
 
 
+def form_of(meta: Any) -> type[BaseModel] | None:
+    """The form of what a skill takes; None where it has none."""
+    return next((model for model in (getattr(meta, "input_model", None),
+                                     getattr(getattr(meta, "instance", None), "input_model", None),
+                                     getattr(getattr(meta, "skill_class", None), "input_model", None),
+                                     getattr(_the_class(meta), "input_model", None))
+                 if isinstance(model, type) and issubclass(model, BaseModel)), None)
+
+
 def _a_skill(name: str) -> Callable[[Concern], Awaitable[Any]]:
     async def use(concern: Concern) -> Any:
         from core.rebuilding.her_model import ask_her_model
@@ -264,11 +273,7 @@ def _a_skill(name: str) -> Callable[[Concern], Awaitable[Any]]:
 
         engine = _engine()
         meta = engine.skills[name]
-        form = next((model for model in (getattr(meta, "input_model", None),
-                                         getattr(getattr(meta, "instance", None), "input_model", None),
-                                         getattr(getattr(meta, "skill_class", None), "input_model", None),
-                                         getattr(_the_class(meta), "input_model", None))
-                     if isinstance(model, type) and issubclass(model, BaseModel)), None)
+        form = form_of(meta)
         params: dict[str, Any] = {}
         if form is not None:
             # Her model puts what she is thinking about into the skill's own form. Whether it is used is not asked of it.
@@ -384,6 +389,15 @@ def done_by(took: Sequence[tuple[float, bool]], has_s: float) -> float:
     return 1.0 - still_going
 
 
+def times_taken() -> dict[str, list[tuple[float, bool]]]:
+    """How long each way has taken her, in seconds, and whether it was done then or cut off, the latest last."""
+    from core.runtime.what_she_learned import recall
+
+    # Kept as its seconds alone, before whether it was done was kept with them.
+    return {str(way): [(float(one[0]), bool(one[1])) if isinstance(one, (list, tuple)) else (float(one), True) for one in kept or ()]
+            for way, kept in (recall(KEPT) or {}).items()}
+
+
 def _chance_in_time(way: str, has_s: float) -> float | None:
     """How likely ``way`` is to be done in ``has_s`` seconds, by the times it has taken her that say anything of that:
     (the share done by then, of so many times, + 1) / (times + 2), so a few say little. One cut off sooner says nothing
@@ -392,11 +406,7 @@ def _chance_in_time(way: str, has_s: float) -> float | None:
     Until 29 November 2026 one cut off was counted as done when it was. A way that never came back in ten seconds was
     then taken to come back in eleven.
     """
-    from core.runtime.what_she_learned import recall
-
-    # Kept as its seconds alone, before whether it was done was kept with them.
-    took = [(float(one[0]), bool(one[1])) if isinstance(one, (list, tuple)) else (float(one), True)
-            for one in ((recall(KEPT) or {}).get(way) or [])]
+    took = times_taken().get(way) or []
     say = sum(done or seconds >= has_s for seconds, done in took)
     return (done_by(took, has_s) * say + 1.0) / (say + 2.0) if say else None
 
@@ -570,6 +580,19 @@ def _note_came(task: str, way: str, good: bool) -> None:
         return record
 
     change(CAME_TO, noted)
+
+
+def what_each_came_to() -> dict[str, dict[str, tuple[int, ...]]]:
+    """Of each way she has turned to, whether it came to what was needed each time, by the task it was for, the latest
+    last."""
+    from core.runtime.what_she_learned import recall
+
+    came: dict[str, dict[str, tuple[int, ...]]] = {}
+    for task, ways in (recall(CAME_TO) or {}).items():
+        for way, marks in (ways if isinstance(ways, Mapping) else {}).items():
+            if marks:
+                came.setdefault(str(way), {})[str(task)] = tuple(int(mark) for mark in marks)
+    return came
 
 
 def came_to_before(task: str) -> dict[str, tuple[int, int]]:

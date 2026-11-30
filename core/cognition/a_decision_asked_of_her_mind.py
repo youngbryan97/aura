@@ -181,6 +181,26 @@ def faculties_for(kind: str) -> list[str]:
         return list(dict.fromkeys(name for (name, kinds) in _ANSWERERS if kinds is None or kind in kinds))
 
 
+def who_answers() -> dict[str, tuple[frozenset[str] | None, frozenset[str]]]:
+    """Every faculty that answers decisions: the kinds it answers, None where all, and what its views rest on."""
+    with _LOCK:
+        found: dict[str, tuple[frozenset[str] | None, frozenset[str]]] = {}
+        for (name, kinds) in _ANSWERERS:
+            had, rests = found.get(name, (frozenset(), frozenset()))
+            found[name] = (None if kinds is None or had is None else had | kinds, rests | _RESTS_ON.get((name, kinds), frozenset()))
+        return found
+
+
+def how_each_was_borne_out() -> dict[str, dict[str, tuple[int, int]]]:
+    """Of each faculty that answers decisions, how many of its views were borne out and of how many, by the kind of
+    decision. Of one that rests on her model, those the model she has now gave."""
+    kept, found = _kept(), {}
+    for name, (_kinds, rests) in who_answers().items():
+        of = {str(kind): _borne_out(str(kind), _record_of(name, rests), kept) for kind in kept}
+        found[name] = {kind: (right, said) for kind, (right, said) in of.items() if said}
+    return found
+
+
 def _kept() -> dict[str, Any]:
     from core.runtime.what_she_learned import recall
 

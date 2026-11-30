@@ -1,0 +1,265 @@
+"""One map of what she can do, made from what there is each time it is asked for (core/cognition/what_she_can_do.py).
+Everything here is made up, but for her own catalogue of skills at the end."""
+from types import SimpleNamespace
+
+import pytest
+from pydantic import BaseModel
+
+from core.capability_engine import SkillMetadata, SkillRequirements
+from core.cognition import a_decision_asked_of_her_mind as deciding
+from core.cognition import invoking_herself as invoking
+from core.cognition import what_she_can_do as can
+from core.cognition.what_she_can_do import FACULTY, METHOD, SKILL, VIEW, WAY, Done, feeds, what_she_can_do
+
+
+class Tides(BaseModel):
+    harbour: str
+    day: str = "today"
+
+
+class Tide(BaseModel):
+    at: float
+
+
+class TideTable(BaseModel):
+    table: list[Tide]
+    note: str = ""
+    ok: bool = True
+    summary: str = ""
+
+
+class Boat(BaseModel):
+    table: list[Tide]
+    note: str
+    summary: str
+    crew: int | None = None
+
+
+def _skill(name, *, takes=None, gives=None, **how):
+    return SkillMetadata(name=name, description=f"What {name} is for.", input_model=takes, output_model=gives,
+                         effect_scope=how.pop("effect_scope", "read_only"), **how)
+
+
+@pytest.fixture
+def hers(monkeypatch):
+    """A place for each thing she has, with nothing in any of them."""
+    from core.cognition import procedure
+    from core.metacognition import faculty_model
+
+    kept = {}
+    engine = SimpleNamespace(skills={})
+    faculties = faculty_model.FacultyRegistry()
+    methods = procedure.ProcedureRegistry()
+    monkeypatch.setattr(invoking, "_engine", lambda: engine)
+    monkeypatch.setattr(invoking, "_WAYS", {})
+    monkeypatch.setattr(deciding, "_ANSWERERS", {})
+    monkeypatch.setattr(deciding, "_RESTS_ON", {})
+    monkeypatch.setattr("core.runtime.what_she_learned.recall", lambda name: kept.get(name))
+    monkeypatch.setattr(faculty_model, "get_faculty_registry", lambda: faculties)
+    monkeypatch.setattr(procedure, "get_procedure_registry", lambda: methods)
+    return SimpleNamespace(skills=engine.skills, kept=kept, faculties=faculties, methods=methods)
+
+
+# ── what is there ────────────────────────────────────────────────────────────
+
+
+def test_what_is_added_is_in_it_and_what_is_taken_away_is_not(hers):
+    assert what_she_can_do() == {}
+    hers.skills["tides"] = _skill("tides", takes=Tides, gives=TideTable)
+    one = what_she_can_do()[f"{SKILL}:tides"]
+    assert one.what_for == "What tides is for." and one.takes == {"harbour": "string", "day": "string"} and one.needs == ("harbour",)
+    assert one.gives["table"] == "array of Tide" and one.reaches == "read_only" and one.usable is True and not one.unread
+    del hers.skills["tides"]
+    assert what_she_can_do() == {}
+
+
+def test_what_cannot_be_used_now_says_why_and_can_be_again(hers):
+    hers.skills["tides"] = _skill("tides", enabled=False)
+    off = what_she_can_do()[f"{SKILL}:tides"]
+    assert off.usable is False and off.why_not == ("it is turned off",)
+    hers.skills["tides"] = _skill("tides", requirements=SkillRequirements(packages=["a_package_that_is_not_there"]),
+                                  dependency_ready=False, dependency_errors=["no harbour"])
+    lacks = what_she_can_do()[f"{SKILL}:tides"]
+    assert lacks.usable is False and "no harbour" in lacks.why_not and any("a_package_that_is_not_there" in why for why in lacks.why_not)
+    assert lacks.rests_on == ("package:a_package_that_is_not_there",)
+    hers.skills["tides"] = _skill("tides")
+    assert what_she_can_do()[f"{SKILL}:tides"].usable is True
+
+
+def test_one_thing_that_cannot_be_read_is_there_and_hides_nothing(hers, monkeypatch):
+    class Broken(BaseModel):
+        @classmethod
+        def model_json_schema(cls, *_args, **_how):
+            raise ValueError("no schema")
+
+    hers.skills.update({"broken": _skill("broken", takes=Broken), "tides": _skill("tides", takes=Tides)})
+    found = what_she_can_do()
+    assert found[f"{SKILL}:broken"].takes is None and found[f"{SKILL}:broken"].unread == ("what it takes",)
+    assert found[f"{SKILL}:tides"].needs == ("harbour",)
+    monkeypatch.setattr(can, "_ways", lambda *_args: 1 / 0 if False else (_ for _ in ()).throw(RuntimeError("no ways")))
+    assert f"{SKILL}:tides" in what_she_can_do()
+
+
+# ── how it has done ──────────────────────────────────────────────────────────
+
+
+def test_what_was_never_tried_has_no_chance_to_give_which_is_not_nought(hers):
+    hers.skills["tides"] = _skill("tides")
+    one = what_she_can_do()[f"{SKILL}:tides"]
+    assert one.how_it_does() == Done(0, 0) and one.how_it_does().chance is None and one.how_it_does().give_or_take is None
+    assert one.took == () and one.did == {}
+
+
+def test_how_it_did_is_told_by_the_sort_of_task_and_is_surer_the_more_there_is(hers):
+    hers.skills["tides"] = _skill("tides")
+    hers.kept[invoking.CAME_TO] = {"sailing": {"tides": [1, 0, 1]}, "cooking": {"tides": [0], "another": [1]}, "odd": "?"}
+    hers.kept[invoking.KEPT] = {"tides": [2.5, [4.0, 1], [10.0, 0]]}
+    one = what_she_can_do()[f"{SKILL}:tides"]
+    assert one.how_it_does("sailing") == Done(2, 3, (1, 0, 1)) and one.how_it_does("cooking").chance == pytest.approx(1 / 3)
+    assert one.how_it_does().good == 2 and one.how_it_does().of == 4 and one.how_it_does("gardening").chance is None
+    assert one.took == ((2.5, True), (4.0, True), (10.0, False))
+    few, many = Done(1, 2), Done(100, 200)
+    assert few.chance == many.chance == pytest.approx(0.5) and many.give_or_take < few.give_or_take / 5
+
+
+def test_how_long_is_told_as_it_was_before_the_map_was_made(hers):
+    hers.kept[invoking.KEPT] = {"tides": [2.5, [4.0, 1], [10.0, 0]]}
+    assert invoking._chance_in_time("tides", 5.0) == pytest.approx((invoking.done_by([(2.5, True), (4.0, True), (10.0, False)], 5.0) * 3 + 1) / 5)
+    assert invoking._chance_in_time("another", 5.0) is None
+
+
+# ── the other places ─────────────────────────────────────────────────────────
+
+
+def test_her_ways_of_thinking_are_in_it_with_what_they_are_for(hers, monkeypatch):
+    async def think(_concern):
+        return None
+
+    monkeypatch.setattr(invoking, "_WAYS", {"counting": invoking.AWay("counting", "to count", think),
+                                            "a closer look": invoking.AWay("a closer look", "to look", think, frozenset({"a board"}))})
+    found = what_she_can_do()
+    assert found[f"{WAY}:counting"].only_for is None and found[f"{WAY}:a closer look"].only_for == ("a board",)
+
+
+def test_what_is_heard_in_a_decision_is_in_it_with_how_it_was_borne_out(hers):
+    deciding.answers("her memory", kinds=("which boat",), rests_on=("what happened",))(lambda _asked: None)
+    deciding.answers("her eyes")(lambda _asked: None)
+    hers.kept[deciding.KEPT] = {"which boat": {"faculties": {"her memory": [3, 4]}}}
+    found = what_she_can_do()
+    memory, eyes = found[f"{VIEW}:her memory"], found[f"{VIEW}:her eyes"]
+    assert memory.only_for == ("which boat",) and memory.rests_on == ("what happened",) and memory.how_it_does("which boat") == Done(3, 4)
+    assert eyes.only_for is None and eyes.did == {}
+
+
+def test_a_faculty_that_cannot_be_measured_is_not_a_weak_one(hers):
+    from core.metacognition.faculty_model import Faculty, ImprovementMetric
+
+    def metric(name, probe):
+        return ImprovementMetric(metric_id=name, unit="share", direction="higher_is_better", probe=probe, floor=0.0, target=1.0, ceiling=1.0)
+
+    hers.faculties.declare(Faculty("memory", "to remember", "here", metrics=(metric("recalled", lambda: 0.0),), gates=("planning",)))
+    hers.faculties.declare(Faculty("planning", "to plan", "here", metrics=(metric("plans", lambda: None),)))
+    unasked = what_she_can_do()
+    assert unasked[f"{FACULTY}:memory"].measured["recalled"].value is None
+    assert unasked[f"{FACULTY}:memory"].measured["recalled"].why_not == "it was not asked for now"
+    found = what_she_can_do(measure=True)
+    memory, planning = found[f"{FACULTY}:memory"], found[f"{FACULTY}:planning"]
+    assert memory.measured["recalled"].value == 0.0 and not memory.measured["recalled"].why_not
+    assert planning.measured["plans"].value is None and planning.measured["plans"].why_not
+    assert memory.limits == (f"{FACULTY}:planning",) and planning.rests_on == (f"{FACULTY}:memory",)
+    assert memory.usable is None, "a measure says how well, and not whether"
+
+
+def test_a_method_she_learned_is_in_it_with_when_it_holds(hers):
+    from core.cognition.procedure import Backend, Effect, Precondition, ProceduralValue, Signature
+
+    signature = Signature(preconditions=(Precondition("harbour", "string"), Precondition("storm", "flag", negated=True)),
+                          effects=(Effect("table", "array of number"),))
+    made = hers.methods.register("reads a tide", Backend.PLANNER, signature, value=ProceduralValue(uses=4, successes=3))
+    one = what_she_can_do()[f"{METHOD}:{made.procedure_id}"]
+    assert one.needs == ("harbour",) and "storm" in one.takes and one.gives == {"table": "array of number"}
+    assert one.usable is True and one.how_it_does() == Done(3, 4)
+
+
+# ── what feeds what ──────────────────────────────────────────────────────────
+
+
+def test_what_gives_what_another_cannot_do_without_feeds_it(hers):
+    hers.skills.update({"tides": _skill("tides", takes=Tides, gives=TideTable), "boat": _skill("boat", takes=Boat)})
+    found = what_she_can_do()
+    assert found[f"{SKILL}:boat"].takes["crew"] == "integer"
+    assert feeds(found) == {f"{SKILL}:tides": (f"{SKILL}:boat",)}
+    del hers.skills["tides"]
+    assert feeds(what_she_can_do()) == {}
+
+
+def test_two_things_that_are_only_words_by_the_same_name_feed_nothing(hers):
+    """A search of her library gave a ``message``, and a notification needs one."""
+    class Says(BaseModel):
+        message: str
+        summary: str = ""
+        each: list[str] = []
+        how_many: int | float = 0
+
+    class Needs(BaseModel):
+        message: str
+        summary: str
+        each: list[str]
+        how_many: int | float
+
+    hers.skills.update({"says": _skill("says", gives=Says), "needs": _skill("needs", takes=Needs)})
+    assert feeds(what_she_can_do()) == {}
+
+
+def test_a_method_feeds_another_by_the_terms_both_are_learned_in(hers):
+    from core.cognition.procedure import Backend, Effect, Precondition, Signature
+
+    gives = hers.methods.register("reads a tide", Backend.PLANNER, Signature(effects=(Effect("table", "number"),)))
+    needs = hers.methods.register("picks an hour", Backend.PLANNER, Signature(preconditions=(Precondition("table", "number"),)))
+    hers.skills["plain"] = _skill("plain", takes=type("Plain", (BaseModel,), {"__annotations__": {"table": float}}))
+    assert feeds(what_she_can_do()) == {f"{METHOD}:{gives.procedure_id}": (f"{METHOD}:{needs.procedure_id}",)}
+
+
+def test_the_same_name_for_another_type_feeds_nothing_and_neither_does_one_that_says_nothing(hers):
+    class Words(BaseModel):
+        table: str
+
+    class Anything(BaseModel):
+        table: object = None
+
+    class NeedsAnything(BaseModel):
+        table: object
+
+    class OneTide(BaseModel):
+        table: Tide
+
+    for gives, takes in ((Words, Boat), (OneTide, Boat), (Anything, NeedsAnything)):
+        hers.skills.update({"gives": _skill("gives", gives=gives), "takes": _skill("takes", takes=takes)})
+        assert feeds(what_she_can_do()) == {}
+
+
+@pytest.mark.parametrize(("said", "kind"), [
+    ({"type": "string"}, "string"), ({"anyOf": [{"type": "integer"}, {"type": "null"}]}, "integer"),
+    ({"anyOf": [{"type": "string"}, {"type": "integer"}]}, "integer or string"), ({"type": ["string", "null"]}, "string"),
+    ({"type": "array", "items": {"$ref": "#/$defs/Boat"}}, "array of Boat"), ({"$ref": "#/$defs/Boat"}, "Boat"),
+    ({"allOf": [{"$ref": "#/$defs/Boat"}]}, "Boat"), ({}, "any"), ({"anyOf": [{"type": "null"}]}, "any"),
+])
+def test_a_type_is_read_from_what_a_schema_says(said, kind):
+    assert can._type(said) == kind
+
+
+# ── her own ──────────────────────────────────────────────────────────────────
+
+
+def test_every_skill_she_has_can_be_read(monkeypatch):
+    """Her own catalogue, as it is found. Nothing is run."""
+    from core.capability_engine import CapabilityEngine
+
+    engine = CapabilityEngine()
+    engine.reload_skills()
+    monkeypatch.setattr(invoking, "_engine", lambda: engine)
+    found = [one for one in what_she_can_do().values() if one.sort == SKILL]
+    assert len(found) == len(engine.skills) > 50
+    assert not {one.name: one.unread for one in found if one.unread}
+    assert all(one.what_for and one.usable is not None and (one.usable or one.why_not) for one in found)
+    assert f"{SKILL}:notify_user" not in feeds({one.key: one for one in found}).get(f"{SKILL}:local_reference_search", ())

@@ -1,0 +1,271 @@
+"""One map of what she can do, made from what there is each time it is asked for.
+
+What she can do is kept in five places, and each holds part of it: her skills (core/capability_engine.py), her ways of
+thinking (invoking_herself.py), her faculties and how each is measured (core/metacognition), what is heard in a decision
+of hers (a_decision_asked_of_her_mind.py), and the methods she has learned (procedure.py). None said what another needs
+or gives. A review of her code by ChatGPT that Bryan passed on (29 November 2026, point 1) asked for one that is made
+from them, and is not a description of her written by hand or given to her model.
+
+- Nothing is kept here. What was added since it was last asked for is in it, and what was taken away is not.
+- What is not known is None, and is never taken for nothing. A way she has never turned to has no chance of working to
+  give, which is not a chance of nought. A faculty with no way to be measured is not a weak one.
+- Whether something can be used now is what its own requirements say now, and why not where they say it cannot.
+- How it has done is what came of it, by the sort of task it was for. How sure that is, is given with it.
+- One thing that cannot be read is in the map with what could be, and hides nothing else.
+"""
+from __future__ import annotations
+
+import logging
+import math
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+logger = logging.getLogger("Aura.Cognition.WhatSheCanDo")
+
+__all__ = ["FACULTY", "METHOD", "SKILL", "VIEW", "WAY", "Can", "Done", "Measured", "feeds", "what_she_can_do"]
+
+SKILL, WAY, FACULTY, VIEW, METHOD = "skill", "way of thinking", "faculty", "view on decisions", "learned method"
+
+_UNTOLD = (AttributeError, ImportError, KeyError, LookupError, OSError, RuntimeError, TypeError, ValueError)
+
+
+@dataclass(frozen=True)
+class Done:
+    """How often something came to what was needed, of how many times, and each in order where that is kept."""
+
+    good: int
+    of: int
+    each: tuple[int, ...] = ()
+
+    @property
+    def chance(self) -> float | None:
+        """How likely it is to again, (good + 1) / (of + 2), so a few say little; None where there were none."""
+        return (self.good + 1) / (self.of + 2) if self.of else None
+
+    @property
+    def give_or_take(self) -> float | None:
+        """How far off that could be: the deviation of what it is drawn from, which is less the more there are."""
+        return math.sqrt(self.chance * (1.0 - self.chance) / (self.of + 3)) if self.chance is not None else None
+
+
+@dataclass(frozen=True)
+class Measured:
+    """One measure of a faculty: None where it was not, and why."""
+
+    value: float | None
+    unit: str = ""
+    why_not: str = ""
+
+
+@dataclass(frozen=True)
+class Can:
+    """One thing she can do, and what is known of it. What is not known is None, or is not there."""
+
+    key: str
+    sort: str
+    name: str
+    what_for: str
+    #: What it takes, and what it gives, each with its type; and which of what it takes it cannot do without.
+    takes: Mapping[str, str] | None = None
+    needs: tuple[str, ...] = ()
+    gives: Mapping[str, str] | None = None
+    #: What has to be there for it, and what its answers come from.
+    rests_on: tuple[str, ...] = ()
+    #: Whether it can be used now, and why not.
+    usable: bool | None = None
+    why_not: tuple[str, ...] = ()
+    #: The sorts of task it is only for, where it is not for all; and the most it does, and by what authority.
+    only_for: tuple[str, ...] | None = None
+    reaches: str | None = None
+    authority: str | None = None
+    #: How it did, by the sort of task it was for; and how long it took, in seconds, and whether it was done then.
+    did: Mapping[str, Done] = field(default_factory=dict)
+    took: tuple[tuple[float, bool], ...] = ()
+    #: The measures it has, by their names, and the faculties it limits.
+    measured: Mapping[str, Measured] = field(default_factory=dict)
+    limits: tuple[str, ...] = ()
+    #: Which version of it this is, so that how it has done can be told from how another did.
+    version: str = ""
+    #: What of it could not be read.
+    unread: tuple[str, ...] = ()
+
+    def how_it_does(self, task: str | None = None) -> Done:
+        """How it did at ``task``, or at all of them."""
+        if task is not None:
+            return self.did.get(task, Done(0, 0))
+        return Done(sum(one.good for one in self.did.values()), sum(one.of for one in self.did.values()))
+
+
+def _read(what: str, read: Callable[[], Any], otherwise: Any, unread: list[str]) -> Any:
+    try:
+        return read()
+    except _UNTOLD as why:
+        unread.append(what)
+        logger.info("%s of something she can do could not be read: %s", what, type(why).__name__)
+        return otherwise
+
+
+def _type(said: Mapping[str, Any]) -> str:
+    """What a schema says one thing's type is."""
+    for among in ("anyOf", "oneOf", "allOf"):
+        if said.get(among):
+            return " or ".join(sorted({_type(one) for one in said[among] if isinstance(one, Mapping) and one.get("type") != "null"})) or "any"
+    if said.get("$ref"):
+        return str(said["$ref"]).rsplit("/", 1)[-1]
+    kind = said.get("type")
+    if kind == "array" and isinstance(said.get("items"), Mapping):
+        return f"array of {_type(said['items'])}"
+    return " or ".join(sorted(str(one) for one in kind if one != "null")) if isinstance(kind, list) else str(kind or "any")
+
+
+def _in(schema: Any) -> dict[str, str] | None:
+    """Each thing a schema holds and its type; None where it says nothing of what it holds."""
+    held = schema.get("properties") if isinstance(schema, Mapping) else None
+    return {str(name): _type(said) for name, said in held.items() if isinstance(said, Mapping)} if isinstance(held, Mapping) else None
+
+
+def _schema_of(model: Any) -> Any:
+    return model.model_json_schema() if hasattr(model, "model_json_schema") else model
+
+
+def _usable(meta: Any) -> tuple[bool | None, tuple[str, ...]]:
+    """Whether a skill can be used now, as its own requirements say, and why not."""
+    if not getattr(meta, "enabled", True):
+        return False, ("it is turned off",)
+    lacks = [str(one) for one in getattr(meta, "dependency_errors", None) or ()] if getattr(meta, "dependency_ready", True) is False else []
+    met, missing = meta.requirements.check()
+    lacks += [str(one) for one in missing if not met]
+    if lacks:
+        return False, tuple(dict.fromkeys(lacks))
+    return (True, ()) if met else (False, ("its requirements are not met",))
+
+
+def _skills(did: Mapping[str, Any], took: Mapping[str, Any]) -> list[Can]:
+    from core.cognition.invoking_herself import _engine, form_of
+    from core.skills.catalog_policy import effect_scope_of
+
+    found = []
+    for name, meta in dict(getattr(_engine(), "skills", None) or {}).items():
+        unread: list[str] = []
+        given = _read("what it takes", lambda meta=meta: _schema_of(form_of(meta)), None, unread)
+        gives = _read("what it gives", lambda meta=meta: _in(_schema_of(getattr(meta, "output_model", None)) or meta.result_schema_def), None, unread)
+        usable, why_not = _read("whether it can be used", lambda meta=meta: _usable(meta), (None, ()), unread)
+        requires = getattr(meta, "requirements", None)
+        found.append(Can(
+            key=f"{SKILL}:{name}", sort=SKILL, name=str(name), what_for=" ".join(str(getattr(meta, "description", "") or "").split()),
+            takes=_in(given) if given else None, needs=tuple(str(one) for one in (given.get("required") or ()) if isinstance(given, Mapping)) if given else (),
+            gives=gives or None,
+            rests_on=tuple(dict.fromkeys([*(f"package:{one}" for one in getattr(requires, "packages", None) or ()),
+                                          *(f"command:{one}" for one in getattr(requires, "commands", None) or ()),
+                                          *(f"service:{one}" for one in getattr(meta, "constructor_dependencies", None) or ())])),
+            usable=usable, why_not=why_not,
+            reaches=_read("what it reaches", lambda name=name, meta=meta: effect_scope_of(str(name), meta), None, unread) or None,
+            authority=str(getattr(meta, "authority_class", "") or "") or None,
+            did=_done(did.get(str(name))), took=tuple(took.get(str(name)) or ()),
+            version=str(getattr(meta, "source_sha256", "") or getattr(meta, "contract_version", "") or ""), unread=tuple(unread)))
+    return found
+
+
+def _done(marks: Mapping[str, Sequence[int]] | None) -> dict[str, Done]:
+    return {task: Done(sum(each), len(each), tuple(each)) for task, each in (marks or {}).items()}
+
+
+def _ways(did: Mapping[str, Any], took: Mapping[str, Any]) -> list[Can]:
+    from core.cognition import her_ways_of_thinking  # noqa: F401 - read, it registers them
+    from core.cognition.invoking_herself import _WAYS
+
+    return [Can(key=f"{WAY}:{way.name}", sort=WAY, name=way.name, what_for=way.what_for, usable=True,
+                only_for=tuple(sorted(way.in_tasks)) if way.in_tasks is not None else None,
+                did=_done(did.get(way.name)), took=tuple(took.get(way.name) or ())) for way in list(_WAYS.values())]
+
+
+def _faculties(measure: bool) -> list[Can]:
+    from core.metacognition.faculty_model import get_faculty_registry
+
+    every, found = get_faculty_registry().all(), []
+    for one in every:
+        unread: list[str] = []
+        measured = {metric.metric_id: Measured(None, metric.unit, "it was not asked for now") for metric in one.metrics}
+        if measure:
+            measured = _read("how it is measured", lambda one=one: {
+                r.metric_id: Measured(r.value if r.measured else None, r.unit, "" if r.measured else r.reason or "it cannot be measured")
+                for r in one.assess().readings}, measured, unread)
+        found.append(Can(key=f"{FACULTY}:{one.faculty_id}", sort=FACULTY, name=one.faculty_id, what_for=one.description, measured=measured,
+                         limits=tuple(f"{FACULTY}:{each}" for each in one.gates),
+                         rests_on=tuple(f"{FACULTY}:{each.faculty_id}" for each in every if one.faculty_id in each.gates),
+                         unread=tuple(unread)))
+    return found
+
+
+def _views() -> list[Can]:
+    from core.cognition.a_decision_asked_of_her_mind import how_each_was_borne_out, who_answers
+
+    borne_out = how_each_was_borne_out()
+    return [Can(key=f"{VIEW}:{name}", sort=VIEW, name=name, what_for="it has a view on decisions of hers", usable=True,
+                only_for=tuple(sorted(kinds)) if kinds is not None else None, rests_on=tuple(sorted(rests)),
+                did={kind: Done(right, said) for kind, (right, said) in borne_out.get(name, {}).items()})
+            for name, (kinds, rests) in who_answers().items()]
+
+
+def _methods() -> list[Can]:
+    from core.cognition.procedure import get_procedure_registry
+
+    found = []
+    for one in get_procedure_registry().procedures(refresh=True):
+        found.append(Can(
+            key=f"{METHOD}:{one.procedure_id}", sort=METHOD, name=one.name, what_for=f"a method she learned ({one.backend.value})",
+            takes={each.key: each.kind for each in one.signature.preconditions},
+            needs=tuple(each.key for each in one.signature.preconditions if not each.negated),
+            gives={each.key: each.kind for each in one.signature.effects},
+            rests_on=tuple(f"{METHOD}:{part}" for part in one.parts), usable=not one.retired,
+            why_not=(one.retired_because or "it was retired",) if one.retired else (),
+            did={"everything": Done(int(one.value.successes), int(one.value.uses))} if one.value.uses else {}))
+    return found
+
+
+def what_she_can_do(*, measure: bool = False) -> dict[str, Can]:
+    """Everything she can do, by its key. A faculty is measured only with ``measure``, since that can take a while. Where
+    one place cannot be read, what is in the others is given. Not on her event loop: what a skill needs is looked for."""
+    from core.cognition.invoking_herself import times_taken, what_each_came_to
+
+    unread: list[str] = []
+    did = _read("what came of what she turned to", what_each_came_to, {}, unread)
+    took = _read("how long what she turned to took", times_taken, {}, unread)
+    found: dict[str, Can] = {}
+    for sort, read in ((SKILL, lambda: _skills(did, took)), (WAY, lambda: _ways(did, took)), (FACULTY, lambda: _faculties(measure)),
+                       (VIEW, _views), (METHOD, _methods)):
+        found.update({one.key: one for one in _read(f"every {sort}", read, [], unread)})
+    return found
+
+
+#: The types that say how something is written and nothing of what it is.
+_PLAIN = frozenset({"any", "array", "boolean", "integer", "number", "object", "string"})
+
+
+def _says_what_it_is(kind: str) -> bool:
+    return any(one.removeprefix("array of ") not in _PLAIN for one in kind.split(" or "))
+
+
+def feeds(can: Mapping[str, Can]) -> dict[str, tuple[str, ...]]:
+    """What each thing gives that another cannot do without, by the name and type of it: for each, the others it feeds.
+
+    The type has to say what it is. Two things can both be words, and both be called a message, with neither any use to
+    the other. Among her 102 skills on 30 November 2026 that was the only link there was: from a search of her library to
+    a notification. Methods she learned are the exception, among themselves: what one changes, and what another needs, are
+    said in the same terms. What every skill gives back, such as whether it did what it was asked, feeds nothing."""
+    from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
+
+    shared, giving = set(THE_SHARED_RESULT["properties"]), {}
+    for one in can.values():
+        for name, kind in (one.gives or {}).items():
+            if not (one.sort == SKILL and name in shared):
+                giving.setdefault((name, kind), set()).add(one.key)
+    fed: dict[str, set[str]] = {}
+    for one in can.values():
+        for name in one.needs:
+            kind = (one.takes or {}).get(name, "any")
+            for giver in giving.get((name, kind), set()) - {one.key}:
+                if _says_what_it_is(kind) or one.sort == can[giver].sort == METHOD:
+                    fed.setdefault(giver, set()).add(one.key)
+    return {giver: tuple(sorted(keys)) for giver, keys in sorted(fed.items())}
