@@ -155,24 +155,32 @@ def reset_for_test() -> None:
     _PLANS.clear()
 
 
-def _register() -> None:
-    from core.cognition.a_decision_asked_of_her_mind import Answer, answers
+def _plan_of(asked: Any) -> Plan | None:
+    return plan_of(str(asked.situation.get("task") or ""), str(asked.situation.get("instance") or ""))
 
-    @answers("what she planned", kinds=(KIND,))
+
+def _register() -> None:
+    from core.cognition.a_decision_asked_of_her_mind import HER_MODEL, WHAT_CAME_OF_IT, Answer, answers
+
+    @answers("what she planned", kinds=(KIND,), rests_on=(HER_MODEL,))
     def planned(asked: Any) -> Answer | None:
-        """For the ways her plan of what she is doing names: half her support for a way she expects to need, as
-        meeting the bar is for her sense of what a way is for; and, for one her record says came to what this needed
-        before, as much as it did so more often than not."""
-        plan = plan_of(str(asked.situation.get("task") or ""), str(asked.situation.get("instance") or ""))
+        """For the ways her plan of what she is doing expects to need, which her model made with her: half her support
+        each, as meeting the bar is for her sense of what a way is for."""
+        plan = _plan_of(asked)
+        favours = {n: 0.5 for n in plan.needs if n in asked.options} if plan is not None else {}
+        return Answer("what she planned", favours, because=plan.says()[:200]) if favours else None
+
+    @answers("what helped before", kinds=(KIND,), rests_on=(WHAT_CAME_OF_IT,))
+    def helped(asked: Any) -> Answer | None:
+        """Each way her plan says came to what this needed before, for or against by her record of what it came to in
+        this task: by how much more often than not it did, or less. It is the same outcomes her memory of her own
+        decisions has, so it does not count beside that as another thing."""
+        plan = _plan_of(asked)
         if plan is None:
             return None
-        favours = {n: 0.5 for n in plan.needs if n in asked.options}
         record = came_to_before(plan.task)
-        for n in plan.helped_before:
-            if n in asked.options and n in record:
-                good, of = record[n]
-                favours[n] = max(favours.get(n, 0.0), 2.0 * good / of - 1.0)
-        return Answer("what she planned", favours, because=plan.says()[:200]) if favours else None
+        favours = {n: 2.0 * record[n][0] / record[n][1] - 1.0 for n in plan.helped_before if n in asked.options and n in record}
+        return Answer("what helped before", favours, because="what each came to in this task before") if favours else None
 
 
 _register()

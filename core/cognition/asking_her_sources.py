@@ -331,9 +331,9 @@ def _publish(what: str, payload: dict[str, Any]) -> None:
 # ── what she was told, as one faculty of her whole mind ─────────────────────────────────────────────────────────────
 
 def _register() -> None:
-    from core.cognition.a_decision_asked_of_her_mind import Answer, answers
+    from core.cognition.a_decision_asked_of_her_mind import HER_MODEL, Answer, answers
 
-    @answers("what she was told", kinds=None)
+    @answers("what she was told", kinds=None, rests_on=(HER_MODEL,))
     def what_she_was_told(asked: Any) -> Answer | None:
         """How her model read these choices from what was found: for the one it held does it, and against those it held
         do not. A view, weighed with the rest; never a choice ruled out."""

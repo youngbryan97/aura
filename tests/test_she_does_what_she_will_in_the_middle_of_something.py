@@ -295,6 +295,7 @@ def test_thinking_it_over_makes_her_plan_held_to_her_ways_and_it_is_judged_by_wh
 
 
 def test_what_she_planned_is_heard_by_her_whole_mind_and_her_record_of_what_helped_counts(fresh, monkeypatch) -> None:
+    import core.cognition.a_decision_asked_of_her_mind as mind
     import core.cognition.invoking_herself as herself
     from core.cognition.a_decision_asked_of_her_mind import Asked, ask_her_mind
 
@@ -304,8 +305,10 @@ def test_what_she_planned_is_heard_by_her_whole_mind_and_her_record_of_what_help
     heard = asyncio.run(ask_her_mind(Asked(kind=KIND, options=("way 1", "way 2", "way 3"), key=f"{TASK}|a test",
                                            situation={"task": TASK, "what": "x", "ways": {}}, within_s=1.0,
                                            asks_her_sources=False)))
-    planned = next(a for a in heard.answers if a.faculty == "what she planned")
-    assert planned.favours == {"way 1": 0.5, "way 2": 0.5}
+    # What her model planned with her and what came of it before are two things, and the second is not hers alone.
+    said = {a.faculty: a for a in heard.answers}
+    assert said["what she planned"].favours == {"way 1": 0.5} and said["what helped before"].favours == {"way 2": 0.5}
+    assert said["what she planned"].rests_on == {mind.HER_MODEL} and said["what helped before"].rests_on == {mind.WHAT_CAME_OF_IT}
     assert planning.helped_before(TASK, ["way 1", "way 2"]) == ["way 2"]
 
 

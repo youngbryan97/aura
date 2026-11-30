@@ -227,7 +227,10 @@ async def _which(found: Sequence[Shortfall], ledger: ProjectLedger) -> tuple[Sho
 
 def _heard_as_kept(heard: Any) -> dict[str, Any]:
     return {"id": heard.asked.id, "key": heard.asked.key, "options": list(heard.asked.options),
-            "answers": [{"faculty": one.faculty, "favours": dict(one.favours), "rules_out": sorted(one.rules_out)} for one in heard.answers]}
+            "answers": [{"faculty": one.faculty, "favours": dict(one.favours), "rules_out": sorted(one.rules_out),
+                         # What its record is kept by is of when it spoke: the model it was is not always the one she has
+                         # by the time what came of it is known.
+                         "record": one.record} for one in heard.answers]}
 
 
 def _told_what_came_of_it(project: Project, better: bool) -> None:
@@ -240,7 +243,8 @@ def _told_what_came_of_it(project: Project, better: bool) -> None:
     # The same decision as was made then, by its id, so that told again it is not counted again.
     asked = Asked(kind=WHICH, options=tuple(kept.get("options") or (key,)), key=str(kept.get("key") or ""), asks_her_sources=False,
                   **({"id": str(kept["id"])} if kept.get("id") else {}))
-    answers = [Answer(str(one["faculty"]), dict(one.get("favours") or {}), frozenset(one.get("rules_out") or ())) for one in kept.get("answers") or []]
+    answers = [Answer(str(one["faculty"]), dict(one.get("favours") or {}), frozenset(one.get("rules_out") or ()),
+                      record=str(one.get("record") or "")) for one in kept.get("answers") or []]
     try:
         came_of_it(Heard(asked, answers, key, "as it was kept"), key, better)
     except _READ_FAILS as exc:

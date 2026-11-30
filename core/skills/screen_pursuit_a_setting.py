@@ -262,7 +262,7 @@ def _scores_of(name: str, labels: list[str]) -> list[float] | None:
 
 
 def _register_her_faculties() -> None:
-    from core.cognition.a_decision_asked_of_her_mind import Answer, answers
+    from core.cognition.a_decision_asked_of_her_mind import HER_MODEL, Answer, answers
 
     @answers("her sense of what the words mean", kinds=(WHICH_CONTROL,))
     async def _by_meaning(asked: Any) -> Any:
@@ -277,7 +277,7 @@ def _register_her_faculties() -> None:
         return Answer("her sense of what the words mean", {labels[chosen]: 1.0}, because="it stands out in meaning")
 
     # Her model's reading is asked as patiently as the way on asks it (screen_pursuit_a_way_on._her_understanding).
-    @answers("her model", kinds=(WHICH_CONTROL,), costly=True, within_s=120.0)
+    @answers("her model", kinds=(WHICH_CONTROL,), costly=True, within_s=120.0, rests_on=(HER_MODEL,))
     async def _by_her_model(asked: Any) -> Any:
         """Her own model's reading of which control a person would use, the labels the only answers."""
         from .screen_pursuit_a_way_on import _her_understanding

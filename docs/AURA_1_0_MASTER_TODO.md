@@ -8956,6 +8956,60 @@ needs her 27B free (her app down, or her app's own influence trials).
     measured by whether it got anywhere: an act that did a fifth of what was left was worth -0.6, as one that failed is.
     That day 17 of 23 tries at going on with what people asked got nowhere, the one sort of act that fell short. Left
     as before: one formed, pursued and ended, live.
+  - 29 November, later: what a change was judged by had called better what never changed, 72% of the time with one cause
+    at its worst and 99% with three. It was tested after each outcome, against the record it was found by. A sort of act
+    is now measured afresh before anything changes, and judged once, by as many outcomes after the change. What was
+    measured afresh is held against only where it bears the shortfall out, and the test allows for that. Worked out
+    exactly, at most 3.4% of what is changed is called better for nothing. What each sort came to is kept apart, since
+    the last 400 choices of every sort could not hold 400 of one. An act whose outcome is told again later is one act:
+    a telling that was answered had been learned from as two. Four more ways to fall short are read: worse than it
+    was, worse for one kind of thing than for the rest, slower than it was, and expected wrongly. What each costs her
+    is told in time. Telling somebody what she found took longer than 57 seconds 0 times of 11 before how it is done
+    was changed, and 10 of 10 since. Left as before.
+
+- [ ] F23 One mind across everything she does. Added 29 November: Bryan passed on a review of her code by ChatGPT, in 42
+    points, and asked for as much of it as holds up. It read 8e155e00b and says it did not look at everything. Its
+    percentages are estimates, and none is used. Each point is checked in the code before it is built, and is built into
+    what is there. Closed when each is built and measured, or left out with its reason. As they stand:
+  - Built:
+    - 8, weighing evidence. Views were summed, so three from one source outvoted a better one. A source now counts
+      once, and a view counts by how much better than chance its faculty has been. In no world of seven with one right
+      option was it more than one in a hundred behind the better of the best faculty alone and a majority. Still open:
+      where good options are rare and any number can be right, it can be well behind the best alone
+      (`tests/test_what_rests_on_one_thing_counts_once.py`).
+    - 9, what rules out. How long a way took before could rule it out for good. It now counts against it by how often
+      it ran over. Each function that can rule something out is listed with how it knows
+      (`tests/test_what_is_only_expected_rules_nothing_out.py`).
+    - 33, falling short of more than total failure, and 35, sound experiments. Both are under F22. How far an act got
+      is of its own step, so partial success is not read from it. What was lost when an act was put down is not kept,
+      and what another choice would have come to was never seen, so neither is read either.
+  - Built in part:
+    - 3, predicting how she will do. What she expects of an act is held beside the average of its sort until then, the
+      simplest thing to expect. What it will cost and how it will fail are not predicted.
+    - 6, exact input first. A concern can give an engine its problem in the form it takes, with no model asked. A
+      skill's form is still filled in by her model.
+    - 11, one outcome counted once. Decisions, ways turned to, pauses and acts each are, and a decision is once across
+      restarts too. What part each faculty played in an outcome is not known, since nothing is decided without one of
+      them to see.
+    - 14, telling tasks apart. A concern, a pause, a plan and a held place can say which one of their sort they are.
+      No caller says so yet.
+    - 28, a model that can be replaced. What her model's views have been worth is kept by which model gave them. What
+      else is learned of it is not yet checked.
+    - 34, finding why. A kind of thing is a cause where it fails more than the rest do, and the change in how an act is
+      done since which it happens more is looked at first. Neither shows that it is why.
+    - 38, what she may not change. Her agents had no bound on memory, though one was designed. A run is now stopped
+      when it and what it began hold more than is left for everything else
+      (`tests/test_her_agents_work_apart_from_her.py`). The rest is not yet checked.
+  - Right, and to be built: 1, one map of what she can do, since each registry says nothing of what another needs or
+    gives; 2, a measure for reasoning and for time, which have none; 5, using several ways together, where she turns to
+    one at a time; 7, whether a way fits at all, which is told only beside the other ways; 10, one faculty asking
+    another for one thing; 12, one record of what came of things, where 32 modules under `core/` each define a function of
+    their own that takes an outcome or a result; 13, one account of what she is doing; 20, more than one objective at a time; 32, her measured shortfalls in
+    her model of her own faculties.
+  - Not taken: in 38, keeping every agent to its own folder unless she says otherwise. Bryan said on 28 November that
+    they may reach what his own programs reach, and she can still keep one to itself.
+  - Not yet checked closely enough to say: 4, 15, 16, 17, 18, 19, 21, 22, 23, 24, 25, 26, 27, 29, 30, 31, 36, 37, 39,
+    40, 41 and 42. Parts of several are built under other items.
 
 ## Live session 2026-09-07: what the runtime showed
 

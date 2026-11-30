@@ -8,11 +8,34 @@ and the faculties that heard it noted that she was attending to something. Nothi
 A decision is asked here as what it is: its kind, its options, and what makes two situations the same one. Every
 faculty registered for the kind answers at once, each within its own bound, with what it favours or holds against
 each option and anything it rules out. What one faculty rules out is out however much the others want it
-(core/interiority/arbitration.py's first rule). The rest is summed, each faculty's view weighed by its record on this
-kind of decision: the share of its views the outcome bore out, by the rule of succession, so a faculty starts at
-even and earns or loses weight by being right. A faculty whose answer costs much (her model) is asked only where the
+(core/interiority/arbitration.py's first rule). A faculty whose answer costs much (her model) is asked only where the
 others leave the decision open. The question and what was heard go into the workspace, the stream the rest of her
 mind reads.
+
+The rest is summed, and what is summed is evidence:
+
+- Each view counts by how much better than chance its faculty has been on this kind of decision (``counts_for``): the
+  log of the odds that it is right, which is the best any weighing of faculties that err apart can do. Each is taken to
+  be no worse than chance until it is shown to be better. Chance is one in as many options as there are where one of
+  them is right, and one in two where any number may be.
+- Faculties that rest on the same thing say one thing between them (``rests_on``). What her model planned, what it read
+  in a page for her and what it says when asked are one model's view. Together they count as much as the most borne
+  out of them, for the mean of what they say.
+- What a faculty that rests on her model has been worth is of the model that said it. A different model starts from
+  none of it.
+
+These were measured on made-up decisions on 29 November 2026, learning only from what came of what was chosen, over the
+last 200 of 600, 200 times each. Summed by the share of each faculty's views borne out, as they had been, where one
+right 85% of the time stood beside three copies of one right 60% of the time, the right one of two was chosen 60% of
+the time, as it is by a majority. The good one alone chose it 85% of the time, and so does this. Of ten, with one right
+70% of the time beside three copies of one right 35% of the time, 35% became 70%. Where one right 90% of the time stood
+beside two right 60% of the time that err apart, 79% became 90%. In none of the seven worlds tried was it more than one
+in a hundred behind whichever was better of the best alone and a majority.
+
+Where any number of options can be right, over the last 200 of 400 in sixteen worlds, 60 times each, it was never worse
+than the sum had been, and as much as 13 in a hundred better. It can still be well behind the best alone: with one
+option in five right, of four, 55% against 69%. Only what was chosen is ever tried, and what is learned from that cannot
+always tell which faculty is the best.
 
 What came of the decision is told back (``came_of_it``). That keeps what each option came to in each situation, which
 is her memory of her own decisions and one of the faculties here, and it scores every faculty that gave a view.
@@ -24,17 +47,25 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+import math
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any
+
+import numpy as np
 
 from core.runtime.lockdep import checked_lock
 
 logger = logging.getLogger("Aura.Cognition.ADecisionAsked")
 
-__all__ = ["Answer", "Asked", "Heard", "answers", "ask_her_mind", "came_of_it", "declare_whole_mind_faculty",
-           "faculties_for", "worth_of"]
+__all__ = ["Answer", "Asked", "HER_MODEL", "Heard", "WHAT_CAME_OF_IT", "answers", "ask_her_mind", "came_of_it", "counts_for",
+           "declare_whole_mind_faculty", "faculties_for", "worth_of"]
+
+#: What more than one faculty rests on: her language model, and what came of what she chose before.
+HER_MODEL = "her model"
+WHAT_CAME_OF_IT = "what came of what she chose"
 
 #: Where what she has learned of her decisions is kept: per kind, each faculty's views and how many the outcome bore
 #: out, and each situation's options with how many times each came out well of how many it was tried.
@@ -82,6 +113,10 @@ class Answer:
     favours: Mapping[str, float] = field(default_factory=dict)
     rules_out: frozenset[str] = frozenset()
     because: str = ""
+    #: What its view rests on that another's may rest on too, as it was registered; none where that is its own.
+    rests_on: frozenset[str] = frozenset()
+    #: What its record is kept by: its own name, and where it rests on her model, which model that was.
+    record: str = ""
 
 
 @dataclass
@@ -99,17 +134,22 @@ Answerer = Callable[[Asked], "Awaitable[Answer | None] | Answer | None"]
 #: Each faculty's answerer for the kinds it answers, by its name and those kinds: one faculty may answer several kinds
 #: of decision, each its own way.
 _ANSWERERS: dict[tuple[str, frozenset[str] | None], tuple[Answerer, bool, float | None]] = {}
+#: What each of those rests on that another may rest on too.
+_RESTS_ON: dict[tuple[str, frozenset[str] | None], frozenset[str]] = {}
 _LOCK = checked_lock("cognition.a_decision_asked_of_her_mind.answerers")
 
 
 def answers(faculty: str, *, kinds: tuple[str, ...] | None = None, costly: bool = False,
-            within_s: float | None = None) -> Callable[[Answerer], Answerer]:
+            within_s: float | None = None, rests_on: tuple[str, ...] = ()) -> Callable[[Answerer], Answerer]:
     """Register ``faculty`` as one that answers decisions of ``kinds`` (all, where None). ``within_s`` is how long it
-    takes to answer where that is its own, as her model's reading is, and not the asker's to set."""
+    takes to answer where that is its own, as her model's reading is, and not the asker's to set. ``rests_on`` is what
+    its view comes from that another faculty's may come from too, and everything that asks her model says so."""
 
     def register(answerer: Answerer) -> Answerer:
+        this = (faculty, frozenset(kinds) if kinds is not None else None)
         with _LOCK:
-            _ANSWERERS[(faculty, frozenset(kinds) if kinds is not None else None)] = (answerer, costly, within_s)
+            _ANSWERERS[this] = (answerer, costly, within_s)
+            _RESTS_ON[this] = frozenset(rests_on)
         return answerer
 
     return register
@@ -127,14 +167,88 @@ def _kept() -> dict[str, Any]:
     return dict(recall(KEPT) or {})
 
 
+def _which_model() -> str:
+    """Which model hers is now: the checkpoint it runs, since its name is the same whichever one that is."""
+    try:
+        from core.brain.llm.model_registry import runtime_model_measurement_key
+
+        return str(runtime_model_measurement_key() or "")
+    # not a failure: where it cannot be told which it is, its record is kept as one of a model that is not known.
+    except (AttributeError, ImportError, KeyError, OSError, RuntimeError, TypeError, ValueError):
+        return ""
+
+
+def _record_of(faculty: str, rests_on: frozenset[str]) -> str:
+    """What a faculty's record is kept by now."""
+    return f"{faculty}, by {_which_model() or 'a model not known'}" if HER_MODEL in rests_on else faculty
+
+
+def _rests_on(kind: str, faculty: str) -> frozenset[str]:
+    with _LOCK:
+        return frozenset().union(*(sources for (name, kinds), sources in _RESTS_ON.items()
+                                   if name == faculty and (kinds is None or kind in kinds)))
+
+
+def _borne_out(kind: str, record: str, kept: Mapping[str, Any]) -> tuple[int, int]:
+    """How many of the views kept by ``record`` on decisions of ``kind`` were borne out, and of how many."""
+    right, said = ((kept.get(kind) or {}).get("faculties") or {}).get(record) or (0, 0)
+    return int(right), int(said)
+
+
+def _kept_by(kind: str, answer: Answer) -> str:
+    """What the record of one answer is kept by: where it rests on her model, the one that gave it, whichever is hers by
+    now."""
+    return answer.record or _record_of(answer.faculty, answer.rests_on | _rests_on(kind, answer.faculty))
+
+
 def worth_of(kind: str, faculty: str, kept: Mapping[str, Any] | None = None) -> float:
-    """How far ``faculty``'s views on decisions of ``kind`` have been borne out: (right + 1) / (said + 2)."""
-    held = (((kept if kept is not None else _kept()).get(kind) or {}).get("faculties") or {}).get(faculty) or [0, 0]
-    right, said = int(held[0]), int(held[1])
+    """How far ``faculty``'s views on decisions of ``kind`` have been borne out: (right + 1) / (said + 2). Of one that
+    rests on her model, those the model she has now gave."""
+    right, said = _borne_out(kind, _record_of(faculty, _rests_on(kind, faculty)), kept if kept is not None else _kept())
     return (right + 1) / (said + 2)
 
 
-async def _one(faculty: str, answerer: Answerer, asked: Asked, within_s: float) -> Answer | None:
+@lru_cache(maxsize=4096)
+def counts_for(right: int, said: int, among: int) -> float:
+    """How much a view counts, from a faculty ``right`` times of ``said``, where one option of ``among`` would be right by
+    chance: the log of the odds that it is right, over those of chance, as it is expected to be given its record and
+    that it is no worse than chance. With no record, that is as much as it could be worth, so it is heard; with one
+    that is no better than chance, it comes to nearly nothing. It is never less than nothing, so being wrong often
+    never makes what a faculty is against count for an option."""
+    chance = 1.0 / max(2, among)
+    # Taken by the square root of how often it is wrong, the odds have nowhere to run off to as that nears nothing.
+    ends = math.sqrt(1.0 - chance)
+    root = (np.arange(_STEPS, dtype=np.float64) + 0.5) * ends / _STEPS
+    wrong = root * root
+    how_likely = right * np.log1p(-wrong) + (said - right) * np.log(wrong) + np.log(root)
+    weights = np.exp(how_likely - how_likely.max())
+    odds = np.log1p(-wrong) - np.log(wrong) - math.log(chance / (1.0 - chance))
+    return float((weights * odds).sum() / weights.sum())
+
+
+#: Into how many parts what a faculty could be worth is divided to take the mean of it.
+_STEPS = 2000
+
+
+def _resting_together(heard: list[Answer]) -> list[list[Answer]]:
+    """What was heard, with those that rest on the same thing together, whether on the same one or through another that
+    rests on both."""
+    together: list[tuple[set[str], list[Answer]]] = []
+    for answer in heard:
+        sources, these = set(answer.rests_on), [answer]
+        apart = []
+        for others_sources, others in together:
+            if sources & others_sources:
+                sources |= others_sources
+                these = others + these
+            else:
+                apart.append((others_sources, others))
+        together = [*apart, (sources, these)]
+    return [these for _sources, these in together]
+
+
+async def _one(faculty: str, answerer: Answerer, asked: Asked, within_s: float,
+               rests_on: frozenset[str] = frozenset()) -> Answer | None:
     from core.runtime.errors import record_degradation
 
     try:
@@ -153,19 +267,23 @@ async def _one(faculty: str, answerer: Answerer, asked: Asked, within_s: float) 
     options = set(asked.options)
     return Answer(faculty=faculty,
                   favours={o: max(-1.0, min(1.0, float(v))) for o, v in said.favours.items() if o in options},
-                  rules_out=frozenset(o for o in said.rules_out if o in options), because=said.because)
+                  rules_out=frozenset(o for o in said.rules_out if o in options), because=said.because,
+                  rests_on=rests_on, record=_record_of(faculty, rests_on))
 
 
 def _weighed(asked: Asked, heard: list[Answer], kept: Mapping[str, Any]) -> tuple[str | None, str, dict[str, float]]:
     out = set().union(*(a.rules_out for a in heard)) if heard else set()
     standing = {o: 0.0 for o in asked.options if o not in out}
-    viewed: set[str] = set()
-    for answer in heard:
-        weight = worth_of(asked.kind, answer.faculty, kept)
-        for option, support in answer.favours.items():
-            if option in standing:
-                standing[option] += weight * support
-                viewed.add(option)
+    viewed = {option for answer in heard for option in answer.favours if option in standing}
+    among = len(asked.options) if asked.one_right else 2
+    for together in _resting_together(heard):
+        weights = {id(answer): counts_for(*_borne_out(asked.kind, _kept_by(asked.kind, answer), kept), among) for answer in together}
+        for option in standing:
+            says = [(weights[id(answer)], answer.favours[option]) for answer in together if option in answer.favours]
+            whole = sum(weight for weight, _support in says)
+            if whole > 0.0:
+                # They count between them as much as the most borne out of them, for the mean of what they say.
+                standing[option] += max(weight for weight, _support in says) * sum(w * s for w, s in says) / whole
     if not standing:
         return None, "every option was ruled out", standing
     if out and len(standing) == 1:
@@ -205,20 +323,20 @@ async def ask_her_mind(asked: Asked) -> Heard:
     """``asked`` put to every faculty that answers its kind: the cheap ones at once, the costly only where they leave it
     open; what they said, weighed by what each has been worth on this kind, and the option it comes to."""
     with _LOCK:
-        registered = [(name, fn, costly, own) for (name, kinds), (fn, costly, own) in _ANSWERERS.items()
-                      if kinds is None or asked.kind in kinds]
+        registered = [(name, fn, costly, own, _RESTS_ON.get((name, kinds), frozenset()))
+                      for (name, kinds), (fn, costly, own) in _ANSWERERS.items() if kinds is None or asked.kind in kinds]
     kept = _kept()
     bound = asked.within_s * _ONE_FACULTY_S
     _publish("a_decision_asked", {"schema": "aura.decision_asked.v1", "kind": asked.kind, "id": asked.id,
                                   "options": list(asked.options)[:20], "key": asked.key},
              f"asked: {asked.kind}")
-    heard = [a for a in await asyncio.gather(*(_one(n, f, asked, own or bound) for n, f, costly, own in registered
+    heard = [a for a in await asyncio.gather(*(_one(n, f, asked, own or bound, on) for n, f, costly, own, on in registered
                                                if not costly)) if a is not None]
     chosen, why, standing = _weighed(asked, heard, kept)
     # A costly faculty is asked where the others leave it open, and not where they have ruled every option out:
     # nothing it says brings back what is ruled out.
     if chosen is None and standing:
-        more = [a for a in await asyncio.gather(*(_one(n, f, asked, own or bound) for n, f, costly, own in registered
+        more = [a for a in await asyncio.gather(*(_one(n, f, asked, own or bound, on) for n, f, costly, own, on in registered
                                                   if costly)) if a is not None]
         if more:
             heard += more
@@ -275,14 +393,14 @@ def came_of_it(heard: Heard, option: str, good: bool) -> None:
             if support is None and not ruled:
                 # Where one option is the right one and this was it, a faculty that spoke for another was wrong.
                 if good and asked.one_right and any(v > 0 for o, v in answer.favours.items() if o != option):
-                    right, said = (faculties.get(answer.faculty) or [0, 0])
-                    faculties[answer.faculty] = [int(right), int(said) + 1]
+                    right, said = (faculties.get(_kept_by(asked.kind, answer)) or [0, 0])
+                    faculties[_kept_by(asked.kind, answer)] = [int(right), int(said) + 1]
                 continue
             bore_out = (not good) if ruled else ((support > 0) == good if support else None)
             if bore_out is None:
                 continue
-            right, said = (faculties.get(answer.faculty) or [0, 0])
-            faculties[answer.faculty] = [int(right) + int(bore_out), int(said) + 1]
+            right, said = (faculties.get(_kept_by(asked.kind, answer)) or [0, 0])
+            faculties[_kept_by(asked.kind, answer)] = [int(right) + int(bore_out), int(said) + 1]
         kind["faculties"] = faculties
         if asked.key:
             situations = dict(kind.get("situations") or {})
@@ -312,7 +430,7 @@ def _told_to_her_grounding(asked: Asked, option: str, good: bool) -> None:
         return
 
 
-@answers("her memory of her own decisions")
+@answers("her memory of her own decisions", rests_on=(WHAT_CAME_OF_IT,))
 def _what_came_of_it_before(asked: Asked) -> Answer | None:
     """Each option tried in this same situation before, held for or against by how it came out; where the situation
     has one right option and one has come out well, the others ruled out."""
@@ -337,7 +455,7 @@ def _what_came_of_it_before(asked: Asked) -> Answer | None:
     return Answer("her memory of her own decisions", favours, rules_out, because)
 
 
-@answers("her sense of what can be done")
+@answers("her sense of what can be done", rests_on=(WHAT_CAME_OF_IT,))
 def _what_can_be_done(asked: Asked) -> Answer | None:
     """Her grounding faculty's affordances, where it has tried an option in this situation and her memory of her
     decisions has not: each held for or against by how often it worked."""

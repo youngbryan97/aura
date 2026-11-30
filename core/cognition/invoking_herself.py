@@ -338,7 +338,7 @@ def _publish(concern: Concern, way: str, found: Any) -> None:
 # ── how her whole mind weighs her ways ──────────────────────────────────────────────────────────────────────────────
 
 def _register() -> None:
-    from core.cognition.a_decision_asked_of_her_mind import Answer, answers
+    from core.cognition.a_decision_asked_of_her_mind import HER_MODEL, Answer, answers
 
     @answers("what each way is for", kinds=(KIND,))
     def by_meaning(asked: Any) -> Answer | None:
@@ -377,7 +377,7 @@ def _register() -> None:
         against = {o: 2.0 * chance - 1.0 for o in asked.options if (chance := _chance_in_time(o, has)) is not None and chance < 0.5}
         return Answer("the time she has", against, because=f"{has:.0f} s to spare") if against else None
 
-    @answers("her model", kinds=(KIND,), costly=True)
+    @answers("her model", kinds=(KIND,), costly=True, rests_on=(HER_MODEL,))
     async def her_model(asked: Any) -> Answer | None:
         """Her model reads what she is thinking about against what each way is for, and names the one it would turn
         to, or none, in a form held to the ways themselves."""
