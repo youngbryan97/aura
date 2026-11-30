@@ -31,6 +31,21 @@ class _ABoardThatChangesUnseen(BoardApplication):
                     if side == FIRST and not self.family.kinds[kind].royal]
             self.position = max((turned(sq) for sq in mine), key=lambda p: len(moves(self.family, p)))
 
+    async def answers(self, stop: asyncio.Event) -> None:
+        """The other side answers after its time, by a count of positions and not the clock: the same answer every
+        time, however loaded the machine. By the clock, how far it looked moved with the load, and so did the game;
+        under the gate's load the turned piece sometimes left her a board lost in a move or two (30 November 2026)."""
+        from core.agency.pieces_by_their_kind import outcome
+        from core.agency.searching_by_kind import search
+
+        while not stop.is_set():
+            await asyncio.sleep(0.02)
+            if self.position.turn != FIRST and not outcome(self.family, self.position):
+                await asyncio.sleep(self.answers_in_s)
+                found = search(self.family, self.position, seconds=60.0, nodes=2_000)
+                if found.move is not None:
+                    self.make(found.move)
+
 
 def test_she_goes_by_the_board_as_it_stands_and_plays_on(monkeypatch) -> None:
     monkeypatch.setattr(playing, "STILL_S", 0.02)
@@ -38,6 +53,12 @@ def test_she_goes_by_the_board_as_it_stands_and_plays_on(monkeypatch) -> None:
     monkeypatch.setattr(playing, "WAITS_FOR_THE_FIRST_MOVE_S", 1.0)
     monkeypatch.setattr(playing, "MISREAD_AT_MOST", 3)
     monkeypatch.setattr(playing._Rehearsing, "start", lambda self, pool, family: None)
+    # Her searches by a count of positions too, for the same reason as the other side's.
+    import core.agency.searching_by_kind as searching
+
+    by_time = searching.search
+    monkeypatch.setattr(searching, "search", lambda family, position, **how: by_time(
+        family, position, **{**how, "nodes": 20_000, "threads": 1, "soft": None}))
     app = _ABoardThatChangesUnseen(NOBODYS_GAME, seed=5)
     said: list[str] = []
     # Each move she takes the game to have refused, and whether the game had it then.
