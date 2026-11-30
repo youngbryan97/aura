@@ -87,7 +87,10 @@ def test_she_goes_by_the_board_as_it_stands_and_plays_on(monkeypatch) -> None:
     came = asyncio.run(run())
     assert came["ended"] != "lost track of the board", said[-4:]
     assert "I've lost the thread of the moves, so I'll go by the board as it stands." in said
-    assert came["moves"] >= 4, f"she did not play on after reading the board again: {said[-4:]}"
+    # The board changed after her second move, and she plays on from there for as long as there is a game. What was turned
+    # can lose it at once: of six games watched on 30 November 2026, two left her no move after her third.
+    over = not moves(app.family, app.position)
+    assert came["moves"] >= (3 if over else 4), f"she did not play on after reading the board again: {said[-4:]}"
     # Her move was made though the board showed more than she could read: no rule is learned from a refusal that
     # never happened. A move the game does not have, refused, is learned from as it should be: her king attacked by a
     # kind whose moves she has not all seen yet is no reason the game would take a move that leaves it so.
