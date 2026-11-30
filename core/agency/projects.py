@@ -150,6 +150,9 @@ class ProjectLedger:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = checked_lock("agency.projects", reentrant=True)
         self._cache: Dict[str, Project] = {}
+        # Each project as it was last kept, for going back to where a change of it could not be. It is text so that it
+        # shares nothing with the project, which is changed before it is kept.
+        self._kept: Dict[str, str] = {}
         self._load()
 
     # -------- mutation --------
@@ -272,23 +275,32 @@ class ProjectLedger:
     # -------- persistence --------
 
     def _record_event(self, proj: Project, event: str, payload: Dict[str, Any]) -> None:
+        """Keep a change of a project. Where it could not be kept it did not happen, and the project is as it was.
+
+        LIVE 30 November 2026 she went to set out on what she had measured she falls short in, and it broke off in 0.04 s:
+        the ledger was written outside a governed scope, which is refused where she runs and is not in a test. She had
+        never set out on anything, and could not have.
+        """
+        from core.runtime.her_writes import governed
+
         with self._lock:
-            self._cache[proj.project_id] = proj
+            snapshot = proj.to_dict()
             line = json.dumps({
                 "when": time.time(),
                 "event": event,
                 "project_id": proj.project_id,
-                "snapshot": proj.to_dict(),
+                "snapshot": snapshot,
                 "payload": payload,
             }, default=str)
-            from core.runtime.file_write_gateway import get_file_write_gateway
-
-            get_file_write_gateway().append_text(
-                self.path,
-                line + "\n",
-                encoding="utf-8",
-                source="projects.record_event",
-            )
+            try:
+                governed("append_text", self.path, line + "\n", source="projects.record_event")
+            except BaseException:
+                was = self._kept.get(proj.project_id)
+                if was is not None:
+                    self._cache[proj.project_id] = self._project_from_snap(json.loads(was))
+                raise
+            self._cache[proj.project_id] = proj
+            self._kept[proj.project_id] = json.dumps(snapshot, default=str)
 
     def _load(self) -> None:
         if not self.path.exists():
@@ -307,6 +319,7 @@ class ProjectLedger:
                     if not snap.get("project_id"):
                         continue
                     self._cache[snap["project_id"]] = self._project_from_snap(snap)
+                    self._kept[snap["project_id"]] = json.dumps(snap)
         except (OSError, ConnectionError, TimeoutError) as exc:
             record_degradation('projects', exc)
             logger.warning("project ledger load failed: %s", exc)

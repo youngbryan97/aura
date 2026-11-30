@@ -1,0 +1,169 @@
+"""What she keeps of her own is kept where she runs, where a write outside a governed scope is refused.
+
+In a test it is let through, and that is how the ledger of what she sets out to do was written for three days. LIVE 30
+November 2026 the first time she went to set out on something she had measured, it broke off. Everything here is made up
+and written to a folder of its own.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+
+import pytest
+
+from core.agency.projects import Lifecycle, Milestone, ProjectLedger
+from core.agency.what_she_does_next import CameOf
+
+pytestmark = pytest.mark.unit
+
+
+@pytest.fixture
+def where_she_runs(monkeypatch):
+    """The rule as it is where she runs, and not as it is in a test."""
+    monkeypatch.setenv("AURA_GOVERNANCE_MODE", "strict")
+
+
+def _set_out(ledger):
+    project = ledger.propose(origin_drive="competence", thesis="a map", acceptance_criteria=["it is drawn"], milestones=[Milestone(id="MS-0", description="draw it")])
+    return ledger.transition(project.project_id, Lifecycle.ACTIVE, reason="set out on")
+
+
+def test_the_rule_is_kept_to_here(where_she_runs, tmp_path):
+    """Without this, every test below could pass where nothing is refused at all."""
+    from core.runtime.file_write_gateway import get_file_write_gateway
+
+    with pytest.raises(Exception, match="outside governed context"):
+        get_file_write_gateway().append_text(tmp_path / "x.jsonl", "x\n", source="a test of the rule")
+
+
+def _projects(tmp_path, _monkeypatch):
+    path = tmp_path / "ledger.jsonl"
+    ledger = ProjectLedger(path=path)
+    project = _set_out(ledger)
+    ledger.milestone_changed(project.project_id, "MS-0", tries=1)
+    ledger.complete_milestone(project.project_id, "MS-0", artifacts=["the map"])
+    ledger.mark_completed(project.project_id, reflection="it is drawn")
+    return ProjectLedger(path=path).get(project.project_id).lifecycle is Lifecycle.COMPLETED
+
+
+def _places(tmp_path, monkeypatch):
+    from core.skills import where_it_goes as goes
+
+    monkeypatch.setattr(goes, "_where", lambda: tmp_path / "skills" / "places.json")
+    monkeypatch.setattr(goes, "_KEPT", {})
+    place = goes.Place("the lamp", "device:a")
+    asyncio.run(goes.let_into([place]))
+    monkeypatch.setattr(goes, "_KEPT", {})
+    return asyncio.run(goes.new_to_her([place])) == ()
+
+
+def _acts(tmp_path, _monkeypatch):
+    from core.understanding.acts_held import ActsHeld
+
+    path = tmp_path / "understanding" / "acts.json"
+    act = asyncio.run(ActsHeld(path).hold("joins", {"to": "the lamp"}, request_id="r"))
+    return [one.id for one in ActsHeld(path).waiting()] == [act.id]
+
+
+def _requests(tmp_path, _monkeypatch):
+    from core.understanding.requests_of_her import HERSELF, RequestsOfHer
+
+    path = tmp_path / "understanding" / "requests.json"
+    ledger = RequestsOfHer(path)
+    request = ledger.asked("draw a map", effect="hers", conversation=HERSELF)
+    asyncio.run(ledger.keep())
+    return RequestsOfHer(path).get(request.id) is not None
+
+
+def _answers(tmp_path, monkeypatch):
+    from core.agency import her_objectives as objectives
+
+    path = tmp_path / "objectives" / "answers.jsonl"
+    monkeypatch.setattr(objectives, "answers_kept_at", lambda: path)
+    asyncio.run(objectives._keep_her_answer("a question", "her words", None, CameOf(got=0.0, what="nothing")))
+    return json.loads(path.read_text(encoding="utf-8"))["words"] == "her words"
+
+
+def _bench(tmp_path, _monkeypatch):
+    from core.understanding.workbench import Workbench
+
+    path = tmp_path / "bench.json"
+    bench = Workbench(path)
+    bench.begin("w", "a map").says("drawing it")
+    return bench.keep() is not False and path.is_file()
+
+
+@pytest.mark.parametrize("keeps", [_projects, _places, _acts, _requests, _answers, _bench], ids=lambda one: one.__name__.strip("_"))
+def test_it_is_kept_where_she_runs_and_read_back(where_she_runs, monkeypatch, tmp_path, keeps):
+    assert keeps(tmp_path, monkeypatch)
+
+
+def test_she_can_set_out_on_what_she_measured_where_she_runs(where_she_runs, monkeypatch, tmp_path):
+    """What broke off live, from the choice of it to its first step."""
+    from fractions import Fraction
+
+    from core.agency import bettering_herself as better
+    from core.agency import her_objectives as objectives
+
+    ledger = ProjectLedger(path=tmp_path / "ledger.jsonl")
+    found = better.Shortfall("act:carry_on", "act", "carry_on", 0.8, 25, 5.0, 60.0)
+
+    async def which(_found, _ledger):
+        return found, None
+
+    monkeypatch.setattr(better, "what_she_could_better", lambda _hers: [found])
+    monkeypatch.setattr(better, "_which", which)
+    monkeypatch.setattr(better, "_heard_as_kept", lambda _heard: {})
+    monkeypatch.setattr(better, "_her_outcomes", lambda _hers: [])
+    monkeypatch.setattr(better, "causes_of", lambda *_how: [better.Cause("Mend it.", 9)])
+    monkeypatch.setattr(better, "enough_to_go_by", lambda *_how, wrong=Fraction(1, 20), **_more: 20)
+    monkeypatch.setattr(better, "least_that_is_so", lambda *_how: 11)
+    came = asyncio.run(objectives.set_out(None, None, ledger=ledger))
+    assert came.got == 1.0
+    (project,) = objectives.all_standing(ProjectLedger(path=tmp_path / "ledger.jsonl"))
+    assert project.measured["key"] == "act:carry_on" and project.milestones
+
+
+# ── what could not be kept did not happen ───────────────────────────────────
+
+
+@pytest.fixture
+def no_room(monkeypatch):
+    from core.runtime import her_writes
+
+    real, made = her_writes.governed, {"full": False}
+
+    def governed(*how, **more):
+        if made["full"]:
+            raise OSError("no room")
+        return real(*how, **more)
+
+    monkeypatch.setattr(her_writes, "governed", governed)
+    return made
+
+
+def test_one_that_could_not_be_kept_was_not_set_out_on(tmp_path, no_room):
+    ledger = ProjectLedger(path=tmp_path / "ledger.jsonl")
+    no_room["full"] = True
+    with pytest.raises(OSError):
+        _set_out(ledger)
+    assert ledger.all() == []
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+def test_a_change_that_could_not_be_kept_leaves_it_as_it_was(tmp_path, no_room, restarted):
+    path = tmp_path / "ledger.jsonl"
+    ledger = ProjectLedger(path=path)
+    known = _set_out(ledger).project_id
+    if restarted:
+        ledger = ProjectLedger(path=path)
+    before = ledger.get(known).to_dict()
+    no_room["full"] = True
+    for change in (lambda: ledger.complete_milestone(known, "MS-0", artifacts=["the map"]), lambda: ledger.abandon(known, reason="x"),
+                   lambda: ledger.milestone_changed(known, "MS-0", tries=3), lambda: ledger.revise(known, reason="x", diff={"why": "y"})):
+        with pytest.raises(OSError):
+            change()
+        assert ledger.get(known).to_dict() == before
+    no_room["full"] = False
+    ledger.milestone_changed(known, "MS-0", tries=2)
+    assert ledger.get(known).milestones[0].tries == ProjectLedger(path=path).get(known).milestones[0].tries == 2
