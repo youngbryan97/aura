@@ -115,7 +115,7 @@ def _name_called(node: ast.AST) -> str:
     return ""
 
 
-def _the_statement_at(tree: ast.AST, line: int) -> ast.stmt | None:
+def statement_at(tree: ast.AST, line: int) -> ast.stmt | None:
     """The innermost statement holding ``line`` that is not a block (an if, a loop, a def): what ran there."""
     found = None
     for node in ast.walk(tree):
@@ -134,7 +134,7 @@ def raised_here(source: str, line: int, error_type: str) -> bool:
         tree = ast.parse(source)
     except SyntaxError:
         return False
-    statement = _the_statement_at(tree, int(line or 0))
+    statement = statement_at(tree, int(line or 0))
     name = str(error_type or "").rsplit(".", 1)[-1]
     if statement is None or not name:
         return False
