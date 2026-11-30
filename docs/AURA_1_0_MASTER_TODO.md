@@ -9346,9 +9346,15 @@ needs her 27B free (her app down, or her app's own influence trials).
     - Her look at a page read what was in every field, a password's among them. What is in a secret field is never read
       now, in her look or in the page's HTML
       (`tests/test_a_secret_somebody_typed_is_never_read_from_the_page.py`).
-    - Open: nothing carries out a request read as something on the machine or to be sent, and the turn has one try at
-      it, by its own words alone. Twice the ability her system had found was held back by how far those words let the
-      turn reach. Pointing, showing a page and showing a file are given to no turn of a conversation. Her work on a page
+    - Each turn was taken by its own words alone, and what she offered was held nowhere. A turn that names nothing, told
+      from its grammar, now means the last thing they asked for, or the last thing she put to them as an offer. Of what
+      was said before, only what is to be done and the addresses they named go with it, since a password can be in the
+      rest. What she offers waits for a yes. Both kinds are carried out now, where the turn's own words do not say what
+      is wanted (`tests/test_what_a_turn_means_that_names_nothing.py`,
+      `tests/test_what_was_put_between_them_is_taken_up.py`). Left: seen live, and examples of being handed something to
+      do, for the reading that found none.
+    - Open: where the turn's own words do say what is wanted, it still has one try at it. Twice the ability her system
+      had found was held back by how far those words let the turn reach. Pointing, showing a page and showing a file are given to no turn of a conversation. Her work on a page
       or the screen hears nothing said to it while it goes on, and cannot be held. There is no way to sign in that her
       system makes itself, but for Reddit.
   - Found on 30 November, and open: what her encoder reads live is not what is tested, since until it is loaded the same
