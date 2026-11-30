@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from collections.abc import Sequence
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -305,11 +306,11 @@ def described(look: Look) -> str:
                                                             ("corners", look.corners), ("density", look.density)) if value)
 
 
-def diverse_looks(current: Look, seed: str, many: int) -> list[Look]:
-    """Looks as unlike each other and the one it has as they can be, to be put before her eyes: grounds around the colour wheel,
-    light and dark, each with an accent across the wheel from it, a type, corners and a density. Made, not chosen from a list of
-    themes; the farthest from what is already among them taken first (farthest-point sampling), from where the program's name
-    begins, so that each program is shown its own."""
+def diverse_looks(current: Look, seed: str, many: int, apart_from: Sequence[Look] = ()) -> list[Look]:
+    """Looks as unlike each other, the one it has and ``apart_from`` (her other programs' looks) as they can be: grounds around
+    the colour wheel, light and dark, each with an accent across the wheel from it, a type, corners and a density. Made, not
+    chosen from a list of themes; the farthest from what is already among them taken first (farthest-point sampling), from where
+    the program's name begins, so that each program is given its own."""
     import hashlib
 
     types, corners, densities = list(TYPE), list(CORNERS), list(DENSITY)
@@ -339,7 +340,7 @@ def diverse_looks(current: Look, seed: str, many: int) -> list[Look]:
 
     chosen: list[Look] = []
     while pool and len(chosen) < many:
-        best = max(pool, key=lambda look: min(apart(look, other) for other in [current, *chosen]))
+        best = max(pool, key=lambda look: min(apart(look, other) for other in [current, *apart_from, *chosen]))
         chosen.append(best)
         pool.remove(best)
     return chosen

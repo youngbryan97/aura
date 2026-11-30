@@ -38,6 +38,7 @@ from core.making.design import (
     Adds,
     Asked,
     Design,
+    Look,
     Rule,
     in_proportion,
     left_out,
@@ -1557,8 +1558,8 @@ class _Maker:
 
     async def looked_at_by_her(self) -> None:
         """Her own view of what she made: what she thinks of it as it looks, and what she would change of it, built in and tried
-        like anything else; then she looks again, and what she does not think better made is taken back (core/making/her_view.py)."""
-        from core.making.her_view import CHANGES, compared, her_view_of
+        like anything else, and kept where every check that held still holds (core/making/her_view.py)."""
+        from core.making.her_view import CHANGES, her_view_of
 
         design = self.design
         if self.eyes is None or self.viewed or design is None or design.kind not in {"app", "site", "game"} or not self.parts.code().strip() or self.trial.breaks():
@@ -1574,7 +1575,7 @@ class _Maker:
             self.work.says("My eyes could not see it this time, so it is as it is.")
             return
         if not design.look.ground and design.kind in {"app", "site"}:
-            before = await self._a_look_by_her_eyes(before)
+            before = await self._a_look_of_its_own(before)
         # She looks at it as somebody using it, not by its tests: what still fails is the mending's. LIVE 28 November 2026, given
         # them, each change she would make was a failing test said again, and she did not see that no book could be added.
         finish = next((r for r in self.trial.generic if r.name == "nothing in it overlaps, is cut off or is hard to read"), None)
@@ -1585,7 +1586,7 @@ class _Maker:
             return
         changes = [c for c in view.would_change if c.change.strip() and c.change.strip() not in {r.says for r in design.rules}][:CHANGES]
         # A look of its own she would give it, where it is another than it has: its colours worked out to stand out as the standard
-        # asks (core/making/design.py, tokens_of), and kept only where she thinks it better when she looks again, as any change.
+        # asks (core/making/design.py, tokens_of), and kept where every check that held still holds, as any change.
         look = view.look if view.look is not None and _its_look(view.look) != _its_look(design.look) else None
         # The words it opens with are its design's, said otherwise where she would say them otherwise: no rule of its code makes them.
         # LIVE 29 November 2026 she would have put a hedgehog game's start in "four short, punchy beats", and that was built as a
@@ -1614,8 +1615,10 @@ class _Maker:
             await self.added_where_it_is_not(rules)
         else:
             self.trial = await self.tried(what="Trying it with the look I would give it" if look is not None else "Trying it with the words I would have it open with")
-        # What she would change is had only where it is built: where anything fails that did not, her rules or what they
-        # broke, it is taken back before she is asked whether it looks better, for a change not built looks as it did.
+        # What she would change is had only where it is built: where anything fails that did not, her rules or what they broke, it
+        # is taken back. Where nothing does it is kept, and her model is not asked whether it now looks better: what her model
+        # thinks of it is no reason to keep or take it back. Bryan, 30 November 2026: "The model shouldnt be directing any of this.
+        # And it shouldn't be the authority or deciding factor."
         if {r.name for r in self.trial.failing()} - {r.name for r in was[1].failing()}:
             self.parts, self.trial, self.design, self.has = was
             self.last_view["came"] = "what she would change could not be built without something failing, and was taken back"
@@ -1624,60 +1627,37 @@ class _Maker:
             self.work.says("What I would change of it could not be built without something of it failing, so it is as it was.")
             await self.kept()
             return
-        after = await self._screens()
-        verdict = await compared(before, after, view, ask=self.ask, write=self.write, how=self.thinking) if after else None
-        if verdict is not None and not verdict.better:
-            self.parts, self.trial, self.design, self.has = was
-            self.last_view["came"] = f"built, looked at again, and taken back: {verdict.thinks}"[:1200]
-            self.work.tried("As it was before", [{"name": r.name, "ok": r.ok, "why": r.why} for r in [*self.trial.generic, *self.trial.rules]])
-            self.work.happened("her_view", thinks=verdict.thinks, verdict="as it was")
-            self.work.says("I thought it better as it was, so it is as it was.")
-        else:
-            self.last_view["came"] = f"built and kept: {verdict.thinks}"[:1200] if verdict is not None else "built and kept"
-            self.work.happened("her_view", thinks=verdict.thinks if verdict is not None else "", verdict="kept")
+        self.last_view["came"] = "built, and kept, for every check that held still holds"
+        self.work.happened("her_view", thinks="", verdict="kept")
         # What she looked at is the code as it stands now, kept or put back.
         self.last_view["code"] = hashlib.sha256(self.parts.code().encode("utf-8")).hexdigest()[:16]
         await self.kept()
 
-    async def _a_look_by_her_eyes(self, before: list[Any]) -> list[Any]:
-        """A look of its own for a program that has none: looks as unlike each other as they can be, each put before her eyes beside
-        the best so far, and the one she thinks better made kept; the screens of what it is now. Bryan, 28 November 2026: "they dont
-        all have to be generic ai looking builds", and of taste, diversity of thought. What makes the looks is the engine, and
-        every colour of each stands out as the standard asks (core/making/design.py); which suits what it is for is hers."""
+    async def _a_look_of_its_own(self, before: list[Any]) -> list[Any]:
+        """A look of its own for a program that has none, chosen by what can be measured: of looks made as unlike each other as
+        they can be, the one least like the one it has and the looks of her other programs, that every check it held still holds
+        with (each colour of it stands out as the standard asks: core/making/design.py, tokens_of); the screens of what it is now.
+        Bryan, 28 November 2026: "they dont all have to be generic ai looking builds"; and 30 November, her model is never the
+        deciding factor. It chose among them before, by comparing screens two at a time, 11 of a dinner planner's 31 minutes."""
         from core.making.design import described, diverse_looks
-        from core.making.her_view import CHANGES, AChange, HerView, compared
+        from core.making.her_view import CHANGES
 
         design = self.design
         assert design is not None
-        mine, shots = design.look, before
-        # As many as she makes changes of one look of hers, less the one it has (core/making/her_view.py, CHANGES); each with the
-        # palette and scene of the one it has.
-        looks = [(look, look.model_copy(update={"palette": mine.palette, "scene": mine.scene})) for look in diverse_looks(design.look, design.name, CHANGES - 1)]
-        # Her eyes read the next look's screens while her model compares this one: they are two workers, and what each look shows
-        # does not wait on which was better. MEASURED 30 November 2026: 9.7 s of her eyes a screen (the median of 24), five screens of an app a
-        # look, and a little over a minute of her model for each comparison.
-        def ahead_of(at: int) -> asyncio.Task[list[Any]] | None:
-            return asyncio.create_task(self._screens(design.model_copy(update={"look": looks[at][1]}))) if at < len(looks) else None
-
-        ahead = ahead_of(0)
-        try:
-            for at, (look, given) in enumerate(looks):
-                assert ahead is not None
-                seen = await ahead
-                ahead = ahead_of(at + 1)
-                verdict = await compared(shots, seen, HerView(thinks="", would_change=[AChange(change=f"it is given another look: {described(look)}")]),
-                                         ask=self.ask, write=self.write, how=self.thinking) if seen else None
-                if verdict is not None and verdict.better:
-                    mine, shots = given, seen
-                    self.work.says(f"Of two looks I would give it, I thought this one better made: {described(look)}. {verdict.thinks}")
-        finally:
-            if ahead is not None and not ahead.done():
-                ahead.cancel()
+        mine, had = design.look, {r.name for r in self.trial.failing()}
+        others = await asyncio.to_thread(_looks_of_her_others, self.folder)
+        for look in diverse_looks(design.look, design.name, CHANGES - 1, apart_from=others):
+            design.look = look.model_copy(update={"palette": mine.palette, "scene": mine.scene})
+            trial = await self.tried(quiet=True)
+            if {r.name for r in trial.failing()} <= had:
+                self.trial = trial
+                self.work.says(f"A look of its own, the least like the one it had and her other programs' that every check still holds with: "
+                               f"{described(look)}.")
+                self.work.happened("her_view", thinks=f"A look of its own: {described(look)}", verdict="kept")
+                await self.kept()
+                return await self._screens() or before
         design.look = mine
-        if mine.ground:
-            self.work.happened("her_view", thinks=f"A look of its own: {described(mine)}", verdict="kept")
-            await self.kept()
-        return shots
+        return before
 
     async def _unfinished(self, parts: Parts) -> list[str]:
         from core.rebuilding.her_build_writes import governed
@@ -2429,6 +2409,23 @@ def _built_of(folder: Path, design: Design) -> list[str]:
     """Which of its rules have been built: all of them, where that was not kept."""
     built = json.loads((Path(folder) / "program.json").read_text("utf-8")).get("built")
     return [str(rule) for rule in built] if isinstance(built, list) else [rule.says for rule in design.rules]
+
+
+def _looks_of_her_others(folder: Path | None) -> list[Look]:
+    """The looks of the other programs she has made, beside this one in the folder where she keeps them."""
+    if folder is None:
+        return []
+    out: list[Look] = []
+    for kept in sorted(Path(folder).parent.glob("*/program.json")):
+        if kept.parent == Path(folder):
+            continue
+        try:
+            look = json.loads(kept.read_text("utf-8")).get("design", {}).get("look")
+            if isinstance(look, dict) and look.get("ground"):
+                out.append(Look.model_validate(look))
+        except (OSError, ValueError, AttributeError) as why:
+            logger.info("The look of %s was not read: %s", kept.parent.name, why)
+    return out
 
 
 def _a_folder(where: Path, name: str) -> Path:

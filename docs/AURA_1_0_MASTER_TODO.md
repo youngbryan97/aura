@@ -8886,6 +8886,13 @@ needs her 27B free (her app down, or her app's own influence trials).
         fault is goes to a mend as a view nothing has checked.
       Still open: her look and her own changes (`compared`), `_readings_settled`, corrected cases of a tool, and the tests
       themselves, which her model writes and the checks then judge code by.
+    - 30 November, 09:55: her look and her own changes, made exact. What her model would change of what she made, the
+      words she would open with and a look she would give it are proposals: built, tried, and kept where every check that
+      held still holds. Her model is no longer asked afterwards whether it looks better made, and `compared` is gone. A
+      program with no look of its own is given the one least like the look it has and her other programs' looks, of looks
+      made as unlike each other as they can be, that every check still holds with (`diverse_looks(..., apart_from=)`).
+      That was 11 of a dinner planner's 31 minutes, her eyes on three looks and her model comparing them two at a time;
+      now it is a trial of a second or two for each look until one holds, and one look at it.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her

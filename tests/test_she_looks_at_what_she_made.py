@@ -12,7 +12,7 @@ from core.agency.her_own_time import HerOwnTime, Thought
 from core.agency.what_she_does_next import CameOf, Option, WhatSheDoesNext
 from core.making import her_view
 from core.making.design import Design, Rule
-from core.making.her_view import AChange, Compared, HerView, Shot, most_unlike
+from core.making.her_view import AChange, HerView, Shot, most_unlike
 from tests.test_making_programs import _in_a_browser
 from tests.test_many_ways import DISHES
 
@@ -49,7 +49,7 @@ def test_what_she_made_is_looked_at_as_it_opens_at_a_phone_s_width_and_where_its
 
 # ── her view, in the making ──────────────────────────────────────────
 
-def _a_maker(tmp_path, view: HerView, verdict: Compared | None):
+def _a_maker(tmp_path, view: HerView | None, verdict: object = None):
     from core.making import maker
     from core.making.trying import Result, Trial
     from core.understanding.workbench import Work
@@ -96,36 +96,37 @@ _VIEW = HerView(thinks="It works, but an empty list is just a blank page.", work
                 would_change=[AChange(change="where there are no dishes it says so, with what to do", why="a blank page reads as broken")])
 
 
-def test_what_she_would_change_of_what_she_made_is_built_in_and_kept_where_she_thinks_it_better(tmp_path):
-    made, built = _a_maker(tmp_path, _VIEW, Compared(better=True, thinks="Much clearer when it is empty."))
+def test_what_she_would_change_of_what_she_made_is_built_in_and_kept_where_every_check_that_held_still_holds(tmp_path):
+    made, built = _a_maker(tmp_path, _VIEW, None)
     asyncio.run(made.looked_at_by_her())
     rule = "where there are no dishes it says so, with what to do"
     assert built == [[rule], "kept"] and rule in [r.says for r in made.design.rules] and rule in made.has
     views = [row for row in made.work.seen()["happened"] if row["what"] == "her_view"]
-    assert [how for _prompt, _given, how in made.thought] == [{"cognitive_mode": "reflective"}] * 2, "she is given room to think, of it and of the change"
-    assert "a plain list" in made.thought[0][1] and "a list with an empty state" in made.thought[1][1] and "Is it better made now?" == made.thought[1][0]
+    assert [how for _prompt, _given, how in made.thought] == [{"cognitive_mode": "reflective"}], "she is given room to think of it, once"
+    assert "a plain list" in made.thought[0][1]
     assert "Dishes to cook, please" in made.thought[0][1] and "a dish can be added" not in made.thought[0][1], "she sees it as whoever asked, not by its rules"
     assert "Undo, Start over and Help of its own" in made.thought[0][1], "what the window does is not the program's to change"
     assert "Measured in its page, in a wide and a narrow window: nothing overlaps" in made.thought[0][1], "what was measured stands beside what her eyes said"
     assert views[0]["saw"] == [{"caption": "as it opens", "seen": "a plain list"}], "what she saw is kept with what she thought"
     assert views[0]["thinks"].startswith("It works") and views[0]["would_change"][0]["why"] == "a blank page reads as broken"
-    assert views[1] == {**views[1], "verdict": "kept", "thinks": "Much clearer when it is empty."}
+    assert views[1] == {**views[1], "verdict": "kept"}
     asyncio.run(made.looked_at_by_her())
     assert built == [[rule], "kept"], "she looks once a making"
 
 
-def test_what_she_does_not_think_better_made_is_taken_back(tmp_path):
-    made, built = _a_maker(tmp_path, _VIEW, Compared(better=False, thinks="The note crowds the list."))
+def test_whether_what_she_changed_is_kept_is_not_her_models_to_say(tmp_path):
+    """Bryan, 30 November 2026: the model is never "the authority or deciding factor". What is built and fails nothing that held
+    is kept, and her model is not asked whether it looks better made."""
+    made, built = _a_maker(tmp_path, _VIEW, None)
     asyncio.run(made.looked_at_by_her())
-    assert [r.says for r in made.design.rules] == ["a dish can be added"] and made.has == ["a dish can be added"]
-    assert made.parts.functions["view"] == "view(s, ui) { return ui.text('x'); }" and "test(" not in made.parts.tests
-    assert any(row.get("verdict") == "as it was" for row in made.work.seen()["happened"]) and built[-1] == "kept"
+    rule = "where there are no dishes it says so, with what to do"
+    assert rule in made.has and built == [[rule], "kept"] and len(made.thought) == 1
 
 
 def test_what_she_would_change_that_cannot_be_built_is_taken_back_before_she_is_asked(tmp_path):
     from core.making.trying import Result, Trial
 
-    made, built = _a_maker(tmp_path, _VIEW, Compared(better=True, thinks="It looks the same, and I like it."))
+    made, built = _a_maker(tmp_path, _VIEW, None)
 
     async def added_worse(rules, words=""):
         built.append(rules)
@@ -261,22 +262,22 @@ def test_she_does_not_look_again_at_what_has_not_changed_and_is_told_what_she_th
     """LIVE 28 November 2026 she looked again, minutes after she had looked, at a dinner planner whose request was tried again."""
     import hashlib
 
-    made, built = _a_maker(tmp_path, _VIEW, Compared(better=False, thinks="The note crowds the list."))
+    made, built = _a_maker(tmp_path, _VIEW, None)
     asyncio.run(made.looked_at_by_her())
     view = dict(made.last_view)
-    assert view["thinks"].startswith("It works") and "taken back" in view["came"]
+    assert view["thinks"].startswith("It works") and "built, and kept" in view["came"]
     assert view["code"] == hashlib.sha256(made.parts.code().encode("utf-8")).hexdigest()[:16], "what she looked at is what is kept"
 
-    again, built_again = _a_maker(tmp_path, _VIEW, Compared(better=True, thinks="Clearer."))
-    again.last_view = view
+    again, built_again = _a_maker(tmp_path, _VIEW, None)
+    again.last_view, again.parts.functions = view, dict(made.parts.functions)
     asyncio.run(again.looked_at_by_her())
     assert built_again == [] and again.thought == [], "the same code is not looked at again"
 
-    changed, _built = _a_maker(tmp_path, _VIEW, Compared(better=True, thinks="Clearer."))
+    changed, _built = _a_maker(tmp_path, _VIEW, None)
     changed.last_view = view
     changed.parts.functions = {"view": "view(s, ui) { return ui.text('something else'); }"}
     asyncio.run(changed.looked_at_by_her())
-    assert "When you last looked at it you thought: It works" in changed.thought[0][1] and "taken back" in changed.thought[0][1]
+    assert "When you last looked at it you thought: It works" in changed.thought[0][1] and "built, and kept" in changed.thought[0][1]
 
 
 def test_what_she_thought_is_kept_with_the_program_and_read_back(tmp_path, monkeypatch):
@@ -347,13 +348,12 @@ def _with_a_look(made):
     return made
 
 
-def test_a_look_of_its_own_she_would_give_it_is_given_and_kept_where_she_thinks_it_better(tmp_path):
+def test_a_look_of_its_own_she_would_give_it_is_given_and_kept_where_every_check_still_holds(tmp_path):
     """Bryan, 28 November 2026: "they dont all have to be generic ai looking builds"."""
     from core.making.design import Look
 
     look = Look(accent="#c8553d", ground="#f4ecd8", type="serif", corners="soft", density="airy")
-    made, built = _a_maker(tmp_path, HerView(thinks="It is plain grey and white, like any form.", look=look),
-                           Compared(better=True, thinks="Warmer, and it reads like a recipe card."))
+    made, built = _a_maker(tmp_path, HerView(thinks="It is plain grey and white, like any form.", look=look), None)
     _with_a_look(made)
     asyncio.run(made.looked_at_by_her())
     assert made.design.look.ground == "#f4ecd8" and made.design.look.type == "serif"
@@ -363,13 +363,19 @@ def test_a_look_of_its_own_she_would_give_it_is_given_and_kept_where_she_thinks_
     assert made.last_view["look"]["ground"] == "#f4ecd8" and built[-1] == "kept"
 
 
-def test_a_look_she_does_not_think_better_is_taken_back(tmp_path):
+def test_a_look_she_would_give_it_that_is_hard_to_read_is_taken_back(tmp_path):
     from core.making.design import Look
+    from core.making.trying import Result, Trial
 
-    made, built = _a_maker(tmp_path, HerView(thinks="Plain.", look=Look(ground="#101010", type="mono")),
-                           Compared(better=False, thinks="Too dark for a cookbook."))
-    _with_a_look(made)
+    made, built = _a_maker(tmp_path, HerView(thinks="Plain.", look=Look(ground="#101010", type="mono")), None)
     before = made.design.look.model_copy()
+
+    async def tried(parts=None, what="", *, quiet=False):
+        made.work.tried(what, [])
+        dark = made.design.look.ground == "#101010"
+        return Trial(generic=[Result("nothing in it overlaps, is cut off or is hard to read", not dark, "the words are hard to read" if dark else "")])
+
+    made.tried = tried
     asyncio.run(made.looked_at_by_her())
     assert made.design.look == before and any(row.get("verdict") == "as it was" for row in made.work.seen()["happened"])
 
@@ -381,44 +387,45 @@ def test_the_look_it_has_already_is_no_change(tmp_path):
     assert built == [] and made.last_view["came"] == "nothing to change"
 
 
-def test_a_program_with_no_look_of_its_own_is_shown_to_her_in_looks_unlike_each_other_and_keeps_the_one_she_thinks_better(tmp_path):
-    """Bryan, 28 November 2026: "they dont all have to be generic ai looking builds"; and of taste, diversity of thought."""
+def test_a_program_with_no_look_of_its_own_is_given_the_one_least_like_her_others_that_every_check_holds_with(tmp_path, monkeypatch):
+    """Bryan, 28 November 2026: "they dont all have to be generic ai looking builds"; and 30 November, her model is never the
+    deciding factor. The look is chosen by what can be measured, and her model is not asked to compare looks."""
+    from core.making import maker
+    from core.making.design import Look, diverse_looks
     from core.making.her_view import CHANGES
+    from core.making.trying import Result, Trial
 
     made, built = _a_maker(tmp_path, HerView(thinks="Fine as it is."), None)
     made.design.look.ground = ""
-    shown, verdicts = [], iter([False, True, False])
+    others = [Look(accent="#c8553d", ground="#f4ecd8", type="serif", corners="soft", density="airy")]
+    monkeypatch.setattr(maker, "_looks_of_her_others", lambda folder: others)
+    first, second = diverse_looks(made.design.look, made.design.name, CHANGES - 1, apart_from=others)[:2]
+    assert first != diverse_looks(made.design.look, made.design.name, CHANGES - 1)[0] or first.ground != others[0].ground
+
+    async def tried(parts=None, what="", *, quiet=False):
+        hard = made.design.look.ground == first.ground
+        return Trial(generic=[Result("nothing in it overlaps, is cut off or is hard to read", not hard, "hard to read" if hard else "")])
 
     async def screens(design=None):
-        look = (design or made.design).look
-        shown.append(look.model_copy())
-        return [Shot("as it opens", "", f"seen in {look.ground or 'grey and white'}")]
-
-    async def asked(prompt, schema, n, **_how):
-        return Compared(better=next(verdicts), thinks="It suits a cookbook.") if schema is Compared else HerView(thinks="Fine as it is.")
+        return [Shot("as it opens", "", f"seen in {(design or made.design).look.ground}")]
 
     async def kept():
         built.append("kept")
         return tmp_path / "index.html"
 
-    made._screens, made.ask, made.kept = screens, asked, kept
+    made.tried, made._screens, made.kept = tried, screens, kept
     asyncio.run(made.looked_at_by_her())
-    grounds = [look.ground for look in shown[1:CHANGES]]
-    assert len(grounds) == CHANGES - 1 and len(set(grounds)) == CHANGES - 1, "each look is unlike the others"
-    assert made.design.look.ground == grounds[1], "the one she thought better made is kept"
-    assert "kept" in built
+    assert made.design.look.ground == second.ground, "the first that every check still holds with"
+    assert "kept" in built and len(made.thought) == 1, "her model is asked what she thinks of it once, and compares nothing"
 
 
-@pytest.mark.parametrize("better", [True, False])
-def test_the_words_it_opens_with_she_would_say_otherwise_are_said_so_and_no_rule_of_its_code(tmp_path, better):
+def test_the_words_it_opens_with_she_would_say_otherwise_are_said_so_and_no_rule_of_its_code(tmp_path):
     """LIVE 29 November 2026 she would have put a hedgehog game's start in four short beats, and that was built as a rule of a
     drawing that draws no start."""
-    made, built = _a_maker(tmp_path, HerView(thinks="It opens like a design document.", about="Roll. Grab the apples. Miss the puddles."),
-                           Compared(better=better, thinks="It reads like a game now." if better else "It was clearer before."))
+    made, built = _a_maker(tmp_path, HerView(thinks="It opens like a design document.", about="Roll. Grab the apples. Miss the puddles."), None)
     _with_a_look(made)
-    was = made.design.about
     asyncio.run(made.looked_at_by_her())
-    assert made.design.about == ("Roll. Grab the apples. Miss the puddles." if better else was)
+    assert made.design.about == "Roll. Grab the apples. Miss the puddles."
     assert [r.says for r in made.design.rules] == ["a dish can be added"], "what it opens with is no rule"
     assert made.last_view["about"] == "Roll. Grab the apples. Miss the puddles." and built[-1] == "kept"
 
@@ -427,48 +434,9 @@ def test_what_is_wrong_now_and_what_will_be_so_are_said_apart_and_only_what_will
     """LIVE 29 November 2026 "The start panel text is broken. The description sentence has repeated words" was built as a rule."""
     view = HerView(thinks="The empty page reads as broken.", would_change=[AChange(now="an empty list is a blank page",
                                                                                    change="where there are no dishes it says so, with what to do")])
-    made, built = _a_maker(tmp_path, view, Compared(better=True, thinks="Clearer."))
+    made, built = _a_maker(tmp_path, view, None)
     asyncio.run(made.looked_at_by_her())
     assert built[0] == ["where there are no dishes it says so, with what to do"]
     assert "an empty list is a blank page" not in [r.says for r in made.design.rules]
     assert "now" in AChange.model_json_schema()["properties"] and "What will be so once it is changed" in AChange.model_json_schema()["properties"]["change"]["description"]
 
-
-def test_her_eyes_read_the_next_look_while_her_model_compares_this_one(tmp_path, monkeypatch):
-    """MEASURED 30 November 2026: a dinner planner's looks took 11 of its 31 minutes, her eyes 9.7 s a screen and her model a
-    little over a minute a comparison, one after the other. The same looks are compared, in the same order, to the same end."""
-    from core.making import maker
-    from core.understanding.workbench import Work
-
-    happened = []
-    made = maker._Maker("Dishes to cook, please", ask=None, write=None, work=Work("w", "dishes"), folder=tmp_path, browser=None)
-    made.design = _dishes()
-
-    async def screens(design=None):
-        ground = (design or made.design).look.ground
-        happened.append(("eyes", ground))
-        await asyncio.sleep(0.05)
-        happened.append(("seen", ground))
-        return [Shot(f"as it opens in {ground}", "", f"seen in {ground}")]
-
-    async def compared(before, after, view, **_how):
-        happened.append(("comparing", after[0].seen))
-        await asyncio.sleep(0.05)
-        happened.append(("compared", after[0].seen))
-        # The second look is the better made, and no other.
-        return Compared(better=after[0].seen == second, thinks="")
-
-    async def kept():
-        return tmp_path
-
-    from core.making.design import diverse_looks
-
-    grounds = [look.ground for look in diverse_looks(made.design.look, made.design.name, her_view.CHANGES - 1)]
-    second = f"seen in {grounds[1]}"
-    made._screens, made.kept = screens, kept
-    monkeypatch.setattr(her_view, "compared", compared)
-    shots = asyncio.run(made._a_look_by_her_eyes([Shot("as it opens", "", "seen as it was")]))
-    assert made.design.look.ground == grounds[1] and shots[0].seen == second, "the look she thought better is the one kept"
-    assert [ground for what, ground in happened if what == "comparing"] == [f"seen in {g}" for g in grounds], "each compared, in order"
-    assert happened.index(("eyes", grounds[1])) < happened.index(("compared", f"seen in {grounds[0]}")), \
-        "the next look is being seen while this one is compared"

@@ -3,8 +3,10 @@
 Bryan, 27 November 2026: "aura should be able to actually reason about taste". What she made is opened as it is: as it
 opens, where each of its tests leaves it, and at a phone's width. Her eyes say what is on each screen
 (core/perception/her_eyes.py), and her own model reads that, what was asked and what it is for, and says what she thinks of
-it, what works in it, and what she would change. What she would change is built in as rules of it, tested like any other,
-and then she looks again: what she does not think better made is taken back. Nothing here says what good is; she does.
+it, what works in it, and what she would change. What she would change is a proposal: it is built in as rules of it, tested
+like any other, and kept where every check that held still holds. Bryan, 30 November 2026: the model is never "the authority
+or deciding factor", so her model is not asked afterwards whether it looks better made, and nothing here keeps or takes back
+on its word.
 """
 from __future__ import annotations
 
@@ -23,7 +25,7 @@ from core.runtime.page_gateway import get_page_gateway, page_script
 
 logger = logging.getLogger("Aura.Making.HerView")
 
-__all__ = ["AChange", "Compared", "Eyes", "HerView", "Shot", "as_she_saw_it", "compared", "her_eyes", "her_view_of", "looked_at", "most_unlike"]
+__all__ = ["AChange", "Eyes", "HerView", "Shot", "as_she_saw_it", "her_eyes", "her_view_of", "looked_at", "most_unlike"]
 
 #: Her eyes: what they see in a picture, asked a question of it. The picture is a PNG, base64.
 Eyes = Callable[[str, str], Awaitable[str]]
@@ -91,11 +93,6 @@ class HerView(BaseModel):
     look: Look | None = Field(None, description="The look you would give it, where you would give it another than it has, for what it is "
                                                 "and who it is for: its ground, what stands on it, its accent, type, corners and density. "
                                                 "Nothing where its look is right as it is.")
-
-
-class Compared(BaseModel):
-    better: bool = Field(description="Whether it is better made now than it was before the change.")
-    thinks: str = Field(default="", description="What you think of the change, in your own words.")
 
 
 @dataclass
@@ -262,12 +259,3 @@ async def her_view_of(shots: list[Shot], *, asked: str, design: Design, ask: Cal
     view = await _thought_out("What do you think of it, as somebody who would use it? What works in it, and what would you change to "
                               "make it better made: more finished, clearer, better to use?", given, HerView, ask=ask, write=write, how=how or {})
     return view if isinstance(view, HerView) and view.thinks.strip() else None
-
-
-async def compared(before: list[Shot], after: list[Shot], view: HerView, *, ask: Callable[..., Awaitable[Any]], write: Callable[..., Awaitable[str]],
-                   how: dict[str, Any] | None = None) -> Compared | None:
-    """Whether she thinks it better made after her changes than before them; None where her model gave nothing to read."""
-    changes = "\n".join(f"- {c.change}" for c in view.would_change)
-    given = f"You changed something you made:\n{changes}\n\nBefore, as your eyes saw it:\n\n{_read(before)}\n\nNow:\n\n{_read(after)}"
-    got = await _thought_out("Is it better made now?", given, Compared, ask=ask, write=write, how=how or {})
-    return got if isinstance(got, Compared) else None
