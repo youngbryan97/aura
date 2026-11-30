@@ -140,6 +140,11 @@ def the_owner_is_speaking() -> bool:
     return THEIR_SURFACE.get().strip().casefold() == "owner" and bool(THE_PERSON.get().strip())
 
 
+def somebody_else_is_speaking() -> bool:
+    """Whether this turn came in on anybody's surface but the owner's own. A turn of hers came in on none."""
+    return bool(THEIR_SURFACE.get().strip() or THE_PERSON.get().strip()) and not the_owner_is_speaking()
+
+
 def the_person_speaking_keeps_anything() -> bool:
     """Whether the owner is speaking and her pin ledger holds anything: cheap, read on her event loop, no decryption."""
     if not the_owner_is_speaking():

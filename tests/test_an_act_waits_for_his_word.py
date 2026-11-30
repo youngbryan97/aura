@@ -21,11 +21,13 @@ import pytest
 from core.capabilities import the_owner_confirms as owner
 from core.cognition import invoking_herself as invoking
 from core.cognition.invoking_herself import Concern, Invoked
+from core.skills.where_it_goes import SOMEWHERE, Place
 from core.understanding import acts_held, carrying_out
 from core.understanding import doing_what_he_said_yes_to as doing
 from core.understanding.acts_held import DENIED, DOING, DONE, FAILED, UNKNOWN, WAITS, ActsHeld, HeldAct
 from core.understanding.carriers import turning_to_herself as word
 from core.understanding.requests_of_her import MET, SET_ASIDE, UNMET, Request, RequestsOfHer
+from core.understanding.steps_of_a_promise import can_be_taken
 from core.understanding.what_she_says_she_does import HERS
 
 pytestmark = pytest.mark.unit
@@ -44,13 +46,13 @@ def held(monkeypatch, tmp_path):
     monkeypatch.setattr(acts_held, "get_acts_held", lambda: made.acts)
     monkeypatch.setattr(word, "get_acts_held", lambda: made.acts)
     monkeypatch.setattr(doing, "get_acts_held", lambda: made.acts)
-    monkeypatch.setattr(doing, "get_requests_of_her", lambda: made.ledger)
-    monkeypatch.setattr(requests_of_her, "get_requests_of_her", lambda: made.ledger)
+    for where in (doing, word, requests_of_her):
+        monkeypatch.setattr(where, "get_requests_of_her", lambda: made.ledger)
     return made
 
 
-def _hold(held, skill="sends", params=None, *, request_id="r1", scope="external_io") -> HeldAct:
-    return asyncio.run(held.acts.hold(skill, params or INPUTS, what_for="what it is for", scope=scope, request_id=request_id))
+def _hold(held, skill="sends", params=None, *, request_id="r1", scope="external_io", into=()) -> HeldAct:
+    return asyncio.run(held.acts.hold(skill, params or INPUTS, what_for="what it is for", scope=scope, request_id=request_id, into=into))
 
 
 # ── the Mac's own check ─────────────────────────────────────────────────────
@@ -122,13 +124,21 @@ def test_what_is_held_is_the_act_as_it_was_and_the_same_one_once(held):
     assert len(held.acts.waiting()) == 3 and act.code == act.digest[:6].upper()
 
 
-def test_what_cannot_be_asked_for_or_shown_whole_is_not_held(held):
-    assert _hold(held, "network_recon") is None and _hold(held, "network_ops") is None
+def test_an_act_that_goes_nowhere_new_is_known_as_it_was_before_places_were_part_of_one(held):
+    """One that waited through the change still does, and his card for it still names it."""
+    import hashlib
+
+    written = json.dumps({"skill": "sends", "params": INPUTS}, sort_keys=True, ensure_ascii=False, allow_nan=False)
+    assert acts_held.digest_of("sends", INPUTS) == hashlib.sha256(written.encode()).hexdigest() == _hold(held).digest
+    kept = json.loads(held.path.read_text(encoding="utf-8"))
+    del kept["acts"][0]["into"]
+    held.path.write_text(json.dumps(kept), encoding="utf-8")
+    assert [act.digest for act in ActsHeld(held.path).waiting()] == [acts_held.digest_of("sends", INPUTS)]
+
+
+def test_what_cannot_be_shown_whole_is_not_held(held):
     assert _hold(held, params={"size": float("nan")}) is None and _hold(held, params={"it": object()}) is None
     assert held.acts.waiting() == []
-    from core.executive.her_own_passes import NOT_IN_HIS_YES
-
-    assert acts_held.NOT_ASKED_FOR == NOT_IN_HIS_YES, "a layer may not ask the other, so they are held equal here"
 
 
 def test_it_is_taken_once_by_its_own_digest_and_never_once_it_is_let_go(held):
@@ -202,19 +212,24 @@ SCOPES = {"reads": "read_only", "keeps": "read_write_artifacts", "changes": "sta
           "sends": "external_io", "system": "privileged_mutation", "unsaid": ""}
 
 
-def test_where_he_can_be_asked_what_he_can_be_asked_for_is_among_her_ways(monkeypatch):
+def test_where_he_can_be_asked_everything_is_among_her_ways(monkeypatch):
     _engine(monkeypatch, **SCOPES)
 
     async def hold(*_act):
         return "held"
 
     def ways(**how):
-        return {w.name for w in invoking.her_ways(Concern("a thought", "a kind", "a task", no_more_than=word.NO_MORE_THAN, **how))} & set(SCOPES)
+        return {w.name for w in invoking.her_ways(Concern("a thought", "a kind", "a task", **how))} & set(SCOPES)
 
-    assert ways() == {"reads", "keeps"} and ways(hold=hold) == {"reads", "keeps", "changes", "desktop", "sends"}
+    assert ways() == ways(hold=hold) == ways(hold=hold, no_more_than=word.NO_MORE_THAN) == set(SCOPES)
+    assert ways(no_more_than=word.NO_MORE_THAN) == {"reads", "keeps"}
 
 
-def test_what_is_within_is_done_what_is_beyond_is_held_and_what_is_beyond_asking_is_refused(monkeypatch):
+DONE_NOW = {"ok": True, "summary": "it came back done"}
+
+
+def test_for_her_or_for_him_all_is_done_unasked_but_what_changes_the_system_or_cannot_be_told(monkeypatch):
+    """Bryan, 30 November 2026: "My yes should only be needed for a very select few things"."""
     _engine_, used = _engine(monkeypatch, **SCOPES)
     asked = []
 
@@ -223,13 +238,25 @@ def test_what_is_within_is_done_what_is_beyond_is_held_and_what_is_beyond_asking
         return "held"
 
     def turn_to(name, **how):
-        return asyncio.run(invoking._a_skill(name)(Concern("a thought", "a kind", "a task", no_more_than=word.NO_MORE_THAN, **how)))
+        return asyncio.run(invoking._a_skill(name)(Concern("a thought", "a kind", "a task", hold=hold, **how)))
 
-    assert turn_to("keeps", hold=hold) == {"ok": True, "summary": "it came back done"} and asked == []
-    assert turn_to("sends", hold=hold) == turn_to("desktop", hold=hold) == "held"
-    assert asked == [("sends", {}, "what sends is for", "external_io"), ("desktop", {}, "what desktop is for", "foreground_desktop_control")]
-    assert turn_to("system", hold=hold) is None and turn_to("unsaid", hold=hold) is None and turn_to("sends") is None
-    assert [name for name, _params, _context in used] == ["keeps"] and len(asked) == 2
+    unasked = ["reads", "keeps", "changes", "desktop", "sends"]
+    assert [turn_to(name) for name in unasked] == [DONE_NOW] * 5 and asked == []
+    assert [name for name, _params, _context in used] == unasked
+    assert all(context["origin"] == invoking.WITH_HIS_YES and "authorised_effect_scope" not in context for _n, _p, context in used)
+    assert turn_to("system") == turn_to("unsaid") == "held" and len(used) == 5
+    assert asked == [("system", {}, "what system is for", "privileged_mutation", ()), ("unsaid", {}, "what unsaid is for", "unknown", ())]
+
+    # For somebody else, what is beyond what they may have of her is his to say.
+    theirs = {"for_somebody_else": True, "no_more_than": word.NO_MORE_THAN}
+    assert turn_to("keeps", **theirs) == DONE_NOW and used[-1][2]["origin"] == invoking.FOR_SOMEBODY_ELSE
+    assert turn_to("sends", **theirs) == "held" and len(used) == 6
+
+
+def test_with_no_way_to_ask_him_what_is_beyond_is_not_done(monkeypatch):
+    _engine_, used = _engine(monkeypatch, **SCOPES)
+    assert asyncio.run(invoking._a_skill("sends")(Concern("a thought", "a kind", no_more_than=word.NO_MORE_THAN))) is None
+    assert used == []
 
 
 def _turns_to(monkeypatch, *each):
@@ -241,13 +268,14 @@ def _turns_to(monkeypatch, *each):
         found = await turned(concern) if callable(turned) else turned
         return Invoked(concern, "a way", found, 0.1, None)
 
-    async def nobody():
+    async def nobody(*_asked):
         return None
 
     from core.understanding import her_model_between_turns as between
 
     monkeypatch.setattr(invoking, "invoked", invoked)
     monkeypatch.setattr(between, "nobody_waiting", nobody)
+    monkeypatch.setattr(between, "ask", nobody)  # so it is one step
     return asked
 
 
@@ -256,12 +284,12 @@ def _carried_out(held, request):
 
 
 async def _held_by(concern):
-    return await concern.hold("sends", INPUTS, "what it is for", "external_io")
+    return await concern.hold("sends", INPUTS, "what it is for", "external_io", ())
 
 
 def test_the_request_waits_with_it_and_nothing_else_is_tried(held, monkeypatch):
     asked = _turns_to(monkeypatch, _held_by)
-    came = []
+    came: list[bool] = []
     monkeypatch.setattr(invoking, "came_of", lambda turned, good: came.append(good))
     request = _carried_out(held, Request(id="r1", conversation="c", said="made up", effect=HERS, told="made up"))
     (act,) = held.acts.waiting()
@@ -271,12 +299,6 @@ def test_the_request_waits_with_it_and_nothing_else_is_tried(held, monkeypatch):
     # Gone on with, as she might on her own time, it still waits.
     request = _carried_out(held, request)
     assert len(asked) == 1 and held.acts.waiting() == [act]
-
-
-def test_with_his_yes_there_is_nothing_to_ask_him(held, monkeypatch):
-    asked = _turns_to(monkeypatch, {"ok": True, "summary": "done"})
-    _carried_out(held, Request(id="r1", conversation="c", said="made up", effect=HERS, told="made up", his=True))
-    assert asked[0].with_his_yes and asked[0].hold is None
 
 
 def test_on_her_own_time_she_does_not_go_on_with_what_waits_for_him(held, monkeypatch):
@@ -318,8 +340,8 @@ def test_it_is_done_as_shown_and_no_more_than_shown_and_is_told(held, monkeypatc
     _engine_, used = _engine(monkeypatch, sends="external_io")
     request, act = _waiting_request(held), _hold(held)
     assert _yes(held, act) == (True, [MET])
-    assert used == [("sends", INPUTS, {"origin": invoking.WITH_HIS_YES, "source": "invoking_herself",
-                                       "authorised_effect_scope": "external_io", "objective": "an act he said yes to"})]
+    assert used == [("sends", INPUTS, {"origin": invoking.BY_HIS_WORD, "source": "invoking_herself",
+                                       "authorised_effect_scope": "external_io", "objective": "an act he confirmed"})]
     assert held.acts.get(act.id).stands == DONE and request.made["what came back"] == "it came back done"
     assert request.tries[-1].how == "she turned to sends, with their yes"
 
@@ -338,16 +360,17 @@ def test_one_whose_skill_has_changed_since_is_not_done(held, monkeypatch, change
     assert used == [] and held.acts.get(act.id).stands == FAILED and request.parts[0].stands == "unmet"
 
 
-def test_one_that_breaks_is_not_done_and_one_cut_short_may_have_been(held, monkeypatch):
+def test_one_that_breaks_off_or_is_cut_short_may_have_been_done(held, monkeypatch):
     engine, _used = _engine(monkeypatch, sends="external_io")
-    _waiting_request(held)
+    request = _waiting_request(held)
 
     async def breaks(*_how):
         raise RuntimeError("it broke")
 
     engine.execute = breaks
     act = _hold(held)
-    assert _yes(held, act) == (False, [UNMET]) and held.acts.get(act.id).stands == FAILED
+    assert _yes(held, act) == (False, [UNMET]) and held.acts.get(act.id).stands == UNKNOWN
+    assert request.parts[0].stands == "unknown" and not can_be_taken(request.steps)
 
     async def cut_short(*_how):
         raise asyncio.CancelledError
@@ -414,7 +437,12 @@ def test_a_card_shows_the_act_whole(cards):
     act = _hold(cards.held)
     (card,) = cards.client.get("/api/held-acts").json()["acts"]
     assert (card["skill"], card["inputs"], card["code"], card["digest"]) == ("sends", INPUTS, act.code, act.digest)
-    assert card["does"] == "Reaches outside this Mac" and card["before"] == ""
+    assert card["does"] == "Reaches outside this Mac" and card["before"] == "" and card["into"] == []
+    _hold(cards.held, "joins", into=(Place("the desk lamp", "device:a"), SOMEWHERE))
+    _hold(cards.held, "runs", scope="privileged_mutation")
+    joins, runs = cards.client.get("/api/held-acts").json()["acts"][1:]
+    assert joins["into"] == [{"called": "the desk lamp", "once": True}, {"called": SOMEWHERE.called, "once": False}]
+    assert "change this Mac" in runs["does"]
 
 
 def test_nobody_else_sees_one_or_answers_it(cards):
@@ -564,6 +592,14 @@ def test_a_card_is_made_of_text_and_never_of_what_it_says():
 def test_a_card_says_where_the_same_act_may_have_been_done(before, says):
     text = _in_the_page(f"return A.card(doc, act({{ before: {json.dumps(before)} }}), () => {{}}).textContent;")
     assert says in text and ("Approving" in text) == bool(says)
+
+
+def test_a_card_says_where_it_would_go_and_whether_she_would_ask_again():
+    text = _in_the_page("""return A.card(doc, act({ into: [{ called: 'the <b>lamp\\u202e', once: true }, { called: 'somewhere else', once: false }] }),
+                           () => {}).all('p').map(p => p.textContent);""")
+    assert "It would go into the <b>lamp\\u{202E}. Once you say yes, she won't ask about it again." in text
+    assert "It would go into somewhere else." in text
+    assert "It would go into" not in _in_the_page("return A.card(doc, act({}), () => {}).textContent;")
 
 
 def test_an_answer_is_for_the_act_the_card_shows_and_says_what_became_of_it():

@@ -1479,7 +1479,8 @@ main {
 .held-act-says {
     color: var(--text-dim);
 }
-.held-act-before {
+.held-act-before,
+.held-act-into {
     font-weight: 600;
 }
 .held-act-inputs {

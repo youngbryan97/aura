@@ -27,8 +27,10 @@ from core.runtime.lockdep import checked_lock
 
 logger = logging.getLogger("Aura.Understanding")
 
-__all__ = ["LEFT_OFF", "ASKED", "Ask", "Part", "Request", "RequestsOfHer", "Try", "get_requests_of_her", "line_of"]
+__all__ = ["HERSELF", "LEFT_OFF", "ASKED", "Ask", "Part", "Request", "RequestsOfHer", "Try", "get_requests_of_her", "line_of"]
 
+#: Who her own requests are from, in place of a conversation.
+HERSELF = "herself"
 #: How a request stands. ``met`` and ``partly`` and ``unmet`` are what a check found; ``cut_short`` is work that stopped
 #: before a check; ``set_aside`` is the person's own word.
 OPEN, WORKING, MET, PARTLY, UNMET, CUT_SHORT, SET_ASIDE = (
@@ -49,6 +51,23 @@ class Part:
     #: ``met``, ``unmet`` or ``unknown``.
     stands: str = "unknown"
     shown_by: str = ""
+
+
+@dataclass
+class Step:
+    """One step of what she said she would do (core/understanding/steps_of_a_promise.py)."""
+
+    #: What is done in it; "" where it is all of what she said.
+    do: str
+    #: The steps before it that it goes on from, by their places, where the first is 0.
+    goes_on_from: list[int] = field(default_factory=list)
+    stands: str = "open"
+    #: What she turned to for it last, what that said, and what she has turned to for it that did not do it.
+    way: str = ""
+    says: str = ""
+    tried: list[str] = field(default_factory=list)
+    #: Whether the act last begun for it could reach outside the Mac or use the screen, kept before it is begun.
+    reaches: bool = False
 
 
 @dataclass
@@ -88,9 +107,11 @@ class Request:
     added: list[str] = field(default_factory=list)
     #: What she has asked them of it.
     asks: list[Ask] = field(default_factory=list)
+    #: The steps it is taken in, where it is something she said she would do.
+    steps: list[Step] = field(default_factory=list)
     #: What she told them as she began it, which the work holds to where it can.
     told: str = ""
-    #: Whether it was begun by the owner's own words, with nothing given with them that could be anybody else's.
+    #: Whether it is for the owner, or for her own ends, and not for somebody else who asked.
     his: bool = False
     now: str = ""
     opened_at: float = 0.0
@@ -116,7 +137,7 @@ class Request:
 
     def account(self) -> list[str]:
         """How it stands, as facts, for her to speak of."""
-        lines = [f"Asked {_when(self.opened_at)}: {_short(self.said)}"]
+        lines = [f"{'Of her own, from' if self.conversation == HERSELF else 'Asked'} {_when(self.opened_at)}: {_short(self.said)}"]
         stands = {OPEN: "not started", WORKING: "being worked on now", MET: "done, and checked",
                   PARTLY: "partly done", UNMET: "tried, and not done", CUT_SHORT: "cut short before it was finished",
                   SET_ASIDE: "set aside", ASKED: "not begun: waiting for their answer"}[self.stands]
@@ -192,6 +213,7 @@ class RequestsOfHer:
                 row["parts"] = [Part(**part) for part in row.get("parts") or ()]
                 row["tries"] = [Try(**attempt) for attempt in row.get("tries") or ()]
                 row["asks"] = [Ask(**ask) for ask in row.get("asks") or ()]
+                row["steps"] = [Step(**step) for step in row.get("steps") or ()]
                 request = Request(**{name: value for name, value in row.items() if name in Request.__dataclass_fields__})
                 request.conversation = line_of(request.conversation)
                 if request.stands == WORKING:
@@ -233,8 +255,8 @@ class RequestsOfHer:
             held = [row for row in held if " ".join(str(row.get("said") or "").split()) in wanted]
         return list(held[-1].get("files") or []) if held else []
 
-    def asked(self, said: str, *, effect: str, conversation: str, materials: list[str] | None = None) -> Request:
-        request = Request(id=secrets.token_hex(4), conversation=line_of(conversation), said=str(said), effect=effect,
+    def asked(self, said: str, *, effect: str, conversation: str, materials: list[str] | None = None, known_as: str = "") -> Request:
+        request = Request(id=known_as or secrets.token_hex(4), conversation=line_of(conversation), said=str(said), effect=effect,
                           materials=list(materials or ()), opened_at=time.time(), changed_at=time.time())
         with self._lock:
             self._load()

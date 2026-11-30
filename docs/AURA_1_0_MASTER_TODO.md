@@ -9161,6 +9161,12 @@ needs her 27B free (her app down, or her app's own influence trials).
     percentages are estimates, and none is used. Each point is checked in the code before it is built, and is built into
     what is there. Closed when each is built and measured, or left out with its reason. As they stand:
   - Built:
+    - 5, using several ways together. What she says she will do, and what she sets herself, is taken in the steps it
+      takes, each by whatever part of her addresses it once what it goes on from is done. Her model says only what the
+      steps are, and where those do not hold together it is one step. How a step stands is kept before an act of it is
+      begun. One cut off that could do more than write what she makes is not done again, since it may have been done
+      (`tests/test_what_she_says_she_will_do_is_done_in_the_steps_it_takes.py`). Left: seen live; and several ways at one
+      step, with what each came to set against the others.
     - 7, whether a way fits at all. A way fitted only by standing out of her others, which none of eight or fewer can
       do. It now fits by how much nearer it is to her thought than everyday thoughts are to it
       (`core/cognition/what_fits.py`). On invented concerns it was not settled on, the right one of 4 ways is found 52%
@@ -9202,8 +9208,7 @@ needs her 27B free (her app down, or her app's own influence trials).
       when it and what it began hold more than is left for everything else
       (`tests/test_her_agents_work_apart_from_her.py`). The rest is not yet checked.
   - Right, and to be built: 1, one map of what she can do, since each registry says nothing of what another needs or
-    gives; 5, using several ways together, where she turns to
-    one at a time; 10, one faculty asking
+    gives; 10, one faculty asking
     another for one thing; 12, one record of what came of things, where 32 modules under `core/` each define a function of
     their own that takes an outcome or a result; 13, one account of what she is doing; 20, more than one objective at a time.
   - Found live that night, with a question of arithmetic, and mended. Her reply turned to her exact counting between its
@@ -9220,11 +9225,33 @@ needs her 27B free (her app down, or her app's own influence trials).
     (`tests/test_what_follows_find_out_is_not_always_what_to_find.py`). Of 72 requests 56 are read right, where 32
     were, and none of 488 others is lost or cut. It was also a question to work out, and was searched for. Left: that,
     both others seen live, and how long such a reply takes.
-  - Beside it, asked for that day by Bryan ("for anything else, ask permission"): an act beyond what she may do for
-    words that may not be only his waits for him on a card that shows all of it. It is done once, as shown, if he
-    confirms it at the Mac by Touch ID or password (`core/understanding/acts_held.py`,
-    `tests/test_an_act_waits_for_his_word.py`). Left: seeing it done live; probing his own networks, once which are his
-    is known; and asking for the part of a message he typed where it holds pasted text.
+  - Beside it, what she may do without asking. Bryan, 30 November: "My yes should only be needed for a very select few
+    things. Aura should otherwise have autonomy, be able to reach beyond mac, use any part of her capabilities or mind
+    etc. The yes is really for like... Network jumping. 'Can I connect to [blank] device' or something (again. General)".
+    On the 29th "for anything else, ask permission" was of devices and networks that are not his, and it was taken to be
+    of any act beyond her files.
+    - For her own ends and Bryan's, she now does anything of hers without asking but go into a device or network she has
+      not been let into, or change the system. For somebody else who asks, what is beyond their request waits for him.
+      She can ask from anywhere in her, of one act once, and does not ask again where he says no
+      (`core/understanding/asking_him.py`).
+    - What is asked about is a place, whichever skill goes there (`core/skills/where_it_goes.py`). A network is known by
+      its router and a device by what its connection knows it by, and he is asked once about each. Until then two tools
+      were left out by name. Neither was the one that scans, so his yes was for scanning any network, and for her own
+      word that a new device may be connected to.
+    - His yes also left out her own state, and so every skill that keeps anything.
+    - A goal of hers that asked for something to be written, worked out, read, done on the Mac, sent or kept had nothing
+      that did it, and no objective could have such a step. Any part of her can now do either.
+    - A turn with any call in it could begin nothing she said she would do. It now can where no call could have done it
+      (`tests/test_where_a_use_of_a_skill_goes.py`, `tests/test_what_she_says_she_will_do_is_done.py`).
+    - Such an act waits on a card that shows all of it, and is done once, as shown, if he confirms it at the Mac by Touch
+      ID or password (`tests/test_an_act_waits_for_his_word.py`). Left: each of these seen live; and whether commands and
+      installing things, which change the system, are his to be asked about at all.
+  - Found on 30 November, and open: whether a turn has read what somebody else wrote is not known to what asks it.
+    Nothing but its tests opens a turn's record (`core/security/content_provenance.py` `turn_scope`). So what a turn's
+    own tasks and threads read is not on it, and neither what checks AppleScript nor what checks a change to her source
+    refused anything in ten days. The other way, what a long task of hers reads itself is on its record for good. Opened
+    for the whole turn as it is, a page fetched in a turn would refuse every act on the screen after it, with what he had
+    asked for among them. So first what it asks has to be changed, to whose words the act is from.
   - Not taken: in 38, keeping every agent to its own folder unless she says otherwise. Bryan said on 28 November that
     they may reach what his own programs reach, and she can still keep one to itself.
   - Not yet checked closely enough to say: 4, 15, 16, 17, 18, 19, 21, 22, 23, 24, 25, 26, 27, 29, 30, 31, 36, 37, 39,

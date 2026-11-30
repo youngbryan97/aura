@@ -43,6 +43,9 @@ from core.executive.her_own_passes import (  # noqa: F401 - re-exported: they we
     DESK_COMPANY_GRANT,
     DESK_COMPANY_ORIGIN,
     DESK_COMPANY_TOOLS,
+    HIS_WORD_GRANT,
+    HIS_WORD_ORIGIN,
+    HIS_WORD_SCOPES,
     HIS_YES_GRANT,
     HIS_YES_ORIGIN,
     HIS_YES_SCOPES,
@@ -151,8 +154,9 @@ AUTONOMOUS_AUTHORITY_ORIGINS = frozenset(
         # 29 November 2026, every skill she turned to ran as "capability_engine", and no grant covered any of eight
         # tried under its own name, a web search among them.
         "her_own_initiative",
-        # The same, where every word of it is Bryan's or hers (HIS_YES_ORIGIN).
+        # The same, for her ends or Bryan's (HIS_YES_ORIGIN), and one act of hers that he confirmed at the Mac.
         HIS_YES_ORIGIN,
+        HIS_WORD_ORIGIN,
     }
 )
 
@@ -244,6 +248,7 @@ _SUPPORTED_ARGUMENT_POLICIES = frozenset(
         "her_own_time_reading",
         "her_practice_game",
         "with_his_yes",
+        "with_his_word",
         "local_introspection",
         "reminder_due",
         "owner_private_message",
@@ -709,14 +714,15 @@ def _builtin_grants() -> tuple[StandingAuthorityGrant, ...]:
             built_in=True,
         ),
         # Bryan, 29 November 2026: "I do give permission for Aura to control mg screen or reach outside the Mac. To
-        # whatever extent. Her own tasks and goals or for mine/communicating. Build what you need". What the permission
-        # model blocks outright, such as money sent or a password changed, no grant opens.
+        # whatever extent. Her own tasks and goals or for mine/communicating. Build what you need". And on the 30th: "My
+        # yes should only be needed for a very select few things. ... The yes is really for like... Network jumping."
+        # What the permission model blocks outright, such as money sent or a password changed, no grant opens.
         StandingAuthorityGrant(
             grant_id=HIS_YES_GRANT,
             issuer="owner_policy",
             description=(
-                "For her own ends or Bryan's, from words that are only his or hers, Aura may control his screen and "
-                "reach outside the Mac. Nothing privileged or unknown is done, and no network is probed."
+                "For her own ends or Bryan's, Aura may use any skill of hers, his screen and what is outside the Mac. "
+                "The system is not changed, and no device or network she has not been let into is gone into."
             ),
             allowed_origins=(HIS_YES_ORIGIN,),
             allowed_tools=("*",),
@@ -727,6 +733,25 @@ def _builtin_grants() -> tuple[StandingAuthorityGrant, ...]:
             window_seconds=3600.0,
             lease_ttl_seconds=900.0,
             argument_policy="with_his_yes",
+            built_in=True,
+        ),
+        # What is beyond that she asks for (core/understanding/acts_held.py): he is shown the act whole, and confirms it
+        # at the Mac by Touch ID or password.
+        StandingAuthorityGrant(
+            grant_id=HIS_WORD_GRANT,
+            issuer="owner_policy",
+            description=(
+                "Aura may do one act that Bryan was shown whole and confirmed at the Mac, once, and by the skill it names."
+            ),
+            allowed_origins=(HIS_WORD_ORIGIN,),
+            allowed_tools=("*",),
+            allowed_effect_scopes=HIS_WORD_SCOPES,
+            max_risk="critical",
+            # No count: he confirms each.
+            max_actions=0,
+            window_seconds=3600.0,
+            lease_ttl_seconds=900.0,
+            argument_policy="with_his_word",
             built_in=True,
         ),
         # Bryan, 27 November 2026, asked whether her practice games may take the desktop while nobody is there:

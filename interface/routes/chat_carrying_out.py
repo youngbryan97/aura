@@ -11,7 +11,7 @@ import asyncio
 import dataclasses
 import json
 import logging
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from core.runtime.errors import record_degradation
@@ -107,8 +107,7 @@ async def _take_up(asked: Asked, said: str, *, session_id: str, attachments: lis
     if request is None:
         request = ledger.asked(said, effect=asked.effect, conversation=session_id, materials=materials)
     else:
-        request.added.append(said)
-        request.materials = list(dict.fromkeys([*request.materials, *materials]))
+        _given_more(request, said, materials)
         if asked.effect == "program_changed":
             request.effect = "program_changed"
     hold(dataclasses.replace(asked, request_id=request.id))
@@ -208,19 +207,47 @@ def her_word_on_the_request(reply: str, said: str, *, session_id: str) -> str:
     return begun.id
 
 
-def something_came_with(body: Any) -> bool:
-    """Whether anything came with a message that can be somebody else's: a file, or text that was pasted or quoted in it.
-    Where its surface does not say what was pasted, something may have been."""
-    message, pasted = str(body.message or ""), body.pasted
-    if body.attachments or pasted is None or any(line.lstrip().startswith(">") for line in message.splitlines()):
-        return True
-    # A part that is not in the message is not one anybody measured, so nothing else it says can be gone by.
-    return any(not 0 <= start < end <= len(message) or message[start:end].strip() for start, end in pasted)
+def typed_by_them(body: Any) -> str:
+    """The part of a message that was typed, with what was pasted or quoted in it left out. Where its surface does not say
+    what was pasted, or names a part the message does not have, what is quoted is all that can be told from it."""
+    message, pasted = str(body.message or ""), body.pasted or ()
+    if any(not 0 <= start < end <= len(message) for start, end in pasted):
+        pasted = ()
+    typed = list(message)
+    for start, end in pasted:
+        typed[start:end] = " " * (end - start)
+    return "\n".join(line for line in "".join(typed).splitlines() if not line.lstrip().startswith(">")).strip()
 
 
-def her_word_is_kept(reply: str, said: str, *, session_id: str, given: bool | None = None) -> None:
-    """After a reply is given: what it says she is doing is begun, where nothing she did this turn is that. Off the turn,
-    so no reply waits for it. ``given`` is whether anything came with the turn's words, None where that is not known."""
+def _given_more(request: Request, said: str, materials: Sequence[str]) -> None:
+    """More words for a request, and what came with them. Where they are somebody else's, it is no longer the owner's alone."""
+    from core.memory.what_she_was_asked_to_keep import the_owner_is_speaking
+
+    request.added.append(said)
+    request.his = request.his and the_owner_is_speaking()
+    request.materials = list(dict.fromkeys([*request.materials, *materials]))
+
+
+#: The most a call of a turn can have done where what her reply says she will do is still to do: it looked something up,
+#: or worked something out. Until 30 November 2026 any call at all was taken for her having done it, and most turns in
+#: which she says she will look into something have one.
+LOOKED = "sandboxed_compute"
+
+
+def _only_looked(receipts: Iterable[Mapping[str, Any]]) -> bool:
+    """Whether no call of a turn can have done anything she says she will do, by what each did with what it was given.
+    "I'll remind you" is said of a reminder she has just set. A call that cannot be told can have done anything."""
+    from core.cognition.invoking_herself import what_a_use_does
+    from core.skills.action_scope import within_scope
+
+    return all(within_scope(what_a_use_does(str(receipt.get("tool") or ""), (receipt.get("as_made") or {}).get("arguments")), LOOKED)
+               for receipt in receipts)
+
+
+def her_word_is_kept(reply: str, said: str, *, session_id: str, typed: str = "") -> None:
+    """After a reply is given: what it says she is doing is begun, where nothing she did this turn can be that. Off the
+    turn, so no reply waits for it. ``typed`` is what was typed of the turn's words: with nothing typed, and all of it pasted
+    or quoted, it is somebody else's to ask."""
     from core.conversation.surface_disposition import turn_tool_receipts
     from core.utils.task_tracker import get_task_tracker
 
@@ -232,14 +259,12 @@ def her_word_is_kept(reply: str, said: str, *, session_id: str, given: bool | No
     asked = this_turn()
     if not str(reply or "").strip() or asked is None:
         return
-    if asked.request_id or turn_tool_receipts():
+    if asked.request_id or not _only_looked(turn_tool_receipts()):
         return
-    # Whose words they are is known while the turn is going. What comes with his can be anybody's, so they are his alone
-    # only where it is known that nothing did. What was given is kept by the words it came with, and this turn's can
-    # have been cleaned since, so looked up by them it would be missed and taken for nothing.
+    # Whose words they are is known while the turn is going.
     from core.memory.what_she_was_asked_to_keep import the_owner_is_speaking
 
-    his = given is False and the_owner_is_speaking()
+    his = bool(typed.strip()) and the_owner_is_speaking()
     get_task_tracker().create_task(_keep_her_word(reply, said, asked, session_id=session_id, his=his), name="her_word_is_kept")
 
 
@@ -262,7 +287,7 @@ def _the_request_this_turn_began(said: str, session_id: str) -> Asked | None:
 
 async def _keep_her_word(reply: str, said: str, asked: Asked, *, session_id: str, his: bool = False) -> None:
     """Begin what her reply undertakes, as the likeliest thing this turn could have asked for that she can carry out.
-    ``his`` is whether the words are the owner's own, with nothing given with them."""
+    ``his`` is whether it is the owner she undertakes it for."""
     from core.understanding import carrying_out
     from core.understanding.what_she_says_she_does import (
         UNDERTAKES,

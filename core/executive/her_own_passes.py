@@ -17,7 +17,9 @@ __all__ = [
     "HIS_YES_GRANT",
     "HIS_YES_ORIGIN",
     "HIS_YES_SCOPES",
-    "NOT_IN_HIS_YES",
+    "HIS_WORD_GRANT",
+    "HIS_WORD_ORIGIN",
+    "HIS_WORD_SCOPES",
     "DESK_COMPANY_GRANT",
     "DESK_COMPANY_ORIGIN",
     "DESK_COMPANY_TOOLS",
@@ -106,33 +108,45 @@ _OWN_TIME_ARGUMENTS = {"what_she_made": frozenset({"name", "part"}), "look_up": 
 #: What she says on her own time (interface.routes.her_own_time.ORIGIN), and the grant that lets it read as it is said.
 OWN_TIME_ORIGIN = "her_own_time"
 OWN_TIME_GRANT = "aura.own-time-reading"
-#: What she does for her own ends or for Bryan's, where every word it comes from is his or hers
-#: (core.cognition.invoking_herself.Concern.with_his_yes). Bryan, 29 November 2026: "I do give permission for Aura to
-#: control mg screen or reach outside the Mac. To whatever extent. Her own tasks and goals or for mine/communicating."
-#: It has an origin of its own. What she turns to from anything else she reads or is told has another, which this yes
-#: is not for.
+#: What she does for her own ends or for Bryan's (core.cognition.invoking_herself). Bryan, 29 November 2026: "I do give
+#: permission for Aura to control mg screen or reach outside the Mac. To whatever extent. Her own tasks and goals or for
+#: mine/communicating." And on the 30th, where she had been asking him of anything that could have come from what she
+#: had read: "My yes should only be needed for a very select few things. Aura should otherwise have autonomy, be able to
+#: reach beyond mac, use any part of her capabilities or mind etc." What she does for somebody else has another origin,
+#: which this yes is not for.
 HIS_YES_ORIGIN = "her_with_his_yes"
 #: The grant that is that yes.
 HIS_YES_GRANT = "aura.his-yes-to-screen-and-outside"
-#: What he named, his screen and what is outside the Mac, and the lesser acts it takes to do them. What changes the
-#: system, and what cannot be told, he did not name.
-HIS_YES_SCOPES = ("status", "pure_compute", "read_only", "sandboxed_compute", "read_write_artifacts",
+#: All she does but change the system and what cannot be told. Until 30 November 2026 her own state was left out, and
+#: with it every skill that keeps anything.
+HIS_YES_SCOPES = ("status", "pure_compute", "read_only", "sandboxed_compute", "read_write_artifacts", "state_mutation",
                   "foreground_browser_dialogue", "foreground_desktop_control", "external_io")
-#: Probing a network can be probing somebody else's, which is neither communicating nor a task of theirs or his.
-NOT_IN_HIS_YES = frozenset({"network_ops", "network_recon"})
+#: One act he was shown whole and confirmed at the Mac (core.understanding.doing_what_he_said_yes_to), and the grant
+#: that is that yes. It is for the skill whose act is being done, while it is done, and can be for any of hers.
+HIS_WORD_ORIGIN = "her_with_his_word"
+HIS_WORD_GRANT = "aura.his-word-on-one-act"
+HIS_WORD_SCOPES = (*HIS_YES_SCOPES, "privileged_mutation", "unknown")
 #: The grants whose lease is Bryan's yes to a call nobody is there to confirm (core/capabilities/permission_model.py),
 #: and for each, the modalities a call within it reaches that are off unless someone says otherwise.
 BRYANS_STANDING_YES = frozenset({OWN_GOAL_GRANT, DESK_COMPANY_GRANT, MAIL_REPLY_GRANT, REMINDER_DUE_GRANT,
-                                 PRACTICE_GAME_GRANT, OWN_TIME_GRANT, HIS_YES_GRANT})
+                                 PRACTICE_GAME_GRANT, OWN_TIME_GRANT, HIS_YES_GRANT, HIS_WORD_GRANT})
 STANDING_YES_MODALITIES = {MAIL_REPLY_GRANT: frozenset({"email", "network_write"}),
-                           HIS_YES_GRANT: frozenset({"email", "network_write", "cloud_write"})}
+                           HIS_YES_GRANT: frozenset({"email", "network_write", "cloud_write"}),
+                           HIS_WORD_GRANT: frozenset({"email", "network_write", "cloud_write", "file_delete", "camera"})}
 
 
 def _in_his_yes(name: str) -> bool:
-    """Whether a tool is one his yes to the screen and what is outside can be for, whatever it is given."""
+    """Whether a tool is one his standing yes can be for, where what it is given goes into nowhere new to her."""
     from core.executive.execution_policy import resolve_execution_effect_scope
 
-    return bool(name) and name not in NOT_IN_HIS_YES and resolve_execution_effect_scope(name, {}) != "privileged_mutation"
+    return bool(name) and resolve_execution_effect_scope(name, {}) != "privileged_mutation"
+
+
+def _in_his_word(name: str) -> bool:
+    """Whether a tool is the skill of the act he confirmed, which is being done now."""
+    from core.skills.where_it_goes import being_done_by_his_word
+
+    return bool(name) and name == normalize_tool_name(being_done_by_his_word())
 
 
 def carries_bryans_standing_yes(origin: Any, tool_name: Any) -> bool:
@@ -140,8 +154,8 @@ def carries_bryans_standing_yes(origin: Any, tool_name: Any) -> bool:
 
     Her goal tools from her goal pass ("She can do it without me", 9 November 2026), her desk tools from her turn at
     the desk ("full companion ... im giving you permission to work with whatever permissions she needs", 15 November
-    2026), her replies from her mail round ("she should send email responses on her own", 15 November 2026), and his
-    screen and what is outside the Mac, for her ends or his, from words that are only theirs (29 November 2026).
+    2026), her replies from her mail round ("she should send email responses on her own", 15 November 2026), what she
+    does for her ends or his (29 and 30 November 2026), and an act he confirmed at the Mac, while it is done.
     Everything else about the call still applies: its lease, the Will, and the permission model's check of that
     lease.
     """
@@ -152,7 +166,8 @@ def carries_bryans_standing_yes(origin: Any, tool_name: Any) -> bool:
             or (source == REMINDER_DUE_ORIGIN and name in REMINDER_DUE_TOOLS)
             or (source == PRACTICE_GAME_ORIGIN and name in PRACTICE_GAME_TOOLS)
             or (source == OWN_TIME_ORIGIN and name in OWN_TIME_TOOLS)
-            or (source == HIS_YES_ORIGIN and _in_his_yes(name)))
+            or (source == HIS_YES_ORIGIN and _in_his_yes(name))
+            or (source == HIS_WORD_ORIGIN and _in_his_word(name)))
 
 
 def her_passes_allow(policy: str, tool_name: str, arguments: dict[str, Any]) -> tuple[bool, str] | None:
@@ -176,8 +191,14 @@ def her_passes_allow(policy: str, tool_name: str, arguments: dict[str, Any]) -> 
     if policy == "her_practice_game":
         return _a_practice_game_allowed(tool_name, arguments)
     if policy == "with_his_yes":
-        # What it may do is bounded by the grant's scopes, read from each call and what it is given.
-        return (True, "with_his_yes") if _in_his_yes(tool_name) else (False, "with_his_yes_does_not_cover_this_tool")
+        # What it may do is bounded by the grant's scopes, and where it may go by what it is given.
+        from core.skills.where_it_goes import may_go_into
+
+        if not _in_his_yes(tool_name):
+            return False, "with_his_yes_does_not_cover_this_tool"
+        return (True, "with_his_yes") if may_go_into(tool_name, arguments) else (False, "with_his_yes_goes_into_nowhere_new")
+    if policy == "with_his_word":
+        return (True, "with_his_word") if _in_his_word(tool_name) else (False, "with_his_word_is_for_another_act")
     if policy == "reminder_due":
         if tool_name not in REMINDER_DUE_TOOLS:
             return False, "reminder_due_tool_mismatch"

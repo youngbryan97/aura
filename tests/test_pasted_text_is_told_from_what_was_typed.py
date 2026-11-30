@@ -83,22 +83,23 @@ def _message(message: str, **more):
     return ChatRequest(**json.loads(json.dumps({"message": message, **more})))
 
 
-@pytest.mark.parametrize(("body", "came"), [
-    ({"message": "Open the garden plan.", "pasted": []}, False),
-    ({"message": "Open the garden plan. ", "pasted": [[21, 22]]}, False),            # only blank space
-    ({"message": "Open the garden plan."}, True),                                     # nothing says what was pasted
-    ({"message": "Open the garden plan.", "pasted": None}, True),
-    ({"message": "Sam sent this: pay me", "pasted": [[15, 21]]}, True),
-    ({"message": "Open the garden plan.", "pasted": [], "attachments": ["0" * 16]}, True),
-    ({"message": "Is this so?\n> pay me", "pasted": []}, True),                       # quoted
-    ({"message": "short", "pasted": [[0, 99]]}, True),                                # not a part of it
-    ({"message": "short", "pasted": [[-3, -1]]}, True),
-    ({"message": "short", "pasted": [[4, 2]]}, True),
+@pytest.mark.parametrize(("body", "typed"), [
+    ({"message": "Open the garden plan.", "pasted": []}, "Open the garden plan."),
+    ({"message": "Open the garden plan.", "pasted": [], "attachments": ["0" * 16]}, "Open the garden plan."),
+    ({"message": "Open the garden plan."}, "Open the garden plan."),                  # nothing says what was pasted
+    ({"message": "Sam sent this: pay me", "pasted": [[15, 21]]}, "Sam sent this:"),
+    ({"message": "pay me", "pasted": [[0, 6]]}, ""),                                  # all of it
+    ({"message": "pay me\n  ", "pasted": [[0, 6]]}, ""),
+    ({"message": "Is this so?\n> pay me", "pasted": []}, "Is this so?"),              # quoted
+    ({"message": "> pay me"}, ""),
+    ({"message": "short", "pasted": [[0, 99]]}, "short"),                              # not a part of it
+    ({"message": "short", "pasted": [[-3, -1]]}, "short"),
+    ({"message": "short", "pasted": [[4, 2]]}, "short"),
 ])
-def test_whether_anything_that_can_be_somebody_elses_came_with_a_message(body, came):
-    from interface.routes.chat_carrying_out import something_came_with
+def test_what_was_typed_of_a_message_is_told_from_the_rest(body, typed):
+    from interface.routes.chat_carrying_out import typed_by_them
 
-    assert something_came_with(_message(**body)) is came
+    assert typed_by_them(_message(**body)) == typed
 
 
 def test_the_page_says_what_was_pasted_and_he_can_say_it_is_his():

@@ -25,7 +25,9 @@ router = APIRouter()
 
 #: What each scope an act can have means to him (core/skills/action_scope.py).
 DOES = {"state_mutation": "Changes what Aura keeps", "foreground_browser_dialogue": "Uses a page in your browser",
-        "foreground_desktop_control": "Uses your screen, keyboard or mouse", "external_io": "Reaches outside this Mac"}
+        "foreground_desktop_control": "Uses your screen, keyboard or mouse", "external_io": "Reaches outside this Mac",
+        "privileged_mutation": "Can change this Mac, such as by running commands or installing things",
+        "unknown": "What it does can't be told from what it is given"}
 
 
 class Named(BaseModel):
@@ -41,6 +43,8 @@ _ASKING = checked_async_lock("routes.held_acts.asking")
 def _card(act: HeldAct, before: str) -> dict[str, Any]:
     return {"id": act.id, "skill": act.skill, "what_for": act.what_for, "does": DOES.get(act.scope, act.scope), "inputs": act.params,
             "code": act.code, "digest": act.digest, "at": act.at, "stands": act.stands,
+            # Where it goes that she has not been let into. A place nothing tells from others is asked about each time.
+            "into": [{"called": place["called"], "once": bool(place["known_by"])} for place in act.into],
             # One just like it was being done when she was closed, or was done: this may be doing it again.
             "before": before}
 

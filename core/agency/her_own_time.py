@@ -26,6 +26,7 @@ from core.agency.her_inquiries import KEPT, Inquiry
 from core.agency.what_she_does_next import CameOf, Option, WhatSheDoesNext, get_what_she_does_next
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_async_lock, checked_lock
+from core.understanding.requests_of_her import HERSELF  # noqa: F401 - who her own requests are from, as her own time names it
 
 logger = logging.getLogger("Aura.HerOwnTime")
 
@@ -42,8 +43,6 @@ AN_ACT_S = 1800.0
 ANSWERED_WITHIN_S = 1800.0
 #: How many things she found are held to be told, and how many pages she has read are known for read.
 HELD, READ = 24, 4000
-#: Who her own requests are from.
-HERSELF = "herself"
 #: How many of her thoughts on what she did are kept, and how long she is given to think of one, in seconds.
 THOUGHTS, THINKING_S = 24, 300.0
 

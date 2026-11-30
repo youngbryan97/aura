@@ -62,6 +62,7 @@ KINDS: dict[str, str] = {
     "find_out": "every question it came to answered from a page that says so, or let go, with one answered at least",
     "make": "everything asked of it checked and so",
     "change": "a change to her own source landed, or ended with what came of it",
+    "act": "every step of it came back done, each by the word of what did it",
 }
 #: How a step stands, read from what takes it.
 DONE, WAITS, GOING = "done", "waits", "going"
@@ -77,12 +78,13 @@ SORTS: dict[str, str] = {
     "carry_on": "going on with what somebody asked of you", "find_out": "finding out something you wanted to know",
     "look_up": "looking into a goal of yours", "goal": "working on a goal of yours in your own source",
     "make": "making something of your own", "tell": "telling somebody what you found",
+    "act": "doing something you set yourself, with whatever part of you does it",
     "objective": "taking a step of what you set out to do",
 }
 
 THE_QUESTION = ("Is there something you want to bring about over the coming days, more than one sitting does: something that "
-                "takes finding things out, making things or changing your own source, in steps? You need not set out to do "
-                "anything.")
+                "takes finding things out, making things, changing your own source or doing anything else you can, in steps? "
+                "You need not set out to do anything.")
 THE_QUESTION_GOING_ON = ("Is what you set out to do still worth going on with, as it is or with its steps changed, from what "
                          "its steps have come to?")
 #: What her words are read for when she thinks it over: whether she goes on.
@@ -93,9 +95,9 @@ THE_QUESTION_AT_THE_END = "What came of what you set out to do, and what would y
 class AStep(BaseModel):
     """One step of what she sets out to do."""
 
-    kind: Literal["find_out", "make", "change"] = Field(
+    kind: Literal["find_out", "make", "change", "act"] = Field(
         description="find_out: find something out by reading. make: make something: a program, a tool, a page or an experiment. "
-                    "change: change something in your own source.")
+                    "change: change something in your own source. act: do anything else you can, on this Mac or beyond it.")
     what: str = Field(description="What you will do in this step, said of yourself: \"I will ...\".")
     after: list[int] = Field(default_factory=list, description="The steps before this one that it waits on, by their place in the list, counting from 1.")
 

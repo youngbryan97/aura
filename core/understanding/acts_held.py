@@ -1,11 +1,15 @@
 """Acts of hers that wait for Bryan's word: each kept exactly as she would do it, and not done until he says.
 
-Where what she said she would do came from words that may not be only his, such as text that was pasted, she may not use
-his screen or reach outside the Mac for it. Bryan, 29 November 2026: "for anything else, ask permission". So an act
-beyond what she may do is held: the skill, and every input of it, as they were when she chose them.
+Bryan, 30 November 2026: "My yes should only be needed for a very select few things. ... The yes is really for like...
+Network jumping. 'Can I connect to [blank] device' or something (again. General)". So what waits is an act that would go
+into a device or network she has not been let into (core/skills/where_it_goes.py), one that changes the system or that
+nothing can tell, and one beyond what she may do for somebody else who asks. Until then any act on his screen or outside
+the Mac waited where what it came from could have been anybody's words. "For anything else, ask permission", on the
+29th, was of networks and devices that are not his, and had been taken to be of everything.
 
-- What is held is what is done. An act is known by its digest, over the skill and all its inputs. He is shown that act,
-  his yes names its digest, and it is taken once. Changed in any way it is another act, and waits for another yes.
+- What is held is what is done. An act is known by its digest, over the skill, all its inputs and where it goes. He is
+  shown that act, his yes names its digest, and it is taken once. Changed in any way it is another, and waits for another
+  yes. Once he has said yes to a place, she is not asked about it again.
 - Nothing anybody says is an answer. A request that waits for one takes the next thing asked for as a yes
   (core/understanding/taking_up.py), and an act here waits for the owner at the Mac
   (core/capabilities/the_owner_confirms.py).
@@ -21,7 +25,7 @@ import json
 import logging
 import secrets
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -31,23 +35,21 @@ from core.runtime.lockdep import checked_lock
 
 logger = logging.getLogger("Aura.Understanding.ActsHeld")
 
-__all__ = ["DENIED", "DOING", "DONE", "FAILED", "ActsHeld", "HeldAct", "NOT_ASKED_FOR", "UNKNOWN", "WAITS", "digest_of",
-           "get_acts_held"]
+__all__ = ["DENIED", "DOING", "DONE", "FAILED", "ActsHeld", "HeldAct", "UNKNOWN", "WAITS", "digest_of", "get_acts_held"]
 
-#: What he is not asked for here. Probing a network can be probing somebody else's, and which networks are his is not
-#: known yet (core/executive/her_own_passes.py NOT_IN_HIS_YES, which a test holds equal to this).
-NOT_ASKED_FOR = frozenset({"network_ops", "network_recon"})
-
-#: How an act stands. ``UNKNOWN`` is one that was being done when she was closed, which may or may not have been done.
+#: How an act stands. ``UNKNOWN`` is one that broke off, or was being done when she was closed: it may have been done.
 WAITS, DOING, DONE, FAILED, DENIED, UNKNOWN = "waits", "doing", "done", "failed", "denied", "unknown"
 #: How many that no longer wait are kept, the latest last.
 KEPT = 50
 
 
-def digest_of(skill: str, params: Mapping[str, Any]) -> str:
-    """What an act is known by: its skill and every input of it. ValueError or TypeError where an input cannot be
-    written as it is, since what cannot be shown whole cannot be said yes to."""
-    written = json.dumps({"skill": skill, "params": dict(params)}, sort_keys=True, ensure_ascii=False, allow_nan=False)
+def digest_of(skill: str, params: Mapping[str, Any], into: Sequence[Mapping[str, str]] = ()) -> str:
+    """What an act is known by: its skill, every input of it, and each place it goes into. ValueError or TypeError where
+    an input cannot be written as it is, since what cannot be shown whole cannot be said yes to."""
+    act: dict[str, Any] = {"skill": skill, "params": dict(params)}
+    if into:
+        act["into"] = [dict(place) for place in into]
+    written = json.dumps(act, sort_keys=True, ensure_ascii=False, allow_nan=False)
     return hashlib.sha256(written.encode("utf-8")).hexdigest()
 
 
@@ -66,6 +68,8 @@ class HeldAct:
     request_id: str = ""
     at: float = field(default_factory=time.time)
     stands: str = WAITS
+    #: Each place it goes into that she has not been let into (core/skills/where_it_goes.py Place).
+    into: list[dict[str, str]] = field(default_factory=list)
 
     @property
     def code(self) -> str:
@@ -101,7 +105,7 @@ class ActsHeld:
         try:
             for row in json.loads(path.read_text(encoding="utf-8")).get("acts") or []:
                 act = HeldAct(**{name: value for name, value in row.items() if name in HeldAct.__dataclass_fields__})
-                if act.digest != digest_of(act.skill, act.params):
+                if act.digest != digest_of(act.skill, act.params, act.into):
                     # It is not the act it was held as.
                     logger.warning("a held act is not as it was kept, so it is not held any more (%s)", act.skill)
                     continue
@@ -122,30 +126,29 @@ class ActsHeld:
         governed("ensure_directory", self._where().parent, source="understanding.acts_held")
         governed("write_text", self._where(), written, source="understanding.acts_held")
 
-    def _hold(self, skill: str, params: Mapping[str, Any], what_for: str, scope: str, request_id: str) -> HeldAct:
+    def _hold(self, skill: str, params: Mapping[str, Any], what_for: str, scope: str, request_id: str,
+              into: Sequence[Mapping[str, str]]) -> HeldAct:
         # A copy of its own: what is held cannot be changed by whoever made it.
         own = json.loads(json.dumps(dict(params), allow_nan=False))
-        digest = digest_of(skill, own)
+        places = [dict(place) for place in into]
+        digest = digest_of(skill, own, places)
         with self._lock:
             self._load()
             same = next((act for act in self._held.values() if act.digest == digest and act.request_id == request_id and act.stands == WAITS), None)
             if same is not None:
                 return same
-            act = HeldAct(secrets.token_hex(8), skill, own, digest, what_for, scope, request_id)
+            act = HeldAct(secrets.token_hex(8), skill, own, digest, what_for, scope, request_id, into=places)
             self._held[act.id] = act
             self._keep()
         logger.info("an act waits for his word: %s (%s)", skill, scope)
         return act
 
     async def hold(self, skill: str, params: Mapping[str, Any], *, what_for: str = "", scope: str = "",
-                   request_id: str = "") -> HeldAct | None:
-        """Hold an act, exactly as it is. The same one for the same request is held once. None where it cannot be asked
-        for, or cannot be shown whole."""
-        if skill in NOT_ASKED_FOR:
-            logger.info("%s is not something that can be asked for here", skill)
-            return None
+                   request_id: str = "", into: Sequence[Any] = ()) -> HeldAct | None:
+        """Hold an act, exactly as it is. The same one for the same request is held once. None where it cannot be shown
+        whole. ``into`` is each Place it goes into that she has not been let into."""
         try:
-            return await asyncio.to_thread(self._hold, skill, params, what_for, scope, request_id)
+            return await asyncio.to_thread(self._hold, skill, params, what_for, scope, request_id, [asdict(place) for place in into])
         except (TypeError, ValueError) as why:
             logger.info("an act that cannot be shown whole is not held: %s (%s)", skill, type(why).__name__)
             return None
@@ -156,6 +159,18 @@ class ActsHeld:
             self._load()
             return next((act for act in self._held.values() if request_id and act.request_id == request_id
                          and act.stands in (WAITS, DOING)), None)
+
+    def like_it(self, skill: str, params: Mapping[str, Any], into: Sequence[Any] = ()) -> HeldAct | None:
+        """The act just like this one, for any request, that waits or that he said no to; None where there is none. Not
+        on the event loop."""
+        try:
+            digest = digest_of(skill, params, [asdict(place) for place in into])
+        except (TypeError, ValueError):
+            return None
+        with self._lock:
+            self._load()
+            same = [act for act in self._held.values() if act.digest == digest and act.stands in (WAITS, DENIED)]
+            return max(same, key=lambda act: (act.stands == WAITS, act.at)) if same else None
 
     def waiting(self) -> list[HeldAct]:
         """Those that wait, the oldest first. Not on the event loop."""
@@ -182,7 +197,7 @@ class ActsHeld:
         with self._lock:
             self._load()
             act = self._held.get(act_id)
-            if act is None or act.stands != was or not secrets.compare_digest(act.digest, str(digest)) or act.digest != digest_of(act.skill, act.params):
+            if act is None or act.stands != was or not secrets.compare_digest(act.digest, str(digest)) or act.digest != digest_of(act.skill, act.params, act.into):
                 return None
             act.stands = now
             try:
@@ -201,9 +216,9 @@ class ActsHeld:
         """The act, never to be done; None where it does not wait, or is not the act ``digest`` names."""
         return await asyncio.to_thread(self._moved, act_id, digest, WAITS, DENIED)
 
-    async def came(self, act: HeldAct, done: bool) -> None:
-        """What came of an act that was taken."""
-        await asyncio.to_thread(self._moved, act.id, act.digest, DOING, DONE if done else FAILED)
+    async def came(self, act: HeldAct, done: bool | None) -> None:
+        """What came of an act that was taken. None where that is not known."""
+        await asyncio.to_thread(self._moved, act.id, act.digest, DOING, UNKNOWN if done is None else DONE if done else FAILED)
 
 
 _HELD: ActsHeld | None = None

@@ -179,6 +179,22 @@ class EmbodimentSkill(BaseSkill):  # type: ignore[misc]  # skipped import is unt
         "require_calibration": "Whether every requested channel must have valid calibration.",
     }
 
+    @staticmethod
+    def goes_into(params: dict[str, Any]) -> tuple[Any, ...]:
+        """The device a connection would be allowed to (core/skills/where_it_goes.py). Asking for one goes into nothing:
+        it attaches what is trusted already, and proposes the rest."""
+        from core.skills.where_it_goes import SOMEWHERE, Place
+
+        given = params.get("params", params)
+        if str(given.get("action") or "").strip().lower() != "authorize_connection":
+            return ()
+        broker, asked = _service("reality_attachment_broker"), str(given.get("request_id") or "").strip()
+        wanted = next((one.candidate_id for one in broker.requests() if one.request_id == asked), "") if broker is not None else ""
+        device = next((one for one in broker.candidates() if one.candidate_id == wanted), None) if wanted else None
+        if device is None:
+            return (SOMEWHERE,)
+        return (Place(f"the device {device.display_name}", f"device:{device.identity_fingerprint}" if device.persistent_identity else ""),)
+
     async def execute(
         self,
         goal: dict[str, Any],

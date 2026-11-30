@@ -44,9 +44,21 @@ class SovereignNetworkSkill(BaseSkill):
     description = "Monitor connectivity, discover local devices, and audit network services."
     input_model = NetworkInput
     
+    #: The modes that send to the machines at a target, and the target of each where none is given. The rest read
+    #: what this Mac already holds.
+    PROBES = {"scan": "localhost", "audit": "localhost", "discovery": "192.168.1.0/24"}
+
+    @classmethod
+    def goes_into(cls, params: dict[str, Any]) -> tuple[Any, ...]:
+        """The network or device a use of it probes (core/skills/where_it_goes.py)."""
+        from core.skills.where_it_goes import Address
+
+        mode = str(params.get("mode") or "status")
+        return (Address(str(params.get("target") or cls.PROBES[mode])),) if mode in cls.PROBES else ()
+
     def __init__(self):
         super().__init__()
-    
+
     async def execute(self, params: NetworkInput, context: dict[str, Any]) -> dict[str, Any]:
         """Unified entry point for all network activities."""
         context = context or {}
@@ -59,6 +71,9 @@ class SovereignNetworkSkill(BaseSkill):
 
         mode = params.mode
         target = params.target
+        if any(str(given or "").strip().startswith("-") for given in (target, params.ports)):
+            # Given to nmap as it is, this would be an option of nmap's and not a place.
+            return {"ok": False, "error": "A target or port can't begin with a hyphen."}
         source = str(
             context.get("origin")
             or context.get("source")
@@ -101,11 +116,11 @@ class SovereignNetworkSkill(BaseSkill):
             elif mode == "recon":
                 return await self._perform_recon(params.stealth)
             elif mode == "scan":
-                return await self._perform_scan(target or "localhost")
+                return await self._perform_scan(target or self.PROBES[mode])
             elif mode == "audit":
-                return await self._perform_audit(target or "localhost", params.ports or "80,443,8000")
+                return await self._perform_audit(target or self.PROBES[mode], params.ports or "80,443,8000")
             elif mode == "discovery":
-                return await self._perform_discovery(target or "192.168.1.0/24", params.ports or "80")
+                return await self._perform_discovery(target or self.PROBES[mode], params.ports or "80")
             else:
                 return {"ok": False, "error": f"Unsupported network mode: {mode}"}
         except (RuntimeError, AttributeError, TypeError, ValueError) as e:

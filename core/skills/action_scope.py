@@ -43,6 +43,7 @@ __all__ = [
     "resolve_skill_target",
     "skill_class_named",
     "skill_has_action_within",
+    "within_scope",
 ]
 
 
@@ -240,9 +241,14 @@ def action_effect_scope(target: Any, action: Any, skill_scope: Any) -> str:
     return declared[key]
 
 
+def within_scope(scope: Any, authorised: Any) -> bool:
+    """True when ``scope`` is no more dangerous than what was authorised."""
+    return _rank(scope) <= _rank(authorised)
+
+
 def action_within_scope(target: Any, action: Any, skill_scope: Any, authorised: Any) -> bool:
     """True when this call is no more dangerous than what was authorised."""
-    return _rank(action_effect_scope(target, action, skill_scope)) <= _rank(authorised)
+    return within_scope(action_effect_scope(target, action, skill_scope), authorised)
 
 
 def skill_has_action_within(target: Any, skill_scope: Any, authorised: Any) -> bool:

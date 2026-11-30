@@ -42,10 +42,17 @@ class Aside:
 
 def in_steps(objective: Any, context: Any) -> InSteps:
     """A tool loop, as something she is doing in steps."""
+    from core.memory.what_she_was_asked_to_keep import (
+        somebody_else_is_speaking,
+        the_owner_is_speaking,
+    )
+
     held = context if isinstance(context, Mapping) else {}
     waits = bool(held.get("a_person_is_waiting"))
+    # Where somebody waits on it and it is not known to be Bryan, it is for somebody else.
+    theirs = somebody_else_is_speaking() or (waits and not the_owner_is_speaking())
     return InSteps("what somebody asked of her" if waits else "something of her own", toward=str(objective or ""),
-                   somebody_waits=waits, no_more_than=str(held.get("authorised_effect_scope") or ""))
+                   somebody_waits=waits, for_somebody_else=theirs, no_more_than=str(held.get("authorised_effect_scope") or ""))
 
 
 def spare_s(write_by: float, longest_pass_s: float, now: float) -> float:

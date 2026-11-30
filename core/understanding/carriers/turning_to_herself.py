@@ -7,17 +7,21 @@ going to look into that' ... autonomously come back and follow up without being 
 as a specific 'talk, research, and come back' module. I mean granting Aura the GENERAL autonomy and capability".
 
 So it is carried out by whatever in her addresses it. Which of her skills and her ways of thinking that is, her whole
-mind decides (core/cognition/invoking_herself.py). One is turned to in a try. Where nothing comes back done, the next
-try leaves out what has been tried, and what each came to is learned from. It is a request of hers like any other: kept
-across a restart, gone on with after one, and what it comes to is told in the conversation.
+mind decides (core/cognition/invoking_herself.py). Where it takes several steps, each is turned to a part of her once what
+it goes on from is done, and all of them are what she said she would do (core/understanding/steps_of_a_promise.py).
+Where one does not come back done, the next try leaves out what has been tried for it, and what each came to is learned
+from. It is a request of hers like any other: kept across a restart, gone on with after one, and what it comes to is
+told in the conversation.
 
-What she turns to is given words of somebody's. Where they are the owner's own, with nothing given with them and
-nothing added since, Bryan's standing yes is for it, and she may use his screen and reach outside the Mac (29 November
-2026). Anybody else's words may hold anybody's, and for them she may do no more than a turn may when a file was asked
-for. An act beyond that is held for Bryan, exactly as she would do it, and is not done unless he says so of that act at
-the Mac (core/understanding/acts_held.py). While one waits, the request does too: she turns to nothing else for it. What
-goes beyond even what he can be asked for is refused, and her Will and her permissions still decide on what is left. Her
-log and her stream are told only that there was something she had said she would do.
+What it is for her or for Bryan has his standing yes, and she does it with any part of herself: his screen, and what is
+outside the Mac, among them. For somebody else who asks, she may do no more than a turn may when a file was asked for.
+
+An act beyond that is held for Bryan, exactly as she would do it, and is not done unless he says so of that act at the
+Mac (core/understanding/acts_held.py). So is one that would go into a device or network she has not been let into, or
+change the system. While one waits, the request does too: she turns to nothing else for it. Her Will and her permissions
+still decide on all of it. Her log and her stream are told only that there was something she had said she would do.
+
+From 29 to 30 November 2026 what she did for Bryan was held to files too, unless every word of it was his own typing.
 """
 from __future__ import annotations
 
@@ -28,7 +32,18 @@ from typing import Any
 
 from core.understanding.acts_held import HeldAct, get_acts_held
 from core.understanding.carrying_out import CameTo, Tell
-from core.understanding.requests_of_her import Part, Request
+from core.understanding.requests_of_her import HERSELF, Request, Step, get_requests_of_her
+from core.understanding.steps_of_a_promise import (
+    BEGUN,
+    DONE,
+    MAY_BE_DONE,
+    OPEN,
+    WAITS,
+    as_parts,
+    can_be_taken,
+    pick_up_from,
+    steps_of,
+)
 
 logger = logging.getLogger("Aura.Understanding.HerWord")
 
@@ -38,13 +53,13 @@ __all__ = ["do_what_she_said"]
 TASK = "what she said she would do"
 #: How long one part of her may take at it, in seconds. Nobody waits on it, and it gives way to whoever speaks.
 HAS_S = 600.0
-#: The most a skill may do at it (core/skills/action_scope.py): write what she makes, and nothing on somebody's
-#: desktop, outside the machine or beyond her own.
+#: The most a skill may do at it for somebody else (core/skills/action_scope.py): write what she makes, and nothing on
+#: somebody's desktop, outside the machine or beyond her own.
 NO_MORE_THAN = "read_write_artifacts"
-#: The most one may do at it with Bryan's yes: his screen, and what is outside the Mac. Its grant holds it to less.
-NO_MORE_WITH_HIS_YES = "external_io"
-#: How a try is named by what she turned to, so that the next one leaves it out.
+#: How a try is named by what she turned to.
 TURNED_TO = "she turned to "
+#: How much of what a step came back with is kept, for what goes on from it and for what she tells them, in characters.
+SAYS = 1600
 
 
 def _came_back(found: Any) -> tuple[bool, str]:
@@ -56,44 +71,82 @@ def _came_back(found: Any) -> tuple[bool, str]:
     return came_back_done(found) and bool(says), says
 
 
-def _it_waits(act: HeldAct, how: str) -> CameTo:
-    """What a request came to whose act waits for his word: nothing yet, and nothing else is tried for it."""
-    return CameTo(how=how, again=False, came_to=f"it waits for their word, with the code {act.code}",
-                  parts=[Part(TASK, "unmet", f"{act.skill} waits for their word, on its card with the code {act.code}")])
+def _of(request: Request, step: Step) -> str:
+    """One step of it as she thinks of it: what it is, what those it goes on from came back with, and what was said."""
+    # Of her own, it is what she was thinking about, and nobody said it.
+    said = request.whole if request.conversation == HERSELF else f"They said: {request.whole}\nShe said: {request.told}"
+    if not step.do:
+        return said
+    came = "".join(f"\nWhat came of “{request.steps[before].do}”: {request.steps[before].says}" for before in step.goes_on_from)
+    return f"{step.do}{came}\nThis is one step of what she said she would do. {said}"
+
+
+async def _take(request: Request, step: Step) -> None:
+    """Take one step: turn to one part of herself for it, and keep how it then stands."""
+    from core.cognition.invoking_herself import Concern, came_of, invoked
+    from core.rebuilding.her_model import HerModelIsAwayError
+    from core.skills.action_scope import within_scope
+    from core.understanding.her_model_between_turns import ask, nobody_waiting
+
+    ledger = get_requests_of_her()
+
+    async def begins(_skill: str, does: str) -> None:
+        step.stands, step.reaches = BEGUN, not within_scope(does, NO_MORE_THAN)
+        await ledger.changed(request)
+
+    async def hold(skill: str, params: Mapping[str, Any], what_for: str, scope: str, into: tuple[Any, ...]) -> HeldAct | None:
+        return await get_acts_held().hold(skill, params, what_for=what_for, scope=scope, request_id=request.id, into=into)
+
+    await nobody_waiting()
+    # Asked this way, her model is given the prompt and nothing else, and is waited for where it is busy. Asked as a
+    # reply's own parts are, LIVE 29 November 2026 every form was refused.
+    concern = Concern(what=_of(request, step), kind="something she said she would do", task=TASK, instance=request.id, has_s=HAS_S,
+                      private=True, for_somebody_else=not request.his, no_more_than="" if request.his else NO_MORE_THAN,
+                      hold=hold, begins=begins, ask=ask, let_out=(HerModelIsAwayError,))
+    turned = await invoked(concern, leaving_out=frozenset(step.tried))
+    if turned is None:
+        step.stands, step.says = OPEN, "she has nothing that does it" if not step.tried else "nothing else in her does it"
+    elif isinstance(turned.found, HeldAct):
+        # Nothing has come of it, so nothing is told of it yet. It was the way she turned to, and it waits.
+        step.way = turned.way
+        step.stands, step.says = WAITS, f"{turned.found.skill} waits for their word, on its card with the code {turned.found.code}"
+        logger.info("Request %s: %s waits for their word.", request.id, turned.way)
+    else:
+        step.way = turned.way
+        done, says = _came_back(turned.found)
+        came_of(turned, done)
+        if done:
+            step.stands, step.says = DONE, says[:SAYS]
+        elif turned.found is None and step.stands == BEGUN and step.reaches:
+            # It ran out of time or broke off. What it was to do outside may have been done by then, and another way
+            # would do it again.
+            step.stands, step.says = MAY_BE_DONE, ""
+        else:
+            step.stands, step.says = OPEN, ""
+        if not done:
+            step.tried.append(turned.way)
+        logger.info("Request %s: she turned to %s, and it %s.", request.id, turned.way,
+                    "came back done" if done else "did not come back done")
+    await ledger.changed(request)
 
 
 async def do_what_she_said(request: Request, tell: Tell) -> CameTo:
-    """One part of her turned to for what she said she would do, and whether it came back done."""
-    from core.cognition.invoking_herself import Concern, came_of, invoked
-    from core.understanding.her_model_between_turns import nobody_waiting
-
-    acts = get_acts_held()
-    waits = await asyncio.to_thread(acts.for_request, request.id)
-    if waits is not None:
-        return _it_waits(waits, "it waited for their word")
-
-    async def hold(skill: str, params: Mapping[str, Any], what_for: str, scope: str) -> HeldAct | None:
-        return await acts.hold(skill, params, what_for=what_for, scope=scope, request_id=request.id)
-
-    tried = frozenset(one.how.removeprefix(TURNED_TO) for one in request.tries if one.how.startswith(TURNED_TO))
-    # Words added since can be somebody else's.
-    with_his_yes = request.his and not request.added
-    concern = Concern(what=f"They said: {request.whole}\nShe said: {request.told}", kind="something she said she would do",
-                      task=TASK, has_s=HAS_S, private=True, with_his_yes=with_his_yes,
-                      no_more_than=NO_MORE_WITH_HIS_YES if with_his_yes else NO_MORE_THAN,
-                      hold=None if with_his_yes else hold)
-    await nobody_waiting()
-    turned = await invoked(concern, leaving_out=tried)
-    if turned is None:
-        return CameTo(how="she turned to nothing", again=False, came_to="nothing in her addresses it",
-                      parts=[Part(TASK, "unmet", "she has nothing that does it" if not tried else "nothing else in her does it")])
-    if isinstance(turned.found, HeldAct):
-        # Nothing has come of it, so nothing is told of it yet. It was the way she turned to, and it waits.
-        logger.info("Request %s: %s waits for their word.", request.id, turned.way)
-        return _it_waits(turned.found, f"{TURNED_TO}{turned.way}")
-    done, says = _came_back(turned.found)
-    came_of(turned, done)
-    logger.info("Request %s: she turned to %s, and it %s.", request.id, turned.way, "came back done" if done else "did not come back done")
+    """Each step of it that can be taken, taken once, by whatever part of her addresses it; and how all of them stand."""
+    waits = await asyncio.to_thread(get_acts_held().for_request, request.id) is not None
+    if not request.steps:
+        request.steps = await steps_of(request)
+    pick_up_from(request.steps, waiting=waits)
+    taken: list[Step] = []
+    # What waits for his word has the rest wait with it, so that an act he is asked about is never done another way.
+    while not waits and (step := next((one for one in can_be_taken(request.steps) if one not in taken), None)) is not None:
+        taken.append(step)
+        await _take(request, step)
+        waits = step.stands == WAITS
+    parts, ways = as_parts(request.steps), list(dict.fromkeys(step.way for step in taken if step.way))
+    # Trying again could do something only where a step was turned to a part of her that did not do it.
+    again = not waits and any(step.tried and not step.says for step in can_be_taken(request.steps))
+    made = "\n\n".join(step.says for step in request.steps if step.stands == DONE)
     # What came back can hold somebody's words, so it is kept with the request. What a try came to is logged.
-    return CameTo(how=f"{TURNED_TO}{turned.way}", made={"what came back": says[:1600]},
-                  parts=[Part(TASK, "met" if done else "unmet", f"{turned.way} {'came back done' if done else 'did not come back done'}")])
+    return CameTo(how=f"{TURNED_TO}{', then '.join(ways)}" if ways else "she turned to nothing", again=again, parts=parts,
+                  came_to="; ".join(dict.fromkeys(part.shown_by for part in parts if part.stands != "met")),
+                  made={"what came back": made[:SAYS]}, private=True)

@@ -12,6 +12,7 @@ import dataclasses
 import hashlib
 import json
 import math
+import secrets
 import time
 from collections.abc import Awaitable, Callable
 from functools import lru_cache
@@ -28,7 +29,8 @@ __all__ = ["OBJECTIVE", "WhatSheWouldMake", "act_of_a_goal", "begin_her_own_time
            "things_to_find_out", "things_to_make", "things_to_tell"]
 
 #: A goal that asks for something to be known or found is looked up; one that asks for something to be built or changed is
-#: about her, and is worked in her own source. A goal that asks for nothing to be brought about has nothing that does it.
+#: about her, and is worked in her own source. One that asks for anything else is done by whatever in her addresses it. A
+#: goal that asks for nothing to be brought about has nothing that does it.
 LOOKED_UP: frozenset[str] = frozenset({"known", "found"})
 IN_HER_SOURCE: frozenset[str] = frozenset({"program", "program_changed"})
 #: What a goal asks for (core/understanding/effects.py): "" where her model is not there to read it.
@@ -54,6 +56,8 @@ DOES: dict[str, tuple[str, ...]] = {
     "objective": ("core/agency/her_objectives.py", "core/agency/her_inquiries.py", "core/agency/her_goal_at_work.py",
                   "core/understanding/carriers/building.py", _JOINED),
     "make": ("core/understanding/carriers/building.py", "core/making/*.py", "core/making/*.js", _JOINED),
+    "act": ("core/understanding/carriers/turning_to_herself.py", "core/understanding/steps_of_a_promise.py",
+            "core/cognition/invoking_herself.py", _JOINED),
 }
 
 
@@ -95,6 +99,7 @@ def left_unmet(carry_on: Callable[[Any], Awaitable[None]]) -> list[Option]:
     from core.understanding import carrying_out
     from core.understanding.acts_held import get_acts_held
     from core.understanding.requests_of_her import CUT_SHORT, PARTLY, SET_ASIDE, UNMET, get_requests_of_her
+    from core.understanding.steps_of_a_promise import can_be_taken
 
     out = []
     for request in reversed(get_requests_of_her().all()):
@@ -110,8 +115,8 @@ def left_unmet(carry_on: Callable[[Any], Awaitable[None]]) -> list[Option]:
         age = time.time() - (request.changed_at or request.opened_at)
         if age > STILL_WANTED_S and not short:
             continue
-        # One whose act waits for his word waits with it.
-        if get_acts_held().for_request(request.id) is not None:
+        # One whose act waits for his word waits with it, and one with no step left that could be taken is left.
+        if get_acts_held().for_request(request.id) is not None or (request.steps and not can_be_taken(request.steps)):
             continue
         missing, met = len(request.missing()), sum(1 for p in request.parts if p.stands == "met")
 
@@ -402,7 +407,101 @@ async def _hers_to_do() -> list[tuple[str, Any, str]]:
     return list(out.values())
 
 
-async def act_of_a_goal(goal: str, *, hers: HerOwnTime, asks: Asks, looks: LooksInto, record: Any = None, goal_id: str = "") -> Option | None:
+def _asks_for_an_act(asked: str) -> bool:
+    """Whether a goal read as asking for this is one that only her parts together do."""
+    from core.understanding.effects import ABOUT_WORK_ASKED_FOR, BY_NAME, TALK
+
+    return asked in BY_NAME and asked not in {TALK, *ABOUT_WORK_ASKED_FOR, *LOOKED_UP, *IN_HER_SOURCE}
+
+
+def _something_to_do(what: str, key: str) -> Any:
+    """Something of her own to be done by whatever in her addresses it, kept as any request is. The one known by this
+    already, where there is one, so nothing done of it is done again."""
+    from core.understanding.requests_of_her import get_requests_of_her
+    from core.understanding.what_she_says_she_does import HERS
+
+    ledger = get_requests_of_her()
+    request = ledger.get(key) or ledger.asked(what, effect=HERS, conversation=HERSELF, known_as=key)
+    request.his = True
+    return request
+
+
+def _can_be_gone_on_with(request: Any) -> bool:
+    """Whether any step of something she does could be taken now. Not on the event loop."""
+    from core.understanding import carrying_out
+    from core.understanding.acts_held import get_acts_held
+    from core.understanding.requests_of_her import MET, SET_ASIDE
+    from core.understanding.steps_of_a_promise import can_be_taken
+
+    return (request.stands not in {MET, SET_ASIDE} and not carrying_out.is_under_way(request)
+            and not (request.steps and not can_be_taken(request.steps)) and get_acts_held().for_request(request.id) is None)
+
+
+async def _did(request: Any, make: Callable[[Any], Awaitable[None]]) -> CameOf:
+    """Do as much of it as can be done now; what came of it is how much more of it is done."""
+    from core.understanding.acts_held import get_acts_held
+    from core.understanding.requests_of_her import CUT_SHORT, SET_ASIDE, get_requests_of_her
+
+    def done() -> int:
+        return sum(1 for part in request.parts if part.stands == "met")
+
+    before = done()
+    await get_requests_of_her().keep()
+    await make(request)
+    if request.stands in {CUT_SHORT, SET_ASIDE}:
+        return CameOf(put_down=True, what="it was put down before it came to anything")
+    now, of = done(), len(request.parts)
+    if now <= before and await asyncio.to_thread(get_acts_held().for_request, request.id) is not None:
+        return CameOf(put_down=True, what="it waits for Bryan's word")
+    return CameOf(got=max(0.0, min(1.0, (now - before) / max(1, of - before))), what=f"{now} of {of} steps of it are done, and {before} were")
+
+
+async def _by_any_part_of_her(goal: str, slug: str, goal_id: str, make: Callable[[Any], Awaitable[None]] | None) -> Option | None:
+    """A goal none of her other ways of working does, done by whatever in her addresses it, a step at a time
+    (core/understanding/carriers/turning_to_herself.py). None where no more of it can be done now.
+
+    Until 30 November 2026 nothing did a goal that asked for something to be written, worked out, read, done on the Mac,
+    sent to somebody or kept, whatever she was let do. Bryan: "be able to reach beyond mac, use any part of her
+    capabilities or mind etc."
+    """
+    from core.understanding.requests_of_her import MET, get_requests_of_her
+
+    key = f"goal-{slug}"
+    held = get_requests_of_her().get(key)
+    if make is None or (held is not None and not await asyncio.to_thread(_can_be_gone_on_with, held)):
+        if held is not None and held.stands == MET:
+            await _is_so_far_done(goal_id, held)  # where she was closed before its goal was told
+        return None
+
+    async def acts() -> CameOf:
+        request = _something_to_do(goal, key)
+        came = await _did(request, make)
+        await _is_so_far_done(goal_id, request)
+        return came
+
+    parts, tries = (len(held.parts), len(held.tries)) if held is not None else (0, 0)
+    met = sum(1 for part in held.parts if part.stands == "met") if held is not None else 0
+    return Option(f"act:{slug}", "act", f"do what she set herself: {_short(goal)}", "a goal of hers that asks for something to be done",
+                  known={"met": met / max(1, parts), "tried": tries / (tries + 2.0)},
+                  drives={"competence": _asking("competence")}, cost_s=900.0, does=acts)
+
+
+async def _is_so_far_done(goal_id: str, request: Any) -> None:
+    """Tell her goal store how far a goal done this way is. It is done where every step of it is."""
+    from core.container import ServiceContainer
+    from core.understanding.requests_of_her import MET
+
+    engine = ServiceContainer.get("goal_engine", default=None)
+    if engine is None or not goal_id or not request.parts:
+        return
+    met = sum(1 for part in request.parts if part.stands == "met")
+    await engine.update_goal_status(goal_id, status="completed" if request.stands == MET else "in_progress",
+                                    summary=_short(str(request.made.get("what came back") or ""), 600),
+                                    progress=round(met / len(request.parts), 3), evidence=[f"request {request.id}"])
+
+
+async def act_of_a_goal(goal: str, *, hers: HerOwnTime, asks: Asks, looks: LooksInto, record: Any = None, goal_id: str = "",
+                        make: Callable[[Any], Awaitable[None]] | None = None) -> Option | None:
     """What would do a goal of hers, by what it asks to be brought about; None where nothing would.
 
     LIVE 24 November 2026 "Research the history of quantum error correction." had been her goal for twelve days, chosen again
@@ -424,9 +523,12 @@ async def act_of_a_goal(goal: str, *, hers: HerOwnTime, asks: Asks, looks: Looks
         return Option(f"look_up:{slug}", "look_up", f"look into what she set herself: {_short(goal)}", "a goal of hers that asks for something to be known",
                       known={"answered": held.met if held is not None else 0.0},
                       drives={"curiosity": _asking("curiosity")}, cost_s=90.0, does=looked)
-    # One she has begun in her own source is gone on with there while her model is not there to read it.
+    # One she has begun is gone on with where she began it while her model is not there to read it.
     if asked not in IN_HER_SOURCE and not (asked == "" and record is not None and record.steps):
-        return None
+        from core.understanding.requests_of_her import get_requests_of_her
+
+        begun = asked == "" and get_requests_of_her().get(f"goal-{slug}") is not None
+        return await _by_any_part_of_her(goal, slug, goal_id, make) if begun or _asks_for_an_act(asked) else None
     record = record or goals.GoalRecord(goal=goal, slug=slug)
 
     async def works(steps: int = len(record.steps)) -> CameOf:
@@ -451,11 +553,12 @@ async def _is_so_far(goal_id: str, inquiry: Inquiry) -> None:
                                     progress=round(1.0 if inquiry.is_done else inquiry.met, 3), evidence=[q.where for q in inquiry.questions if q.where][:12])
 
 
-async def goals_of_hers(hers: HerOwnTime, asks: Asks, looks: LooksInto) -> list[Option]:
+async def goals_of_hers(hers: HerOwnTime, asks: Asks, looks: LooksInto,
+                        make: Callable[[Any], Awaitable[None]] | None = None) -> list[Option]:
     """Goals she set herself, each a pass further by whatever does what it asks."""
     out: list[Option] = []
     for goal, record, goal_id in await _hers_to_do():
-        option = await act_of_a_goal(goal, hers=hers, asks=asks, looks=looks, record=record, goal_id=goal_id)
+        option = await act_of_a_goal(goal, hers=hers, asks=asks, looks=looks, record=record, goal_id=goal_id, make=make)
         if option is not None:
             out.append(option)
         if len(out) >= OF_A_SORT:
@@ -477,6 +580,7 @@ def doers_of_her_objectives(hers: HerOwnTime, looks: LooksInto, make: Callable[[
     goal of hers that take each sort of act on her own time, and what each says of how a step stands."""
     from core.agency import her_goal_at_work as goals
     from core.agency import her_objectives as objectives
+    from core.understanding.acts_held import get_acts_held
     from core.understanding.requests_of_her import ASKED, MET, get_requests_of_her
 
     async def find_out(key: str, what: str, given: list[str]) -> tuple[str, CameOf]:
@@ -507,7 +611,21 @@ def doers_of_her_objectives(hers: HerOwnTime, looks: LooksInto, make: Callable[[
         said = str(after.came_of_it.get("words") or "")
         return after.slug, CameOf(got=min(1.0, got), what=f"{len(done)} steps further; it is {after.status}" + (f": {_short(said, 300)}" if said else ""))
 
+    async def act(key: str, what: str, given: list[str]) -> tuple[str, CameOf]:
+        request = get_requests_of_her().get(key) if key else None
+        if request is None:
+            request = _something_to_do(what, secrets.token_hex(4))
+            request.made[OBJECTIVE] = True
+            request.added.extend(given)
+        return request.id, await _did(request, make)
+
     def stands(kind: str, key: str) -> tuple[str, str]:
+        if kind == "act":
+            request = get_requests_of_her().get(key)
+            if request is not None and request.stands == MET:
+                return objectives.DONE, _short(str(request.made.get("what came back") or request.id), 600)
+            # One nothing more can be done of is gone on with to no end, and so what she set out to do is thought over.
+            return (objectives.WAITS if request is not None and get_acts_held().for_request(request.id) is not None else objectives.GOING), ""
         if kind == "find_out":
             inquiry = hers.inquiries.get(key)
             if inquiry is not None and inquiry.is_done:
@@ -529,9 +647,9 @@ def doers_of_her_objectives(hers: HerOwnTime, looks: LooksInto, make: Callable[[
         # An offered draft waits on her own yes and its gates, or on Bryan's word.
         return (objectives.WAITS, "") if record.status == goals.OFFERED else (objectives.GOING, "")
 
-    does = {"find_out": find_out, "change": change, **({"make": made} if make is not None else {})}
+    does = {"find_out": find_out, "change": change, **({"make": made, "act": act} if make is not None else {})}
     return objectives.Doers(does=does, stands=stands, asking=_asking, most=OF_A_SORT,
-                            cost_s={"find_out": 90.0, "make": 900.0, "change": 240.0, "objective": 240.0})
+                            cost_s={"find_out": 90.0, "make": 900.0, "change": 240.0, "act": 900.0, "objective": 240.0})
 
 
 async def _nothing_reads(_goal: str) -> str:
@@ -550,7 +668,7 @@ def begin_her_own_time(hers: HerOwnTime, *, carry_on: Callable[[Any], Awaitable[
         return [dataclasses.replace(option, way=way_of(option.kind)) for option in options]
 
     async def goals() -> list[Option]:
-        return as_done_now(await goals_of_hers(hers, asks, looks))
+        return as_done_now(await goals_of_hers(hers, asks, looks, make))
 
     hers.offers("requests", lambda: asyncio.to_thread(lambda: as_done_now(left_unmet(carry_on))))
     hers.offers("wants", lambda: asyncio.to_thread(lambda: as_done_now(things_to_find_out(hers, looks))))
@@ -571,5 +689,5 @@ def begin_her_own_time(hers: HerOwnTime, *, carry_on: Callable[[Any], Awaitable[
             return as_done_now(await objectives_of_hers(hers, doers, thinks))
 
         hers.offers("objectives", objectives)
-    hers.act_of = lambda goal: act_of_a_goal(goal, hers=hers, asks=asks, looks=looks)
+    hers.act_of = lambda goal: act_of_a_goal(goal, hers=hers, asks=asks, looks=looks, make=make)
     return hers

@@ -9,8 +9,9 @@ After each step it puts the moment to her as a pause (core/agency/in_the_middle_
 is hers. A step that did not come back done is what stands out. What she did at one pause is judged by whether the next
 step came back done, whatever she did, so going on and turning aside are judged alike.
 
-What a step brought back can be a page's words or anybody's. So what she turns to from here may do no more than the work
-itself may, and Bryan's yes to his screen and the outside is never for it. Its words stay out of her log and stream.
+What she turns to from here can be any part of her, for her own ends or Bryan's (30 November 2026: "use any part of her
+capabilities or mind"). For somebody else it may do no more than the work itself may. Until then that was so for Bryan
+too. What a step brought back can be anybody's words, and they stay out of her log and stream.
 Where somebody waits on the work, the pause is no longer than its longest step has been, and nothing of her own is taken
 up in it: that time is theirs.
 """
@@ -21,7 +22,7 @@ from typing import Any
 
 __all__ = ["InSteps"]
 
-#: The most a skill she turns to from here may do, where the work itself says nothing of what it may.
+#: The most a skill she turns to from here may do for somebody else, where the work itself says nothing of what it may.
 NO_MORE_THAN = "sandboxed_compute"
 #: How much of what a step brought back she thinks with, in characters.
 SEEN = 2000
@@ -36,6 +37,8 @@ class InSteps:
     #: What it is toward, in whatever words it is.
     toward: str = ""
     somebody_waits: bool = False
+    #: Whether it is for somebody other than Bryan, as it is where whoever begins it does not say.
+    for_somebody_else: bool = True
     no_more_than: str = ""
     done: list[bool] = field(default_factory=list)
     steps: list[str] = field(default_factory=list)
@@ -62,7 +65,8 @@ class InSteps:
             return None
         about = Concern(what="\n".join(part for part in (self.toward, f"{step}: {brought_back[:SEEN]}") if part),
                         kind="how it stands" if done else "a step that did not come back done", task=self.task, has_s=has_s,
-                        private=True, no_more_than=self.no_more_than or NO_MORE_THAN)
+                        private=True, for_somebody_else=self.for_somebody_else,
+                        no_more_than=(self.no_more_than or NO_MORE_THAN) if self.for_somebody_else else "")
         self._paused = await at_a_pause(Pause(
             self.task, f"{len(self.steps)} steps taken; the last {'came back done' if done else 'did not come back done'}",
             has_s=has_s, concern=None if done else about, about=about, known=self.known(), next="take the next step",

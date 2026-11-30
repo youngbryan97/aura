@@ -54,6 +54,8 @@ class CameTo:
     came_to: str = ""
     #: Whether trying again could change anything.
     again: bool = True
+    #: Whether what its parts are can be somebody's words, which are kept with the request and told to nobody else.
+    private: bool = False
 
 
 Tell = Callable[[str], Any]
@@ -166,7 +168,8 @@ async def carry_out(request: Request, carrier: Carrier, *, tell: Tell, ledger: R
             return request
         missing_before = len(missing)
         await ledger.changed(request, stands=stands, now="")
-        tell(f"Trying again for what is missing: {'; '.join(part.what for part in missing[:6])}.")
+        tell("Trying again for what is missing." if came.private
+             else f"Trying again for what is missing: {'; '.join(part.what for part in missing[:6])}.")
 
 
 #: How often, and how long each time, her model is waited for where it is away, in seconds.

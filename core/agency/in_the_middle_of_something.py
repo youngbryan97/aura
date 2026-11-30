@@ -269,9 +269,11 @@ def _thinking_of(pause: Pause) -> Any:
 
 async def _turned_to_herself(pause: Pause, left: float, say: Callable[[str], Any] | None) -> Any:
     from core.cognition.invoking_herself import invoked
+    from core.understanding.asking_him import asks_him
 
     concern = _thinking_of(pause)
-    return await invoked(dataclasses.replace(concern, has_s=left), offered=tuple(pause.offered), say=say)
+    return await invoked(dataclasses.replace(concern, has_s=left, hold=concern.hold or asks_him(concern)),
+                         offered=tuple(pause.offered), say=say)
 
 
 async def _thought_over(pause: Pause, left: float, stands_out: list[tuple[str, float]],

@@ -60,6 +60,10 @@
                 ? 'Aura has already done exactly this once. Approving does it again.'
                 : 'Aura was closed while doing exactly this, so it may already have happened. Approving could do it twice.'));
         }
+        for (const place of act.into || []) {
+            out.appendChild(make(doc, 'p', 'held-act-into', `It would go into ${seen(place.called)}.${place.once
+                ? " Once you say yes, she won't ask about it again." : ''}`));
+        }
         const names = Object.keys(act.inputs || {}).sort();
         if (names.length) {
             const inputs = make(doc, 'dl', 'held-act-inputs');
