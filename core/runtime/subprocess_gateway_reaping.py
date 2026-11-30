@@ -11,6 +11,7 @@ import os
 import signal
 import subprocess
 import time
+from collections.abc import Callable
 from typing import IO, Any
 
 
@@ -105,6 +106,37 @@ async def _terminate_async_process_group(
             return None, None
 
 
+def _stop_with_all_it_began(proc: subprocess.Popen[Any]) -> None:
+    """Stop a child, and every process it began and they began.
+
+    Each is held by psutil, which tells a process by its number and when it
+    began, and will not stop another that has since been given the number.
+    They are found before what began them is stopped: after it, nothing says
+    whose they were. One that had already come away from what began it, as a
+    daemon does, is not found.
+    """
+    import psutil
+
+    def begun_by(one: psutil.Process) -> list[psutil.Process]:
+        try:
+            return one.children()
+        except psutil.Error:
+            return []  # not a failure: it has ended, and what it began is nobody's
+
+    try:
+        began = psutil.Process(proc.pid).children(recursive=True)
+    except psutil.Error:
+        began = []  # not a failure: it ended first, and there is nothing to find
+    proc.kill()
+    while began:
+        one = began.pop()
+        began.extend(begun_by(one))
+        try:
+            one.kill()
+        except psutil.Error:
+            pass  # not a failure: it has ended
+
+
 def _run_bounded_by_its_work(
     command: list[str],
     *,
@@ -118,6 +150,7 @@ def _run_bounded_by_its_work(
     stderr: int | IO[Any] | None,
     text: bool,
     check: bool,
+    stop_when: Callable[[int], str] | None = None,
 ) -> subprocess.CompletedProcess[Any]:
     """``subprocess.run`` whose budget is the child's work, not the wall clock.
 
@@ -132,6 +165,12 @@ def _run_bounded_by_its_work(
     same ``CompletedProcess``, ``TimeoutExpired`` when the bound is hit (its
     message says which bound), ``CalledProcessError`` under ``check``. A
     child whose CPU cannot be read is bounded by the wall clock, as before.
+
+    ``stop_when`` is a bound of the caller's own beside those, on whatever it
+    measures of the child: given its pid four times a second, it says why the
+    child is to be stopped, or "" where it goes on. Where there is one, the
+    child is never stopped alone, whichever bound it is stopped by: what it
+    began could be what went over it.
     """
     from .subprocess_gateway import (
         WorkBoundExpired,
@@ -141,6 +180,8 @@ def _run_bounded_by_its_work(
 
     budget = max(0.0, float(budget_s))
     period = max(0.05, min(1.0, budget / 10.0)) if budget else 1.0
+    if stop_when is not None:
+        period = min(period, 0.25)
     if capture_output:
         stdout, stderr = subprocess.PIPE, subprocess.PIPE
     if input is not None:
@@ -202,16 +243,26 @@ def _run_bounded_by_its_work(
                         f"wedged: no CPU progress for {now - advanced_at:.1f}s at "
                         f"{cpu_seen:.1f}s of CPU, {now - started:.1f}s of wall"
                     )
+            if not stopped_for and stop_when is not None and proc.poll() is None:
+                why = stop_when(proc.pid)
+                # It may have ended while it was measured, and then there is nothing to stop.
+                stopped_for = why if proc.poll() is None else ""
             if stopped_for:
                 if proc.poll() is None:
-                    proc.kill()
+                    if stop_when is not None:
+                        _stop_with_all_it_began(proc)
+                    else:
+                        proc.kill()
                 out, err = _drain_stopped_child(proc, timeout_s=period, text=text)
                 raise WorkBoundExpired(
                     command, budget, output=out, stderr=err, reason=stopped_for
                 ) from None
     except BaseException:
         if proc.poll() is None:
-            proc.kill()
+            if stop_when is not None:
+                _stop_with_all_it_began(proc)
+            else:
+                proc.kill()
             proc.wait()
         raise
     completed = subprocess.CompletedProcess(command, proc.returncode, out, err)

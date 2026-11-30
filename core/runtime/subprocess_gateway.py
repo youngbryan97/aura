@@ -904,6 +904,9 @@ class SubprocessGateway:
         stdout: int | IO[Any] | None = None,
         stderr: int | IO[Any] | None = None,
         accelerator_capability: AcceleratorCapability | str | None = None,
+        # A bound of the caller's own: given the child's pid as it runs, it
+        # says why the child is to be stopped, or "". See the reaping module.
+        stop_when: Callable[[int], str] | None = None,
     ) -> subprocess.CompletedProcess[Any]:
         command = _coerce_argv(argv)
         _model_command_requires_async(
@@ -948,6 +951,7 @@ class SubprocessGateway:
                 stderr=stderr,
                 text=bool(text),
                 check=bool(check),
+                stop_when=stop_when,
             )
         finally:
             if resource_token is not None:

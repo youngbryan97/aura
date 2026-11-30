@@ -6,15 +6,22 @@ macOS starts it, by the runner, in macOS's own sandbox.
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 import plistlib
 import shutil
+import sys
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from core.agency import her_agents, run_her_agent
 from core.agency.her_agents import Agent
+from core.runtime import resource_observation
+
+OF_THIS_MACHINE = resource_observation.HostResourceObserver()
 
 needs_the_sandbox = pytest.mark.skipif(shutil.which("sandbox-exec") is None, reason="macOS's sandbox is not on this machine")
 
@@ -33,6 +40,8 @@ def hers(tmp_path, monkeypatch):
         return True, ""
 
     monkeypatch.setattr(her_agents, "_launchctl", launchctl)
+    # A run here is a real program, which what stands in for the machine in other tests cannot see.
+    monkeypatch.setattr(resource_observation, "get_resource_observer", lambda: OF_THIS_MACHINE)
     return tmp_path, asked
 
 
@@ -103,6 +112,98 @@ def test_a_run_that_overruns_its_time_is_stopped_and_says_so(hers):
     run_her_agent.main(["run_her_agent", "slow"])
     (run,) = her_agents.found_since(0.0)
     assert not run["ok"] and "longer than the 1 s it was given" in run["error"]
+
+
+# ── what a run may hold ─────────────────────────────────────────────────────
+# Each of these says only this much is left, so what runs away is stopped while it holds next to nothing of this machine.
+LEFT = 60_000_000
+
+
+@pytest.fixture
+def little_is_left(hers, monkeypatch):
+    said = {"available_bytes": LEFT}
+    little = SimpleNamespace(memory=lambda **how: dataclasses.replace(OF_THIS_MACHINE.memory(**how), **said),
+                             process_tree=OF_THIS_MACHINE.process_tree, process=OF_THIS_MACHINE.process)
+    monkeypatch.setattr(resource_observation, "get_resource_observer", lambda: little)
+    return said
+
+
+def _ran(tmp_path: Path, name: str, body: str) -> dict:
+    her_agents.set_up(Agent(name, name, _program(tmp_path, body), most_s=20))
+    began = time.monotonic()
+    run_her_agent.main(["run_her_agent", name])
+    assert time.monotonic() - began < 15.0, "it was not stopped, and ended by itself"
+    (run,) = her_agents.found_since(0.0)
+    return run
+
+
+@pytest.mark.parametrize(("name", "body"), [
+    ("grows", "import time\nheld = []\nfor _ in range(20):\n    held.append(bytearray(b'x') * 10_000_000)\n    time.sleep(0.1)\ntime.sleep(18)\n"),
+    ("prints on and on", "import time\nwhile True:\n    print('x' * 1_000_000)\n    time.sleep(0.01)\n"),
+])
+def test_a_run_that_holds_more_than_is_left_is_stopped_and_says_so(hers, little_is_left, name, body):
+    run = _ran(hers[0], name.replace(" ", "-"), body)
+    assert not run["ok"] and "it held" in run["error"] and "only 0.06 GB of memory was left" in run["error"] and "stopped" in run["error"]
+
+
+def _ends_within(seconds: float, pid: int) -> bool:
+    import psutil
+
+    by = time.monotonic() + seconds
+    while time.monotonic() < by:
+        if not psutil.pid_exists(pid) or psutil.Process(pid).status() == psutil.STATUS_ZOMBIE:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+@pytest.mark.parametrize("over", ["what it holds", "its time"])
+def test_everything_a_run_began_is_stopped_with_it(hers, little_is_left, over):
+    """Each in a session of its own, which macOS leaves going when what began it ends."""
+    grows = over == "what it holds"
+    if not grows:
+        little_is_left.clear()
+    last = f"import time; held = bytearray(b'x') * {150_000_000 if grows else 1}; time.sleep(15)"
+    middle = (f"import subprocess, sys, pathlib; p = subprocess.Popen([sys.executable, '-c', {last!r}], start_new_session=True); "
+              "pathlib.Path('last').write_text(str(p.pid)); p.wait()")
+    body = (f"import os, subprocess, sys, pathlib\npathlib.Path('first').write_text(str(os.getpid()))\n"
+            f"p = subprocess.Popen([sys.executable, '-c', {middle!r}], start_new_session=True)\n"
+            "pathlib.Path('middle').write_text(str(p.pid))\np.wait()\n")
+    agent = her_agents.set_up(Agent("begins", "begins", _program(hers[0], body), most_s=20 if grows else 2))
+    run_her_agent.main(["run_her_agent", "begins"])
+    (run,) = her_agents.found_since(0.0)
+    assert ("it held" if grows else "longer than the 2 s it was given") in run["error"]
+    for which in ("first", "middle", "last"):
+        assert _ends_within(3.0, int((agent.folder / which).read_text())), f"the {which} was left going"
+
+
+def test_a_run_that_holds_little_goes_on_however_little_is_left(hers, little_is_left):
+    run = _ran(hers[0], "small", "import time\ntime.sleep(1)\nprint('done')\n")
+    assert run["ok"] and run["said"] == "done\n" and run["error"] == ""
+
+
+def test_a_run_whose_memory_cannot_be_read_is_stopped(hers, little_is_left):
+    little_is_left["available"] = False
+    run = _ran(hers[0], "unread", "import time\ntime.sleep(18)\n")
+    assert not run["ok"] and "could not be read, and it was stopped" in run["error"]
+
+
+def test_what_is_kept_of_what_it_printed_is_the_end_of_it(hers, monkeypatch):
+    monkeypatch.setattr(run_her_agent, "_kept_chars", lambda: 5)
+    run = _ran(hers[0], "ends", "import sys\nsys.stdout.buffer.write(('a' * 5000 + 'é€𝔸zy').encode())\nprint('no', file=sys.stderr)\nsys.exit(3)\n")
+    assert (run["ok"], run["said"], run["error"], run["code"]) == (False, "é€𝔸zy", "no\n", 3)
+
+
+def test_one_that_ended_while_it_was_measured_is_not_stopped():
+    from core.runtime.subprocess_gateway import get_subprocess_gateway
+
+    def slowly(pid: int) -> str:
+        time.sleep(1.5)
+        return "it held too much"
+
+    done = get_subprocess_gateway().run([sys.executable, "-c", "import time; time.sleep(0.6); print('done')"], timeout=30.0, read_only=True,
+                                        source="test.ended_while_measured", accelerator_capability="none", stop_when=slowly)
+    assert done.returncode == 0 and done.stdout == "done\n"
 
 
 def test_a_run_asks_for_her_only_by_its_last_line(monkeypatch):
