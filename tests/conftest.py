@@ -462,6 +462,17 @@ _DECLARED_BACKGROUND_WRITERS = (
         "wait_for_background_writes",
         "background_store_files",
     ),
+    # A lock is held for the length of one transaction, often in a worker
+    # thread of a test that is over. It is waited for and no more: it has no
+    # files of its own to be excused by, so one that is never let go still
+    # fails. LIVE 2026-11-30: a gate run failed on the model lane's lock,
+    # opened by one test and still held as a later one was torn down.
+    (
+        "core.runtime.atomic_writer",
+        "a_file_lock_is_in_use",
+        "wait_for_file_locks",
+        "",
+    ),
 )
 
 

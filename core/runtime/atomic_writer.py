@@ -234,14 +234,15 @@ def interprocess_file_lock(path: PathLike) -> Iterator[None]:
                 flags |= os.O_CLOEXEC
             if hasattr(os, "O_NOFOLLOW"):
                 flags |= os.O_NOFOLLOW
-            fd = os.open(str(target), flags, 0o600)
+            # Held from here, so that one waiting on another process is seen to be in use.
+            fd = state.fd = os.open(str(target), flags, 0o600)
             try:
                 os.fchmod(fd, 0o600)
                 fcntl.flock(fd, fcntl.LOCK_EX)
             except BaseException:  # noqa: BLE001 - never leak fd on interruption
+                state.fd = None
                 os.close(fd)
                 raise
-            state.fd = fd
         state.depth += 1
         try:
             yield
@@ -257,6 +258,23 @@ def interprocess_file_lock(path: PathLike) -> Iterator[None]:
                         os.close(held_fd)
     finally:
         state.thread_lock.release()
+
+
+def a_file_lock_is_in_use() -> bool:
+    """Whether a file lock is held now, or waited for from another process. Its lock file is open until it is let go,
+    and that is often by a thread nobody waits for."""
+    with _interprocess_locks_guard:
+        return any(state.fd is not None for state in _interprocess_locks.values())
+
+
+def wait_for_file_locks(timeout: float) -> bool:
+    """Wait until no file lock is in use, for at most ``timeout`` seconds; whether none is."""
+    ends = time.monotonic() + timeout
+    while a_file_lock_is_in_use():
+        if time.monotonic() >= ends:
+            return False
+        time.sleep(0.01)
+    return True
 
 
 def _validated_file_mode(mode: int) -> int:
