@@ -501,10 +501,9 @@ def get_credential(service: str, field: str = "password") -> str | None:
     """Retrieve a credential for a named service.
 
     Examples:
-        get_credential("email", "address")   -> "auraluna.cog@gmail.com"
-        get_credential("email", "password")  -> the Gmail password
-        get_credential("reddit", "username") -> "AuraLuna_Cog"
-        get_credential("owner", "email")     -> "youngbryan97@gmail.com"
+        get_credential("email", "address")   -> the address her mail is sent from
+        get_credential("email", "password")  -> its password
+        get_credential("reddit", "username") -> the name of her account there
 
     Returns None if the credential is not found. NEVER logs the value.
     """
