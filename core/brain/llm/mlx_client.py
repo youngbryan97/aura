@@ -12647,7 +12647,8 @@ async def scavenge_idle_model_vram(
 ) -> dict[str, Any]:
     """Reclaim unified memory by unloading idle local model lanes.
 
-    Iterates every live MLX lane and unloads the model when it has been safely
+    Iterates every live MLX lane, and all else that holds a model
+    (core/brain/llm/models_let_go_when_idle.py), and unloads the model when it has been safely
     idle (see ``MLXLocalClient.maybe_unload_idle``). Disabled when
     ``AURA_VRAM_SCAVENGER=0``. Thresholds are env-tunable
     (``AURA_VRAM_SCAVENGE_PRESSURE_IDLE_S`` default 90s,
@@ -12662,9 +12663,11 @@ async def scavenge_idle_model_vram(
     if hard_idle_s is None:
         hard_idle_s = _scavenge_env_float("AURA_VRAM_SCAVENGE_HARD_IDLE_S", 900.0)
 
+    from core.brain.llm.models_let_go_when_idle import holders
+
     results: list[dict[str, Any]] = []
     unloaded = 0
-    for path, client in _clients_snapshot():
+    for path, client in (*_clients_snapshot(), *((type(holder).__name__, holder) for holder in holders())):
         lane_label = os.path.basename(str(path or "")) or "unknown"
         unload = getattr(client, "maybe_unload_idle", None)
         if unload is None:

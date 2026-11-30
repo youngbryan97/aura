@@ -39,6 +39,7 @@ from core.runtime.subprocess_gateway import (
 from core.runtime.wall_clock import monotonic_time, wall_time
 
 from .mlx_vision_worker import _mlx_vision_worker_loop
+from .models_let_go_when_idle import holds_a_model, not_idle_yet
 
 logger = logging.getLogger("MLXVisionClient")
 # Qwen3-VL-4B replaced Qwen2-VL-2B on 12 Aug 2026. This is the model that
@@ -83,6 +84,11 @@ class MLXVisionClient:
         self._lane_controller_override = lane_controller
         self._lane_decision: Any | None = None
         self._lane_owner_id = f"mlx-vision:{os.getpid()}:{uuid.uuid4()}"
+        # How many looks are under way, when the last one ended, and whether the model is being let go.
+        self._looks = 0
+        self._last_look_at: float | None = None
+        self._letting_go = False
+        holds_a_model(self)
 
     @staticmethod
     def _safe_close_queue(queue_obj: Any) -> None:
@@ -665,19 +671,64 @@ class MLXVisionClient:
         temp: float = 0.0,
         timeout_s: float = 120.0,
     ) -> str:
-        if not await self.start_async():
-            raise RuntimeError("Vision worker unavailable")
-        readiness = self.readiness_status()
-        if not readiness["ready"]:
-            raise RuntimeError(f"Vision worker not ready: {readiness['reason']}")
-        return await asyncio.to_thread(
-            self._see_started_blocking,
-            prompt,
-            image_base64,
-            max_tokens,
-            temp,
-            timeout_s,
-        )
+        async with self._looking():
+            if not await self.start_async():
+                raise RuntimeError("Vision worker unavailable")
+            readiness = self.readiness_status()
+            if not readiness["ready"]:
+                raise RuntimeError(f"Vision worker not ready: {readiness['reason']}")
+            return await asyncio.to_thread(
+                self._see_started_blocking,
+                prompt,
+                image_base64,
+                max_tokens,
+                temp,
+                timeout_s,
+            )
+
+    @contextlib.asynccontextmanager
+    async def _looking(self) -> AsyncIterator[None]:
+        """For one look, in the middle of which the model is not let go. One that comes while it is being let go waits
+        for that, and starts it again."""
+        while True:
+            with self._pending_lock:
+                if not self._letting_go:
+                    self._looks += 1
+                    break
+            await asyncio.sleep(0.05)
+        try:
+            yield
+        finally:
+            with self._pending_lock:
+                self._looks -= 1
+                self._last_look_at = monotonic_time()
+
+    async def maybe_unload_idle(self, *, pressure_idle_s: float, hard_idle_s: float) -> dict[str, Any]:
+        """Let the model go where nothing has looked with it for long enough. The next look starts it again."""
+        with self._pending_lock:
+            if self._process is None:
+                return {"unloaded": False, "reason": "already_unloaded"}
+            # A look that was cancelled can leave its request with the worker.
+            if self._looks or self._pending_requests or self._letting_go or not self._init_done:
+                return {"unloaded": False, "reason": "in_use"}
+            now = monotonic_time()
+            if self._last_look_at is None:  # started, and not looked with yet
+                self._last_look_at = now
+            idle_s = now - self._last_look_at
+        kept = not_idle_yet(idle_s, pressure_idle_s=pressure_idle_s, hard_idle_s=hard_idle_s)
+        if kept is not None:
+            return kept
+        with self._pending_lock:
+            if self._looks or self._pending_requests or self._letting_go:
+                return {"unloaded": False, "reason": "in_use"}
+            self._letting_go = True
+        try:
+            logger.info("Her eyes are let go: nothing has looked with them for %.0f s.", idle_s)
+            await self.stop_async(reason="idle_vram_scavenge")
+        finally:
+            with self._pending_lock:
+                self._letting_go = False
+        return {"unloaded": self._process is None, "idle_age_s": round(idle_s, 1)}
 
     def see(
         self,

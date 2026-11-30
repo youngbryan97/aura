@@ -22,9 +22,11 @@ from typing import Any
 
 from pydantic import BaseModel, Field, model_validator
 
+from core.brain.llm.models_let_go_when_idle import holds_a_model, not_idle_yet
 from core.config import config
 from core.runtime.errors import FallbackClassification, record_degradation
 from core.runtime.file_write_gateway import get_file_write_gateway
+from core.runtime.wall_clock import monotonic_time
 from core.skills.base_skill import BaseSkill
 
 logger = logging.getLogger("Skills.ImageGen")
@@ -163,6 +165,9 @@ class ImageGenSkill(BaseSkill):
         self._resident_mode = "txt2img"
         self._decoder_in_full = False
         self._closing = False
+        # When the model was last loaded or used, for letting it go where it is not (models_let_go_when_idle.py).
+        self._last_used_at = monotonic_time()
+        holds_a_model(self)
 
     @staticmethod
     def _detect_device() -> str:
@@ -328,6 +333,7 @@ class ImageGenSkill(BaseSkill):
                 lambda: self._load_pipeline(img2img),
                 operation_name="image-generation-pipeline-load",
             )
+            self._last_used_at = monotonic_time()
             if loaded:
                 if self._lane_lease is None or not await self._lane_lease.set_preemptible(
                     True
@@ -421,9 +427,29 @@ class ImageGenSkill(BaseSkill):
         is_img2img = bool(params.source_image_path)
 
         async with self._generation_lock:
-            if is_img2img:
-                return await self._generate_img2img(params)
-            return await self._generate_txt2img(params)
+            try:
+                if is_img2img:
+                    return await self._generate_img2img(params)
+                return await self._generate_txt2img(params)
+            finally:
+                self._last_used_at = monotonic_time()
+
+    async def maybe_unload_idle(self, *, pressure_idle_s: float, hard_idle_s: float) -> dict[str, Any]:
+        """Let the model go where no image has been made with it for long enough. The next one loads it again."""
+        if self._pipeline is None and self._img2img_pipeline is None:
+            return {"unloaded": False, "reason": "already_unloaded"}
+        if self._generation_lock.locked() or self._pipeline_lock.locked():
+            return {"unloaded": False, "reason": "in_use"}
+        idle_s = monotonic_time() - self._last_used_at
+        kept = not_idle_yet(idle_s, pressure_idle_s=pressure_idle_s, hard_idle_s=hard_idle_s)
+        if kept is not None:
+            return kept
+        # Neither is held, so each is taken at once, and nothing can be begun between the look above and this.
+        async with self._generation_lock:
+            async with self._pipeline_lock:
+                logger.info("Her image model is let go: nothing has been made with it for %.0f s.", idle_s)
+                await self._unload_pipelines(reason="idle_vram_scavenge")
+        return {"unloaded": True, "idle_age_s": round(idle_s, 1)}
 
     async def _generate_txt2img(
         self, params: ImageGenInput
