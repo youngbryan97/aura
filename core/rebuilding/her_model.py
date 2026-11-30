@@ -194,7 +194,8 @@ def as_answered(text: str, schema: type[BaseModel]) -> BaseModel | None:
         written = _the_code_in(text) if "code" in schema.model_fields else ""
         if written:
             return schema.model_validate({"code": written})
-        logger.info("her model answered without an object (%d chars): %r", len(text), text[:300])
+        # What it wrote can be of somebody's words, and its log is read outside the conversation.
+        logger.info("her model answered without an object (%d chars)", len(text))
         return None
     try:
         return schema.model_validate(data)

@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from core.brain.llm.pausing_between_steps import in_steps, what_came_between
 from core.brain.llm.the_tool_loops_last_pass import this_pass_writes
 from core.runtime import resource_psutil as psutil
 from core.runtime.service_access import resolve_inference_gate
@@ -11099,6 +11100,7 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
             len(template_tools or []),
         )
         write_by, longest_pass_s = float((context or {}).get("write_by") or 0.0), 0.0
+        course = in_steps(objective, context)
         for turn in range(max_turns):
             writes = this_pass_writes(turn, max_turns, write_by, longest_pass_s, time.monotonic())
             step = None
@@ -11413,6 +11415,16 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
                     "content": tool_result,
                 }
             )
+            # The moment after a step is hers (core/brain/llm/pausing_between_steps.py), where another can follow it.
+            aside = None if turn + 1 >= max_turns else await what_came_between(
+                course, tool_name, came_back_done(raw_result), tool_result, write_by=write_by,
+                longest_pass_s=longest_pass_s, serialize=_serialize_tool_result_for_model)
+            if aside is not None:
+                messages.extend(aside.messages)
+                if aside.call is not None:
+                    tool_calls_made.append(aside.call)
+                    _record_tool_receipt_for_this_turn(aside.call["tool"], {}, {"ok": True, "result": aside.call["result"]},
+                                                       aside.call["result"], aside.call["id"])
 
         # Out of turns: the last text was a call or an announcement, and a line the runtime wrote
         # for her is not her reply either. Both were served as one. The receipts say what ran.

@@ -71,6 +71,13 @@ class Pause:
     has_s: float
     #: What stands out in it, where something does.
     concern: Any = None
+    #: What she is thinking about in it where nothing stands out. Without it, how it stands is what there is to think of.
+    about: Any = None
+    #: Whether somebody waits on it. Its time is theirs then, and nothing of her own is taken up meanwhile.
+    somebody_waits: bool = False
+    #: Whether how she goes about it can be planned. A plan is kept by the task's name, so it cannot where what that name
+    #: covers is something else each time.
+    can_be_planned: bool = True
     #: The ways it offers, bound to where it is (core/cognition/invoking_herself.AWay).
     offered: tuple[Any, ...] = ()
     #: What it reads of how it is going, each 0 to 1.
@@ -164,9 +171,10 @@ def _options(pause: Pause, state: Mapping[str, float], *, unlike: bool) -> list[
                           pause.concern.kind if pause.concern is not None else "how it stands",
                           known={**known, "stands out": 1.0 if pause.concern is not None else 0.0, "planned": expects},
                           drives=dict(state), cost_s=pause.has_s, does=_nothing))
-        out.append(Option(THINK_OVER, THINK_OVER, f"think over how she goes about {pause.task}", "her plan of it",
-                          known={**known, **planning}, drives=dict(state), cost_s=pause.has_s, does=_nothing))
-        for other in _meanwhile(pause.has_s):
+        if pause.can_be_planned:
+            out.append(Option(THINK_OVER, THINK_OVER, f"think over how she goes about {pause.task}", "her plan of it",
+                              known={**known, **planning}, drives=dict(state), cost_s=pause.has_s, does=_nothing))
+        for other in () if pause.somebody_waits else _meanwhile(pause.has_s):
             out.append(dataclasses.replace(
                 other, id=f"{MEANWHILE}:{other.id}", kind=f"{MEANWHILE} {other.kind}", owed=False,
                 known={**dict(other.known), "fits": 1.0 - other.cost_s / pause.has_s}, drives=dict(state)))
@@ -247,7 +255,7 @@ async def at_a_pause(pause: Pause, *, say: Callable[[str], Any] | None = None) -
 async def _turned_to_herself(pause: Pause, left: float, say: Callable[[str], Any] | None) -> Any:
     from core.cognition.invoking_herself import Concern, invoked
 
-    concern = pause.concern if pause.concern is not None else Concern(pause.situation, "how it stands", pause.task)
+    concern = pause.concern or pause.about or Concern(pause.situation, "how it stands", pause.task)
     return await invoked(dataclasses.replace(concern, has_s=left), offered=tuple(pause.offered), say=say)
 
 
@@ -256,7 +264,7 @@ async def _thought_over(pause: Pause, left: float, stands_out: list[tuple[str, f
     from core.cognition.how_she_goes_about_it import think_over
     from core.cognition.invoking_herself import Concern
 
-    concern = pause.concern if pause.concern is not None else Concern(pause.situation, "how it stands", pause.task)
+    concern = pause.concern or pause.about or Concern(pause.situation, "how it stands", pause.task)
     try:
         return await asyncio.wait_for(think_over(dataclasses.replace(concern, has_s=left), tuple(pause.offered),
                                                  situation=pause.situation, state=stands_out, say=say), timeout=left)
