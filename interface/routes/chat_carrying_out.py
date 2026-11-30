@@ -128,7 +128,7 @@ async def _take_up(asked: Asked, said: str, *, session_id: str, attachments: lis
                      "for": request.said, "where": "in the background, after this reply",
                      "when_done": "what it came to is said here, in the conversation",
                      **({"how_it_stood": request.account()} if request.tries else {})}, ok=begun, request=request)
-    logger.info("Request %s (%s) %s: %s", request.id, request.effect, "begun" if begun else "not begun", said[:120])
+    logger.info("Request %s (%s) %s.", request.id, request.effect, "begun" if begun else "not begun")
     return True
 
 
@@ -208,9 +208,9 @@ def her_word_on_the_request(reply: str, said: str, *, session_id: str) -> str:
     return begun.id
 
 
-def her_word_is_kept(reply: str, said: str, *, session_id: str) -> None:
+def her_word_is_kept(reply: str, said: str, *, session_id: str, given: bool | None = None) -> None:
     """After a reply is given: what it says she is doing is begun, where nothing she did this turn is that. Off the turn,
-    so no reply waits for it."""
+    so no reply waits for it. ``given`` is whether anything came with the turn's words, None where that is not known."""
     from core.conversation.surface_disposition import turn_tool_receipts
     from core.utils.task_tracker import get_task_tracker
 
@@ -224,7 +224,13 @@ def her_word_is_kept(reply: str, said: str, *, session_id: str) -> None:
         return
     if asked.request_id or turn_tool_receipts():
         return
-    get_task_tracker().create_task(_keep_her_word(reply, said, asked, session_id=session_id), name="her_word_is_kept")
+    # Whose words they are is known while the turn is going. What comes with his can be anybody's, so they are his alone
+    # only where it is known that nothing did. What was given is kept by the words it came with, and this turn's can
+    # have been cleaned since, so looked up by them it would be missed and taken for nothing.
+    from core.memory.what_she_was_asked_to_keep import the_owner_is_speaking
+
+    his = given is False and the_owner_is_speaking()
+    get_task_tracker().create_task(_keep_her_word(reply, said, asked, session_id=session_id, his=his), name="her_word_is_kept")
 
 
 def _the_request_this_turn_began(said: str, session_id: str) -> Asked | None:
@@ -244,8 +250,9 @@ def _the_request_this_turn_began(said: str, session_id: str) -> Asked | None:
     return found
 
 
-async def _keep_her_word(reply: str, said: str, asked: Asked, *, session_id: str) -> None:
-    """Begin what her reply undertakes, as the likeliest thing this turn could have asked for that she can carry out."""
+async def _keep_her_word(reply: str, said: str, asked: Asked, *, session_id: str, his: bool = False) -> None:
+    """Begin what her reply undertakes, as the likeliest thing this turn could have asked for that she can carry out.
+    ``his`` is whether the words are the owner's own, with nothing given with them."""
     from core.understanding import carrying_out
     from core.understanding.what_she_says_she_does import (
         UNDERTAKES,
@@ -276,12 +283,15 @@ async def _keep_her_word(reply: str, said: str, asked: Asked, *, session_id: str
             kind = "program"  # there is none of hers here to change
         request = ledger.asked(said, effect=kind, conversation=session_id,
                                materials=ledger.given(session_id, with_words=None if kind == "document_read" else [said]))
+        # What she said she would do is what the work is.
+        request.told = str(reply).strip()[:1600]
+        request.his = his
         await ledger.keep()
         from core.skills.screen_pursuit import _tell
 
         begun = carrying_out.begin(request, tell=_tell, told=tell_what_it_came_to, asks=ask_them)
-        logger.info("Her reply said she was doing it (%.2f), so request %s (%s) is %s: %s", says[UNDERTAKES], request.id, kind,
-                    "begun" if begun else "not begun", said[:120])
+        logger.info("Her reply said she was doing it (%.2f), so request %s (%s) is %s.", says[UNDERTAKES], request.id, kind,
+                    "begun" if begun else "not begun")
     except _CHAT_RECOVERABLE_ERRORS as exc:
         record_degradation("carrying_out", exc, severity="warning", action="what a reply undertook was not begun")
 

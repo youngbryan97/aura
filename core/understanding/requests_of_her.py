@@ -90,6 +90,8 @@ class Request:
     asks: list[Ask] = field(default_factory=list)
     #: What she told them as she began it, which the work holds to where it can.
     told: str = ""
+    #: Whether it was begun by the owner's own words, with nothing given with them that could be anybody else's.
+    his: bool = False
     now: str = ""
     opened_at: float = 0.0
     changed_at: float = 0.0

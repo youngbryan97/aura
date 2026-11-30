@@ -708,9 +708,18 @@ def test_what_she_undertakes_is_in_her_words_and_not_in_theirs(monkeypatch, tmp_
     assert [r.effect for r in _kept(monkeypatch, tmp_path, says, misread, hers={"program_changed": 0.9, "other": 0.1})] == ["program"], "none to change"
 
 
+def test_what_she_has_still_to_do_is_begun_with_her_words_and_what_needs_nothing_done_is_not(monkeypatch, tmp_path):
+    asked = Asked(said="I never did understand the tides there.", effect="talk", decision="talk", by_effect=_p(talk=0.97, known=0.03))
+    says, reply = {UNDERTAKES: 0.95, "none": 0.05}, "I'm going to look into that."
+    begun = _kept(monkeypatch, tmp_path, says, asked, reply=reply, hers={"hers": 0.9, "other": 0.1})
+    assert [(r.effect, r.said, r.told) for r in begun] == [("hers", asked.said, reply)]
+    assert _kept(monkeypatch, tmp_path, says, asked, reply="I'll be here.", hers={"other": 0.9, "hers": 0.1}) == []
+    assert _kept(monkeypatch, tmp_path, says, asked, reply=reply, hers={"hers": 0.5, "other": 0.5}) == [], "not sure enough"
+
+
 def test_there_are_enough_undertakings_of_each_kind_and_none_is_a_persons():
     kinds = [kind for kind, _reply, _said in she_undertakes()]
-    assert {kind: kinds.count(kind) >= 10 for kind in set(kinds)} == dict.fromkeys(("program", "program_changed", "found", "document_read", "other"), True)
+    assert {kind: kinds.count(kind) >= 10 for kind in set(kinds)} == dict.fromkeys(("program", "program_changed", "found", "document_read", "hers", "other"), True)
     text = "\n".join(f"{reply} {said}" for _kind, reply, said in she_undertakes())
     assert not re.search(r"[\w.]+@[\w.]+\.\w+|\b\d{3}[-.\s]\d{3}[-.\s]\d{4}\b", text)
 

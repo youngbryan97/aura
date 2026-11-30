@@ -39,6 +39,9 @@ __all__ = ["KIND", "AWay", "Concern", "Invoked", "a_way_she_can", "came_of", "ca
 
 #: The kind of decision turning to a part of herself is, as her whole mind is asked it.
 KIND = "what in her addresses what she is thinking about"
+#: What a skill she turns to is asked for under. With Bryan's standing yes it is the origin that yes is for, the one
+#: core.executive.her_own_passes.HIS_YES_ORIGIN names: a test holds the two equal.
+ON_HER_OWN, WITH_HIS_YES = "her_own_initiative", "her_with_his_yes"
 #: Where how long each way took is kept, so the time she has can be weighed against it.
 KEPT = "how-long-her-ways-take"
 
@@ -59,6 +62,13 @@ class Concern:
     #: What it already holds in the form one of her engines takes, by the engine's name
     #: (core/cognition/worked_apart.py): given to it as it is, with no model asked to put it.
     problems: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    #: The most a skill turned to for it may do, by its effect scope (core/skills/action_scope.py). Empty, her Will and
+    #: her permissions alone decide. Given where its words may be anybody's: a skill's inputs are filled in from them.
+    no_more_than: str = ""
+    #: Whether Bryan's standing yes to his screen and what is outside the Mac is for it
+    #: (core/executive/her_own_passes.py, HIS_YES_GRANT): only where every word of it is his or hers. What a page, a file,
+    #: a message or anybody else says is never him asking, so it is not unless what raises the concern says so.
+    with_his_yes: bool = False
 
 
 @dataclass(frozen=True)
@@ -116,9 +126,41 @@ def her_ways(concern: Concern, offered: tuple[AWay, ...] = ()) -> list[AWay]:
     if isinstance(skills, Mapping):
         for name, meta in skills.items():
             description = str(getattr(meta, "description", "") or "").strip()
-            if getattr(meta, "enabled", True) and description and name not in {w.name for w in ways}:
+            if (getattr(meta, "enabled", True) and description and name not in {w.name for w in ways}
+                    and _can_stay_within(meta, concern.no_more_than)):
                 ways.append(AWay(str(name), description, _a_skill(str(name))))
     return ways
+
+
+def _can_stay_within(meta: Any, most: str) -> bool:
+    """Whether a skill has something it does that is within ``most``. One that cannot be told is not."""
+    if not most:
+        return True
+    from core.skills.action_scope import resolve_skill_target, skill_has_action_within
+
+    try:
+        return skill_has_action_within(resolve_skill_target(meta), str(getattr(meta, "effect_scope", "") or "unknown"), most)
+    except _UNTOLD as why:
+        logger.info("what a skill may do could not be told, so it is not turned to: %s", type(why).__name__)
+        return False
+
+
+def _stays_within(meta: Any, params: Mapping[str, Any], most: str) -> bool:
+    """Whether this use of a skill is within ``most``. One that cannot be told is not."""
+    if not most:
+        return True
+    from core.skills.action_scope import action_within_scope, declared_action_name, resolve_skill_target
+
+    try:
+        target = resolve_skill_target(meta)
+        return action_within_scope(target, declared_action_name(target, dict(params)),
+                                   str(getattr(meta, "effect_scope", "") or "unknown"), most)
+    except _UNTOLD as why:
+        logger.info("what a use of a skill would do could not be told, so it is refused: %s", type(why).__name__)
+        return False
+
+
+_UNTOLD = (AttributeError, ImportError, KeyError, TypeError, ValueError)
 
 
 def _a_skill(name: str) -> Callable[[Concern], Awaitable[Any]]:
@@ -141,7 +183,12 @@ def _a_skill(name: str) -> Callable[[Concern], Awaitable[Any]]:
             if filled is None:
                 return None
             params = dict(filled.model_dump())
-        return await engine.execute(name, params, {"origin": "her_own_initiative", "source": "invoking_herself",
+        if not _stays_within(meta, params, concern.no_more_than):
+            logger.info("%s was not used: it would do more than it may for %s", name, concern.kind)
+            return None
+        origin = WITH_HIS_YES if concern.with_his_yes else ON_HER_OWN
+        return await engine.execute(name, params, {"origin": origin, "source": "invoking_herself",
+                                                   **({"authorised_effect_scope": concern.no_more_than} if concern.no_more_than else {}),
                                                    "objective": concern.what[:300]})
 
     return use
@@ -188,12 +235,13 @@ def _asked_of(concern: Concern, ways: list[AWay]) -> Any:
                  within_s=max(1.0, concern.has_s), asks_her_sources=False)
 
 
-async def considered(concern: Concern, offered: tuple[AWay, ...] = ()) -> tuple[AWay | None, Any]:
+async def considered(concern: Concern, offered: tuple[AWay, ...] = (), *,
+                     leaving_out: frozenset[str] = frozenset()) -> tuple[AWay | None, Any]:
     """Which of her ways her whole mind turns to for ``concern``, and what it heard; no way where it leaves it open,
-    and she goes on as she is."""
+    and she goes on as she is. ``leaving_out`` are those already turned to for it, to no end."""
     from core.cognition.a_decision_asked_of_her_mind import ask_her_mind
 
-    ways = her_ways(concern, offered)
+    ways = [way for way in her_ways(concern, offered) if way.name not in leaving_out]
     if not ways:
         return None, None
     heard = await ask_her_mind(_asked_of(concern, ways))
@@ -201,12 +249,12 @@ async def considered(concern: Concern, offered: tuple[AWay, ...] = ()) -> tuple[
     return chosen, heard
 
 
-async def invoked(concern: Concern, *, offered: tuple[AWay, ...] = (),
-                  say: Callable[[str], Any] | None = None) -> Invoked | None:
+async def invoked(concern: Concern, *, offered: tuple[AWay, ...] = (), say: Callable[[str], Any] | None = None,
+                  leaving_out: frozenset[str] = frozenset()) -> Invoked | None:
     """``concern`` considered by her whole mind, and the way it turns to used within the time she has: what came of
     it, for the task to take up and to say what it came to. None where she goes on as she is, or nothing came back."""
     began = time.monotonic()
-    way, heard = await considered(concern, offered)
+    way, heard = await considered(concern, offered, leaving_out=leaving_out)
     if way is None:
         return None
     left = concern.has_s - (time.monotonic() - began)

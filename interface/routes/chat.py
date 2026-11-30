@@ -8176,7 +8176,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 _run_desktop_objective_tracked=_run_desktop_objective_tracked,
             )
             if not is_benchmark and not conversation_only_surface and not _desktop_exec_state["attempted"]:
-                her_word_is_kept(final_text, _semantic_user_message, session_id=str(_chat_session_id))
+                her_word_is_kept(final_text, _semantic_user_message, session_id=str(_chat_session_id), given=bool(body.attachments))
                 her_question_is_asked(final_text, _semantic_user_message, session_id=str(_chat_session_id))
             return final_text, status
 

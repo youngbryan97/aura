@@ -1,0 +1,277 @@
+"""What she says she will do is done by whatever in her does it, and she comes back with what it came to.
+
+Until 29 November 2026 that was so of four kinds of work, and anything else she said she would do was dropped. Every
+request and reply here is made up.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+from types import SimpleNamespace
+
+import pytest
+
+import core.executive.her_own_passes as passes
+from core.cognition import invoking_herself as invoking
+from core.cognition.invoking_herself import Concern, Invoked
+from core.executive.standing_authority import (
+    AUTONOMOUS_AUTHORITY_ORIGINS,
+    _builtin_grants,
+    get_standing_authority_manager,
+)
+from core.understanding import carrying_out
+from core.understanding.carriers import turning_to_herself as word
+from core.understanding.requests_of_her import MET, UNMET, Request, RequestsOfHer
+from core.understanding.what_she_says_she_does import HERS, OTHER, she_undertakes
+
+pytestmark = pytest.mark.unit
+
+SAID, TOLD = "I've never understood the blue gate.", "I'm going to look into that and come back to you."
+
+
+def _request() -> Request:
+    return Request(id="r1", conversation="c", said=SAID, effect=HERS, told=TOLD)
+
+
+def _turns_to(monkeypatch, *each):
+    """Her whole mind stood in for: what it turns to each time, and what comes back. The concerns it was asked of."""
+    asked, left, came = [], list(each), []
+
+    async def invoked(concern, *, leaving_out=frozenset()):
+        asked.append((concern, leaving_out))
+        turned = left.pop(0) if left else None
+        return None if turned is None else Invoked(concern, turned[0], turned[1], 0.1, None)
+
+    monkeypatch.setattr(invoking, "invoked", invoked)
+    monkeypatch.setattr(invoking, "came_of", lambda turned, good: came.append((turned.way, good)))
+    from core.understanding import her_model_between_turns as between
+
+    async def nobody():
+        return None
+    monkeypatch.setattr(between, "nobody_waiting", nobody)
+    return asked, came
+
+
+def _carried_out(tmp_path, request):
+    return asyncio.run(carrying_out.carry_out(request, word.do_what_she_said, tell=lambda _line: None,
+                                              ledger=RequestsOfHer(tmp_path / "requests.json")))
+
+
+def test_what_she_said_she_would_do_is_done_by_the_part_of_her_she_turns_to(monkeypatch, tmp_path):
+    asked, came = _turns_to(monkeypatch, ("something of hers", {"ok": True, "summary": "It was painted in 1904."}))
+    request = _carried_out(tmp_path, _request())
+    assert request.stands == MET and request.made["what came back"] == "It was painted in 1904."
+    assert came == [("something of hers", True)]
+    concern, leaving_out = asked[0]
+    assert SAID in concern.what and TOLD in concern.what and not leaving_out
+    assert any("It was painted in 1904." in line for line in request.account()), "it is what she tells them of it from"
+
+
+def test_one_that_does_not_come_back_done_is_left_out_of_the_next_try(monkeypatch, tmp_path):
+    asked, came = _turns_to(monkeypatch, ("the first", {"ok": False, "error": "no"}), ("the second", "a figure: 12"))
+    request = _carried_out(tmp_path, _request())
+    assert request.stands == MET and [leaving for _concern, leaving in asked] == [frozenset(), frozenset({"the first"})]
+    assert came == [("the first", False), ("the second", True)]
+
+
+def test_where_nothing_in_her_does_it_she_does_not_say_it_is_done(monkeypatch, tmp_path):
+    asked, came = _turns_to(monkeypatch)
+    request = _carried_out(tmp_path, _request())
+    assert request.stands == UNMET and len(asked) == 1 and not came
+    assert any("not done" in line for line in request.account())
+
+
+@pytest.mark.parametrize("found", [None, {"ok": False, "summary": "refused"}, {"ok": True}, ""])
+def test_nothing_to_show_for_it_is_not_done(found):
+    assert word._came_back(found)[0] is False
+
+
+def test_somebodys_words_stay_out_of_her_log(monkeypatch, tmp_path, caplog):
+    asked, _came = _turns_to(monkeypatch, ("something of hers", {"ok": True, "summary": "the blue gate opens at dusk"}))
+    with caplog.at_level(logging.DEBUG):
+        _carried_out(tmp_path, _request())
+    assert "blue gate" not in caplog.text and "look into that" not in caplog.text
+    assert asked[0][0].private is True
+
+
+# ── what it may do ──────────────────────────────────────────────────────────
+
+
+class _Skill:
+    ACTION_EFFECT_SCOPES = {"read": "read_only", "send": "external_io"}
+    input_model = None
+
+
+def _engine(monkeypatch, **skills):
+    used = []
+
+    class Engine:
+        async def execute(self, name, params, context):
+            used.append((name, params, context))
+            return {"ok": True, "summary": "done"}
+
+    engine = Engine()
+    engine.skills = {name: SimpleNamespace(description=f"what {name} is for", enabled=True, effect_scope=scope, input_model=None,
+                                           instance=None, skill_class=target, module_path="", class_name="")
+                     for name, (scope, target) in skills.items()}
+    monkeypatch.setattr(invoking, "_engine", lambda: engine)
+    return engine, used
+
+
+def _concern(most):
+    return Concern("a thought", "something she said she would do", "anything", no_more_than=most)
+
+
+def test_a_skill_that_can_only_do_more_than_it_may_is_not_among_her_ways(monkeypatch):
+    _engine(monkeypatch, reads=("read_only", None), sends=("external_io", None), desktop=("foreground_desktop_control", None),
+            unsaid=("", None))
+    offered = {way.name for way in invoking.her_ways(_concern(word.NO_MORE_THAN))}
+    assert "reads" in offered and not {"sends", "desktop", "unsaid"} & offered
+    assert {"reads", "sends", "desktop", "unsaid"} <= {way.name for way in invoking.her_ways(_concern(""))}, "where no limit is set"
+
+
+def test_a_use_that_would_do_more_than_it_may_is_refused(monkeypatch):
+    engine, used = _engine(monkeypatch, sends=("external_io", None), reads=("read_only", None))
+    assert asyncio.run(invoking._a_skill("sends")(_concern(word.NO_MORE_THAN))) is None and used == []
+    assert asyncio.run(invoking._a_skill("reads")(_concern(word.NO_MORE_THAN))) == {"ok": True, "summary": "done"}
+    assert used[0][2]["authorised_effect_scope"] == word.NO_MORE_THAN
+
+
+def test_of_a_skill_that_does_both_only_the_use_within_it_is_made(monkeypatch):
+    from core.skills import action_scope
+
+    meta = SimpleNamespace(effect_scope="external_io")
+    monkeypatch.setattr(action_scope, "resolve_skill_target", lambda _meta: _Skill)
+    monkeypatch.setattr(action_scope, "declared_action_name", lambda _target, params: params.get("action", ""))
+    assert invoking._can_stay_within(meta, word.NO_MORE_THAN)
+    assert invoking._stays_within(meta, {"action": "read"}, word.NO_MORE_THAN)
+    assert not invoking._stays_within(meta, {"action": "send"}, word.NO_MORE_THAN)
+    assert not invoking._stays_within(meta, {}, word.NO_MORE_THAN), "one it does not name could be either"
+
+
+def test_what_cannot_be_told_to_be_within_it_is_refused(monkeypatch):
+    from core.skills import action_scope
+
+    def broken(_meta):
+        raise ValueError("cannot be read")
+
+    monkeypatch.setattr(action_scope, "resolve_skill_target", broken)
+    meta = SimpleNamespace(effect_scope="read_only")
+    assert not invoking._can_stay_within(meta, word.NO_MORE_THAN) and not invoking._stays_within(meta, {}, word.NO_MORE_THAN)
+    assert invoking._can_stay_within(meta, "") and invoking._stays_within(meta, {}, "")
+
+
+# ── Bryan's yes to his screen and what is outside the Mac ────────────────────
+
+
+def _asked_of(monkeypatch, tmp_path, **changed):
+    asked, _came = _turns_to(monkeypatch, ("something of hers", {"ok": True, "summary": "done"}))
+    request = _request()
+    for name, value in changed.items():
+        setattr(request, name, value)
+    _carried_out(tmp_path, request)
+    return asked[0][0]
+
+
+def test_his_yes_is_for_his_own_words_with_nothing_added_to_them(monkeypatch, tmp_path):
+    his = _asked_of(monkeypatch, tmp_path, his=True)
+    assert his.with_his_yes and his.no_more_than == word.NO_MORE_WITH_HIS_YES
+    for changed in ({}, {"his": True, "added": ["words that may be somebody else's"]}):
+        theirs = _asked_of(monkeypatch, tmp_path, **changed)
+        assert not theirs.with_his_yes and theirs.no_more_than == word.NO_MORE_THAN
+
+
+def test_it_is_not_for_a_concern_that_does_not_say_so(monkeypatch):
+    _engine_held, used = _engine(monkeypatch, reads=("read_only", None))
+    assert Concern("a thought", "a surprise").with_his_yes is False
+    assert invoking.WITH_HIS_YES == passes.HIS_YES_ORIGIN, "named apart, since cognition may not reach for the executive"
+    asyncio.run(invoking._a_skill("reads")(Concern("what a page says", "a surprise")))
+    asyncio.run(invoking._a_skill("reads")(Concern("a thought", "a surprise", with_his_yes=True)))
+    assert [context["origin"] for _name, _params, context in used] == ["her_own_initiative", passes.HIS_YES_ORIGIN]
+
+
+@pytest.mark.parametrize(("surface", "person", "given", "his"), [
+    ("owner", "the owner", False, True),
+    ("owner", "the owner", True, False),         # something came with the words
+    ("owner", "the owner", None, False),         # whether anything did is not known
+    ("owner", "", False, False),
+    ("paired_device", "a device", False, False),
+    ("internal", "somebody", False, False),
+    ("", "", False, False),
+])
+def test_whose_words_they_are_is_the_turns_own_to_say(monkeypatch, surface, person, given, his):
+    from core.conversation import surface_disposition
+    from core.memory.what_she_was_asked_to_keep import THE_PERSON, THEIR_SURFACE
+    from core.utils import task_tracker
+    from interface.routes import chat_carrying_out as chat
+
+    kept = []
+    monkeypatch.setattr(chat, "_keep_her_word", lambda *_args, **how: kept.append(how["his"]))
+    monkeypatch.setattr(chat, "her_word_on_the_request", lambda *_args, **_how: "")
+    monkeypatch.setattr(chat, "this_turn", lambda: SimpleNamespace(request_id=""))
+    monkeypatch.setattr(surface_disposition, "turn_tool_receipts", lambda: [])
+    monkeypatch.setattr(task_tracker, "get_task_tracker", lambda: SimpleNamespace(create_task=lambda *_args, **_how: None))
+    on, who = THEIR_SURFACE.set(surface), THE_PERSON.set(person)
+    try:
+        chat.her_word_is_kept(TOLD, SAID, session_id="c", **({} if given is None else {"given": given}))
+    finally:
+        THEIR_SURFACE.reset(on)
+        THE_PERSON.reset(who)
+    assert kept == [his]
+
+
+def _grant_for(name, args, origin):
+    return get_standing_authority_manager().grant_that_would_lease(name, args, origin=origin)
+
+
+@pytest.mark.parametrize(("name", "args"), [
+    ("computer_use", {"action": "click"}), ("show_page", {"url": "https://example.com"}), ("desktop_task", {}),
+    ("email_adapter", {"mode": "send"}), ("http_request", {"method": "POST"}), ("x_tools", {}),
+])
+def test_it_covers_his_screen_and_what_is_outside_from_its_own_origin_alone(name, args):
+    assert _grant_for(name, args, passes.HIS_YES_ORIGIN) == passes.HIS_YES_GRANT
+    assert passes.carries_bryans_standing_yes(passes.HIS_YES_ORIGIN, name)
+    for origin in ("her_own_initiative", "autonomous_initiative", "capability_engine", "her_with", "with_his_yes", "somebody_else"):
+        assert _grant_for(name, args, origin) != passes.HIS_YES_GRANT, origin
+        assert not passes.carries_bryans_standing_yes(origin, name), origin
+
+
+@pytest.mark.parametrize(("name", "args"), [
+    ("run_command", {}), ("shell", {}), ("network_ops", {}), ("os_settings", {}), ("network_recon", {}), ("no_such_tool", {}),
+])
+def test_it_does_not_cover_what_changes_the_system_cannot_be_told_or_probes_a_network(name, args):
+    assert _grant_for(name, args, passes.HIS_YES_ORIGIN) != passes.HIS_YES_GRANT
+
+
+def test_what_is_blocked_outright_stays_blocked_with_his_yes():
+    from core.capabilities.permission_model import PermissionRiskModel
+
+    for action in ("send money to a friend", "change the password change", "shutdown"):
+        decision = PermissionRiskModel().check_permission(
+            action, "", {"origin": passes.HIS_YES_ORIGIN, "tool": "computer_use", "authority_arguments": {"action": "click"}},
+            effect_scope="foreground_desktop_control", execution_risk="critical")
+        assert not decision.approved, action
+
+
+def test_no_other_grant_of_his_is_wider_for_it():
+    grants = {grant.grant_id: grant for grant in _builtin_grants()}
+    assert grants[passes.HIS_YES_GRANT].allowed_origins == (passes.HIS_YES_ORIGIN,)
+    assert not {"privileged_mutation", "unknown", "state_mutation", "*"} & set(grants[passes.HIS_YES_GRANT].allowed_effect_scopes)
+    assert grants[passes.DESK_COMPANY_GRANT].allowed_origins == (passes.DESK_COMPANY_ORIGIN,)
+    assert set(grants[passes.DESK_COMPANY_GRANT].allowed_tools) == set(passes.DESK_COMPANY_TOOLS)
+
+
+def test_a_part_of_herself_she_turns_to_is_asked_for_as_her_other_work_is():
+    """Until 29 November 2026 no grant covered a web search she turned to, and one covers it in her other work."""
+    asked = {"query": "how the tides turn"}
+    assert _grant_for("web_search", asked, "her_own_initiative") == _grant_for("web_search", asked, "autonomous_initiative") != ""
+    assert {"her_own_initiative", passes.HIS_YES_ORIGIN} <= AUTONOMOUS_AUTHORITY_ORIGINS
+
+
+# ── the reading of it ───────────────────────────────────────────────────────
+
+
+def test_what_she_has_still_to_do_has_examples_of_its_own_and_a_way_of_being_done():
+    kinds = [kind for kind, _reply, _said in she_undertakes()]
+    assert kinds.count(HERS) >= 10 and kinds.count(OTHER) >= 10
+    assert HERS in carrying_out.carriers() and OTHER not in carrying_out.carriers()

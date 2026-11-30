@@ -582,12 +582,20 @@ class ExecutiveCore(_ApprovesWhatItIsAsked):
         # Bryan's standing yes to it gives a call (aura.practice-games), and the pursuit bounds itself within that.
         # LIVE 28 November 2026 four practice games were each cancelled at this rule's 45 s, still on their way to a
         # new game.
-        from core.executive.her_own_passes import PRACTICE_GAME_GRANT, PRACTICE_GAME_ORIGIN, PRACTICE_GAME_TOOLS
+        # What she does with his screen or outside the Mac with his yes is no quick read either.
+        from core.executive.her_own_passes import (
+            HIS_YES_GRANT,
+            HIS_YES_ORIGIN,
+            PRACTICE_GAME_GRANT,
+            PRACTICE_GAME_ORIGIN,
+        )
 
-        if intent.payload.get("origin") == PRACTICE_GAME_ORIGIN and tool_name in PRACTICE_GAME_TOOLS:
+        its_own = {PRACTICE_GAME_ORIGIN: PRACTICE_GAME_GRANT, HIS_YES_ORIGIN: HIS_YES_GRANT}.get(
+            str(intent.payload.get("origin") or ""))
+        if its_own and carries_bryans_standing_yes(intent.payload.get("origin"), tool_name):
             from core.executive.standing_authority import _builtin_grants
 
-            grant = next((g for g in _builtin_grants() if g.grant_id == PRACTICE_GAME_GRANT), None)
+            grant = next((g for g in _builtin_grants() if g.grant_id == its_own), None)
             if grant is not None:
                 return {"timeout_s": float(grant.lease_ttl_seconds)}
         if carries_bryans_standing_yes(intent.payload.get("origin"), tool_name):

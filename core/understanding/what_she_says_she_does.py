@@ -19,7 +19,7 @@ from core.runtime.lockdep import checked_lock
 from core.understanding.examples import MOST_OF_AN_EARLIER_TURN
 from core.understanding.fitted_on_her_model import FittedOnHerModel
 
-__all__ = ["OTHER", "REPORTS", "UNDERTAKES", "WhatSheSaysSheDoes", "WhatSheUndertakes", "get_what_she_says_she_does",
+__all__ = ["HERS", "OTHER", "REPORTS", "UNDERTAKES", "WhatSheSaysSheDoes", "WhatSheUndertakes", "get_what_she_says_she_does",
            "get_what_she_undertakes", "reply_transcript", "she_says", "she_undertakes"]
 
 UNDERTAKES, REPORTS, OFFERS, NONE = "undertakes", "reports", "offers", "none"
@@ -55,8 +55,12 @@ class WhatSheSaysSheDoes(FittedOnHerModel):
         return await self.read_one(reply_transcript(reply, said), client=client) if str(reply or "").strip() else None
 
 
-#: What a reply that undertakes something is to bring about, where it is something she carries out on her own time.
+#: What a reply undertakes where she has nothing left to do for it: it is done in the saying, or asks for no act of hers.
 OTHER = "other"
+#: What a reply undertakes where she has still to do it, and it is none of the kinds of work with a way of their own. It
+#: is done by whatever in her addresses it (core/understanding/carriers/turning_to_herself.py). Until 29 November 2026
+#: the two were one kind, and nothing of it was begun.
+HERS = "hers"
 
 
 @lru_cache(maxsize=1)

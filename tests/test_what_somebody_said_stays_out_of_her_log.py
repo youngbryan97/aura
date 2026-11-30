@@ -32,7 +32,7 @@ def turned_to(monkeypatch):
 
     way = AWay("look", "look something up", look)
 
-    async def considered(concern, offered=()):
+    async def considered(concern, offered=(), **_how):
         return way, None
 
     monkeypatch.setattr(invoking, "considered", considered)

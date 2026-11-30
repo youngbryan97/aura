@@ -65,8 +65,11 @@ def carriers() -> dict[str, Carrier]:
     from core.understanding.carriers.building import build, change
     from core.understanding.carriers.finding import find
     from core.understanding.carriers.reading_whole import read_whole
+    from core.understanding.carriers.turning_to_herself import do_what_she_said
+    from core.understanding.what_she_says_she_does import HERS
 
-    return {"program": build, "program_changed": change, "found": find, "document_read": read_whole}
+    # Nobody asks for the last: it is what she said she would do that is none of the rest.
+    return {"program": build, "program_changed": change, "found": find, "document_read": read_whole, HERS: do_what_she_said}
 
 
 _UNDER_WAY: dict[str, asyncio.Task[Any]] = {}

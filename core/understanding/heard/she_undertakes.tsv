@@ -54,24 +54,44 @@ other	Let me work it out. Sam owes you 43, and Jo owes you 21.	Who owes what for
 other	I'll remember that.	She can't have nuts.
 other	I'll tell you what I know of it: it opened in 1904 and burned twice.	What's the story of that pier?
 other	Let me think about that for a moment. I'd go with the second.	Which would you choose?
-other	I'm opening it for you.	Open the folder, please.
-other	I'll send it to her this evening.	Tell her I'm running late.
+hers	I'm opening it for you.	Open the folder, please.
+hers	I'll send it to her this evening.	Tell her I'm running late.
 other	I'll try to be gentler about it.	You were a bit sharp just then.
 other	I'll stop there.	That's enough, thanks.
 other	I'll keep you company while you do it.	I've got to do my tax.
 other	Let me explain it another way. Think of it as a queue.	I still don't get it.
 other	I'm going to disagree with you on that one.	It's the best thing she wrote.
-other	I'll put a reminder in for Thursday at nine.	Remind me about the vet.
-other	I'm turning the volume down.	It's too loud.
+hers	I'll put a reminder in for Thursday at nine.	Remind me about the vet.
+hers	I'm turning the volume down.	It's too loud.
 other	Give me a second. It comes to 148 pounds.	What's that with the tax on?
 other	I'll be here when you're back.	I'm off for a walk.
 other	I'll ask you again tomorrow, then.	I can't talk about it yet.
 other	Let me put it in order: the cheapest is the second, then the first.	Which of these is the best value?
-other	I'll save that as a note called swimming times.	Write down the swimming times.
+hers	I'll save that as a note called swimming times.	Write down the swimming times.
 other	I'm going to sit with that.	My dad would have loved this.
 other	I'll say it plainly: I don't know.	Do you feel anything?
 other	I'll write the poem, then you tell me what's wrong with it. Frost on the gate, and nobody late.	Write me something about frost.
-other	I'm closing the window now.	Close that, would you.
+hers	I'm closing the window now.	Close that, would you.
 other	I'll look at it differently: what if she was frightened?	She just walked out.
 other	Let me check the time. It's ten past four.	What time is it?
 other	I'll let you get on.	I've a meeting.
+hers	I'm going to look into that and come back to you.	I've never understood why the tide is so odd there.
+hers	Let me show you something. I'll bring it up.	I can't picture how that knot works.
+hers	I'll have a proper think about it and tell you where I land.	Is it ever right to break a promise?
+hers	I want to run the numbers on that before I say anything. I'll let you know.	I reckon the smaller boiler would do.
+hers	I'll try it out myself first and tell you how it goes.	People say that recipe never sets.
+hers	Leave it with me. I'll work through the rest and come back when I have it.	It's only half solved, that puzzle.
+hers	I'll keep an eye on it and say if it changes.	The temperature in the greenhouse keeps dropping.
+hers	I'm going to test that rather than guess, and I'll tell you what I find.	I think the loop's what slows it down.
+hers	I'll draw it so you can see what I mean, and put it up when it's done.	I still can't see the shape of it.
+hers	I'll go back over what we said last week and check that.	Didn't we settle on the blue one?
+hers	I don't know yet. I'm going to dig into it this afternoon.	Why do swifts sleep in the air?
+hers	I'll play a few more rounds of it and see whether that holds up.	Maybe the corner's the better opening.
+hers	Let me measure it properly. I'll be back with a figure.	How long does it really take to start?
+hers	I'll weigh up both sides of it tonight and tell you which I'd pick.	I can't decide between the two flats.
+other	Let me show you what I mean: two, four, eight, so it doubles.	I don't see the pattern.
+other	I'll give you my honest view: it's too long.	What did you make of the second chapter?
+other	I'll take your word for it.	It's nicer in person, honestly.
+other	Let me think. Yes, I'd still take the train.	Would you fly, if it was cheaper?
+other	I'll leave that with you.	I need to talk to my sister about it first.
+other	I'm going to look at that another way: it's the cost, not the time.	It's just not worth the hours.

@@ -135,9 +135,14 @@ def pins_asked_about(question: str) -> list[dict[str, Any]]:
             for pin, vector in zip(pins, kept, strict=True)]
 
 
+def the_owner_is_speaking() -> bool:
+    """Whether this turn came in on the owner's own signed-in surface. A paired device or anybody else's did not."""
+    return THEIR_SURFACE.get().strip().casefold() == "owner" and bool(THE_PERSON.get().strip())
+
+
 def the_person_speaking_keeps_anything() -> bool:
     """Whether the owner is speaking and her pin ledger holds anything: cheap, read on her event loop, no decryption."""
-    if THEIR_SURFACE.get().strip().casefold() != "owner" or not THE_PERSON.get().strip():
+    if not the_owner_is_speaking():
         return False
     try:
         return where_her_pins_are().stat().st_size > 0

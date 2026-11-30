@@ -43,6 +43,9 @@ from core.executive.her_own_passes import (  # noqa: F401 - re-exported: they we
     DESK_COMPANY_GRANT,
     DESK_COMPANY_ORIGIN,
     DESK_COMPANY_TOOLS,
+    HIS_YES_GRANT,
+    HIS_YES_ORIGIN,
+    HIS_YES_SCOPES,
     MAIL_REPLY_GRANT,
     MAIL_REPLY_ORIGIN,
     MAIL_REPLY_TOOLS,
@@ -144,6 +147,12 @@ AUTONOMOUS_AUTHORITY_ORIGINS = frozenset(
         "her_practice",
         # What she says on her own time, read as it is said (OWN_TIME_ORIGIN).
         "her_own_time",
+        # A part of herself she turns to in the middle of anything (core/cognition/invoking_herself.py). Not here until
+        # 29 November 2026, every skill she turned to ran as "capability_engine", and no grant covered any of eight
+        # tried under its own name, a web search among them.
+        "her_own_initiative",
+        # The same, where every word of it is Bryan's or hers (HIS_YES_ORIGIN).
+        HIS_YES_ORIGIN,
     }
 )
 
@@ -234,6 +243,7 @@ _SUPPORTED_ARGUMENT_POLICIES = frozenset(
         "her_mail_reply",
         "her_own_time_reading",
         "her_practice_game",
+        "with_his_yes",
         "local_introspection",
         "reminder_due",
         "owner_private_message",
@@ -696,6 +706,27 @@ def _builtin_grants() -> tuple[StandingAuthorityGrant, ...]:
             window_seconds=3600.0,
             lease_ttl_seconds=120.0,
             argument_policy="reminder_due",
+            built_in=True,
+        ),
+        # Bryan, 29 November 2026: "I do give permission for Aura to control mg screen or reach outside the Mac. To
+        # whatever extent. Her own tasks and goals or for mine/communicating. Build what you need". What the permission
+        # model blocks outright, such as money sent or a password changed, no grant opens.
+        StandingAuthorityGrant(
+            grant_id=HIS_YES_GRANT,
+            issuer="owner_policy",
+            description=(
+                "For her own ends or Bryan's, from words that are only his or hers, Aura may control his screen and "
+                "reach outside the Mac. Nothing privileged or unknown is done, and no network is probed."
+            ),
+            allowed_origins=(HIS_YES_ORIGIN,),
+            allowed_tools=("*",),
+            allowed_effect_scopes=HIS_YES_SCOPES,
+            max_risk="critical",
+            # No count: "to whatever extent".
+            max_actions=0,
+            window_seconds=3600.0,
+            lease_ttl_seconds=900.0,
+            argument_policy="with_his_yes",
             built_in=True,
         ),
         # Bryan, 27 November 2026, asked whether her practice games may take the desktop while nobody is there:
