@@ -283,12 +283,51 @@ def test_a_name_cannot_leave_its_folder():
     assert attachments.safe_name("") == "file"
 
 
-def test_the_window_sends_the_ids_with_the_message():
+#: The window's own function that sends a message, run as it is shipped, with what it calls stood in for. What it would
+#: have sent is what it says.
+_SENDS = """
+const script = require('fs').readFileSync(process.argv[1], 'utf8');
+const from = script.indexOf('async function postChatDelivery(');
+const ends = script.indexOf('\\n}\\n', from);
+if (from < 0 || ends < 0) throw new Error('the function that sends a message is not there');
+let sent = null;
+const send = new Function('state', 'window', 'conversationLaneRequestTimeoutMs', 'auraDesktopHeaders', 'fetch',
+    'readChatDeliveryResponse', script.slice(from, ends + 2) + '; return postChatDelivery;')(
+    {}, { setTimeout, clearTimeout }, () => 1000, headers => headers,
+    async (url, how) => { sent = { url, body: JSON.parse(how.body) }; return {}; }, async () => ({}));
+send(JSON.parse(process.argv[2]), 'hello').then(() => console.log(JSON.stringify(sent)));
+"""
+
+
+@pytest.mark.parametrize(("item", "body"), [
+    ({"attachments": ["0123456789abcdef"]}, {"message": "hello", "attachments": ["0123456789abcdef"]}),
+    ({"attachments": []}, {"message": "hello"}),
+    # Nothing pasted is said where it is known. Where it is not known it is left out, and Bryan's yes is not for it.
+    ({"attachments": [], "pasted": []}, {"message": "hello", "pasted": []}),
+    ({"attachments": ["0123456789abcdef"], "pasted": [[0, 2]]},
+     {"message": "hello", "attachments": ["0123456789abcdef"], "pasted": [[0, 2]]}),
+    ({"pasted": None}, {"message": "hello"}),
+    ({"pasted": "none"}, {"message": "hello"}),
+])
+def test_the_window_sends_the_ids_with_the_message(item, body):
+    import json
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    if shutil.which("node") is None:
+        pytest.skip("node is needed to run what the window sends with")
+    script = Path(__file__).resolve().parents[1] / "interface" / "static" / "aura.js"
+    out = subprocess.run(["node", "-e", _SENDS, str(script), json.dumps(item)], capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stderr[-800:]
+    assert json.loads(out.stdout) == {"url": "/api/chat", "body": body}
+
+
+def test_the_window_can_have_a_file_attached():
     from pathlib import Path
 
     script = Path("interface/static/aura.js").read_text(encoding="utf-8")
     page = Path("interface/static/index.html").read_text(encoding="utf-8")
-    assert "{ message, attachments: item.attachments }" in script
     assert "fetch('/api/attachments'" in script
     assert 'id="attach-btn"' in page and 'id="attach-input" multiple' in page
 
