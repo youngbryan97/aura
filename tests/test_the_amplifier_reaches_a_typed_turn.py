@@ -146,3 +146,80 @@ def test_a_candidate_costs_what_her_draft_just_cost(monkeypatch):
         assert asyncio.run(_amplify(None, QUESTION, "x", _Router(), {"messages": []}, _context(38.0))) is None
         assert ran == []  # 30 s left after the margin, and the draft cost 31.7
         assert asyncio.run(_amplify(None, QUESTION, "x", _Router(), {"messages": []}, _context(52.0))) == "829348951"
+
+
+def test_what_a_candidate_is_asked_for_is_written_and_no_tool_is_called_for_it(priced, monkeypatch):
+    async def _amplify_turn(objective, generate, **kwargs):
+        await generate("write a program", 0.2)
+        await generate("answer it another way", 0.6)
+        return _result("none", "")
+
+    monkeypatch.setattr(amp, "amplify_turn", _amplify_turn)
+    router, kwargs = _Router(), {"messages": [{"role": "user", "content": QUESTION}], "max_tokens": 512, "allow_tools": True}
+    asyncio.run(_amplify(None, QUESTION, "a draft", router, kwargs, _context(300.0)))
+    assert [call["allow_tools"] for call in router.calls] == [False, False]
+    assert kwargs["allow_tools"] is True, "her own reply can still call for what it needs"
+
+
+# ── by the amplifier and its sandbox as they are ────────────────────────────
+
+COINS = "How many different ways could you make exactly 2 pounds out of 1p, 2p, 5p, 10p, 20p, 50p, 1 pound and 2 pound coins?"
+PROGRAM = "Solve the task by authoring a self-contained pure-Python scratch program."
+
+
+class _AsShe:
+    """As her lane was live: with tools she runs the code herself and says what it came to; without, she writes it."""
+
+    def __init__(self, program: str) -> None:
+        self.program, self.asked = program, []
+
+    async def think(self, **kwargs):
+        self.asked.append(kwargs["messages"][-1]["content"])
+        if kwargs.get("allow_tools", True) or not self.asked[-1].startswith(PROGRAM):
+            return "I worked it out, and it is what I said."
+        return f"```python\n{self.program}\n```"
+
+    @property
+    def programs(self) -> list[str]:
+        return [one for one in self.asked if one.startswith(PROGRAM)]
+
+
+def _search(router, question: str, draft: str, monkeypatch, tmp_path):
+    monkeypatch.setenv("AURA_STATE_ROOT", str(tmp_path))
+    kwargs = {"messages": [{"role": "user", "content": question}], "max_tokens": 512}
+    return asyncio.run(_amplify(None, question, draft, router, kwargs, _context(120.0)))
+
+
+def test_a_program_puts_right_a_draft_that_is_wrong_where_its_answer_can_be_checked(priced, monkeypatch, tmp_path):
+    router = _AsShe("print(7919 * 104729)")
+    out = _search(router, QUESTION, "It is 829,348,950.", monkeypatch, tmp_path)
+    assert out is not None and "829348951" in out.replace(",", "")
+    assert len(router.asked) == 1, "the first program settles it, and nothing more is asked"
+
+
+def test_with_tools_called_for_the_same_draft_was_never_put_right(priced, monkeypatch, tmp_path):
+    """By the same means, with a tool called for each time as it was live: a sentence each time, and no program."""
+
+    class _WithTools(_AsShe):
+        async def think(self, **kwargs):
+            return await super().think(**{**kwargs, "allow_tools": True})
+
+    router = _WithTools("print(7919 * 104729)")
+    assert _search(router, QUESTION, "It is 829,348,950.", monkeypatch, tmp_path) is None
+    assert len(router.programs) == 3 and len(router.asked) >= 6, "three ways, each asked for twice"
+
+
+def test_where_nothing_can_check_an_answer_no_more_programs_are_asked_for(priced, monkeypatch, tmp_path):
+    """Agreement counts only between answers that were checked, so nothing more could change what she says."""
+    ways = ("ways = [1] + [0] * 200\nfor coin in (1, 2, 5, 10, 20, 50, 100, 200):\n    for total in range(coin, 201):\n"
+            "        ways[total] += ways[total - coin]\nprint(ways[200])")
+    router = _AsShe(ways)
+    assert _search(router, COINS, "There are 73,682 ways.", monkeypatch, tmp_path) is None, "her draft is kept"
+    assert len(router.programs) == 1 and not any("rejected earlier computations" in one for one in router.asked)
+
+
+def test_only_an_answer_that_was_refuted_is_said_to_have_been(priced, monkeypatch, tmp_path):
+    router = _AsShe("print(7919 * 104728)")
+    _search(router, QUESTION, "It is 829,348,950.", monkeypatch, tmp_path)
+    assert len(router.programs) >= 2 and "rejected earlier computations" not in router.programs[0]
+    assert "rejected earlier computations" in router.programs[-1]

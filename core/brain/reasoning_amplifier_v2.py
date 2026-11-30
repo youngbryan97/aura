@@ -1362,9 +1362,16 @@ class ReasoningAmplifierV2:
                 problem,
                 context,
             )
-            passed = bool(getattr(executable_verdict, "ok", False)) and bool(
-                getattr(executable_verdict, "checked", False)
-            )
+            checked = bool(getattr(executable_verdict, "checked", False))
+            passed = checked and bool(getattr(executable_verdict, "ok", False))
+            if executable_verdict is not None and not checked and bool(getattr(executable_verdict, "ok", False)):
+                # Nothing could check it, which is not having refuted it. An answer is taken from programs that agree only
+                # where each was checked, and what can check one bare answer to a question can check another, so more
+                # programs could settle nothing. LIVE 29 November 2026 three were written for a question nothing can
+                # check, two asks each. Each was called refuted, and the next was told that a verifier had rejected
+                # what came before and not to reach it again. What came before was right.
+                fallbacks.append("executable_reasoning_unchecked")
+                break
             if not passed and candidate_sha256:
                 excluded_candidates.append(candidate_sha256)
             if passed:

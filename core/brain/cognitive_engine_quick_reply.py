@@ -881,6 +881,12 @@ class _AnswersTheDesktopDirectly:
                 temp=temperature,
                 timeout=candidate_s * 1.5,
                 _generation_metadata_sink=sink,
+                # What a candidate asks for is written and not done: a program for her sandbox to run, or another
+                # answer to hold beside the first. LIVE 29 November 2026 a question of arithmetic was read as one to
+                # call a tool for, every time it was asked again. She ran code and answered in a sentence where a
+                # program was asked for, so none came, and seven of them took what was left of the turn: 393 s, and
+                # her first answer was kept.
+                allow_tools=False,
             )
             out = await router.think(**kwargs)
             if isinstance(out, dict):

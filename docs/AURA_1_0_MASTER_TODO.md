@@ -9175,10 +9175,16 @@ needs her 27B free (her app down, or her app's own influence trials).
     - 9, what rules out. How long a way took before could rule it out for good. It now counts against it by how often
       it ran over. Each function that can rule something out is listed with how it knows
       (`tests/test_what_is_only_expected_rules_nothing_out.py`).
+    - 32, her measured shortfalls in her model of her own faculties: what she does on her own time is one of them, with
+      the share of the sorts of act that fall short in nothing
+      (`tests/test_what_she_does_is_measured_as_her_faculties.py`).
     - 33, falling short of more than total failure, and 35, sound experiments. Both are under F22. How far an act got
       is of its own step, so partial success is not read from it. What was lost when an act was put down is not kept,
       and what another choice would have come to was never seen, so neither is read either.
   - Built in part:
+    - 2, a measure for each faculty. Turning to the parts of herself has one, with how far off she tells how long each
+      takes. That is told as Kaplan and Meier do: one cut off had been kept as done when it was. Reasoning and
+      reasoning about time still have none, and say so.
     - 3, predicting how she will do. What she expects of an act is held beside the average of its sort until then, the
       simplest thing to expect. What it will cost and how it will fail are not predicted.
     - 6, exact input first. A concern can give an engine its problem in the form it takes, with no model asked. A
@@ -9196,11 +9202,21 @@ needs her 27B free (her app down, or her app's own influence trials).
       when it and what it began hold more than is left for everything else
       (`tests/test_her_agents_work_apart_from_her.py`). The rest is not yet checked.
   - Right, and to be built: 1, one map of what she can do, since each registry says nothing of what another needs or
-    gives; 2, a measure for reasoning and for time, which have none; 5, using several ways together, where she turns to
+    gives; 5, using several ways together, where she turns to
     one at a time; 10, one faculty asking
     another for one thing; 12, one record of what came of things, where 32 modules under `core/` each define a function of
-    their own that takes an outcome or a result; 13, one account of what she is doing; 20, more than one objective at a time; 32, her measured shortfalls in
-    her model of her own faculties.
+    their own that takes an outcome or a result; 13, one account of what she is doing; 20, more than one objective at a time.
+  - Found live that night, with a question of arithmetic, and mended. Her reply turned to her exact counting between its
+    steps, which was right, and the generation gate refused each ask of her model behind the reply itself. A pause now
+    lends its reply's place, to one ask at a time (`tests/test_a_reply_lends_its_place_while_it_pauses.py`). The reply
+    took 393 seconds and another 447. Each time the search past her draft asked for a program, it was read as a question
+    to call a tool for. She ran code and answered in a sentence, so no program came. Nothing it asks for calls a tool
+    now, and where nothing can check an answer it asks for one program
+    (`tests/test_the_amplifier_reaches_a_typed_turn.py`). Still open: three programs of her model's agreed on the right
+    answer, and agreement counts only where each answer was checked. One model wrote all three and can misread a
+    question the same way in each, so whether agreement alone should count is to be measured before it is changed.
+    "find out for certain and get back to me" was searched for as "for certain and get back to me". Left: both seen
+    live, and how long such a reply takes.
   - Beside it, asked for that day by Bryan ("for anything else, ask permission"): an act beyond what she may do for
     words that may not be only his waits for him on a card that shows all of it. It is done once, as shown, if he
     confirms it at the Mac by Touch ID or password (`core/understanding/acts_held.py`,
