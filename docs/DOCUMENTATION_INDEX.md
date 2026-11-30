@@ -20,7 +20,7 @@ Definitions, examples and reading notes come from [the reviewed topic catalogue]
 
 ## Guide or reference
 
-168 pages. Read a historical entry against its original date and source, including later corrections; its presence does not certify its truth.
+167 pages. Read a historical entry against its original date and source, including later corrections; its presence does not certify its truth.
 
 | Page | Plain-language context |
 |---|---|
@@ -186,7 +186,6 @@ Definitions, examples and reading notes come from [the reviewed topic catalogue]
 | [Runbook: telemetry emission failure](runbooks/telemetry-emission-failure.md) | [Logs, measurements and evidence trails](PLAIN_ENGLISH_GUIDE.md#observability) |
 | [Runbook: Tool Timeout Storm](runbooks/tool-timeout-storm.md) | [Staying alive and recovering](PLAIN_ENGLISH_GUIDE.md#reliability) |
 | [Runbook: Worker process crash during inference (F02)](runbooks/worker-crash.md) | [Staying alive and recovering](PLAIN_ENGLISH_GUIDE.md#reliability) |
-| [The outside bar](../outside_bar/README.md) | [Tests, controls and claims](PLAIN_ENGLISH_GUIDE.md#measurement) |
 | [Aura operational cognition component demo](../proof_kernel/README.md) | [ISC and the subjecthood research](PLAIN_ENGLISH_GUIDE.md#isc) |
 | [Third-Party Replication Protocol for Aura](../research/consciousness/third_party_replication.md) | [ISC and the subjecthood research](PLAIN_ENGLISH_GUIDE.md#isc) |
 | [Dialogue Corpora Layout](../research/dialogue_corpora/README.md) | [Memory and recall](PLAIN_ENGLISH_GUIDE.md#memory) |
@@ -277,7 +276,7 @@ Definitions, examples and reading notes come from [the reviewed topic catalogue]
 
 ## Historical or frozen record
 
-781 pages. Read a historical entry against its original date and source, including later corrections; its presence does not certify its truth.
+782 pages. Read a historical entry against its original date and source, including later corrections; its presence does not certify its truth.
 
 | Page | Plain-language context |
 |---|---|
@@ -1045,6 +1044,7 @@ Definitions, examples and reading notes come from [the reviewed topic catalogue]
 | [Gap Atlas — the 414 bars, and where Aura stands on each](gap_atlas/TODO.md) | [Reading records and research plans](PLAIN_ENGLISH_GUIDE.md#documentation) |
 | [WorkToDo: what was built, and what it measures](worktodo/RESULTS.md) | [Reading records and research plans](PLAIN_ENGLISH_GUIDE.md#documentation) |
 | [WorkToDo — every actionable item](worktodo/TODO.md) | [Reading records and research plans](PLAIN_ENGLISH_GUIDE.md#documentation) |
+| [The outside bar](../outside_bar/README.md) | [Tests, controls and claims](PLAIN_ENGLISH_GUIDE.md#measurement) |
 | [Pre-registration: does a self-report track an injected state?](../research/consciousness/SELFREPORT_PREREGISTRATION.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
 | [Autonomous content-consumption pipeline — design scope](../scoping/autonomy-pipeline-scoping.md) | [Goals and autonomous work](PLAIN_ENGLISH_GUIDE.md#agency) |
 | [Claude Mythos: what's public, what's worth porting](../scoping/claude-mythos-research.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |

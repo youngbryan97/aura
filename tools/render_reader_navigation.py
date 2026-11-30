@@ -58,6 +58,10 @@ RECORDS = {
 RECORD_PREFIXES = (
     "docs/evidence/", "docs/design-docs/", "artifacts/", "archive/", "scoping/",
     "scratch/", "data/", "tests/", "aura/", "aura_bench/results/",
+    # Sealed byte for byte (outside_bar/SEAL.json). A note put into a file here
+    # stops every run of the benchmark, as one did on 22 and 30 November 2026.
+    # A new seal would leave no earlier run to compare with.
+    "outside_bar/",
 )
 DATED = re.compile(r"(?:19|20)\d\d[-_]\d\d(?:[-_]\d\d)?|AUG2026", re.I)
 OVERRIDES = {

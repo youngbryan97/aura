@@ -3,6 +3,7 @@ from tools.render_reader_navigation import (
     BLOCK,
     CLOSE,
     OPEN,
+    ROOT,
     category,
     link,
     with_card,
@@ -59,3 +60,15 @@ def test_current_obligations_are_not_labelled_a_frozen_record():
 def test_the_requirement_docket_is_regenerated_rather_than_hand_edited():
     assert category('docs/AURA_REMAINING_DOCKET.md') == 'Generated reference'
     assert category('artifacts/architecture/latest.md') == 'Generated reference'
+
+
+def test_what_the_outside_benchmark_seals_never_receives_a_reader_card():
+    """A card in a sealed file stops every run of the benchmark, as one did on 22 and 30 November 2026."""
+    import json
+
+    sealed = [name for name in json.loads((ROOT / "outside_bar/SEAL.json").read_text())["files"]
+              if name.startswith("outside_bar/") and name.endswith(".md")]
+    assert "outside_bar/README.md" in sealed
+    for name in sealed:
+        text = (ROOT / name).read_text()
+        assert category(name, text) != "Guide or reference" and OPEN not in text
