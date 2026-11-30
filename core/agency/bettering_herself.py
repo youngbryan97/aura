@@ -5,8 +5,8 @@ Asked of her model, setting out on something had come to nothing four times by 2
 build that". What she could better, the steps to it, and whether it is better are worked out here. No model is asked.
 
 - What there is to better is where her own record says she falls short (core/agency/where_she_falls_short.py). Which of
-  them she sets out on is a decision of her whole mind (core/cognition/a_decision_asked_of_her_mind.py). How often each
-  happens speaks, and so does what came of setting out on it before. What was said is kept with the objective, so each
+  them she sets out on is a decision of her whole mind (core/cognition/a_decision_asked_of_her_mind.py). What each costs
+  her of her time speaks, and so does what came of setting out on it before. What was said is kept with the objective, so each
   faculty can be told how it came out, however many times she has been restarted by then.
 - The steps are worked back from the end. It is better when it is measured so. It is measured once something has
   changed, what is changed is whatever makes it happen most, and what it is held against is measured before anything
@@ -28,26 +28,38 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import logging
+import time
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
+from statistics import median
 from typing import Any
 
 from core.agency.her_inquiries import LET_GO_AFTER
 from core.agency.projects import Lifecycle, Milestone, Project, ProjectLedger
 from core.agency.what_she_does_next import CameOf
 from core.agency.where_she_falls_short import (
+    ACT,
+    EXPECTS,
+    PART,
+    SLOWER,
+    WAY,
+    WORSE,
     WRONG,
     Outcome,
     Shortfall,
     acts_that_fall_short,
+    can_be_told,
     enough_to_go_by,
     goals_to_tell,
+    happened,
     happens_less,
+    is_so,
+    least_that_is_so,
     outcomes_of,
-    tries_to_tell,
     ways_that_fall_short,
+    when_it_began,
 )
 from core.runtime.errors import record_degradation
 
@@ -82,8 +94,24 @@ class Cause:
 # ── what there is to better ─────────────────────────────────────────────────
 
 
-def _all_choices(hers: Any) -> list[Any]:
-    return list(hers.chooser.choices(last=1_000_000))
+def _her_outcomes(hers: Any) -> list[Outcome]:
+    """What every act of hers that is kept came to. One chosen before what it was for was kept with it is told by the
+    request it went on with, where that is still kept."""
+    outcomes = outcomes_of(hers.chooser.outcomes())
+    if all(outcome.about for outcome in outcomes if outcome.kind == "carry_on"):
+        return outcomes
+    from core.agency.what_she_could_do import kind_of_request
+    from core.understanding.requests_of_her import get_requests_of_her
+
+    try:
+        asked_of_her = get_requests_of_her()
+        went_on_with = {choice.at: asked_of_her.get(str(choice.id).partition(":")[2])
+                        for choice in hers.chooser.choices(last=1_000_000) if choice.kind == "carry_on"}
+    except _READ_FAILS as exc:
+        record_degradation("bettering_herself", exc, severity="info", action="what kinds of request got nowhere was not read")
+        return outcomes
+    return [outcome if outcome.kind != "carry_on" or outcome.about
+            else dataclasses.replace(outcome, about=kind_of_request(went_on_with.get(outcome.at))) for outcome in outcomes]
 
 
 def _goal_records() -> list[Any]:
@@ -94,49 +122,81 @@ def _goal_records() -> list[Any]:
 
 def what_she_could_better(hers: Any) -> list[Shortfall]:
     """Each shortfall her record shows, with the most frequent first."""
+    outcomes: list[Outcome] = []
     found: list[Shortfall] = []
-    for read in (lambda: acts_that_fall_short(outcomes_of(_all_choices(hers))), lambda: ways_that_fall_short(_goal_records())):
+
+    def acts() -> list[Shortfall]:
+        outcomes.extend(_her_outcomes(hers))
+        return acts_that_fall_short(outcomes)
+
+    def ways() -> list[Shortfall]:
+        took = [outcome.seconds for outcome in outcomes if outcome.kind == "goal" and outcome.seconds > 0.0]
+        return ways_that_fall_short(_goal_records(), a_pass_s=float(median(took)) if took else 0.0)
+
+    for read in (acts, ways):
         try:
             found += read()
         except _READ_FAILS as exc:
             record_degradation("bettering_herself", exc, severity="info", action="one sort of shortfall was not read this time")
-    return sorted(found, key=lambda shortfall: -shortfall.lost_a_day)
+    return sorted(found, key=lambda shortfall: (-shortfall.lost_s, -shortfall.a_day))
 
 
-def _kind_of_request(choice_id: str, asked_of_her: Any) -> str:
-    """What kind of thing a request gone on with was for, as her own code names the kinds; "" where it is not known."""
-    from core.understanding.effects import BY_NAME
+def _said(measure: str, act: str, *, about: str = "", mark: float = 0.0) -> str:
+    """What happens too often, by how it is measured, said of the act it is of."""
+    if measure == SLOWER:
+        return f"{act} take longer than {mark:.0f} seconds, which half of all of them did not"
+    if measure == EXPECTS:
+        return f"what I expect to come of {act} further from what comes of it than the average of what had"
+    return f"{act} get nowhere" + (f" where it is for something of the kind {about!r}" if about else "")
 
-    request = asked_of_her.get(choice_id.partition(":")[2])
-    kind = str(getattr(request, "effect", "") or "")
-    return kind if kind in BY_NAME else ""
 
+def causes_of(shortfall: Shortfall, outcomes: Iterable[Outcome]) -> list[Cause]:
+    """What could make a shortfall happen, the likeliest first.
 
-def causes_of(shortfall: Shortfall, choices: Iterable[Any]) -> list[Cause]:
-    """What could make a shortfall happen, with what accounts for most of it first. The last is always the act itself,
-    looked at whole: where none of the rest was it, what makes it happen is still to be found."""
-    if shortfall.measure == "way":
+    - The change in how it is done since which it happens more, where it does beyond chance (``when_it_began``).
+    - Each kind of thing it happens for more often than it does for the rest, by how many more: what happens most for a
+      kind that is asked for most says nothing of the kind.
+    - The act itself, looked at whole. Where none of the rest was it, what makes it happen is still to be found.
+
+    Every cause tried takes its share of the one chance of being wrong, so none is there that nothing says it could be.
+    """
+    if shortfall.measure == WAY:
         from core.agency.what_keeps_failing_her import AWayShefails, the_goal_of
 
         way = AWayShefails(shortfall.of, (), (), 0.0)
         return [Cause(the_goal_of(way), round(shortfall.stands * shortfall.said_by))]
-    act = ACTS.get(shortfall.of, shortfall.of)
-    nowhere = {outcome.at for outcome in outcomes_of(choices) if outcome.kind == shortfall.of and outcome.nowhere}
-    failed = [choice for choice in choices if choice.kind == shortfall.of and float(choice.at) in nowhere]
+    act, mark = ACTS.get(shortfall.of, shortfall.of), shortfall.mark
+    of_it = [outcome for outcome in outcomes if outcome.kind == shortfall.of]
+    held = [(outcome, one) for outcome in of_it
+            if (one := happened(shortfall.measure, outcome, mark=mark, about=shortfall.about)) is not None]
+    failed, says = sum(one for _outcome, one in held), _said(shortfall.measure, act, about=shortfall.about, mark=mark)
     out: list[Cause] = []
-    if shortfall.of == "carry_on":
-        from core.understanding.requests_of_her import get_requests_of_her
 
-        try:
-            asked_of_her = get_requests_of_her()
-            kinds = Counter(kind for choice in failed if (kind := _kind_of_request(str(choice.id), asked_of_her)))
-        except _READ_FAILS as exc:
-            record_degradation("bettering_herself", exc, severity="info", action="what kinds of request got nowhere was not read")
-            kinds = Counter()
-        out += [Cause(f"Find what in my own code makes {act} get nowhere where the request is of the kind {kind!r}, and mend it: "
-                      f"{count} of {len(failed)} that got nowhere were.", count) for kind, count in kinds.most_common()]
-    out.append(Cause(f"Find what in my own code makes {act} get nowhere, and mend it: {len(failed)} of {shortfall.said_by} did.", len(failed)))
+    began = when_it_began(shortfall.measure, of_it, mark=mark, about=shortfall.about)
+    if began is not None:
+        (then, of_then), (now, of_now) = began.before, began.since
+        out.append(Cause(f"Find which change to how {act} is done makes {says}, and mend it. It began with a change that came to be used "
+                         f"between {_when(began.last_before)} and {_when(began.first_after)}: it happened {then} times of {of_then} "
+                         f"before, and {now} of {of_now} since.", now))
+    if shortfall.measure != PART:
+        kinds = Counter(outcome.about for outcome, one in held if one and outcome.about)
+        more: list[tuple[float, str, int, int]] = []
+        for kind, count in kinds.items():
+            these, rest = (sum(outcome.about == kind for outcome, _one in held), sum(outcome.about != kind for outcome, _one in held))
+            over = count - these * (failed - count) / rest if rest else 0.0
+            if over > 0.0:
+                more.append((over, kind, count, these))
+        for _over, kind, count, these in sorted(more, reverse=True):
+            out.append(Cause(f"Find what in my own code makes {_said(shortfall.measure, act, mark=mark)} where it is for something of the kind "
+                             f"{kind!r}, and mend it: it happened {count} times of {these}, and {failed - count} of {len(held) - these} "
+                             "for the rest.", count))
+    out.append(Cause(f"Find what in my own code makes {says}, and mend it: it happened {failed} times of {len(held)}.", failed))
     return out
+
+
+def _when(at: float) -> str:
+    """A day and a time, as they are on the clock here."""
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(at))
 
 
 # ── which of them ───────────────────────────────────────────────────────────
@@ -148,7 +208,7 @@ def _ended_on(ledger: ProjectLedger) -> dict[str, tuple[int, int]]:
     for project in ledger.all():
         key = str((project.measured or {}).get("key") or "")
         judged = project.lifecycle == Lifecycle.COMPLETED or any(m.kind == CHANGE and (m.completed_at or m.set_aside) for m in project.milestones)
-        if key and "wrong" in project.measured and judged and project.lifecycle in (Lifecycle.COMPLETED, Lifecycle.ABANDONED):
+        if key and "least" in project.measured and judged and project.lifecycle in (Lifecycle.COMPLETED, Lifecycle.ABANDONED):
             better, of = out.get(key, (0, 0))
             out[key] = better + int(project.lifecycle == Lifecycle.COMPLETED), of + 1
     return out
@@ -158,8 +218,8 @@ async def _which(found: Sequence[Shortfall], ledger: ProjectLedger) -> tuple[Sho
     from core.cognition.a_decision_asked_of_her_mind import Asked, ask_her_mind
 
     heard = await ask_her_mind(Asked(kind=WHICH, options=tuple(one.key for one in found), asks_her_sources=False, situation={
-        "times_a_day": {one.key: one.lost_a_day for one in found}, "ended_on": _ended_on(ledger)}))
-    # Left open, it is the one that happens most of those that are open to her. Where every one is ruled out, none is:
+        "costs_a_day_s": {one.key: one.lost_s for one in found}, "ended_on": _ended_on(ledger)}))
+    # Left open, it is the one that costs her most of those that are open to her. Where every one is ruled out, none is:
     # a choice nobody could make and a choice nobody may make are not the same.
     return next((one for one in found if one.key == heard.chosen),
                 next((one for one in found if one.key in heard.standing), None)), heard
@@ -199,9 +259,22 @@ def _steps_for(cause: Cause, better_said: str, first: int, *, after: Sequence[st
 
 
 def _better_said(shortfall: Shortfall) -> str:
-    if shortfall.measure == "way":
+    act = ACTS.get(shortfall.of, shortfall.of)
+    if shortfall.measure == WAY:
         return "it has stopped stopping my goals"
-    return f"{ACTS.get(shortfall.of, shortfall.of)} gets nowhere less often than it did"
+    if shortfall.measure == SLOWER:
+        return f"{act} takes longer than {shortfall.mark:.0f} seconds less often than it did"
+    if shortfall.measure == EXPECTS:
+        return f"what I expect of {act} is further off than its average less often than it was"
+    return f"{act} gets nowhere less often than it did" + (f" for things of the kind {shortfall.about!r}" if shortfall.about else "")
+
+
+def _wanted(shortfall: Shortfall) -> str:
+    act = ACTS.get(shortfall.of, shortfall.of)
+    return {WAY: f"I want to stop {shortfall.of!r} from stopping my goals", SLOWER: f"I want {act} to take no longer than it did",
+            EXPECTS: f"I want to know better what will come of {act}", WORSE: f"I want {act} to get somewhere as often as it did",
+            PART: f"I want {act} to get somewhere for things of the kind {shortfall.about!r} as it does for the rest",
+            ACT: f"I want {act} to get somewhere more often"}[shortfall.measure]
 
 
 async def set_out_to_better(hers: Any, ledger: ProjectLedger) -> CameOf | None:
@@ -212,31 +285,34 @@ async def set_out_to_better(hers: Any, ledger: ProjectLedger) -> CameOf | None:
     chosen, heard = await _which(found, ledger)
     if chosen is None:
         return CameOf(got=0.0, declined=True, what="each of what she falls short in was ruled out, so she set out on none of them")
-    causes = await asyncio.to_thread(lambda: causes_of(chosen, _all_choices(hers)))
+    causes = await asyncio.to_thread(lambda: causes_of(chosen, _her_outcomes(hers)))
     better = _better_said(chosen)
     failed = round(chosen.stands * chosen.said_by)
     # However many causes are tried, being wrong is one chance between them.
     wrong = Fraction(str(WRONG)) / len(causes)
-    measured = {**dataclasses.asdict(chosen), "failed": failed, "better": better, "causes": [cause.goal for cause in causes],
-                "at_cause": 0, "heard": _heard_as_kept(heard), "wrong": str(wrong), "fresh": 0, "tries": 0}
-    if chosen.measure == "way":
+    measured = {**dataclasses.asdict(chosen), "beside": list(chosen.beside), "failed": failed, "better": better,
+                "causes": [cause.goal for cause in causes], "at_cause": 0, "heard": _heard_as_kept(heard), "wrong": str(wrong),
+                "fresh": 0, "tries": 0, "least": 0}
+    if chosen.measure == WAY:
         measured["tries"] = await asyncio.to_thread(lambda: goals_to_tell(failed, chosen.said_by, wrong=wrong))
         steps = _steps_for(causes[0], better, 0)
     else:
-        measured["fresh"] = await asyncio.to_thread(lambda: enough_to_go_by(failed, chosen.said_by, wrong=wrong))
+        measured["fresh"] = measured["tries"] = await asyncio.to_thread(
+            lambda: enough_to_go_by(failed, chosen.said_by, wrong=wrong, beside=chosen.beside))
+        measured["least"] = least_that_is_so(measured["fresh"], chosen.beside)
         if not measured["fresh"]:
             logger.info("%s falls short, and more than she does would be needed to tell whether it changed.", chosen.key)
             return None
         steps = [Milestone(id="MS-0", kind=AFRESH, description=f"Measure it afresh, by the next {measured['fresh']}, before anything is changed."),
                  *_steps_for(causes[0], better, 1, after=["MS-0"])]
-    what = (f"I want to stop {chosen.of!r} from stopping my goals" if chosen.measure == "way"
-            else f"I want {ACTS.get(chosen.of, chosen.of)} to get somewhere more often")
+    what = _wanted(chosen)
 
     def keep() -> Project:
         project = ledger.propose(
             origin_drive="competence", thesis=what, milestones=steps,
             acceptance_criteria=[f"it is measured, beyond chance, that {better}"],
-            why=f"it happened {failed} times of {chosen.said_by}, {chosen.lost_a_day:.2g} times a day",
+            why=f"it happened {failed} times of {chosen.said_by}, {chosen.a_day:.2g} times a day"
+                + (f", and cost {chosen.lost_s / 60.0:.2g} minutes a day" if chosen.lost_s > 0.0 else ""),
             not_worth_it_if="measured afresh it is not so, or each cause found has been tried and it was not shown to be better",
             measured=measured)
         return ledger.transition(project.project_id, Lifecycle.ACTIVE, reason="she set out on it from what she measured")
@@ -249,9 +325,11 @@ async def set_out_to_better(hers: Any, ledger: ProjectLedger) -> CameOf | None:
 # ── whether it is better ────────────────────────────────────────────────────
 
 
-def _came_since(of: str, since: float, until: float, hers: Any) -> list[Outcome]:
-    """What acts of a sort came to after one time and up to another, oldest first."""
-    return [outcome for outcome in outcomes_of(_all_choices(hers)) if outcome.kind == of and since < outcome.at <= until]
+def _came_since(measured: dict[str, Any], since: float, hers: Any) -> list[bool]:
+    """Whether what an objective is measured by happened, in each act since a time that says anything of it, oldest first."""
+    read = ((happened(str(measured["measure"]), outcome, mark=float(measured.get("mark") or 0.0), about=str(measured.get("about") or "")))
+            for outcome in _her_outcomes(hers) if outcome.kind == measured["of"] and outcome.at > since)
+    return [one for one in read if one is not None]
 
 
 def how_it_stands(measured: dict[str, Any], since: float, hers: Any) -> tuple[str, str]:
@@ -261,7 +339,7 @@ def how_it_stands(measured: dict[str, Any], since: float, hers: Any) -> tuple[st
     comes to the same whenever it is looked at, and however often."""
     of, failed, total = str(measured["of"]), int(measured["failed"]), int(measured["said_by"])
     tries, wrong = int(measured["tries"]), Fraction(str(measured["wrong"]))
-    if measured["measure"] == "way":
+    if measured["measure"] == WAY:
         from core.agency.what_keeps_failing_her import ways_she_fails
 
         begun = sorted((r for r in _goal_records() if float(getattr(r, "started_at", 0.0) or 0.0) > since), key=lambda r: r.started_at)[:tries]
@@ -269,12 +347,13 @@ def how_it_stands(measured: dict[str, Any], since: float, hers: Any) -> tuple[st
         said = f"it stopped {failed} of {total} goals, and {again} of the {len(begun)} begun since, of {tries} to tell by"
         # One is enough to say that it has not stopped, and as many as it takes have to go by without it to say it has.
         return (NOT_BETTER if again else BETTER if tries and len(begun) >= tries else NOT_YET), said
-    came = _came_since(of, since, float("inf"), hers)[:tries]
-    nowhere = sum(outcome.nowhere for outcome in came)
-    said = f"{failed} of {total} got nowhere before anything changed, and {nowhere} of the {len(came)} since, of {tries} to tell by"
+    came = _came_since(measured, since, hers)[:tries]
+    again = sum(came)
+    said = f"it happened {failed} times of {total} before anything changed, and {again} of the {len(came)} since, of {tries} to tell by"
     if not tries or len(came) < tries:
         return NOT_YET, said
-    return (BETTER if happens_less(failed, total, nowhere, len(came), wrong=wrong) else NOT_BETTER), said
+    least = int(measured.get("least") or 0)
+    return (BETTER if happens_less(failed, total, again, len(came), wrong=wrong, least=least) else NOT_BETTER), said
 
 
 def _ended(project: Project, ledger: ProjectLedger, why: str, *, told: bool = False) -> None:
@@ -286,29 +365,27 @@ def _ended(project: Project, ledger: ProjectLedger, why: str, *, told: bool = Fa
 
 
 def _measured_afresh(project: Project, step: Milestone, hers: Any, ledger: ProjectLedger) -> str:
-    """Once as many fresh outcomes have come as were settled, they are what a change is held against. They were not
-    picked for being bad, as those it was found by were; and where they do not show it, there is nothing to better."""
+    """Once as many fresh outcomes have come as were settled, they are what a change is held against, and where they do
+    not show it, there is nothing to better. They were not picked for being bad, as those it was found by were. They are
+    held against only where they are bad enough, and what a change is judged by allows for that (``happens_less``)."""
     measured, fresh = dict(project.measured), int(project.measured["fresh"])
-    came = _came_since(str(measured["of"]), project.started_at, float("inf"), hers)[:fresh]
+    came = _came_since(measured, project.started_at, hers)[:fresh]
     if len(came) < fresh:
         return ""
-    nowhere = sum(outcome.nowhere for outcome in came)
-    said = f"measured afresh, {nowhere} of {fresh} got nowhere, where {measured['failed']} of {measured['said_by']} had"
-    if 2 * nowhere <= fresh:
+    again, beside = sum(came), tuple(measured.get("beside") or (0, 0))
+    said = (f"measured afresh, it happened {again} times of {fresh}, where it had {measured['failed']} of {measured['said_by']}"
+            + (f", and {beside[0]} of {beside[1]} in what it was worse than" if beside[1] else ""))
+    if not is_so(again, fresh, beside):
         ledger.complete_milestone(project.project_id, step.id, artifacts=[said])
         # It was not a shortfall, so nothing was bettered and nothing failed to be.
         _ended(project, ledger, f"it is not so when it is measured again: {said}")
         return "it was not so"
-    tries = tries_to_tell(nowhere, fresh, wrong=Fraction(str(measured["wrong"])))
-    if tries:
-        # By those that came afresh alone it can be too few, where they happened to be worse than it is. With at least as
-        # many after as before, what was halved is found as often as was settled, whatever they happened to be.
-        tries = max(tries, fresh)
-    if not tries:
+    tries = int(measured["tries"])
+    if not can_be_told(again, fresh, tries, wrong=Fraction(str(measured["wrong"])), least=int(measured.get("least") or 0)):
         _ended(project, ledger, f"more than she does would be needed to tell whether it changed: {said}")
         return "it could not be told"
     ledger.revise(project.project_id, reason=said, diff={"measured": {
-        **measured, "found_by": [measured["failed"], measured["said_by"]], "failed": nowhere, "said_by": fresh, "tries": tries}})
+        **measured, "found_by": [measured["failed"], measured["said_by"]], "failed": again, "said_by": fresh}})
     ledger.complete_milestone(project.project_id, step.id, artifacts=[said])
     logger.info("What she set out to better (%s) is measured afresh, and a change to it is judged by the %d after it.", measured.get("key"), tries)
     return "it was measured afresh"
@@ -331,9 +408,9 @@ def settled(project: Project, hers: Any, ledger: ProjectLedger) -> str:
     """Where an objective she set out on from what she measured stands by now, and whatever that calls for done: it is
     finished, its steps are changed to the next cause, or it is ended. What was done, "" where nothing is to be. Not on
     the event loop."""
-    if "wrong" not in project.measured:
-        # It was set out on before 30 November 2026, by a test that called better what had not changed. What it would
-        # come to says nothing either way, so it is ended, and nothing that chose it is told it came out badly.
+    if "least" not in project.measured:
+        # It was set out on before 30 November 2026, by a test that called better too often what had not changed. What it
+        # would come to says nothing either way, so it is ended, and nothing that chose it is told it came out badly.
         _ended(project, ledger, "it was set out on by a test that could not tell whether it changed")
         return "it could not be told"
     afresh = next((m for m in project.milestones if m.kind == AFRESH), None)
@@ -373,14 +450,15 @@ def settled(project: Project, hers: Any, ledger: ProjectLedger) -> str:
 def _register() -> None:
     from core.cognition.a_decision_asked_of_her_mind import Answer, answers
 
-    @answers("how often it happens", kinds=(WHICH,))
-    def how_often(asked: Any) -> Answer | None:
-        """For each by how often it happens a day, beside the one that does most."""
-        times = {option: float(asked.situation.get("times_a_day", {}).get(option) or 0.0) for option in asked.options}
-        most = max(times.values(), default=0.0)
-        if most <= 0.0 or len(times) < 2:
+    @answers("what it costs her", kinds=(WHICH,))
+    def what_it_costs(asked: Any) -> Answer | None:
+        """For each whose cost is known, by how much of her time it takes a day, beside the one that takes most. Of one
+        whose cost is not known it has no view."""
+        costs = {option: float(asked.situation.get("costs_a_day_s", {}).get(option) or 0.0) for option in asked.options}
+        most = max(costs.values(), default=0.0)
+        if most <= 0.0 or len(costs) < 2:
             return None
-        return Answer("how often it happens", {option: one / most for option, one in times.items()}, because="times a day")
+        return Answer("what it costs her", {option: one / most for option, one in costs.items() if one > 0.0}, because="her time, a day")
 
     @answers("what came of setting out on it", kinds=(WHICH,))
     def before(asked: Any) -> Answer | None:

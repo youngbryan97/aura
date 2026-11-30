@@ -16,11 +16,17 @@ from types import SimpleNamespace
 import pytest
 
 from core.agency import where_she_falls_short as short
+from core.agency.what_she_does_next import OUTCOMES_KEPT, Done
 from core.agency.where_she_falls_short import Outcome
 
 pytestmark = pytest.mark.unit
 
 DAY = 86400.0
+
+
+def _done(at: float, kind: str, *, got: float, reward: float, seconds: float = 0.0, expected: float = 0.0, plain: float | None = None,
+          declined: bool = False) -> Done:
+    return Done(at, kind, "", "", got, seconds, reward, expected, plain, declined)
 
 
 def _acts(kind: str, nowhere: list[bool], *, a_day: float = 4.0) -> list[Outcome]:
@@ -46,7 +52,18 @@ def test_what_is_lost_a_day_is_how_many_got_nowhere_in_one():
     often, seldom = _acts("carry_on", STUCK, a_day=8.0), _acts("goal", STUCK, a_day=2.0)
     found = short.acts_that_fall_short([*seldom, *often])
     assert [shortfall.of for shortfall in found] == ["carry_on", "goal"]
-    assert found[0].lost_a_day == pytest.approx(17 / (22 / 8.0)) and found[1].lost_a_day == pytest.approx(17 / (22 / 2.0))
+    assert found[0].a_day == pytest.approx(17 / (22 / 8.0)) and found[1].a_day == pytest.approx(17 / (22 / 2.0))
+    assert [shortfall.lost_s for shortfall in found] == [0.0, 0.0], "how long they took is not known"
+
+
+def test_what_costs_her_the_most_time_comes_first_and_not_what_happens_most_often():
+    # Telling somebody takes 99 seconds where it took 37, often. Going on with a request gets nowhere in nine minutes, less often.
+    slower = [Outcome(i * DAY / 20.0, "tell", False, 37.0 if i < 11 else 99.0) for i in range(22)]
+    stuck = [Outcome(i * DAY / 5.0, "carry_on", one, 540.0) for i, one in enumerate(STUCK)]
+    first, second = short.acts_that_fall_short([*slower, *stuck])
+    assert (first.key, second.key) == ("act:carry_on", "slower:tell") and second.a_day > first.a_day
+    assert first.lost_s == pytest.approx(17 * 540.0 / (22 / 5.0))
+    assert second.lost_s == pytest.approx((99.0 - 37.0) * 11 / 1.0), "its later half took less than a day, and is told as one"
 
 
 def test_a_few_say_nothing_and_setting_out_is_not_a_sort_to_better():
@@ -60,20 +77,25 @@ def test_a_few_say_nothing_and_setting_out_is_not_a_sort_to_better():
 
 def test_getting_somewhere_slowly_is_not_getting_nowhere():
     """An act that did a fifth of what was left comes to -0.6, and by their worths fell short as one that did nothing."""
-    slowly = [SimpleNamespace(at=float(i), kind="carry_on", reward=-0.6, came={"got": 0.2}) for i in range(20)]
+    slowly = [_done(float(i), "carry_on", got=0.2, reward=-0.6) for i in range(20)]
     assert short.acts_that_fall_short(short.outcomes_of(slowly)) == []
-    nowhere = [SimpleNamespace(at=float(i), kind="carry_on", reward=-0.6, came={"got": 0.0}) for i in range(20)]
+    nowhere = [_done(float(i), "carry_on", got=0.0, reward=-0.6) for i in range(20)]
     assert [s.of for s in short.acts_that_fall_short(short.outcomes_of(nowhere))] == ["carry_on"]
 
 
-def test_an_act_put_down_declined_or_never_read_says_nothing_of_its_sort():
-    def chose(at, kind, reward, **came):
-        return SimpleNamespace(at=at, kind=kind, reward=reward, came=came)
+def test_what_was_expected_of_an_act_is_held_beside_the_average_of_its_sort_until_then():
+    def off(expected, plain, reward=0.2):
+        return short.outcomes_of([_done(0.0, "make", got=0.6, reward=reward, expected=expected, plain=plain)])[0].further_off
 
-    choices = [chose(2.0, "make", 0.4, got=0.7), chose(1.0, "make", None, got=0.0), chose(3.0, "make", 0.1), chose(0.0, "goal", -1.0, got=0.0),
-               chose(4.0, "make", -0.1, got=0.0, declined=True), chose(5.0, "goal", -1.0, got=0.0, put_down=True),
-               chose(6.0, "goal", -1.0, got=float("nan")), SimpleNamespace(at=7.0, kind="goal", reward=-1.0)]
-    assert short.outcomes_of(choices) == [Outcome(0.0, "goal", True), Outcome(2.0, "make", False)]
+    assert off(0.1, -0.5) is False and off(-0.5, 0.1) is True
+    assert off(0.1, None) is None and off(0.1, 0.3) is None, "with none before, or neither nearer, it says nothing"
+
+
+def test_one_she_chose_to_do_nothing_of_says_nothing_of_how_far_it_gets_and_something_of_what_she_expects():
+    outcome = short.outcomes_of([_done(1.0, "make", got=0.0, reward=0.0, expected=0.9, plain=0.1, declined=True)])[0]
+    assert outcome.nowhere is None and outcome.further_off is True
+    assert [short.happened(measure, outcome) for measure in (short.ACT, short.WORSE, short.SLOWER, short.EXPECTS)] == [None, None, None, True]
+    assert short.outcomes_of([_done(1.0, "make", got=float("nan"), reward=0.1)]) == []
 
 
 def test_it_has_improved_only_where_those_since_get_nowhere_less_often_beyond_chance():
@@ -108,62 +130,153 @@ def test_a_way_of_failing_is_said_to_have_stopped_once_as_many_goals_as_that_tak
     assert short.goals_to_tell(6, 90, wrong=Fraction(1, 60)) > 57
 
 
-def test_how_many_it_takes_is_settled_before_any_has_come_and_is_the_fewest_that_would_show_it():
-    fresh = short.enough_to_go_by(17, 23)
-    tries = short.tries_to_tell(18, fresh)
-    assert (fresh, tries) == (25, short.tries_to_tell(18, 25)) and 15 <= tries <= 25
-
-    def found(tries: int) -> float:
-        most = short._most_that_shows_it(18, 25, tries, short.WRONG)
-        return sum(short._chance_of(k, tries, 18 / 25 * short.WORTH_HAVING) for k in range(most + 1))
-
-    assert found(tries) >= short.FOUND and all(found(fewer) < short.FOUND for fewer in range(1, tries))
+def test_how_many_it_takes_is_settled_before_any_has_come():
+    size = short.enough_to_go_by(17, 23)
+    assert short._found_by(size, 18 / 25, short.WRONG, (0, 0)) >= short.FOUND > short._found_by(size // 2, 18 / 25, short.WRONG, (0, 0))
     # More causes to be wrong about takes more to tell by, and what would take too many is not waited on.
-    assert short.enough_to_go_by(17, 23, wrong=Fraction(1, 60)) > fresh
-    assert short.tries_to_tell(1, 60) == 0 and short.tries_to_tell(0, 10) == 0 and short.enough_to_go_by(0, 10) == 0
+    assert short.enough_to_go_by(17, 23, wrong=Fraction(1, 60)) > size
+    assert short.enough_to_go_by(1, 60) == 0 and short.enough_to_go_by(0, 10) == 0
+    assert 2 * short.MOST_TRIES <= OUTCOMES_KEPT, "those a change is judged by are still kept when the last of them comes"
 
 
-_fresh, _tries = lru_cache(None)(short.enough_to_go_by), lru_cache(None)(short.tries_to_tell)
+def test_five_of_five_is_not_taken_for_always():
+    size = short.enough_to_go_by(5, 5)
+    if_always = next(n for n in range(1, size + 1) if short._found_by(n, 1.0, short.WRONG, (0, 0)) >= short.FOUND)
+    assert if_always < size and short._found_by(if_always, 6 / 7, short.WRONG, (0, 0)) < short.FOUND
+
+
+def test_what_is_held_against_is_allowed_for_having_been_picked():
+    # 13 of 25 is the fewest that would be held against, so 13 says nothing but that it was: none of those since can.
+    least = short.least_that_is_so(25)
+    assert least == 13 and short.happens_less(13, 25, 0, 25) and not short.can_be_told(13, 25, 25, least=least)
+    assert short.can_be_told(20, 25, 25, least=least) and not short.happens_less(12, 25, 0, 25, least=least)
+    for since in range(26):
+        assert short._as_few(18, 25, since, 25, least=0) == short._as_few(18, 25, since, 25)
+        if since <= 18:
+            assert short._as_few(18, 25, since, 25, least=least) >= short._as_few(18, 25, since, 25)
+
+
+def _called_less(size: int, rate: float, beside: tuple[int, int], *, allowed_for: bool = True) -> float:
+    """Of what is held against, exactly how often it is said to happen less where nothing changed: every way ``size`` before
+    and ``size`` since could fall, by how likely each is. Nothing is drawn."""
+    chance = [math.comb(size, k) * rate ** k * (1.0 - rate) ** (size - k) for k in range(size + 1)]
+    least = short.least_that_is_so(size, beside)
+    less = sum(chance[before] * chance[since] for before in range(least, size + 1) for since in range(size + 1)
+               if short.happens_less(before, size, since, size, least=least if allowed_for else 0))
+    return less / sum(chance[least:]) if least <= size else 0.0
+
+
+@pytest.mark.parametrize("size", [10, 25, 40])
+@pytest.mark.parametrize("beside", [(0, 0), (1, 15), (4, 30)])
+def test_of_what_is_changed_no_more_than_one_in_twenty_is_called_better_for_nothing(size, beside):
+    """Held against without allowing for how it was picked, one in five of what was changed was called better for nothing,
+    where it was found by being worse than something else."""
+    for rate in (0.05, 0.1, 0.2, 0.3, 0.5, 0.7, 0.9):
+        assert _called_less(size, rate, beside) <= short.WRONG, rate
+
+
+def test_without_allowing_for_how_it_was_picked_it_would_be_more():
+    assert max(_called_less(25, rate, (1, 15), allowed_for=False) for rate in (0.1, 0.2, 0.3)) > 2 * short.WRONG
+
+
+# ── each way of falling short ───────────────────────────────────────────────
+
+
+def _keys(outcomes: list[Outcome]) -> list[str]:
+    return [shortfall.key for shortfall in short.acts_that_fall_short(outcomes)]
+
+
+def test_one_that_gets_nowhere_more_often_than_it_did_falls_short_before_it_mostly_does():
+    worse = short.acts_that_fall_short(_acts("goal", [YES] * 15 + [NO, YES] * 7 + [YES]))
+    assert [(s.key, s.said_by, s.beside) for s in worse] == [("worse:goal", 15, (0, 15))]
+    assert worse[0].stands == pytest.approx(7 / 15)
+    assert _keys(_acts("goal", [YES, YES, NO] * 10)) == [] and _keys(_acts("goal", [NO, YES] * 7 + [YES] * 16)) == []
+
+
+def test_one_that_mostly_gets_nowhere_is_one_shortfall_and_not_three():
+    outcomes = [Outcome(float(i), "goal", i >= 5, about="found" if i % 2 else "program") for i in range(30)]
+    assert _keys(outcomes) == ["act:goal"]
+
+
+def test_one_that_gets_nowhere_for_one_kind_of_thing_and_not_the_rest_falls_short_for_that_kind():
+    outcomes = [Outcome(float(i), "carry_on", i % 3 == 0 and i % 2 == 0, about="found" if i % 3 == 0 else "program") for i in range(60)]
+    found = short.acts_that_fall_short(outcomes)
+    assert [(s.key, s.of, s.about, s.said_by, s.beside) for s in found] == [("part:carry_on:found", "carry_on", "found", 20, (0, 40))]
+    assert short.happened(short.PART, Outcome(0.0, "carry_on", True, about="program"), about="found") is None
+    assert _keys([Outcome(float(i), "carry_on", i % 4 == 0, about="found" if i % 3 == 0 else "program") for i in range(60)]) == []
+
+
+def test_one_that_takes_longer_than_it_did_falls_short_by_those_that_got_somewhere():
+    then, now = [30.0, 12.0, 57.0, 24.0, 38.0, 50.0], [145.0, 97.0, 80.0, 108.0, 138.0, 99.0]
+    found = short.acts_that_fall_short([Outcome(float(i), "tell", False, took) for i, took in enumerate([*then, *now])])
+    assert [(s.key, s.stands, s.said_by) for s in found] == [("slower:tell", 1.0, 6)] and found[0].mark == pytest.approx((57 + 80) / 2)
+    assert _keys([Outcome(float(i), "tell", False, took) for i, took in enumerate([*now, *then])]) == [], "quicker is not slower"
+    # How long it takes to get nowhere, or where it is not known, says nothing.
+    assert "slower:tell" not in _keys([Outcome(float(i), "tell", i >= 6, took) for i, took in enumerate([*then, *now])])
+    assert _keys([Outcome(float(i), "tell", False) for i in range(12)]) == []
+
+
+def test_one_she_expects_worse_of_than_its_average_falls_short_by_what_she_expects():
+    assert _keys([Outcome(float(i), "make", False, further_off=i % 5 != 4) for i in range(20)]) == ["expects:make"]
+    assert _keys([Outcome(float(i), "make", False, further_off=i % 2 == 0) for i in range(20)]) == []
+    assert _keys([Outcome(float(i), "make", False, further_off=i < 12) for i in range(16)]) == [], "she is getting better at it"
+    found = short.acts_that_fall_short([Outcome(float(i), "make", False, further_off=True) for i in range(6)])
+    assert found[0].lost_s == 0.0, "what it cost is in what she did instead, which was never seen"
+
+
+def test_where_it_began_is_the_change_in_how_it_is_done_it_is_clearest_at():
+    def tell(ways: str, took: list[float]) -> list[Outcome]:
+        return [Outcome(float(i), "tell", False, seconds, way=way) for i, (way, seconds) in enumerate(zip(ways, took, strict=True))]
+
+    began = short.when_it_began(short.SLOWER, tell("aaaaaaabbbbcccc", [30.0] * 7 + [99.0] * 8), mark=60.0)
+    assert (began.last_before, began.first_after, began.before, began.since) == (6.0, 7.0, (0, 7), (8, 8))
+    assert short.when_it_began(short.SLOWER, tell("a" * 15, [30.0] * 7 + [99.0] * 8), mark=60.0) is None, "nothing changed"
+    assert short.when_it_began(short.SLOWER, tell("aaaabbbb", [30.0, 99.0] * 4), mark=60.0) is None, "no more since than before"
+    assert short.when_it_began(short.SLOWER, tell("aaaaabbbbb", [99.0] * 5 + [30.0] * 5), mark=60.0) is None, "less since"
+    assert short.when_it_began(short.SLOWER, [], mark=60.0) is None
+
+
+@lru_cache(None)
+def _sizes(failed: int, of: int, wrong: Fraction) -> int:
+    return short.enough_to_go_by(failed, of, wrong=wrong)
 
 
 def _came_to(pick: random.Random, rate: float, causes: int, *, changed_to: float | None = None) -> str:
     """What one made-up act comes to, from being found to its end: "better" or "not better" where it is judged, "ended"
     where measured afresh it is not so or could not be told, and "" where it is not found, so she never sets out on it."""
     came: list[bool] = []
-    while not short.acts_that_fall_short(_acts("carry_on", came)):
+    while "act:carry_on" not in _keys(_acts("carry_on", came)):
         if len(came) == 60:
             return ""
         came.append(pick.random() < rate)
     wrong = Fraction(str(short.WRONG)) / causes
-    fresh = _fresh(sum(came), len(came), wrong=wrong)
-    before = sum(pick.random() < rate for _ in range(fresh))
-    tries, after = _tries(before, fresh, wrong=wrong), rate if changed_to is None else changed_to
-    if 2 * before <= fresh or not tries:
+    size = _sizes(sum(came), len(came), wrong)
+    least, before = short.least_that_is_so(size), sum(pick.random() < rate for _ in range(size))
+    after = rate if changed_to is None else changed_to
+    if before < least or not short.can_be_told(before, size, size, wrong=wrong, least=least):
         return "ended"
-    tries = max(tries, fresh)
-    return "better" if any(short.happens_less(before, fresh, sum(pick.random() < after for _ in range(tries)), tries, wrong=wrong)
+    return "better" if any(short.happens_less(before, size, sum(pick.random() < after for _ in range(size)), size, wrong=wrong, least=least)
                            for _ in range(causes)) else "not better"
 
 
 @pytest.mark.parametrize("causes", [1, 3])
-@pytest.mark.parametrize("rate", [0.5, 0.6, 0.74, 0.9])
-def test_what_never_changed_is_hardly_ever_called_better(rate, causes):
+@pytest.mark.parametrize("rate", [0.6, 0.74, 0.9])
+def test_from_being_found_to_its_end_what_never_changed_is_hardly_ever_called_better(rate, causes):
     """Looked at after each outcome, against the record it was found in, it was called better 72% of the time at a rate of
     a half, and 99% with three causes."""
     pick = random.Random(17)
-    set_out = [came for _ in range(2500) if (came := _came_to(pick, rate, causes))]
-    assert len(set_out) >= 300, "what is never set out on says nothing"
-    assert set_out.count("better") / len(set_out) <= short.WRONG
+    judged = [came for _ in range(1500) if (came := _came_to(pick, rate, causes)) not in {"", "ended"}]
+    assert len(judged) >= 300, "what is never judged says nothing"
+    # Two standard errors are allowed for how many were drawn. That it is no more than WRONG is worked out above, exactly.
+    assert judged.count("better") / len(judged) <= short.WRONG + 2.0 * math.sqrt(short.WRONG * (1.0 - short.WRONG) / len(judged))
 
 
-def test_what_did_change_is_found_about_as_often_as_was_settled():
-    pick = random.Random(23)
-    set_out = [came for _ in range(3000) if (came := _came_to(pick, 0.74, 1, changed_to=0.37))]
-    # Of 12,000, with each of three seeds, 81.8% to 82.1% of those judged were found, and 6.2% to 6.7% were not judged.
-    # Three thousand say either to within two in a hundred.
-    judged = [came for came in set_out if came != "ended"]
-    assert judged.count("better") / len(judged) >= short.FOUND
-    assert len(judged) / len(set_out) >= 0.91
+def test_what_did_change_is_found_three_times_in_four_or_more():
+    for rate, found in ((0.74, 0.72), (0.9, 0.87)):
+        pick = random.Random(23)
+        judged = [came for _ in range(800) if (came := _came_to(pick, rate, 1, changed_to=rate / 2.0)) not in {"", "ended"}]
+        # Of 2,443 and 2,500 judged, 76.5% and 91.6% were. Eight hundred say either to within four in a hundred or so.
+        assert judged.count("better") / len(judged) >= found
 
 
 def test_a_way_her_work_keeps_failing_falls_short_by_the_share_of_her_goals_it_stopped():

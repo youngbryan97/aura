@@ -126,10 +126,19 @@ def left_unmet(carry_on: Callable[[Any], Awaitable[None]]) -> list[Option]:
         out.append(Option(f"carry_on:{request.id}", "carry_on", f"go on with what was asked: {_short(request.said)}", why,
                           known={"waiting": 1.0 - math.exp(-age / 3600.0), "met": met / max(1, met + missing), "tried": len(request.tries) / (len(request.tries) + 2.0),
                                  **({"holds": holds} if holds is not None else {})},
-                          drives={"integrity": _asking("integrity")}, cost_s=900.0, does=does))
+                          drives={"integrity": _asking("integrity")}, cost_s=900.0, does=does, about=kind_of_request(request)))
         if len(out) >= OF_A_SORT:
             break
     return out
+
+
+def kind_of_request(request: Any) -> str:
+    """What kind of thing a request is for, as her own code names the kinds, and never in anybody's words; "" where it is
+    none of them."""
+    from core.understanding.effects import BY_NAME
+
+    kind = str(getattr(request, "effect", "") or "")
+    return kind if kind in BY_NAME else ""
 
 
 def _at_its_end(request: Any) -> bool:

@@ -17,7 +17,7 @@ from core.agency import her_objectives as objectives
 from core.agency.her_inquiries import LET_GO_AFTER
 from core.agency.her_objectives import DONE, GOING, Doers
 from core.agency.projects import Lifecycle, ProjectLedger
-from core.agency.what_she_does_next import CameOf
+from core.agency.what_she_does_next import CameOf, Done
 from core.agency.where_she_falls_short import Shortfall
 
 pytestmark = pytest.mark.unit
@@ -25,9 +25,15 @@ pytestmark = pytest.mark.unit
 SOMEBODYS = "the blue gate by the harbour"
 
 
-def _choices(kind: str, nowhere: list[bool], *, start: float = 0.0, ids: list[str] | None = None) -> list:
+def _choices(kind: str, nowhere: list[bool], *, start: float = 0.0, ids: list[str] | None = None, seconds: float = 0.0,
+             about: str = "", way: str = "") -> list:
     return [SimpleNamespace(at=start + i, kind=kind, id=(ids[i] if ids else f"{kind}:{i}"), reward=-1.0 if one else 0.2, what=SOMEBODYS,
-                            came={"got": 0.0 if one else 0.6, "what": SOMEBODYS}) for i, one in enumerate(nowhere)]
+                            got=0.0 if one else 0.6, seconds=seconds, about=about, way=way) for i, one in enumerate(nowhere)]
+
+
+def _as_kept(choices: list) -> list[Done]:
+    """What is kept of each for good: none of the words of what it was."""
+    return [Done(one.at, one.kind, one.way, one.about, one.got, one.seconds, one.reward, 0.0) for one in choices]
 
 
 @pytest.fixture
@@ -37,7 +43,7 @@ def her(monkeypatch, tmp_path):
                            path=tmp_path / "projects.jsonl", told=[], now=1000.0)
     # When each thing happened is what tells what came since a change, so the ledger's clock is this one.
     monkeypatch.setattr("core.agency.projects.time", SimpleNamespace(time=lambda: held.now))
-    held.chooser = SimpleNamespace(choices=lambda last=40: list(held.choices)[-last:])
+    held.chooser = SimpleNamespace(choices=lambda last=40: list(held.choices)[-last:], outcomes=lambda: _as_kept(held.choices))
     monkeypatch.setattr(better, "_goal_records", lambda: list(held.goals))
 
     async def ask_her_mind(asked):
@@ -114,7 +120,7 @@ def test_it_is_measured_afresh_changed_to_the_next_cause_and_done_by_what_is_mea
     measured = objectives.standing(ledger).measured
     assert (measured["failed"], measured["said_by"], measured["found_by"]) == (fresh - 1, fresh, [19, 23])
     tries = measured["tries"]
-    assert tries >= fresh, "judged by no fewer than it is held against"
+    assert tries == fresh and measured["least"] == fresh // 2 + 1, "settled when she set out, and not by what came afresh"
 
     her.stands = (DONE, "commit abc1234")
     assert _options(her, ledger) == []
@@ -200,10 +206,11 @@ def test_a_change_still_going_is_left_to_go_on(her, monkeypatch):
     assert better.settled(objectives.standing(ledger), her, ledger) == ""
 
 
-def test_one_set_out_on_by_the_test_before_this_one_is_ended_and_says_nothing_either_way(her):
+@pytest.mark.parametrize("also", [{}, {"wrong": "1/20", "fresh": 25, "tries": 25}])
+def test_one_set_out_on_by_a_test_before_this_one_is_ended_and_says_nothing_either_way(her, also):
     ledger = ProjectLedger(her.path)
     old = ledger.propose(origin_drive="competence", thesis="t", acceptance_criteria=["c"], milestones=["m"],
-                         measured={"key": "act:carry_on", "measure": "act", "of": "carry_on", "failed": 17, "said_by": 23, "better": "b"})
+                         measured={"key": "act:carry_on", "measure": "act", "of": "carry_on", "failed": 17, "said_by": 23, "better": "b", **also})
     ledger.transition(old.project_id, Lifecycle.ACTIVE)
     ledger.complete_milestone(old.project_id, "MS-0")
     assert better.settled(old, her, ledger) == "it could not be told"
@@ -266,7 +273,7 @@ def test_a_choice_nobody_may_make_is_not_made_for_them(her, monkeypatch):
 # ── what it could be, and whose words are in it ─────────────────────────────
 
 
-def test_the_kind_of_request_that_got_nowhere_most_is_tried_first_and_the_act_as_a_whole_last(her, monkeypatch):
+def test_a_kind_is_a_cause_where_it_fails_more_than_the_rest_and_not_where_it_is_only_asked_for_most(her, monkeypatch):
     from core.understanding import requests_of_her
 
     # Those that got somewhere are spread among the rest. Were they all the last, she would be getting better already.
@@ -276,12 +283,89 @@ def test_the_kind_of_request_that_got_nowhere_most_is_tried_first_and_the_act_as
     asked = {f"r{i}": SimpleNamespace(effect=next(kinds) if one else "program", said=SOMEBODYS) for i, one in enumerate(nowhere)}
     assert sum(nowhere) == 17
     monkeypatch.setattr(requests_of_her, "get_requests_of_her", lambda: asked)
+    # They were chosen before what each was for was kept with it, so the requests they went on with are what tells it.
     her.choices = _choices("carry_on", nowhere, ids=[f"carry_on:r{i}" for i in range(23)])
-    causes = better.causes_of(better.what_she_could_better(her)[0], her.choices)
-    assert [cause.happened for cause in causes] == [9, 5, 17]
-    assert "'program'" in causes[0].goal and "9 of 17" in causes[0].goal and "'found'" in causes[1].goal
+    found = better.what_she_could_better(her)
+    assert [one.key for one in found] == ["act:carry_on"]
+    causes = better.causes_of(found[0], better._her_outcomes(her))
+    # Most that got nowhere were programs. But 9 of 15 programs did, and all 8 of the rest, so being one is no cause.
+    assert [cause.happened for cause in causes] == [5, 17]
+    assert "'found'" in causes[0].goal and "5 times of 5, and 12 of 18 for the rest" in causes[0].goal
     # It becomes a goal, and a goal becomes a commit anybody can read. What is not one of her own kinds is not named.
     assert not any(SOMEBODYS in cause.goal for cause in causes)
+
+
+def test_what_each_was_for_is_read_from_what_was_kept_with_it(her, monkeypatch):
+    from core.understanding import requests_of_her
+
+    monkeypatch.setattr(requests_of_her, "get_requests_of_her", lambda: pytest.fail("it was kept"))
+    her.choices = _choices("carry_on", [True] * 6, about="found") + _choices("carry_on", [True, False], start=50.0, about="program")
+    assert {outcome.about for outcome in better._her_outcomes(her)} == {"found", "program"}
+
+
+def test_the_change_it_began_with_is_the_first_place_to_look(her):
+    her.choices = (_choices("tell", [False] * 8, seconds=30.0, way="a") + _choices("tell", [False] * 8, start=50.0, seconds=99.0, way="b"))
+    found = better.what_she_could_better(her)
+    assert [one.key for one in found] == ["slower:tell"]
+    causes = better.causes_of(found[0], better._her_outcomes(her))
+    assert len(causes) == 2 and "0 times of 8 before, and 8 of 8 since" in causes[0].goal
+    assert causes[0].goal.startswith("Find which change to how telling somebody what I found is done")
+    assert "take longer than" in causes[1].goal
+
+
+@pytest.mark.parametrize("measure", ["worse", "part", "slower", "expects"])
+def test_each_way_of_falling_short_is_set_out_on_measured_afresh_and_judged_by_what_it_is(her, monkeypatch, measure):
+    """The whole way round for each, with what would be counted by any other measure left as it was."""
+    of, about, beside, mark = "carry_on", "found" if measure == "part" else "", (1, 20) if measure in {"worse", "part"} else (0, 0), 50.0 * (measure == "slower")
+    found = Shortfall(f"{measure}:{of}", measure, of, 0.9, 20, 3.0, 60.0, about, mark, beside)
+    monkeypatch.setattr(better, "what_she_could_better", lambda _hers: [found])
+    monkeypatch.setattr(better, "causes_of", lambda *_: [better.Cause("Mend it.", 18)])
+    kept: list[Done] = []
+    her.chooser.outcomes = lambda: list(kept)
+
+    def came(happens: list[bool]) -> None:
+        for one in happens:
+            her.now += 1.0
+            # Others of its sort that say nothing of this measure, which are not counted.
+            if measure == "part":
+                kept.append(Done(her.now - 0.5, of, "", "program", 0.0, 30.0, -1.0, 0.0))
+            got = 0.0 if one and measure in {"worse", "part"} else 0.6
+            plain, expected = (0.2, -0.9) if one else (-0.9, 0.2)
+            kept.append(Done(her.now, of, "", about, got, 99.0 if one and measure == "slower" else 30.0, 0.2, expected,
+                             plain if measure == "expects" else None))
+
+    ledger = ProjectLedger(her.path)
+    asyncio.run(better.set_out_to_better(her, ledger))
+    project = objectives.standing(ledger)
+    fresh = project.measured["fresh"]
+    assert fresh and project.thesis == better._wanted(found) and "cost 1 minutes a day" in project.why
+    came([True] * (fresh - 1))
+    assert better.settled(project, her, ledger) == ""
+    came([True])
+    assert better.settled(project, her, ledger) == "it was measured afresh"
+    project = objectives.standing(ProjectLedger(her.path))
+    assert (project.measured["failed"], project.measured["said_by"], tuple(project.measured["beside"])) == (fresh, fresh, beside)
+
+    ledger = ProjectLedger(her.path)
+    ledger.complete_milestone(project.project_id, "MS-1", artifacts=["commit abc1234"])
+    came([False] * (fresh - 1))
+    assert better.settled(objectives.standing(ledger), her, ledger) == ""
+    came([False])
+    assert better.settled(objectives.standing(ledger), her, ledger) == "it is done"
+    assert better._better_said(found) in ledger.get(project.project_id).reflections[0]
+
+
+def test_what_is_no_worse_than_what_it_was_held_to_be_worse_than_is_not_so(her, monkeypatch):
+    monkeypatch.setattr(better, "what_she_could_better", lambda _hers: [Shortfall("worse:goal", "worse", "goal", 0.6, 15, 2.0, beside=(3, 15))])
+    monkeypatch.setattr(better, "causes_of", lambda *_: [better.Cause("Mend it.", 9)])
+    ledger = ProjectLedger(her.path)
+    asyncio.run(better.set_out_to_better(her, ledger))
+    project = objectives.standing(ledger)
+    fresh = project.measured["fresh"]
+    her.choices = _choices("goal", [i % 4 == 0 for i in range(fresh)], start=her.now + 1.0)
+    assert better.settled(project, her, ledger) == "it was not so"
+    assert "and 3 of 15 in what it was worse than" in her.path.read_text(encoding="utf-8"), "why it ended is kept"
+    assert her.worked == [] and her.told == []
 
 
 def test_nothing_anybody_said_is_in_what_she_sets_out_on(her):
@@ -323,9 +407,10 @@ def _said(faculty: str, **situation):
     return answerer(mind.Asked(kind=better.WHICH, options=("act:a", "way:b"), situation=situation))
 
 
-def test_how_often_each_happens_and_what_came_of_each_before_both_speak():
-    assert _said("how often it happens", times_a_day={"act:a": 4.0, "way:b": 1.0}).favours == {"act:a": 1.0, "way:b": 0.25}
-    assert _said("how often it happens", times_a_day={}) is None
+def test_what_each_costs_and_what_came_of_each_before_both_speak():
+    assert _said("what it costs her", costs_a_day_s={"act:a": 4.0, "way:b": 1.0}).favours == {"act:a": 1.0, "way:b": 0.25}
+    assert _said("what it costs her", costs_a_day_s={"act:a": 4.0, "way:b": 0.0}).favours == {"act:a": 1.0}, "what is not known is not nothing"
+    assert _said("what it costs her", costs_a_day_s={}) is None
     assert _said("what came of setting out on it", ended_on={"act:a": (0, 2), "way:b": (1, 1)}).favours == {
         "act:a": pytest.approx(-2 / 3), "way:b": pytest.approx(0.5)}
     assert _said("what came of setting out on it", ended_on={}) is None

@@ -24,7 +24,7 @@ import math
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable, Iterable, Mapping
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, astuple, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -35,7 +35,7 @@ from core.runtime.lockdep import checked_lock
 
 logger = logging.getLogger("Aura.WhatSheDoesNext")
 
-__all__ = ["CameOf", "Chosen", "Option", "REST", "WhatSheDoesNext", "get_what_she_does_next", "how_sure", "reset_for_test"]
+__all__ = ["CameOf", "Chosen", "Done", "OUTCOMES_KEPT", "Option", "REST", "WhatSheDoesNext", "get_what_she_does_next", "how_sure", "reset_for_test"]
 
 #: How sure she is of an act's worth before any has been done: worth lies in [-1, 1], and this is the spread of a number
 #: that could be anywhere in it. And how far one outcome is from what the act is worth, as far as is known beforehand.
@@ -46,8 +46,12 @@ UNSURE, NOISE = 1.0 / 3.0, 1.0 / 3.0
 SHARED = UNSURE / 4.0
 #: How much the outcomes before still count when a new one comes: the last two or three hundred acts are what is learned from.
 KEEPS = 0.995
-#: How many choices are kept with their grounds.
+#: How many choices are kept with their grounds, of every sort together.
 KEPT = 400
+#: How many outcomes of each sort of act are kept once the grounds it was chosen on are let go. What a change to one sort
+#: is judged by is up to half as many of that sort (core/agency/where_she_falls_short.py), and those among the last
+#: KEPT choices of every sort can be far fewer: at the 23 choices a day of 29 November 2026, KEPT is seventeen days of all.
+OUTCOMES_KEPT = 800
 #: How much an outcome still counts once the way such an act is done has changed: it may have been the way that failed, and
 #: what is left of it is what does not turn on the way. LIVE 25 November 2026 nine acts that came to nothing, done by what has
 #: since been mended, had her expect nothing of anything, and rest.
@@ -106,6 +110,8 @@ class Option:
     owed: bool = False
     #: How such an act is done now, as a mark that is another one when that changes; "" where it is not told.
     way: str = ""
+    #: What kind of thing it is for, as her own code names the kinds, and never in anybody's words; "" where there is none.
+    about: str = ""
 
     def features(self) -> dict[str, float]:
         """What of it what it is worth is learned from."""
@@ -142,6 +148,13 @@ class Chosen:
     #: whichever was: the difference between a move that is right and one that is only reasonable, as far as she knows.
     likely_best: float | None = None
     loses: float | None = None
+    about: str = ""
+    #: What acts of its sort had come to on average when it was chosen: the simplest thing to expect of it, which what she
+    #: expects is held beside. None where none had been done.
+    plain: float | None = None
+    #: Which outcome this was of those weighed, and how much it counted, which is what it takes to change it later.
+    weighed: int | None = None
+    counts: float = 1.0
 
     def says(self) -> str:
         """The grounds in a sentence, from what was measured."""
@@ -151,6 +164,22 @@ class Chosen:
                 if self.likely_best is not None and self.loses is not None else "")
         return (f"{self.what}: expected {self.expected:+.2f} (give or take {self.unsure:.2f}){sure}"
                 + (f", over {second['what']} at {second['expected']:+.2f}" if second else "") + (f". What counted: {best}." if best else "."))
+
+
+@dataclass
+class Done:
+    """What came of one act, and what was expected of it: what is kept of it for good. No words of what it was are here."""
+
+    at: float
+    kind: str
+    way: str
+    about: str
+    got: float
+    seconds: float
+    reward: float
+    expected: float
+    plain: float | None = None
+    declined: bool = False
 
 
 def how_sure(acts: np.ndarray, mean: np.ndarray, spread: np.ndarray, rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
@@ -182,6 +211,10 @@ class WhatSheDoesNext:
         #: Its own stream for how sure she is of a choice, so that measuring it changes nothing she draws to choose.
         self._sure = np.random.default_rng(None if seed is None else [seed, 1])
         self._choices: deque[Chosen] = deque(maxlen=KEPT)
+        #: What came of each sort of act, the latest last.
+        self._outcomes: dict[str, deque[Done]] = {}
+        #: How many outcomes have been weighed, which is how far each has faded since.
+        self._weighed = 0
         #: How each sort of act was done when it was last chosen among.
         self._ways: dict[str, str] = {}
         self._done = 0
@@ -226,25 +259,71 @@ class WhatSheDoesNext:
             return float(x @ mean) if len(mean) else 0.0, math.sqrt(max(0.0, float(x @ spread @ x) if len(mean) else 0.0) + unknown)
 
     def learn(self, chosen: Chosen, came: CameOf, *, cost_s: float = 60.0) -> float | None:
-        """What came of an act, learned from; what it came to in all. What something else put down says nothing of the act."""
-        chosen.came = asdict(came)
-        if came.put_down:
-            return None
-        reward = came.reward(cost_s)
-        chosen.reward = reward
-        if chosen.kind != REST:
-            with self._lock:
-                self._load()
-                self._weigh(chosen.features, reward, 1.0)
+        """What came of an act, learned from; what it came to in all. What something else put down says nothing of the act.
+
+        It is one act however often what came of it is told. Told again, as when somebody answers what she told them a
+        while before, what is known now takes the place of what was known then. Until 29 November 2026 it was weighed
+        beside it as a second act, with the first one's time lost: one telling was kept as having taken no time at all.
+        """
+        with self._lock:
+            self._load()
+            before = chosen.reward
+            if came.put_down:
+                if before is None:
+                    chosen.came = asdict(came)
+                return None
+            if before is not None and not came.seconds:
+                came = replace(came, seconds=float(chosen.came.get("seconds") or 0.0))
+            reward = came.reward(cost_s)
+            chosen.came, chosen.reward = asdict(came), reward
+            if chosen.kind == REST:
+                return reward
+            if before is None:
+                self._weigh(chosen, 1.0)
                 self._done += 1
+            else:
+                self._weigh_again(chosen, before)
+            self._keep_outcome(chosen)
         return reward
 
-    def _weigh(self, features: Mapping[str, float], reward: float, counts: float) -> None:
+    def _weigh(self, chosen: Chosen, counts: float) -> None:
         """One outcome, into what acts are expected to be worth, as much as it counts."""
-        x = self._vector(features, grow=True)
+        x = self._vector(chosen.features, grow=True)
         # What was learned before counts for a little less, and never for less than was known at the start.
         self._precision = KEEPS * self._precision + (1.0 - KEEPS) * self._at_the_start() + counts * np.outer(x, x) / NOISE
-        self._pulled = KEEPS * self._pulled + counts * x * reward / NOISE
+        self._pulled = KEEPS * self._pulled + counts * x * float(chosen.reward or 0.0) / NOISE
+        self._weighed += 1
+        chosen.weighed, chosen.counts = self._weighed, counts
+
+    def _weigh_again(self, chosen: Chosen, before: float) -> None:
+        """Put what an act is now known to have come to in the place of ``before``, what it was thought to have: what is
+        learned is then what it would be had that been known at the time.
+
+        How sure she is turns on what was done and not on what came of it, so that stays. What each outcome pulls by has
+        faded once for every one weighed since, and this one's has faded as much.
+        """
+        since = (self._weighed - chosen.weighed if chosen.weighed is not None
+                 # Weighed before that was kept: as many as are kept after it.
+                 else sum(1 for other in self._choices if other.at > chosen.at and other.reward is not None and other.kind != REST))
+        x = self._vector(chosen.features, grow=True)
+        self._pulled = self._pulled + KEEPS ** since * chosen.counts * x * (float(chosen.reward or 0.0) - before) / NOISE
+
+    def _keep_outcome(self, chosen: Chosen) -> None:
+        """Keep what an act came to among those of its sort, in the place of what was kept of it before."""
+        done = Done(chosen.at, chosen.kind, chosen.way, chosen.about, float(chosen.came.get("got") or 0.0),
+                    float(chosen.came.get("seconds") or 0.0), float(chosen.reward or 0.0), chosen.expected, chosen.plain,
+                    bool(chosen.came.get("declined")))
+        held = self._outcomes.setdefault(chosen.kind, deque(maxlen=OUTCOMES_KEPT))
+        at = next((i for i in range(len(held) - 1, -1, -1) if held[i].at == chosen.at), None)
+        if at is None:
+            held.append(done)
+        else:
+            held[at] = done
+
+    def _plain(self, kind: str) -> float | None:
+        """What acts of a sort have come to on average, as far back as is kept; None where none has been done."""
+        held = self._outcomes.get(kind)
+        return sum(done.reward for done in held) / len(held) if held else None
 
     def _as_they_are_done_now(self, options: Iterable[Option]) -> None:
         """Where the way a sort of act is done has changed, what it is expected to be worth is taken again from the outcomes kept,
@@ -258,7 +337,7 @@ class WhatSheDoesNext:
         for chosen in self._choices:
             if chosen.reward is not None and chosen.kind != REST and chosen.features:
                 same = self._ways.get(chosen.kind, chosen.way) == chosen.way
-                self._weigh(chosen.features, chosen.reward, 1.0 if same else DONE_ANOTHER_WAY)
+                self._weigh(chosen, 1.0 if same else DONE_ANOTHER_WAY)
         logger.info("Done another way than when she last chose: %s; what came of it before counts for less.", ", ".join(changed))
 
     # ── choosing ─────────────────────────────────────────────────────
@@ -287,12 +366,13 @@ class WhatSheDoesNext:
             x = self._vector(best.features(), grow=False)
             counted = sorted(((name, float(x[at] * mean[at])) for name, at in self._names.items() if x[at]), key=lambda one: -abs(one[1]))[:6]
             likely, loses = how_sure(np.array([self._vector(o.features(), grow=False) for *_r, o in rows]), mean, spread, self._sure)
+            plain = self._plain(best.kind)
         chosen = Chosen(time.time(), best.id, best.kind, best.what, best.why, expected, unsure, drawn,
                         over=[{"id": o.id, "kind": o.kind, "what": o.what, "expected": round(e, 3), "unsure": round(u, 3), "drawn": round(d, 3),
                                "likely_best": round(float(likely[at]), 3), "loses": round(float(loses[at]), 3)}
                               for at, (d, e, u, o) in enumerate(rows[1:7], start=1)],
                         counted=[(name, round(value, 3)) for name, value in counted], features=best.features(), way=best.way,
-                        likely_best=round(float(likely[0]), 3), loses=round(float(loses[0]), 3))
+                        likely_best=round(float(likely[0]), 3), loses=round(float(loses[0]), 3), about=best.about, plain=plain)
         # What has never been done is expected to come to nothing in particular, and is found out by doing it.
         if can_rest and drawn <= 0.0 and expected < 0.0 and not best.owed:
             logger.info("She rests: the best of %d things to do, %s, would come to %+.2f.", len(held), best.what[:80], drawn)
@@ -308,6 +388,12 @@ class WhatSheDoesNext:
         with self._lock:
             self._load()
             return list(self._choices)[-last:]
+
+    def outcomes(self) -> list[Done]:
+        """What came of her acts, the oldest first: of each sort, the last OUTCOMES_KEPT."""
+        with self._lock:
+            self._load()
+            return sorted((replace(done) for held in self._outcomes.values() for done in held), key=lambda done: done.at)
 
     def how_she_chooses(self) -> dict[str, Any]:
         """What she has learned of what is worth doing, and whether she chooses better than she did: what came of her acts
@@ -355,6 +441,17 @@ class WhatSheDoesNext:
             for row in kept.get("choices") or []:
                 row["counted"] = [tuple(one) for one in row.get("counted") or ()]
                 self._choices.append(Chosen(**row))
+            self._weighed = int(kept.get("weighed") or 0)
+            if "outcomes" in kept:
+                for row in kept["outcomes"]:
+                    done = Done(*row)
+                    self._outcomes.setdefault(done.kind, deque(maxlen=OUTCOMES_KEPT)).append(done)
+            else:
+                # Kept before its outcomes were kept apart: begun from the choices that are, each held beside those before it.
+                for chosen in self._choices:
+                    if chosen.reward is not None and chosen.kind != REST:
+                        chosen.plain = self._plain(chosen.kind)
+                        self._keep_outcome(chosen)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             record_degradation("what_she_does_next", exc, severity="warning", action="what she had learned of what is worth doing is not held; it begins again")
 
@@ -364,6 +461,7 @@ class WhatSheDoesNext:
 
         with self._lock:
             kept = {"names": list(self._names), "precision": np.round(self._precision, 9).tolist(), "pulled": np.round(self._pulled, 9).tolist(), "done": self._done, "ways": self._ways,
+                    "weighed": self._weighed, "outcomes": [list(astuple(done)) for held in self._outcomes.values() for done in held],
                     "choices": [asdict(c) for c in self._choices]}
         governed("ensure_directory", self._where().parent, source="agency.what_she_does_next")
         governed("write_text", self._where(), json.dumps(kept, ensure_ascii=False), source="agency.what_she_does_next")
