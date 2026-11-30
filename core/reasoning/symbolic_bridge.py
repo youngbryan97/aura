@@ -204,10 +204,12 @@ class SymbolicBridge:
         try:
             import sympy as sp
 
-            expr = sp.sympify(expression)
+            from core.reasoning.read_as_mathematics import read_expression
+
+            expr = read_expression(expression)
             simplified = sp.simplify(expr)
             return SymbolicResult(True, "sympy", simplified, f"sympy.simplify({expression!r})")
-        except (ImportError, AttributeError, RuntimeError) as exc:
+        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
             return SymbolicResult(False, "sympy", repr(exc), "solver_error")
 
     def evaluate(self, expression: str) -> SymbolicResult:
@@ -219,12 +221,18 @@ class SymbolicBridge:
         try:
             import sympy as sp
 
-            expr = sp.sympify(expression, evaluate=True)
+            from core.reasoning.read_as_mathematics import TooLargeError, read_expression
+
+            try:
+                expr = read_expression(expression)
+            except TooLargeError as exc:
+                # Not handed on to the numeric evaluator below, which would work the same thing out another way.
+                return SymbolicResult(False, "sympy", repr(exc), "too_large")
             if expr.free_symbols:
                 value: Any = expr               # symbolic — leave it exact
             else:
                 # Exact value: keep integers/rationals clean; float only if irrational.
-                value = expr if (expr.is_Integer or expr.is_Rational) else sp.N(expr)
+                value = expr if (getattr(expr, "is_Rational", False) or expr.is_Boolean) else sp.N(expr)
             return SymbolicResult(True, "sympy", value, f"sympy.evaluate({expression!r}) = {value}")
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError, SyntaxError) as exc:
             # Fall back to the sandboxed numeric evaluator for pure arithmetic.
@@ -238,12 +246,14 @@ class SymbolicBridge:
         try:
             import sympy as sp
 
+            from core.reasoning.read_as_mathematics import read_expression
+
             sym = sp.Symbol(symbol)
             if "=" in equation:
                 lhs, rhs = equation.split("=", 1)
-                expr = sp.sympify(lhs) - sp.sympify(rhs)
+                expr = read_expression(lhs) - read_expression(rhs)
             else:
-                expr = sp.sympify(equation)
+                expr = read_expression(equation)
             roots = sp.solve(expr, sym)
             return SymbolicResult(True, "sympy", roots, f"sympy.solve({equation!r}, {symbol}) = {roots}")
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:

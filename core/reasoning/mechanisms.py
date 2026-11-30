@@ -26,8 +26,10 @@ from __future__ import annotations
 import ast
 import datetime as _dt
 import inspect
+import math
 import operator
 import re
+import sys
 from collections.abc import Callable, Hashable, Iterable, Sequence
 from fractions import Fraction
 from typing import Any
@@ -164,6 +166,14 @@ _COMPARE = {ast.Eq: operator.eq, ast.NotEq: operator.ne, ast.Lt: operator.lt, as
 _FUNCTIONS = {"max": max, "min": min, "abs": abs, "sum": lambda *values: sum(values)}
 
 
+def _not_too_large(base: Fraction, exponent: int) -> None:
+    """Refuses a power with more digits than the interpreter will write out: ``9**9**9`` would hold whatever ran it.
+    This module is read into a sandbox by itself (core/reasoning/written_as_constraints.py), so it imports nothing."""
+    size = math.log10(max(abs(base.numerator), base.denominator))
+    if size > 0.0 and abs(exponent) > (sys.get_int_max_str_digits() or 4300) / size:
+        raise ValueError("a power too large to work out")
+
+
 def _value(node: ast.AST, names: dict[str, Any]) -> Any:
     if isinstance(node, ast.Expression):
         return _value(node.body, names)
@@ -189,6 +199,8 @@ def _value(node: ast.AST, names: dict[str, Any]) -> Any:
         left, right = _value(node.left, names), _value(node.right, names)
         if isinstance(node.op, ast.Pow) and isinstance(right, Fraction) and right.denominator != 1:
             raise ValueError("a fractional power is not exact")
+        if isinstance(node.op, ast.Pow):
+            _not_too_large(Fraction(left), int(right))
         return _BINARY[type(node.op)](left, right)
     if isinstance(node, ast.Compare):
         left = _value(node.left, names)
