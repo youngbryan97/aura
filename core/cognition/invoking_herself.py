@@ -13,28 +13,35 @@ from its own signals; nothing here knows a task.
 Her ways of addressing a concern are read off the build: every skill her capability engine holds, with what it says
 it is for and the form its inputs take, and every way a part of her cognition registers here (``a_way_she_can``).
 Which of them she turns to is itself a decision of her whole mind (core/cognition/a_decision_asked_of_her_mind.py).
-Her sense of what each way is for, by meaning, speaks for those that stand out as nearest the concern. The time she has
-rules out a way that has taken longer before. Her memory of what came of turning to each in concerns of that sort
-weighs them, and her model reads the concern against what each way is for where the rest leave it open. Left open by
-them all, she goes on as she is.
+Her sense of what each way is for, by meaning, speaks for one that plainly fits. The time she has counts against a way
+that has more often than not taken longer. Her memory of what came of turning to each in concerns of that sort weighs
+them. Left open by them all, she goes on as she is. Until 30 November 2026 her model named the way wherever they left it
+open, and a skill her mind turned to was used only where her model agreed. It decides neither now.
 
 A skill is used through her capability engine, as everything she does on the machine is, so her will and her
-permissions still decide on it. Her model says whether it is called for and fills in its inputs from the concern, in
-the skill's own form, so a skill is used where her mind and her model both come to it. What comes back goes to the task that raised the concern, as what she found; and the task says what came of it
+permissions still decide on it. Her model puts the concern into the skill's own form, as her organ of language. Where
+the use would reach beyond what she makes of her own, two more things are her system's to see to:
+
+- her sense of what things are for has to be surer (``SURELY``);
+- nothing of what it is given may be made up (``made_up``). Each input is in what she was told or found, word for word,
+  or is the form's own, or is one the skill says is for her own words, as a message's is. What she said herself is not
+  among what she was told: her model writes that. So where something is sent, who it is to and what is run are never her
+  model's.
+
+What comes back goes to the task that raised the concern, as what she found; and the task says what came of it
 (``came_of``), so she turns to what helps more, and less to what did not.
 """
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
+import re
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from functools import lru_cache
 from typing import Any
 
-from pydantic import BaseModel, Field, create_model
+from pydantic import BaseModel
 
 logger = logging.getLogger("Aura.Cognition.InvokingHerself")
 
@@ -48,8 +55,9 @@ KIND = "what in her addresses what she is thinking about"
 FOR_SOMEBODY_ELSE, WITH_HIS_YES, BY_HIS_WORD = "her_own_initiative", "her_with_his_yes", "her_with_his_word"
 #: The most she does without asking him: all of it but what cannot be told.
 UNASKED = "privileged_mutation"
-#: The most a skill that is given nothing may do with only her mind having chosen it: write what she makes.
-NEEDS_ONE_WORD = "read_write_artifacts"
+#: The most a skill does where her mind turned to it as it turns to any way of hers: write what she makes. Past that it
+#: has to be surer, and nothing it is given may be made up.
+OF_HER_OWN = "read_write_artifacts"
 #: Where how long each way took is kept, so the time she has can be weighed against it.
 KEPT = "how-long-her-ways-take"
 #: Where how likely she took a way to be done in time is kept beside whether it was, and how many of those are.
@@ -64,6 +72,12 @@ class Concern:
     what: str
     kind: str
     task: str = ""
+    #: What is to be done, in its own words, where ``what`` holds more than that: what each way is for is held beside
+    #: this. "" where it is all of ``what``.
+    to_do: str = ""
+    #: What of it is not her own words: what somebody said, and what came back to her. What reaches beyond her own is
+    #: given nothing that is not in this. None where none of ``what`` is hers.
+    not_hers: str | None = None
     #: Which one of its sort she is doing, where there can be several at once. ``task`` is the sort, and what she learns
     #: is of the sort; what she has of this one, her plan and her place, is of this one alone.
     instance: str = ""
@@ -208,23 +222,39 @@ def _does(meta: Any, params: Mapping[str, Any]) -> str:
 _UNTOLD = (AttributeError, ImportError, KeyError, TypeError, ValueError)
 
 
-class _Whether(BaseModel):
-    """Whether a skill her mind turned to is called for, said before what it is to be given is.
+def made_up(thought: str, given: Any, form: type[BaseModel] | None, own_words: frozenset[str] = frozenset()) -> list[str]:
+    """What in ``given`` is neither in ``thought``, word for word, nor what ``form`` gives of itself, nor one of the inputs
+    that are for her own words (``own_words``): the names of those inputs, in order.
 
-    Her mind chooses among all she has, and where none of it fits it can still choose one: with the right way left out it
-    took another 21 times in 100 (core/cognition/what_fits.py). Of her ways of thinking that costs a little time. From 30
-    November 2026 it can be a message to somebody, so two parts of her have to agree on a skill: her mind, which chose it
-    from all of them, and her model, which is shown that one alone.
-    """
+    Her model puts what she is thinking about into the form. It can put in a name, an address or a command that is
+    nowhere in it, and nothing in the form tells that from one that is."""
+    held = " ".join(str(thought).split()).casefold()
 
-    called_for: bool = Field(description="Whether what she is thinking about calls for this to be used. It does not where "
-                                         "it would do something else, or where nothing is to be done.")
+    def is_there(value: Any) -> bool:
+        if isinstance(value, Mapping):
+            return all(is_there(one) for pair in value.items() for one in pair)
+        if isinstance(value, (list, tuple, set, frozenset)):
+            return all(is_there(one) for one in value)
+        if isinstance(value, float) and value.is_integer():
+            value = int(value)
+        said = " ".join(str(getattr(value, "value", value)).split()).casefold()
+        # Nothing at all is not made up, and yes or no is never words: it is the form's own or it was chosen.
+        return value is None or not said or (not isinstance(value, bool)
+                                             and re.search(rf"(?<!\w){re.escape(said)}(?!\w)", held) is not None)
+
+    fields = form.model_fields if form is not None else {}
+    return [name for name, value in given.items()
+            if name not in own_words and not (name in fields and not fields[name].is_required()
+                                              and value == fields[name].get_default(call_default_factory=True))
+            and not is_there(value)]
 
 
-@lru_cache(maxsize=256)
-def _whether_and_with_what(form: type[BaseModel]) -> type[BaseModel]:
-    """A skill's own form, after whether it is called for."""
-    return create_model("WhetherAndWithWhat", __base__=_Whether, given=(form, Field(description="What it is to be given.")))
+def _surely_for(name: str, concern: Concern) -> bool:
+    """Whether what a skill is for fits what she is thinking about as surely as one that reaches beyond her own must."""
+    from core.cognition.what_fits import SURELY_AHEAD, what_fits
+
+    fits = what_fits(concern.to_do or concern.what, {way.name: way.what_for for way in her_ways(concern)}, ahead=SURELY_AHEAD)
+    return fits is not None and fits[0] == name
 
 
 def _a_skill(name: str) -> Callable[[Concern], Awaitable[Any]]:
@@ -240,19 +270,26 @@ def _a_skill(name: str) -> Callable[[Concern], Awaitable[Any]]:
                                          getattr(_the_class(meta), "input_model", None))
                      if isinstance(model, type) and issubclass(model, BaseModel)), None)
         params: dict[str, Any] = {}
-        # One that takes nothing and can do no more than write what she makes needs nobody's word but her mind's.
-        if form is not None or not _stays_within(meta, params, NEEDS_ONE_WORD):
-            # Her model fills the skill's own form from what she is thinking about; the form holds it to the skill.
-            said = await (concern.ask or ask_her_model)(
+        if form is not None:
+            # Her model puts what she is thinking about into the skill's own form. Whether it is used is not asked of it.
+            given = await (concern.ask or ask_her_model)(
                 f"What she is doing: {concern.task}\nWhat she is thinking about: {concern.what}\n"
-                f"She is turning to {name}: {meta.description}\n"
-                + ("Whether it is called for, and what it is to be given:" if form is not None else "Whether it is called for:"),
-                _whether_and_with_what(form) if form is not None else _Whether, 600)
-            if said is None or not said.called_for:
-                logger.info("%s was not used for %s: %s", name, concern.kind,
-                            "what it was to be given could not be told" if said is None else "it is not called for")
+                f"She is turning to {name}: {meta.description}\nWhat it is to be given:", form, 600)
+            if given is None:
+                logger.info("%s was not used for %s: what it was to be given could not be told", name, concern.kind)
                 return None
-            params = dict(said.given.model_dump()) if form is not None else {}
+            params = dict(given.model_dump())
+        if not _stays_within(meta, params, OF_HER_OWN):
+            if not _surely_for(name, concern):
+                logger.info("%s was not used for %s: it would reach beyond her own, and it is not plain enough that it is what "
+                            "this is for", name, concern.kind)
+                return None
+            invented = made_up(concern.what if concern.not_hers is None else concern.not_hers, params, form, frozenset(getattr(_its_class(meta), "own_words", ()) or ()))
+            if invented:
+                # Their names are the form's. What was put in them can be somebody's words.
+                logger.info("%s was not used for %s: it would reach beyond her own, and what it was to be given for %s is nowhere "
+                            "in what she was told or found", name, concern.kind, ", ".join(invented))
+                return None
         into = await new_to_her(await places_of(_its_class(meta), params))
         if into or not _stays_within(meta, params, concern.no_more_than or (UNASKED if concern.hold is not None else "")):
             if concern.hold is not None:
@@ -449,6 +486,7 @@ def _asked_of(concern: Concern, ways: list[AWay]) -> Any:
 
     return Asked(kind=KIND, options=tuple(w.name for w in ways), key=f"{concern.task}|{concern.kind}",
                  situation={"task": concern.task, "instance": concern.instance, "concern": concern.kind, "what": concern.what,
+                            "to_do": concern.to_do or concern.what,
                             "has_s": concern.has_s, "ways": {w.name: w.what_for for w in ways}},
                  within_s=max(1.0, concern.has_s), asks_her_sources=False)
 
@@ -555,7 +593,7 @@ def _publish(concern: Concern, way: str, found: Any) -> None:
 # ── how her whole mind weighs her ways ──────────────────────────────────────────────────────────────────────────────
 
 def _register() -> None:
-    from core.cognition.a_decision_asked_of_her_mind import HER_MODEL, Answer, answers
+    from core.cognition.a_decision_asked_of_her_mind import Answer, answers
 
     @answers("what each way is for", kinds=(KIND,))
     def by_meaning(asked: Any) -> Answer | None:
@@ -564,7 +602,7 @@ def _register() -> None:
         from core.cognition.what_fits import FITS, what_fits
 
         ways = dict(asked.situation.get("ways") or {})
-        fits = what_fits(str(asked.situation.get("what") or ""), {o: ways[o] for o in asked.options if o in ways})
+        fits = what_fits(str(asked.situation.get("to_do") or asked.situation.get("what") or ""), {o: ways[o] for o in asked.options if o in ways})
         if fits is None:
             return None
         name, how_well = fits
@@ -579,33 +617,6 @@ def _register() -> None:
         has = float(asked.situation.get("has_s") or 0.0)
         against = {o: 2.0 * chance - 1.0 for o in asked.options if (chance := _chance_in_time(o, has)) is not None and chance < 0.5}
         return Answer("the time she has", against, because=f"{has:.0f} s to spare") if against else None
-
-    @answers("her model", kinds=(KIND,), costly=True, rests_on=(HER_MODEL,))
-    async def her_model(asked: Any) -> Answer | None:
-        """Her model reads what she is thinking about against what each way is for, and names the one it would turn
-        to, or none, in a form held to the ways themselves."""
-        from typing import Literal
-
-        from pydantic import BaseModel, Field, create_model
-
-        from core.rebuilding.her_model import ask_her_model
-
-        ways = dict(asked.situation.get("ways") or {})
-        names = [o for o in asked.options if o in ways]
-        if not names:
-            return None
-        one = Literal[tuple(names) + ("",)]  # type: ignore[valid-type]
-        form: type[BaseModel] = create_model(
-            "AWayToTurnTo", turn_to=(one, Field(default="", description="The way to turn to, or empty for none.")),
-            because=(str, Field(default="", description="Why, in a sentence.")))
-        read = await ask_her_model(
-            f"What she is doing: {asked.situation.get('task')}\nWhat she is thinking about: {asked.situation.get('what')}\n"
-            f"Seconds she has for it: {asked.situation.get('has_s')}\nHer ways, and what each is for: "
-            f"{json.dumps(ways)[:12000]}", form, 300)
-        chosen = str(getattr(read, "turn_to", "") or "") if read is not None else ""
-        if chosen not in names:
-            return None
-        return Answer("her model", {chosen: 1.0}, because=str(getattr(read, "because", "") or "")[:200])
 
 
 _register()

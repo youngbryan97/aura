@@ -165,7 +165,8 @@ def _register() -> None:
     @answers("what she planned", kinds=(KIND,), rests_on=(HER_MODEL,))
     def planned(asked: Any) -> Answer | None:
         """For the ways her plan of what she is doing expects to need, which her model made with her: half her support
-        each, as meeting the bar is for her sense of what a way is for."""
+        each, as meeting the bar is for her sense of what a way is for. It is her model's judgement, so it is heard and
+        scored, and decides nothing."""
         plan = _plan_of(asked)
         favours = {n: 0.5 for n in plan.needs if n in asked.options} if plan is not None else {}
         return Answer("what she planned", favours, because=plan.says()[:200]) if favours else None

@@ -336,7 +336,7 @@ def _register() -> None:
     @answers("what she was told", kinds=None, rests_on=(HER_MODEL,))
     def what_she_was_told(asked: Any) -> Answer | None:
         """How her model read these choices from what was found: for the one it held does it, and against those it held
-        do not. A view, weighed with the rest; never a choice ruled out."""
+        do not. It is her model's judgement, so it is heard and scored, and decides nothing."""
         read = choice_read(asked)
         if read is None:
             return None

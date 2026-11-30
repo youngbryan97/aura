@@ -61,6 +61,7 @@ class MessagesSkill(BaseSkill):
 
 
     name = "messages"
+    own_words = frozenset({"body"})
     description = (
         "Use my private two-way Messages channel with my configured primary operator. "
         "I can inspect channel status, send a message in my own words, or pause and "

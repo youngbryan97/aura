@@ -240,6 +240,7 @@ class RedditAdapterSkill(BaseSkill):
 
 
     name = "reddit_adapter"
+    own_words = frozenset({"title", "body"})
     retry_safe = False  # external send/act — never double-fire on retry
     description = (
         "Interact with Reddit. Modes: 'browse', 'read_post', 'comment', 'post', "

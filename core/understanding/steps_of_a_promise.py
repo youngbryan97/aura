@@ -5,12 +5,16 @@ A promise was one part of her turned to, and where that came back done, all of i
 you" was done once the tides had been looked up. A review of her code by ChatGPT that Bryan passed on (29 November 2026,
 point 5) said that she used one way at a time.
 
-Her model says only what the steps are, and which go on from which, in a form. Anything in it that does not hold
-together, and the whole of it is let go: she then has one step, all of what she said. Which part of her takes each step
-is decided by her whole mind, as it is for anything she turns to.
+The steps are read from the grammar of what she said (core/language/english_grammar.py), and her model has no part in
+it. It wrote them until 30 November 2026, and could put in a step that nobody had spoken of. What she undertakes is a
+verb that is hers and still to come ("I'll", "I'm going to", "let me"), with each verb joined to it that has no other
+subject. Of something she set herself, it is what she tells herself to do. Each is a step, in the order she said them,
+and goes on from the one before. Where one of them says too little to stand alone, as "find" does in "find and send the
+letter", they are one step. Telling them what came of it is what she does at the end of any of them, so where that is all
+the last one is, it is none of the steps (telling_what_came_of_it.py). Which part of her takes each step is decided by
+her whole mind, as it is for anything she turns to.
 
-- A step is taken once each it goes on from has been done. Where one is not done, what goes on from it is not begun,
-  and what does not go on from it is.
+- A step is taken once each it goes on from has been done. Where one is not done, what goes on from it is not begun.
 - A step that is done is not taken again, after a restart or in another try.
 - A step whose act could reach outside the Mac, or use the screen, is never taken again once that act has been begun and
   it is not known how it ended. It may have been done. Until 30 November 2026 one that was cut off was done again.
@@ -18,68 +22,105 @@ is decided by her whole mind, as it is for anything she turns to.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
-from collections.abc import Sequence
-
-from pydantic import BaseModel, Field
+from collections.abc import Iterator, Sequence
+from typing import Any
 
 from core.understanding.requests_of_her import HERSELF, Part, Request, Step
 
 logger = logging.getLogger("Aura.Understanding.StepsOfAPromise")
 
-__all__ = ["BEGUN", "DONE", "MAY_BE_DONE", "OPEN", "WAITS", "as_parts", "can_be_taken", "pick_up_from", "steps_of", "the_steps_in"]
+__all__ = ["BEGUN", "DONE", "MAY_BE_DONE", "OPEN", "WAITS", "as_parts", "can_be_taken", "pick_up_from", "steps_of", "the_steps_in",
+           "what_she_undertakes"]
 
 #: How a step stands: not taken, with an act of it begun, waiting for Bryan's word, done, or begun and not known to have
 #: ended.
 OPEN, BEGUN, WAITS, DONE, MAY_BE_DONE = "open", "begun", "waits", "done", "may be done"
 #: What a promise with one step is told as.
 ALL_OF_IT = "what she said she would do"
-#: How long what it is put into may be, in tokens. It holds the steps to as many as can be said in it.
-_FORM_TOKENS = 1200
 
 
-class _AStep(BaseModel):
-    do: str = Field(description="What is done in this step, said whole: what it is done to, and with what.")
-    goes_on_from: list[int] = Field(default_factory=list, description="The numbers of the steps before it whose results it "
-                                    "needs, where the first step is 1. Empty where it needs none.")
+def _joined_to(verb: Any) -> Iterator[Any]:
+    """``verb``, and each verb joined to it that she is to do too: one with a subject of its own is hers only where that is
+    her, and nothing joined to one that is not is hers."""
+    yield verb
+    for other in verb.children:
+        subject = next((one for one in other.children if one.dep_ in ("nsubj", "nsubjpass")), None)
+        if other.dep_ == "conj" and other.pos_ in ("VERB", "AUX") and (subject is None or _is_her(subject)):
+            yield from _joined_to(other)
 
 
-class _Steps(BaseModel):
-    steps: list[_AStep] = Field(default_factory=list, description="Each thing she is to do, in an order it can be done in, each "
-                                "what one tool or one way of thinking can do. One step where one can do all of it.")
+def _is_her(word: Any) -> bool:
+    return word.tag_ == "PRP" and word.morph.get("Person") == ["1"] and word.morph.get("Number") == ["Sing"]
 
 
-def the_steps_in(read: _Steps | None) -> list[Step]:
-    """The steps in what was read, where there are several and all of it holds together; [] where not."""
-    said = [(" ".join(one.do.split()), one.goes_on_from) for one in (read.steps if read is not None else [])]
-    names = [do.casefold() for do, _from in said]
-    if len(said) < 2 or not all(names) or len(set(names)) < len(names):
+def _undertaken_in(root: Any, *, hers: bool) -> Any | None:
+    """The verb a sentence of hers undertakes, by its root; None where it undertakes none. ``hers`` is that she is telling
+    herself, where it is the root when that has no subject, as it has none when somebody is told to do something."""
+    subject = next((one for one in root.children if one.dep_ in ("nsubj", "nsubjpass")), None)
+    if hers and subject is None and root.pos_ == "VERB" and root.tag_ == "VB":
+        return root
+    if root.lemma_ == "let":
+        inner = next((one for one in root.children if one.dep_ == "ccomp" and one.pos_ == "VERB"), None)
+        return inner if inner is not None and any(one.dep_ == "nsubj" and _is_her(one) for one in inner.children) else None
+    if subject is None or not _is_her(subject):
+        return None
+    if any(one.dep_ == "aux" and one.tag_ == "MD" and one.lemma_ in ("will", "shall", "'ll") for one in root.children):
+        return root
+    if root.lemma_ == "go" and root.tag_ == "VBG":
+        return next((one for one in root.children if one.dep_ == "xcomp" and one.pos_ == "VERB"), None)
+    return None
+
+
+def _clause_of(verb: Any) -> tuple[str, bool]:
+    """What one verb says is to be done, in its own words, and whether that can stand alone: something is said of it
+    beside the verb."""
+    apart = {one.i for other in verb.children if other.dep_ == "conj" for one in other.subtree}
+    left_out = {one.i for one in verb.children if one.dep_ in ("nsubj", "nsubjpass", "aux", "auxpass", "cc", "punct")}
+    words = [one for one in verb.subtree if one.i not in apart and one.i not in left_out]
+    said = "".join(one.text_with_ws for one in words).strip(" ,;.!")
+    return said[:1].upper() + said[1:], any(one.i != verb.i and not one.is_punct and one.dep_ not in ("prt", "neg") for one in words)
+
+
+def what_she_undertakes(said: str, *, hers: bool = False) -> list[str]:
+    """Each thing ``said`` undertakes, in its own words and in order, but for only telling them what came of the rest; one
+    where they cannot stand apart, and none where it undertakes nothing or cannot be parsed. Where it is ``hers``, she is
+    telling herself."""
+    from core.language.english_grammar import parse
+    from core.understanding.telling_what_came_of_it import only_tells_them
+
+    parsed = parse(" ".join(str(said).split()))
+    if parsed is None:
         return []
-    if any(not 1 <= before <= at for at, (_do, goes_on_from) in enumerate(said) for before in goes_on_from):
-        # One that goes on from itself, from a later one, or from one there is not, cannot be put in order.
-        logger.info("the steps of a promise were not in an order they could be taken in, so it is one step")
-        return []
-    return [Step(do, sorted({before - 1 for before in goes_on_from})) for do, goes_on_from in said]
+    clauses: list[tuple[str, bool]] = []
+    for sentence in parsed.sents:
+        verb = _undertaken_in(sentence.root, hers=hers)
+        if verb is None or any(one.dep_ == "neg" for one in verb.children):
+            continue
+        clauses += [_clause_of(one) for one in _joined_to(verb) if one is verb or not any(each.dep_ == "neg" for each in one.children)]
+    while len(clauses) > 1 and only_tells_them(clauses[-1][0]):
+        clauses.pop()
+    undertaken = [what for what, _alone in clauses]
+    if not all(alone for _what, alone in clauses) or len({what.casefold() for what in undertaken}) < len(undertaken):
+        return [" and ".join(undertaken)] if undertaken else []
+    return undertaken
+
+
+def the_steps_in(said: str, *, hers: bool = False) -> list[Step]:
+    """The steps in what she said, each going on from the one before, where there are several; [] where there are not."""
+    undertaken = what_she_undertakes(said, hers=hers)
+    return [Step(do, [at - 1] if at else []) for at, do in enumerate(undertaken)] if len(undertaken) > 1 else []
 
 
 async def steps_of(request: Request) -> list[Step]:
     """The steps of what she said she would do: several where it takes several, and otherwise one, which is all of it."""
-    from core.rebuilding.her_model import HerModelIsAwayError
-    from core.understanding.her_model_between_turns import ask
-
     # Begun before its steps were kept: what was turned to for it is what is left out.
     tried = [one.how.removeprefix("she turned to ") for one in request.tries if one.how.startswith("she turned to ")]
     if not tried:
-        try:
-            # Of her own, it is what she set herself, and nobody said it.
-            said = (f"What she set herself: {request.whole}\nWhat it takes:" if request.conversation == HERSELF
-                    else f"They said: {request.whole}\nShe said: {request.told}\nWhat she undertook to do:")
-            several = the_steps_in(await ask(said, _Steps, _FORM_TOKENS))
-        except HerModelIsAwayError:
-            raise  # it is waited for, as any ask of hers is
-        except (OSError, RuntimeError, TypeError, ValueError) as why:
-            logger.info("what the steps of a promise are was not read, so it is one step: %s", type(why).__name__)
-            several = []
+        # Of her own, it is what she set herself, and nobody said it.
+        hers = request.conversation == HERSELF
+        several = await asyncio.to_thread(the_steps_in, request.whole if hers else request.told, hers=hers)
         if several:
             logger.info("Request %s is taken in %d steps.", request.id, len(several))
             return several

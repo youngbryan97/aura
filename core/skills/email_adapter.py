@@ -202,6 +202,7 @@ class EmailAdapterSkill(BaseSkill):
 
 
     name = "email_adapter"
+    own_words = frozenset({"subject", "body"})
     retry_safe = False  # external send/act — never double-fire on retry
     description = (
         "Send and receive email. Modes: 'send' (compose+send), "

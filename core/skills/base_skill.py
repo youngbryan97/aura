@@ -222,6 +222,10 @@ class BaseSkill(ABC):
 
     # Input validation
     input_model: type[BaseModel] | None = None
+    #: The inputs that are for her own words, as what a message says is. Where she turns to a skill herself and it would
+    #: reach beyond her own, no other may be made up (core/cognition/invoking_herself.py). Who or where something goes to,
+    #: what is run and what is done are never among them.
+    own_words: frozenset[str] = frozenset()
 
     # Execution limits
     timeout_seconds: float = 30.0

@@ -8,9 +8,16 @@ and the faculties that heard it noted that she was attending to something. Nothi
 A decision is asked here as what it is: its kind, its options, and what makes two situations the same one. Every
 faculty registered for the kind answers at once, each within its own bound, with what it favours or holds against
 each option and anything it rules out. What one faculty rules out is out however much the others want it
-(core/interiority/arbitration.py's first rule). A faculty whose answer costs much (her model) is asked only where the
-others leave the decision open. The question and what was heard go into the workspace, the stream the rest of her
-mind reads.
+(core/interiority/arbitration.py's first rule). A faculty whose answer costs much is asked only where the others leave
+the decision open. The question and what was heard go into the workspace, the stream the rest of her mind reads.
+
+Her model decides none of it. Bryan, 30 November 2026: "it shouldn't be the authority or deciding factor. As a
+consultant, yes. But the entire purpose is for the model to be used as a semantic and vocal organ. Not as the mind."
+What rests on its judgement is heard, put in the stream, and scored by what comes of the decision. What the decision
+comes to is what it would be without any of that (``Answer.decides``): it chooses nothing, rules nothing out, and
+breaks no tie. Until then it was asked wherever the others left a decision open, and what it named was chosen, at the
+most any view can count, since it had no record there. Only what it reads words to mean is weighed, where the options
+are those words (``reads_words``).
 
 The rest is summed, and what is summed is evidence:
 
@@ -117,6 +124,13 @@ class Answer:
     rests_on: frozenset[str] = frozenset()
     #: What its record is kept by: its own name, and where it rests on her model, which model that was.
     record: str = ""
+    #: Whether all it says is what the options mean, where they are words, as it was registered.
+    reads_words: bool = False
+
+    @property
+    def decides(self) -> bool:
+        """Whether what it says has a part in what the decision comes to: not where it is her model's judgement."""
+        return HER_MODEL not in self.rests_on or self.reads_words
 
 
 @dataclass
@@ -136,20 +150,26 @@ Answerer = Callable[[Asked], "Awaitable[Answer | None] | Answer | None"]
 _ANSWERERS: dict[tuple[str, frozenset[str] | None], tuple[Answerer, bool, float | None]] = {}
 #: What each of those rests on that another may rest on too.
 _RESTS_ON: dict[tuple[str, frozenset[str] | None], frozenset[str]] = {}
+#: Those that say only what the options mean, where they are words.
+_READS_WORDS: set[tuple[str, frozenset[str] | None]] = set()
 _LOCK = checked_lock("cognition.a_decision_asked_of_her_mind.answerers")
 
 
 def answers(faculty: str, *, kinds: tuple[str, ...] | None = None, costly: bool = False,
-            within_s: float | None = None, rests_on: tuple[str, ...] = ()) -> Callable[[Answerer], Answerer]:
+            within_s: float | None = None, rests_on: tuple[str, ...] = (),
+            reads_words: bool = False) -> Callable[[Answerer], Answerer]:
     """Register ``faculty`` as one that answers decisions of ``kinds`` (all, where None). ``within_s`` is how long it
     takes to answer where that is its own, as her model's reading is, and not the asker's to set. ``rests_on`` is what
-    its view comes from that another faculty's may come from too, and everything that asks her model says so."""
+    its view comes from that another faculty's may come from too, and everything that asks her model says so. What says
+    so has no part in what is decided, unless it ``reads_words``: the options are words, and it says what they mean.
+    Each that does is named, with how it is found out, in tests/test_her_model_decides_nothing.py."""
 
     def register(answerer: Answerer) -> Answerer:
         this = (faculty, frozenset(kinds) if kinds is not None else None)
         with _LOCK:
             _ANSWERERS[this] = (answerer, costly, within_s)
             _RESTS_ON[this] = frozenset(rests_on)
+            (_READS_WORDS.add if reads_words else _READS_WORDS.discard)(this)
         return answerer
 
     return register
@@ -248,7 +268,7 @@ def _resting_together(heard: list[Answer]) -> list[list[Answer]]:
 
 
 async def _one(faculty: str, answerer: Answerer, asked: Asked, within_s: float,
-               rests_on: frozenset[str] = frozenset()) -> Answer | None:
+               rests_on: frozenset[str] = frozenset(), reads_words: bool = False) -> Answer | None:
     from core.runtime.errors import record_degradation
 
     try:
@@ -268,10 +288,12 @@ async def _one(faculty: str, answerer: Answerer, asked: Asked, within_s: float,
     return Answer(faculty=faculty,
                   favours={o: max(-1.0, min(1.0, float(v))) for o, v in said.favours.items() if o in options},
                   rules_out=frozenset(o for o in said.rules_out if o in options), because=said.because,
-                  rests_on=rests_on, record=_record_of(faculty, rests_on))
+                  rests_on=rests_on, record=_record_of(faculty, rests_on), reads_words=reads_words)
 
 
 def _weighed(asked: Asked, heard: list[Answer], kept: Mapping[str, Any]) -> tuple[str | None, str, dict[str, float]]:
+    """What a decision comes to, by what her model's judgement has no part in."""
+    heard = [answer for answer in heard if answer.decides]
     out = set().union(*(a.rules_out for a in heard)) if heard else set()
     standing = {o: 0.0 for o in asked.options if o not in out}
     viewed = {option for answer in heard for option in answer.favours if option in standing}
@@ -323,28 +345,28 @@ async def ask_her_mind(asked: Asked) -> Heard:
     """``asked`` put to every faculty that answers its kind: the cheap ones at once, the costly only where they leave it
     open; what they said, weighed by what each has been worth on this kind, and the option it comes to."""
     with _LOCK:
-        registered = [(name, fn, costly, own, _RESTS_ON.get((name, kinds), frozenset()))
+        registered = [(name, fn, costly, own, _RESTS_ON.get((name, kinds), frozenset()), (name, kinds) in _READS_WORDS)
                       for (name, kinds), (fn, costly, own) in _ANSWERERS.items() if kinds is None or asked.kind in kinds]
     kept = _kept()
     bound = asked.within_s * _ONE_FACULTY_S
     _publish("a_decision_asked", {"schema": "aura.decision_asked.v1", "kind": asked.kind, "id": asked.id,
                                   "options": list(asked.options)[:20], "key": asked.key},
              f"asked: {asked.kind}")
-    heard = [a for a in await asyncio.gather(*(_one(n, f, asked, own or bound, on) for n, f, costly, own, on in registered
-                                               if not costly)) if a is not None]
+    heard = [a for a in await asyncio.gather(*(_one(n, f, asked, own or bound, on, reads)
+                                               for n, f, costly, own, on, reads in registered if not costly)) if a is not None]
     chosen, why, standing = _weighed(asked, heard, kept)
     # A costly faculty is asked where the others leave it open, and not where they have ruled every option out:
     # nothing it says brings back what is ruled out.
     if chosen is None and standing:
-        more = [a for a in await asyncio.gather(*(_one(n, f, asked, own or bound, on) for n, f, costly, own, on in registered
-                                                  if costly)) if a is not None]
+        more = [a for a in await asyncio.gather(*(_one(n, f, asked, own or bound, on, reads)
+                                                  for n, f, costly, own, on, reads in registered if costly)) if a is not None]
         if more:
             heard += more
             chosen, why, standing = _weighed(asked, heard, kept)
     result = Heard(asked=asked, answers=heard, chosen=chosen, why=why, standing=standing)
     if chosen is None and standing and asked.asks_her_sources:
-        # Left open by every faculty she has: she asks her sources, and goes on. How her model reads the choices from
-        # what was found is one more view the next time it is asked, weighed with the rest
+        # Left open by every faculty she has: she asks her sources, and goes on. What they say goes into her stream. How
+        # her model reads the choices from it is heard the next time, and decides nothing
         # (core/cognition/asking_her_sources.py).
         from core.cognition.asking_her_sources import wonder_about_a_choice
 

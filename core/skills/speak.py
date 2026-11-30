@@ -57,6 +57,7 @@ class SpeakSkill(BaseSkill):
     result_schema = THE_SHARED_RESULT
 
     name = "speak"
+    own_words = frozenset({"text"})
     description = "Convert text to audible speech using local system voices."
     input_model = SpeakInput
 

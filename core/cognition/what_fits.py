@@ -8,7 +8,7 @@ changed which did.
 Each way is held here beside how near everyday thoughts of no one kind come to it. A way that fits is nearer what she
 is thinking about than everyday thoughts are to that way, by FITS deviations of them. That says nothing of her other
 ways, so it is the same however many there are. The best that fits must also be AHEAD of the next: two that fit as well
-as each other are left to the rest of her mind, and to her model where that leaves it open.
+as each other are left to the rest of her mind.
 
 Measured 29 November 2026 with her encoder, on 64 invented concerns, 48 that some of her 119 ways are for and 16 that
 none is, by the half of them it was not settled on. With one way that is for it among 4, 8, 20, 60 and 119, it was found
@@ -17,6 +17,14 @@ taken for it 1%, 1%, 5%, 3% and 0% of the time, where that was 0%, 0%, 0%, 3% an
 something was taken 7%, 10%, 15%, 19% and 21% of the time, where that was 0%, 0%, 1%, 11% and 21%. With nothing that
 could be meant, neither took anything. Each half has 24 that something is for, so each of those is four in a hundred.
 On the other half, standing out of the others took something for what none was for 25% of the time among 119.
+
+Those are with FITS at 4.2 and AHEAD at 1.0. On 30 November 2026 her model stopped having a say in what she turns to,
+so what is taken where nothing fits is all her own. Of her 119 ways, they were settled again on the first half alone, as
+the highest that found as many there (6 of 24) and took nothing wrong. On the other half the one that was for it was
+found 8 of 24 times, where it had been 9. Another was taken for it 0 times, as before. With what it was for left out,
+something was taken once in 24, where that had been 5. For what would reach beyond her own, it must be SURELY_AHEAD.
+There nothing wrong was taken in either half, in 112 chances of it, and 11 of 48 were found. That bar was settled on
+both halves, so nothing is left to say how often it would be wrong on others.
 
 How far ahead mattered more than being like it: counting ways nearer each other than what she is thinking of is to
 either as one found a few more and took more that were wrong, and so did holding it to a share of what it could stand
@@ -28,11 +36,13 @@ from collections.abc import Mapping
 
 import numpy as np
 
-__all__ = ["AHEAD", "EVERYDAY", "FITS", "how_each_fits", "what_fits"]
+__all__ = ["AHEAD", "EVERYDAY", "FITS", "SURELY_AHEAD", "how_each_fits", "what_fits"]
 
 #: How far above how near everyday thoughts are to it something must be to fit, in their deviations; and how far the best
 #: must be ahead of the next. Both were settled on half of the concerns, and measured on the other.
-FITS, AHEAD = 4.2, 1.0
+FITS, AHEAD = 5.0, 1.5
+#: How far ahead it must be for what would reach beyond her own.
+SURELY_AHEAD = 2.0
 
 #: Everyday thoughts, of no one kind and for none of her ways. What is said of them does not matter, and how near they
 #: are to each way does: it is how near a thought that has nothing to do with it comes.
@@ -76,10 +86,10 @@ def how_each_fits(what: str, purposes: Mapping[str, str]) -> dict[str, float]:
     return {name: float((near[at, 0] - everyday[at].mean()) / spread[at]) for at, name in enumerate(names) if spread[at] > 1e-9}
 
 
-def what_fits(what: str, purposes: Mapping[str, str]) -> tuple[str, float] | None:
-    """The one of ``purposes`` that fits ``what``, and by how much; None where none does, or the best is not ahead of
+def what_fits(what: str, purposes: Mapping[str, str], *, ahead: float = AHEAD) -> tuple[str, float] | None:
+    """The one of ``purposes`` that fits ``what``, and by how much; None where none does, or the best is not ``ahead`` of
     the next."""
     fits = sorted(how_each_fits(what, purposes).items(), key=lambda one: -one[1])
-    if not fits or fits[0][1] < FITS or (len(fits) > 1 and fits[0][1] - fits[1][1] < AHEAD):
+    if not fits or fits[0][1] < FITS or (len(fits) > 1 and fits[0][1] - fits[1][1] < ahead):
         return None
     return fits[0]

@@ -630,6 +630,7 @@ class SearchTheWebSkill(BaseSkill):
 
     result_schema = THE_SHARED_RESULT
     name = "search_the_web"
+    own_words = frozenset({"query"})
     description = ("Search the web for what her library does not hold: documentation, an error message, how a "
                    "problem was solved elsewhere, each result with its address.")
     input_model = SearchTheWebInput

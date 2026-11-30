@@ -28,11 +28,11 @@ from core.understanding.steps_of_a_promise import (
     MAY_BE_DONE,
     OPEN,
     WAITS,
-    _Steps,
     as_parts,
     can_be_taken,
     pick_up_from,
     the_steps_in,
+    what_she_undertakes,
 )
 from core.understanding.what_she_says_she_does import HERS
 
@@ -41,26 +41,72 @@ pytestmark = pytest.mark.unit
 SAID, TOLD = "I can never remember the tides.", "I'll find the next low tide, work out when to leave, and remind you."
 
 
-def _read(*steps) -> _Steps:
-    return _Steps.model_validate({"steps": [{"do": do, "goes_on_from": list(before)} for do, *before in steps]})
+def _read(*steps) -> list[Step]:
+    """Steps as they are read: what each is, and the numbers of those it goes on from, where the first is 1."""
+    return [Step(do, [one - 1 for one in before]) for do, *before in steps] if len(steps) > 1 else []
 
 
-# ── the steps, and whether they hold together ───────────────────────────────
+# ── the steps, read from what she said ──────────────────────────────────────
 
 
-def test_steps_that_hold_together_are_taken_as_they_are():
-    steps = the_steps_in(_read(("Find the  next low tide",), ("Work out when to leave", 1), ("Remind them", 2, 1, 2), ("Say good night",)))
-    assert [(step.do, step.goes_on_from, step.stands) for step in steps] == [
-        ("Find the next low tide", [], OPEN), ("Work out when to leave", [0], OPEN), ("Remind them", [0, 1], OPEN), ("Say good night", [], OPEN)]
+@pytest.fixture(autouse=True)
+def no_encoder(monkeypatch):
+    """Whichever tests ran before, it is not loaded: what it reads is in test_telling_them_what_came_of_it_is_no_step_of_its_own."""
+    monkeypatch.setattr("core.cognition.evidence_relevance.vectors_if_ready", lambda _texts: [])
 
 
-@pytest.mark.parametrize("read", [
-    None, _read(), _read(("All of it",)), _read(("Find it",), ("  ",)), _read(("Find it",), ("find  IT",)),
-    _read(("Find it", 1), ("Tell them",)), _read(("Find it", 2), ("Tell them",)), _read(("Find it",), ("Tell them", 0)),
-    _read(("Find it",), ("Tell them", 9)), _read(("Find it",), ("Tell them", -1)),
+@pytest.mark.parametrize(("said", "undertakes"), [
+    (TOLD, ["Find the next low tide", "Work out when to leave", "Remind you"]),
+    ("Sure. I'll look up the tides and then I'll remind you at six.", ["Look up the tides", "Then remind you at six"]),
+    ("Let me look into that and get back to you.", ["Look into that", "Get back to you"]),
+    ("I'm going to read the report, summarise it and email it to Sam.", ["Read the report", "Summarise it", "Email it to Sam"]),
+    ("I will water the fern. I'll feed the cat too.", ["Water the fern", "Feed the cat too"]),
+    ("I'll look into it.", ["Look into it"]),
+    # What they share goes with the last, and the first says nothing alone.
+    ("I'll find and send the letter.", ["Find and Send the letter"]),
+    # What somebody else does is none of hers, and neither is what is joined to it.
+    ("I'll check the oven while you set the table.", ["Check the oven while you set the table"]),
+    ("I'll check the oven and you can set the table and light the candles.", ["Check the oven"]),
+    # What she likes, says she does or has done, or says she will not do, she does not undertake.
+    ("I love gardens and I grow beans.", []), ("I looked it up and wrote it down.", []), ("You'll look it up and tell me.", []),
+    ("We'll look it up together.", []), ("I won't look it up.", []), ("Let him look it up.", []), ("I went to find it.", []),
+    ("Find the lowest price and write it down.", []), ("", []), ("  ", []),
 ])
-def test_where_anything_does_not_hold_together_none_of_it_is_taken(read):
-    assert the_steps_in(read) == []
+def test_what_she_undertakes_is_read_from_its_grammar(said, undertakes):
+    assert what_she_undertakes(said) == undertakes
+
+
+@pytest.mark.parametrize(("set_herself", "undertakes"), [
+    ("Find the lowest price and write it down.", ["Find the lowest price", "Write it down"]),
+    ("Learn how kites fly.", ["Learn how kites fly"]),
+    ("I'll read the kite book and draw a kite.", ["Read the kite book", "Draw a kite"]),
+    ("The history of kites", []), ("You find it and write it down.", []),
+])
+def test_what_she_set_herself_is_what_she_tells_herself_to_do(set_herself, undertakes):
+    assert what_she_undertakes(set_herself, hers=True) == undertakes
+
+
+def test_each_step_goes_on_from_the_one_before_and_where_there_is_one_there_are_none():
+    assert [(step.do, step.goes_on_from, step.stands) for step in the_steps_in(TOLD)] == [
+        ("Find the next low tide", [], OPEN), ("Work out when to leave", [0], OPEN), ("Remind you", [1], OPEN)]
+    for said in ("I'll look into it.", "I'll find and send the letter.", "I love gardens.", "I'll look it up. I'll look it up."):
+        assert the_steps_in(said) == []
+
+
+def test_where_there_is_no_parser_there_is_one_step(monkeypatch):
+    from core.language import english_grammar
+
+    monkeypatch.setattr(english_grammar, "parse", lambda _text: None)
+    assert what_she_undertakes(TOLD) == [] and the_steps_in(TOLD) == []
+
+
+def test_the_steps_are_read_with_nothing_that_could_ask_a_model():
+    import ast
+    import inspect
+
+    used = {node.module for node in ast.walk(ast.parse(inspect.getsource(stepping))) if isinstance(node, ast.ImportFrom)}
+    assert used <= {"__future__", "collections.abc", "typing", "core.understanding.requests_of_her", "core.language.english_grammar",
+                    "core.understanding.telling_what_came_of_it"}
 
 
 def test_a_step_is_taken_once_all_it_goes_on_from_is_done():
@@ -103,9 +149,9 @@ def her(monkeypatch, tmp_path):
             return None
         return Invoked(concern, way, await does(concern) if callable(does) else does, 0.1, None)
 
-    async def ask(_prompt, _schema, _tokens):
+    def read(_said, *, hers=False):
         made.read += 1
-        return made.steps
+        return [Step(one.do, list(one.goes_on_from)) for one in made.steps or []]
 
     async def nobody():
         return None
@@ -114,7 +160,7 @@ def her(monkeypatch, tmp_path):
 
     monkeypatch.setattr(invoking, "invoked", invoked)
     monkeypatch.setattr(invoking, "came_of", lambda turned, good: made.came.append((turned.way, good)))
-    monkeypatch.setattr(between, "ask", ask)
+    monkeypatch.setattr(stepping, "the_steps_in", read)
     monkeypatch.setattr(between, "nobody_waiting", nobody)
     for where in (word, doing):
         monkeypatch.setattr(where, "get_acts_held", lambda: made.acts)
@@ -284,7 +330,8 @@ def _real(monkeypatch, her, fill, *, scope="external_io"):
 
     class Engine:
         skills = {"sends": SimpleNamespace(description="Send a letter.", enabled=True, effect_scope=scope, input_model=_Letter,
-                                           instance=None, skill_class=None, module_path="", class_name="")}
+                                           instance=None, skill_class=None, module_path="", class_name="",
+                                           own_words=frozenset({"words"}))}
 
         async def execute(self, name, params, context):
             kept = RequestsOfHer(her.path).get("r1")
@@ -292,7 +339,8 @@ def _real(monkeypatch, her, fill, *, scope="external_io"):
             return {"ok": True, "summary": "sent"}
 
     async def ask(prompt, schema, _tokens):
-        return schema(called_for=True, given=fill(prompt)) if "given" in schema.model_fields else None
+        assert schema is _Letter
+        return fill(prompt)
 
     async def ask_her_mind(_asked):
         return SimpleNamespace(chosen="sends")
@@ -301,6 +349,7 @@ def _real(monkeypatch, her, fill, *, scope="external_io"):
         raise AssertionError("asked where other things of hers can be put beside the prompt")
 
     monkeypatch.setattr(invoking, "invoked", REAL["invoked"])
+    monkeypatch.setattr(invoking, "_surely_for", lambda _name, concern: concern.to_do != SAID)
     monkeypatch.setattr(invoking, "_engine", lambda: Engine())
     monkeypatch.setattr(mind, "ask_her_mind", ask_her_mind)
     monkeypatch.setattr(between, "ask", ask)
@@ -311,10 +360,37 @@ def _real(monkeypatch, her, fill, *, scope="external_io"):
 @pytest.mark.parametrize(("scope", "reaches"), [("external_io", True), ("state_mutation", True), ("read_write_artifacts", False)])
 def test_what_she_said_she_would_send_is_sent_and_nobody_is_asked(her, monkeypatch, scope, reaches):
     used = _real(monkeypatch, her, lambda _prompt: _Letter(to="Sam", words="Dinner is at seven."), scope=scope)
-    request = _carry(her, _request(her, his=True))
+    asked = _request(her, his=True)
+    asked.said = "Sam wants to know when dinner is."
+    request = _carry(her, asked)
     assert used == [("sends", {"to": "Sam", "words": "Dinner is at seven."}, invoking.WITH_HIS_YES, [(BEGUN, reaches)])], \
         "how it stands is kept before it is begun"
     assert request.stands == MET and her.acts.waiting() == []
+
+
+@pytest.mark.parametrize("told", ["I'll write to Robin.", TOLD])
+def test_somebody_only_she_named_is_not_written_to(her, monkeypatch, told):
+    """What she told them is hers, and her model wrote it. A name in that and nowhere else may be made up."""
+    used = _real(monkeypatch, her, lambda _prompt: _Letter(to="Robin", words="Dinner is at seven."))
+    asked = _request(her, his=True)
+    asked.said, asked.told = "Sam wants to know when dinner is.", told
+    request = _carry(her, asked)
+    assert used == [] and her.acts.waiting() == [] and request.stands != MET
+    # What a step before it came back with is found, and is not hers.
+    asked.steps = [Step("Find who is cooking", stands=DONE, says="Robin is cooking"), Step("Write to them", [0])]
+    assert word._not_hers(asked, asked.steps[1]) == "Sam wants to know when dinner is.\nRobin is cooking"
+    asyncio.run(word.do_what_she_said(asked, lambda _line: None))
+    assert [params["to"] for _name, params, *_rest in used] == ["Robin"]
+
+
+def test_each_step_is_held_beside_what_each_way_is_for_by_its_own_words(her):
+    her.steps, her.does = THREE, {"": [("way", OK)]}
+    _carry(her, _request(her))
+    assert [concern.to_do for concern, _out in her.asked] == ["Find the next low tide", "Work out when to leave", "Remind them"]
+    one = Request(id="r2", conversation="c", said=SAID, effect=HERS, told="I'll look into it for you. It is a nice day.")
+    assert word._to_be_done(one, Step("")) == "Look into it for you"
+    one.told = "Leave it with me."
+    assert word._to_be_done(one, Step("")) == "Leave it with me.", "where it cannot be read, all she said"
 
 
 def test_a_wait_for_her_model_is_no_failing_of_the_way_and_nothing_is_begun(her, monkeypatch):
@@ -328,7 +404,7 @@ def test_a_wait_for_her_model_is_no_failing_of_the_way_and_nothing_is_begun(her,
 
     used = _real(monkeypatch, her, fill)
     request = _request(her, his=True)
-    request.steps = [Step("")]
+    request.said, request.steps = "Say hello to Sam.", [Step("")]
     with pytest.raises(HerModelIsAwayError):
         asyncio.run(word.do_what_she_said(request, lambda _line: None))
     assert (request.steps[0].stands, request.steps[0].tried) == (OPEN, []) and her.came == [] and used == []

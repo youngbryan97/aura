@@ -43,6 +43,7 @@ from core.understanding.steps_of_a_promise import (
     can_be_taken,
     pick_up_from,
     steps_of,
+    what_she_undertakes,
 )
 
 logger = logging.getLogger("Aura.Understanding.HerWord")
@@ -81,6 +82,20 @@ def _of(request: Request, step: Step) -> str:
     return f"{step.do}{came}\nThis is one step of what she said she would do. {said}"
 
 
+def _to_be_done(request: Request, step: Step) -> str:
+    """What a step is, in its own words: where there is one step, what she undertook, and where that cannot be read, all
+    she said."""
+    hers = request.conversation == HERSELF
+    said = request.whole if hers else request.told
+    return step.do or " and ".join(what_she_undertakes(said, hers=hers)) or said
+
+
+def _not_hers(request: Request, step: Step) -> str:
+    """What of a step is not her own words: what they said, or she set herself, and what those it goes on from came back
+    with. What she told them is hers."""
+    return "\n".join([request.whole, *(request.steps[before].says for before in step.goes_on_from)])
+
+
 async def _take(request: Request, step: Step) -> None:
     """Take one step: turn to one part of herself for it, and keep how it then stands."""
     from core.cognition.invoking_herself import Concern, came_of, invoked
@@ -101,6 +116,7 @@ async def _take(request: Request, step: Step) -> None:
     # Asked this way, her model is given the prompt and nothing else, and is waited for where it is busy. Asked as a
     # reply's own parts are, LIVE 29 November 2026 every form was refused.
     concern = Concern(what=_of(request, step), kind="something she said she would do", task=TASK, instance=request.id, has_s=HAS_S,
+                      to_do=await asyncio.to_thread(_to_be_done, request, step), not_hers=_not_hers(request, step),
                       private=True, for_somebody_else=not request.his, no_more_than="" if request.his else NO_MORE_THAN,
                       hold=hold, begins=begins, ask=ask, let_out=(HerModelIsAwayError,))
     turned = await invoked(concern, leaving_out=frozenset(step.tried))

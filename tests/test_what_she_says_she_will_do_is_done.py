@@ -61,6 +61,14 @@ def _carried_out(monkeypatch, tmp_path, request):
     return asyncio.run(carrying_out.carry_out(request, word.do_what_she_said, tell=lambda _line: None, ledger=ledger))
 
 
+@pytest.fixture(autouse=True)
+def coming_back_to_them_is_telling_them(monkeypatch):
+    """As her encoder reads it, which is not loaded here."""
+    from core.understanding import telling_what_came_of_it as telling
+
+    monkeypatch.setattr(telling, "only_tells_them", lambda what: what == "Come back to you")
+
+
 def test_what_she_said_she_would_do_is_done_by_the_part_of_her_she_turns_to(monkeypatch, tmp_path):
     asked, came = _turns_to(monkeypatch, ("something of hers", {"ok": True, "summary": "It was painted in 1904."}))
     request = _carried_out(monkeypatch, tmp_path, _request())
@@ -122,11 +130,6 @@ def _engine(monkeypatch, **skills):
     return engine, used
 
 
-async def _called_for(_prompt, schema, _tokens):
-    """Her model, to which whatever it is shown is called for."""
-    return schema(called_for=True)
-
-
 def _concern(most):
     return Concern("a thought", "something she said she would do", "anything", no_more_than=most)
 
@@ -177,8 +180,9 @@ def test_what_she_does_is_for_her_or_for_him_unless_it_is_for_somebody_else(monk
     _engine_held, used = _engine(monkeypatch, reads=("read_only", None), sends=("external_io", None), keeps=("state_mutation", None))
     assert (invoking.WITH_HIS_YES, invoking.BY_HIS_WORD) == (passes.HIS_YES_ORIGIN, passes.HIS_WORD_ORIGIN), \
         "named apart, since cognition may not reach for the executive"
+    monkeypatch.setattr(invoking, "_surely_for", lambda *_of: True)
     for name in ("reads", "sends", "keeps"):
-        asyncio.run(invoking._a_skill(name)(Concern("a thought", "a surprise", ask=_called_for)))
+        asyncio.run(invoking._a_skill(name)(Concern("a thought", "a surprise")))
     asyncio.run(invoking._a_skill("reads")(Concern("a thought", "a surprise", for_somebody_else=True)))
     assert [context["origin"] for _name, _params, context in used] == [passes.HIS_YES_ORIGIN] * 3 + ["her_own_initiative"]
 

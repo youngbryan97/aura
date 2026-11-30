@@ -68,17 +68,17 @@ RECORD = {"good": (17, 20), "first": (14, 20), "second": (14, 20), "third": (13,
 
 
 def test_several_that_rest_on_one_thing_are_heard_once():
-    copies = [_says(name, "b", HER_MODEL) for name in ("first", "second", "third")]
+    copies = [_says(name, "b", "one source") for name in ("first", "second", "third")]
     assert _weighed([_says("good", "a"), *copies], RECORD)[0] == "a"
     assert _weighed([_says("good", "a"), *(_says(one.faculty, "b") for one in copies)], RECORD)[0] == "b", "three apart are three"
     assert _weighed(copies, RECORD)[2]["b"] == pytest.approx(counts_for(14, 20, 2)), "as much as the most borne out of them"
 
 
 def test_where_they_differ_they_count_for_the_mean_of_what_they_say():
-    both = [_says("first", "a", HER_MODEL, support=1.0), _says("second", "a", HER_MODEL, support=-0.5)]
+    both = [_says("first", "a", "one source", support=1.0), _says("second", "a", "one source", support=-0.5)]
     assert _weighed(both, RECORD)[2]["a"] == pytest.approx(counts_for(14, 20, 2) * 0.25)
     # One with no view of an option takes nothing from what another says of it.
-    assert _weighed([both[0], _says("second", "b", HER_MODEL)], RECORD)[2]["a"] == pytest.approx(counts_for(14, 20, 2))
+    assert _weighed([both[0], _says("second", "b", "one source")], RECORD)[2]["a"] == pytest.approx(counts_for(14, 20, 2))
 
 
 def test_two_that_share_nothing_are_together_where_another_rests_on_both():
@@ -90,7 +90,7 @@ def test_two_that_share_nothing_are_together_where_another_rests_on_both():
 
 
 def test_what_is_ruled_out_is_out_whatever_it_rests_on():
-    assert _weighed([_says("first", "a", HER_MODEL), Answer("second", {}, frozenset({"a"}), rests_on=frozenset({HER_MODEL}))], RECORD)[2] == {"b": 0.0}
+    assert _weighed([_says("first", "a", "one source"), Answer("second", {}, frozenset({"a"}), rests_on=frozenset({"one source"}))], RECORD)[2] == {"b": 0.0}
 
 
 # ── which of her faculties do ───────────────────────────────────────────────
@@ -170,7 +170,7 @@ def test_another_model_starts_from_none_of_what_the_one_before_was_worth(kept, m
     # What comes of what the first said is told of the first, though the second is hers by then.
     mind.came_of_it(before[3], "a", False)
     assert kept[KIND]["faculties"] == {"her model's, by the first": [3, 4], "her own": [3, 4]}
-    assert ask().standing["a"] == pytest.approx(counts_for(0, 0, 2) + counts_for(3, 4, 2))
+    assert ask().standing["a"] == pytest.approx(counts_for(3, 4, 2)), "what a model has been worth is known, and decides nothing"
     now[0] = "the first"
     assert mind.worth_of(KIND, "her model's") == pytest.approx(4 / 6), "and what the first was worth is still known"
 

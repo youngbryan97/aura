@@ -54,6 +54,7 @@ class WebInterlocutorSkill(BaseSkill):
     result_schema = THE_SHARED_RESULT
 
     name = "web_interlocutor"
+    own_words = frozenset({"opening_message"})
     description = (
         "Hold a visible, governed conversation with another web AI/chat page in the user's browser, "
         "wait for replies, summarize what was learned, and store it through memory."

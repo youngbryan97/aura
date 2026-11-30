@@ -94,7 +94,7 @@ def test_the_way_whose_purpose_stands_out_as_nearest_is_turned_to(no_skills, mea
     assert her_model == []
 
 
-def test_where_nothing_stands_out_and_her_model_names_none_she_goes_on_as_she_is(no_skills, meaning, her_model) -> None:
+def test_where_nothing_stands_out_she_goes_on_as_she_is_and_her_model_is_not_asked(no_skills, meaning, her_model) -> None:
     concern = Concern("something none of them is for", "a surprise", TASK, has_s=5.0)
     rng = np.random.default_rng(9)
     offered = tuple(_way(f"way {i}", f"for {i}") for i in range(60))
@@ -102,7 +102,7 @@ def test_where_nothing_stands_out_and_her_model_names_none_she_goes_on_as_she_is
         meaning[way.what_for] = rng.standard_normal(32)
     meaning[concern.what] = rng.standard_normal(32)
     way, _heard = asyncio.run(considered(concern, offered))
-    assert way is None and her_model  # her model was asked, and named none
+    assert way is None and her_model == []
 
 
 def test_how_long_a_way_took_before_counts_against_it_by_how_often_and_never_rules_it_out(
@@ -154,7 +154,8 @@ def test_a_skill_is_used_through_her_capability_engine_with_its_form_filled_by_h
     executed: list[tuple[str, dict, dict]] = []
 
     class Engine:
-        skills = {"looking_up": SimpleNamespace(description="Looks something up", enabled=True, input_model=Form)}
+        skills = {"looking_up": SimpleNamespace(description="Looks something up", enabled=True, input_model=Form,
+                                                 effect_scope="read_only")}
 
         async def execute(self, name, params, context):
             executed.append((name, params, context))
@@ -166,16 +167,11 @@ def test_a_skill_is_used_through_her_capability_engine_with_its_form_filled_by_h
 
     async def ask_her_model(prompt, schema, max_tokens, *, router=None):
         assert "what is this thing?" in prompt and "Looks something up" in prompt
-        assert list(schema.model_fields) == ["called_for", "given"], "whether it is called for is said first"
-        assert schema.model_fields["given"].annotation is Form
-        return schema(called_for=called_for[0], given=Form(query="what the concern needs"))
-
-    called_for = [False]
+        assert schema is Form, "it is asked to put it into the form, and nothing else"
+        return Form(query="what the concern needs")
 
     monkeypatch.setattr("core.rebuilding.her_model.ask_her_model", ask_her_model)
     way = next(w for w in her_ways(Concern("what is this thing?", "something new", TASK)) if w.name == "looking_up")
-    assert asyncio.run(way.invoke(Concern("what is this thing?", "something new", TASK))) is None and executed == []
-    called_for[0] = True
     found = asyncio.run(way.invoke(Concern("what is this thing?", "something new", TASK)))
     assert found == {"ok": True, "result": "what was found"}
     name, params, context = executed[0]

@@ -238,11 +238,13 @@ def test_for_her_or_for_him_all_is_done_unasked_but_what_cannot_be_told(monkeypa
         asked.append(act)
         return "held"
 
-    async def called_for(_prompt, schema, _tokens):
-        return schema(called_for=True)
+    async def not_asked(*_how):
+        raise AssertionError("there is nothing to put into a form, and whether it is used is not asked of her model")
+
+    monkeypatch.setattr(invoking, "_surely_for", lambda *_of: True)
 
     def turn_to(name, **how):
-        return asyncio.run(invoking._a_skill(name)(Concern("a thought", "a kind", "a task", hold=hold, ask=called_for, **how)))
+        return asyncio.run(invoking._a_skill(name)(Concern("a thought", "a kind", "a task", hold=hold, ask=not_asked, **how)))
 
     unasked = ["reads", "keeps", "changes", "desktop", "sends", "system"]
     assert [turn_to(name) for name in unasked] == [DONE_NOW] * 6 and asked == []

@@ -129,12 +129,25 @@ def _over(meta, concerns, size: int, times: int) -> tuple[float, float, float]:
     return found / n, wrong / n, without / n
 
 
-@pytest.mark.parametrize(("size", "found", "wrong", "without"), [(4, 0.45, 0.04, 0.12), (20, 0.33, 0.09, 0.2), (119, 0.35, 0.02, 0.23)])
+@pytest.mark.parametrize(("size", "found", "wrong", "without"), [(4, 0.33, 0.02, 0.06), (20, 0.29, 0.03, 0.08), (119, 0.33, 0.0, 0.05)])
 def test_by_the_half_it_was_not_settled_on_it_finds_what_it_was_measured_to(measured, size, found, wrong, without):
     held_out = [(what, meant) for what, meant in measured["concerns"][1::2] if meant[0]]
     assert len(held_out) == 24
     got = _over(measured, held_out, size, 6 if size < 119 else 1)
     assert got[0] >= found and got[1] <= wrong and got[2] <= without, got
+
+
+def test_for_what_reaches_beyond_her_own_nothing_wrong_was_taken_in_either_half(measured):
+    """The bar was settled on both halves, so this is what it was settled on, and says nothing of others."""
+    taken = [0, 0, 0]
+    for what, meant in measured["concerns"]:
+        purposes = measured["purposes"]
+        found = what_fits(what, purposes, ahead=fits.SURELY_AHEAD)
+        taken[0] += found is not None and found[0] in meant
+        taken[1] += found is not None and found[0] not in meant
+        if meant[0]:
+            taken[2] += what_fits(what, {name: p for name, p in purposes.items() if name not in meant}, ahead=fits.SURELY_AHEAD) is not None
+    assert taken == [11, 0, 0]
 
 
 def test_nothing_is_taken_for_what_none_of_them_is_for(measured):
