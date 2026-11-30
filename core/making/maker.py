@@ -47,7 +47,7 @@ from core.making.design import (
     with_an_icon,
     with_every_ask,
 )
-from core.making.kits import SIDE
+from core.making.kits import ONWARD, SIDE
 from core.making.many_ways import FORCED, SORTS
 from core.making.many_ways import made as made_with
 from core.making.pieces import bundle, calls, catalogue, near, pieces, used_in, with_needs
@@ -334,7 +334,10 @@ class _Maker:
             if not wrong:
                 break
             self.work.trouble("The design is not whole: " + "; ".join(wrong))
-        if best is not None and best.kind == "game" and SIDE in best.pieces and not best.course:
+        # How it is played is read from what was asked, as the design has it; that a game played onward along land is built on the
+        # side kit is the system's. LIVE 30 November 2026 a fox's run was designed as "a side-scrolling runner", and was written by
+        # hand from scene, bodies and camera, for nothing chose the kit.
+        if best is not None and best.kind == "game" and (best.played == ONWARD or SIDE in best.pieces) and not best.course:
             best = await self._on_the_side_kit(best)
         if best is not None:
             self.design = best
@@ -385,8 +388,12 @@ class _Maker:
 
         self.work.step("Asking her library, the web and her own model what is worth knowing")
         try:
-            # What is looked up is what was asked for, in its own words: her model writes none of it, and advises once.
-            consulted = await consult(questions_of([self.asked]), write=self.write, advice_on=about)
+            # What is looked up is each part of what was asked for, read by its grammar (core/making/inquiry.py): her model writes none
+            # of it, and advises once. Bryan, 30 November 2026, of a search that was the whole request pasted in: "not breaking the
+            # request down into parts".
+            from core.making.inquiry import of_a_request
+
+            consulted = await consult(of_a_request(self.asked) or questions_of([self.asked]), write=self.write, advice_on=about)
         except (OSError, RuntimeError, ValueError, TypeError) as why:
             self.work.trouble(f"Her sources could not be asked ({type(why).__name__}).")
             return ""
@@ -395,10 +402,53 @@ class _Maker:
             self.work.happened("consulted", asked=consulted.asked, said=[{"question": s.question, "source": s.source, "where": s.where, "text": s.text} for s in consulted.said])
         return f"\n{consulted.reading()}\n" if consulted.said else ""
 
+    def _questions_where_it_is_stuck(self, failing: Result, helped: list[str]) -> list[Any]:
+        """What to ask where a mend has gained nothing, worked out from what failed (core/making/inquiry.py): what broke, in the
+        engine's own words; how the rule is built, read by its grammar; how each call of the function the fault likeliest is in is
+        used, with an example; and what helped with failures like it. Bryan, 30 November 2026: "reasking at moments where she gets
+        stuck ... asking for bits of code", and none of it model driven."""
+        from core.making.consulting import questions_of
+        from core.making.inquiry import of_a_break, of_a_rule, of_its_calls
+
+        assert self.design is not None
+        written_in = self.language().name if self.design.kind == "tool" else "JavaScript"
+        likeliest = where_the_fault_is(self.trial)
+        at = likeliest[0][0] if likeliest else ""
+        asked = [*(of_a_break(failing.why, function=at.removeprefix(BEFORE), written_in=written_in) if failing.broke else []),
+                 *of_a_rule(rule_of(failing.name), kind=self.design.kind, genre=self._genre(), written_in=written_in),
+                 *(of_its_calls(self.parts.functions[at], ours=self.parts.functions, written_in=written_in) if at in self.parts.functions else []),
+                 *questions_of([], helped=helped, written_in=written_in)]
+        return asked or questions_of([rule_of(failing.name), failing.why.split(";", 1)[0]], written_in=written_in)
+
+    def _genre(self) -> str:
+        """What kind of thing of its kind it is, where the system knows: a game on the side kit is a side-scrolling game."""
+        return "side-scrolling game" if self.design is not None and self.design.course else ""
+
+    async def _how_to_build(self, rules: list[str]) -> str:
+        """Before the rules of a layer are written, how each is built, asked of the web and her library: read from what each rule
+        says is done (core/making/inquiry.py), and given as advice beside what is asked."""
+        from core.making.consulting import consult
+        from core.making.inquiry import of_a_rule
+
+        assert self.design is not None
+        written_in = self.language().name if self.design.kind == "tool" else "JavaScript"
+        asked = [q for rule in rules for q in of_a_rule(rule, kind=self.design.kind, genre=self._genre(), written_in=written_in)]
+        if not asked:
+            return ""
+        self.work.step("Asking the web and her library how each of these is built: " + "; ".join(rules)[:120])
+        try:
+            consulted = await consult(asked, write=self.write)
+        except (OSError, RuntimeError, ValueError, TypeError) as why:
+            self.work.trouble(f"Her sources could not be asked ({type(why).__name__}).")
+            return ""
+        if consulted.said:
+            self.work.happened("consulted", asked=consulted.asked, said=[{"question": s.question, "source": s.source, "where": s.where, "text": s.text} for s in consulted.said])
+        return f"\n{consulted.reading()}\n" if consulted.said else ""
+
     async def _what_her_sources_say_of(self, failing: Result) -> str:
         """Where a mend has gained nothing, what her sources say of what still fails, asked once for each thing: how it is
         worked out, what it is called, how others did it."""
-        from core.making.consulting import consult, questions_of
+        from core.making.consulting import consult
 
         assert self.design is not None
         rule = rule_of(failing.name)
@@ -408,11 +458,7 @@ class _Maker:
         about = f"Making {self.design.name}: {self.design.about}\nThis of it is not so yet, and mends have not made it so: {rule}\nWhy, as trying it shows: {failing.why[:400]}"
         helped = await asyncio.to_thread(get_kept().questions_like, self.design.kind, f"{failing.name}: {failing.why}")
         try:
-            # Looked up by the rule as written and what the check said first, and by what helped with failures like it: what to ask
-            # is worked out from what failed, and not written by her model.
-            first = failing.why.split(";", 1)[0]
-            written_in = self.language().name if self.design.kind == "tool" else "JavaScript"
-            consulted = await consult(questions_of([rule, first], helped=helped, written_in=written_in), write=self.write, advice_on=about)
+            consulted = await consult(self._questions_where_it_is_stuck(failing, helped), write=self.write, advice_on=about)
         except (OSError, RuntimeError, ValueError, TypeError) as why:
             self.work.trouble(f"Her sources could not be asked ({type(why).__name__}).")
             consulted = None
@@ -870,6 +916,7 @@ class _Maker:
         # are the names it is to have. Measured over three makings on 28 November 2026, nine tenths of their time went to
         # mending, much of it what was written with names its tests did not use, for the tests had been written and never shown.
         first += self._its_tests(rules)
+        first += await self._how_to_build(rules)
         functions = "initial, update, score, over and hud" if design.kind == "game" else "initial and update"
         earlier = await asyncio.to_thread(functions_like, design.functions, self.folder.parent, kind=design.kind, but=self.folder)
         if earlier:

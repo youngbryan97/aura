@@ -22,7 +22,7 @@ from core.understanding.workbench import Work
 
 logger = logging.getLogger("Making.Pictures")
 
-__all__ = ["as_data", "by_her", "colour_word", "icon_at", "paint", "taken_from_its_ground", "there_are"]
+__all__ = ["as_data", "by_her", "colour_word", "icon_at", "its_own", "paint", "taken_from_its_ground", "there_are"]
 
 #: Paint: (what is seen, width, height, seed) -> the file it is in, or None.
 Paints = Callable[[str, int, int, int], Awaitable[Path | None]]
@@ -57,8 +57,61 @@ def colour_word(colour: str) -> str:
     return min(_COLOURS, key=lambda name: sum((a - b) ** 2 for a, b in zip(rgb, _COLOURS[name], strict=True)))
 
 
+#: The ways a phrase hangs on a sentence: "near the lighthouse", "and a few moored boats", "illuminating boats as they approach" can
+#: go and leave the sentence whole; "when the hedgehog crosses it" (advcl) cannot, for the rest of its sentence is about it.
+_A_PHRASE = {"prep", "advcl", "relcl", "acl", "conj", "npadvmod", "appos", "agent"}
+
+
+def its_own(picture: Picture, design: Design) -> str:
+    """What a picture shows, without what brings another of the program's pictures into it: a painter paints everything it is told
+    of. The phrase that names the other thing goes, read by the sentence's grammar; a sentence goes where the other thing is what
+    it is about. LIVE 30 November 2026 Hillside's puddle was described "A small, blue puddle with a ripple effect. It is slightly
+    transparent. When the hedgehog crosses it, it splashes", and was painted with a hedgehog sitting in it."""
+    from core.language.english_grammar import parse
+
+    others = {p.name.lower() for p in design.pictures if p.name != picture.name and p.kind != "icon"}
+    if not others:
+        return picture.shows
+    doc = parse(picture.shows)
+    if doc is None:
+        # Where its grammar is not to be had, the sentences that do not name another thing, the first of them kept whatever it names.
+        sentences = [x for x in re.split(r"(?<=[.!?])\s+", picture.shows.strip()) if x]
+        kept = sentences[:1] + [x for x in sentences[1:] if not any(re.search(rf"\b{re.escape(n)}s?\b", x.lower()) for n in others)]
+        return " ".join(kept) or picture.name
+    out = []
+    for sent in doc.sents:
+        gone: set[int] = set()
+        about_another = False
+        for t in sent:
+            if t.lemma_.lower() not in others and t.text.lower() not in others:
+                continue
+            at = t
+            while at.dep_ not in _A_PHRASE and at.head.i != at.i and at.head.i != sent.root.i:
+                at = at.head
+            # A clause that says when the rest is so ("when the hedgehog crosses it, it splashes") is what the rest is about.
+            if at.dep_ in _A_PHRASE and at.dep_ != "advcl" and at.i != sent.root.i:
+                # What is left bare when it goes goes with it: "emanating" once "from the lighthouse" is gone.
+                while at.head.dep_ in _A_PHRASE and at.head.i != sent.root.i and all(
+                        c.i == at.i or c.dep_ in {"punct", "cc"} for c in at.head.children):
+                    at = at.head
+                gone |= {w.i for w in at.subtree}
+                # The word that joined it goes with it: the "and" before "a few moored boats", the comma before "emanating".
+                first = min(w.i for w in at.subtree)
+                gone |= {c.i for c in at.head.children if c.dep_ in {"cc", "punct"} and first - 2 <= c.i < first}
+            else:
+                about_another = True
+        if about_another:
+            continue
+        words = "".join(w.text_with_ws for w in sent if w.i not in gone).strip().lstrip(",; ")
+        words = re.sub(r"\s+([,.;!?])", r"\1", re.sub(r",\s*([.;!?])", r"\1", words))
+        if words.strip(" ,.;"):
+            out.append(words if words[-1] in ".!?" else words + ".")
+    return " ".join(out) or picture.name
+
+
 def _seen(picture: Picture, design: Design) -> str:
-    """What is asked of her painter for a picture: what it shows, and the manner of its kind, in the design's own colours."""
+    """What is asked of her painter for a picture: what it shows (its_own), and the manner of its kind, in the design's own colours."""
+    picture = picture.model_copy(update={"shows": its_own(picture, design)}) if picture.kind != "icon" else picture
     colours = list(dict.fromkeys(w for w in map(colour_word, [design.look.accent, *design.look.palette[:3]]) if w))
     in_them = f", {' and '.join(colours[:2])}" if colours else ""
     if picture.kind == "icon":

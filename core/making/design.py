@@ -81,6 +81,8 @@ class Design(BaseModel):
     scored: str = Field("", description="for a game, what is counted; empty where nothing is")
     moves_by_itself: bool = Field(False, description="for an app, whether time passing changes it (a timer, a simulation)")
     pieces: list[str] = Field(default_factory=list, max_length=14, description="the pieces it is made from, by name")
+    played: Literal["", "onward along land, seen from the side", "about a space, seen from above", "between platforms, seen from the side",
+                    "on a board, a grid or cards", "something else"] = Field("", description="for a game, how it is played: a figure going onward along land seen from the side (running, rolling, riding, flying low); one moving about a space seen from above; one jumping between platforms; a board, grid or cards; or something else")
     look: Look = Field(default_factory=Look)
     pictures: list[Picture] = Field(default_factory=list, max_length=6, description="the pictures to be painted for it: its icon, and for a game what is behind it and what is seen most")
     #: For a game built on a kit (core/making/kits.py), what the kit is given. Worked out after the design and never asked for in it,

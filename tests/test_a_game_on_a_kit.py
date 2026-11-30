@@ -11,7 +11,15 @@ import asyncio
 
 from core.making import maker
 from core.making.design import Design, Picture, Rule
-from core.making.kits import SIDE, SideCourse, SidePlayer, SideThing, side_controls, side_course, side_program
+from core.making.kits import (
+    SIDE,
+    SideCourse,
+    SidePlayer,
+    SideThing,
+    side_controls,
+    side_course,
+    side_program,
+)
 from core.making.trying import page_of, try_page
 from core.understanding.workbench import Work
 from tests.test_making_programs import _in_a_browser
@@ -30,7 +38,7 @@ def _hillside() -> Design:
 
 def test_a_course_is_what_the_kit_takes_and_the_program_is_written_from_it():
     data = side_course(_COURSE)
-    assert data["backdrop"] == {"sky": "day"} and data["things"][0]["picture"] == "apple" and data["player"]["picture"] == "hedgehog"
+    assert data["backdrop"] == {"sky": "day", "scenery": "hills"} and data["things"][0]["picture"] == "apple" and data["player"]["picture"] == "hedgehog"
     assert side_controls(data) == [{"input": "Space", "does": "jumps (ArrowUp too)"}, {"input": "ArrowLeft", "does": "brakes (ArrowDown too)"}]
     program = side_program(data)
     assert set(program) == {"initial", "course", "update", "draw", "score", "over", "hud"} and '"Apples"' in program["course"]
@@ -71,3 +79,35 @@ def test_without_a_course_the_game_is_made_as_before(tmp_path):
     made = maker._Maker("x", ask=ask, write=None, work=Work("w", "x"), folder=tmp_path, browser=object())
     design = _hillside()
     assert asyncio.run(made._on_the_side_kit(design)) is design
+
+
+def test_a_game_played_onward_along_land_is_put_on_the_kit_by_the_system_whatever_pieces_her_model_named(tmp_path, monkeypatch):
+    """LIVE 30 November 2026 a fox's run was designed as "a side-scrolling runner" from scene, bodies and camera, and written by hand,
+    for nothing chose the kit. How it is played is a closed choice in its design, and that one played onward along land is built on
+    the side kit is the system's."""
+    from core.making.design import Asked
+    from core.making.kits import ONWARD
+
+    fox = Design(name="Fox Run", kind="game", about="A fox runs through a forest for acorns.", played=ONWARD, pieces=["scene", "bodies"],
+                 rules=[Rule(says="the fox jumps over logs"), Rule(says="the fox collects acorns")],
+                 pictures=[Picture(name="icon", kind="icon", shows="a fox"), Picture(name="fox", kind="thing", shows="a fox")])
+    above = fox.model_copy(update={"played": "about a space, seen from above", "name": "Fox Walk"})
+
+    for design, on_it in ((fox, True), (above, False)):
+        async def ask(prompt, shape, _room, design=design):
+            return Asked(asks=["a fox game"]) if shape is Asked else design.model_copy(deep=True) if shape is Design else None
+
+        put = []
+
+        async def on_the_kit(self, d, put=put):
+            put.append(d.name)
+            return d.model_copy(update={"pieces": [SIDE], "course": {"length": 1}})
+
+        async def nothing(self, _about):
+            return ""
+
+        monkeypatch.setattr(maker._Maker, "_on_the_side_kit", on_the_kit)
+        monkeypatch.setattr(maker._Maker, "_what_her_sources_say", nothing)
+        made = maker._Maker("a fox game", ask=ask, write=None, work=Work("w", "fox"), folder=tmp_path, browser=object())
+        got = asyncio.run(made.designed())
+        assert (put == [design.name]) is on_it and (got.pieces == [SIDE]) is on_it, (design.played, put, got.pieces)

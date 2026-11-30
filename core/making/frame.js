@@ -27,7 +27,7 @@ const Frame = (() => {
 
   let live = false, muted = false;
   const played = [];
-  function play(name) { if (live) { if (!muted) sound(name); } else played.push(String(name)); }
+  function play(name, pitch) { if (live) { if (!muted) sound(name, pitch); } else played.push(String(name)); }
 
   // Who is told of each state a test comes to, where somebody asks.
   let watching = null;
@@ -69,16 +69,21 @@ const Frame = (() => {
   let audio = null;
   const VOICES = { blip: [660, 0.06, "square", 0.05], pick: [880, 0.12, "triangle", 0.12, 1320], hit: [140, 0.16, "sawtooth", 0.12, 70],
     win: [523, 0.5, "triangle", 0.14, 1046], lose: [300, 0.6, "sawtooth", 0.1, 80], step: [220, 0.03, "square", 0.03],
-    shoot: [980, 0.1, "square", 0.06, 300], jump: [300, 0.18, "square", 0.07, 720], bell: [1046, 0.9, "sine", 0.16], tick: [1400, 0.03, "sine", 0.05] };
-  function sound(name) {
-    const voice = VOICES[name] || VOICES.blip;
+    shoot: [980, 0.1, "square", 0.06, 300], jump: [300, 0.18, "square", 0.07, 720], bell: [1046, 0.9, "sine", 0.16], tick: [1400, 0.03, "sine", 0.05],
+    // Two notes, the second a fifth above and just after: what a thing taken sounds like.
+    chime: [[1318, 0.12, "sine", 0.09], [1976, 0.26, "sine", 0.08, 0, 0.07], [3952, 0.1, "sine", 0.02, 0, 0.07]] };
+  function sound(name, pitch) {
+    const voice = VOICES[name] || VOICES.blip, k = pitch > 0 ? pitch : 1;
     try {
       audio = audio || new (window.AudioContext || window.webkitAudioContext)();
-      const o = audio.createOscillator(), g = audio.createGain(), at = audio.currentTime;
-      o.type = voice[2]; o.frequency.setValueAtTime(voice[0], at);
-      if (voice[4]) o.frequency.exponentialRampToValueAtTime(voice[4], at + voice[1]);
-      g.gain.setValueAtTime(voice[3], at); g.gain.exponentialRampToValueAtTime(0.0001, at + voice[1]);
-      o.connect(g).connect(audio.destination); o.start(at); o.stop(at + voice[1] + 0.02);
+      // A voice is a note, or notes each with how long after the first it begins.
+      for (const note of Array.isArray(voice[0]) ? voice : [voice]) {
+        const o = audio.createOscillator(), g = audio.createGain(), at = audio.currentTime + (note[5] || 0);
+        o.type = note[2]; o.frequency.setValueAtTime(note[0] * k, at);
+        if (note[4]) o.frequency.exponentialRampToValueAtTime(note[4] * k, at + note[1]);
+        g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(note[3], at + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, at + note[1]);
+        o.connect(g).connect(audio.destination); o.start(at); o.stop(at + note[1] + 0.02);
+      }
     } catch (e) { /* a window with no sound is a window with no sound */ }
   }
 
@@ -103,7 +108,7 @@ const Frame = (() => {
       wedge(x, y, r, from, to, color, o) { opt({ color, ...o }); const f = ctx.createRadialGradient(x, y, 0, x, y, Math.max(1, r)); f.addColorStop(0, color); f.addColorStop(1, "rgba(0,0,0,0)"); ctx.fillStyle = o && o.solid ? color : f; ctx.beginPath(); ctx.moveTo(x, y); ctx.arc(x, y, Math.max(0, r), from, to); ctx.closePath(); ctx.fill(); ctx.shadowBlur = 0; ctx.globalAlpha = 1; },
       text(words, x, y, o) { if (typeof words === "number" && typeof y === "string") [words, x, y] = [y, words, x]; o = o || {}; opt({ ...o }); ctx.fillStyle = o.color || "#fff"; ctx.font = `${o.weight || 600} ${o.size || 20}px ${o.font || "ui-rounded, -apple-system, 'SF Pro Rounded', system-ui, sans-serif"}`; ctx.textAlign = o.align || "left"; ctx.textBaseline = o.base || "middle"; ctx.fillText(String(words), x, y); ctx.shadowBlur = 0; ctx.globalAlpha = 1; },
       // What she painted for it, by its name; where there is no such picture, the figure of that name, or a plain shape.
-      picture(name, x, y, o) { o = o || {}; const img = painted(name), size = o.size || 40; if (img) { const k = size / Math.max(img.naturalWidth, img.naturalHeight), w = img.naturalWidth * k, h = img.naturalHeight * k; ctx.save(); ctx.translate(x, y); if (o.turn) ctx.rotate(o.turn); if (o.flip) ctx.scale(-1, 1); if (o.alpha != null) ctx.globalAlpha = Math.max(0, Math.min(1, o.alpha)); ctx.drawImage(img, -w / 2, -h / 2, w, h); ctx.restore(); return; } if (typeof figures !== "undefined" && figures.all[name]) return figures.draw(g, name, x, y, { ...o, t: g.t }); g.ellipse(x, y, size / 2, size / 3, "rgba(0,0,0,0.16)", { alpha: o.alpha }); },
+      picture(name, x, y, o) { o = o || {}; const img = painted(name), size = o.size || 40; if (img) { const k = size / Math.max(img.naturalWidth, img.naturalHeight), w = img.naturalWidth * k, h = img.naturalHeight * k; ctx.save(); ctx.translate(x, y); if (o.turn) ctx.rotate(o.turn); if (o.flip) ctx.scale(-1, 1); if (o.alpha != null) ctx.globalAlpha = Math.max(0, Math.min(1, o.alpha)); ctx.drawImage(img, -w / 2, -h / 2, w, h); ctx.restore(); return; } if (typeof figures !== "undefined" && figures.all[name]) return figures.draw(g, name, x, y, { ...o, t: o.t != null ? o.t : g.t }); g.ellipse(x, y, size / 2, size / 3, "rgba(0,0,0,0.16)", { alpha: o.alpha }); },
       backdrop(name, o) { o = o || {}; const img = painted(name); g.screen(() => { if (!img) return g.sky("#26304a", "#8593b5"); const k = Math.max(W / img.naturalWidth, H / img.naturalHeight), w = img.naturalWidth * k, h = img.naturalHeight * k, off = (((o.scroll || 0) % (2 * w)) + 2 * w) % (2 * w); ctx.globalAlpha = o.alpha != null ? o.alpha : 1; if (o.vertical) { const by = (((o.scroll || 0) % (2 * h)) + 2 * h) % (2 * h); for (let i = 0; i * h - by < H; i++) { const top = i * h - by; if (top + h < 0) continue; if (i % 2) { ctx.save(); ctx.translate((W - w) / 2, top + h); ctx.scale(1, -1); ctx.drawImage(img, 0, 0, w, h); ctx.restore(); } else ctx.drawImage(img, (W - w) / 2, top, w, h); } ctx.globalAlpha = 1; return; } for (let i = 0; i * w - off < W; i++) { const left = i * w - off; if (left + w < 0) continue; if (i % 2) { ctx.save(); ctx.translate(left + w, (H - h) / 2); ctx.scale(-1, 1); ctx.drawImage(img, 0, 0, w, h); ctx.restore(); } else ctx.drawImage(img, left, (H - h) / 2, w, h); } ctx.globalAlpha = 1; }); },
       at(x, y, turn, draw) { ctx.save(); ctx.translate(x, y); if (turn) ctx.rotate(turn); draw(drawn); ctx.restore(); } };
     // What the pen does not name is the canvas's own, as a canvas is drawn on anywhere: g.fillRect(...), g.fillStyle = ...
@@ -728,9 +733,9 @@ const Frame = (() => {
       // one for a dish, and its tests asked for "Guest Name" and "Dish Name".
       // An icon says what something is beside its words, or marks something that is used; shown alone it says nothing. LIVE 28 November
       // 2026 a run tracker set a column of three arrows between this week and last, beside no figure and on nothing that could be pressed.
-      // A button says what it does in words, or by its hint: one that is only a mark ("☆", "×", "→") says nothing to whoever cannot
+      // A button says what it does in words, or by its hint: one that is only a mark (a star, a cross, an arrow) says nothing to whoever cannot
       // see it, and nothing to a test that asks for it by what it does (WCAG 2.1, 2.4.6 and 4.1.2). LIVE 29 November 2026 a
-      // watchlist's five stars were five buttons called "☆", and its tests asked for "Stars".
+      // watchlist's five stars were five buttons called by a star mark, and its tests asked for "Stars".
       check("each button says what it does in words", () => { const bare = new Set();
         const look = (s) => { for (const n of every(shown(s))) if (n.props.do && !n.props.title && !n.props["aria-label"] && !/[\p{L}\p{N}]/u.test(words(n))) bare.add(words(n) || "(nothing)"); };
         for (let sd = 1; sd <= 2; sd++) { seed = sd; let s = P.initial(); for (let i = 0; i < 20; i++) { look(s); s = fill(s, sd + i); s = act(s); } }

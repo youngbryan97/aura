@@ -370,7 +370,7 @@ def test_what_its_code_says_as_written_is_read_once_for_each_version_of_it(tmp_p
 
 
 def test_a_button_that_is_only_a_mark_is_told_to_say_what_it_does(tmp_path):
-    """LIVE 29 November 2026 a watchlist's five stars were five buttons called "☆", and its tests asked for "Stars"."""
+    """LIVE 29 November 2026 a watchlist's five stars were five buttons called by a star mark, and its tests asked for "Stars"."""
     from core.making.trying import page_of, try_page
 
     api = pytest.importorskip("playwright.async_api")

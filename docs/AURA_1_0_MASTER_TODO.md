@@ -8914,6 +8914,20 @@ needs her 27B free (her app down, or her app's own influence trials).
       works out its state in its page. Hillside on it: 25 lines of course, every check of a game holding, and played well
       it scores 190 where it scored nothing. Next: her art made to one style and looked at (the puddle), kits for the other
       kinds of game, and a design system for apps.
+    - 30 November, 15:00, Bryan, of a fox game built live: "some of the items arent grabbable. gameplay overall is kinda
+      bland. fox itself doesnt have running animation. the boxes you jump over arent interesting and kinda blend in ... maybe
+      some kind of chime when you grab an item? ... i want the overall capability to encompass items SUCH AS those things."
+      Its design had not chosen the kit, so it was written by hand. How a game is played is now a closed choice in its
+      design, and the system puts one played onward along land on the side kit whatever pieces her model named. The kit
+      now places what is to be had along the arc of a jump over each thing that harms, so each can be taken; sizes what
+      harms by how far a jump carries, so each can be cleared; rolls some of it toward the player; runs the figure with
+      a stride and dust at each footfall; rims and shadows what harms and glows what is to be had; and keeps a streak that
+      multiplies what is taken, with a chime that rises with it. Her sources are asked what the moment calls for, worked
+      out by grammar and by the engine's own words (`core/making/inquiry.py`): a request is broken into each thing asked
+      of what is asked for, a rule is asked as how its doing is built, a break as what those words mean and how the call
+      is used, and where a mend gained nothing, how each call of the likeliest function is used. Her model is asked once
+      per consult, for advice, labelled as a view to weigh. A picture is painted from what it shows of itself, read by its
+      grammar: Hillside's puddle no longer has "When the hedgehog crosses it, it splashes" in what its painter is told.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her

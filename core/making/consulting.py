@@ -23,6 +23,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from core.runtime.errors import record_degradation
+
 __all__ = ["ANSWERS", "AQuestion", "Consulted", "Said", "answering", "consult", "nearest_answers", "questions_of"]
 
 logger = logging.getLogger("Making.Consulting")
@@ -128,28 +130,30 @@ class AQuestion(BaseModel):
 SEARCH_WORDS = 12
 
 
-def questions_of(said: Sequence[str], *, helped: Sequence[str] = (), written_in: str = "") -> list[AQuestion]:
-    """What to ask her sources, built from what there is: each thing said (the request, a rule as written, what a failing check
-    said first), then each question on record whose answers went into a mend that was kept, of failures like this one. Each is
-    looked up by its own first words and the language the program is written in. None of it is written by her model."""
-    out: list[AQuestion] = []
-    for text in [*said, *helped]:
-        question = " ".join(str(text or "").split())[:240]
-        if not question or question in {q.question for q in out}:
-            continue
-        words = " ".join(question.rstrip(".?!").split()[:SEARCH_WORDS])
-        out.append(AQuestion(question=question, search=f"{words} {written_in}".strip()))
+def questions_of(said: Sequence[str], *, helped: Sequence[str] = (), written_in: str = "") -> list[Any]:
+    """What to ask her sources, built from what there is: each thing said (a rule as written, what a failing check said first) as
+    how to build it, then each question on record whose answers went into a mend that was kept, of failures like this one. None
+    of it is written by her model (core/making/inquiry.py builds the rest)."""
+    from core.making.inquiry import Question, searched_as
+
+    out: list[Any] = []
+    for intent, texts in (("how to build it", said), ("asked before", helped)):
+        for text in texts:
+            question = " ".join(str(text or "").split())[:240]
+            if question and question not in {q.asked for q in out}:
+                out.append(Question(intent, question, searched_as(question.rstrip(".?!"), written_in), ("web", "library")))
     return out[:QUESTIONS]
 
 
 @dataclass(frozen=True)
 class Said:
-    """One answer, and where it came from."""
+    """One answer, and where it came from, and what the question it answers was for."""
 
     question: str
     source: Literal["library", "web", "her model"]
     where: str
     text: str
+    intent: str = ""
 
 
 @dataclass
@@ -162,13 +166,15 @@ class Consulted:
         if not self.said:
             return ""
         lines = ["What her sources say, which is advice to weigh and not what is so of it:"]
-        for question in self.asked:
-            answers = [s for s in self.said if s.question == question]
-            if answers:
-                lines.append(f"\n{question}")
-                lines += [f"- {s.source}, {s.where}: {s.text}" for s in answers]
+        for intent in dict.fromkeys(s.intent for s in self.said if s.source != "her model"):
+            lines.append(f"\n{intent.capitalize() if intent else 'Asked'}:")
+            for question in self.asked:
+                answers = [s for s in self.said if s.question == question and s.intent == intent and s.source != "her model"]
+                if answers:
+                    lines.append(f"{question}")
+                    lines += [f"- {s.source}, {s.where}: {s.text}" for s in answers]
         advice = [s for s in self.said if s.source == "her model"]
-        lines += [f"\nWhat her own model would advise, not looked up: {s.text}" for s in advice]
+        lines += [f"\nWhat her own model would advise{' of ' + s.question if s.question else ''}, not looked up, a view to weigh: {s.text}" for s in advice]
         return "\n".join(lines)
 
 
@@ -198,21 +204,27 @@ async def the_web(queries: Sequence[str]) -> list[tuple[str, str, str, str]]:
     return [(query, url, title, around) for query in queries for url, title, around in (found.get(query) or [])[:OF_EACH]]
 
 
-async def consult(asked: Sequence[AQuestion], *, write: Write, library: Library = her_library, web: Web = the_web,
+async def consult(asked: Sequence[Any], *, write: Write, library: Library | None = None, web: Web | None = None,
                   advice_on: str = "") -> Consulted:
-    """Ask her sources the questions ``asked`` (questions_of); and, where ``advice_on`` is given, her own model what it would
-    advise of that. Nothing that does not answer holds anything up: what comes back by its time is what was said."""
-    questions = [q for q in asked if q.question.strip() and q.search.strip()][:QUESTIONS]
+    """Ask her sources the questions ``asked`` (core/making/inquiry.py), each of the sources it is for: the web and her library
+    every one meant for them, and her own model the first that is for its advice, or, where none is and ``advice_on`` is given,
+    what it would advise of that. Nothing that does not answer holds anything up: what comes back by its time is what was said."""
+    from core.making.inquiry import by_intent
+
+    # Her library and the web as they are when she asks, where she is not given others to ask.
+    library = library or her_library
+    web = web or the_web
+    questions = by_intent([q for q in asked if q.asked.strip() and q.search.strip()])[:QUESTIONS]
 
     # Her library, the web and her own model are asked at once, and none waits on another: the web is pages loading and her model
     # is writing. MEASURED 29 November 2026, asked one after another they took four of the first five minutes of making a game.
     async def from_the_library() -> list[Said]:
         out: list[Said] = []
-        for q in questions:
+        for q in (q for q in questions if "library" in q.sources):
             # Looked up by the words to look it up by and by the question as it is asked, for her library is read both by its
             # words and by their meaning; what does not answer the question is left on the shelf below.
             hits: list[tuple[str, str, str]] = []
-            for words in dict.fromkeys([q.search, q.question]):
+            for words in dict.fromkeys([q.search, q.asked]):
                 try:
                     found = await asyncio.wait_for(asyncio.to_thread(library, words), timeout=LIBRARY_S)
                 except (TimeoutError, OSError, RuntimeError, ValueError) as why:
@@ -221,30 +233,49 @@ async def consult(asked: Sequence[AQuestion], *, write: Write, library: Library 
                 hits += [hit for hit in found if hit[0] not in {had[0] for had in hits}]
             # Found widely by its words, read again by meaning: what answers the question nearest is kept, and the rest is left on
             # the shelf (retrieve, then rerank).
-            best = await asyncio.to_thread(nearest_answers, q.question, [words for _title, _shelf, words in hits], OF_EACH) if hits else []
-            out += [Said(q.question, "library", f"{hits[i][0]} ({hits[i][1]})", _short(hits[i][2])) for i in best]
+            best = await asyncio.to_thread(nearest_answers, q.asked, [words for _title, _shelf, words in hits], OF_EACH) if hits else []
+            out += [Said(q.asked, "library", f"{hits[i][0]} ({hits[i][1]})", _short(hits[i][2]), q.intent) for i in best]
         return out
 
     async def from_the_web() -> list[Said]:
-        if not questions:
+        searched = [q for q in questions if "web" in q.sources]
+        if not searched:
             return []
         try:
-            found = await asyncio.wait_for(web([q.search for q in questions]), timeout=WEB_S)
+            found = await asyncio.wait_for(web([q.search for q in searched]), timeout=WEB_S)
         except (TimeoutError, OSError, RuntimeError, ValueError) as why:
             logger.info("The web was not read: %s", why)
             found = []
-        by_search = {q.search: q.question for q in questions}
-        return [Said(by_search.get(query, query), "web", f"{_short(title, 90)} <{url}>", _short(around)) for query, url, title, around in found if around.strip()]
+        by_search = {q.search: q for q in searched}
+        return [Said(by_search[query].asked if query in by_search else query, "web", f"{_short(title, 90)} <{url}>", _short(around),
+                     by_search[query].intent if query in by_search else "") for query, url, title, around in found if around.strip()]
 
     async def from_her_model() -> list[Said]:
+        mine = next((q for q in questions if "her model" in q.sources), None)
+        if mine is not None:
+            words = await write(f"{advice_on}\n\nWhat would you advise of this: {mine.asked}? Say it briefly.".strip(), 700)
+            return [Said(mine.asked, "her model", "asked", _short(words, 1600), mine.intent)] if words.strip() else []
         if not advice_on:
             return []
         words = await write(f"{advice_on}\n\nWhat would you advise, as somebody who has made many of these: what makes one feel finished and "
                             "well made, and what is easy to get wrong?", 700)
-        return [Said("", "her model", "asked", _short(words, 1600))] if words.strip() else []
+        return [Said("", "her model", "asked", _short(words, 1600), "best practice")] if words.strip() else []
 
-    library_said, web_said, model_said = await asyncio.gather(from_the_library(), from_the_web(), from_her_model())
+    # A source that fails says nothing, and holds up none of the others; and whatever is still asking when this is left is
+    # stopped, so that no page is left loading behind it. A web search left running when one of the others failed kept a browser's
+    # connection open past the end of the loop that asked, and the loop could not be closed.
+    asking = [asyncio.ensure_future(ask()) for ask in (from_the_library, from_the_web, from_her_model)]
+    try:
+        answered = await asyncio.gather(*asking, return_exceptions=True)
+    finally:
+        for task in asking:
+            if not task.done():
+                task.cancel()
+    for source, got in zip(("her library", "the web", "her model"), answered, strict=True):
+        if isinstance(got, BaseException):
+            record_degradation("making.consulting", got, action=f"{source} said nothing to this consult")
+    library_said, web_said, model_said = (got if isinstance(got, list) else [] for got in answered)
     said: list[Said] = [*library_said, *web_said, *model_said]
     logger.info("Consulted on %d question(s): %d from her library, %d from the web, %d from her model.", len(questions),
                 sum(s.source == "library" for s in said), sum(s.source == "web" for s in said), sum(s.source == "her model" for s in said))
-    return Consulted([q.question for q in questions], said)
+    return Consulted([q.asked for q in questions], said)

@@ -21,6 +21,9 @@ include_rules = [
     "+core.governance_context",
     # Her library and the web, which she consults as she makes (consulting.py): what they say is advice, read and weighed.
     "+core.knowledge.local_corpus",
+    # The grammar of English (english_grammar.py): what a request, a rule or a picture's words say is done, and to what, read
+    # by its parse (inquiry.py, pictures.py), and never by her model.
+    "+core.language.english_grammar",
     # What her encoder is asked as a question (consulting.py): whether a passage of her library answers what she asked it.
     "+core.memory.embedding_model",
     "+core.perception",

@@ -15,12 +15,13 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-__all__ = ["SIDE", "SideCourse", "side_controls", "side_course", "side_program", "what_it_begins_as"]
+__all__ = ["ONWARD", "SIDE", "SideCourse", "side_controls", "side_course", "side_program", "what_it_begins_as"]
 
 logger = logging.getLogger("Making.Kits")
 
-#: The name of the side kit among the pieces.
+#: The name of the side kit among the pieces, and how a game built on it is played (Design.played).
 SIDE = "side"
+ONWARD = "onward along land, seen from the side"
 
 
 class SideGround(BaseModel):
@@ -54,6 +55,7 @@ class SideThing(BaseModel):
     hurts: bool = Field(False, description="true where touching it harms")
     slows: float = Field(0.5, ge=0, le=1, description="where it harms, how much of its speed is left after")
     lift: float = Field(0.5, ge=0.1, le=0.9, description="for one in the air, how far up a jump it is")
+    moves: int = Field(0, ge=0, le=600, description="pixels a second it rolls or runs toward the player; 0 where it stays")
 
 
 class SideCourse(BaseModel):
@@ -62,6 +64,7 @@ class SideCourse(BaseModel):
     length: int = Field(6000, ge=1500, le=30000, description="how far it goes before it is won, in pixels")
     ground: SideGround = Field(default_factory=SideGround)
     sky: Literal["day", "dawn", "dusk", "night", "snow", "desert", "storm"] = Field("day", description="the sky over it")
+    scenery: Literal["hills", "forest"] = Field("hills", description="what stands between the far hills and the land: open hills, or a forest")
     land: SideLand = Field(default_factory=SideLand)
     player: SidePlayer
     things: list[SideThing] = Field(default_factory=list, max_length=6, description="what comes along the way: what is to be had and what harms")
@@ -71,7 +74,7 @@ class SideCourse(BaseModel):
 def side_course(course: SideCourse) -> dict[str, Any]:
     """The course as the kit takes it: a picture not painted is drawn by the figure of the name it gives, or of the thing's own name."""
     data = course.model_dump()
-    data["backdrop"] = {"sky": data.pop("sky")}
+    data["backdrop"] = {"sky": data.pop("sky"), "scenery": data.pop("scenery")}
     data["player"]["picture"] = course.player.picture or "player"
     for thing in data["things"]:
         thing["picture"] = thing["picture"] or thing["name"].lower()

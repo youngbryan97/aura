@@ -1107,6 +1107,27 @@ def _no_test_loads_a_model_of_hers_in_process(request, monkeypatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _a_program_made_in_a_test_asks_no_real_source(request, monkeypatch):
+    """A program made in a test that is not marked network or live reads no real web page and no real library.
+
+    LIVE 30 November 2026: designing a moth game in `tests/test_making_programs.py` searched the web in a real browser, for up
+    to 90 seconds each time, and where one source failed the search was left running; the loop the test had begun could not
+    be closed, and the suite stood still. A test that wants answers passes its own ``library`` and ``web`` to ``consult``.
+    """
+    if request.node.get_closest_marker("network") or request.node.get_closest_marker("live"):
+        yield
+        return
+    from core.making import consulting
+
+    async def no_page(_queries):
+        return []
+
+    monkeypatch.setattr(consulting, "the_web", no_page)
+    monkeypatch.setattr(consulting, "her_library", lambda _query: [])
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _her_words_are_not_read_by_a_model_on_disk(monkeypatch):
     """Whether a test's answer is placed by her words cannot depend on the cache.
 

@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import asyncio
 
-from core.making.consulting import AQuestion, Consulted, Said, consult, questions_of
+from core.making.consulting import Consulted, Said, consult, questions_of
+from core.making.inquiry import Question
 
 
 def _her_model():
@@ -16,8 +17,8 @@ def _her_model():
     return write, written
 
 
-QUESTIONS = [AQuestion(question=q, search=s) for q, s in [("Which foods cause the most allergies?", "common food allergens"),
-                                                          ("How is a recipe scaled?", "scaling recipe servings")]]
+QUESTIONS = [Question("how to build it", q, s, ("web", "library")) for q, s in [("Which foods cause the most allergies?", "common food allergens"),
+                                                                                ("How is a recipe scaled?", "scaling recipe servings")]]
 
 
 def test_each_question_is_asked_of_her_library_and_the_web_and_her_model_advises():
@@ -40,7 +41,7 @@ def test_each_question_is_asked_of_her_library_and_the_web_and_her_model_advises
     assert "advice to weigh and not what is so" in reading
     assert "- library, Food allergy (wikipedia): The most common are milk" in reading
     assert "- web, Scaling recipes <https://example.org/scale>: Multiply each amount" in reading
-    assert "What her own model would advise, not looked up: Make the clash plain" in reading
+    assert "What her own model would advise, not looked up, a view to weigh: Make the clash plain" in reading
     assert "dinner planner" in written[0]
 
 
@@ -57,7 +58,7 @@ def test_a_source_that_does_not_answer_holds_nothing_up(monkeypatch):
         await asyncio.sleep(5)
 
     got = asyncio.run(consult(QUESTIONS, write=write, library=library, web=web))
-    assert got.said == [] and got.reading() == "" and got.asked == [q.question for q in QUESTIONS]
+    assert got.said == [] and got.reading() == "" and got.asked == [q.asked for q in QUESTIONS]
 
 
 def test_nothing_is_looked_up_where_there_is_nothing_to_ask():
@@ -70,7 +71,7 @@ def test_what_is_asked_is_built_from_what_there_is_and_not_written_by_her_model(
     """Bryan, 30 November 2026: the system works out what to look up; "The model will hallucinate"."""
     asked = questions_of(["The list is sorted by name", "Bea should come before Cy", "The list is sorted by name"],
                          helped=["How is a list of names sorted?"], written_in="JavaScript")
-    assert [(q.question, q.search) for q in asked] == [
+    assert [(q.asked, q.search) for q in asked] == [
         ("The list is sorted by name", "The list is sorted by name JavaScript"),
         ("Bea should come before Cy", "Bea should come before Cy JavaScript"),
         ("How is a list of names sorted?", "How is a list of names sorted JavaScript")]
@@ -124,8 +125,9 @@ def test_her_design_is_written_with_what_her_sources_say(tmp_path):
         consulting_module.consult = original
     designed = [p for name, p in prompts if name == "Design"]
     assert designed and "Peanuts and shellfish are common." in designed[0] and "Show each clash beside the dish." in designed[0]
-    assert looked and looked[0] == "Make me an app for my dinner party" and not any("Engineered pieces" in q or "Tools can be written in" in q for q in looked), \
-        "her sources are asked about what was asked for, in its own words, not about what she makes things from"
+    assert looked and "dinner party" in looked[0] and looked[0] != "Make me an app for my dinner party" \
+        and not any("Engineered pieces" in q or "Tools can be written in" in q for q in looked), \
+        "her sources are asked about what was asked for, broken into what it is about, and not about what she makes things from"
     assert not any(name == "ToAsk" for name, _p in prompts), "her model writes nothing of what is looked up"
     assert any(h.get("what") == "consulted" for h in work._happened) and made.consulted is not None
 
@@ -157,9 +159,13 @@ def test_a_mend_that_gained_nothing_is_written_again_with_what_her_sources_say_o
     made.design, made.parts = _design(), maker.Parts(functions={"initial": "initial() { return {}; }"})
     made.trial = Trial()
     failing = [Result("The list is sorted by name", False, "Bea should come before Cy")]
+    from core.language.english_grammar import prewarm_english_grammar
+
+    prewarm_english_grammar()  # as her boot warms it, so no turn pays for the load
     for warm in (0.2, 0.5, 0.8):
         asyncio.run(made._a_mend(failing, warm=warm))
-    assert len(consulted) == 1 and [q.question for q in consulted[0]][:2] == ["The list is sorted by name", "Bea should come before Cy"]
+    # Asked as how the rule is built, read by its grammar, and not the rule and its failure pasted in.
+    assert len(consulted) == 1 and consulted[0][0].asked == "how to sort a list by name in a JavaScript game", [q.asked for q in consulted[0]]
     assert "Compare the names with localeCompare." not in written[0]
     assert all("Compare the names with localeCompare." in w for w in written[1:])
     steps = [row["title"] for row in made.work.seen()["happened"] if row["what"] == "step"]
