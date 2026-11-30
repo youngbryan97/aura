@@ -493,6 +493,19 @@ def get_active_governance() -> GovernanceToken | None:
     return None
 
 
+def stay_governed_for(seconds: float) -> bool:
+    """Have the scope this runs in last at least ``seconds`` from now. False where it runs in none.
+
+    It is for whoever decides how long the work in a scope may go on, and lets it go on longer. It only lengthens, what
+    has run out is not brought back, and the scope still ends for all in it when it is left.
+    """
+    token = get_active_governance()
+    if token is None:
+        return False
+    token.ttl = max(token.ttl, time.monotonic() - token.mono_timestamp + float(seconds))
+    return True
+
+
 def is_governed() -> bool:
     """Check if current execution is inside a governed context."""
     return get_active_governance() is not None

@@ -1,3 +1,4 @@
+from core.governance_context import stay_governed_for
 from core.runtime.errors import describe_error, record_degradation
 from core.runtime.still_getting_somewhere import (
     a_place_to_report_it,
@@ -50,6 +51,10 @@ class CognitiveGovernor:
             running = asyncio.ensure_future(coroutine(*args, **kwargs))
             try:
                 while True:
+                    # What it is allowed lasts past when it is asked whether it is still moving, or it would have run
+                    # out by the time it was given as long again. LIVE 29 November 2026 at 05:30:57 a game was given
+                    # longer, and its next click, in that second, was refused as made outside a governed scope.
+                    stay_governed_for(2 * budget)
                     try:
                         result = await asyncio.wait_for(
                             asyncio.shield(running), timeout=budget
