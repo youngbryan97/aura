@@ -105,7 +105,7 @@ async def _on_the_lane(asked: str, max_tokens: int, *, so_far: str = "", held: l
     if work is not None:
         work.waits("her model, which is busy with something else of hers")
     lease = await acquire_external_generation_gate_lease(owner=f"{ORIGIN}:between_turns", timeout_s=seconds,
-                                                         wait_s=min(seconds, WAITS_FOR_THE_LANE_S))
+                                                         wait_s=min(seconds, WAITS_FOR_THE_LANE_S), stands_aside=True)
     if lease is None:
         return None, ""
     if work is not None:

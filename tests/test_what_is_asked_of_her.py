@@ -414,6 +414,17 @@ def test_going_on_with_what_was_asked_is_not_asked_about(tmp_path):
     assert settled.request is request and settled.what == "on_with"
 
 
+def test_a_turn_that_likeliest_asks_for_nothing_takes_up_no_work(tmp_path):
+    """LIVE 30 November 2026: a turn read at 0.26 as going on and 0.69 as talk took up an unfinished program."""
+    ledger = RequestsOfHer(tmp_path / "r.json")
+    request = ledger.asked("Make a tide clock.", effect="program", conversation="c")
+    request.stands = CUT_SHORT
+    asked = Asked(said="You could take the boat out yourself.", effect="resume", decision="ask_first",
+                  by_effect=_p(resume=0.26, talk=0.69, program=0.05))
+    settled = settle(asked, ledger, conversation="c")
+    assert settled.request is None and settled.what == "nothing" and not settled.asked.acts
+
+
 def test_more_of_the_same_request_is_the_same_request(tmp_path):
     ledger = RequestsOfHer(tmp_path / "r.json")
     request = ledger.asked("Find me openings.", effect="found", conversation="c")

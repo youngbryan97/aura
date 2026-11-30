@@ -226,6 +226,8 @@ def _a_person_waits(*, counted_as_queue: bool = False) -> Iterator[None]:
 
 
 _LIVE_TURNS: set[str] = set()
+#: How often background work that stands aside for a turn looks whether it has ended, in seconds.
+_LOOKS_AGAIN_S = 0.25
 
 
 def a_live_turn(session: str, live: bool) -> None:
@@ -299,6 +301,31 @@ def _background_stands_aside(reason: str) -> None:
     from core.brain.llm.mlx_client import soft_cancel_active_generations
 
     soft_cancel_active_generations(reason=reason)
+
+
+async def a_place_for_background(wait_s: float) -> bool:
+    """A place at the generation gate for background work, and none while a person's turn is live: looked at again once
+    the place has come, and waited out until ``wait_s`` is gone.
+
+    What waits for the gate may have looked for somebody waiting long before. LIVE 30 November 2026, three turns of one
+    conversation were never read for what they asked, and no door to the screen opened for them. Each turn had stopped the
+    work that held her model, and what had queued behind that work took its place within the second. It read 8,700 to
+    11,400 tokens while the turn's reading waited out its 12 s.
+    """
+    from .llm_health_router import _GENERATION_GATE, _acquire_generation_gate_slot
+
+    until = time.monotonic() + max(0.0, wait_s)
+    while True:
+        while a_live_turn_is_under_way():
+            left = until - time.monotonic()
+            if left <= 0.0:
+                return False
+            await asyncio.sleep(min(_LOOKS_AGAIN_S, left))
+        if not await _acquire_generation_gate_slot(max(0.0, until - time.monotonic())):
+            return False
+        if not a_live_turn_is_under_way():
+            return True
+        _GENERATION_GATE.release()
 
 
 def a_person_is_waiting_for_her_model() -> bool:

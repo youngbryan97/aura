@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
 from core.runtime.what_this_turn_asks import Asked
-from core.understanding.effects import ABOUT_WORK_ASKED_FOR
+from core.understanding.effects import ABOUT_WORK_ASKED_FOR, TALK
 from core.understanding.requests_of_her import MET, WORKING, Request, RequestsOfHer
 from core.understanding.what_is_asked import decide
 
@@ -45,8 +45,12 @@ def settle(asked: Asked, ledger: RequestsOfHer, *, conversation: str, before: Se
     unfinished = ledger.unfinished(conversation)
     if not held:
         asked = _without(asked, "resume", "status")
-    if asked.decision == "ask_first" and asked.effect == "resume" and unfinished is not None:
-        # Going on with what was asked for and is not done is not something nobody asked for.
+    if (asked.decision == "ask_first" and asked.effect == "resume" and unfinished is not None
+            and asked.by_effect.get(TALK, 0.0) < 0.5):
+        # Going on with what was asked for and is not done is not something nobody asked for, where something likelier
+        # than not was. LIVE 30 November 2026 a turn read at 0.26 as going on, and at 0.69 as asking for nothing, took up
+        # an unfinished program it had nothing to do with. That turn was answered as that work's, and the program's
+        # writing held her model through the rest of the conversation.
         asked = replace(asked, decision="act")
     asked = _of_what_was_made(asked, held)
     if not asked.acts:

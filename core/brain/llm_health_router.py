@@ -93,6 +93,7 @@ from .llm_health_router_gate_owners import (  # noqa: F401  (re-exported: they w
     _lease_is_user_foreground,
     a_live_turn_is_under_way,
     a_person_is_waiting_for_her_model,
+    a_place_for_background,
     asks_for_a_reply,
     borrowing_the_gate,
     holding_the_gate,
@@ -324,6 +325,7 @@ async def acquire_external_generation_gate_lease(
     timeout_s: float,
     wait_s: float = 5.0,
     foreground: bool = False,
+    stands_aside: bool = False,
 ) -> int | None:
     """Admit direct resident-model work into the process-wide generation lane.
 
@@ -331,7 +333,7 @@ async def acquire_external_generation_gate_lease(
     ordinary text-generation API cannot express their worker action. They still
     must own the same process-wide lease as every routed generation so health
     probes, retries, and background work cannot overlap or misclassify them as
-    abandoned work.
+    abandoned work. ``stands_aside``: background work, given no place while a person's turn is live.
     """
 
     try:
@@ -347,8 +349,8 @@ async def acquire_external_generation_gate_lease(
         or bounded_wait < 0.0
     ):
         return None
-    acquired = await _acquire_generation_gate_slot(min(bounded_timeout, bounded_wait))
-    if not acquired:
+    place = a_place_for_background if stands_aside else _acquire_generation_gate_slot
+    if not await place(min(bounded_timeout, bounded_wait)):
         return None
     return _mark_generation_gate_acquired(
         str(owner or "external_generation"),
@@ -1913,7 +1915,7 @@ class HealthAwareLLMRouter(_CallsTheEndpoint, _DefersBackgroundWork):
         if request_is_background:
             # From inside a kernel phase the wait would hold the kernel's lock
             # (core/runtime/kernel_phase_context.py): try once, then defer.
-            acquired = await _acquire_generation_gate_slot(
+            acquired = await a_place_for_background(
                 0.0 if phase_holding_the_kernel()
                 else min(_GENERATION_GATE_WAIT_S, _BACKGROUND_GENERATION_GATE_WAIT_S)
             )
@@ -2597,6 +2599,7 @@ class HealthAwareLLMRouter(_CallsTheEndpoint, _DefersBackgroundWork):
                     if is_bg
                     else _GENERATION_GATE_WAIT_S
                 ),
+                stands_aside=is_bg,
             )
             if lease_id is None:
                 holder = _oldest_generation_gate_lease()

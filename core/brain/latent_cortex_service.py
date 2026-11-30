@@ -2765,6 +2765,7 @@ class LatentCortexService(_ReasonsDeeply, _ChecksTheReceiptEvidence, _ChecksTheR
                 ),
                 timeout_s=timeout_s + 10.0,
                 wait_s=min(5.0, timeout_s),
+                stands_aside=not foreground_request,
             )
         except (
             ImportError,

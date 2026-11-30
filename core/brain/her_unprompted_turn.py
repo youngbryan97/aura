@@ -313,7 +313,8 @@ async def _on_her_lane(messages: list[dict[str, Any]], *, origin: str, least_s: 
         _background_stands_aside(f"{origin}: she has something to say to the person here")
     with waits:
         lease = await acquire_external_generation_gate_lease(
-            owner=f"{origin}:her_own_turn", timeout_s=seconds, wait_s=max(seconds, _BACKGROUND_GENERATION_GATE_WAIT_S))
+            owner=f"{origin}:her_own_turn", timeout_s=seconds, wait_s=max(seconds, _BACKGROUND_GENERATION_GATE_WAIT_S),
+            stands_aside=True)
     if lease is None:
         logger.info("%s: her model is held for something else", origin)
         return None
