@@ -8808,6 +8808,18 @@ needs her 27B free (her app down, or her app's own influence trials).
         so the player who looks ahead never began it.
       Fence Dash, made fresh to measure this: first trial at 10 minutes with 21 of 27 holding, then 36 of 42 after 45 minutes
       of mending, before most of this was live.
+      Later that day, on the newest engine, Fence Dash stopped by itself at 38 of 40. It said it was as far as it goes as it
+      is made: going on had changed nothing, and writing it whole again was not better.
+    - 29 November, evening, Bryan: "Why are projects and tasks canceled when her model runs out when it's not even the one
+      doing a lot of this work? ... Coherence and reliability." A films app was designed four times in fifty minutes. Each
+      design was cut by its deadline at 4 to 8 tokens a second, came back as nothing, was read as her model being away, and the
+      request began again from nothing. Now:
+      - An ask whose time ran out is asked again with twice the time.
+      - An ask that finds her model away waits in its place.
+      - A program is kept as soon as it is designed, and goes on from there.
+      Tests and readings that disagree are settled by one reading of the design for all of them. Her library is searched
+      widely by words, then reread by meaning. Found on the way: her own UI left open in Claude's browser pane took 2.7 cores,
+      and her decode fell to 4 tokens a second.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her
