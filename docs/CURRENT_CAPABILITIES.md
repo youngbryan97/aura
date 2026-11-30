@@ -113,6 +113,11 @@ conversation model can use state and memory.
 | Learned vocabulary bias | At strength 0.05, the fresh trial changed 6 of 8 prompt continuations and distinguished states on 6 of 8. | The measured head and tested prompts. The matching state did not make the recorded replies more likely than a state taken from another turn. |
 | One-shot memory in decoding | On a fresh set, 79 of 80 invented facts were answered with memory and 0 without. All 24 ordinary controls stayed unchanged. | Matching stored context. The test does not establish recall after paraphrasing or inside ordinary chat history. |
 
+A read-only check of the tail of Bryan's desktop log on 30 November found
+three surface-decode records at applied and certified strength 0.5. Eight
+vocabulary-bias entries used strength 0.05. These observations cover the log
+entries sampled from that installation.
+
 [Model roster](MODEL_ROSTER.md) · [Steering evidence](evidence/F01_STEERING_ON_USER_TURNS_2026-11-10.md) ·
 [Vocabulary-bias trial](evidence/F02_ENDOGENOUS_PATHWAY_PAIRED_TRIAL_2026-11-10.md) ·
 [One-shot memory trial](evidence/F03_ONE_SHOT_MEMORY_PAIRED_TRIALS_2026-11-10.md)
