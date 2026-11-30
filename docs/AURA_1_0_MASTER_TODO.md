@@ -9155,6 +9155,12 @@ needs her 27B free (her app down, or her app's own influence trials).
     was, worse for one kind of thing than for the rest, slower than it was, and expected wrongly. What each costs her
     is told in time. Telling somebody what she found took longer than 57 seconds 0 times of 11 before how it is done
     was changed, and 10 of 10 since. Left as before.
+  - 30 November: no objective of hers could have been kept. Restarted at 06:52, at 07:00 she chose one she had measured,
+    that her tries at going on with what people ask get nowhere, and it broke off in 0.04 seconds. The ledger was written
+    outside a governed scope, which is refused where she runs and let through in a test. It is written in one now, and
+    a change that cannot be kept leaves the objective as it was. `AURA_GOVERNANCE_MODE=strict` refuses the same writes
+    offline, and six of her stores are kept and read back under it (`tests/test_what_she_keeps_is_kept_where_she_runs.py`).
+    Left as before.
 
 - [ ] F23 One mind across everything she does. Added 29 November: Bryan passed on a review of her code by ChatGPT, in 42
     points, and asked for as much of it as holds up. It read 8e155e00b and says it did not look at everything. Its
@@ -9271,6 +9277,10 @@ needs her 27B free (her app down, or her app's own influence trials).
     does in the background is put off, and nothing there gives any back. 47 GB of the machine's was free. They are let go
     now when they are idle, as her language models are, and sooner where her own memory is what puts her off
     (`tests/test_models_let_go_when_idle.py`). Left: seen live.
+  - Found on 30 November in her log of refusals, and mended: an act still moving when its time is up is given as long
+    again, and what it was allowed ran out with its first time. On 29 November at 05:30:57 a game of hers was given
+    longer, and its next click, in that second, was refused. It now lasts as long as the act is let go on, and ends
+    with it (`tests/test_work_that_is_moving_is_not_stuck.py`). Left: seen live.
   - Found on 30 November, and open: what her encoder reads live is not what is tested, since until it is loaded the same
     questions are read by their words. "Any news today?" is about the world now by its words and is not with her encoder,
     so live it is not looked up. Of 24 invented questions about the world now, 14 are read so, and of 28 that are not,
