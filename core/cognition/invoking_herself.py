@@ -53,6 +53,9 @@ class Concern:
     task: str = ""
     situation: Mapping[str, Any] = field(default_factory=dict)
     has_s: float = 60.0
+    #: Whether its words are somebody's, or hers to somebody. She thinks with them whole. Her log and her stream, which
+    #: are kept and read outside the conversation, are told only what sort of concern it is.
+    private: bool = False
 
 
 @dataclass(frozen=True)
@@ -206,7 +209,8 @@ async def invoked(concern: Concern, *, offered: tuple[AWay, ...] = (),
         return None
     if say is not None:
         say(f"{concern.kind[:1].upper()}{concern.kind[1:]}, so I'm turning to {way.name}.")
-    logger.info("she turns to %s for %s (%s); %.0f s to spare", way.name, concern.kind, concern.what[:160], left)
+    logger.info("she turns to %s for %s%s; %.0f s to spare", way.name, concern.kind,
+                "" if concern.private else f" ({concern.what[:160]})", left)
     started = time.monotonic()
     try:
         found = await asyncio.wait_for(way.invoke(concern), timeout=left)
@@ -265,8 +269,10 @@ def _publish(concern: Concern, way: str, found: Any) -> None:
     from core.cognition.a_decision_asked_of_her_mind import _publish as into_the_stream
 
     into_the_stream("invoking_herself", {"schema": "aura.invoked_herself.v1", "task": concern.task,
-                                         "concern": concern.kind, "what": concern.what[:300], "way": way,
-                                         "found": str(found)[:400]}, f"turned to {way}")
+                                         "concern": concern.kind, "way": way,
+                                         # What she found of somebody's words can carry them.
+                                         **({} if concern.private else {"what": concern.what[:300], "found": str(found)[:400]})},
+                    f"turned to {way}")
 
 
 # ── how her whole mind weighs her ways ──────────────────────────────────────────────────────────────────────────────

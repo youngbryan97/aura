@@ -122,8 +122,12 @@ async def think_over(concern: Concern, offered: tuple[AWay, ...] = (), *, situat
         helped_before=tuple(helped), at=time.time(), situation=situation[:400])
     _PLANS[concern.task] = plan
     said = plan.says()
-    logger.info("her plan of %s: %s", concern.task, said[:600])
-    _publish(plan)
+    if concern.private:
+        # Her plan of a conversation can carry its words (core/cognition/invoking_herself.Concern.private).
+        logger.info("her plan of %s is made: %d step(s), %d way(s) she may need", concern.task, len(plan.steps), len(plan.needs))
+    else:
+        logger.info("her plan of %s: %s", concern.task, said[:600])
+        _publish(plan)
     if say is not None and said:
         say(said)
     return plan
