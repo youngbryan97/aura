@@ -14,12 +14,23 @@ typed spec, and the runtime solves it.
 
 Nothing here knows about squares or pieces. A game is variables with bounds,
 moves that change them, and a rule about who loses when nobody can move.
+
+A theorem is tried first (core/reasoning/pile_games.py), and the positions are
+gone through where none decides it. Where a game is small enough to go through
+as well, both are done, and nothing is said unless they agree.
 """
 
 from __future__ import annotations
 
+import logging
+from array import array
+from collections import deque
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from functools import lru_cache
+
+from core.reasoning.pile_games import ByTheory, Pile, Take, decided_by_theory
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "Variable",
@@ -32,6 +43,12 @@ __all__ = [
 
 #: A game bigger than this is not one a chat turn should enumerate.
 _MAX_STATES = 2_000_000
+#: The most that is gone through: the positions, times the sizes the moves come in. Here on 29 November 2026 this much
+#: took 7.8 s, 8.1 s and 10.6 s in games of two numbers, one and six, and 404 MB at most. The positions alone let through
+#: a pile of 2,000,000 with one to a thousand taken, which is hours.
+_MOST_GONE_THROUGH = 6_000_000
+#: How much is gone through to check what a theorem says: 60,000 took 0.08 s here on 29 November 2026.
+_CHECKED_BOTH_WAYS = 60_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,7 +98,16 @@ class GameSpec:
             total *= max(0, high - low + 1)
         return total
 
+    def to_go_through(self) -> int:
+        """How much there is to go through: the positions, times the sizes the moves come in."""
+        return self.size() * sum(len(_steps(self, move)) for move in self.moves)
+
+    def is_too_large(self) -> bool:
+        """Whether it is more than may be gone through. A theorem may still decide it."""
+        return self.size() > _MAX_STATES or self.to_go_through() > _MOST_GONE_THROUGH
+
     def problems(self) -> tuple[str, ...]:
+        """What makes no sense in it, and none where it is a game, however large."""
         found: list[str] = []
         names = {item.name for item in self.variables}
         if not self.variables:
@@ -102,8 +128,6 @@ class GameSpec:
                 found.append(f"move {move.name} has an impossible step range")
         if not self.moves:
             found.append("the game has no moves")
-        if self.size() > _MAX_STATES:
-            found.append(f"the game has {self.size()} positions, too many to enumerate")
         return tuple(dict.fromkeys(found))
 
 
@@ -116,6 +140,11 @@ class Solution:
     losing_positions: tuple[tuple[int, ...], ...] = ()
     positions_examined: int = 0
     invariant: str = ""
+    #: Neither player can force a win: each can keep the other from it for ever.
+    drawn: bool = False
+    #: What a theorem says of it, where one decides it. Where that is all there is, no position was gone through, and
+    #: `winning_moves` has one size of each run of winning sizes: every one is in `by_theory.winning`.
+    by_theory: ByTheory | None = None
 
 
 def _legal_moves(spec: GameSpec, state: tuple[int, ...]) -> list[tuple[str, int, tuple[int, ...]]]:
@@ -124,8 +153,7 @@ def _legal_moves(spec: GameSpec, state: tuple[int, ...]) -> list[tuple[str, int,
     bounds = spec.bounds()
     out: list[tuple[str, int, tuple[int, ...]]] = []
     for move in spec.moves:
-        low, high = move.steps
-        for step in range(low, high + 1):
+        for step in _steps(spec, move):
             after = list(state)
             for name, delta in move.deltas.items():
                 after[index[name]] += delta * step
@@ -135,42 +163,134 @@ def _legal_moves(spec: GameSpec, state: tuple[int, ...]) -> list[tuple[str, int,
     return out
 
 
+def _steps(spec: GameSpec, move: Move) -> range:
+    """The sizes of ``move`` that could be legal anywhere: none larger than carries a number across its whole range."""
+    low, high = move.steps
+    widths = {item.name: item.high - item.low for item in spec.variables}
+    most = min((widths[name] // abs(delta) for name, delta in move.deltas.items() if delta), default=low)
+    return range(low, min(high, most) + 1)
+
+
+def _outcomes(spec: GameSpec) -> tuple[dict[tuple[int, ...], bool], int]:
+    """Whether the player to move wins, for each position that can be reached and is decided, and how many can be
+    reached. One that can be reached and is not here is neither's: each can keep the other from winning for ever.
+
+    Worked out backward from where the game ends. A position is won where some move leaves the other a lost one, and
+    lost where every move leaves the other a won one, so each is settled only by what is settled already. Going forward
+    instead, a position met again on the way to itself has no value yet. Until 29 November 2026 it was taken for lost,
+    and a game nobody could win was told as won by the second player. Where each move came from is worked out when it
+    is wanted and not kept, and a position is one whole number, so the largest game there may be is small in memory.
+    """
+    bounds = spec.bounds()
+    strides, size = [], 1
+    for low, high in bounds:
+        strides.append(size)
+        size *= high - low + 1
+    index = {item.name: place for place, item in enumerate(spec.variables)}
+    changes = []
+    for move in spec.moves:
+        for step in _steps(spec, move):
+            change = [0] * len(bounds)
+            for name, delta in move.deltas.items():
+                change[index[name]] += delta * step
+            changes.append((tuple(change), sum(c * stride for c, stride in zip(change, strides, strict=True))))
+
+    def position(code: int) -> tuple[int, ...]:
+        return tuple(low + code // stride % (high - low + 1) for (low, high), stride in zip(bounds, strides, strict=True))
+
+    def inside(values: Iterable[int]) -> bool:
+        return all(low <= value <= high for value, (low, high) in zip(values, bounds, strict=True))
+
+    start = sum((value - low) * stride for value, (low, _), stride in zip(spec.start(), bounds, strides, strict=True))
+    reached, moves_left = bytearray(size), array("Q", bytes(8 * size))
+    reached[start] = 1
+    to_read, ends, count = [start], [], 0
+    while to_read:
+        code = to_read.pop()
+        count += 1
+        here = position(code)
+        for change, offset in changes:
+            if inside(value + by for value, by in zip(here, change, strict=True)):
+                moves_left[code] += 1
+                if not reached[code + offset]:
+                    reached[code + offset] = 1
+                    to_read.append(code + offset)
+        if not moves_left[code]:
+            ends.append(code)
+
+    won, lost = 1, 2
+    settled = bytearray(size)
+    for code in ends:
+        settled[code] = lost if spec.stuck_loses else won
+    to_tell = deque(ends)
+    while to_tell:
+        code = to_tell.popleft()
+        here = position(code)
+        for change, offset in changes:
+            earlier = code - offset
+            if not inside(value - by for value, by in zip(here, change, strict=True)) or not reached[earlier] or settled[earlier]:
+                continue
+            if settled[code] == lost:
+                settled[earlier] = won
+            else:
+                moves_left[earlier] -= 1
+                if moves_left[earlier]:
+                    continue
+                settled[earlier] = lost
+            to_tell.append(earlier)
+    return {position(code): settled[code] == won for code in range(size) if settled[code]}, count
+
+
+def _piles(spec: GameSpec) -> list[Pile] | None:
+    """The game as piles taken from one at a time; None where a move changes several numbers or none, or where a number
+    can go both ways."""
+    takes: dict[str, list[Take]] = {item.name: [] for item in spec.variables}
+    ways: dict[str, int] = {}
+    for move in spec.moves:
+        changed = [(name, delta) for name, delta in move.deltas.items() if delta]
+        if len(changed) != 1:
+            return None
+        name, delta = changed[0]
+        if ways.setdefault(name, delta) * delta < 0:
+            return None
+        takes[name].append(Take(move.name, abs(delta), *move.steps))
+    piles = []
+    for item in spec.variables:
+        if ways.get(item.name, -1) < 0:
+            piles.append(Pile(item.name if not item.low else f"({item.name} - {item.low})", item.initial - item.low, tuple(takes[item.name])))
+        else:
+            piles.append(Pile(f"({item.high} - {item.name})", item.high - item.initial, tuple(takes[item.name])))
+    return piles
+
+
 def solve_game(spec: GameSpec) -> Solution | None:
-    """Score every reachable position. None when the spec cannot be solved."""
+    """Who wins, by theory where a theorem decides it, and otherwise by scoring every reachable position. None where
+    neither can be done, or where both were and they disagree."""
     if spec.problems():
         return None
-    seen: dict[tuple[int, ...], bool] = {}
-
-    def wins(state: tuple[int, ...]) -> bool:
-        """True when the player to move here wins with perfect play."""
-        cached = seen.get(state)
-        if cached is not None:
-            return cached
-        options = _legal_moves(spec, state)
-        if not options:
-            result = not spec.stuck_loses
-        else:
-            # Mark before recursing so a position that can reach itself does
-            # not spin; a game with a cycle is scored on its acyclic part.
-            seen[state] = False
-            result = any(not wins(after) for _name, _step, after in options)
-        seen[state] = result
-        return result
-
+    piles = _piles(spec)
+    theory = decided_by_theory(piles, stuck_loses=spec.stuck_loses) if piles is not None else None
+    if theory is not None and spec.to_go_through() > _CHECKED_BOTH_WAYS:
+        return Solution(theory.first_player_wins, tuple((name, fewest) for name, fewest, _ in theory.winning), by_theory=theory)
+    if spec.is_too_large():
+        return None
+    wins, reached = _outcomes(spec)
     start = spec.start()
-    first = wins(start)
-    winning = tuple(
-        (name, step)
-        for name, step, after in _legal_moves(spec, start)
-        if not wins(after)
-    )
-    losing = tuple(sorted(state for state, value in seen.items() if not value))
+    winning = tuple((name, step) for name, step, after in _legal_moves(spec, start) if wins.get(after) is False)
+    if theory is not None:
+        said = {(name, step) for name, fewest, most in theory.winning for step in range(fewest, most + 1)}
+        if wins.get(start) is not theory.first_player_wins or said != set(winning):
+            logger.error("A game of %d numbers was decided one way by theory and another by going through it.", len(spec.variables))
+            return None
     return Solution(
-        first_player_wins=first,
+        first_player_wins=wins.get(start, False),
+        drawn=start not in wins,
+        by_theory=theory,
         winning_moves=winning,
-        losing_positions=losing,
-        positions_examined=len(seen),
-        invariant=_invariant(spec, seen),
+        losing_positions=tuple(sorted(state for state, won in wins.items() if not won)),
+        positions_examined=reached,
+        # A rule for who loses is told only where every position is won or lost.
+        invariant=_invariant(spec, wins) if len(wins) == reached else "",
     )
 
 
@@ -216,9 +336,16 @@ def describe_solution(spec: GameSpec, solution: Solution | None) -> str:
     """The answer as a sentence, or "" when there is nothing solved."""
     if solution is None:
         return ""
+    if solution.drawn:
+        return f"Neither player can force a win: each can keep the other from it ({solution.positions_examined} positions checked)."
     who = "The player who moves first wins" if solution.first_player_wins else (
         "The player who moves second wins"
     )
+    if solution.by_theory is not None and not solution.positions_examined:
+        runs = [f"{name} by {fewest}" if fewest == most else f"{name} by anything from {fewest} to {most}"
+                for name, fewest, most in solution.by_theory.winning]
+        return "\n".join([f"{who}, with perfect play, worked out by theory: {solution.by_theory.why}.",
+                          *([f"Winning first move: {', or '.join(runs)}."] if runs else [])])
     lines = [f"{who}, with perfect play ({solution.positions_examined} positions checked)."]
     if solution.winning_moves:
         best = solution.winning_moves[0]

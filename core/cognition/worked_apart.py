@@ -1,0 +1,418 @@
+"""A problem given to one of her exact engines, worked out in a process of its own that can be stopped.
+
+Her exact engines work a problem out rather than say what its answer sounds like. A hard one can take long, and worked
+out in her own process it would hold what else she is doing, and could not be stopped: a thread cannot be. So each is
+worked out apart. It is stopped where its time is up or nobody waits for it any more. It stops itself where it takes
+more memory than it may, or more time than it was given, which is what ends it where she is closed meanwhile.
+
+The problem goes in by its input and never on its command line, which any program on the machine can read. What comes
+back says what was asked, as it was asked, beside the answer and how it is known: a problem put to an engine wrongly
+has an exact answer too, and what was asked is how that is seen. That something does not follow is said only with a
+case that shows it, checked exactly. On 29 November 2026 the prover of inequalities said the same where there was no
+proof as where it had run out of room.
+
+Nothing here asks a model. A problem an engine cannot take is none of its kind, and nothing comes back.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+__all__ = ["ENGINES", "Worked", "worked_apart"]
+
+_MODULE = "core.cognition.worked_apart"
+_ROOT = Path(__file__).resolve().parents[2]
+#: What marks the answer among whatever else the process writes as it starts.
+_ANSWER = "@@worked@@"
+#: The most memory one may take. On 29 November 2026 known problems put to each engine took 77 MB at
+#: their most; this is some thirteen times that.
+MOST_BYTES = 1 << 30
+
+
+@dataclass(frozen=True)
+class Worked:
+    """What an engine worked out: what it was asked, what it came to, and how that is known."""
+
+    engine: str
+    asked: str
+    answer: str
+    how: str
+
+    def __str__(self) -> str:
+        return f"{self.asked}: {self.answer} ({self.how})"
+
+
+def _mathematics(given: Mapping[str, Any]) -> tuple[str, str, str]:
+    import sympy as sp
+
+    from core.reasoning.read_as_mathematics import read_expression
+
+    do, text, unknown = str(given["do"]), str(given["expression"]), str(given.get("unknown") or "x")
+    symbol = sp.Symbol(unknown)
+    if do == "sum":
+        from core.reasoning.counting import sum_by_formula
+
+        first, last = int(given["first"]), str(given["last"])
+        return (f"{text} added up for every whole {unknown} from {first} to {last}", sum_by_formula(text, unknown, first, last),
+                "by a formula proved by induction: it is right at the first, and each step adds the next")
+    if do == "solve":
+        left, _equals, right = text.partition("=")
+        answer: Any = sp.solve(read_expression(left) - read_expression(right or "0"), symbol)
+        return f"solve {text} for {unknown}", str(answer) if answer else "it has no solution that was found", "solved symbolically"
+    expression = read_expression(text)
+    if do == "simplify":
+        return f"simplify {text}", str(sp.simplify(expression)), "simplified symbolically"
+    if do == "differentiate":
+        return f"differentiate {text} by {unknown}", str(sp.diff(expression, symbol)), "differentiated symbolically"
+    if do == "integrate":
+        answer = sp.integrate(expression, symbol)
+        if answer.has(sp.Integral):
+            raise ValueError("no integral was found in closed form")
+        return f"integrate {text} by {unknown}", f"{answer} + C", "integrated symbolically"
+    if getattr(expression, "is_number", False) and not getattr(expression, "is_Rational", False):
+        return f"the value of {text}", f"{expression}, about {sp.N(expression)}", "worked out symbolically"
+    return f"the value of {text}", str(expression), "worked out exactly"
+
+
+def _a_case_where(constraints: list[Any]) -> dict[str, Any] | None:
+    """Numbers for which every one of these linear constraints holds, checked in exact fractions; None where none was
+    found. A solver in floating point says where to look, and what it says is never taken without the check."""
+    from fractions import Fraction
+
+    from scipy.optimize import linprog
+
+    names = sorted({name for constraint in constraints for name, _ in constraint.coeffs})
+    if not names:
+        return {} if all((0 < c.rhs) if c.strict else (0 <= c.rhs) for c in constraints) else None
+    at = {name: i for i, name in enumerate(names)}
+    # The last unknown is how much room every strict one is left with, made as large as it can be, up to one.
+    rows, limits = [], []
+    for constraint in constraints:
+        row = [0.0] * len(names) + [1.0 if constraint.strict else 0.0]
+        for name, value in constraint.coeffs:
+            row[at[name]] += float(value)
+        rows.append(row)
+        limits.append(float(constraint.rhs))
+    found = linprog([0.0] * len(names) + [-1.0], A_ub=rows, b_ub=limits, bounds=[(None, None)] * len(names) + [(None, 1.0)])
+    if not found.success:
+        return None
+    for power in range(13):
+        case = {name: Fraction(float(found.x[i])).limit_denominator(10 ** power) for name, i in at.items()}
+        sums = [(sum((value * case[name] for name, value in c.coeffs), Fraction(0)), c) for c in constraints]
+        if all(total < c.rhs if c.strict else total <= c.rhs for total, c in sums):
+            return case
+    return None
+
+
+def _inequalities(given: Mapping[str, Any]) -> tuple[str, str, str]:
+    from core.reasoning.linear_arithmetic import negate_constraint, parse_constraint, prove_linear
+
+    premises, goal = [str(p) for p in given["premises"]], str(given["goal"])
+    proof = prove_linear(premises, goal)
+    asked = f"whether {goal} follows from {'; '.join(premises)}"
+    if proof.provable and proof.verdict is not None and proof.verdict.verified:
+        return asked, "it follows", "proved, and the proof checked apart from the search that found it"
+    # The search says the same where there is no proof as where it ran out of room, so only a case settles that there
+    # is none.
+    case = _a_case_where([*(c for p in premises for c in parse_constraint(p)), negate_constraint(parse_constraint(goal)[0])])
+    if case is None:
+        raise ValueError("neither a proof nor a case against it was found")
+    where = ", ".join(f"{name} = {value}" for name, value in case.items())
+    return asked, "it does not follow", f"with {where}, all that is given holds and it does not, checked exactly"
+
+
+def _is_so(formula: Any, case: Mapping[str, bool]) -> bool:
+    """Whether a formula holds in a case, letters it says nothing of being false."""
+    from core.reasoning.natural_deduction import And, Atom, Bot, Implies, Not, Or
+
+    if isinstance(formula, Atom):
+        return bool(case.get(formula.name, False))
+    if isinstance(formula, Bot):
+        return False
+    if isinstance(formula, Not):
+        return not _is_so(formula.f, case)
+    if isinstance(formula, And):
+        return _is_so(formula.a, case) and _is_so(formula.b, case)
+    if isinstance(formula, Or):
+        return _is_so(formula.a, case) or _is_so(formula.b, case)
+    if isinstance(formula, Implies):
+        return not _is_so(formula.a, case) or _is_so(formula.b, case)
+    raise ValueError("a part of a formula with no meaning here")
+
+
+def _read_logic(given: Mapping[str, Any], key: str) -> tuple[list[Any], str, dict[str, str]]:
+    """The formulas under ``key``, what their letters stand for in words, and that by letter. Every letter must say
+    what it stands for, so that how the words were put into logic can be seen."""
+    from core.reasoning.natural_deduction import atoms, parse
+
+    stands = {str(one["letter"]): str(one["says"]) for one in given["letters"]}
+    formulas = [parse(str(text)) for text in given[key]]
+    if any(name not in stands for formula in formulas for name in atoms(formula)):
+        raise ValueError("a letter that stands for nothing")
+    return formulas, ", ".join(f"{letter}: {says}" for letter, says in stands.items()), stands
+
+
+def _case_said(formulas: list[Any], case: Mapping[str, bool], stands: Mapping[str, str]) -> str:
+    from core.reasoning.natural_deduction import atoms
+
+    letters = sorted({name for formula in formulas for name in atoms(formula)})
+    return ", ".join(f"\"{stands[letter]}\" {'true' if case.get(letter, False) else 'false'}" for letter in letters)
+
+
+def _proved(formulas: list[Any], goal: Any, proof: Any) -> str:
+    """How a proof is known: checked apart from the search that found it, or found and not checked."""
+    from core.reasoning.proof_kernel import check_proof
+
+    if proof.certificate is not None and check_proof(formulas, goal, proof.certificate).verified:
+        return "proved, and the proof checked apart from the search that found it"
+    return "proved, by a search whose proof was too long to check apart"
+
+
+def _logic(given: Mapping[str, Any]) -> tuple[str, str, str]:
+    from core.reasoning.natural_deduction import prove
+
+    premises, meanings, stands = _read_logic(given, "premises")
+    (goal,), _, _ = _read_logic({**given, "goal": [given["goal"]]}, "goal")
+    asked = f"with {meanings}: whether {goal} follows from {'; '.join(map(str, premises)) or 'nothing'}"
+    proof = prove(premises, goal)
+    if proof.provable:
+        return asked, "it follows", _proved(premises, goal, proof)
+    case = proof.countermodel or {}
+    if not all(_is_so(premise, case) for premise in premises) or _is_so(goal, case):
+        raise ValueError("the case against it does not stand")
+    return asked, "it does not follow", f"with {_case_said([*premises, goal], case, stands)}, all that is given holds and it does not"
+
+
+def _together(given: Mapping[str, Any]) -> tuple[str, str, str]:
+    from core.reasoning.natural_deduction import Bot, find_contradiction, prove
+
+    claims, meanings, stands = _read_logic(given, "claims")
+    if len(claims) < 2:
+        raise ValueError("there are not two claims")
+    asked = f"with {meanings}: whether these can all be so: {'; '.join(map(str, claims))}"
+    proof = prove(claims, Bot())
+    if proof.provable:
+        against = find_contradiction(claims) or claims
+        return asked, f"they cannot all be so: {'; '.join(map(str, against))}", _proved(claims, Bot(), proof)
+    case = proof.countermodel or {}
+    if not all(_is_so(claim, case) for claim in claims):
+        raise ValueError("the case in which they all hold does not stand")
+    return asked, "they can all be so", f"with {_case_said(claims, case, stands)}, each of them holds"
+
+
+def _arrangement(given: Mapping[str, Any]) -> tuple[str, str, str]:
+    import ast
+
+    from core.reasoning.mechanisms import holds, solve_constraints
+
+    stands = {str(one["name"]): str(one["says"]) for one in given["unknowns"]}
+    values = {str(one["name"]): [int(value) for value in one["values"]] for one in given["unknowns"]}
+    rules = [str(rule) for rule in given["rules"]]
+    apart = [[str(name) for name in group] for group in given.get("all_different") or []]
+    if not values or not (rules or apart):
+        raise ValueError("there is nothing to find, or nothing to find it by")
+
+    def of(rule: str) -> list[str]:
+        named = sorted({node.id for node in ast.walk(ast.parse(rule, mode="eval")) if isinstance(node, ast.Name)} & set(values))
+        if not named:
+            raise ValueError("a rule about none of the unknowns")
+        return named
+
+    held = [(of(rule), lambda *told, rule=rule, named=of(rule): holds(rule, dict(zip(named, told, strict=True)))) for rule in rules]
+    found = solve_constraints(values, held, all_different=apart, limit=2)
+    for one in found:
+        if not all(holds(rule, dict(one)) for rule in rules) or any(len({one[n] for n in group}) < len(group) for group in apart):
+            raise ValueError("what was found does not keep every rule")
+    asked = (f"with {', '.join(f'{name}: {says}' for name, says in stands.items())}: what keeps {'; '.join(rules)}"
+             + "".join(f"; {', '.join(group)} all different" for group in apart))
+    said = [", ".join(f"{name} = {one[name]}" for name in values) for one in found]
+    if not said:
+        return asked, "nothing does", "every possibility was gone through"
+    if len(said) == 1:
+        return asked, said[0], "the only one, every possibility having been gone through, and it keeps every rule"
+    return asked, f"more than one does, such as {said[0]}, or {said[1]}", "each of these keeps every rule"
+
+
+def _grid(given: Mapping[str, Any]) -> tuple[str, str, str]:
+    from core.reasoning.grid_puzzles import describe_grid_answer, parse_grid_puzzle, solve_grid_puzzle
+
+    puzzle = parse_grid_puzzle(str(given["text"]))
+    if puzzle is None:
+        raise ValueError("not a grid to fill")
+    settled = solve_grid_puzzle(puzzle, budget_s=max(0.5, float(given["within_s"]) / 2.0))
+    return "the grid filled", describe_grid_answer(puzzle, settled), "proved" if settled.proven else "found, and not proved the only one"
+
+
+def _how_sure(given: Mapping[str, Any]) -> tuple[str, str, str]:
+    from core.engineering.uncertainty import Uncertain, propagate
+    from core.reasoning.mechanisms import exact
+
+    expression = str(given["expression"])
+    inputs = {str(one["name"]): Uncertain(float(one["value"]), float(one["plus_or_minus"])) for one in given["inputs"]}
+    if not inputs:
+        raise ValueError("nothing in it is uncertain")
+    budget = propagate(lambda **values: float(exact(expression, dict(values))), inputs)
+    said = ", ".join(f"{name} = {u.value:g} ± {u.standard:g}" for name, u in inputs.items())
+    return (f"{expression} with {said}", f"{budget.result.value:g} ± {budget.result.standard:g}, most of it from {budget.dominant()}",
+            "standard uncertainties carried through to first order, taking the inputs not to depend on each other")
+
+
+def _quantity(given: Mapping[str, Any]) -> tuple[str, str, str]:
+    from core.engineering.units import convert
+
+    value, unit, to = float(given["value"]), str(given["unit"]), str(given["to"])
+    (base, what), (zero, other), (one, _) = convert(value, unit), convert(0.0, to), convert(1.0, to)
+    if what != other:
+        return f"{value:g} {unit} in {to}", "it cannot be: they measure different things", "their dimensions were compared"
+    return f"{value:g} {unit} in {to}", f"{(base - zero) / (one - zero):.10g} {to}", "converted, and their dimensions agree"
+
+
+def _game(given: Mapping[str, Any]) -> tuple[str, str, str]:
+    from core.reasoning.finite_game import GameSpec, Move, Variable, solve_game
+
+    numbers = tuple(Variable(str(n["name"]), int(n["starts"]), int(n["least"]), int(n["most"])) for n in given["numbers"])
+    moves = tuple(Move(str(m["name"]), {str(c["number"]): int(c["by"]) for c in m["changes"]}, (int(m["fewest"]), int(m["most"])))
+                  for m in given["moves"])
+    spec = GameSpec("a game", numbers, moves, bool(given["stuck_loses"]))
+    # Taken as put, and refused where it makes no sense: one changed to make sense is another game.
+    wrong = spec.problems()
+    if wrong or len({n.name for n in numbers}) < len(numbers) or any(len(m["changes"]) != len(move.deltas) for m, move in zip(given["moves"], moves, strict=True)):
+        raise ValueError("not a game that can be gone through")
+    solved = solve_game(spec)
+    if solved is None:
+        raise ValueError("not a game that can be gone through")
+    asked = ("two players in turn, from " + ", ".join(f"{n.name} = {n.initial} (kept from {n.low} to {n.high})" for n in numbers) + "; "
+             + "; ".join(f"{m.name}: " + ", ".join(f"{name} by {by:+d}" for name, by in m.deltas.items())
+                         + (f", {m.steps[0]} to {m.steps[1]} times over" if m.steps != (1, 1) else "") for m in moves)
+             + f"; who cannot move {'loses' if spec.stuck_loses else 'wins'}")
+    through = f"all {solved.positions_examined} positions that can be reached were gone through, back from where it ends"
+    theory = solved.by_theory
+    how = "; ".join([*([theory.why] if theory else []), *([through] if solved.positions_examined else [])])
+    if solved.drawn:
+        return asked, "neither can force a win", how
+    if solved.first_player_wins:
+        runs = theory.winning if theory else [(name, step, step) for name, step in solved.winning_moves]
+        best = ", or ".join(name + ("" if fewest == most == 1 else f" {fewest} times over" if fewest == most
+                                    else f" from {fewest} to {most} times over") for name, fewest, most in runs)
+        return asked, f"the first player wins, by {best}" if best else "the first player wins, having no move to make", how
+    return asked, "the second player wins", how
+
+
+def _of(modulo: int) -> str:
+    return f", by its remainder on division by {modulo}" if modulo else ""
+
+
+def _total(given: Mapping[str, Any]) -> tuple[str, str, str]:
+    from core.reasoning.counting import Piece, ways_to_make
+
+    total, in_order, modulo = int(given["total"]), bool(given["in_order"]), int(given.get("remainder_by") or 0)
+    kinds = [(str(k["name"]), Piece(int(k["size"]), None if k.get("at_most") is None else int(k["at_most"]))) for k in given["pieces"]]
+    came = ways_to_make(total, [piece for _, piece in kinds], in_order=in_order, modulo=modulo)
+    said = ", ".join(f"{name} of {piece.size}" + ("" if piece.at_most is None else f" (at most {piece.at_most})") for name, piece in kinds)
+    return (f"how many ways there are to make {total} from {said}, where the order they come in {'makes another way' if in_order else 'does not matter'}{_of(modulo)}",
+            str(came), "worked out from a generating function, and a total small enough to count came to the same counted")
+
+
+def _sequence(given: Mapping[str, Any]) -> tuple[str, str, str]:
+    from core.reasoning.counting import far_term
+
+    first, before = [int(term) for term in given["first_terms"]], [int(share) for share in given["times_those_before"]]
+    plus, at, wanted = int(given.get("plus") or 0), int(given["numbered_from"]), int(given["wanted"])
+    modulo = int(given.get("remainder_by") or 0)
+    came = far_term(first, before, wanted - at, plus=plus, modulo=modulo)
+    rule = " + ".join(f"{share} times the one {back} before" for back, share in enumerate(before, 1)) + (f" + {plus}" if plus else "")
+    return (f"term {wanted} of {', '.join(map(str, first))} and so on, numbered from {at}, where each is {rule}{_of(modulo)}", str(came),
+            "reached by halving how far off it is each time, and a term near enough to reach one by one came to the same")
+
+
+def _how_many(given: Mapping[str, Any]) -> tuple[str, str, str]:
+    from core.reasoning.counting import how_many_fit
+
+    rule, name, first, last = str(given["rule"]), str(given["name"]), int(given["first"]), int(given["last"])
+    came, repeats = how_many_fit(rule, name, first, last)
+    how = (f"which of them do repeats every {repeats}, so one stretch of that many was counted" if repeats
+           else "every one of them was gone through")
+    return f"how many whole numbers {name} from {first} to {last} fit {rule}", str(came), how
+
+
+#: Each engine, by name: what it is given, to what it was asked, what it came to and how that is known.
+ENGINES: dict[str, Callable[[Mapping[str, Any]], tuple[str, str, str]]] = {
+    "mathematics": _mathematics, "inequalities": _inequalities, "logic": _logic, "together": _together,
+    "arrangement": _arrangement, "grid": _grid, "game": _game, "total": _total, "sequence": _sequence,
+    "how many": _how_many, "how sure": _how_sure, "quantity": _quantity,
+}
+
+
+async def worked_apart(engine: str, given: Mapping[str, Any], *, within_s: float) -> Worked | None:
+    """``given`` worked out by ``engine`` within ``within_s`` seconds; None where it is none of its kind, or its time
+    or its memory ran out."""
+    import logging
+    import subprocess
+
+    from core.governance_context import local_internal_governed_scope
+    from core.runtime.subprocess_gateway import get_subprocess_gateway
+
+    logger = logging.getLogger("Aura.Cognition.WorkedApart")
+    if engine not in ENGINES or within_s <= 0.0:
+        return None
+    problem = json.dumps({"engine": engine, "given": {**given, "within_s": within_s}})
+    try:
+        with local_internal_governed_scope("cognition.worked_apart", domain="tool_execution", receipt_prefix="worked-apart",
+                                           constraints={"artifact": "aura.worked_apart.v1", "operation": engine}):
+            done = await get_subprocess_gateway().run_async(
+                [sys.executable, "-m", _MODULE], cwd=_ROOT, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+                timeout=within_s, input=problem, source="cognition.worked_apart", accelerator_capability="none")
+    except (TimeoutError, subprocess.TimeoutExpired):
+        logger.info("%s was not worked out in the %.0f s there were", engine, within_s)
+        return None
+    line = next((line for line in (done.stdout or "").splitlines() if line.startswith(_ANSWER)), "")
+    if not line:
+        logger.info("%s came to nothing (it ended with %s)", engine, done.returncode)
+        return None
+    came = json.loads(line[len(_ANSWER):])
+    if "answer" not in came:
+        logger.info("%s: none of its kind", engine)
+        return None
+    return Worked(engine, str(came["asked"]), str(came["answer"]), str(came["how"]))
+
+
+def _hold_it(within_s: float) -> None:
+    """Ends this process where it takes more time or memory than it may, whether or not anything waits for it."""
+    import math
+    import resource
+    import threading
+    import time
+
+    cpu = max(1, math.ceil(within_s))
+    resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu + 1))
+    # The most it has held, in bytes here and in kilobytes elsewhere.
+    unit = 1 if sys.platform == "darwin" else 1024
+
+    def watch() -> None:
+        while resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * unit <= MOST_BYTES:
+            time.sleep(0.05)
+        os._exit(3)
+
+    threading.Thread(target=watch, daemon=True).start()
+
+
+def main() -> int:
+    problem = json.loads(sys.stdin.read())
+    _hold_it(float(problem["given"]["within_s"]))
+    try:
+        asked, answer, how = ENGINES[problem["engine"]](problem["given"])
+        came: dict[str, str] = {"asked": asked, "answer": answer, "how": how}
+    # Whatever an engine cannot take is none of its kind: what went wrong can quote the problem, so only its sort is said.
+    except Exception as why:  # noqa: BLE001
+        came = {"none": type(why).__name__}
+    print(_ANSWER + json.dumps(came), flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

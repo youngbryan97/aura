@@ -221,7 +221,6 @@ class AutonomicReflectionLoop:
             append_reflection(reflection.to_dict())
             return
         payload = json.dumps(reflection.to_dict(), sort_keys=True) + "\n"
-        self.journal_path.parent.mkdir(parents=True, exist_ok=True)
         with local_internal_governed_scope(
             "autonomic.reflection_loop.journal",
             domain="file_write",

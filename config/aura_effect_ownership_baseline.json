@@ -9881,14 +9881,6 @@
       "scope": "<module>.AuditLogger.__init__"
     },
     {
-      "callee": "self.journal_path.parent.mkdir",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/autonomic/reflection_loop.py",
-      "scope": "<module>.AutonomicReflectionLoop._persist_reflection"
-    },
-    {
       "callee": "self.db_path.parent.mkdir",
       "canonical_owner": false,
       "category": "raw_file_mutation",
@@ -10047,14 +10039,6 @@
       "count": 1,
       "path": "core/brain/causal_world_model.py",
       "scope": "<module>.CausalWorldModel._quarantine"
-    },
-    {
-      "callee": "self.audit_log_path.parent.mkdir",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/brain/cognitive/integrity_check.py",
-      "scope": "<module>.IntegrityGuard._write_audit_log"
     },
     {
       "callee": "journal_path.unlink",
@@ -10807,14 +10791,6 @@
       "count": 2,
       "path": "core/consciousness/closed_loop.py",
       "scope": "<module>.ClosedCausalLoop._setup_save_dir"
-    },
-    {
-      "callee": "log_path.parent.mkdir",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/consciousness/conscious_core.py",
-      "scope": "<module>.ConsciousnessCore._log_causal_telemetry"
     },
     {
       "callee": "PERSIST_PATH.parent.mkdir",
@@ -16049,6 +16025,14 @@
       "scope": "<module>.Shell.run"
     },
     {
+      "callee": "core.runtime.subprocess_gateway.get_subprocess_gateway().run_async",
+      "canonical_owner": false,
+      "category": "subprocess_gateway",
+      "count": 1,
+      "path": "core/cognition/worked_apart.py",
+      "scope": "<module>.worked_apart"
+    },
+    {
       "callee": "core.runtime.subprocess_gateway.get_subprocess_gateway().spawn_async",
       "canonical_owner": false,
       "category": "subprocess_gateway",
@@ -17746,6 +17730,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "afb2eb25ab143607f0613c0dad659ea5734b059be13348b62526c988f1073c60",
+  "inventory_sha256": "3d67a8810952b367bbda3022e04f55bf53b0981091cb1b3265769d1a56d032f9",
   "schema_version": 1
 }

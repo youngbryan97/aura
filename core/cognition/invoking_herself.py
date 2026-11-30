@@ -56,6 +56,9 @@ class Concern:
     #: Whether its words are somebody's, or hers to somebody. She thinks with them whole. Her log and her stream, which
     #: are kept and read outside the conversation, are told only what sort of concern it is.
     private: bool = False
+    #: What it already holds in the form one of her engines takes, by the engine's name
+    #: (core/cognition/worked_apart.py): given to it as it is, with no model asked to put it.
+    problems: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -104,6 +107,8 @@ def her_ways(concern: Concern, offered: tuple[AWay, ...] = ()) -> list[AWay]:
     """Every way she has of addressing ``concern``: those what she is doing offers for it, bound to what it holds now;
     those her cognition registered that belong to what she is doing; and every skill her capability engine holds and
     has enabled."""
+    from core.cognition import her_ways_of_thinking  # noqa: F401 - read, it registers them
+
     ways = [*offered, *[w for w in _WAYS.values() if (w.in_tasks is None or concern.task in w.in_tasks)
                         and w.name not in {o.name for o in offered}]]
     engine = _engine()

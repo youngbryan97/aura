@@ -246,7 +246,6 @@ class ConsciousnessCore:
         """Write causal telemetry to a dedicated log for analysis."""
         from core.config import config
         log_path = config.paths.data_dir / "telemetry" / "causal_behavior.jsonl"
-        log_path.parent.mkdir(parents=True, exist_ok=True)
 
         try:
             from core.runtime.file_write_gateway import get_file_write_gateway

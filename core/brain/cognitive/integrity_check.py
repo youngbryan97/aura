@@ -320,7 +320,6 @@ class IntegrityGuard:
 
     def _write_audit_log(self, report: AuditReport) -> None:
         try:
-            self.audit_log_path.parent.mkdir(parents=True, exist_ok=True)
             from core.governance_context import local_internal_governed_scope
             from core.runtime.file_write_gateway import get_file_write_gateway
 

@@ -95,41 +95,43 @@ def _identifier(value: object, fallback: str) -> str:
     return text or fallback
 
 
-def _integer(value: object, fallback: int) -> int:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return fallback
+def _whole(value: Any) -> int:
+    """A whole number as it was written. Anything else is refused: a half rounded down is another rule."""
+    if isinstance(value, bool) or (isinstance(value, float) and not value.is_integer()):
+        raise ValueError("not a whole number")
+    return int(value)
 
 
 def spec_from_plan(plan: dict[str, Any]) -> GameSpec | None:
-    """A solvable game, or None when the plan does not describe one."""
-    raw = dict(plan or {})
-    variables: list[Variable] = []
-    for index, item in enumerate(list(raw.get("variables") or [])):
-        item = dict(item or {})
-        name = _identifier(item.get("name"), f"value {index + 1}")
-        initial = _integer(item.get("initial"), 0)
-        low = _integer(item.get("low"), 0)
-        high = _integer(item.get("high"), max(initial, low))
-        if high < low:
-            low, high = high, low
-        variables.append(Variable(name=name, initial=min(max(initial, low), high), low=low, high=high))
+    """The game the plan describes, as it describes it, or None where that is not one that can be solved.
 
-    known = {item.name for item in variables}
+    Nothing in it is put right. Until 29 November 2026 a start outside its bounds was moved inside them, bounds the
+    wrong way round were turned about, and a move that changed something unknown was left out. Each made another game,
+    and its answer was told as an exact one to the game that had been asked about.
+    """
+    try:
+        return _as_described(plan)
+    except (TypeError, ValueError, KeyError, AttributeError):
+        return None
+
+
+def _as_described(plan: dict[str, Any]) -> GameSpec | None:
+    raw = dict(plan or {})
+    variables = [
+        Variable(name=_identifier(item["name"], ""), initial=_whole(item["initial"]), low=_whole(item["low"]),
+                 high=_whole(item["high"]))
+        for item in raw["variables"]
+    ]
+    if not all(item.name for item in variables) or len({item.name for item in variables}) < len(variables):
+        return None
     moves: list[Move] = []
-    for index, item in enumerate(list(raw.get("moves") or [])):
-        item = dict(item or {})
-        deltas = {
-            _identifier(key, ""): _integer(value, 0)
-            for key, value in dict(item.get("deltas") or {}).items()
-        }
-        deltas = {key: value for key, value in deltas.items() if key in known and value}
-        if not deltas:
-            continue
-        low = max(1, _integer(item.get("min_step"), 1))
-        high = max(low, _integer(item.get("max_step"), low))
-        moves.append(Move(name=_identifier(item.get("name"), f"move {index + 1}"), deltas=deltas, steps=(low, high)))
+    for index, item in enumerate(raw["moves"]):
+        deltas = {_identifier(key, ""): _whole(value) for key, value in dict(item["deltas"]).items()}
+        if len(deltas) < len(item["deltas"]):
+            return None
+        low = _whole(item.get("min_step", 1))
+        moves.append(Move(name=_identifier(item.get("name"), f"move {index + 1}"), deltas=deltas,
+                          steps=(low, _whole(item.get("max_step", low)))))
 
     spec = GameSpec(
         title=str(raw.get("title") or "the game").strip()[:60],
