@@ -12,6 +12,7 @@ from collections.abc import Sequence
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
+from pydantic.json_schema import SkipJsonSchema
 
 __all__ = ["APP", "Asked", "Control", "Design", "GAME", "Picture", "Rule", "SITE", "TOOL", "how_it_is_written", "in_proportion", "left_out", "with_an_icon", "with_every_ask"]
 
@@ -82,6 +83,9 @@ class Design(BaseModel):
     pieces: list[str] = Field(default_factory=list, max_length=14, description="the pieces it is made from, by name")
     look: Look = Field(default_factory=Look)
     pictures: list[Picture] = Field(default_factory=list, max_length=6, description="the pictures to be painted for it: its icon, and for a game what is behind it and what is seen most")
+    #: For a game built on a kit (core/making/kits.py), what the kit is given. Worked out after the design and never asked for in it,
+    #: so it is no part of the shape her model writes a design in.
+    course: SkipJsonSchema[dict[str, Any]] = Field(default_factory=dict)
 
     def said(self) -> str:
         """The design as whoever writes it reads it."""

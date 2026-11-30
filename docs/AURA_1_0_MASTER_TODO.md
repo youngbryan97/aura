@@ -8901,6 +8901,19 @@ needs her 27B free (her app down, or her app's own influence trials).
       score", which a game's `t.sees` finds in the window's own count whatever it draws), a dinner planner 1 of 12, the
       watchlist 0 of 15. Once every check holds, her model writes such a test again, and the new one is kept only where every
       check still holds with it and its expectation fails with a change the old one let through.
+    - 30 November, 10:40, Bryan, with a screenshot of Hillside at 31 of 31: "this isnt something you'd give to your kid. or
+      show a friend. or an employer. we need much better capability. not just tests." Played as well as it can be, its
+      hedgehog never moved in thirty seconds: rolling won nothing, for its apples sat above the only line it could roll.
+      Its slope was drawn at three times the angle its hedgehog stood on, and its puddle was painted with a hedgehog in it.
+      Her whole engine was about 1,500 lines, and her model wrote everything else of a game in raw canvas calls. Now a game
+      seen from the side is built on the side kit (`core/making/pieces/kits.js`, `core/making/kits.py`): it holds land
+      to stand on, a figure anchored at its feet with a shadow, a jump with a little grace before landing and after
+      leaving the land, things placed only where they can be reached, a camera that looks ahead, layered hills fading
+      into the sky, a hit that stops time for a moment and shakes, sparks, a "+10" where something is taken, and the
+      counts shown. Her model says what the game is made of, as data the kit checks; the system writes the program and
+      works out its state in its page. Hillside on it: 25 lines of course, every check of a game holding, and played well
+      it scores 190 where it scored nothing. Next: her art made to one style and looked at (the puddle), kits for the other
+      kinds of game, and a design system for apps.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her

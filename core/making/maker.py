@@ -14,9 +14,9 @@ Every step is a step of her work (core/understanding/workbench.py): watched as i
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import dataclasses
 import functools
+import hashlib
 import json
 import logging
 import math
@@ -37,18 +37,28 @@ from core.making.code_parts import BEFORE, assembled, each_test_in, patched, pyt
 from core.making.design import (
     Adds,
     Asked,
+    Control,
     Design,
     Look,
+    Picture,
     Rule,
     in_proportion,
     left_out,
     with_an_icon,
     with_every_ask,
 )
+from core.making.kits import SIDE
 from core.making.many_ways import FORCED, SORTS
 from core.making.many_ways import made as made_with
 from core.making.pieces import bundle, calls, catalogue, near, pieces, used_in, with_needs
-from core.making.searching import CHECKS_SEARCHED, could_be_believed, how_strongly_each_test_holds, is_believed, search, told_apart
+from core.making.searching import (
+    CHECKS_SEARCHED,
+    could_be_believed,
+    how_strongly_each_test_holds,
+    is_believed,
+    search,
+    told_apart,
+)
 from core.making.searching_python import made_python, search_python
 from core.making.tools import Case, Cases, Language, languages, lines_each_ran, try_tool
 from core.making.trying import (
@@ -324,12 +334,49 @@ class _Maker:
             if not wrong:
                 break
             self.work.trouble("The design is not whole: " + "; ".join(wrong))
+        if best is not None and best.kind == "game" and SIDE in best.pieces and not best.course:
+            best = await self._on_the_side_kit(best)
         if best is not None:
             self.design = best
             self.work.happened("design", design=best.model_dump())
             self.work.says(f"{best.name}: {best.about} {len(best.rules)} rules"
                            + (f", made from {', '.join(best.pieces)}" if best.pieces else "") + ".")
         return best
+
+    async def _on_the_side_kit(self, design: Design) -> Design:
+        """A game seen from the side, of a figure going along land, built on the side kit (core/making/kits.py): her model says what
+        it is made of, as data the kit takes and checks; the system writes the program from that, and its state is what the kit
+        makes of it in its page. What the kit draws behind it is its own, so no backdrop is painted. Where no course can be had, or
+        the kit cannot begin it, it is made as before."""
+        from core.making.kits import SIDE as KIT
+        from core.making.kits import (
+            SideCourse,
+            side_controls,
+            side_course,
+            side_program,
+            what_it_begins_as,
+        )
+
+        if self.browser is None:
+            return design
+        names = [p.name for p in design.pictures if p.kind != "icon"]
+        course = await self.ask(f"{design.said()}\n\nIt is a game seen from the side, of a figure going along land, and it is built on the side "
+                                "kit, which holds how it moves, feels, looks and where things are placed so that they can be reached. Its "
+                                f"pictures: {', '.join(names) or 'none yet'}.\n\nWhat is it made of, as the side kit takes it?", SideCourse, 900)
+        if not isinstance(course, SideCourse):
+            return design
+        data = side_course(course)
+        state = await what_it_begins_as(design.model_copy(update={"pieces": [KIT], "state": {}}), assembled(side_program(data)), self.browser)
+        if not state:
+            return design
+        pictures = [p for p in design.pictures if p.kind != "backdrop"]
+        for name in [data["player"]["picture"], *(thing["picture"] for thing in data["things"])]:
+            if name not in {p.name for p in pictures} and len(pictures) < 6:
+                pictures.append(Picture(name=name[:40], kind="thing", shows=f"{name}, seen from the side, whole"[:200]))
+        self.work.says(f"It is a game on the side kit: {data['length']} pixels of land, "
+                       + ", ".join(f"{thing['name']} every {thing['every']} pixels" for thing in data["things"]) + ".")
+        return design.model_copy(update={"pieces": [KIT], "state": state, "course": data, "pictures": pictures,
+                                         "controls": [Control(**c) for c in side_controls(data)]})
 
     async def _what_her_sources_say(self, about: str) -> str:
         """Her library, the web and her own model, asked what is worth knowing to make it well: a reading of what they say,
@@ -800,6 +847,15 @@ class _Maker:
     async def coded(self, rules: list[str]) -> None:
         design = self.design
         assert design is not None
+        if design.course:
+            # A game on a kit is written from its course, by the system: what more its rules ask is built in as any rule is.
+            from core.making.kits import side_program
+
+            self.parts.functions = side_program(design.course)
+            self.work.says(f"It is built on the side kit, from its course: {len(design.course.get('things') or [])} kinds of thing along "
+                           f"{design.course.get('length')} pixels of land.")
+            self.work.wrote("rules", self.parts.code(), "javascript")
+            return
         if design.kind in {"site", "tool"}:
             what = "its page" if design.kind == "site" else f"it, in {self.language().name}"
             self.work.step(f"Writing {what}")
