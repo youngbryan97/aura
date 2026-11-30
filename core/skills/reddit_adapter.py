@@ -48,7 +48,9 @@ from core.runtime.errors import FallbackClassification, record_degradation
 from core.runtime.file_write_gateway import get_file_write_gateway
 from core.runtime.page_gateway import get_page_gateway, page_script
 from core.runtime.state_ownership import state_root
+from core.security.signing_in import ASignIn, site_of, the_sign_in_for
 from core.skills.base_skill import BaseSkill
+from core.skills.signing_in_on_a_page import sign_in
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
 
 #: A subreddit's rules, from Reddit's own JSON for them, read from her page.
@@ -105,6 +107,9 @@ def _record_reddit_degradation(
             action=action,
         )
 
+
+#: The one site her Reddit sign-in is put in at.
+_SITE = "https://www.reddit.com"
 
 # ── Rate Limiting ─────────────────────────────────────────────────────
 _comment_timestamps: list[float] = []
@@ -364,9 +369,12 @@ class RedditAdapterSkill(BaseSkill):
         return valid
 
     def _get_creds(self) -> tuple[str, str]:
-        """Load Reddit credentials from Keychain."""
+        """Her sign-in for Reddit's site, as it is kept for that site; otherwise her Reddit credentials."""
         from core.security.zenith_secrets import get_credential
 
+        found = the_sign_in_for(_SITE)
+        if found is not None:
+            return found.name, found.password
         username = get_credential("reddit", "username")
         password = get_credential("reddit", "password")
         if not username or not password:
@@ -643,19 +651,10 @@ class RedditAdapterSkill(BaseSkill):
                 )
                 return False
 
-            selectors = (
-                'input[name="username"], #login-username',
-                'input[name="password"], #login-password',
-            )
             login_scope = None
-            username_input = None
-            password_input = None
             for scope in [page, *list(getattr(page, "frames", ()) or ())]:
-                candidate_username = scope.locator(selectors[0]).first
-                candidate_password = scope.locator(selectors[1]).first
                 try:
-                    await candidate_username.wait_for(state="visible", timeout=1500)
-                    await candidate_password.wait_for(state="visible", timeout=1500)
+                    await scope.locator("input[type=password]").first.wait_for(state="visible", timeout=1500)
                 except (
                     PlaywrightTimeoutError,
                     PlaywrightError,
@@ -664,11 +663,9 @@ class RedditAdapterSkill(BaseSkill):
                 ):
                     continue
                 login_scope = scope
-                username_input = candidate_username
-                password_input = candidate_password
                 break
 
-            if login_scope is None or username_input is None or password_input is None:
+            if login_scope is None:
                 await self._set_connection_state(
                     "auth_required",
                     reason="compatible_login_form_not_found",
@@ -677,10 +674,14 @@ class RedditAdapterSkill(BaseSkill):
                 )
                 return False
 
-            await get_page_gateway().fill(username_input, username, source="reddit_adapter.ensure_logged_in", timeout=5000)
-            await get_page_gateway().fill(password_input, password, source="reddit_adapter.ensure_logged_in", timeout=5000)
-            await get_page_gateway().press(password_input, "Enter", source="reddit_adapter.ensure_logged_in")
-            await asyncio.sleep(5)
+            # Put in by her system, for Reddit's own site alone. An error of it is told by its kind and never by its
+            # words, which can hold what was being put in and are kept with how the connection stands.
+            came = await sign_in(
+                login_scope,
+                kept=lambda at: ASignIn(_SITE, username, password) if site_of(at) == _SITE else None,
+                source="reddit_adapter.ensure_logged_in",
+            )
+            await asyncio.sleep(1)
             content = await page.content()
             if self._session_markers(content):
                 logger.info("Reddit login successful")
@@ -700,7 +701,7 @@ class RedditAdapterSkill(BaseSkill):
             else:
                 await self._set_connection_state(
                     "auth_required",
-                    reason="credentials_or_login_flow_rejected",
+                    reason=f"sign_in_{came.name.lower()}",
                     retry_after_s=3600.0,
                     increment_failure=True,
                 )

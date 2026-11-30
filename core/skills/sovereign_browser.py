@@ -18,6 +18,7 @@ from core.capabilities.browser_authority import (
     BrowserAction as AuthorityAction,
 )
 from core.capabilities.browser_authority import (
+    authorize_browser_action,
     issue_browser_lease,
     origin_of,
     revoke_browser_lease,
@@ -32,6 +33,7 @@ from core.runtime.skill_contract import ActionExpectation
 from core.runtime.still_getting_somewhere import it_got_somewhere
 from core.search.research_pipeline import query_requires_source_reading
 from core.skills.base_skill import BaseSkill
+from core.skills.signing_in_on_a_page import INTERACTIONS, Came, sign_in, signs_in_once
 from core.skills.sovereign_browser_going import as_its_fields_say, still_verifying, the_archived_copy
 from core.skills.sovereign_browser_picking import pursued
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
@@ -1276,15 +1278,19 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
         actions: list[BrowserAction] | None,
         *,
         action_context: Mapping[str, Any] | None = None,
+        signs_in: bool = False,
     ) -> dict[str, Any]:
+        """Make these moves on a page, under a lease for its site. ``signs_in`` is said by her system alone: signing in is
+        no action anything can ask for (core/skills/signing_in_on_a_page.py)."""
         if url and not await self._safe_browse(browser, url):
             return {"ok": False, "error": self._could_not_load(url)}
 
-        if not actions:
+        if not actions and not signs_in:
             return {"ok": False, "error": "Interact mode requires 'actions'."}
 
-        authority_actions: set[AuthorityAction] = set()
-        interaction_count = 0
+        actions = list(actions or ())
+        authority_actions: set[AuthorityAction] = {AuthorityAction.TYPE} if signs_in else set()
+        interaction_count = INTERACTIONS if signs_in else 0
         for action in actions:
             if action.type == "click":
                 authority_actions.add(AuthorityAction.CLICK)
@@ -1341,6 +1347,10 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
         results = []
         lease_revoked = browser_lease is None
         try:
+            if signs_in and browser_lease is not None:
+                came = await sign_in(browser.page, source="sovereign_browser.sign_in", may=lambda at: authorize_browser_action(
+                    AuthorityAction.TYPE, principal="sovereign_browser", url=at, lease_id=browser_lease.lease_id, target="sign-in").allowed)
+                results.append({"action": "sign_in", "ok": came is Came.SENT, "came": came.value})
             for action in actions:
                 logger.info("Action: %s | Sel: %s", action.type, action.selector)
                 try:
@@ -1517,6 +1527,7 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
         last_done: list[str] = []
         seen_here: dict[str, list[str]] = {}
         tried_from: set[tuple[str, str]] = set()
+        signed_in_at: set[str] = set()
         observation: dict[str, Any] = {}
         completed = False
 
@@ -1559,6 +1570,12 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
                     )
                     break
 
+                signed = await signs_in_once(observation, signed_in_at, lambda: self._handle_interact(
+                    browser, None, None, action_context=action_context, signs_in=True))
+                if signed is not None:
+                    steps.append(signed)
+                    if signed["ok"]:
+                        continue  # what is past it is looked at afresh
                 signature = self._observation_signature(observation)
                 # A control that led back somewhere she has already been is not a
                 # way on, and it is retired for the rest of the run.
