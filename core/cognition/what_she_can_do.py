@@ -70,6 +70,8 @@ class Can:
     takes: Mapping[str, str] | None = None
     needs: tuple[str, ...] = ()
     gives: Mapping[str, str] | None = None
+    #: What it has been seen to give, whatever it says (core/skills/what_each_gives.py).
+    gave: Mapping[str, str] = field(default_factory=dict)
     #: What has to be there for it, and what its answers come from.
     rests_on: tuple[str, ...] = ()
     #: Whether it can be used now, and why not.
@@ -144,8 +146,9 @@ def _usable(meta: Any) -> tuple[bool | None, tuple[str, ...]]:
 def _skills(did: Mapping[str, Any], took: Mapping[str, Any]) -> list[Can]:
     from core.cognition.invoking_herself import _engine, form_of
     from core.skills.catalog_policy import effect_scope_of
+    from core.skills.what_each_gives import what_each_has_given
 
-    found = []
+    found, gave = [], _read("what each skill has given", what_each_has_given, {}, [])
     for name, meta in dict(getattr(_engine(), "skills", None) or {}).items():
         unread: list[str] = []
         given = _read("what it takes", lambda meta=meta: _schema_of(form_of(meta)), None, unread)
@@ -155,7 +158,7 @@ def _skills(did: Mapping[str, Any], took: Mapping[str, Any]) -> list[Can]:
         found.append(Can(
             key=f"{SKILL}:{name}", sort=SKILL, name=str(name), what_for=" ".join(str(getattr(meta, "description", "") or "").split()),
             takes=_in(given) if given else None, needs=tuple(str(one) for one in (given.get("required") or ()) if isinstance(given, Mapping)) if given else (),
-            gives=gives or None,
+            gives=gives or None, gave=dict(gave.get(str(name)) or {}),
             rests_on=tuple(dict.fromkeys([*(f"package:{one}" for one in getattr(requires, "packages", None) or ()),
                                           *(f"command:{one}" for one in getattr(requires, "commands", None) or ()),
                                           *(f"service:{one}" for one in getattr(meta, "constructor_dependencies", None) or ())])),

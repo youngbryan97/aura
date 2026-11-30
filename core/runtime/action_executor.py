@@ -339,6 +339,24 @@ def _what_stops_this(stopping: Any) -> Any:
         return None
 
 
+def _note_what_it_gives(name: str, module: str, result: Any) -> None:
+    """Note what a skill's result holds, by name and type alone (core/skills/what_each_gives.py), and have anything new
+    kept off this loop."""
+    from core.skills.what_each_gives import keep, note
+
+    if not note(name, module, result):
+        return
+    try:
+        asyncio.get_running_loop()
+    # not a failure: on no loop, there is none to hold up.
+    except RuntimeError:
+        keep(name)
+        return
+    from core.utils.task_tracker import get_task_tracker
+
+    get_task_tracker().create_task(asyncio.to_thread(keep, name), name=f"what_each_gives.{name}")
+
+
 def _check_what_the_skill_gave_back(engine: Any, name: str, result: Any) -> None:
     """Compare a skill's result against the schema it declared.
 
@@ -352,6 +370,7 @@ def _check_what_the_skill_gave_back(engine: Any, name: str, result: Any) -> None
 
         held = getattr(engine, "skills", None) or {}
         metadata = held.get(name) if isinstance(held, dict) else None
+        _note_what_it_gives(str(name), str(getattr(metadata, "module_path", "") or ""), result)
         declared = getattr(metadata, "result_schema_def", None)
         if not declared or not getattr(metadata, "declares_its_result", False):
             return
