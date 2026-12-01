@@ -542,6 +542,6 @@ def test_a_promise_taken_back_is_neither_kept_nor_broken_and_stays_so(monkeypatc
     assert engine.withdraw("taken back", "nobody was told").status.value == "withdrawn"
     assert engine.withdraw("kept").status is commitments.CommitmentStatus.FULFILLED
     assert engine.withdraw("no such promise") is None
-    assert engine.reliability_score == 1.0 and engine._broken_count == 0 and engine.active_count() == 0
+    assert engine.reliability_score == 1.0 and engine._broken_count == 0 and engine.active_count == 0
     assert commitments.CommitmentStatus("withdrawn") is commitments.CommitmentStatus.WITHDRAWN
     assert GoalEngine._coerce_status("withdrawn") == "abandoned"
