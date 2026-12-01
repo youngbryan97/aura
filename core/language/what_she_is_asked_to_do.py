@@ -20,13 +20,14 @@ parse that reads this is the one her claims checking already uses (core/epistemi
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
 from typing import Any
 
 from core.language.english_grammar import parse as _parse
 
 logger = logging.getLogger("Aura.WhatSheIsAsked")
 
-__all__ = ["the_acts_asked_of_her", "the_parts_that_ask_her", "the_sentences_that_ask_her"]
+__all__ = ["the_acts_asked_of_her", "the_parts_that_ask_her", "the_sentences_that_ask_her", "the_verbs_asked_of_her"]
 
 
 def _person(token: Any) -> str:
@@ -40,6 +41,35 @@ def _subject(verb: Any) -> Any | None:
 
 def _the_addressee(token: Any) -> bool:
     return token is not None and _person(token) == "2"
+
+
+def _joined_by(verb: Any) -> str:
+    """The word that joins a verb to what it goes on from. In a list that is the one before the last of them, so the comma
+    in "move, rename or delete" is an "or". "" where there is only a comma."""
+    joins = [t.lemma_.lower() for t in verb.doc[verb.head.i + 1:verb.i] if t.dep_ == "cc" and t.head.i == verb.head.i]
+    if joins:
+        return joins[-1]
+    after = next((c for c in verb.children if c.dep_ == "conj" and c.i > verb.i), None)
+    return _joined_by(after) if after is not None else ""
+
+
+def _told_not_to(verb: Any) -> bool:
+    """Whether this verb is one that is not to be done: it is denied, or it goes on from one that is.
+
+    "Don't open or delete it" denies both, and "don't move, rename or delete it" all three. A verb with a subject or a
+    helper of its own ("and do close it"), or after "but" or a comma alone ("don't copy it, move it"), is its own. Until 1 December 2026 a verb joined to one asked for
+    was asked for too, with its own "don't"; and one joined to a verb that was denied was an order."""
+    if any(c.dep_ == "neg" for c in verb.children):
+        return True
+    if verb.dep_ != "conj" or _subject(verb) is not None or any(c.dep_ in ("aux", "auxpass") for c in verb.children):
+        return False
+    if _joined_by(verb) not in ("and", "or", "nor"):
+        return False
+    # A verb in a list can be read as a name, as "rename" is there. What that goes on from is what this does.
+    at = verb.head
+    while at.pos_ not in ("VERB", "AUX") and at.head.i != at.i and at.dep_ not in _HANGING:
+        at = at.head
+    return _told_not_to(at)
 
 
 def _asks_her(verb: Any) -> bool:
@@ -91,7 +121,7 @@ def the_parts_that_ask_her(text: str) -> list[str] | None:
     asked: list[str] = []
     for sentence in doc.sents:
         for verb in sentence:
-            if verb.pos_ not in ("VERB", "AUX") or verb.dep_ not in ("ROOT", "conj"):
+            if verb.pos_ not in ("VERB", "AUX") or verb.dep_ not in ("ROOT", "conj") or _told_not_to(verb):
                 continue
             head = verb
             while head.dep_ == "conj" and head.head is not head:
@@ -103,6 +133,33 @@ def the_parts_that_ask_her(text: str) -> list[str] | None:
     return asked
 
 
+def _acts_in(doc: Any) -> Iterator[Any]:
+    """The verb of each act that is asked of her, in order."""
+    for verb in doc:
+        if verb.pos_ not in ("VERB", "AUX") or verb.dep_ not in ("ROOT", "conj") or _told_not_to(verb):
+            continue
+        head = verb
+        while head.dep_ == "conj" and head.head is not head:
+            head = head.head
+        if not (_asks_her(verb) or (verb is not head and _subject(verb) is None and _asks_her(head))):
+            continue
+        # "I want you to water it": the act is the one that is wanted, unless that is the one denied.
+        wanted = next((c for c in verb.children if c.dep_ in ("ccomp", "xcomp") and c.tag_ == "VB"), None)
+        act = wanted if wanted is not None and _person(_subject(verb)) == "1" else verb
+        if not _told_not_to(act):
+            yield act
+
+
+def the_verbs_asked_of_her(text: str) -> list[str] | None:
+    """The verb of each act ``text`` asks her for, as a dictionary has it, in order: "could you water the fern and not
+    cut it" asks for "water". [] when it asks for none; None when it cannot be read."""
+    words = str(text or "").strip()
+    doc = _parse(words) if words else None
+    if doc is None:
+        return None if words else []
+    return [act.lemma_.lower() for act in _acts_in(doc)]
+
+
 def the_acts_asked_of_her(text: str) -> list[str] | None:
     """Each act ``text`` asks her for, in its own words and in order, without who is to do it and what helps the verb:
     "could you water the fern" asks for "water the fern". [] when it asks for none; None when it cannot be read."""
@@ -111,17 +168,7 @@ def the_acts_asked_of_her(text: str) -> list[str] | None:
     if doc is None:
         return None if words else []
     asked: list[str] = []
-    for verb in doc:
-        if verb.pos_ not in ("VERB", "AUX") or verb.dep_ not in ("ROOT", "conj"):
-            continue
-        head = verb
-        while head.dep_ == "conj" and head.head is not head:
-            head = head.head
-        if not (_asks_her(verb) or (verb is not head and _subject(verb) is None and _asks_her(head))):
-            continue
-        # "I want you to water it": the act is the one that is wanted.
-        wanted = next((c for c in verb.children if c.dep_ in ("ccomp", "xcomp") and c.tag_ == "VB"), None)
-        act = wanted if wanted is not None and _person(_subject(verb)) == "1" else verb
+    for act in _acts_in(doc):
         left_out = {t.i for c in act.children if c.dep_ == "conj" or c.dep_ in _HANGING for t in c.subtree}
         left_out |= {c.i for c in act.children if c.dep_ in ("nsubj", "nsubjpass", "aux", "auxpass", "cc", "punct", "mark", "intj")}
         said = "".join(t.text_with_ws for t in act.subtree if t.i not in left_out).strip(" ,;.!?")
