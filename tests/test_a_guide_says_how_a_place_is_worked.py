@@ -290,34 +290,36 @@ async def test_a_page_s_guide_is_made_from_its_words_and_the_program_it_loaded_a
 
 
 @pytest.mark.asyncio
-async def test_what_her_own_model_knows_fills_the_guide_beside_her_work_and_never_sets_its_controls():
-    import asyncio
-
-    from core.cognition.what_i_know_of_a_place import ask_in_the_background
+async def test_what_is_said_of_a_place_is_looked_up_beside_her_work_and_her_model_is_not_asked(monkeypatch):
+    """Her model wrote a manual of the place from what it remembered until 1 December 2026. The web is asked of it
+    now, and what it says is taken in as what she looked up (core/cognition/what_i_know_of_a_place.py)."""
+    from core.cognition import asking_her_sources as sources
+    from core.cognition.what_i_know_of_a_place import look_it_up_beside
 
     asked: list[str] = []
 
-    async def her_model(prompt, schema, tokens):
-        asked.append(prompt)
-        await asyncio.sleep(0.01)
-        return schema(goal="Land the lander on the pad", lose="Touching down too fast crashes it",
-                      how="A steady pull drags you down; press space to thrust.",
-                      avoid=["rocks"], tips=["Get over the pad first, then come down slowly"])
+    async def the_web(question, about):
+        asked.append(question)
+        return [sources.Told(question, sources.WEB, "a page about it",
+                             "Lander is an arcade game. Avoid the rocks.", 0.0)]
 
-    said: list[str] = []
+    async def her_library(question, about):
+        raise AssertionError("her library was asked: it said nothing about five places she has kept")
+
+    async def her_model(question, about):
+        raise AssertionError("her model was asked what a place is")
+
+    monkeypatch.setattr(sources, "_ASKS", {sources.LIBRARY: her_library, sources.WEB: the_web, sources.MODEL: her_model})
+    monkeypatch.setattr(sources, "told_about", lambda question: [])
+    monkeypatch.setattr(sources, "_kept", lambda change: None)
     guide = Guide(place="a lander game")
     guide.take_in(TOLD, "Use the arrow keys to guide the lander.")
-    assert ask_in_the_background(guide, task="play the game and win it", said="LANDER", ask=her_model, tell=said.append)
-    assert not ask_in_the_background(guide, task="again", said="", ask=her_model)      # asked once
+    assert look_it_up_beside(guide, task="play the game and win it")
+    assert not look_it_up_beside(guide, task="again")                                  # looked up once
     await guide.asking_what_i_know
-    assert "a lander game" in asked[0] and "Do not name keys" in asked[0]
-    # The manual once; after it, what the place is (core/cognition/what_this_place_is.py), once.
-    assert len([a for a in asked if "Do not name keys" in a]) == 1 and len(asked) <= 2
-    assert guide.lose and guide.tips and guide.things.get("rocks") == "avoid"
-    assert "space" not in guide.keys_for_play()                                         # a model's keys are not taken
-    # What her model supposes goes into the guide and is not said to the person: it is weighed, not told.
-    assert not [line for line in said if line.startswith("From what I know of it:")]
-    assert "what I know of it" in guide.says()
+    assert asked == ["a lander game"]
+    assert guide.things.get("rocks") == "avoid"
+    assert "what I looked up" in guide.says()
 
 
 def test_what_one_word_alone_speaks_of_is_said_after_what_more_speak_of():

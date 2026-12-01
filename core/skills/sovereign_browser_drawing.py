@@ -876,8 +876,8 @@ async def _the_guide(page: Any, keep: dict[str, Any]) -> Any:
 
 def _what_the_guide_says(guide: Any, keep: dict[str, Any], goal: str = "") -> None:
     """What was looked up taken into the guide, and what the guide holds said once, before she begins; and what she
-    knows herself of the place asked of her model beside her play (core/cognition/what_i_know_of_a_place.py)."""
-    from core.cognition.what_i_know_of_a_place import ask_in_the_background
+    is said of the place looked up beside her play (core/cognition/what_i_know_of_a_place.py)."""
+    from core.cognition.what_i_know_of_a_place import look_it_up_beside
     from core.rebuilding.her_model import ask_her_model
 
     stock = keep.get("stock")
@@ -887,7 +887,7 @@ def _what_the_guide_says(guide: Any, keep: dict[str, Any], goal: str = "") -> No
     if not guide.said and guide.says():
         guide.said = True
         _tell(guide.says())
-    ask_in_the_background(guide, task=goal, said=" ".join(guide.goals[:2]), ask=ask_her_model, tell=_tell)
+    look_it_up_beside(guide, task=goal, ask=ask_her_model, tell=_tell)
 
 
 def _keep_the_guide(guide: Any) -> None:

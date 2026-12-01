@@ -128,12 +128,12 @@ async def test_late_counsel_cannot_publish_or_launch_another_question(monkeypatc
             await release.wait()
         except asyncio.CancelledError:
             await release.wait()
-        return {"goal": "a late invented goal"}
+        return []
 
-    monkeypatch.setattr(manuals, "what_i_know_of", delayed)
+    monkeypatch.setattr(manuals, "what_is_said_of", delayed)
     monkeypatch.setattr(what_this_place_is, "ask_for_a_reading", lambda *_a, **_k: next_questions.append("asked"))
     async with guidance_work():
-        assert manuals.ask_in_the_background(guide, task="use it", said="", ask=lambda *_: None, tell=said.append)
+        assert manuals.look_it_up_beside(guide, task="use it", ask=lambda *_: None, tell=said.append)
         question = guide.asking_what_i_know
         await asyncio.wait_for(started.wait(), 1)
     release.set()

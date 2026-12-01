@@ -1105,11 +1105,11 @@ def _as_the_guide_reads_it(clickable: Any, says: str, paced: Any, narrate: bool,
         for line in news[:2]:
             _tell(line)
     if run is not None and run.get("goal") and says:
-        # What she knows herself of where she is (a program, a site, a game), asked of her model beside her work.
-        from core.cognition.what_i_know_of_a_place import ask_in_the_background
+        # What is said of where she is (a program, a site, a game), looked up beside her work.
+        from core.cognition.what_i_know_of_a_place import look_it_up_beside
         from core.rebuilding.her_model import ask_her_model
 
-        ask_in_the_background(guide, task=str(run["goal"]), said=says, ask=ask_her_model, tell=_tell if narrate else None)
+        look_it_up_beside(guide, task=str(run["goal"]), ask=ask_her_model, tell=_tell if narrate else None)
         _glance_at_where_she_is(guide, says, str(run["goal"]), _tell if narrate else None)
     return tuple(move for move, label in zip(clickable, labels, strict=True)
                  if not (label and guide.is_to_read(label) and how_much_it_leads_on(label) < 1.2))
