@@ -291,25 +291,32 @@ async def test_a_page_s_guide_is_made_from_its_words_and_the_program_it_loaded_a
 
 @pytest.mark.asyncio
 async def test_what_is_said_of_a_place_is_looked_up_beside_her_work_and_her_model_is_not_asked(monkeypatch):
-    """Her model wrote a manual of the place from what it remembered until 1 December 2026. The web is asked of it
-    now, and what it says is taken in as what she looked up (core/cognition/what_i_know_of_a_place.py)."""
+    """Her model wrote a manual of the place from what it remembered until 1 December 2026. What she remembers of it,
+    an article of her library about it by name, and the web are asked now, and what they say is taken in as what she
+    looked up (core/cognition/what_i_know_of_a_place.py)."""
     from core.cognition import asking_her_sources as sources
     from core.cognition.what_i_know_of_a_place import look_it_up_beside
 
     asked: list[str] = []
 
-    async def the_web(question, about):
-        asked.append(question)
-        return [sources.Told(question, sources.WEB, "a page about it",
-                             "Lander is an arcade game. Avoid the rocks.", 0.0)]
+    async def her_memories(question, about):
+        asked.append(sources.MEMORY)
+        return [sources.Told(question, sources.MEMORY, "what she remembers", "Avoid the rocks.", 0.0)]
 
     async def her_library(question, about):
-        raise AssertionError("her library was asked: it said nothing about five places she has kept")
+        asked.append(sources.LIBRARY)
+        return [sources.Told(question, sources.LIBRARY, "Lockheed Martin Lunar Lander (wikipedia)",
+                             "Collect the moon rocks.", 0.0)]                    # not about the place: left out
+
+    async def the_web(question, about):
+        asked.append(sources.WEB)
+        return []                                                               # no network: she works on
 
     async def her_model(question, about):
         raise AssertionError("her model was asked what a place is")
 
-    monkeypatch.setattr(sources, "_ASKS", {sources.LIBRARY: her_library, sources.WEB: the_web, sources.MODEL: her_model})
+    monkeypatch.setattr(sources, "_ASKS", {sources.MEMORY: her_memories, sources.LIBRARY: her_library,
+                                           sources.WEB: the_web, sources.MODEL: her_model})
     monkeypatch.setattr(sources, "told_about", lambda question: [])
     monkeypatch.setattr(sources, "_kept", lambda change: None)
     guide = Guide(place="a lander game")
@@ -317,9 +324,19 @@ async def test_what_is_said_of_a_place_is_looked_up_beside_her_work_and_her_mode
     assert look_it_up_beside(guide, task="play the game and win it")
     assert not look_it_up_beside(guide, task="again")                                  # looked up once
     await guide.asking_what_i_know
-    assert asked == ["a lander game"]
-    assert guide.things.get("rocks") == "avoid"
+    assert asked == [sources.MEMORY, sources.LIBRARY, sources.WEB]
+    assert guide.things.get("rocks") == "avoid" and "moon rocks" not in guide.things
     assert "what I looked up" in guide.says()
+
+
+def test_an_article_is_about_the_place_only_by_its_name_word_for_word():
+    from core.cognition.what_i_know_of_a_place import is_about_it
+
+    assert is_about_it("Angry Birds (wikipedia)", "Angry Birds")
+    assert not is_about_it("Lockheed Martin Lunar Lander (wikipedia)", "Lunar Lander")
+    assert not is_about_it("Invaders from Space (wikipedia)", "Space Invaders")
+    assert not is_about_it("Solitaire (bird) (wikipedia)", "Solitaire")
+    assert not is_about_it("Ms. Pac-Man (character) (wikipedia)", "Pac-Man")
 
 
 def test_what_one_word_alone_speaks_of_is_said_after_what_more_speak_of():

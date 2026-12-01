@@ -219,6 +219,15 @@ def _reader() -> Callable[[str, str], str] | None:
     return read
 
 
+def reading_of(premise: str, hypothesis: str) -> str | None:
+    """Whether ``premise`` entails ``hypothesis``, contradicts it, or neither ("entailment", "contradiction",
+    "neutral"), by the same inference model; None where it cannot be loaded now. Not on the event loop: it may load."""
+    read = _reader()
+    if read is None or not str(premise or "").strip() or not str(hypothesis or "").strip():
+        return None
+    return read(str(premise), str(hypothesis))
+
+
 def _admitted() -> bool:
     """Whether there is room for the reader in the lane every model this host loads is counted in. A refusal is asked again
     the next time a reply is held against her record, and whoever asks while it is being asked has no reader this time.

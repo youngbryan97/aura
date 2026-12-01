@@ -208,6 +208,11 @@ class Guide:
     rules: Rules = field(default_factory=Rules)
     #: What reading the place's sentences beside her work changed in the guide, as lines not yet said.
     unsaid: list[str] = field(default_factory=list)
+    #: What her model said of the place, as a consultant (core/cognition/what_i_know_of_a_place.py): what a source of
+    #: hers agreed with, and what nothing she has could check, which she thinks may be so and is to check. Neither is
+    #: read for goals, things, controls or how a round goes: it is what she bears in mind, said as what it is.
+    checked_by_her_sources: list[str] = field(default_factory=list)
+    unchecked: list[str] = field(default_factory=list)
     #: Where a test of what she built stopped: the middle of the part placed there and its size, the join to mend
     #: (core/agency/mending_what_broke.py).
     broke_at: tuple[float, float, float] | None = None
@@ -492,6 +497,9 @@ class Guide:
                  "What loses: " + " | ".join(self.lose[:2]) if self.lose else "",
                  "Tips: " + " | ".join(self.tips[:3]) if self.tips else "",
                  "Counsel: " + " ".join(self.strategy[:3]) if self.strategy else "",
+                 "My model says, and a source of mine agrees: " + " | ".join(self.checked_by_her_sources[:2])
+                 if self.checked_by_her_sources else "",
+                 "I think, unchecked (my model's word alone): " + " | ".join(self.unchecked[:2]) if self.unchecked else "",
                  *(f"From its code — {line}" for line in self.from_its_code)]
         from core.agency.mechanics_she_knows import known
         from core.agency.the_craft_of_play import PRINCIPLES

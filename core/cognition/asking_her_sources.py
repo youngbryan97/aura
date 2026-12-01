@@ -37,18 +37,19 @@ from pydantic import BaseModel, Field
 
 logger = logging.getLogger("Aura.Cognition.AskingHerSources")
 
-__all__ = ["KEPT", "SOURCES", "Told", "asked", "choice_read", "read_a_choice", "told_about", "wonder",
+__all__ = ["CHECKED", "KEPT", "SOURCES", "THROWN_OUT", "UNCHECKED", "Told", "asked", "consulted", "choice_read", "read_a_choice", "told_about", "wonder",
            "wonder_about_a_choice"]
 
 #: Where what she was told is kept: questions in words with what each source said, and choices with how her model read
 #: them.
 KEPT = "what-she-was-told"
-#: Her sources, cheapest first.
-LIBRARY, MODEL, WEB = "her library", "her own model", "the web"
+#: Her sources, cheapest first. Her memories are asked by name, for what she remembers that names it
+#: (core/memory/memory_facade.py search_by_entity_mention), and only where a caller asks them.
+MEMORY, LIBRARY, MODEL, WEB = "her memories", "her library", "her own model", "the web"
 SOURCES = (LIBRARY, MODEL, WEB)
-#: Each source's own time, in seconds: her library answers in well under a second; her model is given a short answer's
-#: time on a busy lane; the web, a search's pages in her browser.
-WITHIN_S = {LIBRARY: 10.0, MODEL: 120.0, WEB: 90.0}
+#: Each source's own time, in seconds: her memories and her library answer in well under a second; her model is given a
+#: short answer's time on a busy lane; the web, a search's pages in her browser.
+WITHIN_S = {MEMORY: 10.0, LIBRARY: 10.0, MODEL: 120.0, WEB: 90.0}
 #: Answers of a source kept for a question, and how much of each is read.
 OF_EACH, AN_ANSWER = 2, 600
 
@@ -143,6 +144,53 @@ async def _her_library(question: str, about: str) -> list[Told]:
             for hit in hits if str(getattr(hit, "snippet", "") or "").strip()]
 
 
+class _OneAnswer(BaseModel):
+    answer: str = Field(default="", description="One sentence that answers the question; empty if you do not know.")
+
+
+#: What her sources made of her model's answer: one agreed with it, one said otherwise, or none could tell.
+CHECKED, THROWN_OUT, UNCHECKED = "checked", "thrown out", "unchecked"
+
+
+async def consulted(question: str, *, knowing: str = "", told: Sequence[Told] = ()) -> tuple[str, str]:
+    """Her own model, asked last and as a consultant: after her sources, and after what can be worked out or answered by
+    her whole mind, which the caller has asked first. One small question, with what she knows and what her sources
+    said, for one sentence. What it says is held against each source by an inference model
+    (core/epistemics/what_her_record_refutes.py reading_of): a source that contradicts it throws it out; one that entails
+    it checks it; else it stays unchecked, something she thinks may be so and has not checked. Never the deciding word:
+    (what it said, which of the three), ("", THROWN_OUT) where it said nothing or was thrown out.
+
+    Bryan, 1 December 2026: her model is "a last resort and consultant whose answer can get thrown out if legit sources
+    disagree with it", asked "smaller, more manageable, more targeted ... objective contextual questions"."""
+    from core.epistemics.what_her_record_refutes import reading_of
+    from core.rebuilding.her_model import ask_her_model
+
+    sources = [t for t in told if t.source != MODEL and str(t.words).strip()]
+    context = "\n".join(f"{t.source} says: {_short(t.words, 300)}" for t in sources)
+    prompt = "\n".join(p for p in (knowing.strip(), context, f"Question: {question}") if p)
+    said = await ask_her_model(prompt, _OneAnswer, 120)
+    answer = " ".join(str(getattr(said, "answer", "") or "").split()) if said is not None else ""
+    if not answer:
+        return "", THROWN_OUT
+    readings = [await asyncio.to_thread(reading_of, t.words, answer) for t in sources]
+    if "contradiction" in readings:
+        logger.info("her model's answer to %r was thrown out: a source says otherwise", question[:120])
+        return "", THROWN_OUT
+    return answer, (CHECKED if "entailment" in readings else UNCHECKED)
+
+
+async def _her_memories(question: str, about: str) -> list[Told]:
+    from core.container import ServiceContainer
+
+    facade = ServiceContainer.get("memory_facade", default=None)
+    find = getattr(facade, "search_by_entity_mention", None)
+    if not callable(find):
+        return []
+    found = await find(question, limit=OF_EACH)
+    return [Told(question, MEMORY, "what she remembers", _short(str(one.get("content") or "")), time.time())
+            for one in found or () if isinstance(one, dict) and str(one.get("content") or "").strip()]
+
+
 async def _her_model(question: str, about: str) -> list[Told]:
     from core.rebuilding.her_model import ask_her_model
 
@@ -164,7 +212,7 @@ _ASKS: dict[str, Callable[[str, str], Awaitable[list[Told]]]] = {}
 
 
 def _ask_of(source: str) -> Callable[[str, str], Awaitable[list[Told]]]:
-    return _ASKS.get(source) or {LIBRARY: _her_library, MODEL: _her_model, WEB: _the_web}[source]
+    return _ASKS.get(source) or {MEMORY: _her_memories, LIBRARY: _her_library, MODEL: _her_model, WEB: _the_web}[source]
 
 
 async def _from(sources: Sequence[str], question: str, about: str) -> list[Told]:

@@ -1,0 +1,80 @@
+"""Her model is asked last, as a consultant whose answer is thrown out where a source of hers says otherwise
+(core/cognition/asking_her_sources.py consulted, core/cognition/what_i_know_of_a_place.py).
+
+Bryan, 1 December 2026: her model is "a last resort and consultant whose answer can get thrown out if legit sources
+disagree with it", asked small, targeted questions; where nothing can check it, it is "I think this may be true", and
+it comes after what can be worked out or answered by her whole mind.
+"""
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+
+from core.cognition import asking_her_sources as sources
+
+pytestmark = pytest.mark.unit
+
+
+def _model_says(monkeypatch, answer: str, asked: list[str] | None = None) -> None:
+    import core.rebuilding.her_model as her_model
+
+    async def ask(prompt, schema, most):
+        if asked is not None:
+            asked.append(prompt)
+        return SimpleNamespace(answer=answer)
+
+    monkeypatch.setattr(her_model, "ask_her_model", ask)
+
+
+def _reads(monkeypatch, how: str | None) -> None:
+    import core.epistemics.what_her_record_refutes as record
+
+    monkeypatch.setattr(record, "reading_of", lambda premise, hypothesis: how)
+
+
+def _told(words: str):
+    return [sources.Told("Lander", sources.WEB, "a page", words, 0.0)]
+
+
+@pytest.mark.parametrize("reading, came_to", [("contradiction", sources.THROWN_OUT), ("entailment", sources.CHECKED),
+                                              ("neutral", sources.UNCHECKED), (None, sources.UNCHECKED)])
+def test_what_her_sources_make_of_its_answer_is_what_it_comes_to(monkeypatch, reading, came_to):
+    _model_says(monkeypatch, "You land the craft on the pad.")
+    _reads(monkeypatch, reading)
+    answer, said = asyncio.run(sources.consulted("What is a person there to do?", told=_told("Land on the pad.")))
+    assert said == came_to and (answer == "") == (came_to == sources.THROWN_OUT)
+
+
+def test_with_nothing_to_check_it_by_its_answer_is_unchecked_and_a_blank_one_is_nothing(monkeypatch):
+    _model_says(monkeypatch, "You land the craft on the pad.")
+    _reads(monkeypatch, "contradiction")                                # there is no source for it to contradict
+    assert asyncio.run(sources.consulted("What is it for?")) == ("You land the craft on the pad.", sources.UNCHECKED)
+    _model_says(monkeypatch, "  ")
+    assert asyncio.run(sources.consulted("What is it for?")) == ("", sources.THROWN_OUT)
+
+
+def test_what_her_sources_said_is_in_the_one_small_question_it_is_asked(monkeypatch):
+    asked: list[str] = []
+    _model_says(monkeypatch, "x", asked)
+    _reads(monkeypatch, None)
+    asyncio.run(sources.consulted("What is it for?", knowing="A person is in Lander.", told=_told("Land on the pad.")))
+    assert "A person is in Lander." in asked[0] and "Land on the pad." in asked[0] and asked[0].endswith("What is it for?")
+
+
+def test_a_place_her_own_reading_says_the_end_of_is_not_asked_of_her_model(monkeypatch):
+    from core.cognition.a_guide_to_a_place import Guide
+    from core.cognition.what_i_know_of_a_place import _consulted_of
+
+    asked: list[str] = []
+    _model_says(monkeypatch, "Shoot the aliens.", asked)
+    _reads(monkeypatch, None)
+    guide = Guide(place="Lander", goals=["Land on the pad."])
+    asyncio.run(_consulted_of(guide, "play it", []))
+    assert not asked and not guide.unchecked
+    lost = Guide(place="Lander")
+    asyncio.run(_consulted_of(lost, "play it", []))
+    # Asked where nothing of hers says, and kept as what she thinks: not as something to shoot.
+    assert asked and lost.unchecked == ["Shoot the aliens."] and not lost.things and not lost.goals
+    assert "I think, unchecked" in lost.for_thinking()
