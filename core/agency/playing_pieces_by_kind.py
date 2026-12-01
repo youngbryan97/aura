@@ -659,6 +659,8 @@ class _Game:
     foreseeable: int = 0
     #: How long each of their answers took.
     answers_s: list[float] = field(default_factory=list)
+    #: What each of her turns took besides thinking: seeing their move, learning, and making hers.
+    handling_s: list[float] = field(default_factory=list)
 
     def start_still_unconfirmed(self, now: float) -> bool:
         """Whether a board that has never answered has exhausted its start wait."""
@@ -1199,7 +1201,8 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
         turn_began = monotonic_time()
         # Her clock has run since their move was seen, or since her turn began where nothing of theirs came first.
         clock_began = game.their_move_seen_at if game.theirs else turn_began
-        share, on_her_clock = await _time_for_a_move(clock, rehearsing, game.made, thinks_s, game, clock_began)
+        share, on_her_clock = await _time_for_a_move(clock, rehearsing, game.made, thinks_s, game, clock_began,
+                                                     ends_at=began + seconds)
         if on_her_clock:
             game.last_share = share
         elif clock is not None and game.last_share:
@@ -1520,6 +1523,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             _expect_back(game, family, move, found)
             # Where her turn went, for knowing what her clock pays for besides thinking.
             seen = game.their_move_seen_at or turn_began
+            game.handling_s.append(max(0.0, monotonic_time() - seen - searched_s))
             logger.info("her turn %d took %.1f s: %.1f s before it began, %.1f s learning, %.1f s thinking, %.1f s "
                         "between, %.1f s moving; her share of the clock was %s", game.made + 1,
                         monotonic_time() - seen, turn_began - seen, learned_until - turn_began, searched_s,
@@ -1933,15 +1937,32 @@ def _their_pace(game: _Game | None, otherwise: float) -> float:
 
 async def _time_for_a_move(clock: Callable[[], Awaitable[float | None]] | None, rehearsing: _Rehearsing, made: int,
                            otherwise: float, game: _Game | None = None,
-                           clock_began: float | None = None) -> tuple[float, bool]:
-    """The part of her clock this turn may take, and whether it came from her clock: the time she has left over the
+                           clock_began: float | None = None, ends_at: float | None = None) -> tuple[float, bool]:
+    """The part of her clock this turn may take, and whether it came from a clock: the time she has left over the
     moves she expects still to make, where the game shows her clock and her rehearsal says how long its games run;
-    ``otherwise``, to think for, where it does not.
+    ``otherwise``, to think for, where it does not. Where the task the game is played in must end by ``ends_at``, that
+    end gives her time too (core/cognition/the_time_she_is_given.py), and the tighter of the two is kept.
 
     The time she has left is her own count of her clock, where she keeps one: the clock is read on her turn only where
     she has no count yet, or her count may be off by more than a turn's share and their answers came too fast to read
     it on their time. LIVE 21 November 2026, game 16, reading it took half a second of every turn, and by her
     thirtieth move her turns had a second and a half to think in."""
+    from core.cognition.the_time_she_is_given import a_share_of_what_is_left
+
+    read = await _time_on_her_clock(clock, rehearsing, made, otherwise, game, clock_began)
+    moves_left = rehearsing.moves_left(made)
+    if ends_at is None or game is None or moves_left <= 0:
+        return read
+    before_the_end = a_share_of_what_is_left(ends_at - monotonic_time(), moves_left, game.answers_s, game.handling_s)
+    if not read[1] or before_the_end < read[0]:
+        return before_the_end, True
+    return read
+
+
+async def _time_on_her_clock(clock: Callable[[], Awaitable[float | None]] | None, rehearsing: _Rehearsing, made: int,
+                             otherwise: float, game: _Game | None = None,
+                             clock_began: float | None = None) -> tuple[float, bool]:
+    """The part of the game's clock this turn may take, and whether it came from her clock (``_time_for_a_move``)."""
     if clock is None:
         return _their_pace(game, otherwise), False
     moves_left = rehearsing.moves_left(made)

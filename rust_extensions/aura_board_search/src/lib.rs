@@ -1679,24 +1679,63 @@ struct Table {
     ordering: Mutex<Option<(Vec<i32>, Vec<Move>)>>,
 }
 
-/// The table kept between one search and the next of the same game with the same weights: what the last move's search
-/// worked out is where the next one starts. Other weights, or another game, are another table.
-static KEPT: OnceLock<Mutex<Option<(u64, Arc<Table>)>>> = OnceLock::new();
+/// The table kept between one search and the next in the same world for as long as her judgement is the same: what the
+/// last move's search worked out, in this game or the one before it, is where the next one starts. How she searches
+/// (her habits, which her own games tune after each one) does not change what a position is worth, so it does not
+/// change the table: with the table keyed by all her weights, every game began with an empty
+/// one. A changed judgement keeps only which move was best where, since what each was worth was judged by the old one.
+/// Another world is another table, and one is kept, so what is kept is never more than one table's size: (world,
+/// judgement, table).
+static KEPT: OnceLock<Mutex<Option<(u64, u64, Arc<Table>)>>> = OnceLock::new();
+
+fn fnv(parts: &[&str]) -> u64 {
+    let mut key: u64 = 0xcbf2_9ce4_8422_2325;
+    for part in parts {
+        for byte in part.bytes().chain([0u8]) {
+            key = (key ^ byte as u64).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    key
+}
+
+/// The part of her weights that says what a position is worth: all but how she searches. What a drawn game is worth
+/// to her is a habit that changes scores, so it stays.
+fn judgement_part(weights: &str) -> String {
+    match serde_json::from_str::<serde_json::Value>(weights) {
+        Ok(serde_json::Value::Object(mut map)) => {
+            let draw = map.get("habits").and_then(|h| h.get("draw_worth")).cloned();
+            map.remove("habits");
+            if let Some(draw) = draw {
+                map.insert("draw_worth".into(), draw);
+            }
+            serde_json::Value::Object(map).to_string()
+        }
+        _ => weights.to_string(),
+    }
+}
 
 fn kept_table(description: &str, weights: &str, entries: usize) -> Arc<Table> {
-    let mut key: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in description.bytes().chain([0u8]).chain(weights.bytes()) {
-        key = (key ^ byte as u64).wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    key ^= entries as u64;
+    let world = fnv(&[description]) ^ entries as u64;
+    let judged = fnv(&[&judgement_part(weights)]);
     let mut held = KEPT.get_or_init(|| Mutex::new(None)).lock().unwrap();
-    if let Some((k, table)) = held.as_ref() {
-        if *k == key {
-            return Arc::clone(table);
+    if let Some((was_world, was_judged, was)) = held.as_ref() {
+        if *was_world == world && *was_judged == judged {
+            return Arc::clone(was);
         }
     }
     let table = Arc::new(Table::new(entries));
-    *held = Some((key, Arc::clone(&table)));
+    if let Some((was_world, _, was)) = held.as_ref() {
+        if *was_world == world && was.len() == table.len() {
+            // Judged otherwise now: which move was best where is still where to begin, and what it was worth is not.
+            for i in 0..was.len() {
+                let e = was.get(i);
+                if e.best.is_some() {
+                    table.set(i, Entry { key: e.key, depth: 0, flag: 3, score: 0, best: e.best });
+                }
+            }
+        }
+    }
+    *held = Some((world, judged, Arc::clone(&table)));
     table
 }
 
@@ -2578,6 +2617,10 @@ impl<'a> Searcher<'a> {
         let stand = if pv_node { -INF } else { stand };
         // A position past the bound by more than a margin for each ply still to look: what those plies could find
         // against it is not worth looking for.
+        // Measured 30 November 2026 in her model of chess, 100 paired games each: these margins counted instead from how
+        // far her judgement had missed what her looks found at each depth, by pieces standing (98 in 100 of 300 positions
+        // from her games), scored 0.435 and 0.417 against these; at 99.5 in 100, 0.415; at 90, 0.338. Ranges read where a
+        // look begins understate how far her judgement misses deeper in it, where these cuts are made.
         if !checked && !pv_node && unit > 0 && (depth as f64) <= habits.margin_within && beta.abs() < MATE - 1000
             && stand - unit * depth >= beta
         {

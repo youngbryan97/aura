@@ -15,7 +15,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import re
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -371,32 +370,17 @@ async def what_the_window_says_of_the_end(target_app: str, *, before: str = "") 
 GAME_OVER = ("won", "lost", "drawn")
 
 
-#: A clock as a game shows one: minutes and seconds, with tenths or hours where it shows them.
-_A_CLOCK = re.compile(r"^(?:(\d{1,2}):)?(\d{1,2}):(\d{2})(?:\.(\d))?$")
-
-
-def _seconds_on(text: str) -> float | None:
-    found = _A_CLOCK.match(str(text or "").strip())
-    if found is None:
-        return None
-    hours, minutes, seconds, tenths = found.groups()
-    return int(hours or 0) * 3600 + int(minutes) * 60 + int(seconds) + int(tenths or 0) / 10
-
-
 async def _her_clock(target_app: str) -> float | None:
     """The time she has left, where the window shows two clocks: the one nearer the bottom, her side of the board.
     Read from one picture: a running clock is what keeps a window from standing still, and LIVE 21 November 2026, game
     12, every late turn spent 1.6 s waiting for her window to stand still before reading the time it showed."""
+    from core.cognition.the_time_she_is_given import clocks_shown
     from core.perception.what_the_pixels_show import look_at_window
 
     from .screen_pursuit import read_screen
 
     reading = await look_at_window(target_app, wait_for_stillness=False) or await read_screen(target_app)
-    clocks = []
-    for region in reading.get("layout") or []:
-        seconds = _seconds_on(region.get("text", ""))
-        if seconds is not None:
-            clocks.append((float(region.get("center_y", region.get("y", 0.0)) or 0.0), seconds))
+    clocks = [(down, seconds) for _across, down, seconds in clocks_shown(reading.get("layout") or [])]
     if len(clocks) < 2:
         return None
     return max(clocks)[1]

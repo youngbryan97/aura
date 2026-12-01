@@ -64,3 +64,49 @@ def test_a_slow_answer_does_not_unstart_a_confirmed_game() -> None:
     assert game.start_still_unconfirmed(now)
     game.theirs = 1
     assert not game.start_still_unconfirmed(now)
+
+
+def _rehearsed(plies: int):
+    from types import SimpleNamespace
+
+    return playing._Rehearsing(SimpleNamespace(lengths=[plies]))
+
+
+def test_a_task_that_must_end_is_her_clock_where_the_game_shows_none(monkeypatch) -> None:
+    """LIVE 1 December 2026 a practice game given fourteen minutes thought as if it had none and was stopped unfinished
+    at its 33rd move: the task's end is shared among the moves still to come, after their answers and her handling."""
+    monkeypatch.setattr(playing, "monotonic_time", lambda: 1000.0)
+    game = _game([10.0, 12.0, 11.0])
+    game.handling_s = [4.0, 5.0, 6.0]
+    # Games here run 80 plies: at her 10th move, 30 of hers are still to come, each costing 16 s besides thinking.
+    share, on_clock = asyncio.run(playing._time_for_a_move(None, _rehearsed(80), 10, 4.0, game, ends_at=1000.0 + 600.0))
+    assert on_clock and share == pytest.approx((600.0 - 30 * 16.0) / 30)
+    # With less left than their answers and her handling will take, she moves at once.
+    share, _ = asyncio.run(playing._time_for_a_move(None, _rehearsed(80), 10, 4.0, game, ends_at=1000.0 + 100.0))
+    assert share == 0.2
+
+
+def test_where_the_game_shows_a_clock_the_tighter_of_it_and_the_task_is_kept(monkeypatch) -> None:
+    monkeypatch.setattr(playing, "monotonic_time", lambda: 1000.0)
+
+    async def three_minutes():
+        return 180.0
+
+    game = _game([1.0])
+    game.handling_s = [1.0]
+    share, on_clock = asyncio.run(playing._time_for_a_move(three_minutes, _rehearsed(80), 10, 4.0, game,
+                                                           ends_at=1000.0 + 3600.0))
+    assert on_clock and share == pytest.approx(180.0 / 30)
+    share, _ = asyncio.run(playing._time_for_a_move(three_minutes, _rehearsed(80), 10, 4.0, game,
+                                                    ends_at=1000.0 + 120.0))
+    assert share == pytest.approx((120.0 - 30 * 2.0) / 30)
+
+
+def test_she_tells_the_time_a_clock_writes_wherever_it_is_shown() -> None:
+    from core.cognition.the_time_she_is_given import clocks_shown, seconds_written
+
+    assert seconds_written("2:45") == 165 and seconds_written("1:02:03") == 3723 and seconds_written("0:09.4") == 9.4
+    assert seconds_written("Move 12") is None and seconds_written("12") is None
+    shown = clocks_shown([{"text": "2:45", "center_x": 0.9, "center_y": 0.8}, {"text": "Resign", "center_y": 0.5},
+                          {"text": "3:00", "center_x": 0.9, "center_y": 0.1}])
+    assert shown == [(0.9, 0.8, 165.0), (0.9, 0.1, 180.0)]

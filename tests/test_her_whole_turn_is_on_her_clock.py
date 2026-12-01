@@ -27,12 +27,12 @@ class _SlowHands(BoardApplication):
         super().make(move)
 
 
-def _first_move(monkeypatch, clock) -> _SlowHands:
+def _first_move(monkeypatch, clock, moves_left: int = 10) -> _SlowHands:
     monkeypatch.setattr(playing, "STILL_S", 0.02)
     monkeypatch.setattr(playing, "OFFERS_SHOW_S", 0.01)
     monkeypatch.setattr(playing, "WAITS_FOR_THE_FIRST_MOVE_S", 0.2)
     monkeypatch.setattr(playing._Rehearsing, "start", lambda self, pool, family: None)
-    monkeypatch.setattr(playing._Rehearsing, "moves_left", lambda self, made: 10)
+    monkeypatch.setattr(playing._Rehearsing, "moves_left", lambda self, made: moves_left)
     app = _SlowHands(NOBODYS_GAME, seed=5)
 
     async def run() -> dict:
@@ -62,6 +62,8 @@ def test_with_little_on_her_clock_she_picks_up_few_pieces_before_she_moves(monke
     assert app.clicks_before_her_first_move <= 6, app.clicks_before_her_first_move
 
 
-def test_with_no_clock_she_picks_up_what_she_needs_to(monkeypatch) -> None:
-    app = _first_move(monkeypatch, None)
+def test_with_no_clock_and_time_to_spare_she_picks_up_what_she_needs_to(monkeypatch) -> None:
+    # The four seconds the task is given are all this move's: the end of a task is a clock too
+    # (core/cognition/the_time_she_is_given.py), and with ten moves to come it would hurry her as the clock above does.
+    app = _first_move(monkeypatch, None, moves_left=1)
     assert app.clicks_before_her_first_move > 6, app.clicks_before_her_first_move
