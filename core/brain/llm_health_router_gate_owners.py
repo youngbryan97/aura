@@ -314,18 +314,21 @@ async def a_place_for_background(wait_s: float) -> bool:
     """
     from .llm_health_router import _GENERATION_GATE, _acquire_generation_gate_slot
 
-    until = time.monotonic() + max(0.0, wait_s)
+    left = max(0.0, wait_s)
+    until = time.monotonic() + left
     while True:
         while a_live_turn_is_under_way():
-            left = until - time.monotonic()
             if left <= 0.0:
                 return False
             await asyncio.sleep(min(_LOOKS_AGAIN_S, left))
-        if not await _acquire_generation_gate_slot(max(0.0, until - time.monotonic())):
+            left = max(0.0, until - time.monotonic())
+        # Until something has been waited out, what is left is the wait it was given.
+        if not await _acquire_generation_gate_slot(left):
             return False
         if not a_live_turn_is_under_way():
             return True
         _GENERATION_GATE.release()
+        left = max(0.0, until - time.monotonic())
 
 
 def a_person_is_waiting_for_her_model() -> bool:
