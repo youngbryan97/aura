@@ -148,6 +148,12 @@ class ProjectLedger:
     def __init__(self, path: Path = _LEDGER_PATH) -> None:
         self.path = path
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        # Whoever changes a project holds _writes from before it is changed until it is kept on disk, so two changes are
+        # kept in the order they were made. _lock is only for the projects in memory, and is never held for a write:
+        # whoever reads takes it alone, so nothing that reads waits for the disk. Some of that is on her main loop. LIVE
+        # 1 December 2026, minutes after these first could be saved where she runs, lockdep reported a write under the
+        # one lock there was. While a change is being kept it can be seen, and it is put back if it cannot be.
+        self._writes = checked_lock("agency.projects.writes", reentrant=True)
         self._lock = checked_lock("agency.projects", reentrant=True)
         self._cache: Dict[str, Project] = {}
         # Each project as it was last kept, for going back to where a change of it could not be. It is text so that it
@@ -179,7 +185,7 @@ class ProjectLedger:
         return proj
 
     def transition(self, project_id: str, lifecycle: Lifecycle, *, reason: str = "") -> Project:
-        with self._lock:
+        with self._writes:
             proj = self._cache[project_id]
             proj.lifecycle = lifecycle
             proj.last_touched_at = time.time()
@@ -187,7 +193,7 @@ class ProjectLedger:
             return proj
 
     def revise(self, project_id: str, *, reason: str, diff: Dict[str, Any]) -> Project:
-        with self._lock:
+        with self._writes:
             proj = self._cache[project_id]
             proj.revisions.append(Revision(when=time.time(), reason=reason, diff=diff))
             for k, v in diff.items():
@@ -198,21 +204,21 @@ class ProjectLedger:
             return proj
 
     def attach_action(self, project_id: str, action_receipt_id: str) -> None:
-        with self._lock:
+        with self._writes:
             proj = self._cache[project_id]
             proj.related_actions.append(action_receipt_id)
             proj.last_touched_at = time.time()
             self._record_event(proj, "attach_action", {"action": action_receipt_id})
 
     def attach_artifact(self, project_id: str, artifact_id: str) -> None:
-        with self._lock:
+        with self._writes:
             proj = self._cache[project_id]
             proj.artifacts.append(artifact_id)
             proj.last_touched_at = time.time()
             self._record_event(proj, "attach_artifact", {"artifact": artifact_id})
 
     def complete_milestone(self, project_id: str, milestone_id: str, *, artifacts: Optional[List[str]] = None) -> None:
-        with self._lock:
+        with self._writes:
             proj = self._cache[project_id]
             for m in proj.milestones:
                 if m.id == milestone_id:
@@ -226,7 +232,7 @@ class ProjectLedger:
 
     def milestone_changed(self, project_id: str, milestone_id: str, **changes: Any) -> Milestone:
         """A milestone's record changed: a pass at it, what it came to, what does it, or why it was set aside."""
-        with self._lock:
+        with self._writes:
             proj = self._cache[project_id]
             milestone = next(m for m in proj.milestones if m.id == milestone_id)
             for name, value in changes.items():
@@ -236,7 +242,7 @@ class ProjectLedger:
             return milestone
 
     def record_permission(self, project_id: str, *, action: str, domain: str, decision: str, receipt_id: Optional[str], rationale: str) -> None:
-        with self._lock:
+        with self._writes:
             proj = self._cache[project_id]
             proj.permission_requests.append(PermissionRequest(
                 when=time.time(), action=action, domain=domain,
@@ -246,7 +252,7 @@ class ProjectLedger:
             self._record_event(proj, "permission", {"action": action, "decision": decision, "receipt": receipt_id})
 
     def mark_completed(self, project_id: str, *, reflection: str) -> Project:
-        with self._lock:
+        with self._writes:
             proj = self._cache[project_id]
             if not proj.is_completable():
                 raise ValueError(
@@ -283,7 +289,7 @@ class ProjectLedger:
         """
         from core.runtime.her_writes import governed
 
-        with self._lock:
+        with self._writes:
             snapshot = proj.to_dict()
             line = json.dumps({
                 "when": time.time(),
@@ -297,10 +303,14 @@ class ProjectLedger:
             except BaseException:
                 was = self._kept.get(proj.project_id)
                 if was is not None:
-                    self._cache[proj.project_id] = self._project_from_snap(json.loads(was))
+                    put_back = self._project_from_snap(json.loads(was))
+                    with self._lock:
+                        self._cache[proj.project_id] = put_back
                 raise
-            self._cache[proj.project_id] = proj
-            self._kept[proj.project_id] = json.dumps(snapshot, default=str)
+            kept = json.dumps(snapshot, default=str)
+            with self._lock:
+                self._cache[proj.project_id] = proj
+                self._kept[proj.project_id] = kept
 
     def _load(self) -> None:
         if not self.path.exists():

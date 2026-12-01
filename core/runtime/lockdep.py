@@ -150,6 +150,17 @@ SANCTIONED_BLOCKING_LOCKS: dict[str, str] = {
         "off the event loop by GhostLine.advance_async and, for receipts, "
         "by the emit path's own thread hop."
     ),
+    "agency.projects.writes": (
+        "Held from before one of her projects is changed until the line that "
+        "keeps the change is written, which is its commit step. Released "
+        "before that, two changes could be kept in the other order, and the "
+        "last line for a project is what it is read back from. Where the line "
+        "cannot be written, the change is put back before anybody else "
+        "changes it. Only what changes a project takes it. What reads takes "
+        "agency.projects, which is never held for a write, so no reader "
+        "waits for the disk. Changes made from async code go through "
+        "asyncio.to_thread (her_objectives.py, bettering_herself.py)."
+    ),
     "core.autonomy.research_history": (
         "The same commit step as audit_chain.lock, for the research cycle's "
         "hash-chained history: read the head, compute the record's digest "
