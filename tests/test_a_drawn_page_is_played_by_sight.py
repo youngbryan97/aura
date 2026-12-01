@@ -152,7 +152,12 @@ def a_page(monkeypatch, no_desktop):
             "owner": name,
         }
 
+    # Both names it is reached by, and the module that holds the second imported first: imported first while this
+    # stood in, it kept this look for every test after (1 December 2026, test_refined_objects_reach_the_body.py).
+    import core.perception.cursor_materials_after_inspection  # noqa: F401
+
     monkeypatch.setattr("core.perception.what_her_page_shows.look_at_a_page", look)
+    monkeypatch.setattr("core.perception.cursor_materials_after_inspection.look_at_a_page", look)
     from core.security import screen_capture_policy as policy
 
     async def may_look(*_a, **_k):
