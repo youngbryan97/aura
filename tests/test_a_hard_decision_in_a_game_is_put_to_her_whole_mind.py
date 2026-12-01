@@ -133,3 +133,13 @@ def test_where_her_judgement_fell_furthest_is_read_from_her_judgements_alone() -
 
     assert where_it_fell_furthest([40.0, 10.0, -300.0, -320.0, -100.0], 3) == [(1, 310.0), (0, 30.0), (2, 20.0)]
     assert where_it_fell_furthest([1.0, 2.0, 3.0], 3) == []
+
+
+def test_the_time_to_spare_at_a_hard_decision_is_no_more_than_any_look_may_take_with_no_clock() -> None:
+    """LIVE 1 December 2026, an hour given for a game against Stockfish: a hard decision at her fortieth move was looked
+    at for what was left of the hour less her share, and no move came for over seven minutes."""
+    most = playing._the_most_a_look_may_take(5.0, False, None)
+    assert playing._time_to_spare(3000.0, 5.0, 20, 5.0) == most
+    # Where less is left than that, what is left is what she has.
+    assert playing._time_to_spare(110.0, 5.0, 20, 5.0) == 10.0
+    assert playing._time_to_spare(50.0, 5.0, 20, 5.0) < 0

@@ -1360,7 +1360,8 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 # Her turn, with time to spare, is a pause in what she is doing: what she does there is hers
                 # (core/agency/in_the_middle_of_something.py).
                 if not on_her_clock:
-                    spare = (began + seconds - monotonic_time()) - share * max(1, rehearsing.moves_left(game.made))
+                    spare = _time_to_spare(began + seconds - monotonic_time(), share,
+                                           rehearsing.moves_left(game.made), thinks)
 
                     def looking_longer(for_s: float) -> Found:
                         return search(family, game.believed, seconds=for_s, weights=weights, earlier=game.earlier,
@@ -1903,6 +1904,16 @@ def _the_most_a_look_may_take(thinks: float, on_her_clock: bool, left: float | N
     if not on_her_clock:
         return max(SPENDS_AT_MOST * thinks, NO_ANSWER_AFTER_S)
     return thinks
+
+
+def _time_to_spare(left_s: float, share: float, moves_left: int, thinks: float) -> float:
+    """With no clock to keep, the time a turn has beyond her share, as her whole mind is told it and a longer look at a
+    hard decision may take: what is left of the time she was given, less her share for the moves still to come, and
+    never more than any look of hers may take with no clock (``_the_most_a_look_may_take``). LIVE 1 December 2026, in a
+    game against Stockfish with an hour given, a hard decision at her fortieth move was looked at for what was left of
+    the hour less her share: no move for over seven minutes, with the other side waiting."""
+    beyond_her_share = left_s - share * max(1, moves_left)
+    return min(beyond_her_share, _the_most_a_look_may_take(thinks, False, None))
 
 
 def _their_pace(game: _Game | None, otherwise: float) -> float:
