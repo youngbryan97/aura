@@ -16,16 +16,23 @@ from core.making.design import Design, Picture, Rule
 from core.making.kits import (
     KEEPING,
     KITS,
+    RECKON,
     RECORDS,
+    WORKING,
+    Found,
+    Given,
+    GivenChoice,
     RecordAgain,
     RecordField,
     RecordFigure,
     RecordKind,
     RecordPractise,
     Records,
+    Sums,
     examples_of,
     kit_for,
     records_taken,
+    sums_taken,
 )
 from core.making.trying import page_of, try_page
 from core.understanding.workbench import Work
@@ -129,3 +136,50 @@ def test_an_app_used_some_other_way_is_made_as_before(tmp_path):
     made = maker._Maker("x", ask=ask, write=None, work=Work("w", "x"), folder=tmp_path, browser=object())
     on = _app("Plant Care", "Keeps my plants.")
     assert asyncio.run(made._on_a_kit(on, KITS[KEEPING])) is on
+
+
+_TIP = Sums(given=[Given(name="Bill", kind="money", start=60, least=0), Given(name="Tip", kind="percent", start=15, least=0, most=100),
+                   Given(name="People", kind="whole number", start=2, least=1)],
+            found=[Found(name="Each pays", sum="bill * (1 + tip / 100) / people", kind="money"), Found(name="Tip in all", sum="bill * tip / 100", kind="money")])
+_LENGTHS = Sums(given=[Given(name="Length", kind="number", start=1),
+                       Given(name="From", kind="choice", choices=[GivenChoice(name="metres", value=1), GivenChoice(name="feet", value=0.3048), GivenChoice(name="miles", value=1609.344)]),
+                       Given(name="To", kind="choice", choices=[GivenChoice(name="feet", value=0.3048), GivenChoice(name="metres", value=1), GivenChoice(name="miles", value=1609.344)])],
+                found=[Found(name="Length", sum="length * from / to", kind="number")])
+_LOAN = Sums(given=[Given(name="Amount", kind="money", start=20000, least=0), Given(name="Rate", kind="percent", start=6, least=0.01, most=40),
+                    Given(name="Years", kind="whole number", start=5, least=1, most=40)],
+             found=[Found(name="Each month", sum="amount * (rate / 1200) / (1 - (1 + rate / 1200) ^ (-years * 12))", kind="money"),
+                    Found(name="Paid in all", sum="12 * years * amount * (rate / 1200) / (1 - (1 + rate / 1200) ^ (-years * 12))", kind="money")])
+
+_WORKED = [("Tip Split", "What each pays of a bill with the tip.", _TIP), ("Lengths", "A length in other units.", _LENGTHS),
+           ("Loan", "What a loan costs each month.", _LOAN)]
+
+
+@pytest.mark.parametrize(("name", "about", "sums"), _WORKED, ids=[w[0] for w in _WORKED])
+def test_an_app_that_works_something_out_is_whole_on_the_kit_and_every_check_of_an_app_holds(tmp_path, name, about, sums):
+    async def ask(prompt, schema, n, **_how):
+        return sums if schema is Sums else None
+
+    async def write(*_a, **_k):
+        raise AssertionError("an app on the kit is written from what it works out, and her model writes none of it")
+
+    design = _app(name, about).model_copy(update={"used": WORKING})
+
+    async def run(browser):
+        made = maker._Maker(about, ask=ask, write=write, work=Work("w", name), folder=tmp_path, browser=browser)
+        kit = kit_for(design)
+        assert kit is not None and kit.name == RECKON
+        made.design = await made._on_a_kit(design, kit)
+        await made.coded([r.says for r in made.design.rules])
+        trial = await try_page(page_of(made.design, made.parts.code(), tests=""), tmp_path / "trial.html", browser)
+        return made, trial
+
+    made, trial = _in_a_browser(run)
+    assert made.design.pieces == [RECKON] and made.design.used == WORKING and "values" in made.design.state
+    failing = [(r.name, r.why[:240]) for r in trial.generic if not r.ok]
+    assert failing == [], failing
+
+
+def test_a_sum_that_names_what_is_not_put_in_is_left_out():
+    got = sums_taken(Sums(given=[Given(name="Bill", kind="money")], found=[Found(name="Half", sum="bill / 2"), Found(name="Each", sum="bill / people"),
+                                                                           Found(name="Rounded", sum="round(bill, 0)")]))
+    assert [f["name"] for f in got["found"]] == ["Half", "Rounded"]

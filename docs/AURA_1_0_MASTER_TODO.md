@@ -8972,6 +8972,14 @@ needs her 27B free (her app down, or her app's own influence trials).
       known, so what was missed comes back tomorrow and what was known comes back further off each time. It counts what
       was right and what was missed, and says so where nothing is due. A Spanish word trainer on it passes every check of
       an app with nothing written for it.
+    - 30 November, 22:10: an app that works something out from what is put in (a tip and what each pays, a loan's payment,
+      a length in other units) is built on the reckon kit. Her model says what is put in, its kind, unit, bounds and
+      start, and each result as a sum over those names. The formula piece works the sums out, and a sum that names
+      anything not put in is left out before it is built. The kit lays out what is put in beside what is found, the first
+      result large. It works each out as anything changes, and where a result cannot be worked out it shows a dash and
+      why ("Fill in bill.", "People is at least 1.", "It would be divided by nothing"), never a wrong figure. A tip
+      splitter, a length converter and a loan pass every check of an app with nothing written for them. The loan's
+      $18,000 at 7.5% over five years comes to $360.68 a month, as a bank's figure does.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her

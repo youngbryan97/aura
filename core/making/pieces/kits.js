@@ -964,3 +964,52 @@ const board = {
 //? (() => { seed = 5; const s = board.begin({ game: "line", columns: 7, rows: 6, line: 4, drop: true }); const at = board.centre(s, 3, 0); board.step(s, { type: "pointer", down: true, x: at.x, y: at.y }); return s.cells[5][3] === 1 && s.turn === "rival"; })()
 //? painted((g) => board.draw(board.begin({ game: "pairs" }), g)).bare === 0
 //? painted((g) => board.draw(board.begin({ game: "merge" }), g)).colours > 10
+
+//# reckon: a whole app that works something out from what is put in: a tip and what each pays, a loan's payment, a recipe for more people, a measure in other units. The program says what is put in and how each result is worked out; how it is laid out, checked and shown is this piece's
+//  needs: formula
+//  The program's own functions, each a line: initial() { return reckon.begin(this.sums()); }  update(s, e) { reckon.step(s, e, this); }  view(s, ui) { return reckon.view(s, ui, this); }  derived(s) { return reckon.derived(s, this); }
+//  sums() returns: { given: [{ name: "Bill", kind: "number|money|percent|whole number|choice", unit, least, most, step, start, choices: [{ name, value }] }], found: [{ name: "Each pays", sum: "bill * (1 + tip / 100) / people", kind: "number|money|percent|whole number", unit, says }] }
+//  A sum names what is put in by its name in lower case, words joined by _ ("people", "tip_percent"), with + - * / ^ ( ) and round min max if sqrt abs. What is put in begins at its start and is kept between openings; each result is worked out as it changes, the first largest, and where it cannot be (something not filled in, a division by nothing, beyond what is allowed) it says why, never a wrong figure. The window's own Start over puts everything back to its start.
+//  reckon.key(name) -> the name a given goes by in a sum; reckon.found(s, c) -> {name: value or null}
+const reckon = {
+  key: (name) => String(name || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "it",
+  begin: (c) => ({ values: Object.fromEntries((c.given || []).map((g) => [reckon.key(g.name), g.kind === "choice" ? ((g.choices || [])[0] || {}).name ?? "" : g.start ?? ""])), said: "" }),
+  // What each given is worth in a sum, and why not where it is not: empty, not a number, or outside what is allowed.
+  worth: (c, s) => { const out = {}, why = {}; for (const g of c.given || []) { const k = reckon.key(g.name), v = s.values[k];
+    if (g.kind === "choice") { const ch = (g.choices || []).find((x) => x.name === v); if (ch) out[k] = Number(ch.value); else why[k] = `Choose ${g.name.toLowerCase()}.`; continue; }
+    if (v === "" || v == null || !Number.isFinite(Number(v))) { why[k] = `Fill in ${g.name.toLowerCase()}.`; continue; }
+    const n = Number(v); if (g.least != null && n < g.least) { why[k] = `${g.name} is at least ${g.least}.`; continue; } if (g.most != null && n > g.most) { why[k] = `${g.name} is at most ${g.most}.`; continue; }
+    if (g.kind === "whole number" && !Number.isInteger(n)) { why[k] = `${g.name} is a whole number.`; continue; } out[k] = n; } return { out, why }; },
+  found: (s, c) => { const { out, why } = reckon.worth(c, s), got = {}, because = {};
+    for (const f of c.found || []) { const needs = Object.keys(why).find((k) => new RegExp(`\\b${k}\\b`).test(f.sum)); if (needs) { got[f.name] = null; because[f.name] = why[needs]; continue; }
+      try { const v = formula.value(f.sum, out); if (typeof v === "number" && Number.isFinite(v)) got[f.name] = v; else { got[f.name] = null; because[f.name] = "It cannot be worked out from these."; } }
+      catch (e) { got[f.name] = null; because[f.name] = /division by zero/.test(String(e && e.message)) ? "It would be divided by nothing." : "It cannot be worked out from these."; } }
+    return { got, because }; },
+  derived: (s, program) => reckon.found(s, program.sums()).got,
+  shown: (f, v) => { if (v == null) return "—"; const unit = f.unit ? ` ${f.unit}` : "";
+    if (f.kind === "money") return `${f.unit || "$"}${v.toLocaleString("en", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    if (f.kind === "percent") return `${Math.round(v * 10) / 10}%`; if (f.kind === "whole number") return `${Math.round(v).toLocaleString("en")}${unit}`;
+    return `${(Math.round(v * 100) / 100).toLocaleString("en")}${unit}`; },
+  step: (s, e, program) => {
+    const c = program.sums(); s.said = "";
+    if (e.type === "input" && String(e.name || "").startsWith("given:")) { const k = String(e.name).slice(6), g = (c.given || []).find((x) => reckon.key(x.name) === k); if (!g) return;
+      s.values[k] = g.kind === "choice" ? String(e.value ?? "") : e.value === "" || e.value == null ? "" : Number(e.value); }
+  },
+  view: (s, ui, program) => {
+    const c = program.sums(), { got, because } = reckon.found(s, c), [first, ...rest] = c.found || [];
+    const field = (g) => { const k = reckon.key(g.name), v = s.values[k], label = g.unit && g.kind !== "money" ? `${g.name}, in ${g.unit}` : g.kind === "money" ? `${g.name}${g.unit ? `, in ${g.unit}` : ""}` : g.kind === "percent" ? `${g.name}, %` : g.name;
+      if (g.kind === "choice") return ui.select(g.name, `given:${k}`, v, (g.choices || []).map((x) => x.name));
+      return ui.number(label, `given:${k}`, v, { min: g.least, max: g.most, step: g.step || (g.kind === "whole number" ? 1 : g.kind === "money" ? 0.01 : "any") }); };
+    const result = (f) => ui.column(ui.stat(f.name, reckon.shown(f, got[f.name]), because[f.name] ? { sub: because[f.name] } : f.says ? { sub: f.says } : {}));
+    return ui.column(
+      ui.row(
+        ui.card(ui.heading("What you put in"), ...(c.given || []).map(field)),
+        ui.card(...(first ? [ui.heading(first.name), ui.big(reckon.shown(first, got[first.name])), ui.note(because[first.name] || first.says || "")] : []),
+          ...(rest.length ? [ui.divider(), ui.grid(...rest.map((f) => result(f)))] : []))),
+      ui.toast(s.said, "good"));
+  },
+};
+//? (() => { const c = { given: [{ name: "Bill", kind: "money", start: 60 }, { name: "Tip", kind: "percent", start: 15 }, { name: "People", kind: "whole number", start: 2, least: 1 }], found: [{ name: "Each pays", sum: "bill * (1 + tip / 100) / people", kind: "money" }, { name: "Tip in all", sum: "bill * tip / 100", kind: "money" }] }, P = { sums: () => c }, s = reckon.begin(c); const a = reckon.derived(s, P); reckon.step(s, { type: "input", name: "given:people", value: 3 }, P); const b = reckon.derived(s, P); return a["Each pays"] === 34.5 && a["Tip in all"] === 9 && b["Each pays"] === 23; })()
+//? (() => { const c = { given: [{ name: "Bill", kind: "money", start: 60 }, { name: "People", kind: "whole number", start: 2, least: 1 }], found: [{ name: "Each pays", sum: "bill / people", kind: "money" }] }, P = { sums: () => c }, s = reckon.begin(c); reckon.step(s, { type: "input", name: "given:people", value: 0 }, P); const r = reckon.found(s, c); reckon.step(s, { type: "input", name: "given:bill", value: "" }, P); const q = reckon.found(s, c); return r.got["Each pays"] === null && r.because["Each pays"] === "People is at least 1." && q.because["Each pays"] === "Fill in bill."; })()
+//? (() => { const c = { given: [{ name: "Length", kind: "number", start: 10 }, { name: "From", kind: "choice", choices: [{ name: "metres", value: 1 }, { name: "feet", value: 0.3048 }] }], found: [{ name: "In metres", sum: "length * from", kind: "number", unit: "m" }] }, P = { sums: () => c }, s = reckon.begin(c); reckon.step(s, { type: "input", name: "given:from", value: "feet" }, P); return Math.abs(reckon.derived(s, P)["In metres"] - 3.048) < 1e-9 && reckon.shown(c.found[0], 3.048) === "3.05 m"; })()
+//? (() => { const c = { given: [{ name: "Bill", kind: "money", start: 60 }], found: [{ name: "Half", sum: "bill / 2", kind: "money" }] }, P = { sums: () => c }, s = reckon.begin(c); reckon.step(s, { type: "input", name: "given:bill", value: 10 }, P); return s.values.bill === 10 && reckon.derived(s, P).Half === 5 && reckon.begin(c).values.bill === 60; })()

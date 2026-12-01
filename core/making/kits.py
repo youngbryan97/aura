@@ -19,7 +19,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-__all__ = ["ABOUT", "ABOVE", "BETWEEN", "BOARD", "KEEPING", "KITS", "ON_A_BOARD", "ONWARD", "PLATFORMS", "RECORDS", "SIDE", "AboveCourse",
+__all__ = ["ABOUT", "ABOVE", "BETWEEN", "BOARD", "KEEPING", "KITS", "ON_A_BOARD", "ONWARD", "PLATFORMS", "RECKON", "RECORDS", "SIDE", "WORKING",
+           "AboveCourse", "Sums",
            "BoardCourse", "Kit", "PlatformsCourse", "RecordPractise", "Records", "SideCourse", "examples_of", "kit_for", "kit_named", "kit_program", "records_program", "side_controls", "side_course", "side_program",
            "what_it_begins_as"]
 
@@ -30,8 +31,9 @@ SIDE, ONWARD = "side", "onward along land, seen from the side"
 ABOVE, ABOUT = "above", "about a space, seen from above"
 PLATFORMS, BETWEEN = "platforms", "between platforms, seen from the side"
 BOARD, ON_A_BOARD = "board", "on a board, a grid or cards"
-#: The name of the kit an app that keeps things is built on, and how such an app is used (Design.used).
+#: The name of the kit an app is built on, and how such an app is used (Design.used).
 RECORDS, KEEPING = "records", "keeping things and what is so of each"
+RECKON, WORKING = "reckon", "working something out from what is put in"
 
 
 class SideGround(BaseModel):
@@ -374,6 +376,79 @@ def _records_said(data: dict[str, Any]) -> str:
     return "keeping " + " and ".join(f"{k['many'].lower()} ({', '.join(f['name'] for f in k['fields'])})" for k in data["kinds"])
 
 
+# ── an app that works something out ─────────────────────────────────────────────────────────────────────────────────────────
+
+
+class GivenChoice(BaseModel):
+    name: str = Field(max_length=30, description="what it is called where it is chosen: feet, metres")
+    value: float = Field(description="what it stands for in a sum: 0.3048")
+
+
+class Given(BaseModel):
+    name: str = Field(max_length=30, description="what is put in, as a person says it: Bill, Tip, People")
+    kind: Literal["number", "money", "percent", "whole number", "choice"] = Field(description="what it is")
+    unit: str = Field("", max_length=12, description="what it is counted in: km, cups; for money, its sign")
+    least: float | None = Field(None, description="the least it may be, where there is one")
+    most: float | None = Field(None, description="the most it may be, where there is one")
+    step: float | None = Field(None, description="how much it goes up by, where that matters")
+    start: float = Field(0, description="what it begins at")
+    choices: list[GivenChoice] = Field(default_factory=list, max_length=12, description="for a choice, what can be chosen and what each stands for")
+
+
+class Found(BaseModel):
+    name: str = Field(max_length=40, description="what is worked out, as a person says it: Each pays")
+    sum: str = Field(max_length=200, description=(
+        "how it is worked out, from what is put in by its name in lower case with words joined by _ (bill, tip, people), "
+        "with + - * / ^ ( ) and round min max if sqrt abs floor ceil: bill * (1 + tip / 100) / people"))
+    kind: Literal["number", "money", "percent", "whole number"] = Field("number", description="how it is shown")
+    unit: str = Field("", max_length=12, description="what it is counted in; for money, its sign")
+    says: str = Field("", max_length=80, description="what it is, in a few words, shown under it")
+
+
+class Sums(BaseModel):
+    """What an app that works something out is given and finds, as the reckon kit takes it."""
+
+    given: list[Given] = Field(min_length=1, max_length=8, description="what is put in")
+    found: list[Found] = Field(min_length=1, max_length=6, description="what is worked out from it, the one that matters most first")
+
+
+#: What a sum may call, as the formula piece (core/making/pieces/apps.js) has them.
+_SUM_CALLS = {"sum", "avg", "min", "max", "count", "if", "round", "abs", "sqrt", "sin", "cos", "tan", "ln", "log", "exp", "floor", "ceil", "pi"}
+
+
+def _key(name: str) -> str:
+    return re.sub(r"^_|_$", "", re.sub(r"[^a-z0-9]+", "_", name.strip().lower())) or "it"
+
+
+def sums_taken(sums: Sums) -> dict[str, Any]:
+    """What is put in and found, as the reckon kit takes it: a result whose sum names anything that is not put in, or is no call
+    a sum has, is left out, for it could only ever say it cannot be worked out."""
+    data = sums.model_dump()
+    names = {_key(g["name"]) for g in data["given"]} | _SUM_CALLS
+    data["found"] = [f for f in data["found"] if set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", f["sum"].lower())) <= names]
+    return data
+
+
+def _reckon_controls(data: dict[str, Any]) -> list[dict[str, str]]:
+    """Its controls, by their labels: what is put in. Starting over is the window's own."""
+    return [{"input": g["name"], "does": f"puts in the {g['name'].lower()}"} for g in data.get("given") or []]
+
+
+def reckon_program(sums: dict[str, Any]) -> dict[str, str]:
+    """The program of an app on the reckon kit, written whole from what it is given and finds."""
+    return {
+        "initial": "initial() { return reckon.begin(this.sums()); }",
+        "sums": "sums() {\n    return " + json.dumps(sums, indent=2, ensure_ascii=False).replace("\n", "\n    ") + ";\n  }",
+        "update": "update(s, e) { reckon.step(s, e, this); }",
+        "view": "view(s, ui) { return reckon.view(s, ui, this); }",
+        "derived": "derived(s) { return reckon.derived(s, this); }",
+    }
+
+
+def _reckon_said(data: dict[str, Any]) -> str:
+    return "working out " + ", ".join(f["name"].lower() for f in data["found"]) + " from " + ", ".join(g["name"].lower() for g in data["given"])
+
+
 # ── the kits ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 
@@ -432,23 +507,38 @@ KITS: dict[str, Kit] = {kit.played: kit for kit in (
         seen="as one bold mark on a card, whole and centred"),
     Kit(RECORDS, KEEPING, "an app for keeping things and what is so of each", Records, records_taken, records_controls, _records_said,
         of="app", program=records_program),
+    Kit(RECKON, WORKING, "an app that works something out from what is put in", Sums, sums_taken, _reckon_controls, _reckon_said,
+        of="app", program=reckon_program),
 )}
 
 
 def examples_of(kit: Kit, data: dict[str, Any]) -> dict[str, Any]:
     """One of each thing an app on a kit keeps, as its design's state has an example of everything it can hold: what the checks
     of an app try it with. Nothing for a game, whose kit makes its own."""
+    if kit.name == RECKON:
+        return {"values": {_key(g["name"]): _some_way_in(g) for g in data.get("given") or []}}
     if kit.name != RECORDS:
         return {}
-
-    def key(name: str) -> str:
-        return re.sub(r"^_|_$", "", re.sub(r"[^a-z0-9]+", "_", name.strip().lower())) or "it"
+    key = _key
 
     def one(field: dict[str, Any], kind: dict[str, Any]) -> Any:
         return {"words": f"{kind['name']} one", "long words": "A few words of it.", "number": 1, "money": 1, "stars": 3, "yes or no": False,
                 "date": datetime.date.today().isoformat(), "link": "https://example.com", "choice": (field["choices"] or [""])[0]}.get(field["kind"], "")
 
     return {key(k["many"]): [{"id": 1, **{key(f["name"]): one(f, k) for f in k["fields"]}}] for k in data.get("kinds") or []}
+
+
+def _some_way_in(given: dict[str, Any]) -> Any:
+    """What a given holds once somebody has put something in: another of its choices, or a number other than its start and within
+    what is allowed. An example is of it in use, and is not where it begins."""
+    if given["kind"] == "choice":
+        names = [c["name"] for c in given["choices"]]
+        return names[1] if len(names) > 1 else (names[0] if names else "")
+    start, least, most = given["start"] or 0, given["least"], given["most"]
+    for value in (start * 2, start + 1, (least or 0) + 1, least, most):
+        if value is not None and value != start and (least is None or value >= least) and (most is None or value <= most):
+            return int(value) if given["kind"] == "whole number" else value
+    return start
 
 
 def kit_named(name: str) -> Kit | None:
