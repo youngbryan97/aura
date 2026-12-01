@@ -123,7 +123,10 @@ def test_a_goal_done_under_another_record_after_it_was_taken_up_ends(her) -> Non
 
 
 def test_one_taken_up_again_since_is_not_done(her) -> None:
+    """What was done is looked for as far back as the goal she took up first. Without one from before either was done,
+    neither would be found, and nothing here would ask when each was taken up."""
     engine = her.begins()
+    _made(engine, "Oil the gate", days_ago=9, status="queued")
     _made(engine, "Water the fern", days_ago=2, status="completed", steps_done=1, steps_total=1)
     made_since = _made(engine, "Water the fern", days_ago=1, status="queued")
     _made(engine, "Feed the cat", days_ago=3, status="completed", steps_done=1, steps_total=1)
