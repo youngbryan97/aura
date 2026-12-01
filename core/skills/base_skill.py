@@ -55,13 +55,15 @@ _SKILL_RECOVERABLE_ERRORS = (
 SKILL_TIMEOUT_CONTEXT_KEY = "_skill_timeout_s"
 
 
-#: True while `safe_execute` is running its own `self.execute(...)` call, so
-#: the guard below knows the governance check has already happened and does not
-#: repeat it. A ContextVar rather than an instance flag: one skill instance is
-#: shared across concurrent tasks, and an attribute would leak one task's
-#: exemption into another's raw call.
-_INSIDE_SAFE_EXECUTE: contextvars.ContextVar[bool] = contextvars.ContextVar(
-    "aura_skill_inside_safe_execute", default=False
+#: The skill whose `self.execute(...)` `safe_execute` is running, so the guard
+#: below knows the governance check has already happened for it and does not
+#: repeat it. It names one skill. Held as a plain flag until 30 November 2026,
+#: it also exempted every other skill that one's body called, and any task
+#: started in that body for as long as the task ran. A ContextVar rather than
+#: an instance flag: one skill instance is shared across concurrent tasks, and
+#: an attribute would leak one task's exemption into another's raw call.
+_INSIDE_SAFE_EXECUTE: contextvars.ContextVar["BaseSkill | None"] = contextvars.ContextVar(
+    "aura_skill_inside_safe_execute", default=None
 )
 
 
@@ -91,7 +93,7 @@ def _raw_execute_refusal(skill: "BaseSkill") -> dict[str, Any] | None:
     from inside `safe_execute` is exempt because that wrapper has already run
     exactly this check.
     """
-    if _INSIDE_SAFE_EXECUTE.get():
+    if _INSIDE_SAFE_EXECUTE.get() is skill:
         return None
     try:
         from core.governance_context import (
@@ -442,10 +444,10 @@ class BaseSkill(ABC):
 
         for attempt in range(max_attempts):
             # The governance check above covers this call, so the guard on
-            # `execute` must not run it a second time. Reset in `finally`
-            # rather than left set, or a skill that calls another skill's raw
-            # execute would inherit this exemption.
-            inside_token = _INSIDE_SAFE_EXECUTE.set(True)
+            # `execute` must not run it a second time. It covers this skill
+            # alone: another skill this one's body calls is checked itself.
+            called_by = _INSIDE_SAFE_EXECUTE.get()
+            inside_token = _INSIDE_SAFE_EXECUTE.set(self)
             # Whether the budget below is what ran out.
             #
             # `asyncio.timeout` raises TimeoutError when it expires, and so
@@ -479,10 +481,12 @@ class BaseSkill(ABC):
                 # place its tool time can be written on the turn's receipt
                 # (R11). A tool that raised is not tool time that produced
                 # anything; the retry below runs it again and is measured then.
+                # One called by another skill is inside that one's time already.
                 try:
                     from core.verify.turn_receipt import record_latency
 
-                    record_latency("tool", time.monotonic() - attempt_started)
+                    if called_by is None:
+                        record_latency("tool", time.monotonic() - attempt_started)
                 except (ImportError, ValueError) as latency_exc:
                     logger.debug("Tool latency not recorded: %s", latency_exc)
                 break  # Success! Exit loop

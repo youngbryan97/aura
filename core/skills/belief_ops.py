@@ -214,7 +214,7 @@ class AddBeliefSkill(BaseSkill):
             from core.skills.memory_ops import MemoryOpsSkill
             mem_ops = MemoryOpsSkill()
             block = "persona" if source.lower() in ("aura", "aura_self", "me") else "user"
-            mem_resp = await mem_ops.execute(
+            mem_resp = await mem_ops.safe_execute(
                 {
                     "action": "core_append",
                     "block": block,

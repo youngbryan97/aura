@@ -131,6 +131,97 @@ def test_the_exemption_does_not_leak_to_a_nested_raw_call(monkeypatch):
     assert result["ok"] is False
 
 
+def _what_is_checked(monkeypatch) -> list[str]:
+    """Every governance check made, in order, with the real check still deciding."""
+    import core.governance_context as governance
+
+    checked: list[str] = []
+    real = governance.require_governance
+
+    def recording(operation="unknown", **how):  # noqa: ANN001, ANN003, ANN202
+        checked.append(operation)
+        return real(operation, **how)
+
+    monkeypatch.setattr(governance, "require_governance", recording)
+    return checked
+
+
+def test_a_skill_called_by_one_that_was_allowed_is_checked_itself(monkeypatch):
+    """The outer skill has to be let through, or nothing of what it calls is reached."""
+    monkeypatch.setenv("AURA_GOVERNANCE_MODE", "strict")
+    checked = _what_is_checked(monkeypatch)
+    inner = _Probe()
+
+    class _Outer(BaseSkill):
+        name = "outer_let_through"
+
+        async def execute(self, params, context):  # noqa: ANN001, ANN201
+            return await inner.execute({}, {})
+
+    async def main():
+        with local_internal_governed_scope("test", domain="tool_execution"):
+            return await _Outer().safe_execute({}, {})
+
+    assert asyncio.run(main())["ok"] is True
+    assert inner.ran == 1
+    assert checked == ["skill:outer_let_through", "skill:governance_probe"]
+
+
+def test_work_a_skill_leaves_running_is_not_covered_by_its_check(monkeypatch):
+    """A task copies the context it is started in, so a flag set for the skill stayed set for as long as the task ran."""
+    monkeypatch.setenv("AURA_GOVERNANCE_MODE", "strict")
+    inner = _Probe()
+    left: list[asyncio.Task] = []
+    go = asyncio.Event()
+
+    class _LeavesWork(BaseSkill):
+        name = "leaves_work"
+
+        async def execute(self, params, context):  # noqa: ANN001, ANN201
+            async def later():
+                import core.governance_context as governance
+
+                await go.wait()
+                monkeypatch.setattr(governance, "get_active_governance", lambda: None)
+                return await inner.execute({}, {})
+
+            left.append(asyncio.create_task(later()))
+            return {"ok": True}
+
+    async def main():
+        with local_internal_governed_scope("test", domain="tool_execution"):
+            assert (await _LeavesWork().safe_execute({}, {}))["ok"] is True
+        go.set()
+        return await left[0]
+
+    result = asyncio.run(main())
+    assert result["ok"] is False and "Ungoverned skill execution blocked" in result["error"]
+    assert inner.ran == 0
+
+
+def test_the_time_of_a_skill_called_by_another_is_counted_once(monkeypatch):
+    import core.verify.turn_receipt as receipt
+
+    counted: list[str] = []
+    monkeypatch.setattr(receipt, "record_latency", lambda component, seconds, **how: counted.append(component))
+    inner = _Probe()
+
+    class _Outer(BaseSkill):
+        name = "outer_of_one_turn"
+
+        async def execute(self, params, context):  # noqa: ANN001, ANN201
+            return await inner.safe_execute({}, {})
+
+    async def main():
+        with local_internal_governed_scope("test", domain="tool_execution"):
+            await _Outer().safe_execute({}, {})
+            await inner.safe_execute({}, {})
+
+    asyncio.run(main())
+    assert inner.ran == 2
+    assert counted == ["tool", "tool"]
+
+
 def test_wrapping_is_idempotent_across_reload():
     """Hot-reload re-runs __init_subclass__; a second layer would double-log."""
     first = _Probe.execute
@@ -297,6 +388,9 @@ def test_the_ratchet_can_fail(tmp_path):
     (tmp_path / "core" / "offender.py").write_text(
         "async def go(skill):\n    return await skill.execute({}, {})\n", encoding="utf-8"
     )
+    (tmp_path / "core" / "by_another_name.py").write_text(
+        "async def go():\n    searcher = LookingSkill()\n    return await searcher.execute({}, {})\n", encoding="utf-8"
+    )
 
     result = subprocess.run(
         [sys.executable, str(tmp_path / "tools" / "check_raw_skill_execute.py")],
@@ -307,3 +401,21 @@ def test_the_ratchet_can_fail(tmp_path):
     )
     assert result.returncode == 1, result.stdout
     assert "core/offender.py" in result.stderr
+    assert "core/by_another_name.py:searcher" in result.stderr
+
+
+def test_the_ratchet_follows_what_a_name_holds():
+    """`searcher = EnhancedWebSearchSkill()` was entered raw in three places, and its name was all that was read."""
+    import ast
+
+    from tools.check_raw_skill_execute import _holds_a_skill
+
+    held = _holds_a_skill(ast.parse(
+        "searcher = LookingSkill()\n"
+        "self.looker = skills.LookingSkill(deep=True)\n"
+        "kept: object = LookingSkill()\n"
+        "if (found := LookingSkill()):\n    pass\n"
+        "cursor = database.cursor()\n"
+        "kind = LookingSkill\n"
+    ))
+    assert held == {"searcher", "looker", "kept", "found"}

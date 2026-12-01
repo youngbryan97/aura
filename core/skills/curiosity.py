@@ -117,7 +117,7 @@ class CuriositySkill(BaseSkill):
             try:
                 from core.skills.web_search import EnhancedWebSearchSkill
                 searcher = EnhancedWebSearchSkill()
-                search_result = await searcher.execute(
+                search_result = await searcher.safe_execute(
                     {"query": topic, "deep": True, "retain": True, "num_results": 8},
                     context,
                 )

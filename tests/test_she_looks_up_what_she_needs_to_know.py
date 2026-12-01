@@ -44,7 +44,7 @@ def test_a_web_search_gives_each_result_with_its_address_and_says_when_it_found_
     from core.skills import web_search
 
     class Web:
-        async def execute(self, params, context):
+        async def safe_execute(self, params, context):
             assert context["origin"] == "her_goal_background" and params["retain"] is False
             if "nothing" in params["query"]:
                 return {"ok": False, "error": "offline"}

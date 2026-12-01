@@ -189,8 +189,8 @@ class XToolsSkill(BaseSkill):
         try:
             from core.skills.web_search import EnhancedWebSearchSkill
             web_search = EnhancedWebSearchSkill()
-            results = await web_search.execute(
-                {"query": f"site:twitter.com {query}", "max_results": params.count},
+            results = await web_search.safe_execute(
+                {"query": f"site:twitter.com {query}", "num_results": min(params.count, 20)},
                 context,
             )
             return {
@@ -270,8 +270,8 @@ class XToolsSkill(BaseSkill):
         try:
             from core.skills.web_search import EnhancedWebSearchSkill
             web_search = EnhancedWebSearchSkill()
-            results = await web_search.execute(
-                {"query": "Twitter trending topics today", "max_results": 10},
+            results = await web_search.safe_execute(
+                {"query": "Twitter trending topics today", "num_results": 10},
                 context,
             )
             return {

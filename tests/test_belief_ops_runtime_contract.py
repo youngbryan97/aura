@@ -51,7 +51,7 @@ async def test_add_belief_marks_memfs_only_write_as_non_causal(monkeypatch):
     monkeypatch.setattr("core.container.ServiceContainer.get", lambda _name, default=None: default)
 
     async def _memfs_ok(self, payload, context):
-        assert payload["action"] == "core_append"
+        assert payload.action == "core_append"
         return {"ok": True}
 
     monkeypatch.setattr(MemoryOpsSkill, "execute", _memfs_ok)

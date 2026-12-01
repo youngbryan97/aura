@@ -647,8 +647,8 @@ class SearchTheWebSkill(BaseSkill):
         query = " ".join(str(asked.query or "").split())
         if not query:
             return {"ok": False, "error": "nothing was given to search for"}
-        found = await EnhancedWebSearchSkill().execute({"query": query, "num_results": 5, "retain": False},
-                                                     {"origin": "her_goal_background"})
+        found = await EnhancedWebSearchSkill().safe_execute({"query": query, "num_results": 5, "retain": False},
+                                                          {"origin": "her_goal_background"})
         results = [item for item in (found or {}).get("results") or [] if isinstance(item, dict)]
         rows = [f"{item.get('title') or ''} <{item.get('url') or item.get('link') or ''}>: "
                 f"{' '.join(str(item.get('snippet') or item.get('content') or '').split())}" for item in results]

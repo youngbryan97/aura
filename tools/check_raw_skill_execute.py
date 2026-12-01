@@ -73,6 +73,33 @@ def _receiver_name(node: ast.Attribute) -> str:
     return ""
 
 
+def _holds_a_skill(tree: ast.AST) -> set[str]:
+    """The names this file gives a skill it has just made, whatever it calls them.
+
+    The receiver's own name was all that was read until 30 November 2026, and
+    `searcher = EnhancedWebSearchSkill()` was entered raw in three places.
+    """
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)):
+            targets, value = [node.target], node.value
+        else:
+            continue
+        if not isinstance(value, ast.Call):
+            continue
+        made = value.func
+        made_as = made.id if isinstance(made, ast.Name) else getattr(made, "attr", "")
+        if not made_as.endswith("Skill"):
+            continue
+        for target in targets:
+            name = target.id if isinstance(target, ast.Name) else getattr(target, "attr", "")
+            if name:
+                names.add(name)
+    return names
+
+
 def looks_like_skill(receiver: str) -> bool:
     if not receiver:
         return False
@@ -88,6 +115,7 @@ def scan_file(path: Path) -> list[RawCall]:
     except SyntaxError:
         return []
     rel = path.relative_to(PROJECT_ROOT).as_posix()
+    held = _holds_a_skill(tree)
     found: list[RawCall] = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
@@ -98,7 +126,7 @@ def scan_file(path: Path) -> list[RawCall]:
         receiver = _receiver_name(func)
         if receiver == "self":
             continue  # BaseSkill.safe_execute calling its own body
-        if not looks_like_skill(receiver):
+        if receiver not in held and not looks_like_skill(receiver):
             continue
         found.append(RawCall(rel, node.lineno, receiver))
     return found
