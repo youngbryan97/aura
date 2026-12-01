@@ -122,9 +122,10 @@ def test_she_sees_the_board_the_application_draws() -> None:
     assert len(seen.occupied()) == len(CHESS.start)
 
 
-def _played(hidden, seconds: float, she_goes_first: bool = True) -> tuple[dict, BoardApplication, list[str]]:
+def _played(hidden, seconds: float, she_goes_first: bool = True,
+            leaves_it_going: bool = False) -> tuple[dict, BoardApplication, list[str]]:
     playing.STILL_S, playing.OFFERS_SHOW_S, playing.WAITS_FOR_THE_FIRST_MOVE_S = 0.02, 0.01, 1.0
-    app = BoardApplication(hidden, she_goes_first=she_goes_first, seed=5)
+    app = BoardApplication(hidden, she_goes_first=she_goes_first, seed=5, leaves_it_going=leaves_it_going)
     said: list[str] = []
 
     async def run() -> dict:
@@ -156,7 +157,9 @@ def test_she_follows_and_plays_a_game_she_was_never_told(monkeypatch: pytest.Mon
         return search(*args, **kwargs)
 
     monkeypatch.setattr(searching_by_kind, "search", traced_search)
-    came, app, said = _played(NOBODYS_GAME, seconds=25.0)
+    # The other side knows the rules she is learning, and in 4 of 14 games measured on 30 November 2026 it had won by
+    # her third move. Here it leaves the game going while it can, so that she has moves to make.
+    came, app, said = _played(NOBODYS_GAME, seconds=25.0, leaves_it_going=True)
     assert searched_on and event_loop_thread not in searched_on
     assert came["ended"] != "lost track of the board", said[-3:]
     # She plays on until the game itself ends: five moves at least, or fewer where the game is over on the board. Her

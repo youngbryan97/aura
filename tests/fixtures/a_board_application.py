@@ -65,8 +65,11 @@ class BoardApplication:
 
     def __init__(self, family: Family, *, she_goes_first: bool = True, square: int = 64, margin: int = 80,
                  answers_in_s: float = 0.05, seed: int = 0, keeps_it_picked: bool = False,
-                 lags_looks: int = 0) -> None:
+                 lags_looks: int = 0, leaves_it_going: bool = False) -> None:
         self.family = family
+        #: Whether the other side makes no move that ends the game while it has another. It knows the rules and she is
+        #: learning them, so it can win in three moves.
+        self.leaves_it_going = leaves_it_going
         #: Whether a second click on the piece picked up leaves it picked up, as many board applications do (a click
         #: there may begin a drag); a click on an empty square it may not go to puts it down.
         self.keeps_it_picked = keeps_it_picked
@@ -189,6 +192,11 @@ class BoardApplication:
         while not stop.is_set():
             await asyncio.sleep(0.02)
             if self.position.turn != FIRST and not outcome(self.family, self.position):
-                found = search(self.family, self.position, seconds=self.answers_in_s)
-                if found.move is not None:
-                    self.make(found.move)
+                move = search(self.family, self.position, seconds=self.answers_in_s).move
+                if move is not None and self.leaves_it_going and self._ends_it(move):
+                    move = next((m for m in moves(self.family, self.position) if not self._ends_it(m)), move)
+                if move is not None:
+                    self.make(move)
+
+    def _ends_it(self, move: Move) -> bool:
+        return bool(outcome(self.family, after(self.family, self.position, move)))
