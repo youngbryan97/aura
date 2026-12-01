@@ -150,6 +150,9 @@ def test_sync_skill_state_save_uses_the_governed_writer(synthesizer, monkeypatch
     write = gateway.write_text
 
     def observe(*args, **kwargs):
+        # Her record of her own work is kept in the background, and can be written while this is.
+        if Path(args[0]) != synth.PERSIST_PATH:
+            return write(*args, **kwargs)
         assert get_active_governance() is not None
         writes.append((args, kwargs))
         if refused:

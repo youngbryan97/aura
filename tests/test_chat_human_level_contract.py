@@ -299,13 +299,16 @@ def test_reliability_contract_rejects_reported_live_incoherence(user, reply, exp
         ("Actually? For real this time?", "I had the distinct impression that you were being held under duress."),
     ],
 )
-def test_reliability_contract_rejects_unfounded_alarm_fragments(user, reply):
+def test_reliability_contract_notes_an_unfounded_alarm_and_does_not_hold_it_against_the_reply(user, reply):
+    """It is one of the verdicts on a claim (core/conversation/surface_disposition.py): noted, and her reply is checked
+    against her record. This asked for it to be tried again. That came from another check, which reads by words and
+    speaks only where her encoder is not loaded: ``unanswered_question_part``."""
     from core.conversation.response_reliability import assess_user_facing_reply
 
     assessment = assess_user_facing_reply(user, reply)
 
-    assert assessment.retryable
-    assert "unfounded_alarm_derailment" in assessment.reasons
+    assert "unfounded_alarm_derailment" in assessment.advisory_reasons
+    assert "unfounded_alarm_derailment" not in assessment.blocking_reasons
 
 
 def test_same_answer_detector_allows_equivalent_confusion_repair_prompts():
