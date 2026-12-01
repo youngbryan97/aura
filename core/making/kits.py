@@ -20,7 +20,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, model_validator
 
 __all__ = ["ABOUT", "ABOVE", "BETWEEN", "BOARD", "KEEPING", "KITS", "ON_A_BOARD", "ONWARD", "PLATFORMS", "RECORDS", "SIDE", "AboveCourse",
-           "BoardCourse", "Kit", "PlatformsCourse", "Records", "SideCourse", "examples_of", "kit_for", "kit_named", "kit_program", "records_program", "side_controls", "side_course", "side_program",
+           "BoardCourse", "Kit", "PlatformsCourse", "RecordPractise", "Records", "SideCourse", "examples_of", "kit_for", "kit_named", "kit_program", "records_program", "side_controls", "side_course", "side_program",
            "what_it_begins_as"]
 
 logger = logging.getLogger("Making.Kits")
@@ -308,6 +308,11 @@ class RecordAgain(BaseModel):
     says: str = Field("Done", max_length=20, description="what doing it is called, as a word on a button: Watered, Fed, Cleaned")
 
 
+class RecordPractise(BaseModel):
+    ask: str = Field(description="the name of the field shown when one is practised: Spanish")
+    answer: str = Field(description="the name of the field to be given back: English")
+
+
 class RecordKind(BaseModel):
     name: str = Field(max_length=30, description="one of them, as a person says it: Plant, Film, Run")
     many: str = Field(max_length=30, description="more than one of them: Plants, Films, Runs")
@@ -315,6 +320,7 @@ class RecordKind(BaseModel):
     fields: list[RecordField] = Field(min_length=1, max_length=10, description="what is kept of each; the first that is words is what each is called")
     done: str = Field("", description="where each is finished or not, the name of the yes or no field that says so: Watched, Read")
     again: RecordAgain | None = Field(None, description="where each is done again every so many days, as a plant is watered")
+    practise: RecordPractise | None = Field(None, description="where each is practised, as a word is learned: which field is asked and which answered")
 
 
 class RecordFigure(BaseModel):
@@ -343,6 +349,8 @@ def records_taken(kept: Records) -> dict[str, Any]:
             k["done"] = ""
         if k["again"] and k["again"]["field"] not in {f["name"] for f in k["fields"] if f["kind"] == "date"}:
             k["again"] = None
+        if k["practise"] and not ({k["practise"]["ask"], k["practise"]["answer"]} <= names and k["practise"]["ask"] != k["practise"]["answer"]):
+            k["practise"] = None
     return data
 
 

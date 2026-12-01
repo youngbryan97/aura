@@ -21,6 +21,7 @@ from core.making.kits import (
     RecordField,
     RecordFigure,
     RecordKind,
+    RecordPractise,
     Records,
     examples_of,
     kit_for,
@@ -52,7 +53,13 @@ _DINNER = Records(kinds=[
                                                                RecordField(name="Ingredients", kind="long words")])],
     figures=[RecordFigure(label="Guests", how="how many", of="Guests"), RecordFigure(label="Dishes", how="how many", of="Dishes")])
 
+_WORDS = Records(kinds=[RecordKind(name="Word", many="Words", icon="book", fields=[
+    RecordField(name="Spanish", kind="words", needed=True), RecordField(name="English", kind="words", needed=True),
+    RecordField(name="Topic", kind="choice", choices=["Food", "Home", "Travel"])], practise=RecordPractise(ask="Spanish", answer="English"))],
+    figures=[RecordFigure(label="Words", how="how many", of="Words")])
+
 _APPS = [("Plant Care", "Keeps my plants and when each was watered.", _PLANTS, ["Add plant"]),
+         ("Spanish Words", "Spanish words I am learning, practised as they come due.", _WORDS, ["Add word"]),
          ("Watchlist", "Films to see and whether each was seen.", _FILMS, ["Add film"]),
          ("Run Log", "Each run, how far and how long.", _RUNS, ["Add run"]),
          ("Dinner Party", "The guests, their allergies and the dishes.", _DINNER, ["Add guest", "Add dish"])]
@@ -104,6 +111,9 @@ def test_what_is_kept_is_taken_as_the_kit_can_keep_it():
                             RecordFigure(label="Albums", how="how many", of="Albums")])
     data = records_taken(kept)
     assert data["kinds"][0]["done"] == "" and data["kinds"][0]["again"] is None, "done is a yes or no field, and again is on a day"
+    wrong = Records(kinds=[RecordKind(name="Word", many="Words", fields=[RecordField(name="Spanish", kind="words")],
+                                      practise=RecordPractise(ask="Spanish", answer="English"))])
+    assert records_taken(wrong)["kinds"][0]["practise"] is None, "what is practised is asked and answered by fields it has"
     assert [f["label"] for f in data["figures"]] == ["Books"], "a figure of a field or a kind it does not have is left out"
     assert examples_of(KITS[KEEPING], data) == {"books": [{"id": 1, "title": "Book one", "read": "Book one"}]}
 

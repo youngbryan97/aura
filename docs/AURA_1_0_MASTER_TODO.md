@@ -8966,6 +8966,12 @@ needs her 27B free (her app down, or her app's own influence trials).
       plays and tests a game presses those. Two faults of that player went with it: in looking ahead, a second press was
       chosen only among what could be pressed before the first, so a swap was never finished; and where nothing it saw
       told waiting from acting, it waited, so a game of turns was never played.
+    - 30 November, 22:04: what an app keeps can be practised, as a vocabulary trainer of 28 November was asked to do. A
+      kind says which field is asked and which answered; the records kit adds Practise. It asks what is due first, shows
+      the field asked large, and marks the answer typed with case, accents and stops aside. It spaces each by how it was
+      known, so what was missed comes back tomorrow and what was known comes back further off each time. It counts what
+      was right and what was missed, and says so where nothing is due. A Spanish word trainer on it passes every check of
+      an app with nothing written for it.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her

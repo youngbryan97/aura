@@ -565,10 +565,11 @@ const platforms = {
 //? painted((g) => platforms.draw(platforms.begin({ length: 3000, sky: "day", scenery: "forest" }), g)).colours > 30
 
 //# records: a whole app for keeping things and what is so of each: plants and when each was last watered, films and whether each was seen, runs and how far each went. The program says what is kept; how it is added, changed, found, sorted, counted and shown is this piece's
-//  needs: store, dates, search
+//  needs: store, dates, search, quiz
 //  The program's own functions, each a line: initial() { return records.begin(this.kept()); }  update(s, e) { records.step(s, e, this); }  view(s, ui) { return records.view(s, ui, this); }  derived(s) { return records.derived(s, this); }
-//  kept() returns what is kept: { kinds: [{ name: "Plant", many: "Plants", icon, fields: [{ name: "Name", kind: "words|long words|number|money|date|choice|yes or no|stars|link", choices, needed, unit }], done: "the yes-or-no field that marks one finished", again: { field: "the date field it is done on", every: days, says: "Watered" } }], figures: [{ label, how: "how many|how many done|total|average|most|least|latest|due", of: "Plants", field }] }
+//  kept() returns what is kept: { kinds: [{ name: "Plant", many: "Plants", icon, fields: [{ name: "Name", kind: "words|long words|number|money|date|choice|yes or no|stars|link", choices, needed, unit }], done: "the yes-or-no field that marks one finished", again: { field: "the date field it is done on", every: days, says: "Watered" }, practise: { ask: "the field shown", answer: "the field to be given" } }], figures: [{ label, how: "how many|how many done|total|average|most|least|latest|due", of: "Plants", field }] }
 //  Each kind is a list of its own in the state, by its many name ("plants"), each record with an id never had before and its fields by their names ("last_watered"). What each is called is its first words field, and it is needed. Adding and changing is in a form over everything: Cancel leaves it as it was, Enter in its first field saves, and what is wrong is said beside it. A record's row shows what it is called, the rest of it in a line under that, its choices as badges, a tick for done, when it is next due and a button to do it again, and Edit and Remove. Find, sort and the chips of its first choice are there once there are two to find among. Figures stand above the lists. Where there is nothing yet, it says so, with the button that adds one.
+//  A kind with practise is practised: what is due first (spaced as each was known: again tomorrow where it was missed, further off each time it was known), the field asked shown large, the answer typed, Enter or Check to mark it (case, accents and stops aside), Next, and how many were right and missed.
 //  Where it happens the program's own noted(s, kind, record) -> [[words, "good|bad|warm"]] adds badges to a row; more(s, ui) -> parts shown above the lists; checked(s, kind, values) -> words saying why it cannot be kept, or "".
 //  What is kept is read from the program each time, and never kept in the state: a program changed is not used as it was.
 //  records.key(name) -> the name a field or a list goes by in the state; records.all(s, c, kind) -> the records of a kind, found, chosen and sorted as shown, c being what is kept; records.due(kind, record) -> the day it is next due, or ""
@@ -614,9 +615,33 @@ const records = {
     const said = program && program.checked ? program.checked(s, k.many, values) : "";
     return said ? String(said) : "";
   },
+  // practise: whether a record is due to be practised today, and the one to practise next: what is due, soonest first, then
+  // what was never practised; with all, every one by how long ago it was.
+  owed: (r) => !r._practice || !r._practice.due || r._practice.due <= dates.today(),
+  nextUp: (s, k, all) => { const list = (s[records.key(k.many)] || []).filter((r) => all || records.owed(r)), had = s.practise && s.practise.id;
+    const order = list.slice().sort((a, b) => String((a._practice || {}).due || "").localeCompare(String((b._practice || {}).due || "")) || a.id - b.id);
+    return order.find((r) => r.id !== had) || order[0] || null; },
   step: (s, e, program) => {
     if (e.type !== "do" && e.type !== "input") return;
     const c = program.kept();
+    s.said = "";
+    if (e.type === "input" && e.name === "said" && s.practise) { s.practise.said = String(e.value ?? ""); return; }
+    if (e.type === "do" && ["practise", "check", "next", "stop"].includes(e.name)) {
+      if (e.name === "stop") { s.practise = null; return; }
+      if (e.name === "practise") { const [kind, how] = String(e.value || "").split(":"), k = records.kind(c, kind), r = records.nextUp({ ...s, practise: null }, k, how === "all");
+        s.practise = { kind: k.many, id: r ? r.id : null, said: "", checked: null, right: 0, wrong: 0, all: how === "all" }; s.open = null; return; }
+      const p = s.practise; if (!p) return;
+      const k = records.kind(c, p.kind), r = (s[records.key(k.many)] || []).find((x) => x.id === p.id), how = k.practise || {};
+      if (e.name === "check" && r && p.checked == null) {
+        const right = quiz.same(p.said, r[records.key(how.answer)] ?? ""), next = quiz.due(r._practice || {}, right ? 5 : 1, 0);
+        r._practice = { ease: next.ease, n: next.n, every: next.every, due: dates.add(dates.today(), next.every) };
+        p.checked = right; if (right) { p.right += 1; play("chime", 1 + 0.05 * Math.min(p.right, 12)); } else { p.wrong += 1; play("hit"); }
+        return;
+      }
+      // What was answered is no longer due today, so what comes next is the next that is; with none, practising says so.
+      if (e.name === "next") { const n = records.nextUp(s, k, p.all); p.id = n ? n.id : null; p.said = ""; p.checked = null; }
+      return;
+    }
     const [name, rest] = String(e.name || "").split(/:(.*)/s), value = e.value;
     const at = (v) => { const [kind, id] = String(v || "").split(/:(.*)/s), k = records.kind(c, kind), list = s[records.key(k.many)] || []; return { k, list, r: list.find((r) => String(r.id) === id) }; };
     s.said = "";
@@ -689,6 +714,20 @@ const records = {
       ...(k.fields || []).map(field), ...(s.open.wrong ? [ui.badge(s.open.wrong, "bad")] : []),
       ui.row(ui.button("Cancel", "cancel"), ui.button(adding ? `Add ${k.name.toLowerCase()}` : "Save changes", "save", null, { tone: "primary", icon: adding ? "plus" : "check" })));
   },
+  practising: (s, c, ui) => {
+    const p = s.practise, k = records.kind(c, p.kind), how = k.practise || {}, r = (s[records.key(k.many)] || []).find((x) => x.id === p.id);
+    const owed = (s[records.key(k.many)] || []).filter(records.owed).length, said = `${p.right} right \u00b7 ${p.wrong} missed \u00b7 ${owed} due`;
+    if (!r) return ui.card(ui.row(ui.heading(`Practise ${k.many.toLowerCase()}`), ui.spacer(), ui.button("Stop", "stop", null, { icon: "close" })), ui.note(said),
+      ui.empty(p.all ? `No ${k.many.toLowerCase()} to practise` : "Nothing is due to practise", p.all ? `Add some with Add ${k.name.toLowerCase()}.` : "Practise them all again, or come back when some are due.", "check"),
+      ...(p.all ? [] : [ui.row(ui.button("Practise all", "practise", `${k.many}:all`, { tone: "primary", icon: "play" }))]));
+    const answer = r[records.key(how.answer)];
+    return ui.card(
+      ui.row(ui.heading(`Practise ${k.many.toLowerCase()}`), ui.spacer(), ui.button("Stop", "stop", null, { icon: "close" })), ui.note(said),
+      ui.note(how.ask), ui.big(String(r[records.key(how.ask)] ?? "")),
+      ui.input(how.answer, "said", p.said, { placeholder: `The ${String(how.answer).toLowerCase()}`, enter: p.checked == null ? "check" : "next" }),
+      ...(p.checked == null ? [] : [ui.badge(p.checked ? "Right" : `Not quite: ${answer}`, p.checked ? "good" : "bad")]),
+      ui.row(p.checked == null ? ui.button("Check", "check", null, { tone: "primary", icon: "check" }) : ui.button("Next", "next", null, { tone: "primary", icon: "arrow-right" })));
+  },
   view: (s, ui, program) => {
     const c = program.kept(), kinds = records.kinds(c), shown = kinds.find((k) => k.many === s.tab) || kinds[0], figures = records.derived(s, program);
     const stats = (c.figures || []).map((f) => ui.stat(f.label, f.how === "latest" && figures[f.label] ? dates.ago(figures[f.label]) : figures[f.label]));
@@ -696,7 +735,8 @@ const records = {
       const list = s[records.key(k.many)] || [], all = records.all(s, c, k.many), choice = (k.fields || []).find((f) => f.kind === "choice" && (f.choices || []).length), only = (s.only || {})[k.many] || "";
       const sorts = [...(k.again ? [["due", "When it is due"]] : []), ["newest", "Newest first"], ...(k.fields || []).filter((f) => !["long words", "yes or no"].includes(f.kind)).map((f) => [f.name, f.name])];
       return ui.card(
-        ui.row(ui.heading(k.many), ui.badge(String(list.length)), ui.spacer(), ui.button(`Add ${k.name.toLowerCase()}`, "add", k.many, { tone: "primary", icon: "plus" })),
+        ui.row(ui.heading(k.many), ui.badge(String(list.length)), ui.spacer(), ...(k.practise && list.length ? [ui.button("Practise", "practise", k.many, { icon: "play" })] : []),
+          ui.button(`Add ${k.name.toLowerCase()}`, "add", k.many, { tone: "primary", icon: "plus" })),
         ...(list.length >= 2 ? [ui.row(ui.input("Find", "find", s.find, { placeholder: `Find a ${k.name.toLowerCase()}` }), ui.select("Sort by", `order:${k.many}`, (s.order || {})[k.many] || sorts[0][0], sorts))] : []),
         ...(list.length >= 2 && choice ? [ui.row(ui.chip("All", "only", `${k.many}:`, !only), ...(choice.choices || []).map((c) => ui.chip(c, "only", `${k.many}:${c}`, only === c)))] : []),
         !list.length ? ui.empty(`No ${k.many.toLowerCase()} yet`, `Add your first with Add ${k.name.toLowerCase()}.`, k.icon || "list")
@@ -707,7 +747,7 @@ const records = {
       ...(stats.length ? [ui.grid(...stats)] : []),
       ...(program && program.more ? [].concat(program.more(s, ui) || []) : []),
       ...(kinds.length > 1 ? [ui.tabs(kinds.map((k) => k.many), shown.many, "tab")] : []),
-      ...(shown ? [part(shown)] : []),
+      ...(s.practise ? [records.practising(s, c, ui)] : shown ? [part(shown)] : []),
       ...(s.open ? [records.form(s, c, ui)] : []),
       ui.toast(s.said, "good"));
   },
@@ -716,6 +756,7 @@ const records = {
 //? (() => { const c = { kinds: [{ name: "Plant", many: "Plants", fields: [{ name: "Name", kind: "words" }] }] }, P = { kept: () => c }, s = records.begin(c); records.step(s, { type: "do", name: "add", value: "Plants" }, P); records.step(s, { type: "do", name: "save" }, P); return s.plants.length === 0 && s.open && s.open.wrong === "Name is needed."; })()
 //? (() => { const c = { kinds: [{ name: "Film", many: "Films", fields: [{ name: "Title", kind: "words" }, { name: "Seen", kind: "yes or no" }], done: "Seen" }] }, P = { kept: () => c }, s = records.begin(c); for (const t of ["Alien", "Brazil"]) { records.step(s, { type: "do", name: "add", value: "Films" }, P); records.step(s, { type: "input", name: "field:title", value: t }, P); records.step(s, { type: "do", name: "save" }, P); } records.step(s, { type: "do", name: "remove", value: "Films:1" }, P); records.step(s, { type: "do", name: "add", value: "Films" }, P); records.step(s, { type: "input", name: "field:title", value: "Cube" }, P); records.step(s, { type: "do", name: "save" }, P); records.step(s, { type: "do", name: "done", value: "Films:3" }, P); return s.films.map((f) => f.id).join() === "2,3" && s.films[1].seen === true; })()
 //? (() => { const c = { kinds: [{ name: "Run", many: "Runs", fields: [{ name: "Where", kind: "words" }, { name: "Distance", kind: "number", unit: "km" }] }], figures: [{ label: "Total", how: "total", of: "Runs", field: "Distance" }, { label: "Runs", how: "how many", of: "Runs" }] }, P = { kept: () => c }, s = records.begin(c); s.runs.push({ id: 1, where: "Park", distance: 5 }, { id: 2, where: "Hill", distance: 7.5 }); const d = records.derived(s, P); return d.Total === 12.5 && d.Runs === 2; })()
+//? (() => { const c = { kinds: [{ name: "Word", many: "Words", fields: [{ name: "Spanish", kind: "words" }, { name: "English", kind: "words" }], practise: { ask: "Spanish", answer: "English" } }] }, P = { kept: () => c }, s = records.begin(c); s.words.push({ id: 1, spanish: "gato", english: "cat" }, { id: 2, spanish: "perro", english: "dog" }); records.step(s, { type: "do", name: "practise", value: "Words" }, P); const first = s.practise.id; records.step(s, { type: "input", name: "said", value: "Cat!" }, P); records.step(s, { type: "do", name: "check" }, P); const ok = s.practise.checked === true && s.words[0]._practice.due === dates.add(dates.today(), 1); records.step(s, { type: "do", name: "next" }, P); records.step(s, { type: "input", name: "said", value: "cow" }, P); records.step(s, { type: "do", name: "check" }, P); return first === 1 && ok && s.practise.id === 2 && s.practise.checked === false && s.practise.right === 1 && s.practise.wrong === 1; })()
 //? (() => { const c = { kinds: [{ name: "Book", many: "Books", fields: [{ name: "Title", kind: "words" }, { name: "Shelf", kind: "choice", choices: ["Reading", "Read"] }] }] }, P = { kept: () => c }, s = records.begin(c); s.books.push({ id: 1, title: "Dune", shelf: "Read" }, { id: 2, title: "Emma", shelf: "Reading" }, { id: 3, title: "Ulysses", shelf: "Read" }); records.step(s, { type: "do", name: "only", value: "Books:Read" }, P); const a = records.all(s, c, "Books").map((b) => b.title).join(); records.step(s, { type: "input", name: "find", value: "uly" }, P); return a === "Ulysses,Dune" && records.all(s, c, "Books").map((b) => b.title).join() === "Ulysses"; })()
 
 //# board: a whole game on a board of squares: turning over cards to find pairs, sliding tiles to join equal ones, swapping to line up three, or lining up against a rival. The program says which and what is on it; how it is laid out, moves, sounds, is won and is drawn is this piece's
