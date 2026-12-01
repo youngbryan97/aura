@@ -13,6 +13,34 @@ runtime or load a second cortex-sized model beside it — the host has 64GB
 and the live model, Aura-Qwen3.8-27B, already holds ~20GB wired. Code
 fixes reach the live instance only when the user restarts it themselves.
 
+## Build Aura; never hand her work to her model
+
+Bryan's standing rule (1 December 2026). It holds whatever you are working on,
+and wherever you meet this, even while doing something else.
+
+- **Her model reads words and gives words.** It does not choose, score, judge
+  or plan, or fill in what something is given. What it says can be weighed, and
+  it decides nothing.
+- Where a model call does what a system of hers should do, **replace it when
+  you find it**. Handing it over is prompt engineering, however plain the
+  prompt: once the work is the model's, its wording is all that is left to
+  improve.
+- Look first for what she already has: her records, search, simulations and
+  reasoning engines, and the parts nothing reaches (`WIRE_PENDING` in
+  `config/orphan_dispositions.json`; check each, since that list can be out of
+  date). Connect it, and build only what is missing.
+- A check, limit or veto round a model call does not replace it.
+- What you build is general. It serves many kinds of task, and has no keywords,
+  word lists, heuristics or cases for one domain. Measure it beside what it
+  replaces, on cases it was not settled on, and say where it does no better.
+- Where it cannot be built yet, leave the gap open and say so. Never fill it
+  with the model.
+- Change a safety check last, and only where its replacement stops everything
+  it stopped.
+
+`tests/test_her_model_decides_nothing.py` holds the decisions her whole mind is
+asked to make (`ask_her_mind`) to this. It does not see the rest of the code.
+
 ## Environment
 
 - Python: use the repo venv — `/Users/bryan/.aura/live-source/.venv/bin/python`
