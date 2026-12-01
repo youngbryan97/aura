@@ -78,6 +78,7 @@ FIRST_PARTY_REACH: dict[str, str] = {
     "core.runtime.file_write_gateway": "read_write_artifacts",
     "core.runtime.atomic_writer": "read_write_artifacts",
     "core.capabilities.host_automation": "foreground_desktop_control",
+    "core.capabilities.opening_for_the_person": "foreground_desktop_control",
     "core.capabilities.browser_controller": "foreground_browser_dialogue",
     "core.sandbox.macos_sandbox": "sandboxed_compute",
     "security.sandbox": "sandboxed_compute",

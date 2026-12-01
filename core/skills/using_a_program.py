@@ -107,17 +107,9 @@ async def use_what_she_built(page: Path, task: str, asked: str, context: dict[st
 
 async def _shown(file: str | Path) -> bool:
     """The file it saved, opened where the person can see it, in whatever their system opens that kind of file with."""
-    import platform
-    import subprocess
+    from core.capabilities.opening_for_the_person import open_for_the_person
 
-    if platform.system() != "Darwin":
-        return False
-    try:
-        done = await asyncio.to_thread(subprocess.run, ["open", str(file)], check=False, timeout=30, capture_output=True)
-    except (OSError, subprocess.SubprocessError) as exc:
-        logger.info("%s could not be opened: %s", file, exc)
-        return False
-    return done.returncode == 0
+    return await open_for_the_person(file)
 
 
 def how_the_use_went(used: dict[str, Any]) -> str:
@@ -152,7 +144,7 @@ class UseAProgramSkill(BaseSkill):
     input_model = UseAProgramInput
     timeout_seconds = 3600.0
     metabolic_cost = 2
-    effect_scope = "read_write_artifacts"
+    effect_scope = "foreground_desktop_control"
     requires_approval = False
 
     async def execute(self, params: Any, context: dict[str, Any] | None = None) -> dict[str, Any]:

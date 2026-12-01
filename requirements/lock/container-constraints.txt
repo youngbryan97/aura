@@ -3,7 +3,7 @@
 # Do not edit by hand: run `make lockfiles`.
 #
 #   source-lock: requirements_lock.txt
-#   source-lock-sha256: bcb4e3746df2093b04488517cf578dfec0b43cf2c5146daa0fae618d71656232
+#   source-lock-sha256: cec168e146e70de3101d4099ee99cefcfcd8eccd75808a6540ef9d56907ee543
 #
 # Versions only. A constraint file may carry neither extras nor hashes,
 # which is why this is not the lockfile itself.
@@ -327,7 +327,7 @@ types-protobuf==7.35.1.20260906
 typing-extensions==4.15.0
 typing-inspection==0.4.2
 update-checker==0.18.0
-urllib3==2.7.0
+urllib3==2.8.0
 uvicorn==0.46.0
 uvloop==0.22.1
 wasabi==1.1.3

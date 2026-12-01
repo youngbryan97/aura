@@ -88,7 +88,7 @@ class ProgramDNAReconstructSkill(BaseSkill):
     #: minutes; the other lanes finish well inside it.
     timeout_seconds = 10800.0
     metabolic_cost = 2
-    effect_scope = "read_write_artifacts"
+    effect_scope = "foreground_desktop_control"
     requires_approval = False
 
     async def execute(self, params: Any, context: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -343,15 +343,15 @@ async def _open_for_the_person(path: Path) -> str:
         return ""  # code is used by calling it, not by looking at it
     try:
         import json as _json
-        import subprocess
 
+        from core.capabilities.opening_for_the_person import open_for_the_person
         from core.rebuilding.as_a_mac_app import as_a_mac_app
 
         kept = path.parent / "program.json"
         made = _json.loads(kept.read_text("utf-8")) if kept.exists() else {}
         name = str(made.get("title") or path.parent.name.replace("-", " ").title())
         app = await asyncio.to_thread(as_a_mac_app, path, name, accent=str(made.get("accent") or ""))
-        await asyncio.to_thread(subprocess.run, ["open", str(app)], check=False, timeout=30)
+        await open_for_the_person(app)
         return f"It is installed as an application, {app}, and I opened it for you."
     except Exception as why:  # noqa: BLE001 - no application here: the page still opens in her browser
         logger.info("the program could not be made an application: %s", why)

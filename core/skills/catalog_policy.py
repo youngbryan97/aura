@@ -122,11 +122,11 @@ SKILL_EFFECT_SCOPES: dict[str, str] = {
     "personality": "state_mutation",
     "plan_mode": "state_mutation",
     "program_dna_equivalence_battery": "read_write_artifacts",
-    "program_dna_reconstruct": "read_write_artifacts",
+    "program_dna_reconstruct": "foreground_desktop_control",
     # Writes the mended file and a copy of the original beside it, through the gateway.
     "repair_a_program": "read_write_artifacts",
     "change_a_program": "read_write_artifacts",
-    "use_a_program": "read_write_artifacts",
+    "use_a_program": "foreground_desktop_control",
     "propagation": "pure_compute",
     "query_beliefs": "read_only",
     "query_visual_context": "read_only",
