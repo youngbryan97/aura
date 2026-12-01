@@ -229,7 +229,7 @@ const above = {
     let dt = e.dt;
     if (s.stop > 0) { s.stop -= dt; dt *= 0.08; }
     s.t += dt;
-    const held = e.held || {}, up = held.ArrowUp || held.KeyW, down = held.ArrowDown || held.KeyS, left = held.ArrowLeft || held.KeyA, right = held.ArrowRight || held.KeyD;
+    const held = e.held || {}, up = held.ArrowUp || held.w, down = held.ArrowDown || held.s, left = held.ArrowLeft || held.a, right = held.ArrowRight || held.d;
     let ax = (right ? 1 : 0) - (left ? 1 : 0), ay = (down ? 1 : 0) - (up ? 1 : 0);
     const pointer = e.pointer || {};
     if (pointer.down && Number.isFinite(pointer.x)) { const wx = s.cam.x - W / 2 + pointer.x - p.x, wy = s.cam.y - H / 2 + pointer.y - p.y, d = Math.hypot(wx, wy); if (d > p.size * 0.4) { ax = wx / d; ay = wy / d; } }
@@ -256,28 +256,7 @@ const above = {
     s.chaseAt -= dt; if (s.chaseAt <= 0) { s.chaseAt = 0.3; s.chase = above.ways(s, above.cellAt(s, p.x, p.y)); }
     for (const o of s.things) {
       if (o.gone) continue;
-      const k = above.kind(s, o.name), how = k.moves || "stays";
-      o.grow = Math.min(1, o.grow + dt * 3); o.alert = Math.max(0, o.alert - dt);
-      // It sees the player across most of the view, and gives up once the player is well past that; once it has caught the
-      // player it backs off for a moment, so that one catch is not three.
-      const d = Math.hypot(p.x - o.x, p.y - o.y), sight = Math.hypot(W, H) * 0.4, sees = d < (o.after ? sight * 1.4 : sight);
-      o.rest = Math.max(0, (o.rest || 0) - dt);
-      let tx = 0, ty = 0;
-      if (how === "chases" && o.rest > 0) { tx = (o.x - p.x) / (d || 1); ty = (o.y - p.y) / (d || 1); }
-      else if (how === "chases" && sees) {
-        if (!o.after) { o.after = true; o.alert = 0.7; play("tick"); }
-        const at = above.cellAt(s, o.x, o.y), here = grid.get(s.chase, at.x, at.y, above.FAR), next = here < above.FAR ? path.step(s.chase, at.x, at.y) : null;
-        const goal = d < s.cell * 1.2 || !next ? p : { x: (next.x + 0.5) * s.cell, y: (next.y + 0.5) * s.cell };
-        const gd = Math.hypot(goal.x - o.x, goal.y - o.y) || 1; tx = (goal.x - o.x) / gd; ty = (goal.y - o.y) / gd;
-      } else if (how === "flees" && d < s.cell * 4) { tx = (o.x - p.x) / (d || 1); ty = (o.y - p.y) / (d || 1); }
-      else if (how !== "stays") {
-        o.after = false;
-        if (!o.aim || Math.hypot(o.aim.x - o.x, o.aim.y - o.y) < s.cell * 0.4 || scene.chance(o.id + Math.floor(s.t), s.seed + 5) < dt * 0.4) o.aim = above.place(s, 0, o.id * 31 + Math.floor(s.t * 10));
-        const ad = Math.hypot(o.aim.x - o.x, o.aim.y - o.y) || 1; tx = (o.aim.x - o.x) / ad; ty = (o.aim.y - o.y) / ad;
-      }
-      const sp = how === "wanders" ? o.speed * 0.6 : o.speed, kk = 1 - Math.exp(-6 * dt);
-      o.vx += (tx * sp - o.vx) * kk; o.vy += (ty * sp - o.vy) * kk;
-      if (how !== "stays") { above.move(s, o, o.vx * dt, o.vy * dt, o.size * 0.3); if (Math.abs(o.vx) > 6) o.face = o.vx > 0 ? 1 : -1; o.stride += (Math.hypot(o.vx, o.vy) * dt) / (o.size * 0.42); }
+      const k = above.kind(s, o.name), d = above.stepOne(s, o, dt);
       if (o.grow < 0.6 || d > (p.size * 0.36 + o.size * 0.36)) continue;
       if (k.hurts) {
         if (p.safe > 0) continue;
@@ -309,6 +288,32 @@ const above = {
     if (goal && s.score >= goal) { s.ended = { won: true, say: `${s.score} scored` }; play("win"); return; }
     if (toTake.length && toTake.every((k) => !k.back) && !s.things.some((o) => !above.kind(s, o.name).hurts)) { s.ended = { won: true, say: "everything was taken" }; play("win"); return; }
     if (c.time) { s.left = Math.max(0, c.time - s.t); if (s.left <= 0) { const won = !goal; s.ended = { won, say: won ? `${s.score} scored` : `${s.score} of ${goal}` }; play(won ? "win" : "lose"); } }
+  },
+  // How one thing that moves about moves this moment: it chases round what stands, flees, or wanders; its distance from the player.
+  stepOne: (s, o, dt) => {
+    const p = s.player, k = above.kind(s, o.name), how = k.moves || "stays";
+    o.grow = Math.min(1, o.grow + dt * 3); o.alert = Math.max(0, o.alert - dt);
+    // It sees the player across most of the view, and gives up once the player is well past that; once it has caught the
+    // player it backs off for a moment, so that one catch is not three.
+    const d = Math.hypot(p.x - o.x, p.y - o.y), sight = Math.hypot(W, H) * 0.4, sees = d < (o.after ? sight * 1.4 : sight);
+    o.rest = Math.max(0, (o.rest || 0) - dt);
+    let tx = 0, ty = 0;
+    if (how === "chases" && o.rest > 0) { tx = (o.x - p.x) / (d || 1); ty = (o.y - p.y) / (d || 1); }
+    else if (how === "chases" && sees) {
+      if (!o.after) { o.after = true; o.alert = 0.7; play("tick"); }
+      const at = above.cellAt(s, o.x, o.y), here = grid.get(s.chase, at.x, at.y, above.FAR), next = here < above.FAR ? path.step(s.chase, at.x, at.y) : null;
+      const goal = d < s.cell * 1.2 || !next ? p : { x: (next.x + 0.5) * s.cell, y: (next.y + 0.5) * s.cell };
+      const gd = Math.hypot(goal.x - o.x, goal.y - o.y) || 1; tx = (goal.x - o.x) / gd; ty = (goal.y - o.y) / gd;
+    } else if (how === "flees" && d < s.cell * 4) { tx = (o.x - p.x) / (d || 1); ty = (o.y - p.y) / (d || 1); }
+    else if (how !== "stays") {
+      o.after = false;
+      if (!o.aim || Math.hypot(o.aim.x - o.x, o.aim.y - o.y) < s.cell * 0.4 || scene.chance(o.id + Math.floor(s.t), s.seed + 5) < dt * 0.4) o.aim = above.place(s, 0, o.id * 31 + Math.floor(s.t * 10));
+      const ad = Math.hypot(o.aim.x - o.x, o.aim.y - o.y) || 1; tx = (o.aim.x - o.x) / ad; ty = (o.aim.y - o.y) / ad;
+    }
+    const sp = how === "wanders" ? o.speed * 0.6 : o.speed, kk = 1 - Math.exp(-6 * dt);
+    o.vx += (tx * sp - o.vx) * kk; o.vy += (ty * sp - o.vy) * kk;
+    if (how !== "stays") { above.move(s, o, o.vx * dt, o.vy * dt, o.size * 0.3); if (Math.abs(o.vx) > 6) o.face = o.vx > 0 ? 1 : -1; o.stride += (Math.hypot(o.vx, o.vy) * dt) / (o.size * 0.42); }
+    return d;
   },
   // Moves something by dx, dy, kept inside the world and out of what stands in it.
   move: (s, o, dx, dy, r) => {
@@ -444,12 +449,12 @@ const platforms = {
   },
   step: (s, e, program) => {
     const c = s.course, p = s.player;
-    if (e.type === "key" && (e.key === "Space" || e.key === "ArrowUp" || e.key === "KeyW")) { if (e.down) p.buffer = 0.13; p.held = !!e.down; }
+    if (e.type === "key" && (e.key === "Space" || e.key === "ArrowUp" || e.key === "w")) { if (e.down) p.buffer = 0.13; p.held = !!e.down; }
     if (e.type !== "tick" || s.ended) return;
     let dt = e.dt;
     if (s.stop > 0) { s.stop -= dt; dt *= 0.08; }
     s.t += dt;
-    const held = e.held || {}, dir = (held.ArrowRight || held.KeyD ? 1 : 0) - (held.ArrowLeft || held.KeyA ? 1 : 0);
+    const held = e.held || {}, dir = (held.ArrowRight || held.d ? 1 : 0) - (held.ArrowLeft || held.a ? 1 : 0);
     // On the ground it goes the way it is pressed at once; in the air it is steered more slowly, and where nothing is pressed it
     // keeps the way it jumped, so a run and a jump carry across a gap.
     const k = 1 - Math.exp(-(p.grounded ? 16 : dir ? 7 : 0.5) * dt); p.vx += (dir * p.speed - p.vx) * k;
@@ -458,7 +463,7 @@ const platforms = {
     p.coyote = p.grounded ? 0.1 : Math.max(0, p.coyote - dt);
     if (p.buffer > 0 && (p.grounded || p.coyote > 0)) { p.vy = -Math.sqrt(2 * platforms.G * p.jump); p.grounded = false; p.coyote = 0; p.buffer = 0; p.squash = 1.3; play("jump"); }
     // Let go early, and the jump is cut short: how high is the player's.
-    const g = platforms.G * (!p.grounded && p.vy < 0 && !p.held && !(held.Space || held.ArrowUp || held.KeyW) ? 2.4 : 1);
+    const g = platforms.G * (!p.grounded && p.vy < 0 && !p.held && !(held.Space || held.ArrowUp || held.w) ? 2.4 : 1);
     const was = p.y;
     p.x += p.vx * dt; p.x = Math.max(0, Math.min(s.length + 400, p.x));
     if (!p.grounded) { p.vy += g * dt; p.y += p.vy * dt; }
@@ -862,7 +867,7 @@ const board = {
     }
     let tap = null;
     if (e.type === "pointer" && e.down) tap = board.at(s, e.x, e.y);
-    if (s.game === "merge" && e.type === "key" && e.down) { const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1], KeyA: [-1, 0], KeyD: [1, 0], KeyW: [0, -1], KeyS: [0, 1] }[e.key]; if (d) board.slide(s, d[0], d[1], program); }
+    if (s.game === "merge" && e.type === "key" && e.down) { const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1], a: [-1, 0], d: [1, 0], w: [0, -1], s: [0, 1] }[e.key]; if (d) board.slide(s, d[0], d[1], program); }
     if (s.game === "merge" && e.type === "pointer" && !e.down && s.press) { const dx = e.x - s.press.x, dy = e.y - s.press.y; if (Math.hypot(dx, dy) > 30) board.slide(s, Math.abs(dx) > Math.abs(dy) ? Math.sign(dx) : 0, Math.abs(dx) > Math.abs(dy) ? 0 : Math.sign(dy), program); s.press = null; }
     if (s.game === "merge" && e.type === "pointer" && e.down) s.press = { x: e.x, y: e.y };
     if (!tap) { board.ends(s); return; }
@@ -1013,3 +1018,265 @@ const reckon = {
 //? (() => { const c = { given: [{ name: "Bill", kind: "money", start: 60 }, { name: "People", kind: "whole number", start: 2, least: 1 }], found: [{ name: "Each pays", sum: "bill / people", kind: "money" }] }, P = { sums: () => c }, s = reckon.begin(c); reckon.step(s, { type: "input", name: "given:people", value: 0 }, P); const r = reckon.found(s, c); reckon.step(s, { type: "input", name: "given:bill", value: "" }, P); const q = reckon.found(s, c); return r.got["Each pays"] === null && r.because["Each pays"] === "People is at least 1." && q.because["Each pays"] === "Fill in bill."; })()
 //? (() => { const c = { given: [{ name: "Length", kind: "number", start: 10 }, { name: "From", kind: "choice", choices: [{ name: "metres", value: 1 }, { name: "feet", value: 0.3048 }] }], found: [{ name: "In metres", sum: "length * from", kind: "number", unit: "m" }] }, P = { sums: () => c }, s = reckon.begin(c); reckon.step(s, { type: "input", name: "given:from", value: "feet" }, P); return Math.abs(reckon.derived(s, P)["In metres"] - 3.048) < 1e-9 && reckon.shown(c.found[0], 3.048) === "3.05 m"; })()
 //? (() => { const c = { given: [{ name: "Bill", kind: "money", start: 60 }], found: [{ name: "Half", sum: "bill / 2", kind: "money" }] }, P = { sums: () => c }, s = reckon.begin(c); reckon.step(s, { type: "input", name: "given:bill", value: 10 }, P); return s.values.bill === 10 && reckon.derived(s, P).Half === 5 && reckon.begin(c).values.bill === 60; })()
+
+//# world: a whole game of figures and things, made of how the player moves, where things come from, how each moves, and what each is: to be had, harmful, or beaten. Any game of figures moving is these put together; the side, above and platforms pieces build the world it is played in
+//  needs: side, above, platforms, scene, particles, ease, figures, light, grid, path, angles
+//  The program's own functions, each a line: initial() { return world.begin(this.course()); }  update(s, e) { world.step(s, e, this); }  draw(s, g) { world.draw(s, g, this); }  score(s) { return s.score; }  over(s) { return world.over(s); }  hud(s) { return world.hud(s); }
+//  course() returns: { seen: "from the side|from above", world: { length (side: how far to the far end, 0 for one screen), width, height (above), sky, scenery: "hills|forest|town|none", land: {top, soil}, ground: "rolling|flat|platforms", tilt, hills, climb, below, floor (above: grass|stone|wood|sand|snow|metal|tiles|water|dirt|space), stands: {kind, many} (above) },
+//    player: { picture, size, moves: "runs onward|runs and jumps|left and right|follows the pointer|any way|steers|flies onward", speed, jump, shoots },
+//    things: [{ name, picture, size, worth, harms, slows, comes: "placed|from above|from ahead|from every side", count, every (seconds between, for what comes), moves: "stays|falls|comes at the player|wanders|chases|flees|rolls|walks|flies to and fro", speed, beaten: "never|by landing on it|by a shot", at: "ground|air" }],
+//    lives, time, goal }
+//  What each promises: what is placed is where the way the player moves reaches it (along the arc of a jump, on a ledge, by the ways between what stands); what falls falls no faster than the player can cross the view under it; what comes at the player leaves room to get by; what chases is slower than the player and finds its way round; what harms is dark at its rim, what is to be had glows; every taking chimes higher as a run goes on and counts for more, every harm is heard, shakes and flashes, and there is a moment after a harm before another.
+//  Keys: arrows or WASD move, Space or ArrowUp jumps or flaps, Space shoots where it does not jump and F where it does; the pointer leads where the player follows it.
+//  The program also says where pressing does something, for a game played with the pointer: targets(s) { return world.targets(s); }
+//  Where it happens the program's own collected(s, thing), touched(s, thing) and beaten(s, thing) are called, if it has them.
+const world = {
+  G: 2200,
+  kind: (s, name) => (s.game.things || []).find((k) => k.name === name) || {},
+  // How a thing moves, where its kind does not say: what comes from above falls, what comes from elsewhere comes at the player.
+  how: (k) => k.moves || (k.comes === "from above" ? "falls" : k.comes && k.comes !== "placed" ? "comes at the player" : "stays"),
+  seen: (c) => (["any way", "steers"].includes((c.player || {}).moves) || c.seen === "from above" ? "above" : "side"),
+  // How the view goes: onward with a player who goes onward, after one who goes about, and still on a game of one screen.
+  view: (c) => { const m = (c.player || {}).moves, w = c.world || {}; if (["runs onward", "flies onward"].includes(m)) return "onward"; if (["left and right", "follows the pointer"].includes(m) && world.seen(c) === "side") return "still"; if (world.seen(c) === "above" && !(w.width > W || w.height > H)) return "still"; return "follow"; },
+  begin: (c) => {
+    const w = c.world || {}, p = c.player || {}, moves = p.moves || "runs onward", seen = world.seen(c), view = world.view(c), size = p.size || 52, seed = w.seed || 1;
+    // What is placed, as the pieces that build each world take it: what harms is what hurts there.
+    const placed = (c.things || []).filter((k) => (k.comes || "placed") === "placed").map((k) => ({ ...k, hurts: !!k.harms }));
+    const s = { game: c, seen, view, moves, t: 0, score: 0, lives: c.lives || 0, ended: null, got: {}, streak: 0, ids: 0, things: [], shots: [], sparks: [], texts: [], stop: 0, due: {},
+      player: { x: 120, y: 0, vx: 0, vy: 0, size, speed: p.speed || 260, jump: p.jump == null ? 140 : p.jump, grounded: true, coyote: 0, buffer: 0, held: false, squash: 1, face: 1, stride: 0, hurt: 0, safe: 0, turn: 0, spin: 0, cool: 0, last: null },
+      cam: { x: W / 2, y: H / 2, shake: 0 }, w: W, h: H, seed, length: seen === "side" && view !== "still" ? Math.max(1500, w.length || 6000) : W };
+    // The world it is played in, built by the piece that builds that kind, with what is placed placed where the player can reach it.
+    if (seen === "above") {
+      const a = above.begin({ size: { w: view === "still" ? W : w.width || 2400, h: view === "still" ? H : w.height || 1600 }, scenery: w.stands || { kind: "", many: 0 }, seed, player: { size, speed: s.player.speed, steer: moves === "steers" }, things: placed.map((k) => ({ ...k, count: k.count || 8, moves: ["chases", "wanders", "flees"].includes(k.moves) ? k.moves : "stays" })) });
+      Object.assign(s, { map: a.map, from: a.from, stands: a.stands, cell: a.cell, w: a.w, h: a.h, chase: a.from, chaseAt: 0 });
+      s.player = { ...s.player, x: a.player.x, y: a.player.y, turn: a.player.turn };
+      s.things = a.things.map((o) => ({ ...o, id: s.ids++ }));
+    } else if (moves === "runs and jumps" && (w.ground || "platforms") === "platforms") {
+      const a = platforms.begin({ length: s.length, climb: w.climb || 0, player: { size, speed: s.player.speed, jump: s.player.jump || 150 }, things: placed.map((k) => ({ ...k, every: k.count ? Math.max(1, Math.round(8 / k.count)) : 2, moves: k.moves === "walks" || k.moves === "flies to and fro" ? (k.moves === "walks" ? "walks" : "flies") : "stays" })) });
+      Object.assign(s, { ledges: a.ledges, goal: a.goal });
+      s.player = { ...s.player, jump: s.player.jump || 150, x: a.player.x, y: a.player.y, last: a.ledges[0] };
+      s.things = a.things.map((o) => ({ ...o, id: s.ids++, vy: 0 }));
+    } else {
+      const flat = view === "still" || w.ground === "flat";
+      const a = side.begin({ length: s.length, ground: flat ? { tilt: 0, hills: 0, seed } : { tilt: w.tilt || 0, hills: w.hills == null ? 50 : w.hills, seed }, player: { size, speed: s.player.speed, jump: s.player.jump }, things: view === "still" ? [] : placed.map((k) => ({ ...k, every: k.every > 50 ? k.every : Math.max(120, (s.length - 700) / Math.max(1, k.count || 8)) })) });
+      s.land = a.land; s.land.base = view === "still" ? H * 0.82 : a.land.base;
+      s.player = { ...s.player, x: view === "still" ? W / 2 : a.player.x, y: side.groundAt(s, view === "still" ? W / 2 : a.player.x) - (moves === "flies onward" ? H * 0.35 : 0), grounded: moves !== "flies onward" };
+      s.things = a.things.map((o) => ({ ...o, id: s.ids++, vx: 0, vy: 0, face: -1, stride: 0 }));
+      if (view === "still") for (const k of placed) for (let i = 0; i < (k.count || 6); i++) { const x = 60 + (W - 120) * ((i + 0.5) / (k.count || 6)), up = k.at === "air" && s.player.jump ? s.player.jump * 0.6 : (k.size || 32) * 0.5; s.things.push({ id: s.ids++, name: k.name, x, y: side.groundAt(s, x) - up, size: k.size || 32, vx: 0, vy: 0, face: -1, stride: 0, gone: false }); }
+    }
+    for (const o of s.things) { o.home = o.y; o.phase = scene.chance(o.id, 7) * 6.28; }
+    s.cam.x = view === "still" ? W / 2 : Math.max(W / 2, s.player.x + (view === "onward" ? W * 0.17 : 0)); s.cam.y = view === "still" ? H / 2 : moves === "flies onward" && s.land ? side.groundAt(s, s.cam.x) - H * 0.3 : s.player.y - (seen === "side" ? H * 0.08 : 0);
+    if (seen === "above" && view !== "still") { s.cam.x = Math.max(W / 2, Math.min(s.w - W / 2, s.player.x)); s.cam.y = Math.max(H / 2, Math.min(s.h - H / 2, s.player.y)); }
+    return s;
+  },
+  // Where the ground is under x: the land, the ledge, or none.
+  floor: (s, x) => (s.ledges ? ((platforms.under(s, x) || {}).y ?? Infinity) : s.land ? side.groundAt(s, x) : Infinity),
+  // What falls falls no faster than the player can cross the view under it.
+  fall: (s, k) => { const drop = (s.land ? side.groundAt(s, s.cam.x) - (s.cam.y - H / 2) : H) || H, most = s.player.speed * (drop / W) * 0.9; return Math.max(30, Math.min(k.speed || 160, most)); },
+  // Somewhere just outside the view: above it, ahead of it, or on any side.
+  edge: (s, comes, size) => { const L = s.cam.x - W / 2, T = s.cam.y - H / 2, m = size;
+    if (comes === "from above") return { x: L + m + rnd() * (W - 2 * m), y: T - m };
+    if (comes === "from ahead") { const x = L + W + m; if (s.seen === "side") { const g = s.land ? side.groundAt(s, x) : H * 0.8;
+        // For a flyer, anywhere in the air it flies in: on the ground it could never be reached, for the ground harms it.
+        if (s.moves === "flies onward") return { x, y: T + m + rnd() * Math.max(m, g - T - 3 * m - s.player.size * 0.5) };
+        return { x, y: rnd() < 0.5 || !s.player.jump ? g - m * 0.5 : g - s.player.size * 0.5 - s.player.jump * 0.6 }; } return { x, y: T + m + rnd() * (H - 2 * m) }; }
+    const side_ = int(0, 3); return side_ === 0 ? { x: L - m, y: T + rnd() * H } : side_ === 1 ? { x: L + W + m, y: T + rnd() * H } : side_ === 2 ? { x: L + rnd() * W, y: T - m } : { x: L + rnd() * W, y: T + H + m }; },
+  spawn: (s, k) => {
+    const at = world.edge(s, k.comes, k.size || 34), p = s.player, o = { id: s.ids++, name: k.name, x: at.x, y: at.y, size: k.size || 34, vx: 0, vy: 0, face: -1, stride: 0, gone: false, grow: 1, spin: 0 };
+    o.home = o.y; o.phase = rnd() * 6.28;
+    const how = world.how(k);
+    if (how === "falls") o.vy = world.fall(s, k);
+    if (how === "comes at the player") { const sp = Math.min(k.speed || 200, p.speed * 1.2), d = Math.hypot(p.x - o.x, p.y - o.y) || 1; if (k.comes === "from ahead") o.vx = -sp; else { o.vx = ((p.x - o.x) / d) * sp; o.vy = s.seen === "side" ? 0 : ((p.y - o.y) / d) * sp; } }
+    s.things.push(o);
+  },
+  // How a thing moves by itself, as its kind says.
+  move: (s, o, k, dt) => {
+    const p = s.player, how = world.how(k), sp = k.speed || (how === "chases" ? 150 : 90);
+    if (how === "falls" || how === "comes at the player") { o.x += o.vx * dt; o.y += o.vy * dt; if (o.vx) o.face = o.vx > 0 ? 1 : -1; o.spin += (o.vx * dt) / (o.size * 0.5);
+      const g = world.floor(s, o.x); if (how === "falls" && g < Infinity && o.y > g - o.size * 0.3) { o.gone = true; particles.burst(s.sparks, o.x, g, { n: 6, speed: 70, life: 0.3, color: "rgba(255,255,255,0.6)", size: 2.5, angle: -Math.PI / 2, spread: 2, gravity: 300 }); } return; }
+    if (how === "flies to and fro") { o.y = o.home + Math.sin(s.t * 1.6 + o.phase) * p.size * 0.6; o.x += Math.sin(s.t * 0.7 + o.phase) * 30 * dt; o.stride += dt * 2; return; }
+    if (how === "rolls" && s.seen === "side") { if (o.x - p.x < W * 1.2 && o.x > p.x - W * 0.5) { o.x -= sp * dt; o.y = world.floor(s, o.x) - o.size * 0.48; o.spin -= (sp * dt) / (o.size * 0.5); } return; }
+    if (how === "walks" && s.seen === "side") { if (o.on) { o.x += o.vx * dt; if (o.x < o.on.x + o.size * 0.5 || o.x > o.on.x + o.on.w - o.size * 0.5) { o.vx = -o.vx; o.x = Math.max(o.on.x + o.size * 0.5, Math.min(o.on.x + o.on.w - o.size * 0.5, o.x)); } }
+      else { o.vx = o.vx || -sp * 0.6; o.x += o.vx * dt; if (Math.abs(o.x - (o.start ?? (o.start = o.x))) > 160) o.vx = -o.vx; o.y = world.floor(s, o.x) - o.size * 0.48; } o.face = o.vx > 0 ? 1 : -1; o.stride += (Math.abs(o.vx) * dt) / (o.size * 0.42); return; }
+    if (s.seen === "above") { o.speed = Math.min(o.speed || sp, p.speed * 0.7); return; } // what moves about above is moved by the above piece's ways, below
+    if (how === "chases" || how === "flees" || how === "wanders") { const dir = how === "wanders" ? Math.sign(Math.sin(s.t * 0.5 + o.phase)) : Math.sign((how === "chases" ? p.x - o.x : o.x - p.x) || 1), v = Math.min(sp, p.speed * 0.7) * (how === "wanders" ? 0.5 : 1);
+      o.x += dir * v * dt; o.face = dir; o.stride += (v * dt) / (o.size * 0.42); if (s.land && !o.air) o.y = world.floor(s, o.x) - o.size * 0.48; }
+  },
+  step: (s, e, program) => {
+    const c = s.game, p = s.player, pc = c.player || {}, moves = s.moves;
+    if (e.type === "key" && ["Space", "ArrowUp", "w"].includes(e.key)) { if (e.down) p.buffer = 0.13; p.held = !!e.down; }
+    if (e.type !== "tick" || s.ended) return;
+    let dt = e.dt;
+    if (s.stop > 0) { s.stop -= dt; dt *= 0.08; }
+    s.t += dt;
+    const held = e.held || {}, L = held.ArrowLeft || held.a, R = held.ArrowRight || held.d, U = held.ArrowUp || held.w, D = held.ArrowDown || held.s, pointer = e.pointer || {};
+    const jumps = p.jump > 0 && ["runs onward", "runs and jumps", "left and right"].includes(moves), shoots = pc.shoots;
+    p.buffer = Math.max(0, p.buffer - dt); p.cool = Math.max(0, p.cool - dt); p.hurt = Math.max(0, p.hurt - dt); p.safe = Math.max(0, p.safe - dt);
+    // ── how the player moves ──
+    if (s.seen === "above") {
+      const sub = { ...s, player: p, things: [] };
+      let ax = (R ? 1 : 0) - (L ? 1 : 0), ay = (D ? 1 : 0) - (U ? 1 : 0);
+      if (pointer.down && Number.isFinite(pointer.x)) { const wx = s.cam.x - W / 2 + pointer.x - p.x, wy = s.cam.y - H / 2 + pointer.y - p.y, d = Math.hypot(wx, wy); if (d > p.size * 0.4) { ax = wx / d; ay = wy / d; } }
+      if (moves === "steers") { p.turn += ((R ? 1 : 0) - (L ? 1 : 0)) * 3.1 * dt; const go = U ? 1 : D ? -0.4 : 0; p.vx += Math.cos(p.turn) * go * p.speed * 2.2 * dt; p.vy += Math.sin(p.turn) * go * p.speed * 2.2 * dt; const drag = Math.exp(-1.6 * dt); p.vx *= drag; p.vy *= drag; }
+      else { const n = Math.hypot(ax, ay) || 1, k = 1 - Math.exp(-14 * dt); p.vx += ((ax / n) * p.speed - p.vx) * k; p.vy += ((ay / n) * p.speed - p.vy) * k; }
+      const v = Math.hypot(p.vx, p.vy); if (v > p.speed) { p.vx *= p.speed / v; p.vy *= p.speed / v; }
+      above.move(sub, p, p.vx * dt, p.vy * dt, p.size * 0.32); if (Math.abs(p.vx) > 8) p.face = p.vx > 0 ? 1 : -1;
+      p.stride += (Math.hypot(p.vx, p.vy) * dt) / (p.size * 0.42);
+      s.chaseAt -= dt; if (s.chaseAt <= 0) { s.chaseAt = 0.3; s.chase = above.ways(s, above.cellAt(s, p.x, p.y)); }
+    } else if (moves === "flies onward") {
+      p.vx = p.speed; p.x += p.vx * dt; if (p.buffer > 0) { p.vy = -Math.sqrt(2 * world.G * Math.max(60, p.jump || 90)) * 0.75; p.buffer = 0; p.squash = 1.25; play("jump"); }
+      p.vy += world.G * 0.7 * dt; p.y += p.vy * dt; p.turn = Math.max(-0.5, Math.min(0.6, p.vy / 900)); p.stride += dt * 6;
+      const g = world.floor(s, p.x), top = s.cam.y - H / 2 + p.size * 0.5; if (p.y > g - p.size * 0.4) { p.y = g - p.size * 0.4; p.vy = -380; world.harm(s, null, program); } if (p.y < top) { p.y = top; p.vy = Math.max(0, p.vy); }
+    } else {
+      const onward = moves === "runs onward";
+      if (onward) { const slope = s.land ? side.angleAt(s, p.x) : 0; p.vx = p.speed = Math.max(pc.least || 80, Math.min(pc.most || 520, p.speed + ((pc.gain == null ? 8 : pc.gain) + 420 * Math.sin(slope) * (p.grounded ? 1 : 0)) * dt - (L || D ? 520 * dt : 0))); }
+      else if (moves === "follows the pointer") { if (Number.isFinite(pointer.x) && pointer.x >= 0) { const tx = s.cam.x - W / 2 + pointer.x; p.vx = Math.max(-p.speed, Math.min(p.speed, (tx - p.x) * 10)); } else p.vx *= Math.exp(-8 * dt); }
+      else { const dir = (R ? 1 : 0) - (L ? 1 : 0), k = 1 - Math.exp(-(p.grounded ? 16 : dir ? 7 : 0.5) * dt); p.vx += (dir * p.speed - p.vx) * k; if (dir) p.face = dir; }
+      p.x += p.vx * dt; if (s.view === "still") p.x = Math.max(p.size * 0.5, Math.min(W - p.size * 0.5, p.x));
+      p.coyote = p.grounded ? 0.1 : Math.max(0, p.coyote - dt);
+      if (jumps && p.buffer > 0 && (p.grounded || p.coyote > 0)) { p.vy = -Math.sqrt(2 * world.G * p.jump); p.grounded = false; p.coyote = 0; p.buffer = 0; p.squash = 1.3; play("jump"); }
+      const was = p.y, g = world.floor(s, p.x), cut = moves === "runs and jumps" && !p.grounded && p.vy < 0 && !p.held && !(held.Space || held.ArrowUp || held.w) ? 2.4 : 1;
+      if (!p.grounded) { p.vy += world.G * cut * dt; p.y += p.vy * dt; if (p.vy >= 0 && was <= g + 1 && p.y >= g) { p.y = g; p.vy = 0; p.grounded = true; p.squash = 0.72; if (s.ledges) p.last = platforms.under(s, p.x); play("step"); particles.burst(s.sparks, p.x, g, { n: 7, speed: 90, life: 0.35, color: ((c.world || {}).land || {}).soil || "#7a5a3f", size: 3, angle: -Math.PI / 2, spread: 2.2, gravity: 400 }); } }
+      else if (g === Infinity || g > p.y + 2) { p.grounded = false; p.coyote = 0.1; } else p.y = g;
+      const stridden = Math.floor(p.stride / Math.PI); p.stride += (Math.abs(p.vx) * dt) / (p.size * 0.42);
+      if (p.grounded && Math.abs(p.vx) > 40 && Math.floor(p.stride / Math.PI) !== stridden) { p.squash = Math.min(p.squash, 0.94); particles.burst(s.sparks, p.x - p.face * p.size * 0.2, p.y, { n: 2, speed: 40, life: 0.3, color: "rgba(255,255,255,0.5)", size: 2.5, angle: Math.PI, spread: 1.2, gravity: -20 }); }
+      if (onward) p.face = 1; else if (Math.abs(p.vx) > 20) p.face = p.vx > 0 ? 1 : -1;
+      // A fall goes back to the last ledge stood on.
+      if (p.y > (s.cam.y + H * 1.1)) { world.harm(s, null, program); const l = p.last || (s.ledges || [])[0]; if (l) { p.x = l.x + Math.min(l.w * 0.3, 60); p.y = l.y; p.vx = 0; p.vy = 0; p.grounded = true; } }
+    }
+    p.squash += (1 - p.squash) * Math.min(1, 9 * dt);
+    // ── shots ──
+    if (shoots && p.cool <= 0 && (jumps ? held.f : held.Space || p.buffer > 0)) { p.cool = 0.28; if (!jumps) p.buffer = 0; const up = moves === "left and right" || moves === "follows the pointer"; s.shots.push({ x: p.x, y: p.y - (s.seen === "side" ? p.size * 0.5 : 0), vx: up ? 0 : (s.seen === "above" ? Math.cos(p.turn || (p.face > 0 ? 0 : Math.PI)) : p.face) * 720, vy: up ? -720 : s.seen === "above" && moves === "steers" ? Math.sin(p.turn) * 720 : 0, life: 1.2 }); play("shoot"); }
+    for (const b of s.shots) { b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt; }
+    // ── what comes ──
+    for (const k of c.things || []) { if (!k.comes || k.comes === "placed") continue; const gap = Math.max(0.25, k.every || 1.5) * (1 - Math.min(0.45, s.t / 240)); s.due[k.name] = (s.due[k.name] ?? gap * 0.6) - dt; const now = s.things.filter((o) => o.name === k.name && !o.gone).length; if (s.due[k.name] <= 0 && now < (k.count || 8)) { s.due[k.name] = gap; world.spawn(s, k); } }
+    // ── how each thing moves, and what touches what ──
+    if (s.seen === "above") { const moving = s.things.filter((o) => { const k = world.kind(s, o.name); return ["chases", "wanders", "flees"].includes(k.moves) && (k.comes || "placed") === "placed"; });
+      const sub = { ...s, things: moving, course: { ...c, things: (c.things || []).map((k) => ({ ...k, moves: ["chases", "wanders", "flees"].includes(k.moves) ? k.moves : "stays" })) } };
+      for (const o of moving) { const was = o.gone; above.stepOne(sub, o, dt); o.gone = was; } }
+    for (const o of s.things) if (!o.gone) { const k = world.kind(s, o.name); if (!(s.seen === "above" && ["chases", "wanders", "flees"].includes(k.moves) && (k.comes || "placed") === "placed")) world.move(s, o, k, dt); o.grow = Math.min(1, (o.grow ?? 1) + dt * 3); }
+    const pr = p.size * 0.36, py = p.y - (s.seen === "side" ? p.size * 0.5 : 0);
+    for (const o of s.things) {
+      if (o.gone) continue;
+      const k = world.kind(s, o.name);
+      for (const b of s.shots) if (b.life > 0 && k.beaten === "by a shot" && Math.hypot(b.x - o.x, b.y - o.y) < o.size * 0.5 + 6) { b.life = 0; world.beat(s, o, k, program); break; }
+      if (o.gone || (o.grow ?? 1) < 0.6 || Math.abs(o.x - p.x) > o.size + p.size || Math.hypot(o.x - p.x, o.y - py) > pr + o.size * 0.36) continue;
+      if (k.harms) {
+        if (k.beaten === "by landing on it" && s.seen === "side" && p.vy > 0 && py < o.y - o.size * 0.15) { world.beat(s, o, k, program); p.vy = -Math.sqrt(2 * world.G * Math.max(60, p.jump || 100) * 0.55); continue; }
+        if (p.safe > 0) continue;
+        world.harm(s, o, program, k);
+        if (s.seen === "above") { const d = Math.hypot(p.x - o.x, p.y - o.y) || 1; p.vx = ((p.x - o.x) / d) * 380; p.vy = ((p.y - o.y) / d) * 380; o.rest = 1.5; o.after = false; }
+        else if (moves === "runs onward") { p.speed *= k.slows == null ? 0.5 : k.slows; o.gone = true; }
+        else { p.vx = (p.x < o.x ? -1 : 1) * p.speed * 0.9; if (s.seen === "side" && moves !== "flies onward") { p.vy = -420; p.grounded = false; } if (["falls", "comes at the player"].includes(k.moves || "")) o.gone = true; }
+      } else if (k.worth || !k.harms) {
+        o.gone = true; s.streak += 1; const times = 1 + Math.min(3, Math.floor(s.streak / 5)), worth = (k.worth || 0) * times;
+        s.score += worth; s.got[o.name] = (s.got[o.name] || 0) + 1; play("chime", 1 + 0.05 * Math.min(s.streak, 12));
+        particles.burst(s.sparks, o.x, o.y, { n: 12, speed: 130, life: 0.45, color: "#ffe08a", size: 3, gravity: s.seen === "side" ? 200 : 0 });
+        if (worth) s.texts.push({ x: o.x, y: o.y - o.size * 0.4, words: `+${worth}${times > 1 ? `  ×${times}` : ""}`, life: 0.8 });
+        if (s.seen === "above" && k.back !== false && (k.comes || "placed") === "placed") above.add(s, { ...k }, Math.max(W, H) * 0.4, o.id * 13 + 7, -0.8);
+        if (program && program.collected) program.collected(s, o);
+      }
+    }
+    // What has gone by, fallen past the ground or left the view behind it, is gone.
+    const left = s.cam.x - W / 2 - 200, right = s.cam.x + W / 2 + 400, bottom = s.cam.y + H / 2 + 200, top = s.cam.y - H / 2 - 400;
+    s.things = s.things.filter((o) => !o.gone && !((world.kind(s, o.name).comes || "placed") !== "placed" && (o.x < left || o.x > right || o.y > bottom || o.y < top)) && !(s.view === "onward" && o.x < s.cam.x - W));
+    for (const o of s.things) if (s.seen === "above" && o.id >= s.ids) s.ids = o.id + 1;
+    s.shots = s.shots.filter((b) => b.life > 0);
+    s.sparks = particles.step(s.sparks, dt); s.texts = s.texts.filter((t) => (t.life -= dt) > 0);
+    // ── the view ──
+    const kx = 1 - Math.exp(-5 * dt);
+    if (s.view === "onward") { s.cam.x += (p.x + W * 0.17 + Math.min(120, Math.abs(p.vx) * 0.15) - s.cam.x) * kx; s.cam.y += ((s.moves === "flies onward" && s.land ? side.groundAt(s, s.cam.x) - H * 0.3 : p.y - H * 0.08) - s.cam.y) * (1 - Math.exp(-3 * dt)); }
+    else if (s.view === "follow" && s.seen === "side") { s.cam.x += (p.x + W * 0.15 * p.face - s.cam.x) * kx; const ground = p.last ? p.last.y : p.grounded ? p.y : s.cam.y + H * 0.12; s.cam.y += (ground - H * 0.12 - s.cam.y) * (1 - Math.exp(-3 * dt)); }
+    else if (s.view === "follow") { s.cam.x += (Math.max(W / 2, Math.min(s.w - W / 2, p.x + p.vx * 0.18)) - s.cam.x) * kx; s.cam.y += (Math.max(H / 2, Math.min(s.h - H / 2, p.y + p.vy * 0.18)) - s.cam.y) * kx; }
+    s.cam.shake = Math.max(0, s.cam.shake - 40 * dt);
+    world.ends(s);
+  },
+  harm: (s, o, program, k = {}) => {
+    const p = s.player; if (p.safe > 0) return;
+    if (s.lives) s.lives -= 1; s.streak = 0; p.hurt = 0.6; p.safe = 1.2; s.cam.shake = 9; s.stop = 0.09; play("hit");
+    particles.burst(s.sparks, p.x, p.y - (s.seen === "side" ? p.size * 0.5 : 0), { n: 14, speed: 160, life: 0.5, color: "#ffd0c0", size: 3, gravity: s.seen === "side" ? 500 : 0 });
+    if (o && program && program.touched) program.touched(s, o);
+    if (s.game.lives && s.lives <= 0) { s.ended = { won: false, say: o ? `caught by ${o.name}` : "fell" }; play("lose"); }
+  },
+  beat: (s, o, k, program) => { o.gone = true; s.streak += 1; const worth = (k.worth || 10) * (1 + Math.min(3, Math.floor(s.streak / 5))); s.score += worth; play("pick"); s.stop = 0.05;
+    particles.burst(s.sparks, o.x, o.y, { n: 14, speed: 170, life: 0.5, color: "#ffffff", size: 3, gravity: s.seen === "side" ? 500 : 0 }); s.texts.push({ x: o.x, y: o.y - o.size * 0.5, words: `+${worth}`, life: 0.8 });
+    if (program && program.beaten) program.beaten(s, o); },
+  ends: (s) => {
+    if (s.ended) return; const c = s.game, done = (won, say) => { s.ended = { won, say }; play(won ? "win" : "lose"); };
+    if (c.goal && s.score >= c.goal) return done(true, `${s.score} scored`);
+    if (s.goal && s.player.grounded && s.player.x >= s.goal.x) return done(true, `${s.score} scored`);
+    if (s.view === "onward" && s.player.x >= s.length) return done(true, `${s.score} scored`);
+    const placed = (c.things || []).filter((k) => !k.harms && k.worth && (k.comes || "placed") === "placed" && k.back === false);
+    if (placed.length && placed.length === (c.things || []).filter((k) => !k.harms && k.worth).length && !s.things.some((o) => !o.gone && !world.kind(s, o.name).harms)) return done(true, "everything was taken");
+    if (c.time && s.t >= c.time) return done(!c.goal, c.goal ? `${s.score} of ${c.goal}` : `${s.score} scored`);
+  },
+  // Where pressing the pointer does something, for a player who follows it: toward each thing to be had, on the view.
+  targets: (s) => (s.ended || s.moves !== "follows the pointer" && !(s.seen === "above" && s.moves === "any way") ? [] : s.things.filter((o) => !o.gone && !world.kind(s, o.name).harms)
+    .map((o) => ({ x: Math.max(0, Math.min(W, o.x - s.cam.x + W / 2)), y: Math.max(0, Math.min(H, o.y - s.cam.y + H / 2)) }))),
+  over: (s) => s.ended,
+  hud: (s) => { const c = s.game; return [{ label: "Score", value: s.score }, ...(c.things || []).filter((k) => !k.harms && k.worth).map((k) => ({ label: k.name, value: s.got[k.name] || 0 })),
+    ...(c.lives ? [{ label: "Lives", value: s.lives }] : []), ...(s.streak >= 5 ? [{ label: "Streak", value: `×${1 + Math.min(3, Math.floor(s.streak / 5))}` }] : []),
+    ...(c.time ? [{ label: "Time", value: `${Math.max(0, Math.ceil(c.time - s.t))}s` }] : []), ...(c.goal ? [{ label: "Goal", value: c.goal }] : []),
+    ...(s.view === "onward" || s.goal ? [{ label: "Distance", value: `${Math.min(100, Math.round((100 * s.player.x) / (s.goal ? s.goal.x : s.length)))}%` }] : [])]; },
+  draw: (s, g) => {
+    const c = s.game, w = c.world || {}, p = s.player, land = w.land || {}, top = land.top || "#6dbb4a", soil = land.soil || "#7a5a3f";
+    // What is behind it.
+    if (s.seen === "above") { if ((w.floor || "grass") === "space") { scene.sky(g, { kind: "space" }); scene.stars(g, { n: 140, seed: 1, scroll: { x: s.cam.x * 0.15, y: s.cam.y * 0.15 } }); } else scene.floor(g, { kind: w.floor || "grass", scroll: { x: s.cam.x - W / 2, y: s.cam.y - H / 2 }, seed: 1 }); }
+    else { side.far({ ...s, course: { land: { top } } }, g, { sky: w.sky || "day" });
+      if (w.scenery === "forest") scene.trees(g, { y: H * 0.72, size: 120, color: side.mix(scene.shade(top, -0.45), "#3a4a3a", 0.3), seed: 5, scroll: s.cam.x * 0.55 });
+      if (w.scenery === "town") scene.skyline(g, { y: H * 0.74, tall: 150, color: side.mix(scene.shade(top, -0.5), "#38405a", 0.5), seed: 4, scroll: s.cam.x * 0.45 }); }
+    const sx = s.cam.shake ? Math.sin(s.t * 91) * s.cam.shake : 0, sy = s.cam.shake ? Math.cos(s.t * 77) * s.cam.shake : 0, L = s.cam.x - W / 2 - 60, R = s.cam.x + W / 2 + 60;
+    g.ctx.save(); g.ctx.translate(W / 2 - s.cam.x + sx, H / 2 - s.cam.y + sy);
+    // The ground: the land, the ledges, or nothing.
+    if (s.land) { const edge = []; for (let x = L; x <= R; x += 10) edge.push([x, side.groundAt(s, x)]); const deep = Math.max(...edge.map((e) => e[1])) + H, f = g.ctx.createLinearGradient(0, s.cam.y - H * 0.2, 0, s.cam.y + H * 0.6); f.addColorStop(0, scene.shade(soil, 0.08)); f.addColorStop(1, scene.shade(soil, -0.45));
+      g.ctx.fillStyle = f; g.ctx.beginPath(); g.ctx.moveTo(L, deep); edge.forEach(([x, y]) => g.ctx.lineTo(x, y)); g.ctx.lineTo(R, deep); g.ctx.closePath(); g.ctx.fill(); g.ctx.lineJoin = "round"; g.ctx.lineCap = "round";
+      [[18, scene.shade(top, -0.22)], [12, top], [3, scene.shade(top, 0.28)]].forEach(([wide, colour], i) => { g.ctx.strokeStyle = colour; g.ctx.lineWidth = wide; g.ctx.beginPath(); edge.forEach(([x, y], j) => (j ? g.ctx.lineTo(x, y + (i === 2 ? -4 : 3)) : g.ctx.moveTo(x, y + (i === 2 ? -4 : 3)))); g.ctx.stroke(); });
+      for (let x = Math.floor(L / 23) * 23; x <= R; x += 23) { const r = scene.chance(Math.round(x / 23), 3), y = side.groundAt(s, x); if (r > 0.55) { g.line(x, y, x - 3, y - 6 - 5 * r, scene.shade(top, 0.15), 2); g.line(x + 3, y, x + 5, y - 5 - 4 * r, scene.shade(top, 0.05), 2); } if (r > 0.93) g.circle(x + 6, y - 3, 2.4, ["#fff3a6", "#ffc2d6", "#ffffff"][Math.floor(r * 100) % 3]); } }
+    if (s.ledges) { const deep = Math.max(...s.ledges.map((l) => l.y)) + 160; g.ctx.fillStyle = { water: "#2f7fc0", lava: "#d0461c", clouds: "#e9eef6", pit: "#1c1720" }[w.below || "water"] || "#2f7fc0"; g.ctx.fillRect(L, deep, R - L, H * 2);
+      for (const l of s.ledges) { if (l.x > R || l.x + l.w < L) continue; const body = g.ctx.createLinearGradient(0, l.y, 0, l.y + 90); body.addColorStop(0, scene.shade(soil, 0.05)); body.addColorStop(1, scene.shade(soil, -0.4)); g.ctx.fillStyle = body; g.ctx.beginPath(); g.ctx.moveTo(l.x + 6, l.y); g.ctx.lineTo(l.x + l.w - 6, l.y); g.ctx.quadraticCurveTo(l.x + l.w + 4, l.y + 40, l.x + l.w - 24, l.y + 86); g.ctx.lineTo(l.x + 24, l.y + 86); g.ctx.quadraticCurveTo(l.x - 4, l.y + 40, l.x + 6, l.y); g.ctx.fill();
+        g.rect(l.x, l.y - 6, l.w, 16, scene.shade(top, -0.2), { r: 8 }); g.rect(l.x, l.y - 8, l.w, 12, top, { r: 7 }); g.rect(l.x + 6, l.y - 7, l.w - 12, 3, scene.shade(top, 0.3), { r: 2 }); }
+      if (s.goal) { const fx = s.goal.x, fy = s.goal.y; g.line(fx, fy - 8, fx, fy - 120, "#e8e8e8", 5); g.ctx.fillStyle = "#ff5a5f"; g.ctx.beginPath(); g.ctx.moveTo(fx, fy - 120); for (let i = 0; i <= 10; i++) g.ctx.lineTo(fx + i * 6, fy - 120 + Math.sin(s.t * 6 + i * 0.6) * 4 + i * 1.5); for (let i = 10; i >= 0; i--) g.ctx.lineTo(fx + i * 6, fy - 84 + Math.sin(s.t * 6 + i * 0.6) * 4 - i * 1.5); g.ctx.closePath(); g.ctx.fill(); } }
+    // Everything that stands, in order down the view where it is seen from above.
+    const all = [];
+    for (const t of s.stands || []) if (t.x > L - t.size && t.x < R + t.size) all.push({ y: t.y, draw: () => { light.shadow(g, t.x, t.y + t.r * 0.4, t.r * 2.2, t.r * 0.8, 0.28); figures.draw(g, ((w.stands || {}).kind) || "rock", t.x, t.y - t.size * 0.38, { size: t.size }); } });
+    for (const o of s.things) {
+      if (o.gone || o.x < L - o.size || o.x > R + o.size) continue;
+      const k = world.kind(s, o.name), how = world.how(k), grow = ease.out(Math.max(0, Math.min(1, o.grow ?? 1))), size = o.size * grow, bob = k.harms ? 0 : Math.sin(s.t * 3 + o.id) * 3, onGround = s.seen === "side" && s.land && !o.air && !["falls", "flies to and fro", "comes at the player"].includes(how) && Math.abs(world.floor(s, o.x) - o.y) < o.size;
+      if (size <= 0.5) continue;
+      all.push({ y: s.seen === "above" ? o.y : 0, draw: () => {
+        if (s.seen === "above") light.shadow(g, o.x, o.y + size * 0.42, size * 0.8, size * 0.22, 0.22); else if (onGround) g.ellipse(o.x, world.floor(s, o.x) + 2, size * 0.4, size * 0.08, "#000", { alpha: 0.2 });
+        g.ctx.save(); g.ctx.shadowColor = k.harms ? "rgba(30,12,0,0.85)" : "rgba(255,236,160,0.95)"; g.ctx.shadowBlur = k.harms ? 10 : 16;
+        g.picture(k.picture || o.name, o.x, o.y + bob, { size, turn: how === "rolls" ? o.spin : 0, flip: (o.face || -1) < 0 && how !== "stays" && how !== "falls", t: (o.stride || 0) / (2 * Math.PI), otherwise: k.harms ? (how === "falls" ? "rock" : how !== "stays" ? (s.seen === "above" ? "dog" : "bird") : "rock") : "gem" }); g.ctx.restore();
+        const glint = (s.t * 0.6 + o.id * 0.37) % 1; if (!k.harms && glint < 0.14) { const r = size * 0.28 * Math.sin((glint / 0.14) * Math.PI), gx = o.x + size * 0.22, gy = o.y + bob - size * 0.22; g.line(gx - r, gy, gx + r, gy, "#ffffff", 2, { alpha: 0.9 }); g.line(gx, gy - r, gx, gy + r, "#ffffff", 2, { alpha: 0.9 }); }
+        if (o.alert > 0) g.text("!", o.x, o.y - size * 0.75, { size: 26, weight: 900, color: "#ffdf5a", align: "center", glow: 6, glowColor: "#000", alpha: Math.min(1, o.alert * 3) });
+      } });
+    }
+    const steer = s.moves === "steers", runs = s.seen === "side" && p.grounded && Math.abs(p.vx) > 30;
+    all.push({ y: s.seen === "above" ? p.y : 1, draw: () => {
+      if (s.seen === "above") light.shadow(g, p.x, p.y + p.size * 0.42, p.size * 0.8, p.size * 0.22, 0.25);
+      else { const fl = world.floor(s, p.x); if (fl < Infinity && fl >= p.y) { const high = fl - p.y; g.ellipse(p.x, fl + 2, p.size * 0.38 * Math.max(0.4, 1 - high / 300), p.size * 0.07, "#000", { alpha: 0.22 * Math.max(0.3, 1 - high / 300) }); } }
+      const rise = (runs || (s.seen === "above" && Math.hypot(p.vx, p.vy) > 30 && !steer)) ? Math.abs(Math.sin(p.stride)) * p.size * 0.07 : 0, lean = runs ? (p.vx / Math.max(1, p.speed)) * 0.12 * (s.moves === "runs onward" ? 1.8 : 1) : 0;
+      g.at(p.x, p.y - rise, steer ? p.turn : s.moves === "flies onward" ? p.turn : lean, (d) => { d.ctx.scale(1 / Math.sqrt(p.squash), p.squash); d.picture((c.player && c.player.picture) || "player", 0, s.seen === "side" ? -p.size / 2 : 0, { size: p.size, flip: !steer && p.face < 0, t: p.stride / (2 * Math.PI), alpha: p.hurt > 0 || (p.safe > 0 && Math.floor(p.safe * 12) % 2) ? 0.5 : 1, otherwise: steer ? "boat" : s.moves === "flies onward" ? "bird" : "walker" }); });
+    } });
+    (s.seen === "above" ? all.sort((a, b) => a.y - b.y) : all).forEach((d) => d.draw());
+    for (const b of s.shots) { g.line(b.x, b.y, b.x - Math.sign(b.vx || 0) * 16, b.y - Math.sign(b.vy || 0) * 16, "#fff3b0", 4, { glow: 8, glowColor: "#ffd24a" }); }
+    particles.draw(s.sparks, g);
+    for (const t of s.texts) g.text(t.words, t.x, t.y - (0.8 - t.life) * 60, { size: 20, weight: 800, color: "#fff7cf", align: "center", alpha: Math.min(1, t.life * 2.5), glow: 6, glowColor: "#000" });
+    g.ctx.restore();
+    // Where nothing to be had is in view in a world bigger than the view, an arrow at the edge points to the nearest.
+    if (s.view === "follow" && s.seen === "above") { const take = s.things.filter((o) => !o.gone && !world.kind(s, o.name).harms), seen = take.some((o) => Math.abs(o.x - s.cam.x) < W / 2 && Math.abs(o.y - s.cam.y) < H / 2);
+      if (take.length && !seen) { const o = take.reduce((a, b) => (Math.hypot(a.x - p.x, a.y - p.y) < Math.hypot(b.x - p.x, b.y - p.y) ? a : b)), a = Math.atan2(o.y - s.cam.y, o.x - s.cam.x), k = Math.min((W / 2 - 34) / Math.abs(Math.cos(a) || 1e-6), (H / 2 - 34) / Math.abs(Math.sin(a) || 1e-6));
+        g.at(W / 2 + Math.cos(a) * k, H / 2 + Math.sin(a) * k, a, (d) => { d.ctx.fillStyle = "#ffe08a"; d.ctx.strokeStyle = "rgba(0,0,0,0.6)"; d.ctx.lineWidth = 3; d.ctx.beginPath(); d.ctx.moveTo(14, 0); d.ctx.lineTo(-9, -11); d.ctx.lineTo(-4, 0); d.ctx.lineTo(-9, 11); d.ctx.closePath(); d.ctx.stroke(); d.ctx.fill(); }); } }
+    if (s.seen === "above") light.edges(g, (w.floor === "space") ? 0.4 : 0.22);
+    if (p.hurt > 0.45) g.screen((d) => d.rect(0, 0, W, H, "#ff4040", { alpha: (p.hurt - 0.45) * 1.2 }));
+  },
+};
+//? (() => { seed = 4; const P = {}, s = world.begin({ player: { moves: "left and right", speed: 300, jump: 0 }, things: [{ name: "Stars", worth: 10, comes: "from above", every: 0.8, count: 4, speed: 900 }], time: 60 }); for (let i = 0; i < 60 * 30 && !s.ended; i++) { const t = s.things.filter((o) => !o.gone).sort((a, b) => b.y - a.y)[0]; const held = t ? (t.x > s.player.x + 8 ? { ArrowRight: true } : t.x < s.player.x - 8 ? { ArrowLeft: true } : {}) : {}; world.step(s, { type: "tick", dt: 1 / 60, held, pointer: { x: -1, y: -1, down: false } }, P); } const drop = side.groundAt(s, W / 2) - (s.cam.y - H / 2); return s.score >= 100 && s.view === "still" && world.fall(s, { speed: 900 }) <= 300 * (drop / W) * 0.9 + 1e-9; })()
+//? (() => { seed = 2; const s = world.begin({ player: { moves: "left and right", jump: 0, shoots: true }, things: [{ name: "Rocks", harms: true, comes: "from above", every: 0.5, count: 6, beaten: "by a shot", worth: 5 }], lives: 9, time: 60 }); for (let i = 0; i < 60 * 20 && !s.ended; i++) { const t = s.things.filter((o) => !o.gone)[0]; world.step(s, { type: "tick", dt: 1 / 60, held: { Space: true, ...(t ? (t.x > s.player.x + 6 ? { ArrowRight: true } : t.x < s.player.x - 6 ? { ArrowLeft: true } : {}) : {}) }, pointer: { x: -1, y: -1, down: false } }, {}); } return s.score > 0; })()
+//? (() => { seed = 5; const s = world.begin({ world: { length: 6000 }, player: { moves: "flies onward", jump: 90 }, things: [{ name: "Seeds", worth: 5, comes: "from ahead", every: 0.3, count: 8 }], lives: 3 }); for (let i = 0; i < 60 * 4; i++) { if (i % 20 === 0) world.step(s, { type: "key", key: "Space", down: true }, {}); world.step(s, { type: "tick", dt: 1 / 60, held: {} }, {}); } return s.things.length > 3 && s.things.every((o) => o.y < world.floor(s, o.x) - o.size); })()
+//? (() => { seed = 3; const s = world.begin({ world: { length: 4000 }, player: { moves: "flies onward", jump: 90 }, things: [], lives: 3 }); for (let i = 0; i < 60 * 3; i++) { if (i % 20 === 0) world.step(s, { type: "key", key: "Space", down: true }, {}); world.step(s, { type: "tick", dt: 1 / 60, held: {} }, {}); } const flew = s.lives === 3 && s.player.x > 600; for (let i = 0; i < 60 * 4; i++) world.step(s, { type: "tick", dt: 1 / 60, held: {} }, {}); return flew && s.lives < 3; })()
+//? (() => { seed = 1; const s = world.begin({ seen: "from above", world: { width: 2400, height: 1600, stands: { kind: "tree", many: 0.2 } }, player: { moves: "any way", size: 52 }, things: [{ name: "Fish", worth: 10, count: 10 }, { name: "Dogs", harms: true, moves: "chases", count: 3 }], lives: 3, time: 90 }); return s.seen === "above" && s.view === "follow" && s.things.length === 13 && s.things.every((o) => above.open(s, o.x, o.y) && above.reach(s, o.x, o.y)); })()
+//? (() => { seed = 1; const s = world.begin({ world: { length: 5000 }, player: { moves: "runs onward", jump: 140, size: 50 }, things: [{ name: "Acorns", worth: 10, count: 12, at: "air" }, { name: "Logs", harms: true, count: 6 }], lives: 3 }); for (let i = 0; i < 60 * 3; i++) world.step(s, { type: "tick", dt: 1 / 60, held: {} }, {}); return s.view === "onward" && s.things.filter((o) => o.name === "Acorns").length >= 10 && s.player.x > 600 && Math.abs(s.player.y - side.groundAt(s, s.player.x)) < 1; })()
+//? (() => { seed = 1; const s = world.begin({ world: { length: 5000, ground: "platforms" }, player: { moves: "runs and jumps", jump: 150 }, things: [{ name: "Gems", worth: 5, count: 8 }], lives: 3 }); for (let i = 0; i < 40; i++) world.step(s, { type: "tick", dt: 1 / 60, held: { ArrowRight: true } }, {}); return s.ledges.length > 6 && s.player.grounded && s.player.x > 200 && !!s.goal; })()
+//? painted((g) => world.draw(world.begin({ world: { length: 3000, sky: "dusk" }, player: { moves: "runs onward" } }), g)).bare === 0
+//? painted((g) => world.draw(world.begin({ seen: "from above", world: { width: 1600, height: 1200, floor: "sand" }, player: { moves: "any way" } }), g)).colours > 20

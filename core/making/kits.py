@@ -19,7 +19,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-__all__ = ["ABOUT", "ABOVE", "BETWEEN", "BOARD", "KEEPING", "KITS", "ON_A_BOARD", "ONWARD", "PLATFORMS", "RECKON", "RECORDS", "SIDE", "WORKING",
+__all__ = ["CATCHING", "FLYING", "WORLD", "WorldGame", "ABOUT", "ABOVE", "BETWEEN", "BOARD", "KEEPING", "KITS", "ON_A_BOARD", "ONWARD", "PLATFORMS", "RECKON", "RECORDS", "SIDE", "WORKING",
            "AboveCourse", "Sums",
            "BoardCourse", "Kit", "PlatformsCourse", "RecordPractise", "Records", "SideCourse", "examples_of", "kit_for", "kit_named", "kit_program", "records_program", "side_controls", "side_course", "side_program",
            "what_it_begins_as"]
@@ -31,6 +31,9 @@ SIDE, ONWARD = "side", "onward along land, seen from the side"
 ABOVE, ABOUT = "above", "about a space, seen from above"
 PLATFORMS, BETWEEN = "platforms", "between platforms, seen from the side"
 BOARD, ON_A_BOARD = "board", "on a board, a grid or cards"
+CATCHING, FLYING = "catching or dodging what falls or comes, on one screen", "flying onward through gaps"
+#: The general engine of games of figures and things, and how such games are played.
+WORLD = "world"
 #: The name of the kit an app is built on, and how such an app is used (Design.used).
 RECORDS, KEEPING = "records", "keeping things and what is so of each"
 RECKON, WORKING = "reckon", "working something out from what is put in"
@@ -237,6 +240,112 @@ def platforms_controls(_course: dict[str, Any]) -> list[dict[str, str]]:
     """The controls the platforms kit gives a game on it."""
     return [{"input": "ArrowRight", "does": "runs right (D too)"}, {"input": "ArrowLeft", "does": "runs left (A too)"},
             {"input": "Space", "does": "jumps, higher held (ArrowUp too)"}]
+
+
+# ── any game of figures and things ─────────────────────────────────────────────────────────────────────────────────────────────
+
+
+class WorldLook(BaseModel):
+    length: int = Field(6000, ge=0, le=30000, description="seen from the side, how far it is to the far end, in pixels; 0 where it is all on one screen")
+    width: int = Field(2400, ge=960, le=6000, description="seen from above, how wide the world is; 960 for one screen")
+    height: int = Field(1600, ge=600, le=4000, description="seen from above, how tall the world is; 600 for one screen")
+    sky: Literal["day", "dawn", "dusk", "night", "snow", "desert", "storm"] = Field("day", description="the sky, seen from the side")
+    scenery: Literal["hills", "forest", "town", "none"] = Field("hills", description="what stands far off, seen from the side")
+    land: SideLand = Field(default_factory=SideLand)
+    ground: Literal["rolling", "flat", "platforms"] = Field("rolling", description="seen from the side, what is stood on: rolling land, flat land, or platforms over a fall")
+    tilt: float = Field(0.0, ge=-0.3, le=0.4, description="for rolling land, how far down it goes for each pixel across")
+    hills: int = Field(50, ge=0, le=160, description="for rolling land, how tall its rolls are")
+    climb: int = Field(0, ge=0, le=6000, description="for platforms, how far up the end is")
+    below: Literal["water", "lava", "clouds", "pit"] = Field("water", description="for platforms, what a fall goes into")
+    floor: Literal["grass", "stone", "wood", "sand", "snow", "metal", "tiles", "water", "dirt", "space"] = Field("grass", description="seen from above, what it is all on")
+    stands: AboveScenery = Field(default_factory=AboveScenery, description="seen from above, what stands about and is gone round")
+
+
+class WorldPlayer(BaseModel):
+    picture: str = Field(description="the name of the picture of who is played, one of its pictures")
+    size: int = Field(52, ge=24, le=140, description="how tall it is drawn, in pixels")
+    moves: Literal["runs onward", "runs and jumps", "left and right", "follows the pointer", "any way", "steers", "flies onward"] = Field(description=(
+        "how the player moves: runs onward by itself and jumps; runs left and right and jumps; moves left and right along the bottom; "
+        "follows the pointer; walks any way (seen from above); turns and drives forward (a boat, a car, a ship); flies onward by itself, "
+        "flapping up"))
+    speed: int = Field(260, ge=60, le=900, description="how fast it goes, in pixels a second")
+    jump: int = Field(140, ge=0, le=400, description="how high it jumps, or how high a flap lifts it; 0 where it does not")
+    shoots: bool = Field(False, description="true where it shoots")
+
+
+class WorldThing(BaseModel):
+    name: str = Field(description="what it is called where it is counted, as a person would say it: Stars, Rocks")
+    picture: str = Field("", description="the name of its picture, one of its pictures")
+    size: int = Field(34, ge=16, le=140, description="how big it is drawn, in pixels")
+    worth: int = Field(0, ge=0, le=1000, description="what taking or beating it adds to the score")
+    harms: bool = Field(False, description="true where touching it harms")
+    slows: float = Field(0.5, ge=0, le=1, description="for a player who runs onward, how much speed is left after a harm")
+    comes: Literal["placed", "from above", "from ahead", "from every side"] = Field("placed", description="whether it is placed in the world, or comes in from above, from ahead, or from every side")
+    count: int = Field(8, ge=1, le=40, description="how many there are, or are at once for what comes")
+    every: float = Field(1.5, ge=0.2, le=30, description="for what comes, about how many seconds apart")
+    moves: Literal["", "stays", "falls", "comes at the player", "wanders", "chases", "flees", "rolls", "walks", "flies to and fro"] = Field("", description=(
+        'how it moves by itself; "" as it comes: what comes from above falls, what comes from elsewhere comes at the player, and what is placed stays'))
+    speed: int = Field(0, ge=0, le=900, description="how fast it moves; 0 for the engine's own")
+    beaten: Literal["never", "by landing on it", "by a shot"] = Field("never", description="for what harms, how it can be beaten")
+    at: Literal["ground", "air"] = Field("ground", description="for what is placed seen from the side, on the ground or up where a jump reaches")
+    back: bool = Field(True, description="seen from above, true where another comes as one is taken")
+
+
+class WorldGame(BaseModel):
+    """What a game of figures and things is made of, as the world engine takes it: how the player moves, where things come from,
+    how each moves, and what each is."""
+
+    seen: Literal["from the side", "from above"] = Field("from the side", description="how it is seen")
+    world: WorldLook = Field(default_factory=WorldLook)
+    player: WorldPlayer
+    things: list[WorldThing] = Field(default_factory=list, max_length=8, description="what is in it: what is to be had, what harms, what can be beaten")
+    lives: int = Field(3, ge=0, le=9, description="how many harms end it; 0 where a harm does not end it")
+    time: int = Field(0, ge=0, le=600, description="how many seconds it lasts; 0 where it does not end by time")
+    goal: int = Field(0, ge=0, le=100000, description="the score that wins it; 0 for none")
+
+    @model_validator(mode="after")
+    def _something_ends_it(self) -> WorldGame:
+        # Where no life, time, goal or far end ends it, it is a round of a minute.
+        far = self.seen == "from the side" and self.player.moves in {"runs onward", "flies onward", "runs and jumps"} and self.world.length
+        if not (self.lives or self.time or self.goal or far):
+            self.time = 60
+        return self
+
+
+def world_taken(game: WorldGame) -> dict[str, Any]:
+    """The game as the world engine takes it."""
+    data = game.model_dump()
+    data["player"]["picture"] = game.player.picture or "player"
+    for thing in data["things"]:
+        thing["picture"] = thing["picture"] or thing["name"].lower()
+    return data
+
+
+def world_controls(data: dict[str, Any]) -> list[dict[str, str]]:
+    """The controls the world engine gives a game on it, for how its player moves."""
+    p = data.get("player") or {}
+    moves, jumps = p.get("moves"), (p.get("jump") or 0) > 0
+    out = {"runs onward": [*([{"input": "Space", "does": "jumps (ArrowUp too)"}] if jumps else []), {"input": "ArrowLeft", "does": "brakes"}],
+           "runs and jumps": [{"input": "ArrowRight", "does": "runs right (D too)"}, {"input": "ArrowLeft", "does": "runs left (A too)"},
+                              {"input": "Space", "does": "jumps, higher held (ArrowUp too)"}],
+           "left and right": [{"input": "ArrowLeft", "does": "goes left (A too)"}, {"input": "ArrowRight", "does": "goes right (D too)"},
+                              *([{"input": "Space", "does": "jumps (ArrowUp too)"}] if jumps else [])],
+           "follows the pointer": [{"input": "pointer", "does": "leads it where it is held"}],
+           "any way": [{"input": "ArrowLeft", "does": "goes left (A too)"}, {"input": "ArrowRight", "does": "goes right (D too)"},
+                       {"input": "ArrowUp", "does": "goes up (W too)"}, {"input": "ArrowDown", "does": "goes down (S too)"},
+                       {"input": "pointer", "does": "leads it to where it is held"}],
+           "steers": [{"input": "ArrowLeft", "does": "turns left (A too)"}, {"input": "ArrowRight", "does": "turns right (D too)"},
+                      {"input": "ArrowUp", "does": "goes forward (W too)"}],
+           "flies onward": [{"input": "Space", "does": "flaps up (ArrowUp too)"}]}.get(moves or "", [])
+    if p.get("shoots"):
+        out = [*out, {"input": "f" if jumps and moves in {"runs onward", "runs and jumps", "left and right"} else "Space", "does": "shoots"}]
+    return out
+
+
+def _world_said(data: dict[str, Any]) -> str:
+    p = data["player"]
+    return f"a player who {p['moves']}, seen {data['seen'][5:]}" + (", with " + ", ".join(
+        f"{t['name']} ({'harms' if t['harms'] else 'to be had'}, {t['comes']})" for t in data["things"]) if data["things"] else "")
 
 
 # ── on a board, a grid or cards ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -497,11 +606,27 @@ def _platforms_said(data: dict[str, Any]) -> str:
         ", " + ", ".join(f"{t['name']} every {t['every']} platforms" for t in data["things"]) if data["things"] else "")
 
 
-KITS: dict[str, Kit] = {kit.played: kit for kit in (
+#: The general engine, which every game of figures and things is built on, however it is played.
+_WORLD_TOLD = ("a game of figures and things, built on the world engine: say how its player moves, where each thing comes from, how each "
+               "moves, and whether it is to be had, harms, or can be beaten")
+
+
+def _on_world(played: str) -> Kit:
+    return Kit(WORLD, played, _WORLD_TOLD, WorldGame, world_taken, world_controls, _world_said,
+               program=lambda data: {**kit_program(WORLD, data), "targets": "targets(s) { return world.targets(s); }"})
+
+
+#: The kits the side, above and platforms worlds were first built as: kept for what was made on them, and what the world engine
+#: builds its worlds with.
+_FIRST = (
     Kit(SIDE, ONWARD, "a game seen from the side, of a figure going along land", SideCourse, side_course, side_controls, _side_said),
     Kit(ABOVE, ABOUT, "a game seen from above, of a figure moving about a space", AboveCourse, above_course, above_controls, _above_said),
     Kit(PLATFORMS, BETWEEN, "a game seen from the side, of a figure jumping from one platform to the next to reach the end", PlatformsCourse,
         platforms_course, platforms_controls, _platforms_said),
+)
+
+KITS: dict[str, Kit] = {kit.played: kit for kit in (
+    *(_on_world(played) for played in (ONWARD, BETWEEN, CATCHING, FLYING, ABOUT)),
     Kit(BOARD, ON_A_BOARD, "a game on a board of squares or cards", BoardCourse, board_course, board_controls, _board_said,
         program=lambda data: {**kit_program(BOARD, data), "targets": "targets(s) { return board.targets(s); }"},
         seen="as one bold mark on a card, whole and centred"),
@@ -543,7 +668,7 @@ def _some_way_in(given: dict[str, Any]) -> Any:
 
 def kit_named(name: str) -> Kit | None:
     """The kit of that name among the pieces, or None."""
-    return next((kit for kit in KITS.values() if kit.name == name), None)
+    return next((kit for kit in (*KITS.values(), *_FIRST) if kit.name == name), None)
 
 
 def kit_for(design: Any) -> Kit | None:

@@ -8980,6 +8980,20 @@ needs her 27B free (her app down, or her app's own influence trials).
       why ("Fill in bill.", "People is at least 1.", "It would be divided by nothing"), never a wrong figure. A tip
       splitter, a length converter and a loan pass every check of an app with nothing written for them. The loan's
       $18,000 at 7.5% over five years comes to $360.68 a month, as a bank's figure does.
+    - 30 November, 22:25, Bryan: "we need to generalize. not keep her to only certain apps. the point is the general
+      ability". The kits were fixed shapes, so a request that fit none of them fell back to her model writing everything.
+      Now a game of figures and things is built on one general engine (`world`), and the side, above and platforms
+      pieces are the worlds it builds in. Her model says how the player moves (runs onward, runs and jumps, left and
+      right, follows the pointer, walks any way, steers, flies onward), where each thing comes from (placed, from above,
+      from ahead, from every side), how each moves (stays, falls, comes at the player, wanders, chases, flees, rolls,
+      walks, flies to and fro), and what each is: to be had, harmful, or beaten by landing on it or by a shot. Each
+      behaviour keeps its own promise. What is placed is where the player's way of moving reaches it. What falls is no
+      faster than the player can cross the view under it. What comes at a flyer is in the air, never on the ground that
+      harms it. What chases is slower and goes round what stands. Every taking and harm is heard and seen. Seven games
+      pass every check of a game with nothing written for them, four of them shapes no kit had: catching falling stars,
+      a flyer, a shooter and a pointer-led catcher. A game played some way none of this covers is still written by her
+      model as before. Next: what she writes and passes every check is kept as a behaviour of the engine, so it grows
+      from her own work. Letter keys reach a program as lower-case letters, so the kits' "A too" had never worked.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her

@@ -17,25 +17,26 @@ from core.making import maker
 from core.making.design import Design, Picture, Rule
 from core.making.kits import (
     ABOUT,
-    ABOVE,
     BETWEEN,
     BOARD,
+    CATCHING,
+    FLYING,
     KITS,
     ON_A_BOARD,
     ONWARD,
-    PLATFORMS,
-    SIDE,
+    WORLD,
     AboveCourse,
     AbovePlayer,
     AboveScenery,
     AboveThing,
     BoardCourse,
-    PlatformsCourse,
-    PlatformsPlayer,
-    PlatformsThing,
     SideCourse,
     SidePlayer,
     SideThing,
+    WorldGame,
+    WorldLook,
+    WorldPlayer,
+    WorldThing,
     kit_for,
     kit_program,
     side_controls,
@@ -48,13 +49,6 @@ from tests.test_making_programs import _in_a_browser
 _COURSE = SideCourse(length=4000, player=SidePlayer(picture="hedgehog", size=60, jump=150),
                      things=[SideThing(name="Apples", picture="apple", size=32, every=240, at="air", worth=10),
                              SideThing(name="Puddles", picture="puddle", size=60, every=700, hurts=True)], lives=3)
-_GARDEN = AboveCourse(width=2400, height=1600, floor="grass", scenery=AboveScenery(kind="tree", many=0.12),
-                      player=AbovePlayer(picture="cat", size=52, speed=280),
-                      things=[AboveThing(name="Fish", picture="fish", count=10, worth=10),
-                              AboveThing(name="Dogs", picture="dog", size=56, count=3, hurts=True, moves="chases")], lives=3, time=90)
-_LEDGES = PlatformsCourse(length=5000, climb=300, sky="dusk", scenery="forest", player=PlatformsPlayer(picture="frog", size=50),
-                          things=[PlatformsThing(name="Flies", picture="fly", worth=10, every=1),
-                                  PlatformsThing(name="Beetles", picture="beetle", size=40, hurts=True, moves="walks", every=3)], lives=3)
 
 
 def _game(name: str, about: str, played: str, player: str) -> Design:
@@ -63,12 +57,45 @@ def _game(name: str, about: str, played: str, player: str) -> Design:
                             Picture(name="far", kind="backdrop", shows="far off")])
 
 
-_WHOLE = [
-    (_game("Hillside", "A hedgehog rolls downhill for apples.", ONWARD, "hedgehog"), _COURSE, SIDE, ["Space", "ArrowLeft"], {"apple", "puddle"}),
-    (_game("Garden Cat", "A cat takes fish in a garden while dogs chase it.", ABOUT, "cat"), _GARDEN, ABOVE,
+def _thing(name: str, picture: str, **how) -> WorldThing:
+    return WorldThing(name=name, picture=picture, **how)
+
+
+_JUMP = {"input": "Space", "does": "jumps (ArrowUp too)"}
+_WORLDS = [
+    ("Hillside", "A hedgehog rolls downhill for apples.", ONWARD, "hedgehog",
+     WorldGame(world=WorldLook(length=4000, tilt=0.12), player=WorldPlayer(picture="hedgehog", size=60, moves="runs onward", jump=150),
+               things=[_thing("Apples", "apple", worth=10, count=16, at="air"), _thing("Puddles", "puddle", harms=True, size=60, count=6)], lives=3),
+     ["Space", "ArrowLeft"], {"apple", "puddle"}),
+    ("Garden Cat", "A cat takes fish in a garden while dogs chase it.", ABOUT, "cat",
+     WorldGame(seen="from above", world=WorldLook(width=2400, height=1600, stands=AboveScenery(kind="tree", many=0.12)),
+               player=WorldPlayer(picture="cat", moves="any way", speed=280),
+               things=[_thing("Fish", "fish", worth=10, count=10), _thing("Dogs", "dog", harms=True, moves="chases", size=56, count=3)], lives=3, time=90),
      ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "pointer"], {"fish", "dog"}),
-    (_game("Lily Hop", "A frog hops from ledge to ledge for flies, over beetles.", BETWEEN, "frog"), _LEDGES, PLATFORMS,
+    ("Lily Hop", "A frog hops from ledge to ledge for flies, over beetles.", BETWEEN, "frog",
+     WorldGame(world=WorldLook(length=5000, ground="platforms", climb=300, sky="dusk", scenery="forest"), player=WorldPlayer(picture="frog", moves="runs and jumps", size=50),
+               things=[_thing("Flies", "fly", worth=10, count=12), _thing("Beetles", "beetle", harms=True, moves="walks", beaten="by landing on it", size=40, count=4)], lives=3),
      ["ArrowRight", "ArrowLeft", "Space"], {"fly", "beetle"}),
+    ("Star Catch", "Catch falling stars in a basket, and keep clear of the rocks.", CATCHING, "basket",
+     WorldGame(world=WorldLook(length=0, ground="flat", sky="night"), player=WorldPlayer(picture="basket", moves="left and right", speed=320, jump=0),
+               things=[_thing("Stars", "star", worth=10, comes="from above", every=0.9, count=4), _thing("Rocks", "rock", harms=True, comes="from above", every=1.6, count=3)],
+               lives=3, time=60),
+     ["ArrowLeft", "ArrowRight"], {"star", "rock"}),
+    ("Bird Flight", "A bird flies onward for seeds and keeps clear of the hawks.", FLYING, "bird",
+     WorldGame(world=WorldLook(length=6000, hills=30), player=WorldPlayer(picture="bird", moves="flies onward", jump=90, speed=240),
+               things=[_thing("Seeds", "seed", worth=5, comes="from ahead", every=1.2, count=4), _thing("Hawks", "hawk", harms=True, comes="from ahead", every=2.2, count=2)], lives=3),
+     ["Space"], {"seed", "hawk"}),
+    ("Meteor Guard", "A ship shoots the meteors before they land.", CATCHING, "ship",
+     WorldGame(world=WorldLook(length=0, ground="flat", sky="night", scenery="none"), player=WorldPlayer(picture="ship", moves="left and right", jump=0, shoots=True, speed=340),
+               things=[_thing("Meteors", "meteor", harms=True, comes="from above", every=0.8, count=5, beaten="by a shot", worth=10)], lives=3, time=90),
+     ["ArrowLeft", "ArrowRight", "Space"], {"meteor"}),
+    ("Apple Basket", "Lead a basket under the falling apples.", CATCHING, "basket",
+     WorldGame(world=WorldLook(length=0, ground="flat"), player=WorldPlayer(picture="basket", moves="follows the pointer", jump=0, speed=420),
+               things=[_thing("Apples", "apple", worth=10, comes="from above", every=0.8, count=4)], lives=0, time=45),
+     ["pointer"], {"apple"}),
+]
+_WHOLE = [
+    *[(_game(n, a, played, who), course, WORLD, controls, painted) for n, a, played, who, course, controls, painted in _WORLDS],
     (_game("Pond Pairs", "Turn over cards of pond creatures to find the pairs.", ON_A_BOARD, "frog"),
      BoardCourse(game="pairs", columns=4, rows=3, faces=["frog", "duck", "fish", "lily", "snail", "newt"]), BOARD, ["pointer"], {"frog", "duck"}),
     (_game("Doubles", "Slide numbered tiles so equal ones join.", ON_A_BOARD, "tile"), BoardCourse(game="merge", columns=4, goal=256), BOARD,
@@ -127,9 +154,11 @@ def test_without_a_course_the_game_is_made_as_before(tmp_path):
     made = maker._Maker("x", ask=ask, write=None, work=Work("w", "x"), folder=tmp_path, browser=object())
     design = _WHOLE[0][0]
     assert asyncio.run(made._on_a_kit(design, KITS[ONWARD])) is design
+    assert _COURSE.player.picture == "hedgehog"
 
 
-@pytest.mark.parametrize(("played", "kit"), [(ONWARD, SIDE), (ABOUT, ABOVE), (BETWEEN, PLATFORMS), (ON_A_BOARD, BOARD), ("something else", None), ("", None)])
+@pytest.mark.parametrize(("played", "kit"), [(ONWARD, WORLD), (ABOUT, WORLD), (BETWEEN, WORLD), (CATCHING, WORLD), (FLYING, WORLD), (ON_A_BOARD, BOARD),
+                                         ("something else", None), ("", None)])
 def test_how_a_game_is_played_puts_it_on_its_kit_by_the_system_whatever_pieces_her_model_named(tmp_path, monkeypatch, played, kit):
     """LIVE 30 November 2026 a fox's run was designed as "a side-scrolling runner" from scene, bodies and camera, and written by hand,
     for nothing chose the kit. How it is played is a closed choice in its design, and which kit a game played so is built on is
