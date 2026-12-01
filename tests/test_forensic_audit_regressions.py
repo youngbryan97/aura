@@ -25,7 +25,6 @@ from core.container import ServiceContainer, ServiceNotFoundError
 from core.data.project_store import ProjectStore
 from core.executive.authority_gateway import get_authority_gateway
 from core.global_workspace import GlobalWorkspace, WorkItem
-from core.goals.goal_engine import GoalEngine
 from core.health.degraded_events import (
     clear_degraded_events,
     get_recent_degraded_events,
@@ -691,15 +690,6 @@ def test_sensory_instincts_respects_substrate_authority_block(monkeypatch):
 
     assert applied is False
     assert liquid_state.called is False
-
-
-def test_goal_engine_requires_stronger_phrase_alignment():
-    engine = GoalEngine()
-    objective = "understand machine learning"
-    misleading_message = "I do not understand why this machine broke while learning new skills."
-
-    assert engine._shows_goal_progress(objective, [misleading_message]) is False
-    assert engine._shows_goal_progress(objective, ["We now understand machine learning fundamentals clearly."]) is True
 
 
 def test_global_workspace_history_buffer_is_bounded_and_sliceable():

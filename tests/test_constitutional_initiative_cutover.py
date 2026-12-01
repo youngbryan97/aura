@@ -118,6 +118,7 @@ async def test_executive_authority_promotes_and_completes_initiatives():
             promoted_state,
             reason="goal_completed",
             source="mind_tick",
+            done=True,
         )
 
         assert completion["action"] == "completed"

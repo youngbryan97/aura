@@ -55,6 +55,8 @@ class CommitmentStatus(str, Enum):
     FULFILLED = "fulfilled"
     BROKEN    = "broken"
     EXTENDED  = "extended"
+    # Taken back before anybody was told of it: neither kept nor broken.
+    WITHDRAWN = "withdrawn"
 
 
 @dataclass
@@ -199,6 +201,18 @@ class CommitmentEngine:
             self._on_broken(c, orchestrator)
         self._save()
         logger.warning("CommitmentEngine: BROKEN '%s'", c.description[:60])
+        return c
+
+    def withdraw(self, commitment_id: str, note: str = "") -> Optional[Commitment]:
+        """Take back a commitment nobody was told of. It says nothing of how reliable she is."""
+        c = self._commitments.get(commitment_id)
+        if not c or c.status != CommitmentStatus.ACTIVE:
+            return c
+        c.status = CommitmentStatus.WITHDRAWN
+        if note:
+            c.notes.append(f"[Withdrawn] {note}")
+        self._save()
+        logger.info("CommitmentEngine: withdrew %s", commitment_id)
         return c
 
     def update_progress(self, commitment_id: str, progress: float,

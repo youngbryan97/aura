@@ -130,6 +130,9 @@ _USER_FACING_ORIGINS = {
 }
 
 
+_ANSWERED_IN_THE_TURN = "Answered in the turn it was asked in: it could not be planned."
+
+
 class DispatchOutcome(str, Enum):
     COMPLETED    = "completed"     # Task ran and verified successful
     STARTED      = "started"       # Long task launched async; commitment registered
@@ -216,6 +219,8 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
         self._persisted_generation = 0
         self._active_tasks: Dict[str, Dict] = {}   # task_id → status record
         self._background_tasks: Dict[str, asyncio.Task] = {}
+        #: Tasks not to be asked again if they were put off, and why, until what would have asked again sees it.
+        self._not_asked_again: Dict[str, str] = {}
         self._updated_at: float = 0.0
         self._load()
 
@@ -258,6 +263,9 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
         objective: str,
         state: Any,
         force_async: bool = False,
+        *,
+        tries: int = 0,
+        commitment_id: Optional[str] = None,
     ) -> TaskAcceptance:
         # The state a retry would need. Read for phi and context and never
         # mutated, so holding it costs nothing and asking again without one
@@ -270,6 +278,8 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
             state:     Current AuraState (read for phi, context; not mutated here).
             force_async: If True, always launch async and register a commitment,
                          even for short tasks.
+            tries:     How many times it has been put off, where it is asked again.
+            commitment_id: The commitment it was first given, where it is asked again.
 
         Returns:
             TaskAcceptance — always. Never raises. Errors become FAILED outcomes.
@@ -381,6 +391,8 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
                 requested_objective=requested_objective,
                 continued_from_task_id=str((followup_entry or {}).get("task_id", "") or ""),
                 resume_plan_id=resume_plan_id,
+                tries=tries,
+                commitment_id=commitment_id,
             )
         else:
             return await self._dispatch_inline(
@@ -727,11 +739,15 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
                 error=deferred or ("" if succeeded else str(summary or "")[:400]),
                 **tracking_updates,
             )
+            # Nothing asks again for one that could not be planned here: a turn answers it itself. Its goal was left
+            # paused, and open.
+            let_go = (_ANSWERED_IN_THE_TURN if execution_origin in _USER_FACING_ORIGINS
+                      else "Let go: it could not be planned.")
             await self._update_goal_dispatch(
                 task_id=task_id,
-                status=outcome.value,
-                summary=summary,
-                error="" if succeeded else summary,
+                status="abandoned" if deferred else outcome.value,
+                summary=let_go if deferred else summary,
+                error=deferred or ("" if succeeded else summary),
                 evidence=evidence,
             )
             elapsed = (time.monotonic() - t0) * 1000
@@ -755,18 +771,7 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
             if commitment_id:
                 updates["commitment_id"] = commitment_id
             await self._update_task_entry_async(task_id, **updates)
-            self._background_tasks[task_id] = execution_task
-            execution_task.add_done_callback(
-                lambda fut, _task_id=task_id, _objective=objective, _commitment_id=commitment_id:
-                get_task_tracker().create_task(
-                    self._finalize_background_task(
-                        task_id=_task_id,
-                        objective=_objective,
-                        future=fut,
-                        commitment_id=_commitment_id,
-                    )
-                )
-            )
+            self._settled_when_it_ends(task_id, objective, execution_task, commitment_id)
             await self._track_goal_dispatch(
                 objective,
                 task_id=task_id,
@@ -788,6 +793,12 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
                 ),
                 elapsed_ms=elapsed,
             )
+        except asyncio.CancelledError:
+            # The turn was cut off, perhaps by the person who asked. Its work is shielded and goes on, and what comes
+            # of it is written down. Where it never began, it is not begun after them.
+            self._not_asked_again[task_id] = "The turn it was asked in was cut off before it could be planned."
+            self._settled_when_it_ends(task_id, objective, execution_task, None)
+            raise
         except (RuntimeError, TimeoutError, AttributeError) as e:
             record_degradation('task_commitment_verifier', e)
             await self._update_task_entry_async(task_id, status="failed", error=str(e))
@@ -821,11 +832,13 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
         requested_objective: str = "",
         continued_from_task_id: str = "",
         resume_plan_id: str = "",
+        tries: int = 0,
+        commitment_id: Optional[str] = None,
     ) -> TaskAcceptance:
         """Launch task in the background and register a CommitmentEngine entry."""
         execution_origin = self._resolve_execution_origin(state)
-        # Register with CommitmentEngine for cross-session tracking
-        commitment_id = self._register_commitment(objective)
+        # Register with CommitmentEngine for cross-session tracking. Asked again, it is the same commitment.
+        commitment_id = commitment_id or self._register_commitment(objective)
         slot = a_place_for_its_commitment()
         slot["id"] = commitment_id
 
@@ -839,6 +852,7 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
                 "commitment_id": commitment_id,
                 "status": "running_async",
                 "started_at": time.time(),
+                "deferred_attempts": tries,
             },
         )
         await self._track_goal_dispatch(
@@ -868,18 +882,7 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
                 },
             )
         )
-        self._background_tasks[task_id] = execution_task
-        execution_task.add_done_callback(
-            lambda fut, _task_id=task_id, _objective=objective, _commitment_id=commitment_id:
-            get_task_tracker().create_task(
-                self._finalize_background_task(
-                    task_id=_task_id,
-                    objective=_objective,
-                    future=fut,
-                    commitment_id=_commitment_id,
-                )
-            )
-        )
+        self._settled_when_it_ends(task_id, objective, execution_task, commitment_id)
 
         # Learn whether planning actually began before promising that it did.
         #
@@ -914,6 +917,10 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
                         task_id,
                         deferral,
                     )
+                    if not tries and execution_origin in _USER_FACING_ORIGINS:
+                        # The turn answers it now. Asked again as well, it was done twice, and then over and over.
+                        self._not_asked_again[task_id] = _ANSWERED_IN_THE_TURN
+                        await self._let_go_of(task_id, commitment_id, _ANSWERED_IN_THE_TURN, deferral)
                     return TaskAcceptance(
                         outcome=DispatchOutcome.DEFERRED,
                         task_id=task_id,
@@ -1037,6 +1044,9 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
         failed with the reason it kept waiting for, because something that
         never clears is not a deferral.
         """
+        if over := self._not_asked_again.pop(task_id, ""):
+            await self._let_go_of(task_id, commitment_id, over, reason)
+            return
         with self._lock:
             entry = dict(self._active_tasks.get(task_id) or {})
         attempts = int(entry.get("deferred_attempts", 0) or 0) + 1
@@ -1054,11 +1064,18 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
                 error=f"still waiting on {reason} after {attempts} attempts",
                 completed_at=time.time(),
             )
+            await self._update_goal_dispatch(
+                task_id=task_id, status="abandoned",
+                summary=f"Let go: it could not be planned in {attempts} tries.",
+                error=f"still waiting on {reason} after {attempts} attempts")
+            self._settle_commitment(commitment_id, "break_commitment", f"could not be planned in {attempts} tries")
             return
 
         async def _ask_again() -> None:
             try:
                 await asyncio.sleep(self.DEFERRED_RETRY_DELAY_S)
+                if self._not_asked_again.pop(task_id, ""):
+                    return
                 logger.info(
                     "TaskCommitmentVerifier: retrying deferred task %s (attempt %d)",
                     task_id,
@@ -1071,8 +1088,24 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
                         "TaskCommitmentVerifier: no state kept for %s; not retrying blind.",
                         task_id,
                     )
+                    await self._update_task_entry_async(
+                        task_id, status="failed", error=f"put off by {reason}, and what it was asked with is gone",
+                        completed_at=time.time())
+                    await self._update_goal_dispatch(
+                        task_id=task_id, status="abandoned",
+                        summary="Let go: it was put off, and what it was asked with is gone.", error=reason)
+                    self._settle_commitment(commitment_id, "break_commitment", "what it was asked with is gone")
                     return
-                await self.verify_and_dispatch(objective, state, force_async=True)
+                # Each time is a task of its own, so how often it has been put off goes with it. Counted on the task
+                # alone it was always one, and a goal that could not be planned was asked again every 45 s for good.
+                again = await self.verify_and_dispatch(
+                    objective, state, force_async=True, tries=attempts, commitment_id=commitment_id)
+                if again.outcome in (DispatchOutcome.STARTED, DispatchOutcome.DEFERRED):
+                    # The next one has the commitment, and this one's goal is over wherever the next has its own.
+                    await self._let_go_of(task_id, None, "Asked again, as another task.", reason)
+                else:
+                    await self._let_go_of(task_id, None, f"Asked again, and not begun: {again.outcome.value}.", reason)
+                    self._settle_commitment(commitment_id, "break_commitment", f"not begun: {again.outcome.value}")
             except asyncio.CancelledError:
                 raise
             except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
@@ -1174,6 +1207,33 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
                 record_degradation('task_commitment_verifier', exc)
                 logger.debug("TaskCommitmentVerifier: goal lifecycle update failed: %s", exc)
 
+    async def _let_go_of(self, task_id: str, commitment_id: Optional[str], why: str, reason: str) -> None:
+        """A task that is over without its work being done: its record, its goal, and a commitment nobody was told of."""
+        await self._update_task_entry_async(
+            task_id, status="cancelled", summary=why, error=reason, completed_at=time.time())
+        await self._update_goal_dispatch(task_id=task_id, status="abandoned", summary=why, error=reason)
+        self._settle_commitment(commitment_id, "withdraw", why)
+
+    @staticmethod
+    def _settle_commitment(commitment_id: Optional[str], how: str, note: str) -> None:
+        if not commitment_id:
+            return
+        try:
+            from core.agency.commitment_engine import get_commitment_engine
+
+            getattr(get_commitment_engine(), how)(commitment_id, note=note)
+        except (ImportError, AttributeError, RuntimeError, OSError) as exc:
+            record_degradation('task_commitment_verifier', exc)
+            logger.debug("TaskCommitmentVerifier: commitment settlement failed: %s", exc)
+
+    def _settled_when_it_ends(
+        self, task_id: str, objective: str, work: asyncio.Future, commitment_id: Optional[str],
+    ) -> None:
+        """What comes of ``work`` is written down when it ends, whether or not anyone is waiting for it by then."""
+        self._background_tasks[task_id] = work
+        work.add_done_callback(lambda done: get_task_tracker().create_task(self._finalize_background_task(
+            task_id=task_id, objective=objective, future=done, commitment_id=commitment_id)))
+
     async def _finalize_background_task(
         self,
         *,
@@ -1213,6 +1273,7 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
                     reason=deferred,
                 )
                 return
+            self._not_asked_again.pop(task_id, None)
             await self._update_task_entry_async(
                 task_id,
                 status="completed" if succeeded else "failed",

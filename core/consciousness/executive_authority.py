@@ -210,6 +210,7 @@ class ExecutiveAuthority:
             "triggered_by": initiative.get("triggered_by"),
             "governed": True,
             **metadata,
+            "taken_up_at": time.time(),
         }
         try:
             record = await goal_engine.add_goal(
@@ -224,6 +225,10 @@ class ExecutiveAuthority:
                 metadata=binding_metadata,
             )
             if isinstance(record, dict):
+                # What she had as her objective before this is put down. It stayed in progress when she turned to
+                # something else, for as long as 146 days, and she could take it up again on her own time.
+                if record.get("id") and hasattr(goal_engine, "turned_to"):
+                    await asyncio.to_thread(goal_engine.turned_to, str(record["id"]))
                 return {
                     **policy,
                     "goal_id": str(record.get("id", "") or ""),
@@ -582,7 +587,11 @@ class ExecutiveAuthority:
         reason: str,
         *,
         source: str = "mind_tick",
+        done: bool | None = None,
     ) -> Tuple[Any, Dict[str, Any]]:
+        """Her objective is over for now. ``done`` is whether it was shown to be done or to have failed. Where neither
+        was, its goal is put down, and comes out by what is on it. A tick that ends says nothing of a goal: it was
+        counted as done unless the reason given had a word such as "fail" or "error" in it."""
         if state is None:
             return state, self._record("rejected", "state_missing", source=source)
         objective = _normalize_text(getattr(state.cognition, "current_objective", ""))
@@ -675,7 +684,7 @@ class ExecutiveAuthority:
                     description=objective[:200],
                     simulated_hedonic_gain=cf_gain,
                     heartstone_alignment=float(meta.get("_cf_candidate_score", 0.5)),
-                    expected_outcome=f"Completed: {reason}",
+                    expected_outcome=f"{'Completed' if done else 'Failed' if done is False else 'Put down'}: {reason}",
                     score=float(meta.get("_cf_candidate_score", 0.5)),
                     selected=True,
                 )
@@ -696,10 +705,8 @@ class ExecutiveAuthority:
             affect_ctx = self._gather_affect_context()
             actual_hedonic = float(affect_ctx.get("hedonic_score", 0.5))
             actual_valence = float(affect_ctx.get("valence", 0.0))
-            normalized_reason = str(reason or "").lower()
-            goal_completed = 0.0 if any(
-                t in normalized_reason for t in ("fail", "error", "reject", "abort")
-            ) else 1.0
+            # A key left out is compared as nothing, so what is not known is given as it was foreseen.
+            goal_completed = 0.0 if done is False else 1.0
 
             actual_state = {
                 "goal_completed": goal_completed,
@@ -725,31 +732,30 @@ class ExecutiveAuthority:
         # ── End agency comparator comparison ─────────────────────────────
 
         try:
-            if goal_engine and binding_goal_id and hasattr(goal_engine, "update_goal_status"):
-                goal_status = "completed"
-                normalized_reason = str(reason or "").lower()
-                if any(token in normalized_reason for token in ("fail", "error", "reject", "abort")):
-                    goal_status = "failed"
+            if goal_engine and binding_goal_id and done is not None and hasattr(goal_engine, "update_goal_status"):
                 await goal_engine.update_goal_status(
                     binding_goal_id,
-                    status=goal_status,
+                    status="completed" if done else "failed",
                     summary=str(reason or ""),
                 )
+            elif goal_engine and binding_goal_id and hasattr(goal_engine, "turned_to"):
+                await asyncio.to_thread(goal_engine.turned_to, "")
         except (RuntimeError, AttributeError, TypeError) as exc:
             record_degradation('executive_authority', exc)
             logger.debug("ExecutiveAuthority goal settlement skipped: %s", exc)
 
+        came_out = "put_down" if done is None else "completed" if done else "failed"
         self._record_constitutional_decision(
             kind="initiative",
             source=source,
             summary=objective,
             outcome="recorded",
-            reason=f"objective_completed:{reason}",
+            reason=f"objective_{came_out}:{reason}",
             target="current_objective",
             state=new_state,
         )
         return new_state, self._record(
-            "completed",
+            came_out,
             reason,
             source=source,
             goal=objective,

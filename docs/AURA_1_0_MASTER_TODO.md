@@ -9390,6 +9390,47 @@ needs her 27B free (her app down, or her app's own influence trials).
     they may reach what his own programs reach, and she can still keep one to itself.
   - Not yet checked closely enough to say: 4, 15, 16, 17, 18, 19, 21, 22, 23, 24, 25, 26, 27, 29, 30, 31, 36, 37, 39,
     40, 41 and 42. Parts of several are built under other items.
+- [ ] F24 A goal of hers ends. Added 30 November, Bryan: "anything else she can do or clear should be cleared instead of
+  hanging around or coming back. it's ok for her to be done with a goal. generally." Closed when, after a restart, what
+  has ended is ended, what she holds is still there, and none of it has come back. As found that day, in her store and in
+  the code, with no goal's words used here:
+  - 40 goals were open. 21 had been taken up as her objective, and 20 of those had nothing done toward them; the oldest
+    was 146 days old. Taking up another never put the last one down.
+  - One goal's five copies had traded places since August. The one kept was the one changed last, and marking the others
+    changed them.
+  - A goal could count as done because a tick ended, or because her own messages had its words in them five times.
+  - The sweep after a restart knew one source of work, and left its goals blocked, which is open.
+  - Work put off before it was planned was asked again every 45 s for good. Each try was a new task, and tries were
+    counted by task. Each made a promise, and nothing settled it. Work a turn had answered itself was asked again too.
+  - A goal that stayed open could be taken up again on her own time. Where a turn was about her, it was among her goals
+    with a line telling her to follow through.
+  - Built, not yet live: a goal ends by what was done and by what still holds it, never by its age
+    (`core/goals/what_ends_a_goal.py`, `tests/test_a_goal_ends_and_does_not_come_back.py`). Where something that may
+    hold it cannot be asked, it is left. Left to find out: what took an old goal up again on 25 November.
+- [ ] F25 Her whole mind answers an open question, and her model comes last. Added 30 November. Bryan: "anything lookup
+  related would use internet first if available. wikipedia corpus 2nd"; "lets extend memory to mean mind"; "figure out
+  what part should consult where"; and, of proposing an answer to an open question, "maybe involve the imagination side
+  of things?" `ask_her_mind` weighs options it is given and proposes none. This goes with point 1 of F23. Closed when
+  each of these is measured on held-out questions against what it replaces, and seen live:
+  - A part of her proposes where it can set the problem up, or holds something that bears on it, and is silent where it
+    cannot. No words are matched, and no table says which part takes which question. What comes of each is kept, and it
+    says which parts are worth asking about what, and which tool to use.
+  - A fact is looked up on the internet where she has it, then in her encyclopaedia, then in the rest of her mind, and
+    last with her model. Today `core/skills/web_search.py` asks the encyclopaedia first, and
+    `core/cognition/asking_her_sources.py` asks it, then her model, then the web.
+  - What one source says is set against others that do not come from it. Copies of a page are one source, and her model
+    agreeing with itself is none. Where they differ, or one alone speaks, she says so.
+  - What can be worked out or tested is. What cannot is said to be untested. Her model may propose, is heard and scored,
+    and decides nothing.
+  - Her imagination makes the possibilities, by ways that differ in kind: what she remembers, what is like it, what can
+    be put together, what could have caused it, what would be if something were otherwise, what comes of a plan run
+    forward, another aim or limit, and what she works out or invents. Those that really differ are kept.
+    `core/agency/imagining_ahead.py` runs plans forward, and one module uses it.
+  - The picture of it shows that work: where each possibility came from, what bears it out or counts against it, what
+    was ruled out and why, and what she chose. Today `core/brain/imagination.py` makes it from four words of the text,
+    and joins them by two fixed relations at most. The second may not be drawn, which is still to be looked into.
+  - It serves strategy, reasoning, what she makes, taste and choosing tools. How her making asks its sources is other
+    work.
 
 ## Live session 2026-09-07: what the runtime showed
 

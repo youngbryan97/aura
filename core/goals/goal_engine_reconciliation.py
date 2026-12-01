@@ -1,13 +1,37 @@
-"""How the goal store is brought back into agreement with the task engine.
+"""How the goal store is brought back into agreement with what is being done.
 
-Two disagreements are repaired: a record whose plan the engine no longer
-holds, and two active records for one objective.
+A plan the engine lost while she runs leaves its goal blocked. What was left
+open before this run and has ended is ended, and a goal she turns from is put
+down (core/goals/what_ends_a_goal.py).
+
+Two open records of one goal used to be told apart by which had changed last.
+Marking the others changed them, so the next pass kept another, and the five
+copies of one goal were still trading places three months later.
 
 Lifted whole out of `goal_engine`. Every name taken from it is imported at
 CALL time: that module imports this one to build the class, and a test that
 patches a name on it has to reach the code that reads it.
 """
 from __future__ import annotations
+
+import json
+from dataclasses import replace
+from typing import TYPE_CHECKING
+
+from core.goals.what_ends_a_goal import (
+    HER_OBJECTIVE,
+    Ending,
+    Holding,
+    ended_elsewhere,
+    endings,
+    held,
+    put_down,
+    taken_up_at,
+    worded,
+)
+
+if TYPE_CHECKING:
+    from .goal_engine import GoalRecord
 
 
 class _GoalReconciliationMixin:
@@ -99,69 +123,104 @@ class _GoalReconciliationMixin:
                     "error": error[:2400],
                     "metadata": metadata,
                     "updated_at": now,
-                    "last_progress_at": now,
                 }
             )
             repaired = GoalRecord(**repaired_payload)
             self._write_record(repaired)
 
-    def _reconcile_duplicate_active_records(self) -> None:
-        from .goal_engine import (
-            ACTIVE_GOAL_STATUSES,
-            GoalRecord,
-            GoalStatus,
-            asdict,
-        )
+    def _what_holds_her_goals(self) -> Holding:
+        """What each part of her that can hold a goal holds now; None for a part that is not there to ask."""
+        from .goal_engine import logger
+
+        plans = self._active_task_engine_plan_ids()
+        try:
+            from core.agency.commitment_engine import CommitmentStatus, get_commitment_engine
+
+            promises = frozenset(str(one.id) for one in list(get_commitment_engine()._commitments.values())
+                                 if one.status == CommitmentStatus.ACTIVE)
+        # not a failure: with her promises not there to ask, a goal that rests on one is left.
+        except (ImportError, AttributeError, RuntimeError, OSError) as exc:
+            logger.debug("her promises could not be asked what they hold: %s", exc)
+            promises = None
+        state = getattr(self.state_repo, "_current", None)
+        modifiers = getattr(getattr(state, "cognition", None), "modifiers", None)
+        objective = None
+        if isinstance(modifiers, dict):
+            objective = frozenset({str(modifiers.get("current_goal_id") or "")} - {""})
+        return Holding(plans=None if plans is None else frozenset(plans), promises=promises, objective=objective)
+
+    def _shown_done(self, since: float) -> dict[str, tuple[float, str]]:
+        """The wording of each goal shown to be done since ``since``, with when it was done and its id."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, name, objective, completed_at FROM goals WHERE status = 'completed' AND completed_at > ? "
+                "AND steps_total > 0 AND steps_done >= steps_total", (since,)).fetchall()
+        done: dict[str, tuple[float, str]] = {}
+        for row in rows:
+            wording = worded(row["objective"] or row["name"])
+            if wording:
+                done[wording] = max(done.get(wording, (0.0, "")), (float(row["completed_at"]), str(row["id"])))
+        return done
+
+    def _bring_out(self, found: list[Ending], as_read: dict[str, GoalRecord]) -> list[Ending]:
+        """Each goal brought out as ``found`` says, where it is still as it was read. What ended it is kept on it."""
+        from .goal_engine import TERMINAL_GOAL_STATUSES, logger
 
         now = self._now()
-        active_records = self._fetch_records(statuses=ACTIVE_GOAL_STATUSES, limit=500)
-        grouped: dict[tuple[str, str, str], list[GoalRecord]] = {}
+        written: list[Ending] = []
+        rows = []
+        for ending in found:
+            goal = as_read[ending.goal_id]
+            kept = {**(goal.metadata or {}), "brought_out": {"because": ending.because, "by": ending.by,
+                                                             "from": goal.status, "at": now}}
+            rows.append((ending, goal, json.dumps(kept, sort_keys=True)))
+        with self._lock:
+            for ending, goal, metadata_json in rows:
+                over = now if ending.status in TERMINAL_GOAL_STATUSES else None
+                if self._conn.execute(
+                    "UPDATE goals SET status = ?, summary = ?, metadata_json = ?, updated_at = ?, completed_at = ? "
+                    "WHERE id = ? AND status = ? AND updated_at = ?",
+                    (ending.status, ending.why, metadata_json, now, over, ending.goal_id, goal.status, goal.updated_at),
+                ).rowcount:
+                    written.append(ending)
+            self._conn.commit()
+        if written:
+            self._snapshot_cache_at = 0.0
+            logger.info("%d goal(s) brought out: %s", len(written),
+                        ", ".join(f"{one.goal_id} {one.status} ({one.because})" for one in written[:12]))
+        return written
 
-        for record in active_records:
-            signature = self._goal_signature(record.objective or record.name)
-            if not signature:
-                continue
-            key = (str(record.source or ""), str(record.horizon or ""), signature)
-            grouped.setdefault(key, []).append(record)
+    def end_what_was_left_open(self) -> list[Ending]:
+        """End what was left open before this run and has ended (core/goals/what_ends_a_goal.py).
 
-        for (source, _horizon, _signature), records in grouped.items():
-            if len(records) <= 1:
-                continue
-            ordered = sorted(
-                records,
-                key=lambda item: (
-                    float(item.updated_at or item.created_at or 0.0),
-                    float(item.priority or 0.0),
-                ),
-                reverse=True,
-            )
-            canonical = ordered[0]
-            for stale in ordered[1:]:
-                metadata = dict(stale.metadata or {})
-                if metadata.get("duplicate_reconciled_to") == canonical.id:
-                    continue
-                metadata["duplicate_reconciled_to"] = canonical.id
-                metadata["reconciled_at"] = now
-                summary = str(stale.summary or "") or "Superseded by a newer goal record for the same objective."
-                error = str(stale.error or "")
-                next_status = (
-                    GoalStatus.ABANDONED.value
-                    if source == "executive_authority"
-                    else GoalStatus.BLOCKED.value
-                )
-                repaired_payload = asdict(stale)
-                repaired_payload.update(
-                    {
-                        "status": next_status,
-                        "summary": summary[:2400],
-                        "error": error[:2400],
-                        "metadata": metadata,
-                        "updated_at": now,
-                        "last_progress_at": now,
-                    }
-                )
-                repaired = GoalRecord(**repaired_payload)
-                self._write_record(repaired)
+        Asked on her tick, when her state is back and says what she is on. Reading her goals as she starts, it would
+        have found her on nothing. It is asked again until every part of her that can hold a goal could be asked, and
+        not after that: what changes while she runs is ended by what changes it.
+        """
+        from .goal_engine import ACTIVE_GOAL_STATUSES
+
+        if self._conn is None or self._left_open_was_ended:
+            return []
+        holding = self._what_holds_her_goals()
+        open_goals = self._fetch_records(statuses=ACTIVE_GOAL_STATUSES, limit=None)
+        first = min((taken_up_at(goal) for goal in open_goals), default=self._now())
+        found = endings(open_goals, self._shown_done(first), holding, left_before=self._began)
+        written = self._bring_out(found, {goal.id: goal for goal in open_goals})
+        self._left_open_was_ended = holding.all_asked
+        return written
+
+    def turned_to(self, goal_id: str) -> list[Ending]:
+        """She has turned to ``goal_id`` as her objective, or to none where it is empty: every other goal she had as
+        her objective, and that nothing holds, is put down."""
+        from .goal_engine import ACTIVE_GOAL_STATUSES
+
+        if self._conn is None:
+            return []
+        now_on = replace(self._what_holds_her_goals(), objective=frozenset({str(goal_id or "")} - {""}))
+        hers = [goal for goal in self._fetch_records(statuses=ACTIVE_GOAL_STATUSES, limit=None)
+                if goal.source == HER_OBJECTIVE and goal.status == "in_progress"
+                and held(goal, now_on) is False and not ended_elsewhere(goal)]
+        return self._bring_out([put_down(goal) for goal in hers], {goal.id: goal for goal in hers})
 
     def _maybe_reconcile_runtime_records(self) -> None:
         from .goal_engine import (
@@ -179,7 +238,6 @@ class _GoalReconciliationMixin:
         self._reconciling = True
         try:
             self._reconcile_stale_task_engine_records()
-            self._reconcile_duplicate_active_records()
             self._last_reconcile_at = now
         except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
             _record_goal_degradation(

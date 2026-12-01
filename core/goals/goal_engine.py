@@ -447,6 +447,9 @@ class GoalEngine(_GoalProjectionMixin, _GoalReconciliationMixin):
         self._last_reconcile_at = 0.0
         self._reconcile_interval_s = 15.0
         self._reconciling = False
+        # When this run began, and whether what was left open before it has been ended.
+        self._began = self._now()
+        self._left_open_was_ended = False
         # Context-block snapshot cache (stale-while-revalidate): the
         # conversation lane reads goals on EVERY turn, and a cold
         # build_snapshot holds self._lock through SQLite work — observed
@@ -759,6 +762,7 @@ class GoalEngine(_GoalProjectionMixin, _GoalReconciliationMixin):
             "started": GoalStatus.IN_PROGRESS.value,
             "succeeded": GoalStatus.COMPLETED.value,
             "waiting_for_approval": GoalStatus.BLOCKED.value,
+            "withdrawn": GoalStatus.ABANDONED.value,
         }
         return mapping.get(normalized, normalized or default)
 
@@ -960,7 +964,8 @@ class GoalEngine(_GoalProjectionMixin, _GoalReconciliationMixin):
             last_progress_at=row["last_progress_at"],
         )
 
-    def _fetch_records(self, *, statuses: Iterable[str] | None = None, limit: int = 100) -> list[GoalRecord]:
+    def _fetch_records(self, *, statuses: Iterable[str] | None = None, limit: int | None = 100) -> list[GoalRecord]:
+        """Goals in the order they are served; every one of them where ``limit`` is None."""
         if self._conn is None:
             return []
         query = "SELECT * FROM goals"
@@ -972,7 +977,7 @@ class GoalEngine(_GoalProjectionMixin, _GoalReconciliationMixin):
             params.extend(normalized)
         order, self._has_serving_rank = serving_order(self._conn, self._has_serving_rank)
         query += f" ORDER BY {order}, priority DESC, updated_at DESC LIMIT ?"
-        params.append(max(1, int(limit or 100)))
+        params.append(-1 if limit is None else max(1, int(limit or 100)))
         with self._lock:
             cursor = self._conn.execute(query, params)
             return [self._row_to_record(row) for row in cursor.fetchall()]
@@ -1102,8 +1107,11 @@ class GoalEngine(_GoalProjectionMixin, _GoalReconciliationMixin):
             completed_at=completed_at if completed_at is not None else (
                 now if normalized_status in TERMINAL_GOAL_STATUSES else None
             ),
-            last_progress_at=now if normalized_status in ACTIVE_GOAL_STATUSES or progress else getattr(existing, "last_progress_at", None),
+            last_progress_at=getattr(existing, "last_progress_at", None),
         )
+        if record.steps_done > int(getattr(existing, "steps_done", 0) or 0) or (
+                set(record.evidence) - set(getattr(existing, "evidence", None) or [])):
+            record.last_progress_at = now
         if record.status == GoalStatus.COMPLETED.value:
             record.progress = 1.0
             record.completed_at = record.completed_at or now
@@ -1179,7 +1187,7 @@ class GoalEngine(_GoalProjectionMixin, _GoalReconciliationMixin):
             commitment_id=str(commitment_id or ""),
             quick_win=quick_win,
             attention_policy="interruptible" if quick_win else "sustained",
-            metadata={"dispatch_source": source},
+            metadata={"dispatch_source": source, "taken_up_at": self._now()},
         )
         await self._sync_state_view_off_loop()
         return record.to_dict()
@@ -1340,51 +1348,12 @@ class GoalEngine(_GoalProjectionMixin, _GoalReconciliationMixin):
         return record.to_dict()
 
     async def evaluate_goals(self) -> None:
-        state = getattr(self.state_repo, "_current", None)
-        if state is None:
-            return
-        recent_messages = [
-            str(message.get("content", "") or "")
-            for message in list(getattr(state.cognition, "working_memory", []) or [])[-12:]
-            if isinstance(message, dict) and str(message.get("role", "")).lower() == "assistant"
-        ]
-        active = await asyncio.to_thread(self._fetch_records, statuses=ACTIVE_GOAL_STATUSES, limit=50)
-        for goal in active:
-            if not goal.objective:
-                continue
-            if not self._shows_goal_progress(goal.objective, recent_messages):
-                continue
-            next_progress = min(1.0, max(goal.progress, goal.progress + 0.2))
-            await asyncio.to_thread(
-                self._upsert_goal,
-                goal_id=goal.id,
-                name=goal.name,
-                objective=goal.objective,
-                status=GoalStatus.COMPLETED.value if next_progress >= 1.0 else GoalStatus.IN_PROGRESS.value,
-                horizon=goal.horizon,
-                source=goal.source,
-                priority=goal.priority,
-                progress=next_progress,
-                quick_win=goal.quick_win,
-                attention_policy=goal.attention_policy,
-                steps_done=goal.steps_done,
-                steps_total=goal.steps_total,
-                success_criteria=goal.success_criteria,
-                summary=goal.summary,
-                error=goal.error,
-                required_tools=goal.required_tools,
-                required_skills=goal.required_skills,
-                evidence=goal.evidence,
-                metadata=goal.metadata,
-                project_id=goal.project_id,
-                parent_goal_id=goal.parent_goal_id,
-                plan_id=goal.plan_id,
-                task_id=goal.task_id,
-                intention_id=goal.intention_id,
-                commitment_id=goal.commitment_id,
-                created_at=goal.created_at,
-                started_at=goal.started_at,
-            )
+        """End what was left open and has ended, and bring what she is working on up to date.
+
+        It read her last messages for the words of each open goal, counted a match as a fifth of the goal done, and
+        completed it at the fifth. Speaking of a goal is no part of doing it.
+        """
+        await asyncio.to_thread(self.end_what_was_left_open)
         await self._sync_state_view_off_loop()
 
     def sync_task_plan(self, plan: Any, context: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -1635,9 +1604,6 @@ class GoalEngine(_GoalProjectionMixin, _GoalReconciliationMixin):
             lines.append("Recently completed:")
             for item in completed[:3]:
                 lines.append(f"- {str(item.get('objective') or item.get('name') or '')[:140]}")
-        lines.append(
-            "Follow through on queued and in-progress goals unless the user explicitly reprioritizes. Prefer quick interruptible wins only when they are truly short and then return to sustained work."
-        )
         return "\n".join(lines)
 
     def _sort_items(self, items: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1934,39 +1900,3 @@ class GoalEngine(_GoalProjectionMixin, _GoalReconciliationMixin):
         }
         tokens = re.findall(r"[a-z0-9]+", str(text or "").lower())
         return [token for token in tokens if token not in stopwords]
-
-    def _shows_goal_progress(self, objective: str, messages: list[str]) -> bool:
-        objective_tokens = self._normalize_tokens(objective)
-        if not objective_tokens:
-            return False
-
-        objective_phrase = " ".join(objective_tokens)
-        objective_bigrams = {
-            tuple(objective_tokens[i : i + 2])
-            for i in range(max(0, len(objective_tokens) - 1))
-        }
-
-        for message in messages:
-            message_tokens = self._normalize_tokens(message)
-            if not message_tokens:
-                continue
-
-            message_token_set = set(message_tokens)
-            coverage = len(set(objective_tokens) & message_token_set) / max(len(set(objective_tokens)), 1)
-            if len(objective_tokens) <= 2 and coverage == 1.0:
-                return True
-
-            normalized_message = " ".join(message_tokens)
-            if objective_phrase and objective_phrase in normalized_message:
-                return True
-
-            if objective_bigrams:
-                message_bigrams = {
-                    tuple(message_tokens[i : i + 2])
-                    for i in range(max(0, len(message_tokens) - 1))
-                }
-                bigram_coverage = len(objective_bigrams & message_bigrams) / max(len(objective_bigrams), 1)
-                if coverage >= 0.75 and bigram_coverage >= 0.5:
-                    return True
-
-        return False
