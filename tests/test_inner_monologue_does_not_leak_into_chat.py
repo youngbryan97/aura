@@ -31,7 +31,6 @@ import re
 import pytest
 
 from core.brain.llm.context_assembler import ContextAssembler
-from tests.chat_lane_support import chat_lane_source
 
 
 def _classifier():

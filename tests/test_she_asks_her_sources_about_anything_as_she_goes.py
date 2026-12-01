@@ -139,9 +139,13 @@ def test_a_choice_is_read_by_her_model_within_the_choices_themselves(her_reading
         her_reading[0](does="Quit")
 
 
-def test_a_decision_left_open_is_read_and_the_mind_weighs_the_reading_with_the_rest(her_reading, monkeypatch) -> None:
+def test_a_decision_left_open_is_read_and_the_reading_is_heard_and_decides_nothing(her_reading, monkeypatch) -> None:
     """LIVE 29 November 2026 a practice game's pursuit asked which control led on, every 34 s for 14 minutes, and
-    nothing she had could say; nothing was asked of anyone else."""
+    nothing she had could say; nothing was asked of anyone else.
+
+    Her model's reading of the choices is its judgement of them, and Bryan, 30 November 2026: "as a consultant, yes", and
+    never "the authority or deciding factor". What gets her on where nothing speaks for a control is what she has seen
+    the controls lead to (core/skills/screen_pursuit_what_a_control_led_to.py)."""
     kind = "which control leads on, in a test"
     own = ("her memory of her own decisions", "her sense of what can be done", "what she was told")
     monkeypatch.setattr(mind, "_ANSWERERS", {key: held for key, held in mind._ANSWERERS.items() if key[0] in own})
@@ -154,11 +158,19 @@ def test_a_decision_left_open_is_read_and_the_mind_weighs_the_reading_with_the_r
     asyncio.run(sources.read_a_choice(decision))
     second = asyncio.run(ask_her_mind(decision))
     told = next(a for a in second.answers if a.faculty == "what she was told")
-    # A view, and never a choice ruled out: the mind decides.
+    # A view, never a choice ruled out, and on its own never the choice.
     assert told.favours == {"+ New Game": 1.0, "Resign": -1.0} and not told.rules_out
-    assert second.chosen == "+ New Game"
-    # Where it was wrong, it counts for less, and her memory of what came of it holds against the choice there.
-    mind.came_of_it(second, "+ New Game", False)
+    assert second.chosen is None
+    # What else she knows decides, against the reading where they differ.
+    @mind.answers("what she has seen of it", kinds=(kind,))
+    def what_she_has_seen_of_it(_asked):
+        return mind.Answer("what she has seen of it", {"Resign": 0.4}, because="it has led there")
+
+    seen = asyncio.run(ask_her_mind(decision))
+    assert {a.faculty for a in seen.answers} >= {"what she was told", "what she has seen of it"}
+    assert seen.chosen == "Resign"
+    # It is scored by what came of the choice, and her memory of what came of it holds against the choice there.
+    mind.came_of_it(seen, "+ New Game", False)
     assert mind.worth_of(kind, "what she was told") < 0.5
     third = asyncio.run(ask_her_mind(decision))
     memory = next(a for a in third.answers if a.faculty == "her memory of her own decisions")
