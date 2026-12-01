@@ -11183,11 +11183,6 @@ const imagination = (() => {
                 <stop offset="45%" stop-color="#b76bff"/>
                 <stop offset="100%" stop-color="#6a24c4"/>
             </radialGradient>
-            <linearGradient id="ic-edge" x1="0" y1="0" x2="1" y2="0">
-                <stop offset="0%" stop-color="#8a2be2" stop-opacity="0.15"/>
-                <stop offset="50%" stop-color="#b44dff" stop-opacity="0.75"/>
-                <stop offset="100%" stop-color="#00e5ff" stop-opacity="0.5"/>
-            </linearGradient>
             <marker id="ic-arrow" viewBox="0 0 8 8" refX="6.4" refY="4"
                     markerWidth="4.6" markerHeight="4.6" orient="auto-start-reverse">
                 <path d="M0.6 1 L7 4 L0.6 7 Z" fill="#b44dff" fill-opacity="0.85"/>
@@ -11237,9 +11232,18 @@ const imagination = (() => {
             // over it and the direction of the relation is invisible.
             const [sx, sy] = trim(qx, qy, a.x, a.y, nodeRadius(a) + 1.5);
             const [ex, ey] = trim(qx, qy, b.x, b.y, nodeRadius(b) + 3.4);
+            // Each edge has a gradient of its own, from its start to its end.
+            // One gradient fitted to the box round each edge is not painted
+            // where that box has no width. The third word of four is straight
+            // below the first, so that edge was an arrowhead with no line.
+            const shade = `ic-edge-${seen.size}`;
             parts.push(
+                `<linearGradient id="${shade}" gradientUnits="userSpaceOnUse" x1="${sx.toFixed(1)}" y1="${sy.toFixed(1)}" x2="${ex.toFixed(1)}" y2="${ey.toFixed(1)}">` +
+                `<stop offset="0%" stop-color="#8a2be2" stop-opacity="0.15"/>` +
+                `<stop offset="50%" stop-color="#b44dff" stop-opacity="0.75"/>` +
+                `<stop offset="100%" stop-color="#00e5ff" stop-opacity="0.5"/></linearGradient>` +
                 `<path d="M${sx.toFixed(1)} ${sy.toFixed(1)} Q${qx.toFixed(1)} ${qy.toFixed(1)} ${ex.toFixed(1)} ${ey.toFixed(1)}" ` +
-                `class="imagine-edge" marker-end="url(#ic-arrow)"/>`
+                `class="imagine-edge" style="stroke:url(#${shade})" marker-end="url(#ic-arrow)"/>`
             );
             // Midpoint of the quadratic at t=0.5.
             const lx = 0.25 * a.x + 0.5 * qx + 0.25 * b.x;

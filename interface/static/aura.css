@@ -7449,7 +7449,6 @@ body.theme-light {
 
 .imagine-edge {
     fill: none;
-    stroke: url(#ic-edge);
     stroke-width: 1.3;
     stroke-linecap: round;
 }
