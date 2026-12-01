@@ -596,6 +596,51 @@ class TestChaosFramework:
         framework = ChaosFramework()
         assert framework.status()["running"] is False
 
+    def test_an_exception_outside_the_guarded_set_reaches_the_caller_as_itself(self):
+        """Until 1 December 2026 the ``finally`` appended a result never bound, and UnboundLocalError hid the error."""
+        import pytest as _pytest
+
+        from tools.chaos.chaos_framework import ChaosExperiment, ChaosFramework, FaultInjector
+
+        class ExoticError(Exception):
+            pass
+
+        class Raises(FaultInjector):
+            reverted = False
+
+            def inject(self) -> None:
+                raise ExoticError("an exotic failure")
+
+            def revert(self) -> None:
+                Raises.reverted = True
+
+            def name(self) -> str:
+                return "raises"
+
+        framework = ChaosFramework()
+        with _pytest.raises(ExoticError):
+            framework.run(ChaosExperiment(name="exotic", hypothesis="h", fault=Raises(), duration_s=0.01))
+        recorded = framework.recent_results(1)[0]
+        assert Raises.reverted and recorded.status.value == "error" and "ExoticError" in recorded.error
+        assert framework.status()["running"] is False
+
+    def test_a_fault_that_cannot_be_reverted_is_no_pass(self):
+        from tools.chaos.chaos_framework import ChaosExperiment, ChaosFramework, FaultInjector
+
+        class Stuck(FaultInjector):
+            def inject(self) -> None:
+                return None
+
+            def revert(self) -> None:
+                raise RuntimeError("still in place")
+
+            def name(self) -> str:
+                return "stuck"
+
+        result = ChaosFramework().run(ChaosExperiment(name="stuck", hypothesis="h", fault=Stuck(), duration_s=0.01,
+                                                      success_criteria=lambda m: True))
+        assert result.status.value == "error" and "not reverted" in result.error
+
     def test_pass_rate(self):
         from tools.chaos.chaos_framework import ChaosFramework
         framework = ChaosFramework()

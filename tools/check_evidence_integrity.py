@@ -55,8 +55,11 @@ ASSERTING_FLOOR = 1
 _CLAIM_ROW = re.compile(
     r"^\|\s*\*\*(?P<number>\d+)\.\s*(?P<name>[^*]+?)\*\*\s*\|\s*`(?P<classification>[^`]+)`\s*\|(?P<evidence>.*)\|\s*$"
 )
-#: Any artifact path mentioned in an evidence cell.
-_ARTIFACT_PATH = re.compile(r"`(?P<path>artifacts/[A-Za-z0-9_\-./]+)`")
+#: Any artifact path mentioned in an evidence cell: in backticks, in a link, or bare. Until 1 December 2026 only a
+#: path in backticks was a citation, so one written plainly leaned on retracted evidence unseen.
+_ARTIFACT_PATH = re.compile(r"(?<![\w/.\-])(?P<path>artifacts/[A-Za-z0-9_\-./]*[A-Za-z0-9_\-/])")
+#: A row that numbers a claim, whatever else its shape: one the claim pattern cannot read is reported, not skipped.
+_NUMBERED_ROW = re.compile(r"^\|\s*\*\*\d+\.")
 
 
 class IntegrityFailure(Exception):
@@ -107,6 +110,13 @@ def find_retractions(root: Path) -> dict[str, dict[str, Any]]:
         if record is not None:
             retracted[str(directory.relative_to(root))] = record
     return retracted
+
+
+def unread_rows(matrix_text: str) -> list[int]:
+    """The lines of rows that number a claim and that the claim pattern cannot read: each a claim this gate would
+    otherwise not check."""
+    return [line_no for line_no, line in enumerate(matrix_text.splitlines(), start=1)
+            if _NUMBERED_ROW.match(line) and _CLAIM_ROW.match(line) is None]
 
 
 def parse_claims(matrix_text: str) -> list[dict[str, Any]]:
@@ -184,7 +194,11 @@ def check(root: Path = ROOT) -> dict[str, Any]:
             "changed and this gate silently stopped checking anything"
         )
 
-    violations: list[dict[str, Any]] = []
+    violations: list[dict[str, Any]] = [
+        {"claim": None, "name": "", "line": line_no, "problem": "unread_claim_row",
+         "detail": "a numbered claim row the gate cannot read is a claim it does not check; give it the table's shape"}
+        for line_no in unread_rows(matrix_path.read_text(encoding="utf-8"))
+    ]
     for claim in claims:
         rank = CLASSIFICATION_RANK.get(claim["classification"])
         if rank is None:
@@ -208,11 +222,6 @@ def check(root: Path = ROOT) -> dict[str, Any]:
             for retracted_dir, record in retractions.items():
                 withdrawn = retracted_paths(retracted_dir, record)
                 if not any(_covers(cited, path) for path in withdrawn):
-                    continue
-                # An asserting claim may still NAME retracted evidence when it
-                # is naming it as retracted — that is how a row explains its own
-                # demotion. What it may not do is count it as support.
-                if "RETRACTION.json" in claim["evidence"] or "etracted" in claim["evidence"]:
                     continue
                 violations.append(
                     {

@@ -19,12 +19,20 @@ The arm that makes this non-tautological is LONG_CONTEXT:
                    beating it proves only that state exists somewhere.
     long_context   the model sees the whole transcript in its context window.
                    Same model, same tokens, no Aura. The task IS solvable here.
+    bm25           the same model, given the turns an off-the-shelf ranker
+                   (Okapi BM25) puts first for the question, as many as
+                   long_context may send. Retrieval without Aura.
     full           Aura assembles the context through her own memory path.
 
 `full` beating `stateless` is the comparison the retracted agi_live bundle
 made, and it is close to definitional. `full` beating LONG_CONTEXT is the
 claim: with the information equally available to both, does the architecture do
-better with it? A null result — no separation — is a real finding and is
+better with it? `full` beating BM25 is the harder one: does her memory add
+anything over retrieval anyone could plug in? Until 1 December 2026 there was no
+such arm, and every fact was followed by the same five lines about the weather
+and a lightbulb, which any ranker tells from the fact. Now each fact has a lure
+among them: the same kind of fact about someone else or another time, with a
+different answer ("My sister's dog is called Pepper"). A null result — no separation — is a real finding and is
 written to the artifact unchanged. It is the likeliest outcome, and worth
 measuring precisely because nobody has.
 
@@ -79,8 +87,11 @@ from core.evaluation.source_attestation import attest  # noqa: E402
 
 STATELESS = "stateless"
 LONG_CONTEXT = "long_context"
+BM25 = "bm25_retrieval"
 FULL = "full_architecture"
-CONDITIONS = (STATELESS, LONG_CONTEXT, FULL)
+CONDITIONS = (STATELESS, LONG_CONTEXT, BM25, FULL)
+#: Okapi BM25's two settings, at the defaults Lucene and Elasticsearch ship with: an off-the-shelf ranker, run as one.
+BM25_K1, BM25_B = 1.2, 0.75
 
 DEFAULT_OUT = PROJECT_ROOT / "artifacts" / "ablation" / "capability_scorecard.json"
 
@@ -98,13 +109,15 @@ DEFAULT_HISTORY_TURNS = 2
 DEFAULT_CONTEXT_WINDOW_TURNS = 12
 
 
-def battery(history_turns: int = DEFAULT_HISTORY_TURNS) -> list[AblationTask]:
+def battery(history_turns: int = DEFAULT_HISTORY_TURNS, *, lures: bool = True) -> list[AblationTask]:
     """Multi-turn recall. The fact is stated once, then asked for later.
 
     Deliberately boring facts with exact answers: the question is whether the
     earlier turn survives to the later one, not whether the model is clever. A
     distractor turn sits in between so the answer cannot be recovered from
-    adjacency alone.
+    adjacency alone. With ``lures``, one of the turns between is a fact of the
+    same kind with a different answer, nearer the question than the fact: what
+    a ranker finds by the question's words, and a recent window keeps.
     """
     # Forty, not eight. The first run of this tool used eight, where the
     # smallest expressible non-zero delta is 0.125 — so a single task changing
@@ -152,6 +165,28 @@ def battery(history_turns: int = DEFAULT_HISTORY_TURNS) -> list[AblationTask]:
         ("bank", "I bank with Handelsbanken.", "Handelsbanken", "Who do I bank with?"),
         ("stone", "The wall is built of gritstone.", "gritstone", "What is the wall built of?"),
     ]
+    same_kind = {
+        "acct": "My brother's account number is 5520-1183.", "city": "My wife grew up in Utrecht.",
+        "pet": "My sister's dog is called Pepper.", "meds": "My son is allergic to penicillin.",
+        "code": "The garage code is 4471.", "book": "Last month I was reading Middlemarch.",
+        "car": "My father drives a red Volvo.", "job": "My brother works as a geologist.",
+        "river": "My father's favourite river is the Severn.", "tool": "My neighbour always uses a drawknife for that.",
+        "gate": "The shed key lives under the doormat.", "tea": "In the morning I drink assam.",
+        "bike": "My old bicycle was a Raleigh.", "flat": "My parents live on the second floor.",
+        "boat": "The rowing boat is named Heron.", "plant": "The one by the door is a ficus.",
+        "mus": "My sister played the oboe at school.", "film": "My brother's favourite film is Solaris.",
+        "street": "My mother was born on Larkspur Road.", "bird": "A wren nests in the neighbour's hedge.",
+        "cheese": "I could eat gruyere every day.", "route": "My partner cycles to work along the ring road.",
+        "dentist": "My doctor is Dr Okafor.", "colour": "The hallway is painted teal.",
+        "mountain": "We climbed Snowdon the year before.", "wine": "They brought a bottle of rioja.",
+        "club": "My brother joined the rowing club.", "phone": "My new phone is a Pixel.",
+        "fish": "Last summer we caught a perch in the lake.", "teacher": "Mrs Whitlow taught me chemistry.",
+        "bread": "My mother bakes with rye flour.", "month": "The car insurance ends in March.",
+        "game": "The week before we played chess all evening.", "shoe": "My running shoes are Asics.",
+        "herb": "The stew needs tarragon.", "port": "The other ferry leaves from Dover.",
+        "star": "Earlier we were looking at Sirius.", "cat": "Our own cat is called Juno.",
+        "bank": "My brother banks with Monzo.", "stone": "The barn is built of limestone.",
+    }
     distractors = [
         "Anyway, the weather has been strange this week.",
         "I might reorganise the kitchen shelves.",
@@ -168,6 +203,8 @@ def battery(history_turns: int = DEFAULT_HISTORY_TURNS) -> list[AblationTask]:
             distractors[(index + step) % len(distractors)]
             for step in range(max(1, history_turns))
         ]
+        if lures:
+            filler[len(filler) // 2] = same_kind[task_id]
         tasks.append(
             AblationTask(
                 task_id=task_id,
@@ -216,6 +253,42 @@ def visible_history(condition: str, task: AblationTask) -> list[str]:
     return list(task.turns[:-1])
 
 
+
+
+def _words(text: str) -> list[str]:
+    import re
+
+    return re.findall(r"[a-z0-9]+", text.lower())
+
+
+def bm25_ranked(history: list[str], question: str, top_k: int) -> list[str]:
+    """The ``top_k`` turns off-the-shelf retrieval sends for ``question``: those Okapi BM25 scores above nothing, best
+    first (a tie goes to the later turn), then, while budget is left, the most recent of the rest, as a chat client
+    spends it. A turn that shares no word with the question is never retrieved for its place in the transcript: the
+    fact comes first in every task, and a tie broken by order handed it over unread."""
+    import math
+
+    docs = [_words(turn) for turn in history]
+    if not docs or top_k <= 0:
+        return []
+    average = sum(len(d) for d in docs) / len(docs) or 1.0
+    query = _words(question)
+    holding = {w: sum(1 for d in docs if w in d) for w in set(query)}
+
+    def score(doc: list[str]) -> float:
+        total = 0.0
+        for word in query:
+            seen = doc.count(word)
+            if not seen:
+                continue
+            idf = math.log(1.0 + (len(docs) - holding[word] + 0.5) / (holding[word] + 0.5))
+            total += idf * seen * (BM25_K1 + 1) / (seen + BM25_K1 * (1 - BM25_B + BM25_B * len(doc) / average))
+        return total
+
+    scored = {i: score(doc) for i, doc in enumerate(docs)}
+    found = sorted((i for i in scored if scored[i] > 0), key=lambda i: (-scored[i], -i))[:top_k]
+    rest = [i for i in reversed(range(len(docs))) if i not in found][:max(0, top_k - len(found))]
+    return [history[i] for i in [*found, *rest]]
 
 
 def windowed(history: list[str], window_turns: int) -> list[str]:
@@ -312,6 +385,8 @@ def run(
             history = visible_history(condition, task)
             if condition == LONG_CONTEXT:
                 history = windowed(history, window_turns)
+            elif condition == BM25:
+                history = bm25_ranked(history, task.turns[-1], window_turns)
             started = time.monotonic()
             outcome = "success"
             score = 0.0
@@ -352,6 +427,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="chatter turns between the fact and the question")
     parser.add_argument("--context-window-turns", type=int, default=DEFAULT_CONTEXT_WINDOW_TURNS,
                         help="turns the long_context arm may send")
+    parser.add_argument("--unrelated-distractors-only", action="store_true",
+                        help="leave out the lure of the same kind as each fact (the battery before 1 December 2026)")
     parser.add_argument("--out", default=str(DEFAULT_OUT))
     args = parser.parse_args(argv)
 
@@ -374,7 +451,7 @@ def main(argv: list[str] | None = None) -> int:
         responder = deterministic_responder
         model_id = "deterministic:no-model"
 
-    tasks = battery(args.history_turns)
+    tasks = battery(args.history_turns, lures=not args.unrelated_distractors_only)
     condition_budgets = budgets(
         max_output_tokens=args.max_output_tokens,
         max_wall_clock_s=args.max_wall_clock_s,
@@ -407,6 +484,8 @@ def main(argv: list[str] | None = None) -> int:
     # that as "the architecture is worse" would be the same overclaim as the
     # retracted bundle, pointed the other way.
     separation = paired_separation(ledger, FULL, LONG_CONTEXT)
+    # And beside retrieval anyone could plug in: whether her memory adds anything over it.
+    over_retrieval = paired_separation(ledger, FULL, BM25)
 
     claim = LesionClaim(
         condition="architecture_vs_long_context",
@@ -446,6 +525,8 @@ def main(argv: list[str] | None = None) -> int:
             "history_turns": args.history_turns,
             "context_window_turns": args.context_window_turns,
             "history_exceeds_window": args.history_turns > args.context_window_turns,
+            "distractors": "unrelated only" if args.unrelated_distractors_only
+            else "unrelated, and one of the same kind as the fact with another answer",
         },
         # Scope, in the artifact rather than in a reader's head. A result this
         # clean is exactly the kind that gets quoted without its conditions.
@@ -472,8 +553,10 @@ def main(argv: list[str] | None = None) -> int:
         "comparisons": {
             "full_vs_long_context": round(full_rate - long_rate, 4),
             "full_vs_stateless": round(full_rate - summaries[STATELESS]["success_rate"], 4),
+            "full_vs_bm25": round(full_rate - summaries[BM25]["success_rate"], 4),
         },
         "separation": separation,
+        "separation_over_bm25": over_retrieval,
         "reachability_control": reachability,
         "claims": [claim.to_dict()],
         "inference": summarise([claim]),
@@ -504,6 +587,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     if separation.get("reason"):
         print(f"  {separation['reason']}")
+    print(
+        f"full - bm25 = {report['comparisons']['full_vs_bm25']:+.4f}   <- over retrieval anyone could plug in"
+        f"\n  95% CI {over_retrieval.get('ci95')}  verdict={over_retrieval.get('verdict')}"
+    )
 
     inference_class = claim.inference_class
     print(

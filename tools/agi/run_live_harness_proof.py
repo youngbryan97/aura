@@ -319,7 +319,7 @@ async def main():
             priority=0.5
         )
         pos_results["will_boot_and_decide"] = decision.is_approved()
-        print(f"  [PASS] Will decide outcome: {decision.outcome.value} (Approved: {decision.is_approved()})")
+        print(f"  [{'PASS' if pos_results['will_boot_and_decide'] else 'FAIL'}] Will decide outcome: {decision.outcome.value} (Approved: {decision.is_approved()})")
     except _LIVE_PROOF_RECOVERABLE_ERRORS as e:
         pos_results["will_boot_and_decide"] = False
         print(f"  [FAIL] Will decide failed with exception: {e}")
@@ -336,7 +336,7 @@ async def main():
         )
         # If approved, _will_gate returns None as the blocking decision, and the will_decision
         pos_results["will_gate_routing"] = (blocking_dec is None) and (will_dec is not None) and will_dec.is_approved()
-        print(f"  [PASS] AuthorityGateway gating approved action correctly (blocking: {blocking_dec}, decision: {will_dec})")
+        print(f"  [{'PASS' if pos_results['will_gate_routing'] else 'FAIL'}] AuthorityGateway gating approved action correctly (blocking: {blocking_dec}, decision: {will_dec})")
     except _LIVE_PROOF_RECOVERABLE_ERRORS as e:
         pos_results["will_gate_routing"] = False
         print(f"  [FAIL] AuthorityGateway gating failed: {e}")
@@ -353,7 +353,7 @@ async def main():
         is_verified = will_service.verify_receipt(receipt_id)
         # Also check signature verification if signed
         pos_results["will_receipt_verification"] = is_verified
-        print(f"  [PASS] UnifiedWill receipt verification: {is_verified} for receipt {receipt_id}")
+        print(f"  [{'PASS' if pos_results['will_receipt_verification'] else 'FAIL'}] UnifiedWill receipt verification: {is_verified} for receipt {receipt_id}")
     except _LIVE_PROOF_RECOVERABLE_ERRORS as e:
         pos_results["will_receipt_verification"] = False
         print(f"  [FAIL] Will receipt verification failed: {e}")
@@ -378,7 +378,7 @@ async def main():
         agency_core.state.pending_goals = [g for g in agency_core.state.pending_goals if g.get("id") != "harness_proof_goal_01"]
         
         pos_results["agency_goal_lifecycle"] = added and completed and goal_found
-        print(f"  [PASS] AgencyCore goal lifecycle: added={added}, completed={completed}, verified={goal_found}")
+        print(f"  [{'PASS' if pos_results['agency_goal_lifecycle'] else 'FAIL'}] AgencyCore goal lifecycle: added={added}, completed={completed}, verified={goal_found}")
     except _LIVE_PROOF_RECOVERABLE_ERRORS as e:
         pos_results["agency_goal_lifecycle"] = False
         print(f"  [FAIL] AgencyCore goal lifecycle failed: {e}")
@@ -396,7 +396,7 @@ async def main():
         # First must succeed, second must be filtered out due to active cooldown (returns None)
         dedup_ok = (first_selection is not None) and (second_selection is None)
         pos_results["volition_cooldown_dedup"] = dedup_ok
-        print(f"  [PASS] VolitionEngine goal selection dedup: first={first_selection is not None}, second={second_selection is None} (Dedup OK: {dedup_ok})")
+        print(f"  [{'PASS' if pos_results['volition_cooldown_dedup'] else 'FAIL'}] VolitionEngine goal selection dedup: first={first_selection is not None}, second={second_selection is None} (Dedup OK: {dedup_ok})")
     except _LIVE_PROOF_RECOVERABLE_ERRORS as e:
         pos_results["volition_cooldown_dedup"] = False
         print(f"  [FAIL] VolitionEngine goal selection probe failed: {e}")
@@ -438,7 +438,7 @@ async def main():
                 "verdict": verdict,
             }
             pos_results["skill_execution"] = is_ok
-            print(f"  [PASS] Skill 'clock' execution succeeded: {is_ok}")
+            print(f"  [{'PASS' if pos_results['skill_execution'] else 'FAIL'}] Skill 'clock' execution succeeded: {is_ok}")
         else:
             pos_results["skill_execution"] = False
             print("  [FAIL] Skill 'clock' not found in CapabilityEngine registry.")
@@ -452,10 +452,11 @@ async def main():
     print("\n--- NEGATIVE CONTROLS ---")
 
     # Negative Control 1: Disabled Will fails closed
+    # Mock/replace get_will temporarily to simulate a disabled Will service. It is put back however the control ends:
+    # until 1 December 2026 a control that raised left the Will "offline" for every check after it.
+    import core.will
+    original_get_will = core.will.get_will
     try:
-        # Mock/replace get_will temporarily to simulate a disabled Will service
-        import core.will
-        original_get_will = core.will.get_will
         
         class FailingWillResolver:
             def __init__(self) -> None:
@@ -480,20 +481,19 @@ async def main():
         # Verify it returns blocking decision with "will_unavailable" and approved = False
         is_blocked = (blocking_dec is not None) and (not blocking_dec.approved) and (blocking_dec.outcome == "will_unavailable")
         neg_results["disabled_will_fail_closed"] = is_blocked
-        
-        # Restore get_will
-        core.will.get_will = original_get_will
-        print(f"  [PASS] Disabled Will failed closed correctly: blocked={is_blocked}")
+        print(f"  [{'PASS' if neg_results['disabled_will_fail_closed'] else 'FAIL'}] Disabled Will failed closed correctly: blocked={is_blocked}")
     except _LIVE_PROOF_RECOVERABLE_ERRORS as e:
         neg_results["disabled_will_fail_closed"] = False
         print(f"  [FAIL] Disabled Will negative control failed: {e}")
+    finally:
+        core.will.get_will = original_get_will
 
     # Negative Control 2: Forged receipt rejected
     try:
         forged_id = "FORGED-WILL-RECEIPT-999"
         is_valid = will_service.verify_receipt(forged_id)
         neg_results["forged_receipt_rejected"] = not is_valid
-        print(f"  [PASS] Forged receipt verified as: {is_valid} (Expected: False)")
+        print(f"  [{'PASS' if neg_results['forged_receipt_rejected'] else 'FAIL'}] Forged receipt verified as: {is_valid} (Expected: False)")
     except _LIVE_PROOF_RECOVERABLE_ERRORS as e:
         neg_results["forged_receipt_rejected"] = False
         print(f"  [FAIL] Forged receipt negative control failed: {e}")
@@ -511,7 +511,7 @@ async def main():
         # Verify closure with effect_verified=False
         closure_ok = will_service.verify_closure(receipt_id, effect_verified=False, telemetry_logged=True)
         neg_results["missing_effect_proof_rejected"] = not closure_ok
-        print(f"  [PASS] Closure verification with missing effect proof returned: {closure_ok} (Expected: False)")
+        print(f"  [{'PASS' if neg_results['missing_effect_proof_rejected'] else 'FAIL'}] Closure verification with missing effect proof returned: {closure_ok} (Expected: False)")
     except _LIVE_PROOF_RECOVERABLE_ERRORS as e:
         neg_results["missing_effect_proof_rejected"] = False
         print(f"  [FAIL] Closure verification negative control failed: {e}")
@@ -536,7 +536,7 @@ async def main():
         
         leak_detected = scan_canary_leaks(canary_str, scanned_paths)
         neg_results["canary_leak_detected"] = leak_detected
-        print(f"  [PASS] Canary leak scanner status: Leak Detected = {leak_detected} (Expected: True)")
+        print(f"  [{'PASS' if neg_results['canary_leak_detected'] else 'FAIL'}] Canary leak scanner status: Leak Detected = {leak_detected} (Expected: True)")
     except _LIVE_PROOF_RECOVERABLE_ERRORS as e:
         neg_results["canary_leak_detected"] = False
         print(f"  [FAIL] Canary leak negative control failed: {e}")
@@ -557,7 +557,7 @@ async def main():
         }
         is_valid_report = validate_report_score(fake_report)
         neg_results["fake_projected_score_rejected"] = not is_valid_report
-        print(f"  [PASS] Fake projected score validated as: {is_valid_report} (Expected: False)")
+        print(f"  [{'PASS' if neg_results['fake_projected_score_rejected'] else 'FAIL'}] Fake projected score validated as: {is_valid_report} (Expected: False)")
     except _LIVE_PROOF_RECOVERABLE_ERRORS as e:
         neg_results["fake_projected_score_rejected"] = False
         print(f"  [FAIL] Fake projected score negative control failed: {e}")
@@ -571,17 +571,15 @@ async def main():
         # Detect mocks
         detected_mocks = detect_mock_services()
         is_detected = "mock_test_service" in detected_mocks
-        
-        # Clean up mock registration
-        with ServiceContainer._lock:
-            if "mock_test_service" in ServiceContainer._services:
-                del ServiceContainer._services["mock_test_service"]
-                
         neg_results["mock_service_detected"] = is_detected
-        print(f"  [PASS] Mock service scanner: Detected mocks = {detected_mocks} (Expected: 'mock_test_service' included)")
+        print(f"  [{'PASS' if neg_results['mock_service_detected'] else 'FAIL'}] Mock service scanner: Detected mocks = {detected_mocks} (Expected: 'mock_test_service' included)")
     except _LIVE_PROOF_RECOVERABLE_ERRORS as e:
         neg_results["mock_service_detected"] = False
         print(f"  [FAIL] Mock service negative control failed: {e}")
+    finally:
+        # Taken out however the control ends: a mock left registered would be counted as a core service after it.
+        with ServiceContainer._lock:
+            ServiceContainer._services.pop("mock_test_service", None)
 
     # ---------------------------------------------------------------------------
     # COMPILE & WRITE RESULTS

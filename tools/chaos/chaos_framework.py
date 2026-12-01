@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import logging
 import random
+import sys
 import threading
 import time
 from abc import ABC, abstractmethod
@@ -263,7 +264,10 @@ class ChaosFramework:
 
         metrics_before: dict[str, Any] = {}
         metrics_after: dict[str, Any] = {}
-        t0 = time.time()
+        t0 = time.monotonic()
+        # Bound before anything can raise: an exception outside the guarded set must reach the caller as itself, not
+        # as an unbound name in the ``finally`` below (until 1 December 2026 it was masked by UnboundLocalError).
+        result: ExperimentResult | None = None
 
         try:
             # 1. Baseline metrics
@@ -286,7 +290,7 @@ class ChaosFramework:
                 except _GUARDED_CALLABLE_ERRORS as exc:
                     logger.error("Failed to collect post-fault metrics: %s", exc)
 
-            duration = time.time() - t0
+            duration = time.monotonic() - t0
 
             # 5. Revert (in finally below)
 
@@ -314,7 +318,7 @@ class ChaosFramework:
             )
 
         except _GUARDED_CALLABLE_ERRORS as exc:
-            duration = time.time() - t0
+            duration = time.monotonic() - t0
             result = ExperimentResult(
                 experiment_name=experiment.name,
                 status=ExperimentStatus.ERROR,
@@ -323,11 +327,24 @@ class ChaosFramework:
                 error=str(exc),
             )
         finally:
-            # ALWAYS revert the fault
+            escaping = sys.exc_info()[1]
+            if result is None:
+                # Something outside the guarded set is on its way out: it is recorded as what ended the run, and goes
+                # on to the caller.
+                result = ExperimentResult(
+                    experiment_name=experiment.name,
+                    status=ExperimentStatus.ERROR,
+                    hypothesis=experiment.hypothesis,
+                    duration_s=time.monotonic() - t0,
+                    error=f"escaped: {type(escaping).__name__}: {escaping}" if escaping else "ended without a result",
+                )
+            # ALWAYS revert the fault. A fault left in place is no pass, whatever the criteria said.
             try:
                 experiment.fault.revert()
             except _GUARDED_CALLABLE_ERRORS as revert_exc:
                 logger.critical("FAILED TO REVERT CHAOS FAULT: %s", revert_exc)
+                result.status = ExperimentStatus.ERROR
+                result.error = "; ".join(p for p in (result.error, f"fault not reverted: {revert_exc}") if p)
 
             with self._lock:
                 self._running = False

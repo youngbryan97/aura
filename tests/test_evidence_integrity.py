@@ -103,6 +103,38 @@ def test_an_asserting_claim_citing_retracted_evidence_is_rejected(tmp_path):
     assert violation["artifact"] == "artifacts/current/agi_live"
 
 
+def test_an_asserting_claim_that_calls_its_evidence_retracted_is_still_rejected(tmp_path):
+    """A row that names its evidence as retracted and keeps its standing is claim 14 again in other words.
+
+    Until 1 December 2026 a row whose evidence cell held the word "retracted", or "RETRACTION.json", was passed over:
+    an asserting claim could cite a withdrawn bundle by saying it was withdrawn. A row that explains its own demotion
+    is below the asserting floor, and is not checked at all.
+    """
+    _write_retraction(tmp_path, "artifacts/current/agi_live")
+    for evidence in ("`artifacts/current/agi_live/` (retracted), receipt coverage",
+                     "`artifacts/current/agi_live/` and its RETRACTION.json"):
+        _write_matrix(tmp_path, f"| **14. AGI-Candidate** | `locally demonstrated` | {evidence} |\n")
+        report = check(tmp_path)
+        assert report["passed"] is False, evidence
+        assert [v["problem"] for v in report["violations"]] == ["asserting_claim_cites_retracted_evidence"]
+
+
+def test_a_retracted_path_written_plainly_or_in_a_link_is_still_a_citation(tmp_path):
+    _write_retraction(tmp_path, "artifacts/current/agi_live")
+    for evidence in ("artifacts/current/agi_live/ and receipt coverage",
+                     "[the live run](artifacts/current/agi_live/summary.json)"):
+        _write_matrix(tmp_path, f"| **14. AGI-Candidate** | `locally demonstrated` | {evidence} |\n")
+        assert check(tmp_path)["passed"] is False, evidence
+
+
+def test_a_numbered_claim_row_the_gate_cannot_read_is_reported(tmp_path):
+    _write_matrix(tmp_path, "| **13. Something** | `locally demonstrated` | fine |\n"
+                            "| **14. AGI-Candidate** | locally demonstrated | `artifacts/current/agi_live/` |\n")
+    report = check(tmp_path)
+    assert report["passed"] is False
+    assert [v["problem"] for v in report["violations"]] == ["unread_claim_row"]
+
+
 def test_a_not_proven_claim_may_cite_retracted_evidence(tmp_path):
     """Demotion is the fix, so the demoted row must be allowed to explain itself.
 

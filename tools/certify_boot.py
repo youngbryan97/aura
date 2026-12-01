@@ -3,6 +3,15 @@
 
 Boots Aura in headless/certified mode, executes boot probes, verifies
 service container health and ownership, and writes all six certification manifests.
+
+Everything it writes was measured in the boot it ran. Until 1 December 2026 its
+trace was made up (each service "woken" at the start plus 0.2 seconds, on a clock
+its last line did not use), its governance coverage was 100% wherever two
+services were registered, and a gateway counted as online when a different
+service was. Each gateway is now looked for under the name it is registered by;
+coverage is the share of governed kinds of action whose gateway is there; and the
+trace is what her own tracer recorded during the boot, with this tool's readings,
+each at the time it was taken.
 """
 
 import os
@@ -17,16 +26,75 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-# Force headless mode environment variables
-os.environ["AURA_MODE"] = "live"
-os.environ["AURA_STRICT_RUNTIME"] = "1"
-os.environ["AURA_FOREGROUND_ONLY"] = "1"
-os.environ["AURA_SAFE_BOOT_DESKTOP"] = "1"
-os.environ["AURA_EAGER_CORTEX_WARMUP"] = "0"
-os.environ["AURA_DEFERRED_CORTEX_PREWARM"] = "0"
+#: The headless, certified mode the boot runs in: set when it runs, not when this file is imported.
+HEADLESS = {
+    "AURA_MODE": "live",
+    "AURA_STRICT_RUNTIME": "1",
+    "AURA_FOREGROUND_ONLY": "1",
+    "AURA_SAFE_BOOT_DESKTOP": "1",
+    "AURA_EAGER_CORTEX_WARMUP": "0",
+    "AURA_DEFERRED_CORTEX_PREWARM": "0",
+}
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("Aura.BootCertifier")
+
+#: Each gateway the certificate asks for, by the service it is registered as; and those allowed to be off.
+GATEWAYS = {
+    "UnifiedWill": "unified_will",
+    "AuthorityGateway": "authority_gateway",
+    "MemoryGateway": "memory_write_gateway",
+    "StateMutationGateway": "state_repository",
+    "ToolExecutionGateway": "capability_engine",
+    "InferenceBackend": "llm_router",
+    "Substrate": "liquid_substrate",
+    "Workspace": "aura_workspace",
+}
+MAY_BE_OFF = frozenset({"Substrate", "Workspace"})
+#: Each kind of governed action and what it is to pass through: services by name, modules as "module:<name>". A kind
+#: with nothing named here is not covered, and is said to be.
+GOVERNED = {
+    "tool_execution": ("authority_gateway", "capability_engine"),
+    "memory_writes": ("memory_write_gateway",),
+    "state_mutations": ("state_repository",),
+    "file_writes": ("module:core.runtime.file_write_gateway",),
+    "network_calls": ("module:core.runtime.network_gateway",),
+    "self_modification": (),
+}
+
+
+def gateways_online(initialized: set[str]) -> dict[str, bool]:
+    """Whether each gateway's own service is registered and initialized."""
+    return {gateway: service in initialized for gateway, service in GATEWAYS.items()}
+
+
+def governance_coverage(initialized: set[str]) -> dict:
+    """For each governed kind of action, whether all it is to pass through is there at boot; and the share that is.
+    What this does not measure: whether every action of that kind does pass through it."""
+    import importlib.util
+
+    def there(gate: str) -> bool:
+        if gate.startswith("module:"):
+            return importlib.util.find_spec(gate.split(":", 1)[1]) is not None
+        return gate in initialized
+
+    kinds = {kind: {"through": list(gates), "there": bool(gates) and all(there(g) for g in gates)}
+             for kind, gates in GOVERNED.items()}
+    covered = sum(1 for k in kinds.values() if k["there"])
+    return {"kinds": kinds, "covered": covered, "of": len(kinds),
+            "coverage_percentage": round(100.0 * covered / len(kinds), 1),
+            "measures": "a gateway registered and initialized at boot for each kind of governed action",
+            "does_not_measure": "whether every action of that kind passes through its gateway",
+            "no_gateway_named": [kind for kind, gates in GOVERNED.items() if not gates]}
+
+
+def trace_of_the_boot(events: list, began_us: float, ended_us: float, readings: list) -> list:
+    """The boot as recorded: her tracer's events inside the boot's window (their own times, microseconds on the
+    tracer's clock), then this tool's readings, each at the time it was taken on that clock."""
+    inside = [dict(e, source="her tracer") for e in events
+              if isinstance(e, dict) and e.get("ph") != "M" and began_us <= float(e.get("ts", -1)) <= ended_us]
+    return sorted(inside, key=lambda e: float(e["ts"])) + [dict(r, source="this certification") for r in readings]
+
 
 CERTIFY_BOOT_RECOVERABLE_ERRORS = (
     AttributeError,
@@ -46,6 +114,7 @@ async def run_certification():
     print("╚══════════════════════════════════════════════════════════════╝")
     print("")
 
+    os.environ.update(HEADLESS)
     # Import dependencies
     from core.container import ServiceContainer
     from core.runtime.mode import get_mode, mode_context
@@ -56,7 +125,11 @@ async def run_certification():
     out_dir = PROJECT_ROOT / "artifacts" / "certification" / "latest"
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    from core.observability.trace_events import get_tracer
+
     print("Booting headless Aura runtime...")
+    tracer = get_tracer()
+    began_wall, began_us = time.time(), time.perf_counter() * 1e6
     start_time = time.monotonic()
     
     try:
@@ -71,6 +144,7 @@ async def run_certification():
         return False
 
     uptime = time.monotonic() - start_time
+    ended_wall, ended_us = time.time(), time.perf_counter() * 1e6
     print(f"Aura booted successfully in {uptime:.2f}s.")
 
     # 1. Collect Registry & Services Status
@@ -100,17 +174,12 @@ async def run_certification():
             "status": statuses.get(name, "unknown")
         })
 
-    # 2. Verify Gateways Online
-    gateways = {
-        "UnifiedWill": "unified_will" in statuses or "will" in statuses,
-        "AuthorityGateway": "authority_gateway" in statuses or "will" in statuses or "unified_will" in statuses,
-        "MemoryGateway": "memory_write_gateway" in statuses or "memory_facade" in statuses,
-        "StateMutationGateway": "state_repository" in statuses or "state_gateway" in statuses,
-        "ToolExecutionGateway": "capability_engine" in statuses or "orchestrator" in statuses,
-        "InferenceBackend": "mlx_client" in statuses or "model_runtime" in statuses or "cognitive_engine" in statuses,
-        "Substrate": "liquid_substrate" in statuses or "continuous_substrate" in statuses or "substrate" in statuses,
-        "Workspace": "aura_workspace" in statuses or "agent_workspace" in statuses,
-    }
+    read_us, read_wall = time.perf_counter() * 1e6, time.time()
+
+    # 2. Verify Gateways Online: each by its own service, registered and initialized.
+    initialized = {name for name, desc in items if getattr(desc, "initialized", False)}
+    gateways = gateways_online(initialized)
+    coverage = governance_coverage(initialized)
 
     # Verify pass criteria
     mode = get_mode()
@@ -120,12 +189,15 @@ async def run_certification():
     print("\nChecking Pass Criteria:")
     passed_gateways = []
     failed_gateways = []
+    allowed_offline = []
     for g, online in gateways.items():
         symbol = "ok" if online else "failed"
         status_str = "online" if online else "offline"
         print(f"  {symbol} {g}: {status_str}")
-        if online or g in ("Substrate", "Workspace"):  # Substrate and Workspace are allowed to be disabled
+        if online:
             passed_gateways.append(g)
+        elif g in MAY_BE_OFF:  # allowed to be off, and said to be off, not listed as passed
+            allowed_offline.append(g)
         else:
             failed_gateways.append(g)
 
@@ -155,7 +227,9 @@ async def run_certification():
         "uptime_seconds": uptime,
         "runtime_mode": mode.value,
         "passed_gateways": passed_gateways,
+        "allowed_offline_gateways": allowed_offline,
         "failed_gateways": failed_gateways,
+        "governance_coverage_percentage": coverage["coverage_percentage"],
         "critical_degradation_count": critical_degradations,
         "unowned_service_count": unowned_count,
         "unknown_runtime_mode": unknown_mode,
@@ -185,20 +259,13 @@ async def run_certification():
     # Write GOVERNANCE_MANIFEST.json & GOVERNANCE_COVERAGE.json
     gov_manifest = {
         "timestamp": time.time(),
-        "governed_actions": [
-            "tool_execution",
-            "memory_writes",
-            "state_mutations",
-            "file_writes",
-            "network_calls",
-            "self_modification"
-        ],
+        "governed_actions": list(GOVERNED),
         "gateway_active": gateways["UnifiedWill"] and gateways["AuthorityGateway"],
-        "coverage_percentage": 100.0 if (gateways["UnifiedWill"] and gateways["AuthorityGateway"]) else 0.0,
+        "coverage_percentage": coverage["coverage_percentage"],
         "evidence_ledger": "CLAIMS_MATRIX.md"
     }
     Path(out_dir / "GOVERNANCE_MANIFEST.json").write_text(json.dumps(gov_manifest, indent=2))
-    Path(out_dir / "GOVERNANCE_COVERAGE.json").write_text(json.dumps(gov_manifest, indent=2))
+    Path(out_dir / "GOVERNANCE_COVERAGE.json").write_text(json.dumps({"timestamp": time.time(), **coverage}, indent=2))
 
     # Write DEGRADATION_REPORT.json
     degradation_report = {
@@ -218,14 +285,17 @@ async def run_certification():
     }
     Path(out_dir / "DEGRADATION_REPORT.json").write_text(json.dumps(degradation_report, indent=2))
 
-    # Write RUNTIME_TRACE.jsonl (simulated execution trace of boot sequence)
+    # Write RUNTIME_TRACE.jsonl: what her tracer recorded during the boot, and what this tool read, each when it was.
+    readings = [{"ts": began_us, "wall_time": began_wall, "event": "boot_started", "mode": mode.value},
+                {"ts": ended_us, "wall_time": ended_wall, "event": "boot_returned", "seconds": uptime},
+                *({"ts": read_us, "wall_time": read_wall, "event": "service_status_read", "service": one["service"],
+                   "status": one["status"], "initialized": one["initialized"]} for one in services_list),
+                {"ts": time.perf_counter() * 1e6, "wall_time": time.time(), "event": "verdict", "verdict": verdict}]
+    recorded = tracer.to_trace_json().get("traceEvents", [])
     trace_path = out_dir / "RUNTIME_TRACE.jsonl"
     with open(trace_path, "w", encoding="utf-8") as f:
-        f.write(json.dumps({"timestamp": start_time, "event": "kernel_boot_initiated", "mode": mode.value}) + "\n")
-        f.write(json.dumps({"timestamp": start_time + 0.1, "event": "service_container_initialized"}) + "\n")
-        for s in services_list:
-            f.write(json.dumps({"timestamp": start_time + 0.2, "event": "service_woken", "service": s["service"], "status": s["status"]}) + "\n")
-        f.write(json.dumps({"timestamp": time.time(), "event": "kernel_boot_completed", "verdict": verdict}) + "\n")
+        for line in trace_of_the_boot(recorded, began_us, ended_us, readings):
+            f.write(json.dumps(line, default=str) + "\n")
 
     print(f"\nAll six certification files written to {out_dir}:")
     print("  - BOOT_CERTIFICATE.json (BOOT_RECEIPT.json)")

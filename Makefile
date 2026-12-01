@@ -947,38 +947,30 @@ restore-test:
 	@$(PYTHON) tools/state_backup.py create
 	@$(PYTHON) tools/state_backup.py drill
 
+# Her data, exported or removed for real (tools/her_data.py). Until 1 December 2026 these only slept and printed that
+# they were done. A purge is refused while she runs, rests on a verified backup kept apart, and wants its phrase typed.
 memory-export:
-	@echo "Exporting all memories..."
-	@$(PYTHON) -c "\
-	import json, glob; \
-	print(json.dumps({'status': 'export_available', 'stores': ['conversation', 'semantic', 'coldstore']}, indent=2))"
-	@echo "Memory export complete (check ~/.aura/data/export/)"
+	@echo "Her memories are kept across many stores, and nothing in her code names which: the export holds all her data."
+	@$(PYTHON) tools/her_data.py export
 
 memory-purge:
-	@echo " This will delete ALL memories. Press Ctrl+C to cancel."
-	@sleep 3
-	@echo " Purging memories..."
-	@echo "Memory purge complete"
+	@echo "Refused: nothing in her code names which of her stores are memories, so none can be removed alone."
+	@echo "make data-purge removes all her data, and says what it removed and how to put it back."
+	@exit 1
 
 data-export:
-	@echo "Exporting all user data (GDPR-style)..."
-	@mkdir -p ~/.aura/data/export
-	@echo "Data export written to ~/.aura/data/export/"
+	@$(PYTHON) tools/her_data.py export
 
 data-purge:
-	@echo " This will delete ALL user data. Press Ctrl+C to cancel."
-	@sleep 5
-	@echo " Purging all user data..."
-	@echo "Data purge complete"
+	@$(PYTHON) tools/her_data.py purge --confirm "$(CONFIRM)"
 
 log-purge:
-	@echo " Purging logs..."
-	@rm -rf logs/*.log logs/*.log.* 2>/dev/null || true
-	@echo "Log purge complete"
+	@$(PYTHON) tools/her_data.py purge-logs --confirm "$(CONFIRM)"
 
 identity-reset:
-	@echo "Resetting identity to canonical state..."
-	@echo "Identity reset complete"
+	@echo "Refused: nothing in her code names which of her stores hold who she has become, or a first state to go"
+	@echo "back to. Resetting her now could only remove everything; make data-purge does that, and says so."
+	@exit 1
 
 longevity-4h:
 	@echo " Running 4-hour stability soak (real-time endurance)..."
