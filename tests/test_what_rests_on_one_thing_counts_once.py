@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import random
+import re
 from pathlib import Path
 
 import pytest
@@ -102,18 +103,22 @@ def _asks_her_model(node: ast.AST) -> bool:
 
 
 def test_everything_that_answers_by_asking_her_model_says_so():
-    found = {}
+    found, seen, written = {}, 0, 0
     for path in sorted((ROOT / "core").rglob("*.py")):
         text = path.read_text(encoding="utf-8")
         if "@answers(" not in text:
             continue
+        written += len(re.findall(r"^\s*@answers\(", text, re.MULTILINE))
         for node in ast.walk(ast.parse(text)):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 for mark in node.decorator_list:
                     if isinstance(mark, ast.Call) and getattr(mark.func, "id", "") == "answers":
+                        seen += 1
                         said = next((ast.unparse(k.value) for k in mark.keywords if k.arg == "rests_on"), "")
                         found[f"{path.stem}.{node.name}"] = (_asks_her_model(node), "HER_MODEL" in said)
-    assert len(found) >= 16
+    # Each that is written was looked at, however few there come to be: each time her model is taken out of a decision
+    # there is one fewer. This asked for at least 16 until two were taken out on 30 November and 1 December 2026.
+    assert seen == written > 0
     assert [name for name, (asks, says) in found.items() if asks and not says] == []
     # These hold what her model said earlier, so nothing in them shows that it did.
     assert found["how_she_goes_about_it.planned"] == (False, True) and found["asking_her_sources.what_she_was_told"] == (False, True)
