@@ -183,6 +183,7 @@ from .screen_pursuit_surface import (
     goal_reached,
     labelled_by,  # noqa: F401
     press,
+    the_end_read_as_reached,
     window_bounds,
 )
 
@@ -1241,7 +1242,7 @@ async def pursue_on_screen(
             success_when,
             region_top=region_top,
             region_bottom=region_bottom,
-        )
+        ) or the_end_read_as_reached(goal, observation)
         # Met where she is acting, or only in the furniture around it.
         #
         # A window that names its own purpose says the finishing words from

@@ -144,6 +144,11 @@ class AStep:
     is_what_it_is_for: bool = False
     again: bool = False
     words: str = ""
+    #: The whole phrase that says where ("into the cage"), the word that says how with it; every phrase of a
+    #: preposition under the step, whatever it was read as saying; and the step's verb, as its dictionary form.
+    where_said: str = ""
+    phrases: tuple[str, ...] = ()
+    verb: str = ""
 
 
 class _Reading:
@@ -437,19 +442,24 @@ def steps_asked(text: str, ways: Mapping[str, Sequence[str]] | None = None) -> l
             time_asks.append((at, f"{reading.said(opening)} {_SOMETHING_HAPPENS}" if opening
                               else reading.said(timed.subtree)))
         phrases = step["phrases"] + (_phrases(aims) if through else [])
+        part["phrases"] = tuple(reading.own(phrase.subtree) for _v, phrase, _o in phrases)
+        part["verb"] = (aims[-1] if through and aims else step["group"][-1]).lemma_.lower()
         for _verb, phrase, obj in phrases:
-            role_asks.append((at, reading.said(phrase.subtree), reading.own(obj.subtree)))
+            role_asks.append((at, reading.said(phrase.subtree), reading.own(obj.subtree), reading.own(phrase.subtree)))
         leave = step["out"] | (set() if through else step["in_purpose"])
         words = [t for verb in step["group"] for t in verb.subtree
                  if t.i not in leave and not (t.head in step["group"] and t.dep_ in _LEFT_OUT_OF_A_WAY)]
         part["words"] = reading.said(words)
         part["whole"] = reading.said([t for verb in step["group"] for t in verb.subtree if t.i not in step["out"]])
         out_steps.append(part)
-    for (at, _phrase, obj), role in zip(role_asks, _nearest([p for _at, p, _o in role_asks], ROLES), strict=False):
+    for (at, _phrase, obj, whole), role in zip(role_asks, _nearest([p for _at, p, _o, _w in role_asks], ROLES),
+                                               strict=False):
         if role == "done to":
             role = "where" if out_steps[at]["thing"] else "thing"
         if role in ("where", "using", "thing") and not out_steps[at].get(role):
             out_steps[at][role] = obj
+            if role == "where":
+                out_steps[at]["where_said"] = whole
     for (at, _clause), kind in zip(time_asks, _nearest([c for _at, c in time_asks], CLAUSES), strict=False):
         out_steps[at]["again"] = kind == "again"
         if kind == "what for":
@@ -468,5 +478,6 @@ def steps_asked(text: str, ways: Mapping[str, Sequence[str]] | None = None) -> l
         out_steps[at]["is_what_it_is_for"] = kind == "an end"
     return [AStep(act=acts[at] if at < len(acts) else "", thing=s["thing"], where=s.get("where", ""),
                   using=s.get("using", ""), when=s.get("when", ""), never=s["never"], for_what=s["for_what"],
-                  is_what_it_is_for=s["is_what_it_is_for"], again=bool(s.get("again")), words=s["words"])
+                  is_what_it_is_for=s["is_what_it_is_for"], again=bool(s.get("again")), words=s["words"],
+                  where_said=s.get("where_said", ""), phrases=s.get("phrases", ()), verb=s.get("verb", ""))
             for at, s in enumerate(out_steps)]

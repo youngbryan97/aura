@@ -324,6 +324,33 @@ def where_the_goal_shows(observation: dict[str, Any], success_when: str) -> list
     return found
 
 
+def the_end_read_as_reached(goal: str, observation: dict[str, Any]) -> bool:
+    """Whether her reading of what she was asked for says it is reached on this reading
+    (core/cognition/whether_an_end_is_reached.py): a relation between things where she found them, a count against what
+    the place counts, an end screen, or the act asked for said done. True only where it says so; where it cannot tell,
+    or says not, the words looked for decide as before."""
+    from core.cognition.a_guide_to_a_place import THE_GUIDE
+    from core.cognition.whether_an_end_is_reached import whether_reached
+
+    from .screen_step_evidence import screen_evidence
+
+    if not str(goal or "").strip():
+        return False
+    regions = screen_evidence(observation).get("regions") or []
+    parts = [str(region.get("text") or "") for region in observation.get("layout") or ()
+             if isinstance(region, dict) and str(region.get("text") or "").strip()]
+    guide = THE_GUIDE.get()
+    counters: dict[str, float] = {}
+    for label, value in dict(getattr(guide, "readouts", None) or {}).items():
+        digits = re.sub(r"[^0-9.]", "", str(value).split("/")[0])
+        if digits.replace(".", "", 1).isdigit():
+            counters[str(label)] = float(digits)
+    told = whether_reached(goal, parts=parts, regions=regions, counters=counters)
+    if told.reached:
+        logger.info("what she was asked for is read as done, by %s: %s", told.kind, told.evidence[:160])
+    return told.reached is True
+
+
 def goal_reached(
     observation: dict[str, Any],
     success_when: str,
