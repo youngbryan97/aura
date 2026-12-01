@@ -70,13 +70,6 @@ _HOW_IT_IS_WORKED = re.compile(r"^\W*(?:use|press|hold|click|tap|move) (?:the |y
 _A_TIP = re.compile(r"\b(?:tip|trick|best (?:way|to)|make sure|remember|be careful|slowly|gently|first|strategy|it helps|"
                     r"the key is|instead of|rather than|don'?t (?:waste|rush))\b", re.I)
 
-#: A sentence that sets a goal: what to do to win, or what not to let happen.
-_A_GOAL = re.compile(r"\b(?:your (?:goal|mission|job|task) is|the (?:goal|object|aim) (?:of the game )?is|try to|"
-                     r"you (?:need|have|must) to|needs? your help|help \w+(?: \w+)? (?:to )?(?:find|get|escape|save|"
-                     r"rescue|stop|reach|collect|enjoy|win|build|make|catch|trap|beat|finish)|get (?:all|as many|to the)|"
-                     r"reach|collect|"
-                     r"guide|rescue|save|escape|survive|don'?t let|before (?:time|the timer)|as (?:many|far|long) as)\b",
-                     re.I)
 #: A heading a sentence was read run into ("INSTRUCTIONS Use the arrow keys", "Winning Objective: Land safely"): the
 #: section's name, not what it says.
 _A_HEADING = re.compile(r"^\s*(?:(?:[A-Z]{3,}\s+){1,3}(?=[A-Z][a-z])|(?:[A-Z][A-Za-z]*\s+){0,2}(?i:objective|goal|controls?|"
@@ -213,6 +206,8 @@ class Guide:
     #: The place's sentences as she read them: what each asks, and its lesson as a procedure
     #: (core/cognition/reading_the_rules.py).
     rules: Rules = field(default_factory=Rules)
+    #: What reading the place's sentences beside her work changed in the guide, as lines not yet said.
+    unsaid: list[str] = field(default_factory=list)
     #: Where a test of what she built stopped: the middle of the part placed there and its size, the join to mend
     #: (core/agency/mending_what_broke.py).
     broke_at: tuple[float, float, float] | None = None
@@ -251,9 +246,11 @@ class Guide:
         self._goals_and_things_from(new)
         if source != MODEL:
             news += said_for_itself(self, [g for g in self.goals if g not in goals_before])
-            # Every passage the place shows is read for what it asks; one read before is understood at once.
+            # Every passage the place shows is read for what it asks; one read before is understood at once, and the
+            # rest beside her work. What the place says it is for is read there too.
             self.rules.hear(new if passages is None else passages)
             news += rules_read(self, self.rules.in_order())
+            self.read_beside()
         self._sections_from(new)
         if source != MODEL:
             # Names come from the place's own words and what is said of it, never from what her model supposes.
@@ -561,16 +558,26 @@ class Guide:
         del self.errands[:-8]
         return said
 
+    def read_beside(self) -> bool:
+        """Read the place's sentences not yet read, beside her work (core/cognition/reading_the_rules.py): what they
+        change here (what the place says it is for leads) kept as lines to say. Whether set going."""
+        from core.cognition.reading_the_rules import read_the_rules_beside
+        from core.language.english_grammar import held
+
+        # Taking words in never loads the grammar as a side effect: her app warms it as it starts
+        # (interface/server.py), and until it is in, what is unread stays unread for the next time.
+        if not held():
+            return False
+        return read_the_rules_beside(self, then=lambda frames: self.unsaid.extend(rules_read(self, frames)))
+
     def _goals_and_things_from(self, sentences: list[str]) -> None:
         from core.agency.the_controls_a_game_names import without_a_legend
         from core.perception.what_a_legend_shows import stance_of
 
         for sentence in sentences:
-            # A legend of controls is not what the place is for: LIVE 2026-10-10 "Forward Reverse Turn left Turn right
-            # Quit Music on/off" was taken for a game's goal.
+            # A legend of controls says nothing of the things in the place: LIVE 2026-10-10 "Forward Reverse Turn left
+            # Turn right Quit Music on/off" was taken for a game's goal. What the place is for is read with its rules.
             sentence = without_a_legend(_A_HEADING.sub("", sentence))
-            if _A_GOAL.search(sentence) and len(sentence.split()) >= 3 and sentence not in self.goals:
-                self.goals.append(sentence[:200])
             # Each thing by what its own clause says to do about it ("steer the cart and collect the coins": the coins
             # are to get), else by what a caption beside it says ("Candy: gives you invincibility").
             for verb, thing in _things_spoken_of(sentence):

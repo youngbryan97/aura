@@ -103,11 +103,32 @@ def test_a_power_for_a_while_is_in_play_for_that_while():
     assert not guide.in_play("power-ups")
 
 
+@pytest.mark.model
 def test_each_source_is_kept_and_said_and_nothing_tells_her_what_to_do():
+    # What the place is for is read beside her work, by grammar and her encoder (core/cognition/what_a_sentence_asks.py).
+    import asyncio
+
+    from core.cognition.evidence_relevance import prewarm_evidence_relevance, semantic_routing_ready
+    from core.language.english_grammar import prewarm_english_grammar
+
+    try:
+        prewarm_evidence_relevance()
+        prewarm_english_grammar()
+    except RuntimeError as exc:
+        pytest.skip(f"her encoder is not available here: {exc}")
+    if not semantic_routing_ready():
+        pytest.skip("her encoder is not available here")
     guide = Guide(place="a place")
-    guide.take_in(PAGE, "Use the arrow keys to guide the lander safely onto the landing pad. Watch your fuel.")
-    guide.take_in_program(read_program(A_PROGRAM))
-    guide.take_in_counsel("Ease off the thrust before you touch down.")
+
+    async def run():
+        guide.take_in(PAGE, "Use the arrow keys to guide the lander safely onto the landing pad. Watch your fuel.")
+        await guide.rules.asking
+        guide.take_in_program(read_program(A_PROGRAM))
+        guide.take_in_counsel("Ease off the thrust before you touch down.")
+        if guide.rules.asking is not None:
+            await guide.rules.asking
+
+    asyncio.run(run())
     said, thinking = guide.says(), guide.for_thinking()
     assert said.startswith("My guide") and all(source in said for source in ("its page", "its program", "what I looked up"))
     assert "• Goal:" in said and "• Controls:" in said and "• Plan:" in said

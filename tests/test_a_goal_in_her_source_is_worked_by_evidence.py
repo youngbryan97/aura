@@ -254,7 +254,7 @@ def test_a_pass_is_over_when_its_time_is_and_the_next_goes_on_from_there(her, mo
         now[0] += 1.0
         return now[0]
 
-    monkeypatch.setattr(evidence, "time", SimpleNamespace(monotonic=later))
+    monkeypatch.setattr(evidence, "monotonic_time", later)
     monkeypatch.setattr(evidence, "FOLLOWS_FOR_S", 2.5)
     seen = []
     for _ in range(6):

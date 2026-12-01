@@ -13,7 +13,7 @@ import asyncio
 import pytest
 
 from core.cognition.a_guide_to_a_place import SCREEN, THE_GUIDE, Guide
-from core.cognition.reading_the_rules import CARRIED, Frame, Rules, read_the_rules_beside
+from core.cognition.reading_the_rules import CARRIED, Frame, Rules
 from core.runtime.skill_contract import PredicateOperator, SemanticPredicate
 
 pytestmark = pytest.mark.unit
@@ -30,9 +30,11 @@ def her_encoder():
     """Which of her ways a step is, is read by her encoder: loaded now, or the test is skipped where there is no room
     for it beside her app."""
     from core.cognition.evidence_relevance import prewarm_evidence_relevance, semantic_routing_ready
+    from core.language.english_grammar import prewarm_english_grammar
 
     try:
         prewarm_evidence_relevance()
+        prewarm_english_grammar()
     except RuntimeError as exc:
         pytest.skip(f"her encoder is not available here: {exc}")
     if not semantic_routing_ready():
@@ -40,8 +42,9 @@ def her_encoder():
 
 
 def _read_beside(guide):
+    # Read beside her work as her guide reads them, what they change in it (what the place is for) taken in.
     async def run():
-        assert read_the_rules_beside(guide)
+        assert guide.read_beside()
         await guide.rules.asking
 
     asyncio.run(run())

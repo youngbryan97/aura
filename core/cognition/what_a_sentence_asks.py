@@ -12,7 +12,8 @@ What grammar cannot say is read by meaning, with her encoder, each the choice wh
 ways of acting a step is; whether a phrase such as "onto the ramp" says where a thing goes, what it is done with, what
 it is done to or where it is taken from; whether a clause of time asks for something again and again, once, or says
 what it is for; and whether what a step names is a control it is done through ("Use the slider to set the speed": the
-step is setting the speed, with the slider) or a thing it is done to. Each is decided by what the words mean beside
+step is setting the speed, with the slider) or a thing it is done to; and whether a step asked is itself what the
+place is for ("Bring all the sheep into the pen") or a means to it. Each is decided by what the words mean beside
 examples, not by a word looked for.
 
 The words are read as shown, and where that reads no step, as plain lower case (a screen's capitals are how it is
@@ -34,7 +35,7 @@ from typing import Any
 
 logger = logging.getLogger("Aura.WhatASentenceAsks")
 
-__all__ = ["AStep", "CLAUSES", "OBJECTS", "ROLES", "WAYS_ASKED", "steps_asked"]
+__all__ = ["AStep", "CLAUSES", "ENDS", "OBJECTS", "ROLES", "WAYS_ASKED", "steps_asked"]
 
 #: How each of her ways of acting is asked for, in sentences of the kind places show: a step is the way whose examples,
 #: taken together, are nearest it in meaning. Examples, not words looked for: what decides is what the step means beside
@@ -109,6 +110,17 @@ OBJECTS = {
     "a thing": ("the apple", "a photo", "the blocks", "the gate", "the enemy", "your name", "a level"),
 }
 
+#: Whether a step asked is an end the place is for, or a means to one: "Bring all the sheep into the pen" says what the
+#: place is for; "Hold shift to run faster" says how it is worked. A list of words that win stood here
+#: (core/cognition/a_guide_to_a_place.py, "reach", "collect", "rescue", "try to").
+ENDS = {
+    "an end": ("Reach the exit.", "Collect all the stars.", "Save the princess from the tower.",
+               "Survive as long as you can.", "Get the ball into the goal.", "Beat the high score.",
+               "Catch every falling apple.", "Escape from the maze.", "Don't let the ball touch the ground."),
+    "a means": ("Press the button.", "Use the mouse to aim.", "Click the menu.", "Hold the key down.",
+                "Drag the item onto the board.", "Tap the screen to start.", "Choose an option.", "Open the settings."),
+}
+
 #: What is put before a sentence to read it with the reader as its subject, and what is kept out of a step's words
 #: when its way is weighed: "not", and the "do" that carries it.
 _THE_READER = "you "
@@ -169,9 +181,13 @@ def _below(token: Any, leave_out: Sequence[Any] = ()) -> list[Any]:
 
 
 def _addressed_to_the_reader(verb: Any) -> bool:
-    """Whether a verb asks the reader: it has no subject, or its subject is the second person."""
+    """Whether a verb asks the reader: it has no subject and is in its plain form, as an order is ("Created by a small
+    team" has no subject, and asks nothing); or its subject is the second person and it is in the present ("you need to
+    sort the letters"), since "you created" tells of what was."""
     subjects = [c for c in verb.children if c.dep_ in ("nsubj", "nsubjpass")]
-    return not subjects or all("2" in c.morph.get("Person") for c in subjects)
+    if not subjects:
+        return verb.tag_ == "VB"
+    return verb.tag_ in ("VB", "VBP") and all("2" in c.morph.get("Person") for c in subjects)
 
 
 def _objects(verb: Any) -> list[Any]:
@@ -425,6 +441,7 @@ def steps_asked(text: str, ways: Mapping[str, Sequence[str]] | None = None) -> l
         words = [t for verb in step["group"] for t in verb.subtree
                  if t.i not in leave and not (t.head in step["group"] and t.dep_ in _LEFT_OUT_OF_A_WAY)]
         part["words"] = reading.said(words)
+        part["whole"] = reading.said([t for verb in step["group"] for t in verb.subtree if t.i not in step["out"]])
         out_steps.append(part)
     for (at, _phrase, obj), role in zip(role_asks, _nearest([p for _at, p, _o in role_asks], ROLES), strict=False):
         if role == "done to":
@@ -437,6 +454,16 @@ def steps_asked(text: str, ways: Mapping[str, Sequence[str]] | None = None) -> l
             out_steps[at]["for_what"] = out_steps[at]["for_what"] or out_steps[at].pop("when", "")
             out_steps[at]["when"] = ""
     acts = _nearest([s["words"] for s in out_steps], ways) if ways else []
+    # A step asked may itself be what the place is for: weighed whole, "not" and what it is for with it. One done through
+    # a control is a means by its grammar, and is an end only where what it is done for is one as well: "Use the arrow
+    # keys to guide the lander onto the pad" is for landing it, "Click Next to continue" for going on.
+    asked = [at for at, s in enumerate(out_steps) if not s["is_what_it_is_for"]]
+    for at, kind in zip(asked, _nearest([out_steps[at]["whole"] for at in asked], ENDS), strict=False):
+        out_steps[at]["is_what_it_is_for"] = kind == "an end"
+    through = [at for at in asked if raw[at].get("through") and out_steps[at]["for_what"]
+               and out_steps[at]["is_what_it_is_for"]]
+    for at, kind in zip(through, _nearest([out_steps[at]["for_what"] for at in through], ENDS), strict=False):
+        out_steps[at]["is_what_it_is_for"] = kind == "an end"
     return [AStep(act=acts[at] if at < len(acts) else "", thing=s["thing"], where=s.get("where", ""),
                   using=s.get("using", ""), when=s.get("when", ""), never=s["never"], for_what=s["for_what"],
                   is_what_it_is_for=s["is_what_it_is_for"], again=bool(s.get("again")), words=s["words"])

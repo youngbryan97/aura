@@ -9339,6 +9339,9 @@ needs her 27B free (her app down, or her app's own influence trials).
       three of which missed what they said would show). Nothing of hers makes one yet: that wants a way to tell an end
       she has never reached is reached. Her model still reads what a place is, says what she knows of a place beside
       her work, and answers what a screen asks.
+    - 1 December: what a place says it is for is read by grammar and her encoder, not a list of words: 25 of 28
+      sentences written apart, against 18. It takes three means for ends, which the list did not. Still read by lists of
+      words in the guide: how a round is won or lost, tips, how the controls work, and what to do about each thing.
   - Found live on 30 November, and mended in part. In half an hour in which she was to act with Bryan on a web page, she
     did none of it. No turn was read as asking for anything on the machine or to be sent.
     - Three turns were not read at all, so no door to the screen opened for them. Each stopped the work that held her

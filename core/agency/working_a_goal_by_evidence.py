@@ -29,7 +29,6 @@ import json
 import logging
 import re
 import sys
-import time
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass
@@ -239,7 +238,7 @@ def _follow(ahead: list[Place], looked: set[str], faults: list[Any], root: Path,
     """Follow her code from ``ahead``, the nearest first, until a fault she heard is met or it is ``until``: what is still
     ahead, and each fault met with where. What has been looked at is added to ``looked``."""
     ahead = list(ahead)
-    while ahead and time.monotonic() < until:
+    while ahead and monotonic_time() < until:
         place = ahead.pop(0)
         if place.key in looked:
             continue

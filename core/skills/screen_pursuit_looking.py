@@ -1078,12 +1078,13 @@ def _as_the_guide_reads_it(clickable: Any, says: str, paced: Any, narrate: bool,
     # What the screen asks is read from its words as a whole, not from its labels one by one: the pieces of a lesson
     # laid out around what they point at are one passage (core/cognition/reading_the_rules.py).
     news = guide.take_in(SCREEN, [says or "", *labels], passages=[says] if says else [])
-    # What its sentences ask, read from their grammar and meaning beside her work (core/cognition/reading_the_rules.py).
-    from core.cognition.a_guide_to_a_place import rules_read
-    from core.cognition.reading_the_rules import read_the_rules_beside
-
-    read_the_rules_beside(guide, then=lambda frames: [
-        _tell(line) for line in rules_read(guide, frames) if narrate])
+    # What its sentences ask, read from their grammar and meaning beside her work (core/cognition/reading_the_rules.py),
+    # set going wherever the guide takes them in; what that reading changed is said here.
+    guide.read_beside()
+    unsaid, guide.unsaid[:] = list(guide.unsaid), []
+    if narrate:
+        for line in unsaid:
+            _tell(line)
     # A plan she holds is held to what the screen shows (core/cognition/a_plan_to_an_end.py). Nothing makes one now: her
     # model made them until 1 December 2026; the lesson and her map of where things lead stand in.
     from core.cognition.a_plan_to_an_end import the_screen_answered

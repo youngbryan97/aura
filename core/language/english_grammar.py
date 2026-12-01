@@ -14,7 +14,7 @@ from core.runtime.lockdep import checked_lock
 
 logger = logging.getLogger("Aura.EnglishGrammar")
 
-__all__ = ["PARSER", "parse", "prepositions_left_without_object", "prewarm_english_grammar"]
+__all__ = ["PARSER", "held", "parse", "prepositions_left_without_object", "prewarm_english_grammar"]
 
 #: The parse that reads it. The small English model read "Beat Stockfish at chess for me" as a name ("Beat
 #: Stockfish"); the medium one reads it as an imperative, and got all 39 sentences of the asked-or-talk test set right.
@@ -63,6 +63,11 @@ def _in_hand() -> bool:
     from core.runtime.executors import behind_the_loop
 
     return behind_the_loop("english_grammar.parser", _parser)
+
+
+def held() -> bool:
+    """Whether the parser is loaded already, loading nothing."""
+    return bool(_HELD)
 
 
 def parse(text: str) -> Any | None:
