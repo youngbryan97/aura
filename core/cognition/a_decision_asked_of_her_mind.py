@@ -17,7 +17,7 @@ What rests on its judgement is heard, put in the stream, and scored by what come
 comes to is what it would be without any of that (``Answer.decides``): it chooses nothing, rules nothing out, and
 breaks no tie. Until then it was asked wherever the others left a decision open, and what it named was chosen, at the
 most any view can count, since it had no record there. Only what it reads words to mean is weighed, where the options
-are those words (``reads_words``).
+are those words (``reads_words``). Nothing of hers is registered so now.
 
 The rest is summed, and what is summed is evidence:
 

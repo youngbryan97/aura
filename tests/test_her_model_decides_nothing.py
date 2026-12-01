@@ -101,11 +101,9 @@ def test_what_it_reads_words_to_mean_is_weighed_and_only_while_it_is_registered_
 
 # ── in her code ─────────────────────────────────────────────────────────────
 
-#: Each place her model's reading of words has a part in a decision, and how what comes of it is found out.
-READS_WORDS = {
-    "core/skills/screen_pursuit_a_setting.py::_by_her_model":
-        "the options are the labels on a window, and it says which means the setting. The window is then seen to change or not",
-}
+#: Each place her model's reading of words has a part in a decision, and how what comes of it is found out. There is none.
+#: Which label on a window sets something was the last, and bd99b2ddf took her model out of it.
+READS_WORDS: dict[str, str] = {}
 
 
 def _marks(path: Path):
