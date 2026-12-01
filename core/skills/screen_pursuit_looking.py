@@ -1078,12 +1078,12 @@ def _as_the_guide_reads_it(clickable: Any, says: str, paced: Any, narrate: bool,
     # What the screen asks is read from its words as a whole, not from its labels one by one: the pieces of a lesson
     # laid out around what they point at are one passage (core/cognition/reading_the_rules.py).
     news = guide.take_in(SCREEN, [says or "", *labels], passages=[says] if says else [])
-    # What its sentences ask, read by her model beside her work (core/cognition/reading_the_rules.py).
+    # What its sentences ask, read from their grammar and meaning beside her work (core/cognition/reading_the_rules.py).
     from core.cognition.a_guide_to_a_place import rules_read
     from core.cognition.reading_the_rules import read_the_rules_beside
     from core.rebuilding.her_model import ask_her_model as _her_model
 
-    read_the_rules_beside(guide, _her_model, then=lambda frames: [
+    read_the_rules_beside(guide, then=lambda frames: [
         _tell(line) for line in rules_read(guide, frames) if narrate])
     # And her plan from where things start to what she is there to do, made once there is an end and something to work
     # with, and made again when a try says it was wrong: a run that ended, or steps that did not show what they were to

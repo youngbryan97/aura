@@ -9,13 +9,13 @@ the place, and do them in order: the library opened, a type chosen, a device dra
 arrow, turned, again, and the trap tested. LIVE 2026-10-10 she read those very sentences, matched "drag" against a list,
 and carried the library's tab names onto a spot in the room thirty-five times.
 
-So each sentence a place shows (its own words, its page, what was found out about it) is understood once by her own
-model, beside her work (core/rebuilding/her_model.py, asked patiently: her thinking at each move holds it), into a
-frame whose act is one of her own ways of acting (core/agency/ways_of_playing.py), held so by the decoder, and whose
-parts are the sentence's own words. A frame once read is kept for every place: a sentence understood is understood.
-Every frame is also an example for the learned surfaces over her model's own representation of sentences
-(core/language/learned_matcher.py): "asks to carry something somewhere", "says what the place is for". Those decide
-the next sentence like it at once, without asking her model, and their word-list floors only stand until they do.
+So each sentence a place shows (its own words, its page, what was found out about it) is read once, beside her work,
+from its grammar and what its words mean (core/cognition/what_a_sentence_asks.py), into a frame whose act is one of
+her own ways of acting (core/agency/ways_of_playing.py) and whose parts are the sentence's own words. Her model read
+them until 30 November 2026; Bryan: a model that chooses for her suppresses what she can do. A frame once read is kept
+for every place: a sentence understood is understood. Every frame is also an example for the learned surfaces over
+sentences (core/language/learned_matcher.py): "asks to carry something somewhere", "says what the place is for". Those
+decide the next sentence like it at once; until they do, a sentence goes with the examples it is nearest in meaning.
 
 The frames are used as a person uses rules: what the place says it is for leads her reading of it
 (core/cognition/a_guide_to_a_place.py); a sentence that asks to carry says where to; the lesson's next step not yet
@@ -31,7 +31,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, fields, replace
 from typing import Any
 
@@ -58,7 +58,7 @@ from core.runtime.skill_contract import (
 )
 from core.verify import invariant
 
-__all__ = ["ASKS_TO_CARRY", "KEEPS_THE_WORK", "SAYS_WHAT_IT_IS_FOR", "SKIPS_THE_TEACHING", "TRIES_IT", "Frame", "Rules",
+__all__ = ["ASKS_TO_CARRY", "CARRIED", "KEEPS_THE_WORK", "SAYS_WHAT_IT_IS_FOR", "SKIPS_THE_TEACHING", "TRIES_IT", "Frame", "Rules",
            "EvidenceSnapshot", "StepAttempt", "StepReceipt",
            "keeps_the_work", "read_the_rules_beside", "skips_the_teaching", "the_step_that_holds", "tries_what_was_made"]
 
@@ -66,11 +66,17 @@ logger = logging.getLogger("Aura.ReadingTheRules")
 
 #: Acts a sentence may ask for beyond her ways of playing: something only to read, or nothing of hers.
 READ, NOTHING = "read", "nothing"
-#: How many passages are read at one ask and the most of their words, the most her model writes for them, the most
-#: passages kept for every place, the fewest words a passage has to be read as a rule, and the most steps one asks.
+#: Her ways that are done by carrying a thing to a place with the button held (core/agency/ways_of_playing.py): a carry,
+#: and a chain, each part of which is carried on from where the last one went. A drag is a step of either. "Place the
+#: device at the end of another device's arrow to make a connection" is read as a chain.
+CARRIED = frozenset({"carry", "a chain"})
+#: The name every sentence read is kept under, for every place. What her model read until 30 November 2026 was kept
+#: as "rules read", and is left there: kept under that name, what it chose would choose for her still.
+KEPT_AS = ("what holds everywhere", "rules read by their grammar")
+#: How many passages are read at once and the most of their words, the most passages kept for every place, the fewest
+#: words a passage has to be read as a rule, and the most steps one asks.
 AT_ONCE = 8
 MOST_CHARS_AT_ONCE = 1600
-MOST_TOKENS = 1100
 MOST_KEPT = 600
 FEWEST_WORDS = 3
 STEPS_A_PASSAGE = 6
@@ -334,15 +340,11 @@ SKIPS_THE_TEACHING = _surface(
     ("Skip intro", "Skip cutscene", "Skip ad", "Instructions", "How to play", "Next", "Play", "Start the tutorial",
      "Continue", "Show me how"),
 )
-#: What stands for the surface until it decides: a skip of something that teaches.
-_SKIPS_TEACHING = re.compile(r"\bskip\b.{0,24}\b(?:instructions?|tutorials?|lessons?|help|how to play|training|tour|"
-                             r"guide|walkthrough)\b", re.IGNORECASE)
-
-
 def skips_the_teaching(label: str) -> bool:
-    """Whether an option passes over what a place teaches: as the learned surface decides, else as its floor reads."""
+    """Whether an option passes over what a place teaches: as the learned surface decides, else as the examples it was
+    begun with are nearest in meaning."""
     decided = _decided(SKIPS_THE_TEACHING, label)
-    return bool(_SKIPS_TEACHING.search(str(label or ""))) if decided is None else decided
+    return _nearer_what_holds(SKIPS_THE_TEACHING, label) if decided is None else decided
 
 
 #: Whether an option runs or tests what was made (TEST TRAP, Run, Simulate, Check my answer): before anything was made it
@@ -354,18 +356,45 @@ TRIES_IT = _surface(
     ("DEVICE LIBRARY", "Start over", "Delete", "Turn", "Help", "Next", "Settings", "Choose a type of device",
      "Edit the trap"),
 )
-_TRIES = re.compile(r"^\W*(?:test|run|simulate|try\s+it|check\s+(?:my|the)|launch)\b", re.IGNORECASE)
 
 
 def tries_what_was_made(label: str) -> bool:
-    """Whether an option runs or tests what was made: as the learned surface decides, else by its first words."""
+    """Whether an option runs or tests what was made: as the learned surface decides, else as the examples it was begun
+    with are nearest in meaning."""
     decided = _decided(TRIES_IT, label)
-    return bool(_TRIES.search(str(label or ""))) if decided is None else decided
+    return _nearer_what_holds(TRIES_IT, label) if decided is None else decided
 
 
 def keeps_the_work(label: str) -> bool | None:
     """Whether an option keeps what was done (True), throws it away (False), or neither is known (None)."""
     return _decided(KEEPS_THE_WORK, label)
+
+
+def _nearer_what_holds(surface: Any, label: str) -> bool:
+    """Whether ``label`` is nearer in meaning, by her encoder, to the surface's examples of what holds than to its
+    examples of what does not: what stands for a learned surface until it decides. Lists of words stood here
+    ("skip" before "instructions" or "tour"; "test", "run" or "launch" first), which read what a label says and not what
+    it means; Bryan, 30 November 2026, no keywords. False where there is no label or no examples to weigh it by."""
+    import numpy as np
+
+    from core.language.learned_matcher import embed_sentences
+
+    holds, does_not = tuple(getattr(surface, "positives", ()) or ()), tuple(getattr(surface, "negatives", ()) or ())
+    text = " ".join(str(label or "").split())
+    if not text or not holds or not does_not:
+        return False
+    try:
+        vectors = embed_sentences([text, *holds, *does_not])
+    except (RuntimeError, OSError, ValueError, TypeError) as why:
+        logger.debug("her encoder could not weigh %r: %s", text[:60], why)
+        return False
+    if len(vectors) != 1 + len(holds) + len(does_not):
+        return False
+    matrix = np.asarray(vectors, dtype=np.float64)
+    matrix /= np.linalg.norm(matrix, axis=1, keepdims=True) + 1e-12
+    yes = matrix[1:1 + len(holds)].mean(axis=0)
+    no = matrix[1 + len(holds):].mean(axis=0)
+    return float(matrix[0] @ (yes / (np.linalg.norm(yes) + 1e-12))) > float(matrix[0] @ (no / (np.linalg.norm(no) + 1e-12)))
 
 
 def _decided(surface: Any, sentence: str) -> bool | None:
@@ -444,7 +473,7 @@ class Rules:
         return [f for f in self.in_order() if f.sentence == passage]
 
     def took(self, frames: Sequence[Frame]) -> list[Frame]:
-        """Frames her model read, each passage's steps in order: kept for this place and every place, and taught to the
+        """Frames read, each passage's steps in order: kept for this place and every place, and taught to the
         learned surfaces."""
         by_passage: dict[str, list[Frame]] = {}
         for frame in frames:
@@ -459,7 +488,7 @@ class Rules:
                 frame = replace(frame, part=part, order=at * STEPS_A_PASSAGE + part)
                 self.frames[frame.key] = frame
                 taken.append(frame)
-            for surface, holds in ((ASKS_TO_CARRY, any(f.act == "carry" for f in steps)),
+            for surface, holds in ((ASKS_TO_CARRY, any(f.act in CARRIED for f in steps)),
                                    (SAYS_WHAT_IT_IS_FOR, any(f.is_what_it_is_for for f in steps))):
                 try:
                     surface.observe(passage, holds=holds)
@@ -470,14 +499,14 @@ class Rules:
 
     def asks_to_carry(self) -> bool:
         """Whether any rule asks for a thing to be carried: as read, else as the learned surface decides."""
-        return any(f.act == "carry" for f in self.frames.values()) or any(
+        return any(f.act in CARRIED for f in self.frames.values()) or any(
             _decided(ASKS_TO_CARRY, s) for s in self.unread())
 
     def carried_to(self) -> str:
         """Where the rules say things are carried to now: the earliest carry step not behind her that says, else the last
         that says. A lesson may put the first part on "any active square" and every one after "at the end of another's
         arrow"."""
-        saying = [f for f in self.in_order() if f.act == "carry" and f.where and not f.never]
+        saying = [f for f in self.in_order() if f.act in CARRIED and f.where and not f.never]
         return next((f.where for f in saying if not self.passed(f)), saying[-1].where if saying else "")
 
     def what_it_is_for(self) -> list[str]:
@@ -535,7 +564,7 @@ class Rules:
                 matching.append(frame)
             elif clicked and frame is self.next_step() and input_method_only(frame):
                 contextual.append(frame)
-            if two is not None and (two.act == CARRY and frame.act == "carry"
+            if two is not None and (two.act == CARRY and frame.act in CARRIED
                                     or two.act == "use" and frame.act == "use things"
                                     or two.act == "match" and frame.act == "remember what was shown"):
                 destination = not frame.where or _bound_name(frame.where, two.other)
@@ -749,12 +778,11 @@ def the_step_that_holds(procedure: Rules) -> Frame | None:
     return next((f for f in procedure.steps() if not procedure.passed(f) and holds(procedure, f)), None)
 
 
-def read_the_rules_beside(guide: Any, ask: Callable[..., Awaitable[Any]] | None,
-                          then: Callable[[list[Frame]], Any] | None = None) -> bool:
-    """Ask her model to read the place's sentences not yet read, a few at a time, beside her work; ``then`` told of the
-    frames it read. Whether asked."""
+def read_the_rules_beside(guide: Any, then: Callable[[list[Frame]], Any] | None = None) -> bool:
+    """Read the place's sentences not yet read, a few at a time, beside her work; ``then`` told of the frames read.
+    Whether set going."""
     rules: Rules | None = getattr(guide, "rules", None)
-    if rules is None or ask is None or (rules.asking is not None and not rules.asking.done()) or rules.unanswered >= 3:
+    if rules is None or (rules.asking is not None and not rules.asking.done()) or rules.unanswered >= 3:
         return False
     sentences: list[str] = []
     for passage in rules.unread()[:AT_ONCE]:
@@ -769,11 +797,11 @@ def read_the_rules_beside(guide: Any, ask: Callable[..., Awaitable[Any]] | None,
         # not a failure: with no running loop there is nowhere to start it, and False says it was not started
         return False
 
-    async def asked() -> None:
-        frames = await _read(sentences, getattr(guide, "place", ""), ask)
+    async def read() -> None:
+        frames = await asyncio.to_thread(_read, sentences)
         if not frames:
             rules.unanswered += 1
-            logger.info("her model gave no reading of the rules (%d time(s))", rules.unanswered)
+            logger.info("the rules could not be read (%d time(s)): the grammar of English is not to hand", rules.unanswered)
             return
         taken = rules.took(frames)
         logger.info("the rules, as she read them: %s", [(f.sentence[:60], f.act, f.thing, f.where) for f in taken])
@@ -782,7 +810,7 @@ def read_the_rules_beside(guide: Any, ask: Callable[..., Awaitable[Any]] | None,
 
     from core.cognition.guidance_lifetime import create_guidance_task, retire_when_closed
 
-    rules.asking = task = create_guidance_task(asked())
+    rules.asking = task = create_guidance_task(read())
 
     def release() -> None:
         if rules.asking is task:
@@ -792,64 +820,32 @@ def read_the_rules_beside(guide: Any, ask: Callable[..., Awaitable[Any]] | None,
     return True
 
 
-async def _read(sentences: list[str], place: str, ask: Callable[..., Awaitable[Any]]) -> list[Frame]:
-    """Her model's reading of sentences into frames, its act held to her ways and its parts to the sentence's words."""
-    from typing import Literal
+def _read(sentences: list[str]) -> list[Frame]:
+    """What each passage asks, read from its grammar and what its words mean (core/cognition/what_a_sentence_asks.py):
+    a frame for each step it asks, in order, its parts the passage's own words; a passage that asks nothing the grammar
+    can read is only to be read. Her model read them until 30 November 2026, its act held to her ways and its parts to
+    the sentence's words; it chose the step, and a model that chooses for her suppresses what she can do (Bryan). Nothing
+    where the grammar of English is not to hand."""
+    from core.cognition.what_a_sentence_asks import steps_asked
+    from core.language.english_grammar import parse
 
-    from pydantic import BaseModel, Field, create_model
-
-    from core.agency.ways_of_playing import WAYS
-    from core.cognition.asking_in_turn import RULES
-    from core.cognition.what_things_are import asked_patiently
-    from core.cognition.what_this_place_is import _ACTS
-
-    acts = (*_ACTS, READ, NOTHING)
-    one: type[BaseModel] = create_model(
-        "_Frame",
-        number=(int, Field(description="the number of the item that asks this step")),
-        act=(Literal[acts], Field(description="what it asks the reader to do, as one of the ways listed")),  # type: ignore[valid-type]
-        thing=(str, Field(default="", max_length=60, description="what it is done to, in the item's own words")),
-        where=(str, Field(default="", max_length=60, description="where it is done to or carried to, in its own words")),
-        using=(str, Field(default="", max_length=60, description="the control or button it is done with, in its own words")),
-        when=(str, Field(default="", max_length=60, description="when, if it says")),
-        never=(bool, Field(default=False, description="true where it says not to do it")),
-        for_what=(str, Field(default="", max_length=60, description="what it is for, if it says")),
-        is_what_it_is_for=(bool, Field(default=False, description="true where it says what the whole place is for")),
-        again=(bool, Field(default=False, description="true where it says to do it again and again, or until something")),
-    )
-    schema = create_model("_Frames", frames=(list[one], Field(default_factory=list, max_length=2 * AT_ONCE)))  # type: ignore[valid-type]
-    ways = "; ".join(f"{w.name}: {w.asks}" for w in WAYS if w.name in _ACTS)
-    numbered = "\n".join(f"{i + 1}. {s}" for i, s in enumerate(sentences))
-    prompt = (f"These are shown, in this order, by “{place or 'a place on a screen'}” to whoever uses it. Each item "
-              "is a sentence, or the words of one screen in reading order, whose pieces may be laid out around what they "
-              f"point at:\n{numbered}\nFor each item, the steps it asks the reader to take, in order, one entry per step "
-              f"with the item's number: as one of these ways ({ways}; {READ}: only to be read; {NOTHING}: asks nothing), "
-              "what it is done to, where to, with which control, when, whether it says not to, what for, whether it is "
-              "done again and again, and whether it says what the whole place is for. Use the item's own words for the "
-              "parts, and leave a part empty where it does not say.")
-    try:
-        logger.info("reading %d of the sentences of %r for what they ask", len(sentences), place)
-        got = await asked_patiently(ask, prompt, schema, MOST_TOKENS, matters=RULES)
-    except (RuntimeError, OSError, ValueError, TypeError, TimeoutError) as why:
-        logger.info("the rules could not be read: %s", str(why)[:160])
+    if parse("Read this.") is None:
         return []
     out: list[Frame] = []
-    for item in getattr(got, "frames", None) or []:
-        said = item.model_dump() if hasattr(item, "model_dump") else dict(item)
-        at = int(said.get("number") or 0) - 1
-        if not 0 <= at < len(sentences):
+    for sentence in sentences:
+        steps = steps_asked(sentence[:MOST_CHARS])
+        if not steps:
+            out.append(Frame(sentence=sentence, act=READ))
             continue
-        sentence = sentences[at]
-
-        def own(part: str, sentence: str = sentence, said: dict[str, Any] = said) -> str:
-            # A part is the item's own words or nothing: what is not in it was not read from it. Its words, not one run
-            # of them, since a screen's pieces of one sentence may have a button's name between them.
-            text = " ".join(str(said.get(part) or "").split())
-            return text if text and set(_TOKEN.findall(text.lower())) <= set(_TOKEN.findall(sentence.lower())) else ""
-
-        out.append(Frame(sentence=sentence, act=str(said.get("act") or NOTHING), thing=own("thing"), where=own("where"),
-                         using=own("using"), when=own("when"), never=bool(said.get("never")), for_what=own("for_what"),
-                         is_what_it_is_for=bool(said.get("is_what_it_is_for")), again=bool(said.get("again"))))
+        if any(not step.act for step in steps):
+            # Her encoder could not weigh which of her ways it asks: a frame read now would be kept for every place as
+            # asking nothing of hers. It stays unread, to be read when she can.
+            logger.info("what %r asks was not weighed: her encoder is not to hand", sentence[:60])
+            continue
+        for step in steps[:STEPS_A_PASSAGE]:
+            out.append(Frame(sentence=sentence, act=step.act or NOTHING, thing=step.thing, where=step.where,
+                             using=step.using, when=step.when, never=step.never, for_what=step.for_what,
+                             is_what_it_is_for=step.is_what_it_is_for, again=step.again))
     return out
 
 
@@ -904,7 +900,7 @@ def _kept() -> dict[str, Any]:
     with _KEEPING:
         if where not in _KEPT:
             try:
-                held = recall(named("what holds everywhere", "rules read")) or {}
+                held = recall(named(*KEPT_AS)) or {}
             except (RuntimeError, OSError, ValueError, TypeError) as why:
                 logger.info("the rules read before could not be recalled: %s", why)
                 held = {}
@@ -943,6 +939,6 @@ def _write(held: dict[str, Any]) -> None:
     from core.runtime.what_she_learned import named, remember
 
     try:
-        remember(named("what holds everywhere", "rules read"), held)
+        remember(named(*KEPT_AS), held)
     except (RuntimeError, OSError, ValueError, TypeError) as why:
         logger.info("the rules read could not be kept: %s", why)

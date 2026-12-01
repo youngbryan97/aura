@@ -236,12 +236,13 @@ def artifact_ready_for(move: str, can_do: Any = None) -> bool:
     from core.agency.what_i_can_do_here import what_is_clicked
     from core.cognition.a_guide_to_a_place import THE_GUIDE
     from core.cognition.procedure_binding import consumes_artifact
+    from core.cognition.reading_the_rules import CARRIED
 
     label = what_is_clicked(move)
     guide = THE_GUIDE.get()
     procedures = [procedure for procedure in (getattr(guide, "rules", None), getattr(guide, "plan", None))
                   if procedure is not None]
-    constructing = any(frame.act == "carry" for procedure in procedures for frame in procedure.steps())
+    constructing = any(frame.act in CARRIED for procedure in procedures for frame in procedure.steps())
     if not constructing or not label or not consumes_artifact(label):
         return True
     measured = getattr(can_do, "placed_count", None)

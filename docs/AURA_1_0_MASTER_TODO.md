@@ -9331,6 +9331,11 @@ needs her 27B free (her app down, or her app's own influence trials).
     hers is dropped where it writes no call that can be used. It says what to do next on a web page. It also says what
     she sets out to find out, and how she goes about some things. Not yet read closely: her finding, reading and
     building, her own time's ways, and what rebuilds programs.
+    - 1 December: a place's rules are read from their grammar, and by her encoder against examples where grammar cannot
+      say, and no longer by her model (`core/cognition/what_a_sentence_asks.py`). On sentences written apart from the
+      examples it reads 32 of 38 ways and 49 of 53 parts. Where a screen's button names stand between a lesson's
+      words, it does no better than her model did. Her model still writes her plan to an end, what she reads a place
+      to be, what she knows of a place beside her work, and its answers to what a screen asks.
   - Found live on 30 November, and mended in part. In half an hour in which she was to act with Bryan on a web page, she
     did none of it. No turn was read as asking for anything on the machine or to be sent.
     - Three turns were not read at all, so no door to the screen opened for them. Each stopped the work that held her

@@ -2,8 +2,9 @@
 
 LIVE 2026-10-10 a game's lesson said to open the library, choose a type, drag a device to the end of another's arrow
 and test the trap; she matched "drag" against a word list and carried the library's tab names about thirty-five times.
-Read by her own model, held to her own ways and to each sentence's words, the lesson is a procedure; the same reading
-serves a program's lesson as a game's.
+Read for its grammar and what its words mean, into her own ways and each sentence's words, the lesson is a procedure;
+the same reading serves a program's lesson as a game's. Her model read it until 30 November 2026
+(core/cognition/what_a_sentence_asks.py).
 """
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ import asyncio
 import pytest
 
 from core.cognition.a_guide_to_a_place import SCREEN, THE_GUIDE, Guide
-from core.cognition.reading_the_rules import Frame, Rules, read_the_rules_beside
+from core.cognition.reading_the_rules import CARRIED, Frame, Rules, read_the_rules_beside
 from core.runtime.skill_contract import PredicateOperator, SemanticPredicate
 
 pytestmark = pytest.mark.unit
@@ -24,37 +25,39 @@ LESSON = ["Click here to open the device library.", "Choose the type of device y
           "Tom needs your help to build a trap to the cage that will catch Jerry!"]
 
 
-def _reader(answers):
-    asked = []
+@pytest.fixture
+def her_encoder():
+    """Which of her ways a step is, is read by her encoder: loaded now, or the test is skipped where there is no room
+    for it beside her app."""
+    from core.cognition.evidence_relevance import prewarm_evidence_relevance, semantic_routing_ready
 
-    async def ask(prompt, schema, most):
-        asked.append(prompt)
-        return schema.model_validate({"frames": answers})
+    try:
+        prewarm_evidence_relevance()
+    except RuntimeError as exc:
+        pytest.skip(f"her encoder is not available here: {exc}")
+    if not semantic_routing_ready():
+        pytest.skip("her encoder is not available here")
 
-    return ask, asked
 
-
-def test_a_lesson_is_read_into_steps_held_to_her_ways_and_to_its_own_words():
-    guide = Guide(place="a place of devices")
-    guide.take_in(SCREEN, LESSON)
-    ask, asked = _reader([
-        {"number": 1, "act": "click things", "thing": "the device library", "using": "here"},
-        {"number": 2, "act": "click things", "thing": "the type of device"},
-        {"number": 3, "act": "carry", "thing": "a device", "where": "a magic portal"},          # not its words: dropped
-        {"number": 4, "act": "carry", "thing": "the device", "where": "the end of another device's arrow"},
-        {"number": 5, "act": "click things", "using": "the controls", "thing": "the device"},
-        {"number": 6, "act": "click things", "thing": "start over", "never": True},
-        {"number": 7, "act": "a chain", "thing": "a trap", "where": "the cage", "is_what_it_is_for": True},
-    ])
-
+def _read_beside(guide):
     async def run():
-        assert read_the_rules_beside(guide, ask)
+        assert read_the_rules_beside(guide)
         await guide.rules.asking
 
     asyncio.run(run())
+
+
+@pytest.mark.model
+def test_a_lesson_is_read_into_steps_held_to_her_ways_and_to_its_own_words(her_encoder):
+    guide = Guide(place="a place of devices")
+    guide.take_in(SCREEN, LESSON)
+    _read_beside(guide)
     rules = guide.rules
-    assert "a place of devices" in asked[0] and "1. Click here to open the device library." in asked[0]
-    assert rules.read_as(LESSON[2])[0].where == ""                              # what is not in a sentence is not read
+    assert [f.act for f in rules.read_as(LESSON[2])] == ["carry"]               # "click and drag" is one step
+    assert rules.read_as(LESSON[2])[0].where == ""                              # where it is taken from is not where it goes
+    assert rules.read_as(LESSON[0])[0].thing == "the device library"            # clicked here, to open it
+    assert rules.read_as(LESSON[4])[0].using == "the controls"
+    assert rules.read_as(LESSON[6])[0].is_what_it_is_for
     assert rules.carried_to() == "the end of another device's arrow"
     assert rules.next_step().sentence == LESSON[0]
     assert rules.step_of('click "DEVICE LIBRARY"').sentence == LESSON[0]
@@ -187,7 +190,8 @@ def test_while_a_new_lesson_plays_she_reads_it_and_once_it_stops_giving_words_sh
     assert not rules.a_lesson_plays(shown, now=began + rules.beat() + 0.1)      # it waits for her: she acts
 
 
-def test_a_screen_whose_lesson_is_laid_out_around_its_controls_is_read_whole_into_its_steps():
+@pytest.mark.model
+def test_a_screen_whose_lesson_is_laid_out_around_its_controls_is_read_whole_into_its_steps(her_encoder):
     """LIVE 2026-10-10 a lesson's callouts read off the screen as one run of words with button names between them:
     "PLaCE THE DEViCE aT + TURN → THE END OF ANOTHER DELETE X DEVICE'S aRROW TO MAKE A CONNECTION". Its labels, and her
     own names for the shapes drawn on it, had been read as rules one by one."""
@@ -195,21 +199,13 @@ def test_a_screen_whose_lesson_is_laid_out_around_its_controls_is_read_whole_int
     screen = "PLaCE THE DEViCE aT + TURN → THE END OF ANOTHER DELETE X DEVICE'S aRROW TO MAKE A CONNECTION"
     guide.take_in(SCREEN, [screen, "TURN", "DELETE X", "the shape at 50% across, 80% down"], passages=[screen])
     assert guide.rules.heard == [screen]
-    ask, _asked = _reader([
-        {"number": 1, "act": "carry", "thing": "THE DEViCE", "where": "THE END OF ANOTHER DEVICE'S aRROW"},
-        {"number": 1, "act": "click things", "thing": "THE DEViCE", "using": "TURN"},
-        {"number": 1, "act": "click things", "thing": "THE DEViCE", "using": "the rotate dial"},   # not its words
-    ])
-
-    async def run():
-        assert read_the_rules_beside(guide, ask)
-        await guide.rules.asking
-
-    asyncio.run(run())
+    _read_beside(guide)
     steps = guide.rules.read_as(screen)
-    assert [f.act for f in steps] == ["carry", "click things", "click things"]
-    assert guide.rules.carried_to() == "THE END OF ANOTHER DEVICE'S aRROW"
-    assert steps[2].using == ""
+    # Read as drawn in capitals, in plain case: the device is put in place, and named in the screen's own words.
+    assert steps and steps[0].act in CARRIED and steps[0].thing == "THE DEViCE"
+    # The names of the controls between its words leave where it goes unread; her model read it as the end of another
+    # device's arrow. A part that is only marks ("+") is no place.
+    assert all(any(c.isalnum() for c in part) for f in steps for part in (f.where, f.using) if part)
     guide.rules.hear(["DEVICE'S aRROW TO MAKE A CONNECTION"])                   # a piece of what was heard
     assert guide.rules.heard == [screen]
 

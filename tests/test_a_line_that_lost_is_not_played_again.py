@@ -47,7 +47,9 @@ def _first_move(went_wrong: WhatFailedWhere, said: list[str], monkeypatch) -> st
         stop = asyncio.Event()
         answering = asyncio.create_task(app.answers(stop))
         try:
-            return await playing.play_pieces_by_kind(seat, app.look, app.click, seconds=2.0, say=said.append,
+            # Which move she makes is what is tested, not how soon: in two gate runs of 1 December 2026, beside
+            # tests that load her encoder, a game of two seconds that had to find another first move made none.
+            return await playing.play_pieces_by_kind(seat, app.look, app.click, seconds=6.0, say=said.append,
                                                      thinks_s=0.05, went_wrong=went_wrong)
         finally:
             stop.set()

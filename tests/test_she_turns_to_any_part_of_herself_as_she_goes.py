@@ -72,6 +72,9 @@ def _ways_for_meaning(placed, concern_text: str, near: str, n: int = 60) -> tupl
 
 
 def test_her_ways_are_what_the_task_offers_what_her_cognition_registered_and_every_skill_she_holds(monkeypatch) -> None:
+    # Her ways of thinking register themselves when first imported: imported here first, they go into her own ways and
+    # not into the ways this test puts in their place, whichever test ran before.
+    import core.cognition.her_ways_of_thinking  # noqa: F401
     from core.container import ServiceContainer
 
     skills = {"a_skill": SimpleNamespace(description="Does a thing", enabled=True, input_model=None),
