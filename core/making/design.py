@@ -171,7 +171,7 @@ def in_proportion(design: Design, asks: list[str]) -> list[Rule]:
 A_FEW = 5
 
 _CHANCE = ("Use rnd() between(a,b) int(a,b) pick(list) shuffle(list) for chance, never Math.random. play(name) makes a sound: blip "
-           "pick hit win lose step shoot jump bell tick.")
+           "pick chime hit win lose step shoot jump bell tick.")
 
 GAME = f"""A game is one JavaScript object. Its state is plain data: numbers, strings, lists and objects, no functions.
   initial()       the state as play begins
@@ -179,6 +179,7 @@ GAME = f"""A game is one JavaScript object. Its state is plain data: numbers, st
   score(s)        a number, where something is counted
   over(s)         false while it goes on, then {{won: true or false, say: "..."}}
   hud(s)          [{{label, value}}] shown above it
+  targets(s)      for a game played with the pointer, where pressing it does something now, as [{{x, y}}]: the cards, squares or buttons that can be pressed. What plays it and tests it presses these
   draw(s, g)      draws s and changes nothing. Anything longer is split into functions beside these, called as this.name(...). The world is W=960 wide and H=600 high with 0,0 at the top left
 Keys: "ArrowLeft" "ArrowRight" "ArrowUp" "ArrowDown" "Space" "Enter" or a lower-case letter. {_CHANCE}
 The window, the start, pause and end screens, the score and the best score are there already."""

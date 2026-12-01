@@ -19,7 +19,9 @@ from core.making.kits import (
     ABOUT,
     ABOVE,
     BETWEEN,
+    BOARD,
     KITS,
+    ON_A_BOARD,
     ONWARD,
     PLATFORMS,
     SIDE,
@@ -27,6 +29,7 @@ from core.making.kits import (
     AbovePlayer,
     AboveScenery,
     AboveThing,
+    BoardCourse,
     PlatformsCourse,
     PlatformsPlayer,
     PlatformsThing,
@@ -66,6 +69,14 @@ _WHOLE = [
      ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "pointer"], {"fish", "dog"}),
     (_game("Lily Hop", "A frog hops from ledge to ledge for flies, over beetles.", BETWEEN, "frog"), _LEDGES, PLATFORMS,
      ["ArrowRight", "ArrowLeft", "Space"], {"fly", "beetle"}),
+    (_game("Pond Pairs", "Turn over cards of pond creatures to find the pairs.", ON_A_BOARD, "frog"),
+     BoardCourse(game="pairs", columns=4, rows=3, faces=["frog", "duck", "fish", "lily", "snail", "newt"]), BOARD, ["pointer"], {"frog", "duck"}),
+    (_game("Doubles", "Slide numbered tiles so equal ones join.", ON_A_BOARD, "tile"), BoardCourse(game="merge", columns=4, goal=256), BOARD,
+     ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"], set()),
+    (_game("Fruit Rows", "Swap fruit to line up three alike.", ON_A_BOARD, "fruit"),
+     BoardCourse(game="three", columns=7, rows=7, faces=["apple", "pear", "plum", "lemon", "grape"]), BOARD, ["pointer"], {"apple", "lemon"}),
+    (_game("Four Down", "Drop counters to get four in a row before the rival.", ON_A_BOARD, "counter"),
+     BoardCourse(game="line", columns=7, rows=6, line=4, drop=True), BOARD, ["pointer"], set()),
 ]
 
 
@@ -100,7 +111,7 @@ def test_a_game_on_each_kit_is_whole_and_every_check_of_a_game_holds(tmp_path, d
 
     made, trial = _in_a_browser(run)
     got = made.design
-    assert got.pieces == [kit] and got.course and {"player", "things", "score"} <= set(got.state), "its state is the kit's"
+    assert got.pieces == [kit] and got.course and "score" in got.state, "its state is the kit's"
     assert [c.input for c in got.controls] == controls
     assert "far" not in [p.name for p in got.pictures], "what is behind it is the kit's own, and nothing is painted for it"
     assert painted <= {p.name for p in got.pictures}, "what is in it is painted"
@@ -118,7 +129,7 @@ def test_without_a_course_the_game_is_made_as_before(tmp_path):
     assert asyncio.run(made._on_a_kit(design, KITS[ONWARD])) is design
 
 
-@pytest.mark.parametrize(("played", "kit"), [(ONWARD, SIDE), (ABOUT, ABOVE), (BETWEEN, PLATFORMS), ("on a board, a grid or cards", None), ("", None)])
+@pytest.mark.parametrize(("played", "kit"), [(ONWARD, SIDE), (ABOUT, ABOVE), (BETWEEN, PLATFORMS), (ON_A_BOARD, BOARD), ("something else", None), ("", None)])
 def test_how_a_game_is_played_puts_it_on_its_kit_by_the_system_whatever_pieces_her_model_named(tmp_path, monkeypatch, played, kit):
     """LIVE 30 November 2026 a fox's run was designed as "a side-scrolling runner" from scene, bodies and camera, and written by hand,
     for nothing chose the kit. How it is played is a closed choice in its design, and which kit a game played so is built on is

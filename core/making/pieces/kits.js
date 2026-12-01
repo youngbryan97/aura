@@ -717,3 +717,209 @@ const records = {
 //? (() => { const c = { kinds: [{ name: "Film", many: "Films", fields: [{ name: "Title", kind: "words" }, { name: "Seen", kind: "yes or no" }], done: "Seen" }] }, P = { kept: () => c }, s = records.begin(c); for (const t of ["Alien", "Brazil"]) { records.step(s, { type: "do", name: "add", value: "Films" }, P); records.step(s, { type: "input", name: "field:title", value: t }, P); records.step(s, { type: "do", name: "save" }, P); } records.step(s, { type: "do", name: "remove", value: "Films:1" }, P); records.step(s, { type: "do", name: "add", value: "Films" }, P); records.step(s, { type: "input", name: "field:title", value: "Cube" }, P); records.step(s, { type: "do", name: "save" }, P); records.step(s, { type: "do", name: "done", value: "Films:3" }, P); return s.films.map((f) => f.id).join() === "2,3" && s.films[1].seen === true; })()
 //? (() => { const c = { kinds: [{ name: "Run", many: "Runs", fields: [{ name: "Where", kind: "words" }, { name: "Distance", kind: "number", unit: "km" }] }], figures: [{ label: "Total", how: "total", of: "Runs", field: "Distance" }, { label: "Runs", how: "how many", of: "Runs" }] }, P = { kept: () => c }, s = records.begin(c); s.runs.push({ id: 1, where: "Park", distance: 5 }, { id: 2, where: "Hill", distance: 7.5 }); const d = records.derived(s, P); return d.Total === 12.5 && d.Runs === 2; })()
 //? (() => { const c = { kinds: [{ name: "Book", many: "Books", fields: [{ name: "Title", kind: "words" }, { name: "Shelf", kind: "choice", choices: ["Reading", "Read"] }] }] }, P = { kept: () => c }, s = records.begin(c); s.books.push({ id: 1, title: "Dune", shelf: "Read" }, { id: 2, title: "Emma", shelf: "Reading" }, { id: 3, title: "Ulysses", shelf: "Read" }); records.step(s, { type: "do", name: "only", value: "Books:Read" }, P); const a = records.all(s, c, "Books").map((b) => b.title).join(); records.step(s, { type: "input", name: "find", value: "uly" }, P); return a === "Ulysses,Dune" && records.all(s, c, "Books").map((b) => b.title).join() === "Ulysses"; })()
+
+//# board: a whole game on a board of squares: turning over cards to find pairs, sliding tiles to join equal ones, swapping to line up three, or lining up against a rival. The program says which and what is on it; how it is laid out, moves, sounds, is won and is drawn is this piece's
+//  needs: scene, particles, ease, figures, light, rival
+//  The program's own functions, each a line: initial() { return board.begin(this.course()); }  update(s, e) { board.step(s, e, this); }  draw(s, g) { board.draw(s, g, this); }  score(s) { return s.score; }  over(s) { return board.over(s); }  hud(s) { return board.hud(s); }
+//  course() returns what it is: { game: "pairs|merge|three|line", columns, rows, faces: ["picture or figure names", ...] (what is on the cards or tiles), worth, moves (how many it may take; 0 for no end), time (seconds; 0 for none), goal (the score that wins; for merge, the tile that wins), line (for line: how many in a row win), drop (for line: a counter falls to the lowest free square), table: "#rrggbb" (what the board stands on) }
+//  pairs: every face is on two cards, face down; two turned that are alike stay found, two that are not turn back. merge: arrow keys (or a swipe) slide every tile, and two equal that meet become one of both. three: a square chosen and then one beside it change places, kept only where that lines up three or more alike, which go, and what is above falls. line: the player and a rival who looks ahead take turns, and the first with a line wins.
+//  Each square is pressed with the pointer; what moves is eased there, what goes pops, a find or a line chimes higher as a run goes on, and a run of finds counts for more.
+//  Where it happens the program's own collected(s, what) is called, if it has it.
+//  The program also says where pressing does something: targets(s) { return board.targets(s); }
+//  board.at(s, x, y) -> {c, r} the square under a point on the view, or null; board.free(s) -> the squares a move can be made on; board.targets(s) -> [{x, y}] where pressing does something now
+const board = {
+  // The kit's own faces, each still and unlike the rest.
+  FACES: ["gem", "heart", "star", "apple", "key", "bell", "flower", "mushroom", "shell", "crown", "potion", "egg", "book", "cup", "bread", "moon"],
+  layout: (s) => { const c = s.cols, r = s.rows, cell = Math.floor(Math.min((W - 80) / c, (H - 90) / r)); return { cell, x0: (W - cell * c) / 2, y0: (H - cell * r) / 2 + 12 }; },
+  at: (s, x, y) => { const L = board.layout(s), c = Math.floor((x - L.x0) / L.cell), r = Math.floor((y - L.y0) / L.cell); return c >= 0 && r >= 0 && c < s.cols && r < s.rows ? { c, r } : null; },
+  centre: (s, c, r) => { const L = board.layout(s); return { x: L.x0 + (c + 0.5) * L.cell, y: L.y0 + (r + 0.5) * L.cell }; },
+  begin: (o) => {
+    const game = o.game || "pairs", faces = (o.faces && o.faces.length ? o.faces : board.FACES).slice(0, 16);
+    // Cards may stand two rows deep; a board slid, lined up or played on has room for a line of three at least.
+    const least = game === "pairs" ? 2 : 3;
+    let cols = Math.max(least, Math.min(10, o.columns || (game === "merge" ? 4 : game === "line" ? 3 : game === "three" ? 7 : 4)));
+    let rows = Math.max(least, Math.min(8, o.rows || (game === "merge" ? 4 : game === "line" ? 3 : game === "three" ? 7 : 4)));
+    if (game === "pairs") { while (cols * rows > 32) rows > 2 ? rows-- : cols--; if ((cols * rows) % 2) rows += rows < 8 ? 1 : -1; }
+    if (game === "merge") rows = cols;
+    // As many faces as there are to tell apart: where fewer are named, the rest are the kit's own figures, so no two kinds look alike.
+    const enough = (n) => [...faces, ...board.FACES.filter((f) => !faces.includes(f))].slice(0, Math.max(n, faces.length));
+    const s = { course: o, game, cols, rows, faces: game === "pairs" ? enough((cols * rows) / 2) : game === "three" ? enough(Math.max(4, Math.min(7, faces.length))) : faces, score: 0, moves: 0, ended: null, t: 0, streak: 0, ids: 0, sparks: [], texts: [], pick: null, wait: 0, shake: 0, turn: "you", last: null };
+    if (game === "pairs") {
+      const need = (cols * rows) / 2, deck = []; for (let i = 0; i < need; i++) deck.push(s.faces[i % s.faces.length], s.faces[i % s.faces.length]);
+      s.cards = shuffle(deck).map((face, i) => ({ id: s.ids++, face, c: i % cols, r: Math.floor(i / cols), up: 0, open: false, found: false }));
+      s.found = 0;
+    } else if (game === "merge") { s.tiles = []; board.spawn(s); board.spawn(s); }
+    else if (game === "three") { s.kinds = Math.max(4, Math.min(7, s.faces.length)); s.tiles = []; board.fill(s); }
+    else { s.cells = Array.from({ length: rows }, () => Array(cols).fill(0)); s.line = Math.max(3, Math.min(Math.max(cols, rows), o.line || 3)); }
+    return s;
+  },
+  // merge: a new tile in a free square, mostly the least there is.
+  spawn: (s) => { const free = []; for (let r = 0; r < s.rows; r++) for (let c = 0; c < s.cols; c++) if (!s.tiles.some((t) => t.c === c && t.r === r)) free.push({ c, r }); if (!free.length) return; const at = pick(free); s.tiles.push({ id: s.ids++, c: at.c, r: at.r, v: rnd() < 0.9 ? 2 : 4, fc: at.c, fr: at.r, moved: 0, born: 0 }); },
+  // three: the board filled so that nothing lines up yet.
+  fill: (s) => { for (let r = 0; r < s.rows; r++) for (let c = 0; c < s.cols; c++) { let k, tries = 0; do { k = int(0, s.kinds - 1); tries++; } while (tries < 20 && ((c > 1 && board.kindAt(s, c - 1, r) === k && board.kindAt(s, c - 2, r) === k) || (r > 1 && board.kindAt(s, c, r - 1) === k && board.kindAt(s, c, r - 2) === k))); s.tiles.push({ id: s.ids++, c, r, k, fr: r - s.rows, moved: 0, born: 1 }); } },
+  // three: the board as rows of kinds (-1 where nothing is), and whether a square is in a line of three or more there.
+  grid: (s) => { const g = Array.from({ length: s.rows }, () => Array(s.cols).fill(-1)); for (const t of s.tiles) if (t.r >= 0 && t.r < s.rows && t.c >= 0 && t.c < s.cols) g[t.r][t.c] = t.k; return g; },
+  inLine: (g, c, r) => { const k = (g[r] || [])[c]; if (k == null || k < 0) return false; for (const [dc, dr] of [[1, 0], [0, 1]]) { let n = 1; for (let i = 1; (g[r + dr * i] || [])[c + dc * i] === k; i++) n++; for (let i = 1; (g[r - dr * i] || [])[c - dc * i] === k; i++) n++; if (n >= 3) return true; } return false; },
+  // three: every swap of two squares side by side that lines up three or more, as [[a, b]]; each is tried where it changes.
+  swaps: (s) => { const g = board.grid(s), at = new Map(s.tiles.map((t) => [`${t.c},${t.r}`, t])), out = [];
+    for (const t of s.tiles) for (const [dc, dr] of [[1, 0], [0, 1]]) { const o = at.get(`${t.c + dc},${t.r + dr}`); if (!o || o.k === t.k) continue; g[t.r][t.c] = o.k; g[o.r][o.c] = t.k; if (board.inLine(g, t.c, t.r) || board.inLine(g, o.c, o.r)) out.push([t, o]); g[t.r][t.c] = t.k; g[o.r][o.c] = o.k; }
+    return out; },
+  kindAt: (s, c, r) => { const t = s.tiles.find((x) => x.c === c && x.r === r); return t ? t.k : -1; },
+  lined: (s) => { const out = new Set(), g = board.grid(s); for (let r = 0; r < s.rows; r++) for (let c = 0; c < s.cols; c++) { const k = g[r][c]; if (k < 0) continue; for (const [dc, dr] of [[1, 0], [0, 1]]) { let n = 1; while ((g[r + dr * n] || [])[c + dc * n] === k) n++; if (n >= 3) for (let i = 0; i < n; i++) out.add(`${c + dc * i},${r + dr * i}`); } } return out; },
+  // three: what lines up goes, what is above falls, and the top is filled; again while anything lines up.
+  settle: (s, program) => {
+    let runs = 0;
+    for (;;) {
+      const gone = board.lined(s); if (!gone.size) break; runs++;
+      s.streak += 1; const worth = gone.size * (s.course.worth || 10) * Math.min(4, runs); s.score += worth; play("chime", 1 + 0.06 * Math.min(runs + s.streak, 12));
+      for (const key of gone) { const [c, r] = key.split(",").map(Number), at = board.centre(s, c, r); particles.burst(s.sparks, at.x, at.y, { n: 6, speed: 140, life: 0.45, color: "#ffe08a", size: 3, gravity: 300 }); }
+      const first = [...gone][0].split(",").map(Number), at = board.centre(s, first[0], first[1]); s.texts.push({ x: at.x, y: at.y, words: `+${worth}${runs > 1 ? `  ×${runs}` : ""}`, life: 0.9 });
+      s.tiles = s.tiles.filter((t) => !gone.has(`${t.c},${t.r}`));
+      for (let c = 0; c < s.cols; c++) { const col = s.tiles.filter((t) => t.c === c).sort((a, b) => b.r - a.r); let r = s.rows - 1; for (const t of col) { if (t.r !== r) { t.fr = t.r; t.r = r; t.moved = 0; } r--; } for (let n = 0; r >= 0; r--, n++) s.tiles.push({ id: s.ids++, c, r, k: int(0, s.kinds - 1), fr: -1 - n, moved: 0, born: 1 }); }
+      if (program && program.collected) program.collected(s, { name: "line", n: gone.size });
+    }
+    return runs;
+  },
+  // merge: every tile slid one way as far as it goes, two equal that meet made one.
+  slide: (s, dc, dr, program) => {
+    let moved = false, got = 0; const order = s.tiles.slice().sort((a, b) => (dc ? (b.c - a.c) * dc : (b.r - a.r) * dr)), joined = new Set();
+    for (const t of order) { t.fc = t.c; t.fr = t.r; t.moved = 0; }
+    for (const t of order) {
+      if (t.gone) continue;
+      let c = t.c, r = t.r;
+      for (;;) { const nc = c + dc, nr = r + dr; if (nc < 0 || nr < 0 || nc >= s.cols || nr >= s.rows) break; const o = s.tiles.find((x) => !x.gone && x !== t && x.c === nc && x.r === nr); if (o) { if (o.v === t.v && !joined.has(o.id)) { t.gone = true; o.v *= 2; o.born = 0.01; joined.add(o.id); got += o.v; c = nc; r = nr; moved = true; } break; } c = nc; r = nr; }
+      if (!t.gone && (c !== t.c || r !== t.r)) { t.c = c; t.r = r; moved = true; }
+      if (t.gone) { t.c = c; t.r = r; }
+    }
+    if (!moved) return false;
+    s.tiles = s.tiles.filter((t) => !t.gone);
+    if (got) { s.streak += 1; s.score += got; play("chime", 1 + 0.05 * Math.min(Math.log2(got), 12)); const top = s.tiles.reduce((a, b) => (b.v > a.v ? b : a)), at = board.centre(s, top.c, top.r); particles.burst(s.sparks, at.x, at.y, { n: 10, speed: 150, life: 0.45, color: "#ffe08a", size: 3, gravity: 0 }); if (program && program.collected) program.collected(s, { name: "joined", worth: got }); }
+    else { s.streak = 0; play("step"); }
+    board.spawn(s); s.moves += 1;
+    return true;
+  },
+  stuck: (s) => s.tiles.length >= s.cols * s.rows && !s.tiles.some((t) => s.tiles.some((o) => o !== t && o.v === t.v && Math.abs(o.c - t.c) + Math.abs(o.r - t.r) === 1)),
+  // line: the rules the rival plays by, which change nothing they are given.
+  rules: (s) => ({ side: (x) => x.turn, over: (x) => !!board.won(x) || board.free(x).length === 0, moves: (x) => board.free(x),
+    play: (x, m) => { const y = { ...x, cells: x.cells.map((row) => row.slice()), turn: x.turn === "you" ? "rival" : "you" }; y.cells[m.r][m.c] = x.turn === "you" ? 1 : 2; return y; },
+    worth: (x, side) => { const w = board.won(x); return w ? (w === side ? 1000 : -1000) : 0; } }),
+  free: (s) => { const out = []; for (let c = 0; c < s.cols; c++) for (let r = s.rows - 1; r >= 0; r--) { if (s.cells[r][c]) continue; out.push({ c, r }); if (s.course.drop) break; } return s.course.drop ? out : out; },
+  won: (s) => { for (let r = 0; r < s.rows; r++) for (let c = 0; c < s.cols; c++) { const v = s.cells[r][c]; if (!v) continue; for (const [dc, dr] of [[1, 0], [0, 1], [1, 1], [1, -1]]) { let n = 1; while (n < s.line && (s.cells[r + dr * n] || [])[c + dc * n] === v) n++; if (n >= s.line) return v === 1 ? "you" : "rival"; } } return null; },
+  put: (s, m) => { s.cells[m.r][m.c] = s.turn === "you" ? 1 : 2; s.last = { c: m.c, r: m.r, born: 0 }; s.turn = s.turn === "you" ? "rival" : "you"; play("step"); },
+  step: (s, e, program) => {
+    if (s.ended) return;
+    if (e.type === "tick") {
+      s.t += e.dt; s.sparks = particles.step(s.sparks, e.dt); s.texts = s.texts.filter((t) => (t.life -= e.dt) > 0); s.shake = Math.max(0, s.shake - 30 * e.dt);
+      for (const c of s.cards || []) c.up += ((c.open || c.found ? 1 : 0) - c.up) * Math.min(1, 14 * e.dt);
+      for (const t of s.tiles || []) { t.moved = Math.min(1, t.moved + e.dt * 7); t.born = Math.min(1, (t.born || 0) + e.dt * 5); }
+      if (s.last) s.last.born = Math.min(1, s.last.born + e.dt * 5);
+      if (s.wait > 0 && (s.wait -= e.dt) <= 0) { for (const c of s.cards) if (c.open && !c.found) c.open = false; s.pick = null; play("tick"); }
+      if (s.game === "line" && s.turn === "rival" && !board.won(s) && board.free(s).length && (s.think = (s.think || 0) + e.dt) > 0.45) { s.think = 0; const m = rival.best(s, board.rules(s), s.course.depth || 4) || board.free(s)[0]; board.put(s, m); }
+      if (s.course.time && s.t >= s.course.time) s.ended = { won: !!(s.course.goal && s.score >= s.course.goal), say: `${s.score} scored` };
+      board.ends(s);
+      return;
+    }
+    let tap = null;
+    if (e.type === "pointer" && e.down) tap = board.at(s, e.x, e.y);
+    if (s.game === "merge" && e.type === "key" && e.down) { const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1], KeyA: [-1, 0], KeyD: [1, 0], KeyW: [0, -1], KeyS: [0, 1] }[e.key]; if (d) board.slide(s, d[0], d[1], program); }
+    if (s.game === "merge" && e.type === "pointer" && !e.down && s.press) { const dx = e.x - s.press.x, dy = e.y - s.press.y; if (Math.hypot(dx, dy) > 30) board.slide(s, Math.abs(dx) > Math.abs(dy) ? Math.sign(dx) : 0, Math.abs(dx) > Math.abs(dy) ? 0 : Math.sign(dy), program); s.press = null; }
+    if (s.game === "merge" && e.type === "pointer" && e.down) s.press = { x: e.x, y: e.y };
+    if (!tap) { board.ends(s); return; }
+    if (s.game === "pairs") {
+      const card = s.cards.find((c) => c.c === tap.c && c.r === tap.r);
+      if (!card || card.found || card.open || s.wait > 0) return;
+      card.open = true; play("blip");
+      if (s.pick == null) { s.pick = card.id; return; }
+      const first = s.cards.find((c) => c.id === s.pick); s.moves += 1;
+      if (first.face === card.face) {
+        first.found = card.found = true; s.found += 1; s.streak += 1; s.pick = null;
+        const worth = (s.course.worth || 10) * Math.min(4, s.streak); s.score += worth; play("chime", 1 + 0.06 * Math.min(s.streak, 12));
+        for (const c of [first, card]) { const at = board.centre(s, c.c, c.r); particles.burst(s.sparks, at.x, at.y, { n: 12, speed: 150, life: 0.5, color: "#ffe08a", size: 3, gravity: 0 }); }
+        const at = board.centre(s, card.c, card.r); s.texts.push({ x: at.x, y: at.y, words: `+${worth}${s.streak > 1 ? `  ×${Math.min(4, s.streak)}` : ""}`, life: 0.9 });
+        if (program && program.collected) program.collected(s, { name: card.face, worth });
+      } else { s.streak = 0; s.wait = 0.9; }
+    } else if (s.game === "three") {
+      if (s.pick == null) { s.pick = `${tap.c},${tap.r}`; play("blip"); return; }
+      const [pc, pr] = s.pick.split(",").map(Number); s.pick = null;
+      if (Math.abs(pc - tap.c) + Math.abs(pr - tap.r) !== 1) { s.pick = `${tap.c},${tap.r}`; play("blip"); return; }
+      const a = s.tiles.find((t) => t.c === pc && t.r === pr), b = s.tiles.find((t) => t.c === tap.c && t.r === tap.r);
+      const swap = () => { [a.c, b.c] = [b.c, a.c]; [a.r, b.r] = [b.r, a.r]; };
+      swap(); s.moves += 1;
+      if (!board.lined(s).size) { swap(); s.streak = 0; s.shake = 6; play("hit"); s.moves -= 1; return; }
+      s.streak = 0; for (const t of [a, b]) { t.fr = t === a ? pr : tap.r; t.moved = 0; } board.settle(s, program);
+      // Where no swap is left that lines up three, the board is laid anew, as such games do, rather than left with nothing to do.
+      if (!board.swaps(s).length) { s.tiles = []; board.fill(s); s.texts.push({ x: W / 2, y: H / 2, words: "No moves left: a new board", life: 1.4 }); }
+    } else if (s.game === "line" && s.turn === "you") {
+      const ok = board.free(s).find((m) => m.c === tap.c && (s.course.drop || m.r === tap.r));
+      if (ok) { board.put(s, ok); s.moves += 1; }
+    }
+    board.ends(s);
+  },
+  ends: (s) => {
+    if (s.ended) return;
+    const o = s.course, done = (won, say) => { s.ended = { won, say }; play(won ? "win" : "lose"); if (won) for (let i = 0; i < 3; i++) particles.burst(s.sparks, W * (0.3 + 0.2 * i), H * 0.4, { n: 30, speed: 260, life: 1, color: ["#ffe08a", "#ff8fb1", "#8fe3ff"][i], size: 4, gravity: 300 }); };
+    if (s.game === "pairs" && s.found === s.cards.length / 2) { const bonus = Math.max(0, s.cards.length - s.moves) * (o.worth || 10); s.score += bonus; return done(true, `all found in ${s.moves} turns`); }
+    if (s.game === "merge" && s.tiles.some((t) => t.v >= (o.goal || 2048))) return done(true, `made ${o.goal || 2048}`);
+    if (s.game === "merge" && board.stuck(s)) return done(false, `no move left at ${s.score}`);
+    if (s.game === "three" && o.goal && s.score >= o.goal) return done(true, `${s.score} scored`);
+    if (s.game === "line") { const w = board.won(s); if (w) { s.score += w === "you" ? (o.worth || 100) : 0; return done(w === "you", w === "you" ? "a line of yours" : "the rival's line"); } if (!board.free(s).length) return done(false, "no square left"); }
+    if (o.moves && s.moves >= o.moves && !(s.wait > 0)) return done(!!(o.goal && s.score >= o.goal) || (!o.goal && s.game !== "line"), `${s.score} in ${s.moves} moves`);
+  },
+  // Where pressing does something now: a card still face down, any square to swap, a square that can be played; none to slide.
+  // To swap, the squares that line up three when swapped, and once one is chosen, those it lines up three with.
+  targets: (s) => (s.ended || s.game === "merge" ? [] : s.game === "pairs" ? (s.wait > 0 ? [] : s.cards.filter((c) => !c.found && !c.open))
+    : s.game === "three" ? (() => { const all = board.swaps(s); if (s.pick == null) return [...new Set(all.flat())]; return all.filter(([a, b]) => `${a.c},${a.r}` === s.pick || `${b.c},${b.r}` === s.pick).map(([a, b]) => (`${a.c},${a.r}` === s.pick ? b : a)); })()
+    : s.turn === "you" ? board.free(s) : []).map((m) => board.centre(s, m.c, m.r)),
+  over: (s) => s.ended,
+  hud: (s) => [{ label: "Score", value: s.score }, ...(s.game === "pairs" ? [{ label: "Found", value: `${s.found} of ${s.cards.length / 2}` }] : []), { label: "Moves", value: s.course.moves ? `${s.moves} of ${s.course.moves}` : s.moves },
+    ...(s.game === "line" ? [{ label: "Turn", value: s.turn === "you" ? "Yours" : "Rival's" }] : []), ...(s.course.goal && s.game !== "merge" ? [{ label: "Goal", value: s.course.goal }] : []),
+    ...(s.course.time ? [{ label: "Time", value: `${Math.max(0, Math.ceil(s.course.time - s.t))}s` }] : [])],
+  // A face: her picture of that name, or the figure of it, or a mark drawn in a colour of its own.
+  // A face not painted and with no figure of its name stands as a figure none of the other faces is: two kinds never look alike.
+  stands: (s, name) => { const own = (f) => typeof figures !== "undefined" && figures.all[f]; if (own(name)) return name; const used = new Set(s.faces.filter(own)); const spare = board.FACES.filter((f) => !used.has(f) && own(f)); const i = s.faces.filter((f) => !own(f)).indexOf(name); return spare[Math.max(0, i) % Math.max(1, spare.length)] || "gem"; },
+  face: (g, s, name, x, y, size) => g.picture(name, x, y, { size, t: 0, otherwise: board.stands(s, name) }),
+  tone: (v) => ["#eee4da", "#ede0c8", "#f2b179", "#f59563", "#f67c5f", "#f65e3b", "#edcf72", "#edcc61", "#edc850", "#edc53f", "#edc22e", "#3c3a32"][Math.max(0, Math.min(11, Math.log2(v) - 1))],
+  draw: (s, g) => {
+    const o = s.course, L = board.layout(s), table = o.table || "#2f6f5e", sx = s.shake ? Math.sin(s.t * 80) * s.shake : 0;
+    const f = g.ctx.createRadialGradient(W / 2, H * 0.45, 40, W / 2, H / 2, W * 0.7); f.addColorStop(0, scene.shade(table, 0.18)); f.addColorStop(1, scene.shade(table, -0.35)); g.ctx.fillStyle = f; g.ctx.fillRect(0, 0, W, H);
+    g.ctx.save(); g.ctx.translate(sx, 0);
+    // The board: raised a little from the table, with a shadow under it.
+    g.ctx.save(); g.ctx.shadowColor = "rgba(0,0,0,0.45)"; g.ctx.shadowBlur = 24; g.ctx.shadowOffsetY = 8; g.rect(L.x0 - 12, L.y0 - 12, L.cell * s.cols + 24, L.cell * s.rows + 24, scene.shade(table, -0.5), { r: 18 }); g.ctx.restore();
+    for (let r = 0; r < s.rows; r++) for (let c = 0; c < s.cols; c++) g.rect(L.x0 + c * L.cell + 4, L.y0 + r * L.cell + 4, L.cell - 8, L.cell - 8, "rgba(255,255,255,0.07)", { r: 10 });
+    const pad = L.cell * 0.08, size = L.cell - 2 * pad;
+    if (s.game === "pairs") for (const card of s.cards) {
+      const at = board.centre(s, card.c, card.r), turn = Math.cos(card.up * Math.PI), wide = Math.abs(turn), faceUp = turn < 0;
+      if (card.found && card.up > 0.98) g.ctx.globalAlpha = 0.55;
+      g.at(at.x, at.y, 0, (d) => { d.ctx.scale(Math.max(0.04, wide), 1); d.rect(-size / 2, -size / 2, size, size, faceUp ? "#fdfaf3" : "#3f5fa8", { r: 12 });
+        if (faceUp) board.face(d, s, card.face, 0, 0, size * 0.66); else { d.rect(-size / 2 + 7, -size / 2 + 7, size - 14, size - 14, "#4f72c4", { r: 8 }); d.circle(0, 0, size * 0.14, "#6f8fd8"); } });
+      g.ctx.globalAlpha = 1;
+    }
+    if (s.game === "merge") for (const t of s.tiles) {
+      const k = ease.out(t.moved == null ? 1 : t.moved), from = board.centre(s, t.fc ?? t.c, t.fr ?? t.r), to = board.centre(s, t.c, t.r), x = from.x + (to.x - from.x) * k, y = from.y + (to.y - from.y) * k, pop = t.born < 1 ? 0.6 + 0.4 * ease.bounce(Math.min(1, t.born)) : 1;
+      g.at(x, y, 0, (d) => { d.ctx.scale(pop, pop); d.rect(-size / 2, -size / 2, size, size, board.tone(t.v), { r: 12 }); d.text(String(t.v), 0, 2, { size: size * (t.v >= 1024 ? 0.3 : t.v >= 128 ? 0.36 : 0.44), weight: 800, color: t.v <= 4 ? "#6b5e52" : "#ffffff", align: "center" }); });
+    }
+    if (s.game === "three") for (const t of s.tiles) {
+      const k = ease.out(t.moved == null ? 1 : t.moved), to = board.centre(s, t.c, t.r), from = board.centre(s, t.c, t.fr ?? t.r), y = from.y + (to.y - from.y) * k, chosen = s.pick === `${t.c},${t.r}`;
+      if (chosen) g.rect(to.x - size / 2 - 3, to.y - size / 2 - 3, size + 6, size + 6, "rgba(255,240,170,0.55)", { r: 12 });
+      board.face(g, s, s.faces[t.k % s.faces.length], to.x, y + (chosen ? Math.sin(s.t * 8) * 3 : 0), size * 0.82);
+    }
+    if (s.game === "line") for (let r = 0; r < s.rows; r++) for (let c = 0; c < s.cols; c++) {
+      const v = s.cells[r][c]; if (!v) continue; const at = board.centre(s, c, r), last = s.last && s.last.c === c && s.last.r === r, pop = last ? 0.6 + 0.4 * ease.bounce(s.last.born) : 1;
+      g.at(at.x, at.y, 0, (d) => { d.ctx.scale(pop, pop); d.circle(0, 3, size * 0.4, "rgba(0,0,0,0.3)"); d.circle(0, 0, size * 0.4, v === 1 ? "#ffcf4a" : "#ff6b6b"); d.circle(-size * 0.12, -size * 0.12, size * 0.1, "rgba(255,255,255,0.45)");
+        board.face(d, s, s.faces[v === 1 ? 0 : 1] || "star", 0, 0, size * 0.5); });
+    }
+    particles.draw(s.sparks, g);
+    for (const t of s.texts) g.text(t.words, t.x, t.y - (0.9 - t.life) * 50, { size: 22, weight: 800, color: "#fff7cf", align: "center", alpha: Math.min(1, t.life * 2.5), glow: 6, glowColor: "#000" });
+    g.ctx.restore();
+    if (s.game === "line" && s.turn === "rival" && !s.ended) g.text("The rival is thinking…", W / 2, H - 18, { size: 16, weight: 600, color: "rgba(255,255,255,0.8)", align: "center" });
+  },
+};
+//? (() => { seed = 3; const s = board.begin({ game: "pairs", columns: 4, rows: 3, faces: ["a", "b", "c", "d", "e", "f"] }); const by = {}; for (const c of s.cards) (by[c.face] = by[c.face] || []).push(c); return s.cards.length === 12 && Object.values(by).every((l) => l.length === 2); })()
+//? (() => { seed = 3; const s = board.begin({ game: "pairs", columns: 4, rows: 2, faces: ["a", "b", "c", "d"] }); const tap = (c) => { const at = board.centre(s, c.c, c.r); board.step(s, { type: "pointer", down: true, x: at.x, y: at.y }); }; for (const f of ["a", "b", "c", "d"]) { const two = s.cards.filter((c) => c.face === f); tap(two[0]); tap(two[1]); } return s.ended && s.ended.won && s.found === 4 && s.moves === 4; })()
+//? (() => { seed = 1; const s = board.begin({ game: "merge" }); s.tiles = [{ id: 90, c: 0, r: 0, v: 2 }, { id: 91, c: 1, r: 0, v: 2 }, { id: 92, c: 3, r: 0, v: 4 }]; board.step(s, { type: "key", key: "ArrowLeft", down: true }); const row = s.tiles.filter((t) => t.r === 0).sort((a, b) => a.c - b.c).map((t) => t.v); return row[0] === 4 && row[1] === 4 && s.score === 4 && s.tiles.length === 3; })()
+//? (() => { seed = 2; const s = board.begin({ game: "three", columns: 6, rows: 6, faces: ["a", "b", "c", "d", "e"] }); return s.tiles.length === 36 && board.lined(s).size === 0; })()
+//? (() => { seed = 2; const s = board.begin({ game: "three", columns: 6, rows: 6, faces: ["a", "b", "c", "d", "e"] }); const [a, b] = board.swaps(s)[0]; const p = board.centre(s, a.c, a.r), q = board.centre(s, b.c, b.r); board.step(s, { type: "pointer", down: true, x: p.x, y: p.y }); board.step(s, { type: "pointer", down: true, x: q.x, y: q.y }); return s.score > 0 && s.moves === 1 && board.lined(s).size === 0 && s.tiles.length === 36; })()
+//? (() => { seed = 5; const s = board.begin({ game: "line", columns: 3, rows: 3, line: 3 }); s.cells = [[1, 1, 0], [2, 2, 0], [0, 0, 0]]; s.turn = "rival"; const m = rival.best(s, board.rules(s), 3); s.cells = [[1, 1, 0], [2, 0, 0], [2, 0, 0]]; const block = rival.best(s, board.rules(s), 3); return m && m.r === 1 && m.c === 2 && block && block.r === 0 && block.c === 2; })()
+//? (() => { seed = 5; const s = board.begin({ game: "line", columns: 7, rows: 6, line: 4, drop: true }); const at = board.centre(s, 3, 0); board.step(s, { type: "pointer", down: true, x: at.x, y: at.y }); return s.cells[5][3] === 1 && s.turn === "rival"; })()
+//? painted((g) => board.draw(board.begin({ game: "pairs" }), g)).bare === 0
+//? painted((g) => board.draw(board.begin({ game: "merge" }), g)).colours > 10

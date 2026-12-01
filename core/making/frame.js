@@ -364,6 +364,8 @@ const Frame = (() => {
       for (const k of keys) { const w = wrong(x[k], `${path}.${k}`, depth + 1); if (w) return w; } return null; }
     return typeof x === "function" ? `${path} is a function: state is plain data` : null;
   }
+  // Where pressing the pointer does something now, as the program says it (targets), or null where it does not say.
+  const targetsOf = (s) => { if (typeof P.targets !== "function") return null; try { return (P.targets(s) || []).filter((p) => p && Number.isFinite(p.x) && Number.isFinite(p.y)); } catch (e) { return []; } };
   const inputsOf = () => { const keys = (P.controls || []).map((c) => c.input).filter((i) => i && i !== "pointer"); const ways = keys.map((k) => ({ held: { [k]: true } })); if ((P.controls || []).some((c) => c.input === "pointer")) for (const x of [0.15, 0.5, 0.85]) for (const y of [0.15, 0.5, 0.85]) for (const down of [false, true]) ways.push({ pointer: { x: W * x, y: H * y, down } }); return ways; };
 
   // What tells one situation in a program from another: its flags and words, its counts, how many of each thing there are
@@ -390,7 +392,7 @@ const Frame = (() => {
     const began = performance.now(), one = inputsOf(), held = one.filter((w) => w.held).slice(0, 6), ways = [null, ...one];
     for (let i = 0; i < held.length; i++) for (let j = i + 1; j < held.length; j++) ways.push({ held: { ...held[i].held, ...held[j].held } });
     const points = one.some((w) => w.pointer); let z = 11; const r = () => (z = (z * 48271) % 2147483647) / 2147483647, any = (list) => list[Math.floor(r() * list.length)];
-    const places = (s) => { const at = []; const of = (x, d) => { if (!x || typeof x !== "object" || d > 3 || at.length > 24) return; if (Number.isFinite(x.x) && Number.isFinite(x.y)) at.push(x); for (const k of Object.keys(x)) of(x[k], d + 1); }; of(s, 0); return at; };
+    const places = (s) => { const said = targetsOf(s); if (said) return said; const at = []; const of = (x, d) => { if (!x || typeof x !== "object" || d > 3 || at.length > 24) return; if (Number.isFinite(x.x) && Number.isFinite(x.y)) at.push(x); for (const k of Object.keys(x)) of(x[k], d + 1); }; of(s, 0); return at; };
     seed = 7; const first = P.initial(), got = { base: scoreOf(first), score: -Infinity, over: null, won: null, ends: 0, tries: 0, newest: 0, does: new Set() };
     const known = new Map(), all = []; const put = (s) => { const k = situation(s); if (!known.has(k)) { const c = { s: copy(s), seed, seen: 0, score: scoreOf(s) }; known.set(k, c); all.push(c); got.newest = got.tries; } };
     put(first);
@@ -420,6 +422,9 @@ const Frame = (() => {
   const CHOICE = 0.25, AHEAD = 2, ROLLS = 2;
   function waysAt(s) {
     const out = [null, ...inputsOf().filter((w) => w.held).slice(0, 6)];
+    // Where the program says pressing does something, each is a way to play; where it does not say, where things are.
+    const said = (P.controls || []).some((c) => c.input === "pointer") ? targetsOf(s) : null;
+    if (said) { for (const p of said.slice(0, 16)) out.push({ pointer: { x: p.x, y: p.y, down: true } }); return out; }
     if ((P.controls || []).some((c) => c.input === "pointer")) { const at = []; const of = (x, d) => { if (!x || typeof x !== "object" || d > 3 || at.length > 6) return; if (Number.isFinite(x.x) && Number.isFinite(x.y)) at.push(x); for (const k of Object.keys(x)) of(x[k], d + 1); }; of(s, 0);
       for (const p of at.slice(0, 4)) out.push({ pointer: { x: Math.max(0, Math.min(W, p.x)), y: Math.max(0, Math.min(H, p.y)), down: true } }); out.push({ pointer: { x: W / 2, y: H / 2, down: true } }); }
     return out;
@@ -431,11 +436,15 @@ const Frame = (() => {
       const ways = waysAt(s), real = seed; let best = null, top = -Infinity;
       ways.forEach((way, w) => { let sum = 0;
         // Once it is kept to all the way ahead, and once with what comes after chosen by chance: going on the way one is going is
-        // the first plan anyone tries, and a fish across a garden is reached by it and never by turning about at random.
+        // the first plan anyone tries, and a fish across a garden is reached by it and never by turning about at random. What is
+        // pressed next is among what can be pressed then: in a game of presses, kept to is the first of those, for a square
+        // chosen is followed by the one it changes places with.
         for (let k = 0; k < ROLLS; k++) { seed = (real + 7919 * (k + 1) + 104729 * (w + 1)) | 0; let x = run(copy(s), CHOICE, way), at = CHOICE;
-          while (at < AHEAD && !(P.over && ended(x))) { x = run(x, CHOICE, k === 0 ? way : ways[Math.floor(rnd() * ways.length)]); at += CHOICE; }
+          while (at < AHEAD && !(P.over && ended(x))) { const now = way && way.pointer && P.targets ? waysAt(x) : ways;
+            x = run(x, CHOICE, k === 0 ? (way && way.pointer && P.targets ? now.find((v) => v && v.pointer) || null : way) : now[Math.floor(rnd() * now.length)]); at += CHOICE; }
           sum += worthOf(x, at); }
-        if (sum > top) { top = sum; best = way; } });
+        // Where nothing it looks ahead to tells waiting from acting, it acts: a turn is not taken by waiting for it to pass.
+        if (sum > top || (sum === top && best === null && way !== null)) { top = sum; best = way; } });
       seed = real; s = run(s, CHOICE, best); t += CHOICE; seen.push({ t, s: copy(s), score: scoreOf(s) });
     }
     return { s, t, seen, over: e || (P.over ? ended(s) : null), score: scoreOf(s) };
@@ -775,7 +784,7 @@ const Frame = (() => {
       // and its view never called it: the figures stood bare, and the checks for their names failed through two makings.
       check("what is written in it is used", () => { const theirs = new Set(P.beside || []), named = Object.keys(P).filter((k) => typeof P[k] === "function" && !theirs.has(k));
         const reaches = (k) => { const src = String(P[k]), out = new Set(); for (const m of src.matchAll(/\b(?:this|PROGRAM|P)\s*\.\s*([A-Za-z_$][\w$]*)/g)) if (named.includes(m[1])) out.add(m[1]); return out; };
-        const roots = ["initial", "update", "view", "derived", "draw", "score", "over", "hud"].filter((k) => named.includes(k)), seen = new Set(roots), edge = [...roots];
+        const roots = ["initial", "update", "view", "derived", "draw", "score", "over", "hud", "targets"].filter((k) => named.includes(k)), seen = new Set(roots), edge = [...roots];
         while (edge.length) for (const k of reaches(edge.pop())) if (!seen.has(k)) { seen.add(k); edge.push(k); }
         const unused = named.filter((k) => !seen.has(k));
         must(!unused.length, `${unused.slice(0, 8).join(", ")}: written in it, and nothing it does reaches ${unused.length > 1 ? "them" : "it"}; use ${unused.length > 1 ? "them" : "it"} where meant, or take ${unused.length > 1 ? "them" : "it"} out`); });

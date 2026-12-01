@@ -8955,6 +8955,17 @@ needs her 27B free (her app down, or her app's own influence trials).
       nothing yet it says so, beside the button that adds one. Four such apps (plant care, a watchlist, a run log, a
       dinner party of guests and dishes) pass every check of an app with nothing written for them. What is kept is read
       from the program each time and never stored in the state, so a program mended is not reopened as it was.
+    - 30 November, 22:00: the last way a game is played, on a board, a grid or cards, has its kit, so every choice of how a
+      game is played now goes on one. Her model says which game it is (pairs to find, tiles to slide and join, squares to
+      swap into lines of three, or a line against a rival), how big, and what is on the cards. The kit lays it out on a
+      board raised from its table, turns cards, slides and pops tiles, drops what lies above a line that goes, chimes
+      higher as a run goes on and counts a run for more, shuffles a board with no swap left, and plays a rival that looks
+      ahead. A face that was not painted and has no figure of its name stands as a figure no other face is, so no two
+      kinds look alike. Four such games pass every check of a game with nothing written for them, beside the side, above
+      and platforms games. A game played with the pointer now says where pressing does something (`targets`), and what
+      plays and tests a game presses those. Two faults of that player went with it: in looking ahead, a second press was
+      chosen only among what could be pressed before the first, so a swap was never finished; and where nothing it saw
+      told waiting from acting, it waited, so a game of turns was never played.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her

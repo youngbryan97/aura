@@ -368,7 +368,7 @@ class _Maker:
         pictures = [p for p in design.pictures if p.kind != "backdrop"]
         for name in kit.painted(data):
             if name not in {p.name for p in pictures} and len(pictures) < 6:
-                pictures.append(Picture(name=name[:40], kind="thing", shows=f"{name}, seen from the side, whole"[:200]))
+                pictures.append(Picture(name=name[:40], kind="thing", shows=f"{name}, {kit.seen}"[:200]))
         self.work.says(f"It is built on the {kit.name} kit: {kit.said(data)}.")
         return design.model_copy(update={"pieces": [kit.name], ("played" if kit.of == "game" else "used"): kit.played, "course": data,
                                          "state": {**state, **examples_of(kit, data)}, "pictures": pictures,

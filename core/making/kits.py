@@ -19,8 +19,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-__all__ = ["ABOUT", "ABOVE", "BETWEEN", "KEEPING", "KITS", "ONWARD", "PLATFORMS", "RECORDS", "SIDE", "AboveCourse", "Kit", "PlatformsCourse",
-           "Records", "SideCourse", "examples_of", "kit_for", "kit_named", "kit_program", "records_program", "side_controls", "side_course", "side_program",
+__all__ = ["ABOUT", "ABOVE", "BETWEEN", "BOARD", "KEEPING", "KITS", "ON_A_BOARD", "ONWARD", "PLATFORMS", "RECORDS", "SIDE", "AboveCourse",
+           "BoardCourse", "Kit", "PlatformsCourse", "Records", "SideCourse", "examples_of", "kit_for", "kit_named", "kit_program", "records_program", "side_controls", "side_course", "side_program",
            "what_it_begins_as"]
 
 logger = logging.getLogger("Making.Kits")
@@ -29,6 +29,7 @@ logger = logging.getLogger("Making.Kits")
 SIDE, ONWARD = "side", "onward along land, seen from the side"
 ABOVE, ABOUT = "above", "about a space, seen from above"
 PLATFORMS, BETWEEN = "platforms", "between platforms, seen from the side"
+BOARD, ON_A_BOARD = "board", "on a board, a grid or cards"
 #: The name of the kit an app that keeps things is built on, and how such an app is used (Design.used).
 RECORDS, KEEPING = "records", "keeping things and what is so of each"
 
@@ -236,6 +237,56 @@ def platforms_controls(_course: dict[str, Any]) -> list[dict[str, str]]:
             {"input": "Space", "does": "jumps, higher held (ArrowUp too)"}]
 
 
+# ── on a board, a grid or cards ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+class BoardCourse(BaseModel):
+    """What a game on a board is made of, as the board kit takes it."""
+
+    game: Literal["pairs", "merge", "three", "line"] = Field(description=(
+        '"pairs": cards turned over two at a time to find the pairs; "merge": tiles slid so that two equal join into one; '
+        '"three": squares swapped to line up three alike, which go; "line": turns against a rival, to make a line first'))
+    columns: int = Field(4, ge=2, le=10, description="how many squares across")
+    rows: int = Field(4, ge=2, le=8, description="how many squares down")
+    faces: list[str] = Field(default_factory=list, max_length=12, description=(
+        "the names of the pictures on the cards or squares, one of its pictures each; for line, the player's first and the rival's second"))
+    worth: int = Field(10, ge=0, le=1000, description="what a pair found, a line made or a game won is worth")
+    moves: int = Field(0, ge=0, le=500, description="how many moves it may take; 0 where it does not end by moves")
+    time: int = Field(0, ge=0, le=600, description="how many seconds it lasts; 0 where it does not end by time")
+    goal: int = Field(0, ge=0, le=100000, description="the score that wins it; for merge, the tile that wins it, as 2048")
+    line: int = Field(3, ge=3, le=6, description="for line, how many in a row win")
+    drop: bool = Field(False, description="for line, true where a counter falls to the lowest free square of its column")
+    table: str = Field("#2f6f5e", description="#rrggbb of what the board stands on")
+
+    @model_validator(mode="after")
+    def _something_ends_it(self) -> BoardCourse:
+        # Swapping to line up three goes on as long as squares fall in from above: with nothing else to end it, it is a round of
+        # twenty-five moves.
+        if self.game == "three" and not (self.moves or self.time or self.goal):
+            self.moves = 25
+        return self
+
+
+def board_course(course: BoardCourse) -> dict[str, Any]:
+    """The course as the board kit takes it."""
+    return course.model_dump()
+
+
+def board_controls(course: dict[str, Any]) -> list[dict[str, str]]:
+    """The controls the board kit gives a game on it."""
+    if course.get("game") == "merge":
+        return [{"input": "ArrowLeft", "does": "slides every tile left (A too)"}, {"input": "ArrowRight", "does": "slides every tile right (D too)"},
+                {"input": "ArrowUp", "does": "slides every tile up (W too)"}, {"input": "ArrowDown", "does": "slides every tile down (S too)"}]
+    does = {"pairs": "turns a card over", "three": "chooses a square, then one beside it to change places with",
+            "line": "puts a counter in a square" if not course.get("drop") else "drops a counter down a column"}
+    return [{"input": "pointer", "does": does.get(course.get("game", "pairs"), "chooses a square")}]
+
+
+def _board_said(data: dict[str, Any]) -> str:
+    return {"pairs": "pairs to find", "merge": "tiles to slide and join", "three": "squares to swap into lines of three",
+            "line": f"{data['line']} in a row against a rival"}[data["game"]] + f" on a board {data['columns']} by {data['rows']}"
+
+
 # ── an app for keeping things ──────────────────────────────────────────────────────────────────────────────────────────────────
 
 ICONS = Literal["list", "leaf", "drop", "book", "star", "heart", "clock", "calendar", "food", "money", "chart", "user", "users", "tag",
@@ -333,15 +384,20 @@ class Kit:
     said: Callable[[dict[str, Any]], str]
     of: str = "game"
     program: Callable[[dict[str, Any]], dict[str, str]] | None = None
+    #: How what is painted for it is seen, said to her painter.
+    seen: str = "seen from the side, whole"
 
     def written(self, data: dict[str, Any]) -> dict[str, str]:
         """Its program, written from what it is made of."""
         return self.program(data) if self.program else kit_program(self.name, data)
 
     def painted(self, data: dict[str, Any]) -> list[str]:
-        """The pictures painted for what is in it: who is played and what comes along, for a game; none for an app."""
+        """The pictures painted for what is in it: who is played and what comes along, or what is on its cards and squares, for a
+        game; none for an app."""
         if self.of != "game":
             return []
+        if "faces" in data:
+            return list(data["faces"])
         return [data["player"]["picture"], *(thing["picture"] for thing in data.get("things") or [])]
 
 
@@ -363,6 +419,9 @@ KITS: dict[str, Kit] = {kit.played: kit for kit in (
     Kit(ABOVE, ABOUT, "a game seen from above, of a figure moving about a space", AboveCourse, above_course, above_controls, _above_said),
     Kit(PLATFORMS, BETWEEN, "a game seen from the side, of a figure jumping from one platform to the next to reach the end", PlatformsCourse,
         platforms_course, platforms_controls, _platforms_said),
+    Kit(BOARD, ON_A_BOARD, "a game on a board of squares or cards", BoardCourse, board_course, board_controls, _board_said,
+        program=lambda data: {**kit_program(BOARD, data), "targets": "targets(s) { return board.targets(s); }"},
+        seen="as one bold mark on a card, whole and centred"),
     Kit(RECORDS, KEEPING, "an app for keeping things and what is so of each", Records, records_taken, records_controls, _records_said,
         of="app", program=records_program),
 )}
