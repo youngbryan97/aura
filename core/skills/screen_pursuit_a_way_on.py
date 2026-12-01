@@ -18,7 +18,6 @@ from __future__ import annotations
 import logging
 import time
 import unicodedata
-from collections import Counter
 from typing import Any
 
 import numpy as np
@@ -228,39 +227,6 @@ def _name_symbol_buttons(window: Any, layout: list[dict[str, Any]]) -> None:
                 region["text"] = name
     except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
         logger.debug("symbol controls could not be read: %s", type(exc).__name__)
-
-
-async def _her_understanding(target_app: str, act: str, texts: list[str]) -> int | None:
-    """Which of the controls a person using this application would press for the next step of ``act``, as her own model
-    reads it, the controls the only answers it may give; None where it says none of them, or cannot be asked."""
-    from typing import Literal
-
-    from pydantic import create_model
-
-    from core.cognition.asking_in_turn import THE_PLACE
-    from core.cognition.what_things_are import asked_patiently
-    from core.rebuilding.her_model import ask_her_model
-
-    named = [" ".join(text.split())[:80] for text in texts]
-    choices = list(dict.fromkeys(named))
-    if not choices:
-        return None
-    none = "none of these"
-    schema = create_model("_Press", press=(Literal[(*choices, none)], ...))  # type: ignore[valid-type]
-    prompt = (f"Someone asked her to {act}. She is in the application “{target_app}”, and what it shows now that can "
-              "be pressed is this:\n" + "\n".join(f"- {choice}" for choice in choices)
-              + "\nAs a person using this application would, which one does the next step of what she was asked? "
-              f"Where none of them does, say “{none}”.")
-    try:
-        got = await asked_patiently(ask_her_model, prompt, schema, 120, matters=THE_PLACE)
-    except (RuntimeError, OSError, ValueError, TypeError, TimeoutError) as why:
-        logger.info("which control to press was not asked: %s", str(why)[:160])
-        return None
-    pressed = str(getattr(got, "press", "") or "")
-    if not pressed or pressed == none or pressed not in named:
-        return None
-    logger.info("a way on in %r by her understanding of it: %r for %r", target_app, pressed, act[:60])
-    return named.index(pressed)
 
 
 def _press_native_button(window_number: int, target_app: str, bounds: list[int], region: dict[str, Any]) -> bool:
@@ -565,19 +531,13 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
         through = await _a_way_through(target_app, acts[act], regions, keep, held_against)
         if through is not None:
             return await _pressed(through, regions, target_app, reading, keep, read_screen, from_a_window)
-        # Nothing stands out by what the words are about ("Start game" is not about chess against an engine, and is
-        # what starts one): which control does the next step is a question of understanding the place, put to her own
-        # model, with the controls as the only answers. A still screen gives her the time to think.
-        pressed = Counter(t for c in taken for t in c.split(" / "))
-        # What led nowhere before is not offered again: its words are each one of the control's.
-        led_nowhere = {r["text"] for i, control in enumerate(controls) if texts[i] in held_against for r in control}
-        labels = [r for r in regions if not _names(r["text"], target_app) and pressed[r["text"]] < PRESSES_OF_A_WAY_ON
-                  and r["text"] not in led_nowhere]
-        picked = await _her_understanding(target_app, acts[act], [r["text"] for r in labels])
-        if picked is None:
-            logger.info("no way on stands out in %r for %r, nor seen by her", target_app, acts[act][:60])
-            return False
-        return await _pressed(labels[picked], regions, target_app, reading, keep, read_screen, from_a_window)
+        # Nothing stands out by what the words are about, and nothing she has pressed here has led toward it: no control
+        # is pressed on anyone's say-so. Her model once named one where these left it open, and pressing what it named
+        # was her model acting for her hands; what each control leads to is learned from her own presses, the next
+        # time a press of hers shows it (Bryan, 30 November 2026: a model that chooses suppresses what she can do).
+        logger.info("no way on stands out in %r for %r, and nothing she has pressed here has led toward it",
+                    target_app, acts[act][:60])
+        return False
     control = controls[chosen]
     control_label = " / ".join(r["text"] for r in control)
     retry = control_label in taken

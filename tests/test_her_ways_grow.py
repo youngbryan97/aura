@@ -1,10 +1,12 @@
 """What the world engine can do grows from her own work: a way of moving a game asks for that the engine was not built with is
-written by her model as one function under the engine's contract, tried by the system in a page, and kept where it holds, for
-every game after (core/making/her_ways.py).
+made of what the engine can do, the way nearest in meaning to what the design says tried by the system in a page, and kept
+where it holds, for every game after (core/making/her_ways.py). Her model writes none of it.
 
 Bryan, 30 November 2026: "we need to generalize. not keep her to only certain apps. the point is the general ability."
 """
 from __future__ import annotations
+
+import pytest
 
 from core.making import her_ways, maker
 from core.making.design import Design, Picture, Rule
@@ -21,8 +23,15 @@ from core.making.trying import page_of, try_page
 from core.understanding.workbench import Work
 from tests.test_making_programs import _in_a_browser
 
-_ZIGZAG = "```js\n(s, o, k, dt) => { o.y += (k.speed || 120) * dt; o.x += Math.sin(s.t * 3 + o.phase) * 160 * dt; o.face = Math.cos(s.t * 3 + o.phase) > 0 ? 1 : -1; }\n```"
-_NOWHERE = "```js\n(s, o, k, dt) => { o.x = o.x / 0 * 0; }\n```"
+#: A way that puts a thing where no number is: what the page refuses.
+_NOWHERE = "(s, o, k, dt) => { o.x = o.x / 0 * 0; }"
+
+
+@pytest.fixture(autouse=True)
+def _her_ways_of_this_test(tmp_path, monkeypatch):
+    """The ways she keeps, in a file of this test's: every test begins by clearing the one under the shared state root
+    (tests/conftest.py), so a test run beside this one clears what this one kept."""
+    monkeypatch.setattr(her_ways, "_where", lambda: tmp_path / "her_ways.json")
 
 
 def _leaves(moves: str = "something else", said: str = "zigzags as it falls") -> WorldGame:
@@ -59,23 +68,32 @@ def _made(tmp_path, course: WorldGame, written: list[str]):
     return made, trial, asked
 
 
-def test_a_way_of_moving_the_engine_has_not_is_made_by_her_kept_and_offered_after(tmp_path):
-    made, trial, asked = _made(tmp_path, _leaves(), [_ZIGZAG])
+def test_a_way_of_moving_the_engine_has_not_is_made_of_what_it_can_do_kept_and_offered_after(tmp_path):
+    made, trial, asked = _made(tmp_path, _leaves(), [])
+    assert asked == [], "her model writes no way of moving"
     assert [r.name for r in trial.generic if not r.ok] == []
     assert made.design.course["things"][0]["moves"] == "zigzags as it falls" and "ways" in made.parts.functions
-    assert len(asked) == 1 and "(s, o, k, dt) =>" in asked[0] and "zigzags as it falls" in asked[0]
     assert [w.name for w in her_ways.kept()] == ["zigzags as it falls"]
+    assert her_ways.kept()[0].code == her_ways.ranked("zigzags as it falls")[0][1]
     shape = world_shape()
     assert "zigzags as it falls" in shape.model_json_schema()["$defs"]["WorldThing"]["properties"]["moves"]["enum"], \
         "every game after can be made with it, chosen by its name"
-    # The next game that names it is made with the way as it was kept: her model writes nothing for it.
+    # The next game that names it is made with the way as it was kept.
     again, trial, asked = _made(tmp_path / "again", _leaves(moves="", said="").model_copy(update={"things": [
         WorldThing(name="Leaves", picture="leaf", worth=10, comes="from above", every=0.8, count=4, moves="something else", moves_said="zigzags as it falls")]}), [])
     assert asked == [] and "ways" in again.parts.functions and [r.name for r in trial.generic if not r.ok] == []
 
 
-def test_a_way_that_does_not_hold_is_not_kept_and_the_thing_moves_as_it_comes(tmp_path):
-    made, trial, asked = _made(tmp_path, _leaves(said="drifts nowhere"), [_NOWHERE, _NOWHERE])
-    assert len(asked) == 2 and "did not hold" in asked[1] and "NaN" in asked[1], "the second try is told why the first did not hold"
+def test_the_way_nearest_in_meaning_is_made_of_the_engine_s_parts():
+    words, code = her_ways.ranked("zigzags as it falls")[0]
+    assert "falls" in words and "zigzag" in words
+    assert code.startswith("(s, o, k, dt) =>") and "rnd()" not in code
+    assert len({c for _w, c in her_ways.ways_made()}) == len(her_ways.ways_made()), "each way of words is its own function"
+
+
+def test_a_way_that_does_not_hold_is_not_kept_and_the_thing_moves_as_it_comes(tmp_path, monkeypatch):
+    monkeypatch.setattr(her_ways, "ranked", lambda _said: [("goes nowhere", _NOWHERE)] * her_ways.TRIES)
+    made, trial, asked = _made(tmp_path, _leaves(said="drifts nowhere"), [])
+    assert asked == []
     assert her_ways.kept() == [] and made.design.course["things"][0]["moves"] == "" and "ways" not in made.parts.functions
     assert [r.name for r in trial.generic if not r.ok] == []

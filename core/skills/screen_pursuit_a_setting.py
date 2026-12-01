@@ -237,8 +237,8 @@ def numbers_beside_labels(reading: dict[str, Any]) -> dict[str, list[dict[str, A
 
 async def _the_label_for(target_app: str, name: str, labels: list[str]) -> int | None:
     """Which label sets ``name``, as her whole mind reads it (core/cognition/a_decision_asked_of_her_mind.py): her
-    memory of which control set it here before, what she has found can be done, what the words mean, and her own
-    model where those leave it open. What was heard is kept for what comes of it."""
+    memory of which control set it here before, what she has found can be done, and what the words mean. Her model is
+    not one of them: which control to press is not its to say. What was heard is kept for what comes of it."""
     from core.cognition.a_decision_asked_of_her_mind import Asked, ask_her_mind
 
     asked = Asked(kind=WHICH_CONTROL, options=tuple(labels), key=f"{target_app}|{name}",
@@ -262,7 +262,7 @@ def _scores_of(name: str, labels: list[str]) -> list[float] | None:
 
 
 def _register_her_faculties() -> None:
-    from core.cognition.a_decision_asked_of_her_mind import HER_MODEL, Answer, answers
+    from core.cognition.a_decision_asked_of_her_mind import Answer, answers
 
     @answers("her sense of what the words mean", kinds=(WHICH_CONTROL,))
     async def _by_meaning(asked: Any) -> Any:
@@ -275,19 +275,6 @@ def _register_her_faculties() -> None:
         if chosen is None:
             return None
         return Answer("her sense of what the words mean", {labels[chosen]: 1.0}, because="it stands out in meaning")
-
-    # Her model's reading is asked as patiently as the way on asks it (screen_pursuit_a_way_on._her_understanding).
-    @answers("her model", kinds=(WHICH_CONTROL,), costly=True, within_s=120.0, rests_on=(HER_MODEL,))
-    async def _by_her_model(asked: Any) -> Any:
-        """Her own model's reading of which control a person would use, the labels the only answers."""
-        from .screen_pursuit_a_way_on import _her_understanding
-
-        labels = list(asked.options)
-        chosen = await _her_understanding(str(asked.situation.get("application") or ""),
-                                          f"set {asked.situation.get('setting')}", labels)
-        if chosen is None:
-            return None
-        return Answer("her model", {labels[chosen]: 1.0}, because="her model reads it so")
 
 
 _register_her_faculties()

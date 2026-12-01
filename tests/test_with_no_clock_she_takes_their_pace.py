@@ -73,7 +73,7 @@ def _rehearsed(plies: int):
 
 
 def test_a_task_that_must_end_is_her_clock_where_the_game_shows_none(monkeypatch) -> None:
-    """LIVE 1 December 2026 a practice game given fourteen minutes thought as if it had none and was stopped unfinished
+    """LIVE 30 November 2026 a practice game given fourteen minutes thought as if it had none and was stopped unfinished
     at its 33rd move: the task's end is shared among the moves still to come, after their answers and her handling."""
     monkeypatch.setattr(playing, "monotonic_time", lambda: 1000.0)
     game = _game([10.0, 12.0, 11.0])
@@ -81,9 +81,13 @@ def test_a_task_that_must_end_is_her_clock_where_the_game_shows_none(monkeypatch
     # Games here run 80 plies: at her 10th move, 30 of hers are still to come, each costing 16 s besides thinking.
     share, on_clock = asyncio.run(playing._time_for_a_move(None, _rehearsed(80), 10, 4.0, game, ends_at=1000.0 + 600.0))
     assert on_clock and share == pytest.approx((600.0 - 30 * 16.0) / 30)
-    # With less left than their answers and her handling will take, she moves at once.
-    share, _ = asyncio.run(playing._time_for_a_move(None, _rehearsed(80), 10, 4.0, game, ends_at=1000.0 + 100.0))
+    # With little to spare, she moves at once.
+    share, _ = asyncio.run(playing._time_for_a_move(None, _rehearsed(80), 10, 4.0, game, ends_at=1000.0 + 486.0))
     assert share == 0.2
+    # With less left than their answers and her handling will take, the end cannot be met: she is not held to it, and
+    # plays at her own pace.
+    share, on_clock = asyncio.run(playing._time_for_a_move(None, _rehearsed(80), 10, 4.0, game, ends_at=1000.0 + 100.0))
+    assert (share, on_clock) == (playing._their_pace(game, 4.0), False)
 
 
 def test_where_the_game_shows_a_clock_the_tighter_of_it_and_the_task_is_kept(monkeypatch) -> None:

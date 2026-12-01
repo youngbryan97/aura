@@ -38,7 +38,7 @@ class _ABoardThatFallsSilent(BoardApplication):
                 if found.move is not None:
                     self.make(found.move)
 
-    async def read_end(self) -> tuple[str, str]:
+    async def read_end(self, *_how) -> tuple[str, str]:
         self.asked += 1
         return self.says if self.says is not None else ("", "")
 

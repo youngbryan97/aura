@@ -70,9 +70,6 @@ def a_game_under_way(monkeypatch):
             layout[:] = [{"text": t, "center_x": 0.6 + 0.05 * i, "center_y": 0.4} for i, t in enumerate(SETUP)]
         return True
 
-    async def no_model(*_args, **_kwargs):
-        raise AssertionError("her model is not asked which control to press")
-
     async def no_window(_app):
         return None
 
@@ -82,7 +79,7 @@ def a_game_under_way(monkeypatch):
     monkeypatch.setattr("core.language.learned_matcher.embed_sentences", _words_in_common)
     monkeypatch.setattr(way_on, "SHOWS_IN_S", 0.0)
     monkeypatch.setattr(way_on, "_its_own_pixels_read", no_window)
-    monkeypatch.setattr(way_on, "_her_understanding", no_model)
+    assert not hasattr(way_on, "_her_understanding"), "her model does not name the control to press"
     return pressed
 
 

@@ -5,7 +5,7 @@ a page. Either way the time left is shared among the steps she still expects to 
 handling each step have cost a step so far. A person given ten minutes for twenty questions does not spend five on the
 first, and one who sees the timer reads it rather than guessing. Where an end and a clock both bind, the tighter is kept.
 
-LIVE 1 December 2026 a game given fourteen minutes was played as if it had no limit, its turns a median 6.0 s and its
+LIVE 30 November 2026 a game given fourteen minutes was played as if it had no limit, its turns a median 6.0 s and its
 first 33 moves each way 820 s, and was stopped unfinished there with nothing of it kept.
 
 Nothing here knows a game or an application: a clock is a time written as clocks write it, an end a moment, a step
@@ -47,11 +47,16 @@ def clocks_shown(regions: Iterable[Mapping[str, Any]]) -> list[tuple[float, floa
 
 
 def a_share_of_what_is_left(left_s: float, steps_left: int, waits_s: Sequence[float] = (),
-                            handling_s: Sequence[float] = ()) -> float:
+                            handling_s: Sequence[float] = ()) -> float | None:
     """Her share of ``left_s`` for this step: what is left, less what waiting on others (``waits_s``) and handling a
-    step (``handling_s``) have each cost a step so far, for every step still to come, shared among them. At least
-    ``LEAST_S``: with less left than the rest will take, she acts at once."""
+    step (``handling_s``) have each cost a step so far, for every step still to come, shared among them; at least
+    ``LEAST_S``. None where what is left will not cover even the waiting and the handling: the end cannot be met
+    however little she thinks, and holding her to it only takes what she needs to do the steps well. Held to such an
+    end, a game she had never been told took no piece up to learn how it moves, and made 3 moves where she made 40."""
     steps = max(1, int(steps_left))
     waiting = statistics.median(waits_s) if waits_s else 0.0
     handling = statistics.median(handling_s) if handling_s else 0.0
-    return max(LEAST_S, (float(left_s) - steps * (waiting + handling)) / steps)
+    spare = float(left_s) - steps * (waiting + handling)
+    if spare <= 0:
+        return None
+    return max(LEAST_S, spare / steps)

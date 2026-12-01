@@ -203,7 +203,9 @@ def test_a_slower_judgement_is_matched_with_the_time_it_costs(monkeypatch) -> No
             self.asked: list[tuple] = []
 
         def search(self, description, begin, weights, seconds, deepest, hash_mb, nodes):
-            time.sleep(0.02 if '"learned": null' in weights else 0.04)
+            # Long enough that a loaded machine's scheduling is small beside them: at 0.02 and 0.04 s, a gate run beside
+            # others measured the pair 697 to 1000 where they are 500 to 1000.
+            time.sleep(0.1 if '"learned": null' in weights else 0.2)
             return {"nodes": nodes}
 
         def self_play(self, description, begin, weights_a, weights_b, games, nodes, **options):

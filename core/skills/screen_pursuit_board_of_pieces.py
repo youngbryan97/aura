@@ -180,8 +180,9 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     moves_before_resume = retained.session.game.made if retained is not None else 0
     began = asyncio.create_task(read_beginning())
 
-    async def read_end() -> tuple[str, str]:
-        return await what_the_window_says_of_the_end(target_app, before=await began)
+    async def read_end(by_rules: str = "", first_is_hers: bool = True) -> tuple[str, str]:
+        return await what_the_window_says_of_the_end(target_app, before=await began, by_rules=by_rules,
+                                                     first_is_hers=first_is_hers)
 
     # A game of her own practice is played while nobody is at the machine, and left the moment someone touches it:
     # Bryan's standing yes to it is for while nobody is there (core/executive/her_own_passes.py).
@@ -314,8 +315,6 @@ def _counted_where_her_results_vary(rehearsal: Any, ended: Any, played_at: dict[
     return said
 
 
-#: What she may take a window's words to say of how a game ended, and what each comes to.
-THE_ENDS = {"I won": "won", "I lost": "lost", "it was drawn": "drawn", "the window does not say": ""}
 #: Characters of a window's words kept with her record of a game: a panel of names, ratings and a clock.
 WORDS_KEPT = 600
 
@@ -329,16 +328,16 @@ async def the_words_in(target_app: str) -> str:
                       for region in (reading or {}).get("layout") or [] if str(region.get("text") or "").strip())
 
 
-async def what_the_window_says_of_the_end(target_app: str, *, before: str = "") -> tuple[str, str]:
-    """How a game ended, as the words in its window say it and her own model reads them: "won", "lost", "drawn", or ""
-    where they do not say; with the exact newly visible text that states the result."""
-    from typing import Literal
+async def what_the_window_says_of_the_end(target_app: str, *, before: str = "", by_rules: str = "",
+                                          first_is_hers: bool = True) -> tuple[str, str]:
+    """How a game ended, as the words newly shown in its window say it: "won", "lost", "drawn", or "" where they do
+    not say; with the words that say it. Which words say what is learned from the games whose ending her own rules
+    settled (core/skills/screen_pursuit_what_a_window_says_at_an_end.py): ``by_rules`` is that ending where her rules
+    settled this one ("won:" and the side, "drawn:" and why), and the words newly shown are kept with it. Her model
+    is not asked who won."""
+    from core.agency.pieces_by_their_kind import FIRST
 
-    from pydantic import create_model
-
-    from core.cognition.asking_in_turn import THE_PLACE
-    from core.cognition.what_things_are import asked_patiently
-    from core.rebuilding.her_model import ask_her_model
+    from .screen_pursuit_what_a_window_says_at_an_end import by_side, for_her, noted, said
 
     try:
         words = await the_words_in(target_app)
@@ -347,23 +346,15 @@ async def what_the_window_says_of_the_end(target_app: str, *, before: str = "") 
         return "", ""
     initial = {span.casefold() for span in before.split(" / ")}
     new = list(dict.fromkeys(span for span in words.split(" / ") if span and span.casefold() not in initial))
-    visible = " / ".join(new)[:1500].split(" / ")
     if not new:
         return "", ""
-    schema = create_model("_TheEnd", ended=(Literal[tuple(THE_ENDS)], ...), source=(str, ""))  # type: ignore[valid-type]
-    prompt = (f"Her side is nearest the bottom in {target_app!r}. Does the window explicitly state a final result "
-              "for the current game? Player names, controls, clocks and scores during play are insufficient. "
-              "If there is a result, copy the entire text span that states it into source. If the result or "
-              "who it applies to is uncertain, answer 'the window does not say'.\n"
-              f"Full window context: {words[:1500]}\nNew text spans: {' / '.join(visible)}")
-    try:
-        got = await asked_patiently(ask_her_model, prompt, schema, 60, matters=THE_PLACE)
-    except (RuntimeError, OSError, ValueError, TypeError, TimeoutError) as why:
-        logger.info("how the game ended was not asked of her model (%s)", why)
-        return "", ""
-    ended = THE_ENDS.get(str(getattr(got, "ended", "") or ""), "")
-    source = " ".join(str(getattr(got, "source", "") or "").split())
-    return (ended, source) if ended and source in new and source in visible else ("", "")
+    settled = ("won" if int(by_rules.split(":", 1)[1]) == FIRST else "lost") if by_rules.startswith("won:") else (
+        "drawn" if by_rules.startswith("drawn") else "")
+    if settled:
+        noted(target_app, new, by_side(settled, first_is_hers))
+    end, run = said(target_app, new)
+    result = for_her(end, first_is_hers)
+    return (result, run) if result else ("", "")
 
 
 #: How a game handed over can end, as opposed to running out of time or losing sight of the board.

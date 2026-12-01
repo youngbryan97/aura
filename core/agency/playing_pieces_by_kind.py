@@ -91,7 +91,9 @@ MISREAD_AT_MOST = 20
 
 Look = Callable[[], Awaitable[Any]]
 Click = Callable[[float, float], Awaitable[bool]]
-EndReading = Callable[[], Awaitable[tuple[str, str]]]
+#: How the window says the game ended, given how her rules settled it ("" where they did not) and whether she moved
+#: first (core/skills/screen_pursuit_board_of_pieces.what_the_window_says_of_the_end).
+EndReading = Callable[..., Awaitable[tuple[str, str]]]
 
 
 @dataclass
@@ -1285,8 +1287,13 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
         found = None
         areas = None
         learned_until, searched_s = monotonic_time(), 0.0
+        # What is left of her time, where she has a count of it: her clock's, else the task's own end. With neither, a
+        # look on a clock had its share and nothing for a move tried again after one refused, and a game given 25 s
+        # ended at its third move with "I couldn't get another move to register".
+        time_left = game.count.value if game.count.value is not None else (
+            max(0.0, began + seconds - monotonic_time()) if on_her_clock else None)
         search_deadline = min(began + seconds, learned_until + _the_most_a_look_may_take(
-            share, on_her_clock, game.count.value,
+            share, on_her_clock, time_left,
         ))
         for _ in range(CHECKS_A_TURN):
             # What is left of the turn, less what making the move and seeing it shown has taken her this game. After a
@@ -1298,7 +1305,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             if set_aside and on_her_clock:
                 thinks = max(thinks, share)
             # Retries and comparisons spend from the same allowance as the first search.
-            most = min(_the_most_a_look_may_take(thinks, on_her_clock, game.count.value),
+            most = min(_the_most_a_look_may_take(thinks, on_her_clock, time_left),
                        search_deadline - monotonic_time())
             if most <= 0:
                 found = None
@@ -1913,7 +1920,7 @@ def _the_most_a_look_may_take(thinks: float, on_her_clock: bool, left: float | N
 def _time_to_spare(left_s: float, share: float, moves_left: int, thinks: float) -> float:
     """With no clock to keep, the time a turn has beyond her share, as her whole mind is told it and a longer look at a
     hard decision may take: what is left of the time she was given, less her share for the moves still to come, and
-    never more than any look of hers may take with no clock (``_the_most_a_look_may_take``). LIVE 1 December 2026, in a
+    never more than any look of hers may take with no clock (``_the_most_a_look_may_take``). LIVE 30 November 2026, in a
     game against Stockfish with an hour given, a hard decision at her fortieth move was looked at for what was left of
     the hour less her share: no move for over seven minutes, with the other side waiting."""
     beyond_her_share = left_s - share * max(1, moves_left)
@@ -1954,7 +1961,7 @@ async def _time_for_a_move(clock: Callable[[], Awaitable[float | None]] | None, 
     if ends_at is None or game is None or moves_left <= 0:
         return read
     before_the_end = a_share_of_what_is_left(ends_at - monotonic_time(), moves_left, game.answers_s, game.handling_s)
-    if not read[1] or before_the_end < read[0]:
+    if before_the_end is not None and (not read[1] or before_the_end < read[0]):
         return before_the_end, True
     return read
 
@@ -2516,7 +2523,8 @@ async def _how_the_game_stands_while_they_are_silent(game: _Game, read_end: EndR
     if waited < first * (2 ** game.asks_in_wait):
         return None
     game.asks_in_wait += 1
-    observed = await read_end()
+    # Not settled by her rules yet: the game may be going on, so nothing is learned of what the window shows now.
+    observed = await read_end("", game.first_is_hers)
     shown = observed is not None and observed[0] in ENDINGS and bool(observed[1])
     heard = await _the_end_as_her_mind_reads_it(game, {
         "window": observed if shown else None, "by_her_rules": game.over_by_her_rules, "silence_s": waited,
@@ -2536,7 +2544,7 @@ async def _how_the_game_stands_while_they_are_silent(game: _Game, read_end: EndR
 
 async def _finish_game(ended: str, game: _Game, tell: Callable[[str], None],
                        read_end: EndReading | None) -> dict[str, Any]:
-    observed = await read_end() if read_end is not None else None
+    observed = await read_end(ended, game.first_is_hers) if read_end is not None else None
     if observed is not None and observed[0] in ENDINGS and observed[1]:
         # The window says how it ended: each faculty that read it otherwise is told so.
         _came_of_the_end(game, observed[0])

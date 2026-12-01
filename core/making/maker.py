@@ -378,8 +378,11 @@ class _Maker:
 
     async def _her_ways(self, data: dict[str, Any], design: Design) -> dict[str, Any]:
         """Each way of moving a game asks for that the world engine was not built with (core/making/her_ways.py): one she made
-        before is used as it was kept; a new one is written by her model as one function under the engine's contract, tried in a
-        page, and kept where it holds, for every game after. Where none holds, the thing moves as it comes, and she says so."""
+        before is used as it was kept; a new one is made of what the engine can do, the ways nearest in meaning to what the design
+        says tried in a page, the nearest first, and the first that holds kept for every game after. Her model writes none of it.
+        Where none holds, the thing moves as it comes, and she says so."""
+        import asyncio
+
         from core.making import her_ways
 
         ways = dict(data.get("ways") or {})
@@ -391,15 +394,17 @@ class _Maker:
                 thing["moves"] = name
                 continue
             had = ways.get(name) or (way.code if (way := her_ways.named(name)) else "")
-            why = "" if had else "it was not written"
-            for _try in range(0 if had else her_ways.TRIES):
-                code = her_ways.function_in(await self.write(her_ways.asked_for(name, data, why if _try else ""), 900))
-                why = await her_ways.checked(code, name, data.get("seen", "from the side"), self.browser, thing) if code else "no function was written"
-                if not why:
-                    had = code
-                    her_ways.keep(her_ways.made(name, code, design.name))
-                    self.work.says(f"She made a way of moving of her own, “{name}”, and kept it for the games after.")
-                    break
+            why = "" if had else "nothing the engine can do was found for it"
+            if not had:
+                nearest = await asyncio.to_thread(her_ways.ranked, name)
+                for words, code in nearest[:her_ways.TRIES]:
+                    why = await her_ways.checked(code, name, data.get("seen", "from the side"), self.browser, thing)
+                    if not why:
+                        had = code
+                        her_ways.keep(her_ways.made(name, code, design.name))
+                        self.work.says(f"She made a way of moving of her own, “{name}”, of what the engine can do ({words}), "
+                                       "and kept it for the games after.")
+                        break
             if had:
                 ways[name], thing["moves"] = had, name
             else:

@@ -2,16 +2,18 @@
 
 Bryan, 30 November 2026: "we need to generalize. not keep her to only certain apps. the point is the general ability." The
 world engine (core/making/pieces/kits.js) moves things in the ways it was built with. Where a game asks for one it has not,
-the design says how, in a few words; her model writes it as one function under the engine's contract; the system tries it in
-a page; and once it holds, it is kept here and becomes a way any later game can be made with, chosen from by name as the
-engine's own are. So what the engine can do grows from her own work, each piece of it checked, and her model decides none of
-whether it is kept.
+the design says how, in a few words ("zigzags as it falls"). A way of moving is made of what the engine can do: where a
+thing goes by itself, how it swings across that, at what rhythm, and whether it turns. Every way those make is said in
+words, her encoder finds the one whose words mean most nearly what the design says, the system writes it as one function
+under the engine's contract, and tries it in a page; once it holds, it is kept here and becomes a way any later game can be
+made with, chosen by name as the engine's own are. So what the engine can do grows from her own work, each piece of it
+checked. Her model wrote these functions once; Bryan, 30 November 2026: a model that authors what the system should build
+suppresses what she can do, and nothing of a way is her model's now.
 """
 from __future__ import annotations
 
 import json
 import logging
-import re
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -21,23 +23,14 @@ from core.runtime.lockdep import checked_lock
 
 logger = logging.getLogger("Making.HerWays")
 
-__all__ = ["CONTRACT", "BUILT_IN", "Way", "asked_for", "checked", "kept", "keep", "named"]
+__all__ = ["BUILT_IN", "Way", "checked", "code_of", "kept", "keep", "named", "ranked", "ways_made"]
 
 #: The ways the world engine moves a thing by itself, as it was built.
 BUILT_IN = ("stays", "falls", "comes at the player", "wanders", "chases", "flees", "rolls", "walks", "flies to and fro")
 
-#: What her model is told a way of moving is, as the engine calls it.
-CONTRACT = """A way a thing moves by itself in the world engine is one JavaScript function, called sixty times a second for each such thing:
-  (s, o, k, dt) => { ... }
-s is the game: s.player {x, y, vx, vy, size, speed}, s.t seconds since it began, s.seen "side" or "above", s.cam {x, y} the middle of the view,
-  W and H the view's width and height (960 and 600), world.floor(s, x) where the ground is under x seen from the side (Infinity where none).
-o is the thing: o.x, o.y its middle, o.vx, o.vy, o.size, o.face (1 right, -1 left), o.home the y it began at, o.phase a number of its own,
-  o.stride (add to it as it goes, for its steps), o.spin (add to it to turn it). Change o and nothing else.
-k is what kind of thing it is: k.speed (0 for none given, so pick a speed in pixels a second), k.size.
-dt is the seconds since the last call. Use rnd() for chance. Move it by dt each call; keep it where it can be seen or reached."""
-
-#: How many tries her model has at a way before the thing is made with one the engine has.
-TRIES = 2
+#: How many of the ways nearest in meaning to what the design says are tried, the nearest first, before the thing is made with
+#: one the engine has.
+TRIES = 3
 
 _LOCK = checked_lock("making.her_ways")
 
@@ -84,21 +77,98 @@ def keep(way: Way, where: Path | None = None) -> None:
         governed("write_text", path, json.dumps([asdict(w) for w in held], indent=1, ensure_ascii=False), source="making.her_ways")
 
 
-def asked_for(name: str, game: dict[str, Any], why_not: str = "") -> str:
-    """What her model is asked, for a way of moving: the contract, the way in its own words, the game it is for, and where an
-    earlier try did not hold, why."""
-    seen = "from above" if game.get("seen") == "from above" else "from the side"
-    return (f"{CONTRACT}\n\nWrite the way a thing moves that is called: {name}. It is for a game seen {seen}, whose player "
-            f"{(game.get('player') or {}).get('moves', 'moves')}.\n"
-            + (f"\nAn earlier way written for it did not hold: {why_not}\n" if why_not else "")
-            + "\nWrite the function alone, in a ```js block.")
+@dataclass(frozen=True)
+class _Part:
+    """One thing a way of moving does, in words and as the piece of the engine's function that does it."""
+
+    words: str
+    js: str
 
 
-def _function_in(text: str) -> str:
-    """The function in what her model wrote: the block of code, as an expression."""
-    found = re.findall(r"```(?:js|javascript)?\s*\n(.*?)(?:```|$)", text, flags=re.S)
-    code = (found[0] if found else text).strip().rstrip(";")
-    return code if re.match(r"^(?:\(|function\b|async\b)", code) else ""
+#: Where a thing goes by itself: (gx, gy), pixels a second, from its kind's speed ``sp``. The view's y grows downward.
+_GOES = (
+    _Part("stays in place", "let gx = 0, gy = 0;"),
+    _Part("falls down", "let gx = 0, gy = sp;"),
+    _Part("rises up", "let gx = 0, gy = -sp;"),
+    _Part("goes left", "let gx = -sp, gy = 0;"),
+    _Part("goes right", "let gx = sp, gy = 0;"),
+    _Part("chases the player",
+          "const ax = s.player.x - o.x, ay = s.player.y - o.y, ad = Math.hypot(ax, ay) || 1; let gx = ax / ad * sp, gy = ay / ad * sp;"),
+    _Part("flees from the player",
+          "const ax = o.x - s.player.x, ay = o.y - s.player.y, ad = Math.hypot(ax, ay) || 1; let gx = ax / ad * sp * 0.8, gy = ay / ad * sp * 0.8;"),
+    _Part("wanders about",
+          "o.aim = (o.aim === undefined ? o.phase : o.aim) + (rnd() - 0.5) * 3 * dt; let gx = Math.cos(o.aim) * sp * 0.6, gy = Math.sin(o.aim) * sp * 0.6;"),
+)
+#: How it swings across where it goes (px, py the way across it): (sx, sy), pixels a second, from its size ``A`` and the time ``t``.
+_SWINGS = (
+    _Part("", "const sx = 0, sy = 0;"),
+    _Part("swaying from side to side", "const sw = Math.cos(t * 2.5) * A * 2.5, sx = px * sw, sy = py * sw;"),
+    _Part("zigzagging", "const sw = (Math.sin(t * 2.5) >= 0 ? 1 : -1) * A * 2, sx = px * sw, sy = py * sw;"),
+    _Part("bobbing up and down", "const sx = 0, sy = Math.cos(t * 3) * A * 2;"),
+    _Part("bouncing", "const sx = 0, sy = -Math.cos(t * 4) * Math.sign(Math.sin(t * 4)) * A * 4;"),
+    _Part("circling", "const sx = -Math.sin(t * 2) * A * 3, sy = Math.cos(t * 2) * A * 3;"),
+)
+#: At what rhythm: ``pace`` times what it does.
+_RHYTHMS = (_Part("", "const pace = 1;"), _Part("in bursts", "const pace = Math.sin(t * 1.7) > 0 ? 1.6 : 0.15;"))
+#: Whether it turns as it goes.
+_TURNS = (_Part("", ""), _Part("spinning", "o.spin += dt * 4;"))
+
+
+def code_of(goes: _Part, swing: _Part, rhythm: _Part, turn: _Part) -> str:
+    """The engine's function for a way made of these: it moves the thing by what each does, keeps it where it can be seen
+    (past the top or the bottom of the view, or the ground below it, it comes in again at the other side; at the left or the
+    right it turns back, for coming in at the other side would cross the whole view in a moment), and turns it to face the
+    way it goes."""
+    return ("(s, o, k, dt) => {\n"
+            "  const sp = k.speed || 120, t = s.t + (o.phase || 0), A = Math.max(12, o.size || 0);\n"
+            f"  {goes.js}\n"
+            "  o.turned = o.turned || 1; gx *= o.turned;\n"
+            "  const gl = Math.hypot(gx, gy), px = gl > 0 ? -gy / gl : 1, py = gl > 0 ? gx / gl : 0;\n"
+            f"  {swing.js}\n"
+            f"  {rhythm.js}\n"
+            "  const vx = (gx + sx) * pace, vy = (gy + sy) * pace;\n"
+            "  o.x += vx * dt; o.y += vy * dt;\n"
+            f"  {turn.js}\n"
+            "  const half = (o.size || 0) / 2, cx = s.cam ? s.cam.x : o.x, cy = s.cam ? s.cam.y : o.y;\n"
+            "  const ground = (typeof world !== 'undefined' && world.floor && s.seen === 'side') ? world.floor(s, o.x) : Infinity;\n"
+            "  const top = cy - H / 2 - half, bottom = Math.min(cy + H / 2 + half, ground - half);\n"
+            "  if (o.y > bottom) o.y = top; else if (o.y < top) o.y = bottom;\n"
+            "  if (o.x < cx - W / 2 + half) { o.x = cx - W / 2 + half; o.turned = 1; }\n"
+            "  else if (o.x > cx + W / 2 - half) { o.x = cx + W / 2 - half; o.turned = -1; }\n"
+            "  if (Math.abs(vx) > 1) o.face = vx > 0 ? 1 : -1;\n"
+            "  o.stride = (o.stride || 0) + Math.hypot(vx, vy) * dt / Math.max(8, o.size || 0);\n"
+            "}")
+
+
+def ways_made() -> list[tuple[str, str]]:
+    """Every way of moving the engine's parts make, in words and as its function: what a thing does by itself and does not
+    stand still in."""
+    made: list[tuple[str, str]] = []
+    for goes in _GOES:
+        for swing in _SWINGS:
+            if goes.words == "stays in place" and not swing.words:
+                continue
+            for rhythm in _RHYTHMS:
+                for turn in _TURNS:
+                    words = ", ".join(w for w in (goes.words, swing.words, rhythm.words, turn.words) if w)
+                    made.append((words, code_of(goes, swing, rhythm, turn)))
+    return made
+
+
+def ranked(said: str) -> list[tuple[str, str]]:
+    """The ways of moving the engine's parts make, the nearest in meaning to ``said`` first, by her encoder."""
+    import numpy as np
+
+    from core.language.learned_matcher import embed_sentences
+
+    made = ways_made()
+    vectors = embed_sentences([" ".join(str(said or "").split()), *(words for words, _code in made)])
+    if len(vectors) != len(made) + 1:
+        return []
+    matrix = np.asarray(vectors, dtype=np.float64)
+    matrix /= np.linalg.norm(matrix, axis=1, keepdims=True) + 1e-12
+    near = matrix[1:] @ matrix[0]
+    return [made[i] for i in np.argsort(-near)]
 
 
 #: The game a way is tried in: things moving that way, and nothing else, for long enough to show where they go.
@@ -150,8 +220,3 @@ async def checked(code: str, name: str, seen: str, browser: Any, thing: dict[str
 def made(name: str, code: str, first_for: str) -> Way:
     """A way of moving, as it is kept."""
     return Way(name=name, code=code, made=time.time(), first_for=first_for)
-
-
-def function_in(text: str) -> str:
-    """The function in what her model wrote, or ""."""
-    return _function_in(text)

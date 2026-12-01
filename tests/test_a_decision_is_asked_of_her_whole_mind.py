@@ -92,21 +92,13 @@ def test_which_control_sets_a_setting_is_asked_of_her_whole_mind_and_her_memory_
     """LIVE 29 November 2026 a finished game's window showed "Unknown ELO", and she set her own rating in the last
     game's record for the other player's strength; on 27 November and that morning she had set it by "Depth"."""
     import core.skills.screen_pursuit_a_setting as setting
-    import core.skills.screen_pursuit_a_way_on as way_on
     from core.runtime.what_she_learned import remember
 
     key = "A Board App|the other player's strength"
     remember(mind.KEPT, {setting.WHICH_CONTROL: {"situations": {key: {"Depth": [2, 2], "Unknown ELO": [0, 3]}}}})
     monkeypatch.setattr(setting, "_scores_of", lambda name, labels: [0.9 if lab == "Unknown ELO" else 0.1
                                                                      for lab in labels])
-    asked_her_model = []
-
-    async def her_understanding(app, act, labels):
-        asked_her_model.append(labels)
-        return labels.index("Unknown ELO") if "Unknown ELO" in labels else None
-
-    monkeypatch.setattr(way_on, "_her_understanding", her_understanding)
-    # The last game's window: what the words and her model would take is not the control that sets it.
+    # The last game's window: what the words would take is not the control that sets it.
     assert asyncio.run(setting._the_label_for("A Board App", "the other player's strength",
                                               ["Unknown ELO", "Moves"])) is None
     # The form for a new game: the control that set it before.

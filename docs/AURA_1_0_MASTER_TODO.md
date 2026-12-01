@@ -9002,6 +9002,13 @@ needs her 27B free (her app down, or her app's own influence trials).
       engine's own ways, chosen by its name; a game that names it is made with it as it was kept, and her model writes
       nothing more for it. A way that does not hold is tried once more with why, and otherwise the thing moves as it
       comes and she says so. Her model decides none of whether a way is kept.
+    - 30 November, 23:13: her model writes no way of moving now. A way is made of what the engine can do: where a thing goes by
+      itself, how it swings across that, at what rhythm, whether it turns, 188 ways in all, each said in words. Her
+      encoder finds those nearest in meaning to what the design says ("zigzags as it falls" is "falls down, zigzagging"),
+      the system writes each as the engine's function, and the page tries the nearest three in turn. Bryan, 30 November:
+      a model that authors what the system should build suppresses what she can do. Not yet: her encoder reads
+      "runs away from you" as "goes left", so what a way means is still matched by its words and not by what it is
+      measured to do in the page.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her

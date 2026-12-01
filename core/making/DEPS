@@ -24,6 +24,9 @@ include_rules = [
     # The grammar of English (english_grammar.py): what a request, a rule or a picture's words say is done, and to what, read
     # by its parse (inquiry.py, pictures.py), and never by her model.
     "+core.language.english_grammar",
+    # Her encoder (learned_matcher.py): which way of moving made of the engine's parts means most nearly what a design
+    # says (her_ways.py), as her readings by meaning elsewhere use it, and never her model.
+    "+core.language.learned_matcher",
     # What her encoder is asked as a question (consulting.py): whether a passage of her library answers what she asked it.
     "+core.memory.embedding_model",
     "+core.perception",

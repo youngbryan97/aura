@@ -115,9 +115,12 @@ SETUP_PAGE = [
 ]
 
 
-def test_where_nothing_stands_out_she_presses_what_her_understanding_names(monkeypatch, screen):
-    """"Start game" is not about chess against an engine, and is what starts one: her model, given the labels on the
-    page as the only answers, names it."""
+def test_where_nothing_stands_out_what_her_presses_have_shown_decides_and_her_model_is_not_asked(monkeypatch, screen):
+    """"Start game" is not about chess against an engine, and is what starts one. Where nothing stands out by meaning,
+    the press is one her own presses have shown leads toward what was asked; where none has, nothing is pressed. Her
+    model once named "Start game" here, and pressing what it named was her model acting for her hands."""
+    from core.skills.screen_pursuit_what_a_control_led_to import noted
+
     layout = [{"text": t, "center_x": x, "center_y": y} for t, x, y in SETUP_PAGE]
     pressed: list[str] = []
 
@@ -129,19 +132,22 @@ def test_where_nothing_stands_out_she_presses_what_her_understanding_names(monke
         layout[:] = [{"text": "Resign", "center_x": 0.6, "center_y": 0.5}]
         return True
 
-    asked: list[str] = []
-
-    async def her_model(ask, prompt, schema, most, *, matters):
-        asked.append(prompt)
-        return schema(press="Start game")
+    async def no_model(*_args, **_kwargs):
+        raise AssertionError("her model is not asked which control to press")
 
     monkeypatch.setattr(pursuit, "read_screen", read_screen)
     monkeypatch.setattr(surface, "click_normalized", click)
     monkeypatch.setattr(way_on, "_stands_out", lambda scores: None)
-    monkeypatch.setattr("core.cognition.what_things_are.asked_patiently", her_model)
-    assert asyncio.run(way_on.took_a_way_on("en-croissant", ASKED, {}, nothing_answered=True))
+    monkeypatch.setattr("core.cognition.what_things_are.asked_patiently", no_model)
+    keep: dict = {}
+    assert not asyncio.run(way_on.took_a_way_on("en-croissant", ASKED, keep, nothing_answered=True))
+    assert pressed == []
+    # A press of hers on this page, another time: "Start game" brought a game of chess against Stockfish under way.
+    noted("en-croissant", [t for t, _, _ in SETUP_PAGE], "Start game",
+          ["a game of chess against Stockfish", "Resign", "Analyze"])
+    keep["way_on_looked_at"] = -1e9
+    assert asyncio.run(way_on.took_a_way_on("en-croissant", ASKED, keep, nothing_answered=True))
     assert pressed == ["Start game"]
-    assert "Start game" in asked[0] and "En Croissant" not in asked[0].split("can be pressed is this:")[1]
 
 
 def test_where_the_way_on_does_not_answer_the_next_best_is_not_pressed(monkeypatch, screen):

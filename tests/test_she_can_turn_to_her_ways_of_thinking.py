@@ -256,7 +256,6 @@ def test_her_model_only_puts_the_problem_and_one_that_is_not_that_kind_is_not_wo
 
 
 @pytest.mark.parametrize(("way", "engine", "put"), [
-    (thinking.game, "game", _pile(21)),
     (thinking.total, "total", {"total": 12, "pieces": [{"name": "two", "size": 2}, {"name": "five", "size": 5, "at_most": 1}]}),
     (thinking.sequence, "sequence", {"first_terms": [1, 1], "times_those_before": [1, 1], "wanted": 12}),
     (thinking.how_many, "how many", {"rule": "n % 4 == 1", "first": 1, "last": 100}),
@@ -278,6 +277,29 @@ def test_what_she_has_put_to_an_engine_is_what_it_takes(monkeypatch, way, engine
     monkeypatch.setattr(thinking, "worked_apart", apart_)
     assert asyncio.run(way(Concern("in words", "a thought", "anything", has_s=7.0))) == "worked out"
     assert given["engine"] == engine and "answer" in _works(engine, given["form"])
+
+
+def test_a_game_is_worked_out_only_where_it_is_given_in_form_and_her_model_never_writes_its_rules(monkeypatch):
+    """LIVE 30 November 2026 a hard decision at chess was put to her model to write as a game of numbers for 45 s of
+    her turn. A game she plays holds its own rules; one given in the engine's form is worked out as it is."""
+    from core.rebuilding import her_model
+
+    worked = []
+
+    async def apart_(engine, put, *, within_s):
+        worked.append((engine, dict(put)))
+        return "worked out"
+
+    async def never(*_args, **_how):
+        raise AssertionError("her model was asked to write a game's rules")
+
+    monkeypatch.setattr(thinking, "worked_apart", apart_)
+    monkeypatch.setattr(her_model, "ask_her_model", never)
+    hard = Concern("her look at what she is to decide is unsteady", "a hard decision", "a game on a board", has_s=9.0)
+    assert asyncio.run(thinking.game(hard)) is None and worked == []
+    given = Concern("a pile", "a thought", "a game", has_s=9.0, problems={"game": _pile(21)})
+    assert asyncio.run(thinking.game(given)) == "worked out"
+    assert worked == [("game", _pile(21))]
 
 
 @pytest.mark.parametrize(("what", "problems", "given"), [

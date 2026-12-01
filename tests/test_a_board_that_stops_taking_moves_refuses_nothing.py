@@ -49,7 +49,7 @@ def test_moves_a_board_did_not_take_before_it_took_nothing_are_not_learned_as_re
     said: list[str] = []
     ending_reads: list[bool] = []
 
-    async def read_end() -> tuple[str, str]:
+    async def read_end(*_how) -> tuple[str, str]:
         ending_reads.append(True)
         return "", ""
 

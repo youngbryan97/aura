@@ -100,31 +100,6 @@ class _Arrangement(Form):
     all_different: list[list[str]] = Field(default_factory=list, description="Each group of names no two of which are the same number.")
 
 
-class _Number(BaseModel):
-    name: str
-    starts: int
-    least: int
-    most: int
-
-
-class _Change(BaseModel):
-    number: str
-    by: int = Field(description="How much one step of the move changes it: -1 takes one away.")
-
-
-class _GameMove(BaseModel):
-    name: str
-    changes: list[_Change]
-    fewest: int = Field(1, description="The fewest steps of it that may be taken at once.")
-    most: int = Field(1, description="The most steps of it that may be taken at once.")
-
-
-class _Game(Form):
-    numbers: list[_Number] = Field(default_factory=list, description="The numbers that say where the game stands, and what each stays between.")
-    moves: list[_GameMove] = Field(default_factory=list)
-    stuck_loses: bool = Field(True, description="Whether a player who cannot move loses, rather than wins.")
-
-
 class _Piece(BaseModel):
     name: str
     size: int
@@ -259,7 +234,14 @@ async def quantity(concern: Concern) -> Worked | None:
 @a_way_she_can("solving a game of moves",
                "works out who wins a game two players take turns at, from its rules, and how, or that neither can force a win")
 async def game(concern: Concern) -> Worked | None:
-    return await _put_to("game", _Game, concern)
+    """A game given in the engine's form, worked out; nothing where none is given. Its rules are never written by her
+    model: a game she is playing holds its own rules, as she learned them, and its own exact solver for what is small
+    enough to work out to the end (core/agency/what_a_small_ending_comes_to.py). LIVE 30 November 2026 a hard decision
+    at chess was put to her model to write as a game of numbers, which chess is not, for 45 s of her turn."""
+    given = concern.problems.get("game")
+    if given is None:
+        return None
+    return await worked_apart("game", given, within_s=concern.has_s)
 
 
 @a_way_she_can("counting the ways to make a total",
