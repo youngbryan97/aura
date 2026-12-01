@@ -845,15 +845,21 @@ FINAL SYNTHESIS:"""
         registered = 0
         for tool_name in list(skills):
             name = str(tool_name)
-
-            async def _tool_adapter(_name: str = name, **kwargs: Any) -> Any:
-                origin = kwargs.pop("origin", None)
-                tool_kwargs = {"origin": origin} if origin else {}
-                return await orchestrator.execute_tool(_name, kwargs, **tool_kwargs)
-
-            engine.register_tool(name, _tool_adapter)
+            engine.register_tool(name, self._only_this_tool(orchestrator, name))
             registered += 1
         return registered
+
+    @staticmethod
+    def _only_this_tool(orchestrator: Any, tool: str) -> Callable[..., Any]:
+        """``tool`` as a step uses it, and no other. Its name was a default of the function a step's details were given
+        to, so a detail called ``_name`` used another tool than the one the step was allowed. Her model writes the
+        details."""
+
+        async def use(**details: Any) -> Any:
+            under = {name: details.pop(name) for name in ("origin", "payload_context") if name in details}
+            return await orchestrator.execute_tool(tool, details, **{name: one for name, one in under.items() if one})
+
+        return use
 
     async def _run_agentic_agent(
         self,

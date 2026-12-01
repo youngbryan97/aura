@@ -8,6 +8,7 @@ import math
 import os
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from time import monotonic
@@ -866,12 +867,7 @@ class ResearchCycle:
             # (CP126 ``0b4dc777``).
             if hasattr(self.orchestrator, "execute_tool"):
                 for tool_name in self._research_tool_allowlist():
-                    engine.register_tool(
-                        tool_name,
-                        lambda name=tool_name, **kw: self.orchestrator.execute_tool(
-                            name, kw, origin="research_cycle"
-                        ),
-                    )
+                    engine.register_tool(tool_name, self._for_research(tool_name))
 
             return await engine.execute_goal(
                 goal=goal,
@@ -908,6 +904,17 @@ class ResearchCycle:
             "run_python",
         }
     )
+
+    def _for_research(self, tool: str) -> Callable[..., Any]:
+        """``tool`` as a step of research uses it, and no other. Its name was a default of the function a step's details
+        were given to, so a detail called ``name`` used another tool, past what research may use. Her model writes the
+        details."""
+
+        def use(**details: Any) -> Any:
+            given = {name: value for name, value in details.items() if name not in {"origin", "payload_context"}}
+            return self.orchestrator.execute_tool(tool, given, origin="research_cycle")
+
+        return use
 
     def _research_tool_allowlist(self) -> list[str]:
         """The intersection of what research may do and what exists here."""

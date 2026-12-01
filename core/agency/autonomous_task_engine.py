@@ -357,6 +357,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
     """
 
     MAX_RETRIES = 3
+    #: Who asked for a step, and under what: the engine gives these to a tool, and nothing in a step can.
+    NOT_A_STEP_S_TO_SAY = frozenset({"origin", "payload_context"})
     MAX_STEPS = 12  # Cap plan complexity
     STEP_TIMEOUT = 60.0  # Per-step timeout
 
@@ -497,7 +499,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         return [
             parameter
             for parameter in signature.parameters.values()
-            if parameter.name not in {"origin", "payload_context"}
+            if parameter.name not in AutonomousTaskEngine.NOT_A_STEP_S_TO_SAY
             and parameter.default is inspect.Parameter.empty
             and parameter.kind
             in {
@@ -732,18 +734,11 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
 
         tool_fn = self._tool_registry.get(tool_name)
         if tool_fn is not None:
-            call_args = dict(args or {})
-            if (
-                origin
-                and "origin" not in call_args
-                and self._callable_accepts_kwarg(tool_fn, "origin")
-            ):
+            # Her model writes a step's details. Who asked for the step, and under what, is never one of them.
+            call_args = {name: value for name, value in (args or {}).items() if name not in self.NOT_A_STEP_S_TO_SAY}
+            if origin and self._callable_accepts_kwarg(tool_fn, "origin"):
                 call_args["origin"] = origin
-            if (
-                payload_context
-                and "payload_context" not in call_args
-                and self._callable_accepts_kwarg(tool_fn, "payload_context")
-            ):
+            if payload_context and self._callable_accepts_kwarg(tool_fn, "payload_context"):
                 call_args["payload_context"] = dict(payload_context)
             missing = [
                 parameter.name
