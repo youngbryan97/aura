@@ -12,7 +12,6 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import logging
-import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,6 +32,7 @@ from core.making.many_ways import (
 )
 from core.making.trying import ANOTHER_WAY, Result, page_of, rule_of
 from core.runtime.page_gateway import get_page_gateway, page_script
+from core.runtime.wall_clock import monotonic_time
 
 logger = logging.getLogger("Making.Searching")
 
@@ -131,7 +131,7 @@ def is_believed(mend: Mend, found: Found) -> bool:
 async def search(design: Design, code: str, tests: str, failing: Sequence[Result], browser: Any, where: Path, *, seconds: float = 45.0,
                  functions: Sequence[str] = (), pays: Mapping[str, float] | None = None) -> Found:
     """Search the ways this program could be changed for those that make a failing rule's every test hold and break none that held."""
-    began = time.monotonic()
+    began = monotonic_time()
     read = await asyncio.to_thread(Read.of, code, design.state, functions)
     if read is None:
         return Found()
@@ -177,7 +177,7 @@ async def search(design: Design, code: str, tests: str, failing: Sequence[Result
             await asyncio.wait_for(get_page_gateway().read(page, _AS_IT_IS, [*(name for name, _hit in holding), *failed], source="making.searching"), timeout=BATCH_S)
             at = 0
             while at < len(some):
-                left = until - (time.monotonic() - began)
+                left = until - (monotonic_time() - began)
                 if left <= 0.5:
                     break
                 batch = some[at:at + A_BATCH]
@@ -204,7 +204,7 @@ async def search(design: Design, code: str, tests: str, failing: Sequence[Result
         first = len(chosen)
         given.mends += await run([Way(first + w.id, w.place, w.sort, w.start, w.end, w.text, w.block, w.says) for w in worked], seconds, holds)
         chosen += worked
-    given.seconds = time.monotonic() - began
+    given.seconds = monotonic_time() - began
     order = {(way.start, way.end, way.text): n for n, way in reversed(list(enumerate(chosen)))}
     # What mends the most and breaks the least; of those, what changes least of what came of the tests that hold (Xiong and
     # others 2018: what a right mend leaves alone is how it is told from one that only fits its test); then the likeliest.
@@ -269,12 +269,12 @@ class Strength:
 async def _killed(design: Design, read: Read, chosen: Sequence[Way], tests: str, names: Mapping[str, set[int]], browser: Any, where: Path,
                   seconds: float) -> dict[int, list[str]]:
     """Which of the named tests fail with each of the chosen changes let through, as far as there is time for."""
-    began, out = time.monotonic(), {}
+    began, out = monotonic_time(), {}
 
     async def batches(page: Any) -> None:
         at = 0
         while at < len(chosen):
-            left = seconds - (time.monotonic() - began)
+            left = seconds - (monotonic_time() - began)
             if left <= 0.5:
                 break
             batch = chosen[at:at + A_BATCH]

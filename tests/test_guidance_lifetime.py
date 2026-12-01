@@ -111,51 +111,6 @@ async def test_a_waiting_question_is_removed_without_interrupting_the_question_i
 
 
 @pytest.mark.asyncio
-async def test_a_late_plan_cannot_replace_the_guide_or_narrate(monkeypatch):
-    from core.cognition import guidance_lifetime
-    from core.cognition import a_plan_to_an_end as plans
-    from core.cognition.a_guide_to_a_place import Guide
-    from core.cognition.reading_the_rules import Frame
-
-    started, release = asyncio.Event(), asyncio.Event()
-    guide = Guide(place="editor", goals=["finish"])
-    frame = Frame("Open the palette", act="click things", thing="palette")
-    plan = plans.Plan()
-    plan.took([frame])
-    said = []
-    monkeypatch.setattr(guidance_lifetime, "TEARDOWN_SECONDS", .01)
-
-    async def delayed(*_args):
-        started.set()
-        try:
-            await release.wait()
-        except asyncio.CancelledError:
-            await release.wait()
-        return plan
-
-    monkeypatch.setattr(plans, "_a_plan", delayed)
-    async with guidance_work():
-        assert plans.ask_for_a_plan(guide, lambda *_: None, on_screen=["palette"], tell=said.append)
-        question = guide.planning
-        await asyncio.wait_for(started.wait(), 1)
-    assert guide.plan is None and guide.planning is None
-    newer = plans.Plan()
-    newer.took([Frame("Choose the palette item", act="click things", thing="palette item")])
-
-    async def fresh(*_args):
-        return newer
-
-    monkeypatch.setattr(plans, "_a_plan", fresh)
-    async with guidance_work():
-        assert plans.ask_for_a_plan(guide, lambda *_: None, on_screen=["palette"])
-        await asyncio.wait_for(guide.planning, 1)
-        release.set()
-        with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(question, 1)
-        assert guide.plan is newer and said == []
-
-
-@pytest.mark.asyncio
 async def test_late_counsel_cannot_publish_or_launch_another_question(monkeypatch):
     from core.cognition import guidance_lifetime
     from core.cognition import what_i_know_of_a_place as manuals

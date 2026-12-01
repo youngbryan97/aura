@@ -138,7 +138,7 @@ WAYS: tuple[Way, ...] = (
         "core.skills.screen_pursuit_decision:_go_on_from_a_pause", "core.skills.screen_pursuit_decision",
         "tests/test_the_way_a_place_asks_to_be_played.py"),
     Way("stack", "drop a piece when it is square over the top of what is built: the highest still thing under its way",
-        "core.agency.building_up:drop_now", "core.agency.playing_as_it_happens",
+        "core.agency.building_up:drop_now", "core.agency.a_body_still_expected_when_it_is_unseen",
         "tests/test_the_ways_of_building_serving_and_chaining.py"),
     Way("a chain", "put each part on from where the last one that worked went, nearest first, leaning the way things "
         "fall: a chain from where a thing starts to where it is to end",
@@ -171,11 +171,6 @@ WAYS: tuple[Way, ...] = (
     Way("take stock", "read the rules; ask what she knows when stuck, failing, unsure or before she begins",
         "core.cognition.taking_stock:take_stock", "core.skills.sovereign_browser_taking_stock",
         "tests/test_she_takes_stock_when_she_keeps_failing.py"),
-    Way("a plan to an end", "plan from where things start to what she is there to do, as uses of what the place gives her "
-        "(what each thing does, what it works with), each step held to what it was to show, and the plan made again "
-        "when steps or a try say it was wrong",
-        "core.cognition.a_plan_to_an_end:ask_for_a_plan", "core.skills.screen_pursuit_looking",
-        "tests/test_she_plans_from_the_start_to_the_end.py"),
     Way("reach what a step needs", "where what a step uses is not on the screen, take the act she has found brings it up, "
         "or the one that leads by the screens she knows toward where it was",
         "core.skills.screen_pursuit_decision:_reaching_what_the_next_step_needs", "core.skills.screen_pursuit_decision",
@@ -193,6 +188,6 @@ WAYS: tuple[Way, ...] = (
         "until help comes, a toss to whoever takes it, a clock to beat or outlast) and play it as it asks before anything "
         "has touched her: what she supposes of a thing not yet met by how it moves, how wide she keeps, which ways she "
         "plays by, and whether holding on is the task",
-        "core.agency.situations_she_knows:prior_stance", "core.agency.playing_as_it_happens",
+        "core.agency.situations_she_knows:prior_stance", "core.agency.choosing_where_to_be",
         "tests/test_the_situations_she_knows.py"),
 )

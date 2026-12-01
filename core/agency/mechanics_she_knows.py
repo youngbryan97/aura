@@ -325,7 +325,7 @@ MECHANICS: tuple[Mechanic, ...] = (
              "a chain fails at its weakest link: each part must lead to the next",
              "work back from the end: what makes it happen, and what makes that happen",
              r"\b(?:chain reaction|contraption|devices?|tubes?|connect (?:the|each)|leads? to|machine)\b",
-             r"contraption|chain_?reaction|\btrap\b", ("a chain", "a plan to an end", "reach what a step needs",
+             r"contraption|chain_?reaction|\btrap\b", ("a chain", "follow the lesson", "reach what a step needs",
                                                           "turn what was placed")),
     Mechanic("locked ways", STRUCTURE,
              "a way is closed until something is had: a key, an ability, enough stars, a level, a paid version",
@@ -333,7 +333,7 @@ MECHANICS: tuple[Mechanic, ...] = (
              "note where it was and what it wants; go back to it when you have it",
              r"\b(?:locked|you need (?:a|an|the|to)|requires? (?:a|an|the|level)|not (?:yet|enough)|"
              r"come back (?:later|when)|unlock(?:s|ed)? (?:with|at|after|when))\b",
-             r"locked|\bunlock|haskey|has_key|keycount", ("reach what a step needs", "a plan to an end")),
+             r"locked|\bunlock|haskey|has_key|keycount", ("reach what a step needs",)),
     Mechanic("serving", GOAL,
              "others ask for things and you give each what it asked",
              "an order kept waiting is lost: the oldest and nearest first",

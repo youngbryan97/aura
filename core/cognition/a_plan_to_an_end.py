@@ -10,13 +10,18 @@ first part on, turn it toward where the next must go, and add the next. They tes
 change that link. LIVE 2026-10-10 she clicked a device library's tabs and the shapes on its page about forty times,
 and tested an empty trap.
 
-So she asks her own model for the plan, from all the guide holds (what the place says it is for, its lesson as read,
-the manual made from its code, what others wrote, what she has seen), with what is on the screen now and what the last
-try came to. What comes back is held to the place: a thing a step uses, or a means it names, must be something the
-place has shown or said. Nothing is invented. The steps become a procedure as a lesson's are
-(core/cognition/reading_the_rules.py): the next unresolved requirement leads her choice of move, a step that keeps
-doing nothing requires local repair, and the plan is part of what she reasons with and says aloud as uses ("using the anvil to
-drop onto the cage"). When a try ends without the end reached, the plan is made again with what happened.
+A plan's steps are a procedure as a lesson's are (core/cognition/reading_the_rules.py): the next unresolved requirement
+leads her choice of move, a step that keeps doing nothing requires local repair, and the plan is part of what she
+reasons with and says aloud as uses ("using the anvil to drop onto the cage"). When a try ends without the end
+reached, why is kept for the next plan.
+
+Nothing of hers makes a plan now. Her model made them until 1 December 2026, from all the guide held: it chose the
+means, what each does and the steps. Live on 10 and 11 October it was asked about sixteen times and made six plans,
+and three of the six showed something other than what their steps said they would; every first step was the lesson's
+first step. Bryan: her model decides nothing. What stands in for it is the lesson she reads, followed as a procedure,
+and her map of where things lead (core/agency/where_things_lead.py), which reaches what a step needs and tries first
+what she has not tried. What is missing is open: a plan toward an end she has never reached wants a way to tell that
+the end is reached, and none of hers can tell that yet, outside a board's rules.
 
 Each attempt holds its requirement and observations by value. Delivery and a changed screen leave an expected effect
 unresolved until its predicates are measured. Plain expected text requires the phrase to appear after the act, with
@@ -28,12 +33,11 @@ Nothing here knows a place.
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import re
-from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field, replace
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from core.cognition.reading_the_rules import (
@@ -49,19 +53,14 @@ from core.runtime.skill_contract import (
     semantic_predicate_from_mapping,
 )
 
-__all__ = ["Means", "Plan", "ask_for_a_plan", "plan_again", "plan_as_memory", "plan_from_memory", "the_screen_answered"]
+__all__ = ["Means", "Plan", "plan_again", "plan_as_memory", "plan_from_memory", "the_screen_answered"]
 
 logger = logging.getLogger("Aura.APlanToAnEnd")
 
-#: The most steps a plan holds, means it names, tokens her model writes for it, and of what she knows put before it.
+#: The most steps a plan holds, and means it names.
 MOST_STEPS = 10
 MOST_MEANS = 10
-MOST_TOKENS = 1000
-MOST_KNOWN = 5000
 
-_WORD = re.compile(r"[a-z]{3,}")
-_COMMON = frozenset("""the and you your for with from that this into onto any each other another one all its it's
-    then them they there here what when where which while will can use using used make made get put set""".split())
 
 
 @dataclass(frozen=True)
@@ -218,146 +217,6 @@ class Plan(Rules):
                  "My plan, in order: " + "; ".join(("→ " if f is nxt else "✓ " if self.passed(f) else "") + f.sentence
                                                      for f in steps)]
         return "\n".join(line for line in lines if line)
-
-
-def _words(text: str) -> set[str]:
-    return {w.rstrip("s") for w in _WORD.findall(str(text or "").lower()) if w not in _COMMON}
-
-
-def _shown(part: str, known: set[str]) -> str:
-    """A part of a step kept only where every word of what it names is one the place has shown or said."""
-    words = _words(part)
-    return part if words and words <= known else ""
-
-
-def _what_she_knows(guide: Any, on_screen: Sequence[str]) -> str:
-    rules = getattr(guide, "rules", None)
-    heard = " | ".join(getattr(rules, "heard", []) or [])
-    found = list(getattr(guide, "found_to_do", None) or [])
-    built = str(getattr(guide, "built", "") or "")
-    return "\n".join(p for p in (guide.for_thinking(), f"Its words, as shown: {heard}" if heard else "",
-                                 "What they have found things here do: " + " | ".join(found) if found else "",
-                                 f"What they have built so far: {built}" if built else "",
-                                 "On the screen now: " + ", ".join(on_screen[:40]) if on_screen else "") if p)[:MOST_KNOWN]
-
-
-async def _a_plan(guide: Any, on_screen: Sequence[str], happened: str, ask: Callable[..., Awaitable[Any]]) -> Plan | None:
-    from typing import Literal
-
-    from pydantic import BaseModel, Field
-
-    from core.agency.ways_of_playing import WAYS
-    from core.cognition.asking_in_turn import THE_PLACE
-    from core.cognition.what_things_are import asked_patiently
-    from core.cognition.what_this_place_is import _ACTS
-
-    class _Means(BaseModel):
-        name: str = Field(max_length=60, description="its name, as the place shows or says it")
-        does: str = Field(default="", max_length=140, description="what it does when used")
-        works_with: str = Field(default="", max_length=80, description="what it connects to or is used with, if anything")
-        on_its_own: bool = Field(default=True, description="false where it does nothing unless joined with something")
-
-    class _Step(BaseModel):
-        step: str = Field(max_length=160, description="the step, as she would say it")
-        act: Literal[_ACTS] = Field(description="the way it is done, as one of the ways listed")  # type: ignore[valid-type]
-        thing: str = Field(default="", max_length=60, description="what she uses or acts on, by its name there")
-        where: str = Field(default="", max_length=60, description="where it goes or is done, by its name there")
-        using: str = Field(default="", max_length=60, description="the control it is done with, by its name there")
-        for_what: str = Field(default="", max_length=100, description="what this step achieves toward the end")
-        again: bool = Field(default=False, description="true where it is done again and again until something")
-        expect: str = Field(default="", max_length=100, description="what will show on the screen once it is done")
-
-    class _Plan(BaseModel):
-        end: str = Field(default="", max_length=160, description="what has to be true when it is done")
-        start: str = Field(default="", max_length=120, description="where things start")
-        means: list[_Means] = Field(default_factory=list, max_length=MOST_MEANS)
-        steps: list[_Step] = Field(default_factory=list, max_length=MOST_STEPS)
-
-    ways = "; ".join(f"{w.name}: {w.asks}" for w in WAYS if w.name in _ACTS)
-    known = _what_she_knows(guide, on_screen)
-    prompt = (f"Someone is in “{getattr(guide, 'place', '') or 'a place on a screen'}”. What they know of it:\n{known}\n"
-              + (f"Their last try: {happened}\n" if happened else "")
-              + "Make their plan: what has to be true at the end, where things start, what the place gives them to work "
-              "with (what each does, what it connects to or is used with, whether it works on its own), and the steps "
-              f"from the start to the end, in order, each one of these ways ({ways}), naming what is used, where, with "
-              "which control, what it achieves toward the end, and what will show once it is done. Name only things "
-              "the place shows or says."
-              + (" Change what the last try showed was wrong." if happened else ""))
-    try:
-        got = await asked_patiently(ask, prompt, _Plan, MOST_TOKENS, matters=THE_PLACE)
-    except (RuntimeError, OSError, ValueError, TypeError, TimeoutError) as why:
-        logger.info("a plan could not be made: %s", str(why)[:160])
-        return None
-    if got is None:
-        return None
-    return _held_to_the_place(got.model_dump(), _words(known), happened)
-
-
-def _held_to_the_place(said: dict[str, Any], known: set[str], happened: str) -> Plan:
-    """The plan her model made, with each thing it names held to what the place has shown or said."""
-    plan = Plan(end=str(said.get("end") or ""), start=str(said.get("start") or ""), because=happened, vocabulary=known)
-    for one in said.get("means") or []:
-        if _shown(one.get("name") or "", known):
-            plan.means.append(Means(one["name"], one.get("does") or "", _shown(one.get("works_with") or "", known),
-                                    bool(one.get("on_its_own", True))))
-    frames = []
-    for one in said.get("steps") or []:
-        thing, where, using = (_shown(one.get(k) or "", known) for k in ("thing", "where", "using"))
-        if not (thing or where or using):
-            continue                        # a step that names nothing the place has is no step of this place
-        frames.append(Frame(sentence=" ".join(str(one.get("step") or "").split()) or f"{one['act']} {thing}",
-                            act=str(one.get("act") or ""), thing=thing, where=where, using=using,
-                            for_what=str(one.get("for_what") or ""), again=bool(one.get("again"))))
-        plan.expects[frames[-1].key] = " ".join(str(one.get("expect") or "").split())
-    plan.took(frames)
-    return plan
-
-
-def ask_for_a_plan(guide: Any, ask: Callable[..., Awaitable[Any]] | None, *, on_screen: Sequence[str] = (),
-                   tell: Callable[[str], Any] | None = None) -> bool:
-    """Ask her model for a plan beside her work, once there is an end to aim at and something to work with, and again
-    when a try said the last one was wrong (``plan_again``). Whether asked now."""
-    if guide is None or ask is None or getattr(guide, "planning", None) is not None and not guide.planning.done():
-        return False
-    again = str(getattr(guide, "plan_again_because", "") or "")
-    if guide.plan is not None and not again:
-        return False
-    rules = getattr(guide, "rules", None)
-    has_an_end = bool(guide.goals or (rules is not None and rules.what_it_is_for()))
-    has_means = bool((rules is not None and rules.steps()) or getattr(guide, "from_its_code", None) or on_screen)
-    if not (has_an_end and has_means):
-        return False
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        # not a failure: with no running loop there is nowhere to start it, and False says it was not started
-        return False
-    guide.plan_again_because = ""
-
-    async def asked() -> None:
-        from core.cognition.guidance_lifetime import publication_stamp
-
-        stamp = publication_stamp()
-        plan = await _a_plan(guide, list(on_screen), again, ask)
-        stamp.check()
-        if plan is None or not plan.steps():
-            logger.info("her model gave no plan for %r", getattr(guide, "place", ""))
-            return
-        guide.plan = plan
-        logger.info("her plan: %s", [asdict(f) for f in plan.steps()][:MOST_STEPS])
-        if tell is not None and plan.said():
-            tell(("Changing my plan. " if again else "") + plan.said())
-
-    from core.cognition.guidance_lifetime import create_guidance_task, retire_when_closed
-
-    guide.planning = task = create_guidance_task(asked())
-
-    def release() -> None:
-        if guide.planning is task:
-            guide.planning = None
-
-    retire_when_closed(task, release)
-    return True
 
 
 def the_screen_answered(guide: Any, shown: Any, *, before: Any = None, changed: bool | None = None,

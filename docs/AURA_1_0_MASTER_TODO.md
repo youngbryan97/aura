@@ -9334,8 +9334,11 @@ needs her 27B free (her app down, or her app's own influence trials).
     - 1 December: a place's rules are read from their grammar, and by her encoder against examples where grammar cannot
       say, and no longer by her model (`core/cognition/what_a_sentence_asks.py`). On sentences written apart from the
       examples it reads 32 of 38 ways and 49 of 53 parts. Where a screen's button names stand between a lesson's
-      words, it does no better than her model did. Her model still writes her plan to an end, what she reads a place
-      to be, what she knows of a place beside her work, and its answers to what a screen asks.
+      words, it does no better than her model did.
+    - 1 December: her model no longer writes her plan to an end (six plans in about sixteen asks on 10 and 11 October,
+      three of which missed what they said would show). Nothing of hers makes one yet: that wants a way to tell an end
+      she has never reached is reached. Her model still reads what a place is, says what she knows of a place beside
+      her work, and answers what a screen asks.
   - Found live on 30 November, and mended in part. In half an hour in which she was to act with Bryan on a web page, she
     did none of it. No turn was read as asking for anything on the machine or to be sent.
     - Three turns were not read at all, so no door to the screen opened for them. Each stopped the work that held her

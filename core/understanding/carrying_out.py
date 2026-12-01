@@ -21,6 +21,7 @@ from typing import Any
 from core.runtime import work_somebody_asked_for
 from core.runtime.errors import record_degradation
 from core.runtime.shutdown_coordinator import is_shutdown_requested
+from core.runtime.wall_clock import monotonic_time
 from core.understanding.her_model_between_turns import nobody_waiting
 from core.understanding.requests_of_her import (
     CUT_SHORT,
@@ -192,8 +193,8 @@ AWAY_TRIES, AWAY_S = 8, 15.0
 
 async def _closing(within_s: float = 3.0) -> bool:
     """Whether she is being closed: her model goes before she has been told, so a little is waited to see."""
-    ends = time.monotonic() + within_s
-    while not is_shutdown_requested() and time.monotonic() < ends:
+    ends = monotonic_time() + within_s
+    while not is_shutdown_requested() and monotonic_time() < ends:
         await asyncio.sleep(0.2)
     return is_shutdown_requested()
 

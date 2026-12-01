@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from core.runtime.errors import record_degradation
+from core.runtime.wall_clock import monotonic_time
 
 logger = logging.getLogger("Aura.WorkingAGoal")
 
@@ -319,8 +320,8 @@ async def by_evidence(record: Any) -> dict[str, Any]:
     def did(tool: str, args: dict[str, Any], came: dict[str, Any]) -> None:
         calls.append({"id": f"pass_{record.passes + 1}_{len(calls)}", "tool": tool, "args": args, "result": json.dumps(came)})
 
-    until, tried = time.monotonic() + FOLLOWS_FOR_S, False
-    while ahead and not tried and time.monotonic() < until:
+    until, tried = monotonic_time() + FOLLOWS_FOR_S, False
+    while ahead and not tried and monotonic_time() < until:
         before = len(looked)
         ahead, met = await asyncio.to_thread(_follow, ahead, looked, faults, root, until)
         if len(looked) > before:

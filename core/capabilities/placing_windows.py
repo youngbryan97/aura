@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from core.capabilities.window_server import Window, window_of, windows
+from core.runtime.wall_clock import monotonic_time
 
 logger = logging.getLogger("Aura.PlacingWindows")
 
@@ -145,10 +146,10 @@ def went_there(is_at: Area, area: Area) -> bool:
 def where_it_is(window: Window, area: Area) -> Area | None:
     """Where ``window`` is once it has come to rest or its time is up, or None where it is not on screen. Not on the
     event loop."""
-    ends = time.monotonic() + COMES_TO_REST_S
+    ends = monotonic_time() + COMES_TO_REST_S
     while True:
         now = next((one for one in windows() if one.number == window.number), None)
         at = (now.left, now.top, now.width, now.height) if now is not None else None
-        if (at is not None and went_there(at, area)) or time.monotonic() >= ends:
+        if (at is not None and went_there(at, area)) or monotonic_time() >= ends:
             return at
         time.sleep(0.05)

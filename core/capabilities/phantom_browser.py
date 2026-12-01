@@ -44,6 +44,7 @@ from core.runtime.flags import declare as _declare
 from core.runtime.lockdep import checked_async_lock
 from core.runtime.page_gateway import get_page_gateway, page_script
 from core.runtime.runtime_hygiene import get_runtime_hygiene
+from core.runtime.wall_clock import monotonic_time
 
 from .phantom_browser_arrival import _NAVIGATION_MS, _ArrivesWhereItWasSent
 from .phantom_browser_frames import _ReadsItsFrames
@@ -562,8 +563,8 @@ class PhantomBrowser(_ArrivesWhereItWasSent, _ReadsItsFrames, _ActsOnThePage):
             # free; her managed memory reached its soft ceiling, one did not close in time, and her runaway guard
             # refused all consequential work.
             room = room_in_her_memory()
-            waited_until = time.monotonic() + self.LAUNCH_TIMEOUT_S
-            while not room["room"] and time.monotonic() < waited_until:
+            waited_until = monotonic_time() + self.LAUNCH_TIMEOUT_S
+            while not room["room"] and monotonic_time() < waited_until:
                 await asyncio.sleep(1.0)
                 room = room_in_her_memory()
             if not room["room"]:

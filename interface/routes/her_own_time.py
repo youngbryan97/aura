@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 
 from core.runtime.errors import record_degradation
+from core.runtime.wall_clock import monotonic_time
 from interface.auth import _require_internal
 
 logger = logging.getLogger("Aura.HerOwnTime")
@@ -43,8 +44,8 @@ async def _while_under_way(request: Any, for_s: float) -> bool:
     """Wait for a request as long as that; whether it is over."""
     from core.understanding import carrying_out
 
-    ends = time.monotonic() + for_s
-    while carrying_out.is_under_way(request) and time.monotonic() < ends:
+    ends = monotonic_time() + for_s
+    while carrying_out.is_under_way(request) and monotonic_time() < ends:
         await asyncio.sleep(min(2.0, for_s))
     return not carrying_out.is_under_way(request)
 

@@ -1081,14 +1081,12 @@ def _as_the_guide_reads_it(clickable: Any, says: str, paced: Any, narrate: bool,
     # What its sentences ask, read from their grammar and meaning beside her work (core/cognition/reading_the_rules.py).
     from core.cognition.a_guide_to_a_place import rules_read
     from core.cognition.reading_the_rules import read_the_rules_beside
-    from core.rebuilding.her_model import ask_her_model as _her_model
 
     read_the_rules_beside(guide, then=lambda frames: [
         _tell(line) for line in rules_read(guide, frames) if narrate])
-    # And her plan from where things start to what she is there to do, made once there is an end and something to work
-    # with, and made again when a try says it was wrong: a run that ended, or steps that did not show what they were to
-    # (core/cognition/a_plan_to_an_end.py). What she has found things here do is part of what it is made from.
-    from core.cognition.a_plan_to_an_end import ask_for_a_plan, the_screen_answered
+    # A plan she holds is held to what the screen shows (core/cognition/a_plan_to_an_end.py). Nothing makes one now: her
+    # model made them until 1 December 2026; the lesson and her map of where things lead stand in.
+    from core.cognition.a_plan_to_an_end import the_screen_answered
 
     if found:
         guide.found_to_do = list(found)
@@ -1098,7 +1096,6 @@ def _as_the_guide_reads_it(clickable: Any, says: str, paced: Any, narrate: bool,
     from core.cognition.locks_she_met import heard_on_a_screen
 
     news = [*heard_on_a_screen(guide, says, [label for label in labels if label], last_act), *news]
-    ask_for_a_plan(guide, _her_model, on_screen=[label for label in labels if label], tell=_tell if narrate else None)
     if narrate:
         # Said once it holds more than the screen itself says: the screen's words are read out on their own.
         if not guide.said and guide.sources - {SCREEN} and guide.says():
