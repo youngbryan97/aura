@@ -1352,6 +1352,8 @@ def _what_she_has_met_starts_empty_in_each_test():
     if root != Path.home() / ".aura":
         flush_writes_behind(wait_s=2.0)
         (root / "data" / "conation" / "what_she_wants.json").unlink(missing_ok=True)
+        # The ways of moving she makes and keeps (core/making/her_ways.py) are a file under the same root.
+        (root / "data" / "making" / "her_ways.json").unlink(missing_ok=True)
     yield
 
 

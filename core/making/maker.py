@@ -358,10 +358,12 @@ class _Maker:
         names = [p.name for p in design.pictures if p.kind != "icon"]
         course = await self.ask(f"{design.said()}\n\nIt is {kit.told}, and it is built on the {kit.name} kit, which holds how it moves, "
                                 "feels, looks and where things are placed so that they can be reached. Its pictures: "
-                                f"{', '.join(names) or 'none yet'}.\n\nWhat is it made of, as the {kit.name} kit takes it?", kit.shape, 900)
+                                f"{', '.join(names) or 'none yet'}.\n\nWhat is it made of, as the {kit.name} kit takes it?", kit.shaped() if kit.shaped else kit.shape, 900)
         if not isinstance(course, kit.shape):
             return design
         data = kit.taken(course)
+        if kit.name == "world":
+            data = await self._her_ways(data, design)
         state = await what_it_begins_as(design.model_copy(update={"pieces": [kit.name], "state": {}}), assembled(kit.written(data)), self.browser)
         if not state:
             return design
@@ -373,6 +375,39 @@ class _Maker:
         return design.model_copy(update={"pieces": [kit.name], ("played" if kit.of == "game" else "used"): kit.played, "course": data,
                                          "state": {**state, **examples_of(kit, data)}, "pictures": pictures,
                                          "controls": [Control(**c) for c in kit.controls(data)]})
+
+    async def _her_ways(self, data: dict[str, Any], design: Design) -> dict[str, Any]:
+        """Each way of moving a game asks for that the world engine was not built with (core/making/her_ways.py): one she made
+        before is used as it was kept; a new one is written by her model as one function under the engine's contract, tried in a
+        page, and kept where it holds, for every game after. Where none holds, the thing moves as it comes, and she says so."""
+        from core.making import her_ways
+
+        ways = dict(data.get("ways") or {})
+        for thing in data.get("things") or []:
+            name = thing.get("moves") or ""
+            if name == "something else":
+                name = " ".join(str(thing.get("moves_said") or "").split())[:60]
+            if not name or name in her_ways.BUILT_IN:
+                thing["moves"] = name
+                continue
+            had = ways.get(name) or (way.code if (way := her_ways.named(name)) else "")
+            why = "" if had else "it was not written"
+            for _try in range(0 if had else her_ways.TRIES):
+                code = her_ways.function_in(await self.write(her_ways.asked_for(name, data, why if _try else ""), 900))
+                why = await her_ways.checked(code, name, data.get("seen", "from the side"), self.browser, thing) if code else "no function was written"
+                if not why:
+                    had = code
+                    her_ways.keep(her_ways.made(name, code, design.name))
+                    self.work.says(f"She made a way of moving of her own, “{name}”, and kept it for the games after.")
+                    break
+            if had:
+                ways[name], thing["moves"] = had, name
+            else:
+                thing["moves"] = ""
+                self.work.trouble(f"A way of moving called “{name}” did not hold ({why}), so {thing['name']} move as they come.")
+        if ways:
+            data["ways"] = ways
+        return data
 
     async def _what_her_sources_say(self, about: str) -> str:
         """Her library, the web and her own model, asked what is worth knowing to make it well: a reading of what they say,

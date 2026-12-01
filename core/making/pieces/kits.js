@@ -1029,8 +1029,10 @@ const reckon = {
 //  What each promises: what is placed is where the way the player moves reaches it (along the arc of a jump, on a ledge, by the ways between what stands); what falls falls no faster than the player can cross the view under it; what comes at the player leaves room to get by; what chases is slower than the player and finds its way round; what harms is dark at its rim, what is to be had glows; every taking chimes higher as a run goes on and counts for more, every harm is heard, shakes and flashes, and there is a moment after a harm before another.
 //  Keys: arrows or WASD move, Space or ArrowUp jumps or flaps, Space shoots where it does not jump and F where it does; the pointer leads where the player follows it.
 //  The program also says where pressing does something, for a game played with the pointer: targets(s) { return world.targets(s); }
-//  Where it happens the program's own collected(s, thing), touched(s, thing) and beaten(s, thing) are called, if it has them.
+//  Where it happens the program's own collected(s, thing), touched(s, thing) and beaten(s, thing) are called, if it has them; and a way of moving the engine was not built with is the program's own: ways() { return { "zigzags as it falls": (s, o, k, dt) => {...} }; } (core/making/her_ways.py).
 const world = {
+  // The ways a thing moves that the engine was built with; any other is one of the program's own ways.
+  BUILT: ["stays", "falls", "comes at the player", "wanders", "chases", "flees", "rolls", "walks", "flies to and fro"],
   G: 2200,
   kind: (s, name) => (s.game.things || []).find((k) => k.name === name) || {},
   // How a thing moves, where its kind does not say: what comes from above falls, what comes from elsewhere comes at the player.
@@ -1090,8 +1092,9 @@ const world = {
     s.things.push(o);
   },
   // How a thing moves by itself, as its kind says.
-  move: (s, o, k, dt) => {
+  move: (s, o, k, dt, program) => {
     const p = s.player, how = world.how(k), sp = k.speed || (how === "chases" ? 150 : 90);
+    if (!world.BUILT.includes(how)) { const own = program && typeof program.ways === "function" ? program.ways()[how] : null; if (typeof own === "function") own(s, o, k, dt); return; }
     if (how === "falls" || how === "comes at the player") { o.x += o.vx * dt; o.y += o.vy * dt; if (o.vx) o.face = o.vx > 0 ? 1 : -1; o.spin += (o.vx * dt) / (o.size * 0.5);
       const g = world.floor(s, o.x); if (how === "falls" && g < Infinity && o.y > g - o.size * 0.3) { o.gone = true; particles.burst(s.sparks, o.x, g, { n: 6, speed: 70, life: 0.3, color: "rgba(255,255,255,0.6)", size: 2.5, angle: -Math.PI / 2, spread: 2, gravity: 300 }); } return; }
     if (how === "flies to and fro") { o.y = o.home + Math.sin(s.t * 1.6 + o.phase) * p.size * 0.6; o.x += Math.sin(s.t * 0.7 + o.phase) * 30 * dt; o.stride += dt * 2; return; }
@@ -1154,7 +1157,7 @@ const world = {
     if (s.seen === "above") { const moving = s.things.filter((o) => { const k = world.kind(s, o.name); return ["chases", "wanders", "flees"].includes(k.moves) && (k.comes || "placed") === "placed"; });
       const sub = { ...s, things: moving, course: { ...c, things: (c.things || []).map((k) => ({ ...k, moves: ["chases", "wanders", "flees"].includes(k.moves) ? k.moves : "stays" })) } };
       for (const o of moving) { const was = o.gone; above.stepOne(sub, o, dt); o.gone = was; } }
-    for (const o of s.things) if (!o.gone) { const k = world.kind(s, o.name); if (!(s.seen === "above" && ["chases", "wanders", "flees"].includes(k.moves) && (k.comes || "placed") === "placed")) world.move(s, o, k, dt); o.grow = Math.min(1, (o.grow ?? 1) + dt * 3); }
+    for (const o of s.things) if (!o.gone) { const k = world.kind(s, o.name); if (!(s.seen === "above" && ["chases", "wanders", "flees"].includes(k.moves) && (k.comes || "placed") === "placed")) world.move(s, o, k, dt, program); o.grow = Math.min(1, (o.grow ?? 1) + dt * 3); }
     const pr = p.size * 0.36, py = p.y - (s.seen === "side" ? p.size * 0.5 : 0);
     for (const o of s.things) {
       if (o.gone) continue;
@@ -1278,5 +1281,6 @@ const world = {
 //? (() => { seed = 1; const s = world.begin({ seen: "from above", world: { width: 2400, height: 1600, stands: { kind: "tree", many: 0.2 } }, player: { moves: "any way", size: 52 }, things: [{ name: "Fish", worth: 10, count: 10 }, { name: "Dogs", harms: true, moves: "chases", count: 3 }], lives: 3, time: 90 }); return s.seen === "above" && s.view === "follow" && s.things.length === 13 && s.things.every((o) => above.open(s, o.x, o.y) && above.reach(s, o.x, o.y)); })()
 //? (() => { seed = 1; const s = world.begin({ world: { length: 5000 }, player: { moves: "runs onward", jump: 140, size: 50 }, things: [{ name: "Acorns", worth: 10, count: 12, at: "air" }, { name: "Logs", harms: true, count: 6 }], lives: 3 }); for (let i = 0; i < 60 * 3; i++) world.step(s, { type: "tick", dt: 1 / 60, held: {} }, {}); return s.view === "onward" && s.things.filter((o) => o.name === "Acorns").length >= 10 && s.player.x > 600 && Math.abs(s.player.y - side.groundAt(s, s.player.x)) < 1; })()
 //? (() => { seed = 1; const s = world.begin({ world: { length: 5000, ground: "platforms" }, player: { moves: "runs and jumps", jump: 150 }, things: [{ name: "Gems", worth: 5, count: 8 }], lives: 3 }); for (let i = 0; i < 40; i++) world.step(s, { type: "tick", dt: 1 / 60, held: { ArrowRight: true } }, {}); return s.ledges.length > 6 && s.player.grounded && s.player.x > 200 && !!s.goal; })()
+//? (() => { seed = 2; const zig = (s, o, k, dt) => { o.y += 120 * dt; o.x += Math.sin(s.t * 4 + o.phase) * 200 * dt; }, s = world.begin({ world: { length: 0, ground: "flat" }, player: { moves: "left and right", jump: 0 }, things: [{ name: "Leaves", worth: 5, comes: "from above", every: 0.5, count: 4, moves: "zigzags" }], time: 30 }); const xs = []; for (let i = 0; i < 180; i++) { world.step(s, { type: "tick", dt: 1 / 60, held: {} }, { ways: () => ({ zigzags: zig }) }); if (s.things[0]) xs.push(s.things[0].x); } return s.things.length > 0 && Math.max(...xs) - Math.min(...xs) > 5; })()
 //? painted((g) => world.draw(world.begin({ world: { length: 3000, sky: "dusk" }, player: { moves: "runs onward" } }), g)).bare === 0
 //? painted((g) => world.draw(world.begin({ seen: "from above", world: { width: 1600, height: 1200, floor: "sand" }, player: { moves: "any way" } }), g)).colours > 20

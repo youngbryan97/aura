@@ -8994,6 +8994,14 @@ needs her 27B free (her app down, or her app's own influence trials).
       a flyer, a shooter and a pointer-led catcher. A game played some way none of this covers is still written by her
       model as before. Next: what she writes and passes every check is kept as a behaviour of the engine, so it grows
       from her own work. Letter keys reach a program as lower-case letters, so the kits' "A too" had never worked.
+    - 30 November, 22:30: what the engine can do now grows from her own work (`core/making/her_ways.py`). Where a game
+      asks for a way of moving the engine was not built with, the design says how in a few words ("zigzags as it
+      falls"). Her model writes it as one function under the engine's contract. The system tries it in a page with the
+      thing as the game asks for it: every place a number, the state plain data, the thing moving, nothing crossing the
+      world in a moment. A way that holds is kept under her state, and every game after is asked with it among the
+      engine's own ways, chosen by its name; a game that names it is made with it as it was kept, and her model writes
+      nothing more for it. A way that does not hold is tried once more with why, and otherwise the thing moves as it
+      comes and she says so. Her model decides none of whether a way is kept.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her

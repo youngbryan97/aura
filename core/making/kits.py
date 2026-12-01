@@ -17,7 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, create_model, model_validator
 
 __all__ = ["CATCHING", "FLYING", "WORLD", "WorldGame", "ABOUT", "ABOVE", "BETWEEN", "BOARD", "KEEPING", "KITS", "ON_A_BOARD", "ONWARD", "PLATFORMS", "RECKON", "RECORDS", "SIDE", "WORKING",
            "AboveCourse", "Sums",
@@ -273,6 +273,10 @@ class WorldPlayer(BaseModel):
     shoots: bool = Field(False, description="true where it shoots")
 
 
+_MOVES = ('how it moves by itself; "" as it comes: what comes from above falls, what comes from elsewhere comes at the player, and what is '
+          'placed stays; "something else" where it moves in a way none of these is, said in moves_said')
+
+
 class WorldThing(BaseModel):
     name: str = Field(description="what it is called where it is counted, as a person would say it: Stars, Rocks")
     picture: str = Field("", description="the name of its picture, one of its pictures")
@@ -283,8 +287,8 @@ class WorldThing(BaseModel):
     comes: Literal["placed", "from above", "from ahead", "from every side"] = Field("placed", description="whether it is placed in the world, or comes in from above, from ahead, or from every side")
     count: int = Field(8, ge=1, le=40, description="how many there are, or are at once for what comes")
     every: float = Field(1.5, ge=0.2, le=30, description="for what comes, about how many seconds apart")
-    moves: Literal["", "stays", "falls", "comes at the player", "wanders", "chases", "flees", "rolls", "walks", "flies to and fro"] = Field("", description=(
-        'how it moves by itself; "" as it comes: what comes from above falls, what comes from elsewhere comes at the player, and what is placed stays'))
+    moves: Literal["", "stays", "falls", "comes at the player", "wanders", "chases", "flees", "rolls", "walks", "flies to and fro", "something else"] = Field("", description=_MOVES)
+    moves_said: str = Field("", max_length=60, description="where it moves some other way, how, in a few words: zigzags as it falls, hops toward the player")
     speed: int = Field(0, ge=0, le=900, description="how fast it moves; 0 for the engine's own")
     beaten: Literal["never", "by landing on it", "by a shot"] = Field("never", description="for what harms, how it can be beaten")
     at: Literal["ground", "air"] = Field("ground", description="for what is placed seen from the side, on the ground or up where a jump reaches")
@@ -310,6 +314,29 @@ class WorldGame(BaseModel):
         if not (self.lives or self.time or self.goal or far):
             self.time = 60
         return self
+
+
+def world_shape() -> type[WorldGame]:
+    """The shape a game of figures and things is asked in: the engine's own ways of moving, and every way she has made and kept
+    (core/making/her_ways.py), each a choice by its name."""
+    from core.making.her_ways import BUILT_IN, kept
+
+    hers = [way.name for way in kept() if way.name not in BUILT_IN]
+    if not hers:
+        return WorldGame
+    choices = Literal.__getitem__(("", *BUILT_IN, *hers, "something else"))  # type: ignore[attr-defined]
+    thing = create_model("WorldThing", __base__=WorldThing, moves=(choices, Field("", description=_MOVES + "; or one of her own, by its name")))
+    return create_model("WorldGame", __base__=WorldGame,
+                        things=(list[thing], Field(default_factory=list, max_length=8, description="what is in it: what is to be had, what harms, what can be beaten")))
+
+
+def world_program(data: dict[str, Any]) -> dict[str, str]:
+    """The program of a game on the world engine, with the code of each way of moving of her own that it uses."""
+    ways = data.get("ways") or {}
+    out = {**kit_program(WORLD, {k: v for k, v in data.items() if k != "ways"}), "targets": "targets(s) { return world.targets(s); }"}
+    if ways:
+        out["ways"] = "ways() {\n    return {\n" + "".join(f"      {json.dumps(name)}: {code},\n" for name, code in ways.items()) + "    };\n  }"
+    return out
 
 
 def world_taken(game: WorldGame) -> dict[str, Any]:
@@ -576,6 +603,8 @@ class Kit:
     said: Callable[[dict[str, Any]], str]
     of: str = "game"
     program: Callable[[dict[str, Any]], dict[str, str]] | None = None
+    #: The shape it is asked in where that grows with what she has made; its shape where it does not.
+    shaped: Callable[[], type[BaseModel]] | None = None
     #: How what is painted for it is seen, said to her painter.
     seen: str = "seen from the side, whole"
 
@@ -612,8 +641,7 @@ _WORLD_TOLD = ("a game of figures and things, built on the world engine: say how
 
 
 def _on_world(played: str) -> Kit:
-    return Kit(WORLD, played, _WORLD_TOLD, WorldGame, world_taken, world_controls, _world_said,
-               program=lambda data: {**kit_program(WORLD, data), "targets": "targets(s) { return world.targets(s); }"})
+    return Kit(WORLD, played, _WORLD_TOLD, WorldGame, world_taken, world_controls, _world_said, program=world_program, shaped=world_shape)
 
 
 #: The kits the side, above and platforms worlds were first built as: kept for what was made on them, and what the world engine
