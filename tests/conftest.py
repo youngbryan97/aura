@@ -1138,6 +1138,41 @@ def _a_program_made_in_a_test_asks_no_real_source(request, monkeypatch):
     yield
 
 
+def _put_her_encoder_down() -> None:
+    """Let go of her real encoder, and of all that was read with it, where an earlier test left it loaded."""
+    runtime = sys.modules.get("core.memory.embedding_runtime")
+    engine = getattr(getattr(runtime, "_RUNTIME", None), "_engine", None)
+    if engine is None or getattr(engine, "_model", None) is None:
+        return
+    relevance = sys.modules.get("core.cognition.evidence_relevance")
+    if relevance is not None:
+        with relevance._LOCK:
+            relevance._SHARED_ENGINE_LEASE = None
+            for read in (relevance._ANCHOR_CACHE, relevance._REQUEST_CACHE, relevance._ALIGNMENT_QUERY_CACHE,
+                         relevance._DOCUMENT_CACHE, relevance._MEANT):
+                read.clear()
+            relevance._CACHE_ENGINE_TOKEN = None
+        relevance._WARMING["asked"] = False
+    # Every lease on it goes with it. One held by a memory engine an earlier test made would be of no use to this one.
+    runtime.close_shared_embedding_runtime()
+
+
+@pytest.fixture(autouse=True)
+def _her_encoder_is_not_left_loaded_by_an_earlier_test(request):
+    """Whether a test has her real encoder cannot depend on which tests ran before it. One that wants it loads it, or is
+    marked ``model``.
+
+    Where one test loaded it, each after it was read by meaning until it was let go, and by words before that and after.
+    It could load only where there was room for it, so beside her app some tests that load it were skipped, and none
+    of this was seen. On 1 December 2026, with her app closed, two full gate runs each failed on a test of this sort.
+    One had taken her encoder for loaded when it was not. The other passed on what is read by words, and failed on
+    what is read by meaning.
+    """
+    if request.node.get_closest_marker("model") is None:
+        _put_her_encoder_down()
+    yield
+
+
 @pytest.fixture(autouse=True)
 def _her_words_are_not_read_by_a_model_on_disk(monkeypatch):
     """Whether a test's answer is placed by her words cannot depend on the cache.
