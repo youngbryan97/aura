@@ -318,11 +318,52 @@ async def _pressed(region: dict[str, Any], before: list[dict[str, Any]], target_
         return False
     await asyncio.sleep(SHOWS_IN_S)
     after = await _a_reading(read_screen, target_app, from_a_window=from_a_window)
+    _what_it_led_to(target_app, before, region, after)
     if after and after.get("ok") is not False and _the_words_differ(before, _regions(after)):
         keep.setdefault("ways_on_answered", []).append(region["text"])
         _tell(f"I pressed \"{region['text']}\": it's the next step here toward what you asked.")
         return True
     return False
+
+
+def _what_it_led_to(target_app: str, before: list[dict[str, Any]], region: dict[str, Any],
+                    after: dict[str, Any] | None) -> None:
+    """What a press led to, kept for the next time: the labels the screen came to show and stopped showing."""
+    if not after or after.get("ok") is False:
+        return
+    from .screen_pursuit_what_a_control_led_to import noted
+
+    noted(target_app, [r["text"] for r in before], region["text"], [r["text"] for r in _regions(after)])
+
+
+async def _a_way_through(target_app: str, act: str, regions: list[dict[str, Any]], keep: dict[str, Any],
+                         held_against: set[str]) -> dict[str, Any] | None:
+    """The label to press toward ``act`` by what she has seen the controls here lead to, or None."""
+    import asyncio
+
+    from core.language.learned_matcher import embed_sentences
+
+    from .screen_pursuit_what_a_control_led_to import a_way_through, labels_to_weigh
+
+    present = [r["text"] for r in regions if not _names(r["text"], target_app)]
+    labels = await asyncio.to_thread(labels_to_weigh, target_app, present)
+    if not labels:
+        return None
+    vectors = await asyncio.to_thread(embed_sentences, [act, *labels])
+    if len(vectors) != len(labels) + 1:
+        return None
+    matrix = np.asarray(vectors, dtype=np.float64)
+    matrix /= np.linalg.norm(matrix, axis=1, keepdims=True) + 1e-12
+    means = {label: float(score) for label, score in zip(labels, matrix[1:] @ matrix[0], strict=True)}
+    # Pressed in this pursuit without what was asked coming of it, or led nowhere when pressed for this before.
+    spent = {text for done in [*keep.get("ways_on_taken", []), *keep.get("ways_on_answered", [])]
+             for text in str(done).split(" / ")} | held_against
+    found = await asyncio.to_thread(a_way_through, target_app, present, means, spent)
+    if found is None:
+        return None
+    label, why = found
+    logger.info("a way through %r for %r: %r, %s", target_app, act[:60], label[:60], why)
+    return next((r for r in regions if r["text"] == label), None)
 
 
 def _a_surface_of_controls(layout: list[dict[str, Any]]) -> bool:
@@ -518,6 +559,12 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
                         "to her", texts[chosen][:80], target_app)
             exhausted = True
     if chosen is None or exhausted:
+        # What she has seen the controls here lead to, before anything else: a control that has brought one meaning
+        # what was asked, or one that came when it went away (core/skills/screen_pursuit_what_a_control_led_to.py).
+        # Bryan, 30 November 2026: at a game under way, pressing "Resign" would have let her start a new one.
+        through = await _a_way_through(target_app, acts[act], regions, keep, held_against)
+        if through is not None:
+            return await _pressed(through, regions, target_app, reading, keep, read_screen, from_a_window)
         # Nothing stands out by what the words are about ("Start game" is not about chess against an engine, and is
         # what starts one): which control does the next step is a question of understanding the place, put to her own
         # model, with the controls as the only answers. A still screen gives her the time to think.
@@ -553,6 +600,7 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
             continue
         await asyncio.sleep(SHOWS_IN_S)
         after = await _a_reading(read_screen, target_app, from_a_window=from_a_window)
+        _what_it_led_to(target_app, regions, region, after)
         if not after or after.get("ok") is False:
             return False
         if _the_words_differ(regions, _regions(after)):
