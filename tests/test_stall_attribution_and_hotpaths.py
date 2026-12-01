@@ -361,8 +361,11 @@ class TestCrsmDigestCache:
 
         real_open = type(dataset).open
 
-        def _no_reads(self, *args, **kwargs):  # pragma: no cover - guard
-            raise AssertionError("unchanged file was re-read on a status poll")
+        def _no_reads(self, *args, **kwargs):
+            # Only this one: others of hers open files of their own while this stands.
+            if self == dataset:
+                raise AssertionError("unchanged file was re-read on a status poll")
+            return real_open(self, *args, **kwargs)
 
         monkeypatch.setattr(type(dataset), "open", _no_reads)
         second = monitor.dataset_state()
@@ -388,8 +391,13 @@ class TestCrsmDigestCache:
         state = monitor._jsonl_file_state(target, {"sha256": "", "lines": 1, "size": 1})
         assert state["exists"] and state["lines"] == 1
 
-        def _no_reads(self, *args, **kwargs):  # pragma: no cover - guard
-            raise AssertionError("unchanged file was re-read")
+        opened = type(target).open
+
+        def _no_reads(self, *args, **kwargs):
+            # Only this one: what puts a test away opens files of its own while this still stands.
+            if self == target:
+                raise AssertionError("unchanged file was re-read")
+            return opened(self, *args, **kwargs)
 
         monkeypatch.setattr(type(target), "open", _no_reads)
         again = monitor._jsonl_file_state(target)
