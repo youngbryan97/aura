@@ -98,9 +98,21 @@ def test_no_held_out_request_is_among_the_declared_examples():
 
 @pytest.fixture
 def her_encoder():
+    """What reads a request, with her encoder loaded now.
+
+    That it had been measured by an earlier test was taken for that. In a gate run on 1 December 2026 her encoder was
+    gone by then, and nothing was decided. One test here failed, and the ten that rule one answer out passed with nothing
+    read."""
+    from core.cognition.evidence_relevance import prewarm_evidence_relevance, semantic_routing_ready
+
+    try:
+        prewarm_evidence_relevance()
+    except RuntimeError as exc:
+        pytest.skip(f"her encoder is not available here: {exc}")
     found = reader._surface()
-    if found is None or not found._prepare():
+    if found is None or not found._prepare() or not semantic_routing_ready():
         pytest.skip("her encoder is not available here")
+    assert found.features([LIVE]), "her encoder is there, and reads nothing"
     return found
 
 
