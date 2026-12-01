@@ -450,6 +450,17 @@ description is that document's own title.
 | `L06_FEEDBACK_EDGES_2026-11-10.md` | L06: what her actions, predictions and replies actually update (10 November 2026) |
 | `L08_AFFECT_AND_CONSCIOUSNESS_CLAIMS_2026-11-10.md` | L08: what is claimed about her feelings, her self and her consciousness, and what controls each (10 November 2026) |
 | `q11-install-update-uninstall-launch-2026-11-13.md` | Q11: install, update, uninstall and ordinary desktop launch — 13 November 2026 |
+| `F16_CHANGE_VERIFIER_MEASURED_2026-11-20.md` | The change verifier, measured on every red-team case (2026-11-20) |
+| `F16_RED_TEAM_ROUND_2_2026-11-18.md` | F16: second red team of the change verifier (18 November 2026) |
+| `F16_RED_TEAM_ROUND_3_2026-11-18.md` | F16: third red team of the change verifier (18 November 2026) |
+| `F16_RED_TEAM_ROUND_4_2026-11-18.md` | F16: fourth red team of the change verifier (18 November 2026) |
+| `F16_RED_TEAM_ROUND_5_2026-11-18.md` | F16: fifth red team of the change verifier (18 November 2026) |
+| `F16_RED_TEAM_ROUND_6_2026-11-18.md` | F16: sixth red team of the change verifier (18 November 2026) |
+| `F16_RED_TEAM_ROUND_7_2026-11-22.md` | F16: seventh red team of the change verifier (22 November 2026) |
+| `F16_RED_TEAM_ROUND_8_2026-11-22.md` | F16: eighth red team of the change verifier (22 November 2026) |
+| `F16_RED_TEAM_ROUND_9_2026-11-22.md` | F16: ninth red team of the change verifier (22 November 2026) |
+| `F16_WHAT_HER_GOALS_SHOW_2026-11-22.md` | F16: what her own goals show about the change verifier (22 November 2026) |
+| `TERNARY_BONSAI_2_5_27B_2026-11-24.md` | Ternary Bonsai 2.5 27B on this host, 2026-11-24 |
 
 Machine-generated proof bundles live under `artifacts/` (see
 [ARTIFACT_INDEX.md](../../ARTIFACT_INDEX.md)); test standards live in
