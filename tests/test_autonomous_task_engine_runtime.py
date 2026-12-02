@@ -868,7 +868,8 @@ async def test_task_engine_checks_the_legacy_literal_result_contract():
     llm.think.assert_not_awaited()
 
 
-def test_task_engine_loads_interrupted_plan_snapshot_as_resumable(tmp_path):
+@pytest.mark.asyncio
+async def test_task_engine_recovers_uncertain_effect_without_replaying_it(tmp_path):
     path = tmp_path / "task_engine_active_plans.json"
     step_done = TaskStep(
         step_id="plan-restore_s0",
@@ -908,24 +909,32 @@ def test_task_engine_loads_interrupted_plan_snapshot_as_resumable(tmp_path):
     engine._active_plans = {}
     engine._persist_path = path
     engine._update_state_goals = lambda plan: None
+    engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
+    engine._invoke_tool = AsyncCallRecorder()
 
-    AutonomousTaskEngine._load_persisted_active_plans(engine)
+    engine._load_persisted_active_plans()
+    engine._active_plans.clear()
+    engine._load_persisted_active_plans()
 
     restored = engine._active_plans["plan-restore"]
     assert restored.status == "interrupted"
     assert restored.context["recovered_after_restart"] is True
     assert restored.steps[0].status == StepStatus.SUCCEEDED
-    assert restored.steps[1].status == StepStatus.PENDING
-    assert "Interrupted" in restored.steps[1].error
+    assert restored.steps[1].status == StepStatus.RECONCILIATION_REQUIRED
+    result = await engine.execute_goal(persisted_plan.goal, {"resume_plan_id": restored.plan_id})
+    assert not result.succeeded and result.steps_completed == 1
+    assert "needs reconciliation" in result.summary
+    engine._invoke_tool.assert_not_awaited()
 
 
 def test_task_engine_interruption_normalization_is_idempotent_and_bounded():
     engine = AutonomousTaskEngine.__new__(AutonomousTaskEngine)
+    engine._tool_registry = {"read_file": SimpleNamespace(effect_scope="read_only")}
     nested = "Interrupted before completion. Previous state: " * 20 + ("x" * 5000)
     step = TaskStep(
         step_id="resume_s0",
         description="Resume safely",
-        tool="think",
+        tool="read_file",
         args={},
         success_criterion="resume completes",
         error=nested,
@@ -937,6 +946,7 @@ def test_task_engine_interruption_normalization_is_idempotent_and_bounded():
     first = step.error
     engine._normalize_loaded_plan(plan)
 
+    assert step.status == StepStatus.PENDING
     assert step.error == first
     assert step.error.startswith("Interrupted before completion. Previous state: ")
     assert len(step.error) <= engine.MAX_PERSISTED_ERROR_CHARS

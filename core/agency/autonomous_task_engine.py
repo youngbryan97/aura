@@ -54,6 +54,7 @@ class StepStatus(Enum):
     FAILED = "failed"
     SKIPPED = "skipped"
     ROLLED_BACK = "rolled_back"
+    RECONCILIATION_REQUIRED = "reconciliation_required"
 
 
 class TaskExecutionDeferred(RuntimeError):
@@ -571,7 +572,17 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         plan.context = dict(plan.context or {})
         plan.context["recovered_after_restart"] = True
         for step in plan.steps:
-            if step.status in {StepStatus.SUCCEEDED, StepStatus.SKIPPED, StepStatus.ROLLED_BACK}:
+            if step.status in {
+                StepStatus.SUCCEEDED, StepStatus.SKIPPED, StepStatus.ROLLED_BACK, StepStatus.RECONCILIATION_REQUIRED,
+            }:
+                continue
+            could_have_dispatched = step.status in {StepStatus.RUNNING, StepStatus.FAILED} or (
+                step.attempts > 0 and step.started_at is not None
+            )
+            if could_have_dispatched and not self._tool_is_read_only(step.tool):
+                step.status = StepStatus.RECONCILIATION_REQUIRED
+                step.verified = False
+                step.error = "Interrupted action may have dispatched. Reconcile its effect before resuming."
                 continue
             previous = str(step.error or "").strip()
             prefix = "Interrupted before completion. Previous state: "
@@ -719,7 +730,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 }
 
         if tool_fn is not None:
-            # Her model writes a step's details. Who asked for the step, and under what, is never one of them.
+            # The caller's authority comes from runtime context.
             call_args = {name: value for name, value in (args or {}).items() if name not in self.NOT_A_STEP_S_TO_SAY}
             if origin and self._callable_accepts_kwarg(tool_fn, "origin"):
                 call_args["origin"] = origin
@@ -754,9 +765,16 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
 
         raise RuntimeError(f"Tool '{tool_name}' not found in registry or orchestrator")
 
+    def _tool_is_read_only(self, tool_name: str) -> bool:
+        """Read the effect declaration for the implementation that would dispatch."""
+        local = getattr(self, "_tool_registry", {}).get(tool_name)
+        if local is not None:
+            return within_scope(getattr(local, "effect_scope", None), "read_only")
+        return self._catalogued_tool_is_read_only(tool_name)
+
     @staticmethod
     def _catalogued_tool_is_read_only(tool_name: str) -> bool:
-        """Use the active capability catalogue to admit a shadow call."""
+        """Read a capability's declared effect scope without loading it."""
         from core.container import ServiceContainer
         from core.skills.catalog_policy import effect_scope_of
 
@@ -863,6 +881,12 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             logger.debug("Failed to perform resilience checks in TaskEngine: %s", resilience_exc)
 
         plan = self._find_resume_candidate(goal, context)
+        if plan is not None and any(step.status == StepStatus.RECONCILIATION_REQUIRED for step in plan.steps):
+            return TaskResult(
+                plan_id=plan.plan_id, goal=plan.goal, succeeded=False, trace_id=trace_id,
+                summary="An interrupted action may have taken effect. Its outcome needs reconciliation before this plan can resume.",
+                steps_completed=len(plan.succeeded_steps), steps_total=len(plan.steps),
+            )
 
         if plan is None:
             plan = await self._decompose_goal(goal, requested_plan_id, context)
@@ -1925,6 +1949,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 step.attempts = max(0, step.attempts - 1)
                 step.status = StepStatus.PENDING
                 step.error = f"execution deferred: {exc.reason}"
+                step.started_at = None
                 step.completed_at = None
                 plan.status = "deferred"
                 plan.context["execution_deferred_reason"] = exc.reason
