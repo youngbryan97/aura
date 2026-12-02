@@ -7,6 +7,7 @@ import pytest
 from core.kernel.upgrades_10x import GodModeToolPhase
 from core.phases.cognitive_routing import CognitiveRoutingPhase as LegacyRoutingPhase
 from core.phases.cognitive_routing_unitary import CognitiveRoutingPhase
+from core.phases.response_generation_unitary import UnitaryResponsePhase
 from core.runtime.cognitive_execution_scope import (
     CognitiveExecutionScope,
     bind_cognitive_execution_scope,
@@ -218,7 +219,9 @@ async def test_missing_effect_inputs_stop_before_a_capability_can_execute(monkey
     )}))
     state = AuraState.default()
     state.cognition.current_origin = "user"
-    state.response_modifiers.update({"intent_type": "SKILL", "matched_skills": ["file_operation"]})
+    state.response_modifiers.update({
+        "intent_type": "SKILL", "matched_skills": ["file_operation"], "evidence_turn_marker": "turn-current",
+    })
     cap = SimpleNamespace(
         skills={"file_operation": SimpleNamespace(schema_def={"properties": {"path": {}, "destination": {}}})},
         execute=lambda *args, **kwargs: pytest.fail("Unbound operation reached dispatch"),
@@ -233,3 +236,7 @@ async def test_missing_effect_inputs_stop_before_a_capability_can_execute(monkey
 
     assert result.response_modifiers["last_skill_ok"] is False
     assert "inputs could not be resolved" in result.cognition.working_memory[-1]["content"]
+    monkeypatch.setattr("core.container.ServiceContainer.get", lambda *a, **k: pytest.fail("Model router was consulted"))
+    surface = UnitaryResponsePhase.__new__(UnitaryResponsePhase)
+    response = await surface.execute(result, objective=objective)
+    assert response.cognition.last_response == "I didn’t take the action because I couldn’t determine its inputs."

@@ -1169,6 +1169,17 @@ class GodModeToolPhase(Phase):
         state.response_modifiers["last_skill_run"] = skill_name
         state.response_modifiers["last_skill_ok"] = False
 
+    @staticmethod
+    def _record_no_dispatch(state: AuraState, objective: str, skill_name: str, reason: str, detail: str) -> None:
+        GodModeToolPhase._record_skill_blocked(state, skill_name, detail)
+        state.response_modifiers.update({
+            "last_skill_turn_marker": state.response_modifiers.get("evidence_turn_marker"),
+            "last_skill_objective_hash": _objective_fingerprint(objective),
+            "last_skill_result_payload": {
+                "ok": False, "status": "not_dispatched", "error": reason,
+            },
+        })
+
     async def execute(self, state: AuraState, objective: str | None = None, **kwargs) -> AuraState:
         if objective is None:
             objective = getattr(state.cognition, "current_objective", "")
@@ -1325,10 +1336,10 @@ class GodModeToolPhase(Phase):
                 ]
 
             if not matched_skills:
-                self._record_skill_blocked(state, "unresolved", "No capability was resolved for this action.")
-                state.response_modifiers["last_skill_result_payload"] = {
-                    "ok": False, "status": "not_dispatched", "error": "no_resolved_capability",
-                }
+                self._record_no_dispatch(
+                    state, objective, "unresolved", "no_resolved_capability",
+                    "No capability was resolved for this action.",
+                )
                 return state
 
             skill_name = self._choose_best_skill(skill_objective, matched_skills)
@@ -1362,14 +1373,7 @@ class GodModeToolPhase(Phase):
                     state.response_modifiers["intent_type"] = "TASK"
                     state.response_modifiers["matched_skills"] = matched_skills
                     return await self._dispatch_task_request(state, objective)
-                self._record_skill_blocked(
-                    state,
-                    skill_name,
-                    f"Param extraction failed validation; did not execute. {params_error}",
-                )
-                state.response_modifiers["last_skill_result_payload"] = compact_result_payload(
-                    {"ok": False, "error": params_error, "skill": skill_name, "params": params}
-                )
+                self._record_no_dispatch(state, objective, skill_name, "unresolved_capability_inputs", params_error)
                 return state
 
             tool_source = self._resolve_tool_source(state)

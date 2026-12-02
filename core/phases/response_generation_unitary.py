@@ -3777,6 +3777,27 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
             )
             return new_state
 
+        modifiers = new_state.response_modifiers
+        dispatch = modifiers.get("last_skill_result_payload")
+        if (
+            not strict_proof_answer_request
+            and modifiers.get("last_skill_ok") is False
+            and modifiers.get("last_skill_objective_hash") == self._objective_fingerprint(objective)
+            and modifiers.get("evidence_turn_marker")
+            and modifiers.get("last_skill_turn_marker") == modifiers["evidence_turn_marker"]
+            and isinstance(dispatch, dict)
+            and dispatch.get("status") == "not_dispatched"
+        ):
+            reason = dispatch.get("error")
+            if reason == "unresolved_capability_inputs":
+                return self._commit_response(
+                    new_state, "I didn’t take the action because I couldn’t determine its inputs.", fixed=True,
+                )
+            if reason == "no_resolved_capability":
+                return self._commit_response(
+                    new_state, "I didn’t take the action because I couldn’t identify a capability for it.", fixed=True,
+                )
+
         # Pre-generation refusal gate: catch identity erosion BEFORE wasting LLM compute
         if self._refusal and objective and not strict_proof_answer_request:
             identity_violation = self._refusal._detect_identity_erosion(objective)
