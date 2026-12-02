@@ -296,10 +296,6 @@
    "characters": 526,
    "strings": 1
   },
-  "core/brain/predictive_engine.py": {
-   "characters": 153,
-   "strings": 1
-  },
   "core/brain/react_loop.py": {
    "characters": 1745,
    "strings": 1

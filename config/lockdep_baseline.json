@@ -100,7 +100,6 @@
   "core/brain/llm_health_router.py::::threading.Lock",
   "core/brain/llm_health_router.py::EndpointHealth.__post_init__::threading.Lock",
   "core/brain/llm_health_router.py::build_router_from_config.LazyLocalClient.__init__::threading.Lock",
-  "core/brain/morphic_forking.py::MorphicForkingEngine.__init__::asyncio.Semaphore",
   "core/brain/nonparametric_generation.py::make_nonparametric_logits_processor::threading.Lock",
   "core/brain/nonparametric_ingest.py::NonParametricIngestor.__init__::threading.RLock",
   "core/brain/nonparametric_memory.py::::threading.Lock",

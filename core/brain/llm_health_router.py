@@ -32,6 +32,7 @@ from typing import Any
 import httpx  # noqa: F401  (read at call time by the lifted module)
 
 from core.brain.generation_provenance import attributed_text
+from core.runtime.who_asks_her_model import an_ask_of_her_model
 from core.brain.llm.chat_format import format_chatml_messages
 from core.brain.llm.deferral_record import (
     record_deferral,  # noqa: F401  (read at call time by the lifted module)
@@ -1751,6 +1752,7 @@ class HealthAwareLLMRouter(_CallsTheEndpoint, _DefersBackgroundWork):
             client=getattr(ep_obj, "client", None)
         )
 
+    @an_ask_of_her_model
     async def generate(
         self,
         prompt: str,
@@ -1829,6 +1831,7 @@ class HealthAwareLLMRouter(_CallsTheEndpoint, _DefersBackgroundWork):
         
         return text
 
+    @an_ask_of_her_model
     @interruptible_operation
     async def generate_with_metadata(
         self,
@@ -2287,6 +2290,7 @@ class HealthAwareLLMRouter(_CallsTheEndpoint, _DefersBackgroundWork):
                 prompt, system_prompt, timeout, prefer_tier=prefer_tier, schema=schema, **kwargs
             )
 
+    @an_ask_of_her_model
     async def think(
         self,
         prompt: str | None = None,

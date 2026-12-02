@@ -44,7 +44,6 @@
     "core/morality/aggregate_harm.py": 1,
     "core/morality/honesty_governor.py": 1,
     "core/morality/moral_reasoning.py": 2,
-    "core/neuroweb/glue_factory.py": 13,
     "core/orchestrator/mixins/learning_evolution.py": 1,
     "core/perception/action_gateway.py": 1,
     "core/perception/belief_state.py": 3,

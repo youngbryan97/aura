@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import Any
 
 from core.brain.live_mind_contract import append_text_mutation
+from core.runtime.who_asks_her_model import an_ask_of_her_model
 from core.brain.living_mind_context import (
     PRIORITY_GATING,
     LivingMindContext,
@@ -8221,6 +8222,7 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
     _STATE_REPORT_TOTAL_BUDGET_CHARS = 4_200
     _STATE_REPORT_GROUNDING_BUDGET_CHARS = 1_400
 
+    @an_ask_of_her_model
     async def generate(  # noqa: ASYNC109
         self,
         prompt: str,
@@ -10832,6 +10834,7 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
         """
         return dict(getattr(self, "_last_post_inference_receipt", {}) or {})
 
+    @an_ask_of_her_model
     async def think(
         self,
         prompt: str,

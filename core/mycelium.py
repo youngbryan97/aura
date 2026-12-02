@@ -1736,15 +1736,14 @@ class MycelialNetwork(_ReadsTheVault):
         )
 
     async def emit_reflex(self, signal_type: str, metadata: dict = None):
-        """Broadcast a critical reflex signal across the mycelial network."""
+        """Send a signal to what is done about it by reflex, and say whether anything was."""
         owner = self._active_owner()
         if owner is None:
             return False
         if owner is not self:
             return await owner.emit_reflex(signal_type, metadata)
         if self.reflex:
-            await self.reflex.trigger_reflex(signal_type, metadata)
-            return True
+            return bool(await self.reflex.trigger_reflex(signal_type, metadata))
         else:
             logger.warning("No Reflex Core online to handle signal: %s", signal_type)
             return False

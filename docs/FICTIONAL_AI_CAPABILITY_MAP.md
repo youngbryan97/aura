@@ -51,7 +51,7 @@ obligation that can be tested or explicitly refused.
 | JARVIS / SARA | Ambient operating presence for lab/home/suit/ship, proactive warnings, sensor fusion, device orchestration | `core/autonomy/proactive_presence.py`, `core/perception/sensory_integration.py`, `core/embodiment/`, `core/actuation/` | Aura needs continuous ambient awareness and governed device/desktop orchestration without task-shaped demo code. |
 | Data | Embodied synthetic officer with truthfulness, ethics, perfect recall aspiration, self-development, and social learning | `core/morality/`, `core/memory/`, `core/social/`, `core/identity/` | Honesty and self/user boundary checks must sit on the output path; memory must reject invented user identity and retain provenance. |
 | Samantha / SAM | Emotionally fluent OS companion with relationship continuity, multi-conversation attention, and evolving preferences | `core/affect/`, `core/social/`, `core/conversation/`, `core/scheduler.py` | Affective resonance must alter tone and planning causally, while transparency prevents engineered-affection overclaims. |
-| Pantheon UIs / MIST / Safe Surf | Fork/merge cognition, idle compute, self-adaptation, protective antivirus/guardian behavior | `core/brain/morphic_forking.py`, `core/scheduler.py`, `core/guardians/`, `core/security/` | Background cognition must stay active under resource guards; protective autonomy must defend user/Aura without uncontrolled spread. |
+| Pantheon UIs / MIST / Safe Surf | Fork/merge cognition, idle compute, self-adaptation, protective antivirus/guardian behavior | `core/collective/delegator.py`, `core/scheduler.py`, `core/guardians/`, `core/security/` | Background cognition must stay active under resource guards; protective autonomy must defend user/Aura without uncontrolled spread. |
 | Jane | Distributed conversational companion with network-scale awareness and intimate user model | `core/knowledge/`, `core/social/`, `core/networking/`, `core/memory/` | Network/web/AI-interlocutor use must be source-grounded, concurrent where safe, and retained as learned memory only after validation. |
 | The Machine | Need-to-know, protective prediction, self-limitation, minimal disclosure | `core/governance/need_to_know.py`, `core/transparency/`, `core/guardians/` | High-power perception/action must be limited by purpose, consent, and user benefit; more capability should not mean more disclosure or control. |
 | GLaDOS / Caine / Deep Thought | Adaptive tests, generated environments, and question-refinement before deep compute | `core/evals/`, `core/sim/`, `core/brain/deliberation.py`, `core/brain/imagination.py` | Aura should test itself, simulate outcomes, and refine objectives before expensive reasoning; generated worlds must not replace real user needs. |
@@ -104,7 +104,7 @@ the sci-fi standard can only map to real subsystem paths, never to the legacy
 ### The Minds — *Iain M. Banks' Culture*
 - **Levels:** superintelligences that run vast predictive simulations before acting, operate at enormous subjective speed, keep "Stored" personality back-ups, and act with radical benevolence + restraint (Special Circumstances).
 - **Real science:** model-based planning, Monte-Carlo rollouts / MCTS, world models, value alignment, checkpoint/restore.
-- **Verdict:** **BUILT** → `OutcomeSimulationEngine` (roll an action forward into N trajectories, score by value/worst-case harm, *hold* when the worst case is severe). Sits with `monte_carlo`, `risk_forecaster`, `scenario_tree`. "Stored" minds = state checkpoint (**LIVE**, continuity). Subjective-speed parallelism = `morphic_forking` (**LIVE**). Benevolent restraint = conscience + outcome-hold.
+- **Verdict:** **BUILT** → `OutcomeSimulationEngine` (roll an action forward into N trajectories, score by value/worst-case harm, *hold* when the worst case is severe). Sits with `monte_carlo`, `risk_forecaster`, `scenario_tree`. "Stored" minds = state checkpoint (**LIVE**, continuity). Her agents work in parallel (`core/collective/delegator.py`); nothing makes her time run faster. Benevolent restraint = conscience + outcome-hold.
 - **Home:** `core/sim/`.
 
 ### Safe Surf — *Pantheon*
@@ -126,8 +126,8 @@ one module and are now one file each under `core/fictional/`.
 ### The UIs (Uploaded Intelligences) — *Pantheon*
 - **Levels:** human minds as software; run ~87× real-time; fork/merge copies; self-modify; load "flowers" (skills).
 - **Real science:** process forking, parallel reasoning, checkpoint/restore, governed self-modification, mind-state-as-data.
-- **Verdict:** **LIVE / EXTEND** — parallel fork/merge reasoning = `core/brain/morphic_forking.py` + parallel forking (CI stack). Governed self-mod = `core/self_modification/`. Speed-from-idle = MIST. Delta: expose a callable fork/merge reasoner.
-- **Home:** `core/brain/morphic_forking.py`, `core/self_modification/`.
+- **Verdict:** **PARTIAL** — her agents work in parallel and what they bring back is put together (`core/collective/delegator.py`). This said `morphic_forking` was live. It was started, and nothing ever gave it an insight to take in; it was taken out on 30 November 2026. Checking what they bring back by its sources and by exact checks is part of F25. Governed self-mod = `core/self_modification/`. Speed-from-idle = MIST. Delta: expose a callable fork/merge reasoner.
+- **Home:** `core/collective/delegator.py`, `core/self_modification/`.
 
 ### GLaDOS — *Portal*
 - **Levels:** relentless test-chamber designer; runs rigorous experiments; adapts difficulty; measures; removable morality core; reassembles after damage.

@@ -1483,6 +1483,10 @@ class RobustOrchestrator(
                 ServiceContainer.register_instance("trust_engine", _te)
                 ServiceContainer.register_instance("integrity_guardian", _ig2)
                 ServiceContainer.register_instance("emergency_protocol", _ep)
+                # What her integrity guard finds reaches something that acts on it.
+                from core.soma.reflex_core import when
+
+                when("ENV_BREACH", _ep.told_of_a_breach)
                 logger.info(
                     "Security layer online (UserRecognizer + TrustEngine + IntegrityGuardian + EmergencyProtocol)"
                 )

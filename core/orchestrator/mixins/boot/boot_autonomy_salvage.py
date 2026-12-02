@@ -157,29 +157,6 @@ class _SalvagesWhatItCan:
             )
             logger.error("AmbientLifeDirector init failed: %s", e)
 
-    async def _salvage_goal_drift_detector(self) -> None:
-        # GoalDriftDetector — prevents rabbit-holing during long goal pursuit
-        from .boot_autonomy import (
-            _BOOT_AUTONOMY_BOUNDARY_ERRORS,
-            ServiceContainer,
-            _record_boot_autonomy_degradation,
-            logger,
-        )
-
-        try:
-            from core.goals.goal_drift_detector import GoalDriftDetector
-
-            cognitive_engine = ServiceContainer.get("cognitive_engine", default=None)
-            if cognitive_engine:
-                drift_detector = GoalDriftDetector(cognitive_engine)
-                ServiceContainer.register_instance("goal_drift_detector", drift_detector)
-                logger.info("GoalDriftDetector registered — goal coherence monitoring active.")
-        except _BOOT_AUTONOMY_BOUNDARY_ERRORS as e:
-            _record_boot_autonomy_degradation(
-                e, "Boot autonomy optional subsystem failed; continuing degraded boot: %s"
-            )
-            logger.error("GoalDriftDetector init failed: %s", e)
-
     async def _salvage_self_diagnosis_tool(self) -> None:
         # SelfDiagnosisTool — lets Aura introspect her own capabilities
         from .boot_autonomy import (

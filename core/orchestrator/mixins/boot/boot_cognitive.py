@@ -27,7 +27,6 @@ class BootCognitiveMixin:
     concept_bridge: Any
     cryptolalia_decoder: Any
     ontology_genesis: Any
-    morphic_forking: Any
     motivation: Any
     continuous_learner: Any
     react_loop: Any
@@ -155,22 +154,18 @@ class BootCognitiveMixin:
             logger.warning(" Cryptolalia Decoder failed: %s", e)
 
     async def _init_advanced_ontology(self):
-        """Initialize Advanced Ontology & Morphic Forking."""
+        """Initialize Advanced Ontology."""
         try:
             from core.brain.ontology_genesis import register_ontology_genesis
 
             self.ontology_genesis = register_ontology_genesis(self)
-
-            from core.brain.morphic_forking import register_morphic_forking
-
-            self.morphic_forking = register_morphic_forking(self)
-            logger.info("Ontology & Morphic Forking online")
+            logger.info("Ontology online")
         except (ImportError, AttributeError, RuntimeError) as e:
             _record_boot_cognitive_degradation(
                 e,
-                action="continued boot without ontology genesis or morphic forking",
+                action="continued boot without ontology genesis",
             )
-            logger.warning("Ontology/Forking failed: %s", e)
+            logger.warning("Ontology failed: %s", e)
 
     async def _init_belief_sync_subsystem(self):
         """Initialize the Belief Sync system."""

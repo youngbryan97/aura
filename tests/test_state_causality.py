@@ -2,7 +2,6 @@ import asyncio
 import pytest
 import logging
 from core.state.aura_state import AuraState, AffectVector
-from core.brain.predictive_engine import PredictiveEngine
 from core.brain.metacognitive_monitor import MetacognitiveMonitor
 from core.container import ServiceContainer
 

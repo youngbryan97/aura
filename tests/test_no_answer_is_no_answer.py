@@ -19,7 +19,7 @@ from core.skills.desktop_task import _is_still_coming_up
 pytestmark = pytest.mark.unit
 
 A_PERSON = {"origin": "desktop_user", "foreground_request": True}
-HER_CODE = {"origin": "goal_drift_detector", "foreground_request": True}
+HER_CODE = {"origin": "autonomous_task_engine", "foreground_request": True}
 
 
 def _router(came: dict, *, background: bool = False) -> HealthAwareLLMRouter:

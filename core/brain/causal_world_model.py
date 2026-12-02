@@ -175,6 +175,31 @@ class CausalEdge:
         return max(1, len(set(self.sources_seen)))
 
 
+#: What her mind tick went by where it put the first words of what was said in her graph, from 15 August 2026, when it
+#: began to say who it was, until 30 November 2026.
+WHAT_WAS_SAID = "mind_tick.prediction_surprise"
+
+
+def without_what_was_said(
+    nodes: Dict[str, CausalNode], edges: List[CausalEdge]
+) -> tuple[Dict[str, CausalNode], List[CausalEdge], int, int]:
+    """A graph without the links made of what was said, and how many links and names were taken out.
+
+    Bryan said on 30 November 2026 that these can be deleted. A link is taken out where that is all it came from, and
+    a name where none but those links had it. Nothing here looks at what any of them says. A link that says nothing of
+    where it came from is left, since others leave that out too.
+    """
+    gone = [edge for edge in edges if set(edge.sources_seen) == {WHAT_WAS_SAID}]
+    if not gone:
+        return nodes, edges, 0, 0
+    # By which link it is. Two can be equal in all they hold.
+    going = {id(edge) for edge in gone}
+    kept = [edge for edge in edges if id(edge) not in going]
+    still = {name for edge in kept for name in (edge.source, edge.target)}
+    names = {name for edge in gone for name in (edge.source, edge.target)} - still
+    return {name: node for name, node in nodes.items() if name not in names}, kept, len(gone), len(names & set(nodes))
+
+
 class CausalWorldModel:
     """The counterfactual simulation engine."""
 
@@ -620,9 +645,8 @@ class CausalWorldModel:
                 key=lambda e: (e.is_causal, e.confidence, abs(e.weight), e.observations),
             )
             self.edges.remove(weakest)
-            logger.info(
-                "Causal graph at quota; evicted %s -> %s", weakest.source, weakest.target
-            )
+            # Not which. Its names have been words of a conversation, and her log is not the place for those.
+            logger.info("Causal graph at quota; its least supported link was let go.")
         referenced = {e.source for e in self.edges} | {e.target for e in self.edges}
         for name in [n for n in self.nodes if n not in referenced]:
             if len(self.nodes) < MAX_NODES:
@@ -685,6 +709,19 @@ class CausalWorldModel:
         self.last_save_error = ""
         return True
 
+    def _save_off_her_loop(self) -> None:
+        """Save what is held now, in a thread where her event loop is running. Where that fails it is recorded, and
+        what was taken out is taken out again when it is next read."""
+        import asyncio
+
+        try:
+            loop = asyncio.get_running_loop()
+        # not a failure: off her loop, it is saved here.
+        except RuntimeError:
+            self._save()
+            return
+        loop.run_in_executor(None, self._save)
+
     def _seed(self) -> None:
         """Baseline digital intuition — recorded as correlations, not laws."""
         for source, target, weight in (
@@ -746,8 +783,17 @@ class CausalWorldModel:
             seen.add(pair)
             edges.append(edge)
 
+        nodes, edges, links, names = without_what_was_said(nodes, edges)
         self.nodes = dict(list(nodes.items())[:MAX_NODES])
         self.edges = edges[:MAX_EDGES]
+        if links:
+            # Counts only. What they say is in no log.
+            logger.info(
+                "%d link(s) made of what was said, and %d name(s) only they had, were taken out of her causal world "
+                "model. %d link(s) say nothing of where they came from, and were left.",
+                links, names, sum(1 for edge in edges if not edge.sources_seen),
+            )
+            self._save_off_her_loop()
         if int(data.get("schema_version", 0) or 0) != SCHEMA_VERSION:
             logger.info(
                 "Causal graph loaded from schema %s (current %s); revalidated on load.",

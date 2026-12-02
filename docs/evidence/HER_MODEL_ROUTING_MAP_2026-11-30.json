@@ -1,0 +1,3634 @@
+{
+ "source_revision": "070ace2ad",
+ "asks": [
+  {
+   "file": "core/actuators/actuator_synthesis.py",
+   "function": "ActuatorSynthesizer.synthesize_actuator_code",
+   "line": 225,
+   "way": "brain.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/adaptation/abstraction_engine.py",
+   "function": "AbstractionEngine.abstract_from_success",
+   "line": 97,
+   "way": "router.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/adaptation/distillation_pipe.py",
+   "function": "DistillationPipe._get_teacher_response",
+   "line": 153,
+   "way": "brain.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/adaptation/distillation_pipe.py",
+   "function": "DistillationPipe._get_teacher_response",
+   "line": 214,
+   "way": "router.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/adaptation/dream_journal.py",
+   "function": "DreamJournal.synthesize_dream",
+   "line": 157,
+   "way": "brain.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/adaptation/epistemic_humility.py",
+   "function": "EpistemicHumility._synthesize_heuristic",
+   "line": 202,
+   "way": "llm.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/adaptation/heuristic_synthesizer.py",
+   "function": "HeuristicSynthesizer.synthesize_from_telemetry",
+   "line": 143,
+   "way": "brain.think",
+   "uses": [
+    "chooses",
+    "fills"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/adaptation/star_reasoner.py",
+   "function": "STaRReasoner._rationalize_one",
+   "line": 877,
+   "way": "llm.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/affect/damasio_appraisal.py",
+   "function": "_AppraisesWhatHappened._appraise_with_llm",
+   "line": 202,
+   "way": "gate.generate",
+   "uses": [
+    "fills"
+   ],
+   "decides": true,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/agency/agency_shard_work.py",
+   "function": "_RunsOneShard._shard_wrapper",
+   "line": 117,
+   "way": "router.generate_with_metadata",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/agency/autonomous_task_engine.py",
+   "function": "AutonomousTaskEngine._decompose_goal",
+   "line": 1370,
+   "way": "llm.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "core/agency/autonomous_task_engine.py",
+   "function": "AutonomousTaskEngine._verify_step",
+   "line": 2478,
+   "way": "llm.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/agency/autonomous_task_engine.py",
+   "function": "AutonomousTaskEngine._get_alternative_approach",
+   "line": 2563,
+   "way": "llm.think",
+   "uses": [
+    "chooses",
+    "fills"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/agency/autonomous_task_engine.py",
+   "function": "AutonomousTaskEngine._synthesize_result",
+   "line": 2698,
+   "way": "llm.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "core/agency/autonomous_task_engine.py",
+   "function": "AutonomousTaskEngine._register_default_tools._think",
+   "line": 2822,
+   "way": "llm.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/agency/cognitive_loop_pathway.py",
+   "function": "_RouterDeliberator.deliberate",
+   "line": 126,
+   "way": "_router.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/agency/goal_planner.py",
+   "function": "GoalPlanner._default_generate",
+   "line": 192,
+   "way": "gate.generate_response",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/agency/her_reasoning.py",
+   "function": "generator.generate",
+   "line": 208,
+   "way": "router.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/agency/latent_distiller.py",
+   "function": "LatentSpaceDistiller.distill_session",
+   "line": 46,
+   "way": "brain.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/agency/naming_what_she_sees.py",
+   "function": "_wonder_at.asked",
+   "line": 580,
+   "way": "asked_patiently",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "core/agency/self_play.py",
+   "function": "ContinuousSelfPlay._ask_her_model",
+   "line": 71,
+   "way": "router.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/agi/curiosity_explorer.py",
+   "function": "CuriosityExplorer._llm_synthesis_outcome",
+   "line": 759,
+   "way": "router.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "core/agi/hierarchical_planner.py",
+   "function": "HierarchicalPlanner.decompose_goal",
+   "line": 540,
+   "way": "router.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/audits/alignment_auditor.py",
+   "function": "AlignmentAuditor.check_alignment",
+   "line": 71,
+   "way": "brain.think",
+   "uses": [
+    "chooses",
+    "fills"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/audits/alignment_auditor.py",
+   "function": "AlignmentAuditor.audit_response_tone",
+   "line": 140,
+   "way": "brain.think",
+   "uses": [
+    "chooses",
+    "fills"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/audits/tool_auditor.py",
+   "function": "ToolAuditor.audit_tool_selection",
+   "line": 85,
+   "way": "brain.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": false
+  },
+  {
+   "file": "core/autonomy/autonomous_initiative_loop.py",
+   "function": "AutonomousInitiativeLoop._curriculum_practice_step._solve",
+   "line": 667,
+   "way": "gate.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/autonomy/genuine_refusal.py",
+   "function": "RefusalEngine._generate",
+   "line": 576,
+   "way": "llm.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/autonomy/personhood_engine.py",
+   "function": "PersonhoodEngine._generate_thought",
+   "line": 188,
+   "way": "llm.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": false
+  },
+  {
+   "file": "core/autonomy/proactive_presence.py",
+   "function": "ProactivePresence._world_feed_reaction",
+   "line": 707,
+   "way": "brain.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/autonomy/proactive_presence.py",
+   "function": "ProactivePresence._goal_update",
+   "line": 744,
+   "way": "brain.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/autonomy/proactive_presence.py",
+   "function": "ProactivePresence._open_reflection",
+   "line": 796,
+   "way": "brain.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/autonomy/proactive_presence.py",
+   "function": "ProactivePresence._topic_emission",
+   "line": 850,
+   "way": "brain.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/autonomy/proactive_presence.py",
+   "function": "ProactivePresence._checkin_message",
+   "line": 887,
+   "way": "brain.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/autonomy/research_cycle.py",
+   "function": "ResearchCycle._direct_llm_research",
+   "line": 960,
+   "way": "llm.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/autonomy/research_cycle.py",
+   "function": "ResearchCycle._extract_findings",
+   "line": 1051,
+   "way": "llm.think",
+   "uses": [
+    "chooses",
+    "fills"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/autonomy/research_cycle.py",
+   "function": "ResearchCycle._update_narrative",
+   "line": 1175,
+   "way": "llm.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/brain/abstract_thought_layer.py",
+   "function": "AbstractThoughtLayer.ponder",
+   "line": 214,
+   "way": "llm_router.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/brain/cognitive_engine.py",
+   "function": "CognitiveEngine.generate._raw_generate",
+   "line": 3918,
+   "way": "_router.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/brain/cognitive_engine.py",
+   "function": "CognitiveEngine.generate",
+   "line": 3977,
+   "way": "router.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/brain/cognitive_engine_quick_reply.py",
+   "function": "_AnswersTheDesktopDirectly._direct_user_facing_recovery",
+   "line": 113,
+   "way": "router.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/brain/cognitive_engine_quick_reply.py",
+   "function": "_AnswersTheDesktopDirectly._direct_desktop_quick_reply_part_6",
+   "line": 608,
+   "way": "router.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/brain/cognitive_engine_quick_reply.py",
+   "function": "_AnswersTheDesktopDirectly._direct_desktop_quick_reply_amplify._gen",
+   "line": 885,
+   "way": "router.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/brain/cognitive_engine_thinking_loop.py",
+   "function": "_RunsTheThinkingLoop._run_thinking_loop",
+   "line": 1348,
+   "way": "router.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/brain/cognitive_manager.py",
+   "function": "CognitiveManager.generate_autonomous_thought",
+   "line": 61,
+   "way": "engine.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/brain/cognitive_patch.py",
+   "function": "CognitivePatchStrategy.apply",
+   "line": 67,
+   "way": "brain.think",
+   "uses": [
+    "chooses",
+    "fills"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": false
+  },
+  {
+   "file": "core/brain/compression.py",
+   "function": "ContextCompressor.compress",
+   "line": 37,
+   "way": "model.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/brain/context_limit.py",
+   "function": "compact_working_memory",
+   "line": 67,
+   "way": "llm.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": false
+  },
+  {
+   "file": "core/brain/cross_tier_verifier.py",
+   "function": "CrossTierVerifier._generate",
+   "line": 200,
+   "way": "gate.generate_response",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": false
+  },
+  {
+   "file": "core/brain/deep_deliberation.py",
+   "function": "DeepDeliberationEngine.deliberate",
+   "line": 157,
+   "way": "brain.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/brain/deep_deliberation.py",
+   "function": "DeepDeliberationEngine.deliberate",
+   "line": 271,
+   "way": "brain.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/brain/deliberation.py",
+   "function": "DeliberationController.deliberate",
+   "line": 83,
+   "way": "llm.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/brain/discourse_tracker.py",
+   "function": "DiscourseTracker._deep_update",
+   "line": 135,
+   "way": "router.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/brain/discourse_tracker.py",
+   "function": "DiscourseTracker._deep_update",
+   "line": 143,
+   "way": "brain.generate",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/brain/influence_turn_probe.py",
+   "function": "run_probe_turn",
+   "line": 132,
+   "way": "engine.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/brain/initiative_engine.py",
+   "function": "ProactiveInitiativeEngine._trigger_autonomous_conversation",
+   "line": 313,
+   "way": "brain.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/brain/language_center.py",
+   "function": "LanguageCenter._dispatch",
+   "line": 423,
+   "way": "_router.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/brain/language_center.py",
+   "function": "LanguageCenter._dispatch_with_messages",
+   "line": 459,
+   "way": "_router.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/brain/language_center.py",
+   "function": "LanguageCenter._dispatch_stream",
+   "line": 486,
+   "way": "_router.generate_stream",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/brain/metacognitive_monitor.py",
+   "function": "MetacognitiveMonitor.evaluate",
+   "line": 112,
+   "way": "router.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "core/brain/metacognitive_monitor.py",
+   "function": "MetacognitiveMonitor._revise",
+   "line": 192,
+   "way": "router.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/brain/morphic_forking.py",
+   "function": "MorphicForkingEngine._critic_gate",
+   "line": 75,
+   "way": "cognition.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/brain/narrative_memory.py",
+   "function": "_composed",
+   "line": 127,
+   "way": "brain.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/brain/narrator.py",
+   "function": "NarratorService.narrate_action",
+   "line": 95,
+   "way": "llm_router.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/brain/planner.py",
+   "function": "Planner.score_plan",
+   "line": 36,
+   "way": "llm.generate",
+   "uses": [
+    "scores"
+   ],
+   "decides": true,
+   "when_it_fails": "raised",
+   "reached": false
+  },
+  {
+   "file": "core/brain/predictive_engine.py",
+   "function": "PredictiveEngine.predict",
+   "line": 60,
+   "way": "router.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/brain/predictive_engine.py",
+   "function": "PredictiveEngine.evaluate",
+   "line": 102,
+   "way": "router.think",
+   "uses": [
+    "chooses",
+    "scores"
+   ],
+   "decides": true,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "core/brain/react_loop.py",
+   "function": "ReActLoop._run_generator",
+   "line": 962,
+   "way": "brain.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/brain/react_loop.py",
+   "function": "ReActLoop._run_generator",
+   "line": 991,
+   "way": "brain.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/brain/react_loop.py",
+   "function": "ReActLoop._run_generator",
+   "line": 1117,
+   "way": "brain.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "core/brain/reasoning_background.py",
+   "function": "_check_one_she_answered.generate",
+   "line": 170,
+   "way": "router.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/brain/reasoning_background.py",
+   "function": "_learn_one_step.propose_one",
+   "line": 201,
+   "way": "router.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/brain/reasoning_precompute.py",
+   "function": "PrecomputeQueue._default_solve_fn._solve._gen",
+   "line": 154,
+   "way": "gate.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/brain/resting_rhythm.py",
+   "function": "RestingRhythm.maybe_rest",
+   "line": 119,
+   "way": "brain.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/brain/scratchpad.py",
+   "function": "ScratchpadEngine._call",
+   "line": 283,
+   "way": "engine.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/brain/semantic_memory.py",
+   "function": "SemanticMemory.consolidate_from_history",
+   "line": 494,
+   "way": "cognitive_engine.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": false
+  },
+  {
+   "file": "core/capabilities/self_code_improver.py",
+   "function": "_generate",
+   "line": 892,
+   "way": "model.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "core/cognition/a_plan_to_an_end.py",
+   "function": "_a_plan",
+   "line": 287,
+   "way": "asked_patiently",
+   "uses": [
+    "fills"
+   ],
+   "decides": true,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "core/cognition/asking_her_sources.py",
+   "function": "_her_model",
+   "line": 149,
+   "way": "ask_her_model",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/cognition/asking_her_sources.py",
+   "function": "read_a_choice",
+   "line": 251,
+   "way": "ask_her_model",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "core/cognition/cognitive_integration_layer.py",
+   "function": "_run_inline_inference",
+   "line": 165,
+   "way": "router.think",
+   "uses": [
+    "fills"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/cognition/cognitive_integration_layer.py",
+   "function": "CognitiveIntegrationLayer._process_turn_inner",
+   "line": 678,
+   "way": "monologue.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/cognition/cognitive_integration_layer.py",
+   "function": "CognitiveIntegrationLayer.process_autonomous",
+   "line": 818,
+   "way": "monologue.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/cognition/her_ways_of_thinking.py",
+   "function": "_put_to",
+   "line": 204,
+   "way": "ask_her_model",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/cognition/how_she_goes_about_it.py",
+   "function": "think_over",
+   "line": 115,
+   "way": "ask_her_model",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/cognition/indirect_meaning_proposals.py",
+   "function": "consult_indirect_meaning",
+   "line": 181,
+   "way": "advisor.generate",
+   "uses": [
+    "fills"
+   ],
+   "decides": true,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/cognition/invoking_herself.py",
+   "function": "_a_skill.use",
+   "line": 210,
+   "way": "ask_her_model",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/cognition/invoking_herself.py",
+   "function": "_register.her_model",
+   "line": 429,
+   "way": "ask_her_model",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/cognition/knowledge_enrichment.py",
+   "function": "KnowledgeEnricher._extract",
+   "line": 311,
+   "way": "_brain.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/cognition/reading_the_code.py",
+   "function": "what_the_code_says",
+   "line": 118,
+   "way": "asked_patiently",
+   "uses": [
+    "chooses",
+    "fills"
+   ],
+   "decides": true,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "core/cognition/reading_the_rules.py",
+   "function": "_read",
+   "line": 832,
+   "way": "asked_patiently",
+   "uses": [
+    "chooses",
+    "fills",
+    "scores"
+   ],
+   "decides": true,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "core/cognition/semantic_source_consultation.py",
+   "function": "consult_semantic_sources",
+   "line": 123,
+   "way": "advisor.generate",
+   "uses": [
+    "chooses",
+    "fills"
+   ],
+   "decides": true,
+   "when_it_fails": "raised",
+   "reached": false
+  },
+  {
+   "file": "core/cognition/what_i_know_of_a_place.py",
+   "function": "what_i_know_of",
+   "line": 69,
+   "way": "asked_patiently",
+   "uses": [
+    "fills"
+   ],
+   "decides": true,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "core/cognition/what_this_place_is.py",
+   "function": "_a_reading",
+   "line": 609,
+   "way": "asked_patiently",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "core/cognitive/parallel_thought.py",
+   "function": "ParallelThoughtStream.branch",
+   "line": 35,
+   "way": "router.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/cognitive/state_machine.py",
+   "function": "StateMachine._handle_chat.stream_and_ui",
+   "line": 625,
+   "way": "llm.generate_stream",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/cognitive/state_machine.py",
+   "function": "StateMachine._handle_chat",
+   "line": 746,
+   "way": "llm.generate",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/cognitive/state_machine.py",
+   "function": "StateMachine._handle_chat._retry_dialogue",
+   "line": 763,
+   "way": "llm.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/cognitive/state_machine.py",
+   "function": "StateMachine._execute_skill_logic",
+   "line": 1491,
+   "way": "llm.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/collective/delegator.py",
+   "function": "AgentDelegator.synthesize_consensus",
+   "line": 674,
+   "way": "router.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/collective/delegator.py",
+   "function": "AgentDelegator._run_agent",
+   "line": 994,
+   "way": "router.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/collective/strategic_synthesis.py",
+   "function": "StrategicSynthesizer.synthesize_strategic_plan",
+   "line": 115,
+   "way": "brain.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/consciousness/constitutive_expression.py",
+   "function": "ConstitutiveExpressionLayer._constitute",
+   "line": 427,
+   "way": "_cognitive_engine.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": false
+  },
+  {
+   "file": "core/consciousness/counterfactual_engine.py",
+   "function": "CounterfactualEngine._llm_simulate",
+   "line": 420,
+   "way": "router.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/consciousness/experience_consolidator.py",
+   "function": "ExperienceConsolidator._run_consolidation_inference._do_inference",
+   "line": 516,
+   "way": "brain.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/consciousness/metacognition.py",
+   "function": "MetaCognitiveMonitor._evaluate_with_llm",
+   "line": 143,
+   "way": "brain.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/consciousness/metacognition.py",
+   "function": "OmniReflector.reflect_on_experience",
+   "line": 266,
+   "way": "brain.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/consciousness/metacognition.py",
+   "function": "OmniReflector.reflect_on_experience",
+   "line": 283,
+   "way": "brain.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/consciousness/metacognition.py",
+   "function": "MetaCognitionEngine.perform_architectural_audit",
+   "line": 418,
+   "way": "brain.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/consciousness/neologism_engine.py",
+   "function": "NeologismEngine._generate_neologism",
+   "line": 413,
+   "way": "brain.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/consciousness/phenomenological_experiencer.py",
+   "function": "PhenomenalSelfModel.run_deep_narrative_update",
+   "line": 1058,
+   "way": "router.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "core/consciousness/phenomenological_experiencer.py",
+   "function": "PhenomenalSelfModel.run_witness_reflection",
+   "line": 1184,
+   "way": "router.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "core/consciousness/stream_of_being.py",
+   "function": "StreamOfBeing._run_deep_narrative",
+   "line": 1451,
+   "way": "router.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "core/consciousness/theory_of_mind.py",
+   "function": "TheoryOfMindEngine._deep_analyze",
+   "line": 805,
+   "way": "brain.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/consciousness/theory_of_mind.py",
+   "function": "TheoryOfMindEngine.predict_reaction",
+   "line": 851,
+   "way": "brain.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/construction/build_app_system.py",
+   "function": "_ask_the_model",
+   "line": 89,
+   "way": "gate.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/context/chat_compression.py",
+   "function": "ChatCompressionService._verified_summary",
+   "line": 397,
+   "way": "brain.generate",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/context/chat_compression.py",
+   "function": "ChatCompressionService.compress",
+   "line": 530,
+   "way": "brain.generate",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/context/tool_distillation.py",
+   "function": "ToolOutputDistillationService.distill",
+   "line": 216,
+   "way": "brain.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": false
+  },
+  {
+   "file": "core/conversation/conversation_loop.py",
+   "function": "AutonomousConversationLoop.process_user_input",
+   "line": 248,
+   "way": "brain.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": false
+  },
+  {
+   "file": "core/conversation/conversation_loop.py",
+   "function": "AutonomousConversationLoop._generate_conversational_response",
+   "line": 598,
+   "way": "brain.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": false
+  },
+  {
+   "file": "core/conversation/conversation_loop.py",
+   "function": "AutonomousConversationLoop._synthesize_response",
+   "line": 697,
+   "way": "brain.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": false
+  },
+  {
+   "file": "core/conversation/conversational_momentum_engine.py",
+   "function": "ConversationalMomentumEngine.generate_spontaneous_turn",
+   "line": 164,
+   "way": "llm_router.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/conversation/hierarchical_memory_orchestrator.py",
+   "function": "HierarchicalMemoryOrchestrator._perform_hierarchical_compaction",
+   "line": 265,
+   "way": "llm_router.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/conversation/memory.py",
+   "function": "EnhancedMemorySystem.learn_fact_from_interaction",
+   "line": 92,
+   "way": "brain.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/conversation_reflection.py",
+   "function": "ConversationReflector._generate_reflection",
+   "line": 390,
+   "way": "autonomous_brain.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/conversation_reflection.py",
+   "function": "ConversationReflector._generate_reflection",
+   "line": 405,
+   "way": "brain.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/conversation_reflection.py",
+   "function": "ConversationReflector._extract_preferences",
+   "line": 574,
+   "way": "brain.generate",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/conversation_reflection.py",
+   "function": "ConversationReflector._extract_shared_ground",
+   "line": 687,
+   "way": "brain.generate",
+   "uses": [
+    "chooses",
+    "fills"
+   ],
+   "decides": true,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/coordinators/cognitive_coordinator.py",
+   "function": "CognitiveCoordinator.attempt_fast_path",
+   "line": 316,
+   "way": "cognitive_engine.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": false
+  },
+  {
+   "file": "core/coordinators/cognitive_coordinator.py",
+   "function": "CognitiveCoordinator.generate_fallback",
+   "line": 600,
+   "way": "cognitive_engine.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": false
+  },
+  {
+   "file": "core/coordinators/cognitive_coordinator.py",
+   "function": "CognitiveCoordinator.perform_autonomous_thought",
+   "line": 771,
+   "way": "autonomous_brain.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": false
+  },
+  {
+   "file": "core/coordinators/cognitive_coordinator.py",
+   "function": "CognitiveCoordinator.generate_autonomous_thought",
+   "line": 906,
+   "way": "cognitive_engine.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": false
+  },
+  {
+   "file": "core/coordinators/knowledge_extractor.py",
+   "function": "KnowledgeExtractor._extract_via_llm",
+   "line": 143,
+   "way": "cognitive_engine.think",
+   "uses": [
+    "chooses",
+    "fills",
+    "scores"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": false
+  },
+  {
+   "file": "core/coordinators/message_coordinator.py",
+   "function": "MessageCoordinator.chat_stream",
+   "line": 501,
+   "way": "cognitive_engine.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": false
+  },
+  {
+   "file": "core/coordinators/metabolic_coordinator.py",
+   "function": "MetabolicCoordinator.consolidate_long_term_memory",
+   "line": 1543,
+   "way": "cognitive_engine.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/council/debate.py",
+   "function": "ParliamentDebate.conduct",
+   "line": 48,
+   "way": "router.think",
+   "uses": [
+    "chooses",
+    "scores"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": false
+  },
+  {
+   "file": "core/council/debate.py",
+   "function": "ParliamentDebate.conduct",
+   "line": 62,
+   "way": "router.think",
+   "uses": [
+    "chooses",
+    "scores"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": false
+  },
+  {
+   "file": "core/council/debate.py",
+   "function": "ParliamentDebate.conduct",
+   "line": 73,
+   "way": "router.think",
+   "uses": [
+    "chooses",
+    "scores"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": false
+  },
+  {
+   "file": "core/council/debate.py",
+   "function": "ParliamentDebate.conduct",
+   "line": 87,
+   "way": "router.think",
+   "uses": [
+    "chooses",
+    "scores"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": false
+  },
+  {
+   "file": "core/council/debate.py",
+   "function": "ParliamentDebate.conduct",
+   "line": 142,
+   "way": "router.think",
+   "uses": [
+    "chooses",
+    "fills",
+    "scores"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": false
+  },
+  {
+   "file": "core/epistemics/opinion_engine.py",
+   "function": "OpinionEngine.form_opinion",
+   "line": 130,
+   "way": "brain.generate",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/epistemics/opinion_engine.py",
+   "function": "OpinionEngine.surface_random",
+   "line": 277,
+   "way": "brain.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/ethics/adversarial_conscience.py",
+   "function": "AdversarialConscienceEngine.challenge",
+   "line": 184,
+   "way": "brain.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/evolution/persona_evolver.py",
+   "function": "PersonaEvolver.run_evolution_cycle",
+   "line": 226,
+   "way": "engine.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/evolution/singularity_loops.py",
+   "function": "SingularityLoops._loop_goal_advancement",
+   "line": 350,
+   "way": "router.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "core/factory/code_writer.py",
+   "function": "CodeWriter.write_patch",
+   "line": 61,
+   "way": "router.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": false
+  },
+  {
+   "file": "core/fictional/jarvis.py",
+   "function": "ProactiveAnticipationEngine._fire_initiation",
+   "line": 376,
+   "way": "her_turn_on",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/fictional/mist.py",
+   "function": "TemporalDilationScheduler._idle_cycle",
+   "line": 213,
+   "way": "brain.think",
+   "uses": [
+    "chooses",
+    "scores"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/goals/directive_conflict_sentinel.py",
+   "function": "DirectiveConflictSentinel.scan_semantic",
+   "line": 134,
+   "way": "brain.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/goals/goal_drift_detector.py",
+   "function": "GoalDriftDetector.check_drift",
+   "line": 43,
+   "way": "brain.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/governance/need_to_know.py",
+   "function": "NeedToKnowPolicy.minimize_deep",
+   "line": 163,
+   "way": "brain.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/guardians/threat_watch.py",
+   "function": "ThreatWatch.deep_scan",
+   "line": 153,
+   "way": "brain.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/intent/intent_gate.py",
+   "function": "IntentClassifierQueue._classify_via_llm",
+   "line": 453,
+   "way": "cognition.think",
+   "uses": [
+    "chooses",
+    "fills",
+    "scores"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": false
+  },
+  {
+   "file": "core/introspection/inner_monologue.py",
+   "function": "InnerMonologue._deepen_with_api",
+   "line": 569,
+   "way": "router.think",
+   "uses": [
+    "chooses",
+    "fills"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/kernel/upgrades_10x.py",
+   "function": "EternalMemoryPhase._generate_eternal_summary",
+   "line": 251,
+   "way": "llm.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/kernel/upgrades_10x.py",
+   "function": "TrueEvolutionPhase.execute._background_explore",
+   "line": 372,
+   "way": "llm.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/kernel/upgrades_10x.py",
+   "function": "GodModeToolPhase._llm_select_skill",
+   "line": 1097,
+   "way": "llm.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/kernel/upgrades_10x.py",
+   "function": "GodModeToolPhase._extract_params",
+   "line": 1150,
+   "way": "llm.think",
+   "uses": [
+    "fills"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/kernel/upgrades_10x.py",
+   "function": "EternalGrowthEngine._compute_growth_proposal",
+   "line": 1659,
+   "way": "llm.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/knowledge/bottling.py",
+   "function": "KnowledgeBottlingEngine.bottle",
+   "line": 102,
+   "way": "brain.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/knowledge/compiled_understanding.py",
+   "function": "ConceptCompiler._model_digest",
+   "line": 386,
+   "way": "brain.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "core/learning/continuous_learning.py",
+   "function": "ContinuousLearningEngine._extract_knowledge_async",
+   "line": 241,
+   "way": "brain.generate",
+   "uses": [
+    "chooses",
+    "fills"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/learning/continuous_learning.py",
+   "function": "ContinuousLearningEngine.consolidate_experiences",
+   "line": 338,
+   "way": "brain.think",
+   "uses": [
+    "chooses",
+    "fills"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/learning/continuous_learning.py",
+   "function": "ContinuousLearningEngine.metabolic_compression",
+   "line": 399,
+   "way": "brain.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/learning/selfplay_flywheel.py",
+   "function": "SelfPlayFlywheel._burst",
+   "line": 187,
+   "way": "llm_router.think",
+   "uses": [
+    "chooses",
+    "scores"
+   ],
+   "decides": true,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/memory/attention.py",
+   "function": "AttentionSummarizer._generate_seed_thought",
+   "line": 96,
+   "way": "router.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/memory/context_pruner.py",
+   "function": "ContextPruner.prune_history",
+   "line": 53,
+   "way": "cognitive_engine.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/memory/sovereign_pruner.py",
+   "function": "SovereignPruner._consolidate",
+   "line": 177,
+   "way": "brain.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "core/memory/sovereign_pruner.py",
+   "function": "SovereignPruner._consolidate",
+   "line": 191,
+   "way": "brain.generate",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "core/memory/vector_memory_engine.py",
+   "function": "ConsolidationEngine._merge_memories",
+   "line": 1380,
+   "way": "brain.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/morality/aggregate_harm.py",
+   "function": "AggregateHarmEvaluator.deep_estimate",
+   "line": 90,
+   "way": "brain.think",
+   "uses": [
+    "scores"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/morality/honesty_governor.py",
+   "function": "HonestyGovernor.vet_output_deep",
+   "line": 84,
+   "way": "brain.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/motivation/aesthetic_critic.py",
+   "function": "AestheticCritic.critique_code",
+   "line": 48,
+   "way": "brain.think",
+   "uses": [
+    "fills"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/motivation/aesthetic_critic.py",
+   "function": "AestheticCritic.critique_thought",
+   "line": 86,
+   "way": "brain.think",
+   "uses": [
+    "fills"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/motivation/goal_hierarchy.py",
+   "function": "GoalHierarchy.propose_subgoals",
+   "line": 178,
+   "way": "brain.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/motivation/goal_hierarchy.py",
+   "function": "GoalHierarchy.detect_conflicts",
+   "line": 347,
+   "way": "brain.generate",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/neuroweb/cns.py",
+   "function": "CentralNervousSystem.process_stimulus",
+   "line": 87,
+   "way": "brain.think",
+   "uses": [
+    "fills"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": false
+  },
+  {
+   "file": "core/orchestrator/coordinators/memory.py",
+   "function": "MemoryCoordinator.consolidate_working_memory",
+   "line": 273,
+   "way": "router.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/orchestrator/main.py",
+   "function": "_start_the_perception_organs._generate_orientation",
+   "line": 332,
+   "way": "_gate.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/orchestrator/mixins/autonomy.py",
+   "function": "AutonomyMixin._run_autonomous_brain_reflection",
+   "line": 389,
+   "way": "brain.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/orchestrator/mixins/context_streaming.py",
+   "function": "ContextStreamingMixin.chat_stream",
+   "line": 382,
+   "way": "cognitive_engine.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/orchestrator/mixins/context_streaming.py",
+   "function": "ContextStreamingMixin._consolidate_long_term_memory",
+   "line": 650,
+   "way": "cognitive_engine.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/orchestrator/mixins/learning_evolution.py",
+   "function": "LearningEvolutionMixin._learn_from_exchange",
+   "line": 141,
+   "way": "cognitive_engine.think",
+   "uses": [
+    "chooses",
+    "fills",
+    "scores"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/orchestrator/mixins/learning_evolution.py",
+   "function": "LearningEvolutionMixin._peer_generate_and_persist_goal",
+   "line": 331,
+   "way": "cognition.generate",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/orchestrator/mixins/message_handling.py",
+   "function": "MessageHandlingMixin._process_user_input_core_response",
+   "line": 884,
+   "way": "_inference_gate.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/orchestrator/mixins/message_handling.py",
+   "function": "MessageHandlingMixin._process_user_input_core_response",
+   "line": 912,
+   "way": "gate.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/orchestrator/mixins/message_handling.py",
+   "function": "MessageHandlingMixin._process_user_input_core",
+   "line": 1184,
+   "way": "_inference_gate.generate",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/orchestrator/mixins/message_pipeline.py",
+   "function": "MessagePipelineMixin._generate_fallback",
+   "line": 245,
+   "way": "cognitive_engine.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/orchestrator/mixins/response_processing.py",
+   "function": "ResponseProcessingMixin._finalize_response._execute_followup",
+   "line": 454,
+   "way": "brain.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/orchestrator/mixins/response_processing.py",
+   "function": "ResponseProcessingMixin._handle_thinking_timeout",
+   "line": 543,
+   "way": "cognitive_engine.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/orchestrator/mixins/response_processing.py",
+   "function": "ResponseProcessingMixin._attempt_fast_path",
+   "line": 877,
+   "way": "cognitive_engine.think",
+   "uses": [
+    "chooses",
+    "scores"
+   ],
+   "decides": true,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/perception/ambient_utterance.py",
+   "function": "compose_at_the_desk",
+   "line": 36,
+   "way": "her_turn_at_the_desk",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/perception/sensory_integration.py",
+   "function": "VisionSystem.analyze",
+   "line": 644,
+   "way": "brain.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/phases/cognitive_routing_unitary.py",
+   "function": "CognitiveRoutingPhase._execute_llm",
+   "line": 879,
+   "way": "llm.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/phases/kept_procedures_in_a_turn.py",
+   "function": "the_kind_she_reads_it_as",
+   "line": 104,
+   "way": "asked_patiently",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "core/phases/kept_procedures_in_a_turn.py",
+   "function": "kept_answer_by_meaning",
+   "line": 154,
+   "way": "router.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/phases/response_generation.py",
+   "function": "ResponseGenerationPhase._maybe_amplify_response._gen",
+   "line": 1151,
+   "way": "router.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/phases/response_generation.py",
+   "function": "ResponseGenerationPhase.execute",
+   "line": 1943,
+   "way": "router.think",
+   "uses": [
+    "chooses",
+    "scores"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/phases/response_generation.py",
+   "function": "ResponseGenerationPhase.execute._raw_generate",
+   "line": 2186,
+   "way": "router.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/phases/response_generation.py",
+   "function": "ResponseGenerationPhase.execute._retry_dialogue",
+   "line": 2460,
+   "way": "router.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/phases/response_generation_amplifiers.py",
+   "function": "_AmplifiesTheDraft._maybe_amplify_response._make_gen._gen",
+   "line": 119,
+   "way": "llm.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/phases/response_generation_amplifiers.py",
+   "function": "_AmplifiesTheDraft._maybe_amplify_conversation._gen",
+   "line": 285,
+   "way": "llm.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/phases/response_generation_unitary.py",
+   "function": "UnitaryResponsePhase.execute",
+   "line": 5341,
+   "way": "llm.think",
+   "uses": [
+    "chooses",
+    "fills",
+    "scores"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/phases/response_generation_unitary.py",
+   "function": "UnitaryResponsePhase.execute._repair_symbolically_rejected_answer",
+   "line": 5515,
+   "way": "llm.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/phases/response_generation_unitary.py",
+   "function": "UnitaryResponsePhase.execute",
+   "line": 5710,
+   "way": "llm.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/phases/response_generation_unitary.py",
+   "function": "UnitaryResponsePhase.execute",
+   "line": 5786,
+   "way": "llm.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/phases/response_generation_unitary.py",
+   "function": "UnitaryResponsePhase.execute._raw_generate",
+   "line": 5909,
+   "way": "llm.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/phases/response_generation_unitary.py",
+   "function": "UnitaryResponsePhase.execute._retry_dialogue",
+   "line": 6040,
+   "way": "llm.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "core/phases/response_generation_unitary_proof_turns.py",
+   "function": "_retry_against_the_answer_options",
+   "line": 62,
+   "way": "llm.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/phases/response_generation_unitary_proof_turns.py",
+   "function": "_repair_an_incomplete_proof_evaluation",
+   "line": 183,
+   "way": "llm.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/planning/mission_state.py",
+   "function": "MissionState._summarize_sources",
+   "line": 928,
+   "way": "router.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/planning/planner.py",
+   "function": "Planner.decompose",
+   "line": 588,
+   "way": "brain.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/planning/planner.py",
+   "function": "Planner.revise_plan",
+   "line": 722,
+   "way": "brain.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/planning/strategic_planner.py",
+   "function": "StrategicPlanner.analyze_and_plan",
+   "line": 39,
+   "way": "brain.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/planning/strategic_planner.py",
+   "function": "StrategicPlanner.replan_project",
+   "line": 147,
+   "way": "brain.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/planning/task_decomposer.py",
+   "function": "TaskDecomposer._llm_decompose",
+   "line": 315,
+   "way": "router.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/predictive/trajectory_predictor.py",
+   "function": "TrajectoryPredictor.predict_path",
+   "line": 51,
+   "way": "router.generate",
+   "uses": [
+    "fills",
+    "scores"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/reasoning/critic_engine.py",
+   "function": "CriticEngine.critique_plan",
+   "line": 170,
+   "way": "brain.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/reasoning/critic_engine.py",
+   "function": "CriticEngine.critique_plan",
+   "line": 173,
+   "way": "brain.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/reasoning/game_answer.py",
+   "function": "_ask_the_model",
+   "line": 34,
+   "way": "gate.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/reasoning/native_system2.py",
+   "function": "NativeSystem2Engine._default_action_generator",
+   "line": 1566,
+   "way": "llm.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/resilience/reflex_engine.py",
+   "function": "ReflexEngine.get_emergency_response",
+   "line": 141,
+   "way": "tiny_brain.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/science/scientist.py",
+   "function": "Scientist.run_scientific_cycle",
+   "line": 56,
+   "way": "router.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": false
+  },
+  {
+   "file": "core/search/research_pipeline.py",
+   "function": "ResearchSearchPipeline._reason",
+   "line": 1909,
+   "way": "router.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "core/search/research_pipeline.py",
+   "function": "ResearchSearchPipeline._reason",
+   "line": 1920,
+   "way": "router.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "core/search/research_pipeline.py",
+   "function": "ResearchSearchPipeline._reason",
+   "line": 1933,
+   "way": "brain.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "core/security/ice_sentinel.py",
+   "function": "IntrusionSentinel.deep_inspect_input",
+   "line": 143,
+   "way": "brain.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/self_modification/code_repair.py",
+   "function": "CodeFixGenerator._generate_fix_code",
+   "line": 354,
+   "way": "router.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/self_modification/edits_her_model_proposes.py",
+   "function": "edits_her_model_proposes",
+   "line": 127,
+   "way": "advisor.generate",
+   "uses": [
+    "fills"
+   ],
+   "decides": true,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "core/self_modification/error_intelligence.py",
+   "function": "AutomatedDiagnosisEngine.diagnose_pattern",
+   "line": 603,
+   "way": "brain.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/self_modification/evaluation_harness.py",
+   "function": "EvaluationHarness.create_weakness_probe",
+   "line": 104,
+   "way": "brain.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/self_modification/growth_ladder.py",
+   "function": "GrowthLadder._request_self_consent",
+   "line": 334,
+   "way": "brain.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/self_modification/kernel_refiner.py",
+   "function": "KernelRefiner._perform_deep_brain_audit",
+   "line": 158,
+   "way": "brain.think",
+   "uses": [
+    "chooses",
+    "fills"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/self_modification/where_a_fault_lies.py",
+   "function": "what_to_look_up",
+   "line": 398,
+   "way": "advisor.generate",
+   "uses": [
+    "fills"
+   ],
+   "decides": true,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "core/self_modification/where_a_fault_lies.py",
+   "function": "judge",
+   "line": 424,
+   "way": "advisor.generate",
+   "uses": [
+    "chooses",
+    "fills"
+   ],
+   "decides": true,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "core/senses/continuous_perception.py",
+   "function": "ContinuousPerceptionEngine._continuous_ambient_loop",
+   "line": 264,
+   "way": "brain.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": false
+  },
+  {
+   "file": "core/senses/continuous_vision.py",
+   "function": "ContinuousSensoryBuffer.query_visual_context",
+   "line": 793,
+   "way": "brain.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/senses/screen_vision.py",
+   "function": "LocalVision.analyze_moment._vision_payload",
+   "line": 142,
+   "way": "brain.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/sim/outcome_simulator.py",
+   "function": "OutcomeSimulationEngine.simulate",
+   "line": 206,
+   "way": "brain.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/sim/scenario_forge.py",
+   "function": "ScenarioForge.forge",
+   "line": 151,
+   "way": "brain.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/simulation/mental_simulator.py",
+   "function": "MentalSimulator.simulate_action",
+   "line": 90,
+   "way": "brain.think",
+   "uses": [
+    "chooses",
+    "fills"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/skill_management/hephaestus.py",
+   "function": "HephaestusEngine.synthesize_logic_patch._patch_wrapped",
+   "line": 355,
+   "way": "brain.think",
+   "uses": [
+    "chooses",
+    "fills"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/skill_management/hephaestus.py",
+   "function": "HephaestusEngine._draft_logic",
+   "line": 472,
+   "way": "brain.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/skills/coding_skill.py",
+   "function": "CodingSkill.execute",
+   "line": 57,
+   "way": "brain.generate",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/skills/deep_research.py",
+   "function": "generate_queries",
+   "line": 139,
+   "way": "brain.generate",
+   "uses": [
+    "fills"
+   ],
+   "decides": true,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/skills/deep_research.py",
+   "function": "reflection",
+   "line": 232,
+   "way": "brain.generate",
+   "uses": [
+    "fills"
+   ],
+   "decides": true,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/skills/deep_research.py",
+   "function": "synthesize_answer._attempt",
+   "line": 287,
+   "way": "brain.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/skills/deep_research.py",
+   "function": "synthesize_answer._attempt",
+   "line": 293,
+   "way": "brain.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "core/skills/deep_research.py",
+   "function": "synthesize_answer._attempt",
+   "line": 301,
+   "way": "brain.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/skills/grounded_search.py",
+   "function": "_LocalOnlyRouter.think",
+   "line": 24,
+   "way": "_router.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/skills/her_replies_to_mail.py",
+   "function": "her_reply_to",
+   "line": 155,
+   "way": "engine.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/skills/her_reply_in_a_conversation.py",
+   "function": "her_reply",
+   "line": 56,
+   "way": "router.generate_with_metadata",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/skills/screen_pursuit_a_way_on.py",
+   "function": "_her_understanding",
+   "line": 255,
+   "way": "asked_patiently",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "core/skills/screen_pursuit_board_of_pieces.py",
+   "function": "what_the_window_says_of_the_end",
+   "line": 361,
+   "way": "asked_patiently",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "core/skills/self_evolution.py",
+   "function": "SelfEvolutionSkill._think_with_timeout",
+   "line": 130,
+   "way": "brain.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/skills/self_improvement.py",
+   "function": "SelfImprovementSkill._process_new_knowledge",
+   "line": 179,
+   "way": "brain.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/skills/self_improvement.py",
+   "function": "SelfImprovementSkill._perform_system_check",
+   "line": 230,
+   "way": "brain.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/skills/self_repair.py",
+   "function": "SelfRepairSkill.execute",
+   "line": 106,
+   "way": "brain.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/skills/sleep.py",
+   "function": "SleepSkill.execute",
+   "line": 209,
+   "way": "brain.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/skills/test_generator.py",
+   "function": "TestGeneratorSkill.execute",
+   "line": 203,
+   "way": "brain.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/skills/train_self.py",
+   "function": "TrainSelfSkill._trigger_finetuning",
+   "line": 165,
+   "way": "brain.think",
+   "uses": [
+    "chooses",
+    "fills"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/skills/vision_actor.py",
+   "function": "VisionActorSkill._locate_target",
+   "line": 107,
+   "way": "brain.think",
+   "uses": [
+    "chooses",
+    "fills"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/skills/watching_along.py",
+   "function": "her_turn",
+   "line": 635,
+   "way": "engine.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/skills/web_search.py",
+   "function": "_DeepResearchBrainAdapter.generate",
+   "line": 42,
+   "way": "engine.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/sleep/dream_processor.py",
+   "function": "DreamProcessor.dream",
+   "line": 51,
+   "way": "brain.think",
+   "uses": [
+    "scores"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": false
+  },
+  {
+   "file": "core/sleep/dream_processor.py",
+   "function": "DreamProcessor._contract_graph",
+   "line": 221,
+   "way": "brain.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": false
+  },
+  {
+   "file": "core/sleep/dreamer_v2.py",
+   "function": "DreamerV2.dream",
+   "line": 357,
+   "way": "brain.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/social/conversational_profile.py",
+   "function": "ConversationalProfiler._deep_llm_analysis",
+   "line": 711,
+   "way": "brain.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": false
+  },
+  {
+   "file": "core/somatic/sensory_motor_cortex.py",
+   "function": "SensoryMotorCortex._parse_semantic_meaning",
+   "line": 542,
+   "way": "gate.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/subject/language_organ.py",
+   "function": "bring_up_language",
+   "line": 184,
+   "way": "router.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "silent",
+   "reached": false
+  },
+  {
+   "file": "core/swarm/worker_pool.py",
+   "function": "SandboxedWorker.execute_task",
+   "line": 88,
+   "way": "router.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": false
+  },
+  {
+   "file": "core/synthesis.py",
+   "function": "ConversationalSynthesizer.synthesize_response",
+   "line": 1183,
+   "way": "brain.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/together/remarks.py",
+   "function": "_her_remark",
+   "line": 123,
+   "way": "brain.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/tools/tool_forge.py",
+   "function": "ToolForge.forge_tool",
+   "line": 87,
+   "way": "router.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/utils/json_utils.py",
+   "function": "SelfHealingJSON._llm_repair",
+   "line": 215,
+   "way": "brain.think",
+   "uses": [
+    "chooses",
+    "fills"
+   ],
+   "decides": true,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/voice/voice_bridge.py",
+   "function": "VoiceConversationBridge._run_cognitive_engine",
+   "line": 93,
+   "way": "engine.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": false
+  },
+  {
+   "file": "core/world_model/belief_graph.py",
+   "function": "BeliefGraph.predict_outcome",
+   "line": 763,
+   "way": "brain.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/world_model/belief_graph.py",
+   "function": "BeliefGraph.calculate_surprise",
+   "line": 774,
+   "way": "brain.think",
+   "uses": [
+    "scores"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "core/world_model/expectation_engine.py",
+   "function": "ExpectationEngine._run_internal_analysis",
+   "line": 136,
+   "way": "brain.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "core/world_model/expectation_engine.py",
+   "function": "ExpectationEngine._run_internal_analysis",
+   "line": 151,
+   "way": "brain.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "interface/routes/chat.py",
+   "function": "_run_cognitive_engine_chat_turn._attempt_repair_retry.repair_engine_think_operation",
+   "line": 3903,
+   "way": "engine.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "interface/routes/chat.py",
+   "function": "_run_cognitive_engine_chat_turn.engine_think_operation",
+   "line": 4355,
+   "way": "engine.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "interface/routes/chat_capability_inventory.py",
+   "function": "_WebInterlocutorCognitiveComposer.generate",
+   "line": 1079,
+   "way": "gate.generate",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "interface/routes/chat_capability_inventory.py",
+   "function": "_WebInterlocutorCognitiveComposer.generate",
+   "line": 1112,
+   "way": "engine.generate",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "interface/routes/chat_capability_inventory.py",
+   "function": "_WebInterlocutorCognitiveComposer.generate",
+   "line": 1124,
+   "way": "engine.generate",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "interface/routes/chat_carrying_out.py",
+   "function": "_her_words",
+   "line": 418,
+   "way": "on_her_cortex",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "interface/routes/chat_foreground_lane.py",
+   "function": "_answer_from_fallback_ladder",
+   "line": 478,
+   "way": "router.think",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "interface/routes/chat_foreground_lane.py",
+   "function": "_protected_foreground_reply",
+   "line": 1067,
+   "way": "gate.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "interface/routes/chat_own_source.py",
+   "function": "_attempt_generated_social_grounding_repair",
+   "line": 639,
+   "way": "inference_gate.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "interface/routes/chat_reply_repair.py",
+   "function": "_stabilize_user_facing_reply_part_3",
+   "line": 192,
+   "way": "inference_gate.think",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "interface/routes/chat_reply_shaping.py",
+   "function": "_grounded_competent_recovery",
+   "line": 1263,
+   "way": "gate.generate",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": true
+  },
+  {
+   "file": "interface/routes/her_own_time.py",
+   "function": "_thinks",
+   "line": 106,
+   "way": "write",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "interface/routes/her_own_time.py",
+   "function": "_thinks",
+   "line": 110,
+   "way": "ask",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "interface/routes/her_own_time.py",
+   "function": "_tell",
+   "line": 214,
+   "way": "her_turn_with_her_tools",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "raised",
+   "reached": true
+  },
+  {
+   "file": "llm/client.py",
+   "function": "OpenAIClient.call",
+   "line": 54,
+   "way": "brain.generate",
+   "uses": [
+    "chooses"
+   ],
+   "decides": true,
+   "when_it_fails": "said",
+   "reached": false
+  },
+  {
+   "file": "skills/hobbies.py",
+   "function": "HobbyEngine._do_generate",
+   "line": 641,
+   "way": "brain.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "skills/hobbies.py",
+   "function": "HobbyEngine._do_generate",
+   "line": 648,
+   "way": "brain.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "silent",
+   "reached": true
+  },
+  {
+   "file": "skills/social_media.py",
+   "function": "SocialVoice._llm",
+   "line": 714,
+   "way": "brain.generate",
+   "uses": [
+    "words"
+   ],
+   "decides": false,
+   "when_it_fails": "silent",
+   "reached": true
+  }
+ ]
+}

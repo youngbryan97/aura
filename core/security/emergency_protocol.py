@@ -290,6 +290,14 @@ class EmergencyProtocol:
 
     # ── Threat Response ────────────────────────────────────────────────────
 
+    def told_of_a_breach(self, told: dict[str, Any]) -> None:
+        """What her integrity guard found wrong round her (``ENV_BREACH``), weighed with everything else. The guard
+        sends each thing it finds once. Sent at every look, one thing that lasted, such as her being run in a
+        debugger, would raise this by itself until she was shut down for it."""
+        found = [str(one)[:120] for one in told.get("found") or []][:8]
+        self.flag_threat("integrity_guard", "; ".join(found) or "something round her is wrong", severity=0.5,
+                         evidence={"score": told.get("score"), "found": found})
+
     def _respond_to_threat(self):
         """Take appropriate action based on current threat score."""
         score = self._threat_score

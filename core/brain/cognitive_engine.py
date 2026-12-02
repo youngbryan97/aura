@@ -52,6 +52,7 @@ from core.runtime.turn_outcome import (
     finalize_turn,
     recoverable_answer,  # noqa: F401  (read at call time by the lifted module)
 )
+from core.runtime.who_asks_her_model import an_ask_of_her_model
 from core.state.aura_state import (  # noqa: F401  (read at call time by the lifted module)
     AuraState,
     CognitiveMode,
@@ -2278,6 +2279,7 @@ class CognitiveEngine(_RunsTheThinkingLoop, _AnswersTheDesktopDirectly, _RunsIts
 
         return "system"
 
+    @an_ask_of_her_model
     async def think(
         self,
         objective: str,
@@ -3856,6 +3858,7 @@ class CognitiveEngine(_RunsTheThinkingLoop, _AnswersTheDesktopDirectly, _RunsIts
             prompt = "Describe the current visual state."
         return await buffer.query_visual_context(prompt, brain=self)
 
+    @an_ask_of_her_model
     async def generate(self, prompt: str, **kwargs) -> str:
         """Generate a text response by routing through the LLM router.
 

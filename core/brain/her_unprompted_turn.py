@@ -17,6 +17,7 @@ import logging
 from typing import Any
 
 from core.runtime.errors import record_degradation
+from core.runtime.who_asks_her_model import an_ask_of_her_model
 
 logger = logging.getLogger("Aura.Brain.HerUnpromptedTurn")
 
@@ -132,6 +133,7 @@ def _she_ended_it(client: Any, origin: str) -> bool:
     return True
 
 
+@an_ask_of_her_model
 async def on_her_cortex(messages: list[dict[str, Any]], *, origin: str, least_s: float) -> str:
     """Her cortex's next turn on these messages, admitted as her goal pass is; "" when her model is not free for it.
 

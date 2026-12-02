@@ -11,7 +11,6 @@ from enum import Enum
 from typing import Any
 
 from core.brain.metacognitive_monitor import MetacognitiveMonitor
-from core.brain.predictive_engine import PredictiveEngine
 from core.config import get_config
 from core.container import ServiceContainer  # noqa: F401  (read at call time by the lifted module)
 from core.health.degraded_events import record_degraded_event  # noqa: F401  (read at call time by the lifted module)
@@ -286,16 +285,13 @@ class MindTick(_RunsTheTickLoopSteps, _KnowsWhetherItIsStillAlive):
         self._owner_loop = None
         
         # Cognitive Deepening Components
-        self.predictive_engine = PredictiveEngine()
         self.metacognitive_monitor = MetacognitiveMonitor()
         self.trajectory_predictor = TrajectoryPredictor(ServiceContainer)
-        self._last_prediction_time = 0.0
         self._last_trajectory_time = 0.0
         self._last_audit_time = 0.0
         
         # Circuit Breakers for fault isolation
         self.breakers = {
-            "prediction": CircuitBreaker("predictive_engine", max_failures=3, reset_timeout=30.0),
             "audit": CircuitBreaker("metacognitive_monitor", max_failures=5, reset_timeout=60.0),  # More tolerant on 32B
             "immune_audit": CircuitBreaker("immune_pulse_audit", max_failures=2, reset_timeout=60.0),
         }
@@ -776,32 +772,6 @@ class MindTick(_RunsTheTickLoopSteps, _KnowsWhetherItIsStillAlive):
                                 decision.get("reason", "initiative_promoted"),
                             )
                 
-                # 2. Prediction Step (Active Inference)
-                prediction = None
-                prediction_interval = config.autonomous_thought_interval_s if not config.skeletal_mode else 300.0
-                if hasattr(self, 'predictive_engine') and self.predictive_engine:
-                    breaker = self.breakers["prediction"]
-                    reasoning_pause = self._background_reasoning_pause_reason(state)
-                    if breaker.is_available and not reasoning_pause and (time.time() - self._last_prediction_time > prediction_interval):
-                        try:
-                            self._active_tick_stage = "predictive_engine"
-                            self._mark_loop_progress("predictive_engine")
-                            prediction = await asyncio.wait_for(
-                                self.predictive_engine.predict(state, prefer_tier="tertiary", is_background=True), 
-                                timeout=30.0
-                            )
-                            self._mark_loop_progress("predictive_engine_done")
-                            self._last_prediction_time = time.time()
-                            breaker.record_success()
-                            logger.info("MindTick: Predicted: %s...", f"{prediction.content[:50]}")
-                        except _MIND_BOUNDARY_ERRORS as e:
-                            detail = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
-                            logger.warning("MindTick: Prediction failed/stalled: %s", detail)
-                            breaker.record_failure()
-                            prediction = None
-                    elif reasoning_pause and (self._tick_count % 20 == 0):
-                        logger.debug("MindTick: Skipping predictive background reasoning (%s).", reasoning_pause)
-
                 if hasattr(self, 'trajectory_predictor') and self.trajectory_predictor:
                     reasoning_pause = self._background_reasoning_pause_reason(state)
                     if not reasoning_pause and time.time() - self._last_trajectory_time > 60.0: # Every minute
@@ -831,7 +801,7 @@ class MindTick(_RunsTheTickLoopSteps, _KnowsWhetherItIsStillAlive):
                     nonlocal current_state
                     # ── CONSTITUTIONAL UNIFICATION ──────────────────────────────
                     # MindTick is the heartbeat; the kernel is the sole authority.
-                    # We collect context above (binding, initiatives, prediction),
+                    # We collect context above (binding, initiatives),
                     # then delegate to kernel.tick() for all phase execution.
                     # MindTick's own phases are fallback-only for early boot.
                     # ───────────────────────────────────────────────────────────
@@ -1246,60 +1216,13 @@ class MindTick(_RunsTheTickLoopSteps, _KnowsWhetherItIsStillAlive):
                             elif reasoning_pause and (self._tick_count % 20 == 0):
                                 logger.debug("MindTick: Skipping metacognitive audit (%s).", reasoning_pause)
 
-                # 5. Evaluate Prediction Error (if state changed)
-                if prediction and current_state.state_id != state.state_id and hasattr(self, 'predictive_engine') and self.predictive_engine:
-                    actual = self._get_actual_from_state(current_state)
-                    if actual:
-                        try:
-                            error = await self.predictive_engine.evaluate(prediction, actual, current_state)
-                        except _MIND_BOUNDARY_ERRORS as exc:
-                            _record_mind_degradation(
-                                exc,
-                                action="continued MindTick after predictive evaluation failed",
-                                severity="warning",
-                            )
-                            logger.warning("MindTick: Prediction evaluation failed: %s", exc)
-                            error = None
-                        # A missing error only means there is no surprise to
-                        # process — it must NOT `continue` out of the tick,
-                        # which skipped goal evaluation, resource stakes, the
-                        # state commit, and the heartbeat, losing already-
-                        # computed state changes. Guard the surprise block and
-                        # let the rest of the tick run.
-                        if error is not None:
-                            logger.info("MindTick: Surprise signal: %s", f"{error.surprise_signal:.2f}")
-                            # Feed surprise into affect update (arousal/curiosity)
-                            current_state.affect.arousal = min(1.0, current_state.affect.arousal + error.surprise_signal * 0.2)
-                            current_state.affect.curiosity = min(1.0, current_state.affect.curiosity + error.surprise_signal * 0.1)
-
-                            # A prediction and the surprise that followed it
-                            # are a CORRELATION. The world model already knows
-                            # that — edges enter as `correlates_with` and are
-                            # upgraded to `causes` only by an intervention with
-                            # a receipt — but this call said "causal link" and
-                            # reported no reporter, so the distinct-reporter
-                            # confidence added in CP126 462e62cb could not see
-                            # who observed it and every tick looked anonymous.
-                            try:
-                                cwm = ServiceContainer.get("causal_world_model", default=None)
-                                if cwm and error.surprise_signal > 0.4:
-                                    safe_prediction = str(prediction.content).strip()[:30] if hasattr(prediction, 'content') else "unknown"
-                                    safe_actual = str(actual).strip()[:30]
-                                    # It saves her graph to disk: off her event loop.
-                                    await asyncio.to_thread(
-                                        cwm.add_observation,
-                                        source=safe_prediction,
-                                        target=safe_actual,
-                                        correlation=error.surprise_signal,
-                                        reported_by="mind_tick.prediction_surprise",
-                                    )
-                                    logger.info(
-                                        "CausalWorldModel recorded a CORRELATION from a surprise "
-                                        "signal; it stays correlational until an intervention says otherwise."
-                                    )
-                            except _MIND_BOUNDARY_ERRORS as cwm_e:
-                                _record_mind_degradation(cwm_e)
-                                logger.error("Failed to record causal observation in MindTick: %s", cwm_e)
+                # Her surprise is what her world model measures, and reaches what she
+                # feels in core/phases/affect_appraisal.py. Her model also guessed
+                # here what would be said next and said how wrong it had been. That
+                # was set against whatever was said last, her own words included,
+                # or taken as 0.5 where it gave no number. It only ever raised her
+                # arousal and curiosity, and the first words of each went into her
+                # causal world model as things that go together.
 
                 # 5.5 Goal evaluation — check for goal completion every ~30 ticks
                 if self._tick_count % 30 == 0:
@@ -1612,14 +1535,6 @@ class MindTick(_RunsTheTickLoopSteps, _KnowsWhetherItIsStillAlive):
             )
         except _MIND_BOUNDARY_ERRORS as exc:
             _record_mind_degradation(exc)
-
-    def _get_actual_from_state(self, state: AuraState) -> str | None:
-        """Extract the last actual cognitive output for prediction evaluation."""
-        if state.cognition.working_memory:
-            # We look for the most recent message
-            last_msg = state.cognition.working_memory[-1]
-            return last_msg.get("content")
-        return None
 
     def _dream_research_modules(self) -> None:
         """Run research modules during dream consolidation.

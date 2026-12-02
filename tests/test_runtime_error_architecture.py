@@ -1342,7 +1342,6 @@ def test_runtime_registry_batch_three_live_path_service_seams():
     import core.brain.composer_node as composer_node
     import core.brain.llm.substrate_token_generator as substrate_token_generator
     import core.brain.metacognitive_monitor as metacognitive_monitor
-    import core.brain.morphic_forking as morphic_forking
     import core.brain.narrator as narrator
     import core.self_modification.code_refiner as code_refiner
     import core.collective.swarm_protocol as swarm_protocol
@@ -1571,9 +1570,6 @@ def test_runtime_registry_batch_three_live_path_service_seams():
         assert user_advocate.register_user_advocate().get_status()["healthy"] is True
         assert any(item[0] == "tron" for item in registered)
 
-        fork = morphic_forking.register_morphic_forking()
-        assert asyncio.run(fork.absorb_insight("test", "VERDICT: ACCEPTED")) is True
-
         code_refiner.register_code_refiner()
         assert any(item[0] == "code_refiner" for item in factories)
 
@@ -1633,7 +1629,6 @@ def test_runtime_registry_batch_three_live_path_service_seams():
         composer_node,
         phenomenal_error_map,
         user_advocate,
-        morphic_forking,
         code_refiner,
         dream_coordinator,
         swarm_protocol,
@@ -2381,7 +2376,6 @@ def test_runtime_registry_batch_seven_consciousness_adaptation_seams(monkeypatch
     import core.brain.deep_deliberation as deep_deliberation
     import core.brain.discourse_tracker as discourse_tracker
     import core.brain.narrative_memory as narrative_memory
-    import core.brain.predictive_engine as predictive_engine
     import core.consciousness.evidence_engine as evidence_engine
     import core.consciousness.integration as integration
     import core.consciousness.liquid_substrate_bridge as liquid_substrate_bridge
@@ -2571,14 +2565,6 @@ def test_runtime_registry_batch_seven_consciousness_adaptation_seams(monkeypatch
         assert factories[0][0] == "abstraction_engine"
         assert factories[0][2] == SERVICE_LIFETIME_SINGLETON
 
-        pred = predictive_engine.PredictiveEngine()
-        assert pred._get_router() is services["llm_router"]
-        state = AuraState.default()
-        state.cognition.working_memory.append({"role": "user", "content": "hello"})
-        prediction = asyncio.run(pred.predict(state))
-        error = asyncio.run(pred.evaluate(prediction, "actual answer", state))
-        assert error.error_magnitude == 0.25
-
         tracker = discourse_tracker.DiscourseTracker()
         assert tracker._get_brain() is services["cognitive_engine"]
 
@@ -2623,7 +2609,6 @@ def test_runtime_registry_batch_seven_consciousness_adaptation_seams(monkeypatch
         acg,
         affective_resonance,
         deep_deliberation,
-        predictive_engine,
         integrity_guard,
         discourse_tracker,
         autonomy_guardian,

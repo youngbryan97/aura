@@ -441,7 +441,6 @@ class BootAutonomyMixin(_SalvagesWhatItCan):
         "core.coordinators.skill_execution_diagnostics",
         "core.environment.embodied_simulator",
         "core.epistemics.belief_revision",
-        "core.goals.goal_drift_detector",
         "core.memory.scar_formation",
         "core.ops.graceful_shutdown",
         "core.ops.process_manager",
@@ -485,7 +484,6 @@ class BootAutonomyMixin(_SalvagesWhatItCan):
         await self._salvage_ambient_life_director()
         # DreamProcessor — legacy offline memory consolidation (Disabled)
         logger.debug("DreamProcessor is deprecated. Functionality moved to DreamCoordinator.")
-        await self._salvage_goal_drift_detector()
         await self._salvage_self_diagnosis_tool()
         await self._salvage_reliability_engine()
         await self._salvage_state_authority()

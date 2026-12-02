@@ -27,6 +27,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from core.understanding.workbench import PutDown, this_work
+from core.runtime.who_asks_her_model import an_ask_of_her_model
 
 logger = logging.getLogger("Aura.Understanding")
 
@@ -216,6 +217,7 @@ async def _asked_until_answered(asked: str, max_tokens: int, *, goes_on: bool = 
         raise HerModelIsAwayError("an empty answer" if text is not None else "its lane is held for something else")
 
 
+@an_ask_of_her_model
 async def ask(prompt: str, schema: type[BaseModel], max_tokens: int, *, given: str = "") -> BaseModel | None:
     """Her cortex's answer to ``prompt`` as an instance of ``schema``, or None when it gave none that fits. ``given`` is
     what comes before it and before the asks after it alike, which she reads once."""
@@ -229,6 +231,7 @@ async def ask(prompt: str, schema: type[BaseModel], max_tokens: int, *, given: s
     return as_answered(text, schema)
 
 
+@an_ask_of_her_model
 async def write(prompt: str, max_tokens: int, *, warmth: float = 0.2, given: str = "", **how: Any) -> str:
     """What her cortex writes for ``prompt``, as it wrote it: prose, code, or the one around the other. ``how`` goes to
     her cortex as it is: her private channel's room, where she is to think before she writes."""

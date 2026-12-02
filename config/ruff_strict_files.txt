@@ -3090,7 +3090,6 @@ tests/test_post_training_promotion_authority.py
 tests/test_post_training_validator_semantic_calibration.py
 tests/test_power_safe_durability.py
 tests/test_preaction_cortex.py
-tests/test_predictive_engine_resilience.py
 tests/test_preference_does_not_overturn_stated_urgency.py
 tests/test_preference_semantics.py
 tests/test_preference_trainer.py

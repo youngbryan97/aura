@@ -152,7 +152,6 @@ This file outlines every registered service, its source code location, registrat
 | `free_energy_engine` | `core/providers/consciousness_provider.py` | `core/providers/consciousness_provider.py` | boot | `fail-closed` |
 | `global_workspace` | `core/orchestrator/mixins/boot/boot_cognitive.py` | `core/orchestrator/mixins/boot/boot_cognitive.py` | boot | `fail-closed` |
 | `goal_belief_manager` | `core/orchestrator/mixins/boot/boot_autonomy.py` | `core/orchestrator/mixins/boot/boot_autonomy.py` | boot | `fail-closed` |
-| `goal_drift_detector` | `core/orchestrator/mixins/boot/boot_autonomy.py` | `core/orchestrator/mixins/boot/boot_autonomy.py` | boot | `fail-closed` |
 | `goal_engine` | `core/service_registration.py` | `core/service_registration.py` | boot | `fail-closed` |
 | `goal_hierarchy` | `core/orchestrator/mixins/boot/boot_cognitive.py` | `core/orchestrator/mixins/boot/boot_cognitive.py` | optional features | `degrade_with_receipt` |
 | `goal_manager` | `core/service_registration.py` | `core/service_registration.py` | optional features | `degrade_with_receipt` |
@@ -245,7 +244,6 @@ This file outlines every registered service, its source code location, registrat
 | `mist_scheduler` | `core/fictional/mist.py` | `core/fictional/registry.py` | boot | `fail-closed` |
 | `moral` | `core/orchestrator/mixins/boot/boot_identity.py` | `core/orchestrator/mixins/boot/boot_identity.py` | boot | `fail-closed` |
 | `moral_reasoning` | `core/morality/master_moral_integration.py` | `core/morality/master_moral_integration.py` | boot | `fail-closed` |
-| `morphic_forking` | `core/brain/morphic_forking.py` | `core/brain/morphic_forking.py` | boot | `fail-closed` |
 | `morphogenetic_runtime` | `core/morphogenesis/integration.py` | `core/morphogenesis/integration.py` | optional features | `degrade_with_receipt` |
 | `motivation_engine` | `core/orchestrator/mixins/boot/boot_autonomy.py` | `core/orchestrator/mixins/boot/boot_autonomy.py` | boot | `fail-closed` |
 | `motor_cortex` | `core/somatic/motor_cortex.py` | `core/somatic/motor_cortex.py` | optional features | `degrade_with_receipt` |

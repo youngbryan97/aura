@@ -265,12 +265,6 @@
       "lines": 0,
       "reason": "package __init__ \u2014 importing the package requires it"
     },
-    "core.neuroweb": {
-      "classified": "PACKAGE",
-      "disposition": "STRUCTURAL",
-      "lines": 4,
-      "reason": "package __init__ \u2014 importing the package requires it"
-    },
     "core.observability.telemetry": {
       "classified": "SERVICE",
       "disposition": "WIRE_PENDING",

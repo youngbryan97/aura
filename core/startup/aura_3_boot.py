@@ -62,10 +62,6 @@ class ZenithBootloader:
             intent_gate = register_intent_gate()
             
             # --- LEVEL 2: ENGINE REGISTRATION ---
-            # (MorphicForking, OntologyGenesis, etc.)
-            from core.brain.morphic_forking import MorphicForkingEngine
-            ServiceContainer.register_instance("forking_engine", MorphicForkingEngine())
-            
             from core.brain.ontology_genesis import OntologyGenesisEngine
             ServiceContainer.register_instance("ontology", OntologyGenesisEngine())
 

@@ -119,14 +119,14 @@ FICTIONAL_CAPABILITY_IMPORTS: tuple[FictionalCapabilityImport, ...] = (
             "core/autonomy/curiosity_scheduler.py",
             "core/capabilities/web_interlocutor.py",
             "core/identity/id_rag.py",
-            "core/brain/morphic_forking.py",
+            "core/collective/delegator.py",
         ),
     ),
     FictionalCapabilityImport(
         source="Pantheon UIs",
         capability_target="Fork/merge cognition, multi-agent dialogue, and persistent learned self-state.",
         target_organs=(
-            "core/brain/morphic_forking.py",
+            "core/collective/delegator.py",
             "core/social/other_agent_model.py",
             "core/learning/live_learner.py",
             "core/identity/identity_ledger.py",
