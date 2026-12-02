@@ -19,9 +19,9 @@ from core.cognition.what_this_place_is import (
     SEEN,
     Reading,
     WhatThisPlaceIs,
-    ask_for_a_reading,
     how_an_act_fits,
     not_steered,
+    read_what_this_place_is,
     ways_it_is_played_by,
     where_seen,
 )
@@ -59,40 +59,42 @@ def test_what_play_showed_outranks_every_reading_and_is_said_where_it_differs():
     assert "(play showed it)" in place.for_thinking()
 
 
-def test_a_reading_is_asked_on_what_she_sees_held_to_what_is_there_and_put_to_use():
+def test_a_reading_is_read_from_what_the_place_says_and_put_to_use_with_nothing_asked_of_her_model():
+    """Her model read what a place is until 1 December 2026 (core/cognition/what_this_place_is.py); it is read now from
+    what the place's own words were read to ask."""
+    from core.cognition.reading_the_rules import Frame
+
     guide = Guide(place="Codename: Kids Next Door: Flight of the Hamsters")
     guide.seen.saw(0, "giant slingshot")
     guide.seen.saw(1, "hamster")
-    asked: list[tuple[str, dict]] = []
-
-    async def ask(prompt, schema, most):
-        asked.append((prompt, schema.model_json_schema()))
-        return schema.model_validate({"about": "launching hamsters with a giant slingshot to make them fly far",
-                                      "doing": "pulls the slingshot back and lets go to fling a hamster",
-                                      "hers": "hamster", "worked_with": "giant slingshot", "by": "send",
-                                      "want": "a hamster flown as far as it will go", "makes_sense": ["send", "charge"],
-                                      "no_sense": ["type", "carry"],
-                                      "roles": [{"name": "giant slingshot", "role": "what I work with"}]})
-
+    lesson = ["Pull back the slingshot and let go to fling the hamster.", "Avoid the spikes."]
+    guide.rules.hear(lesson)
+    guide.rules.took([Frame(lesson[0], act="send", thing="the slingshot", for_what="fling the hamster"),
+                      Frame(lesson[1], act="steer", thing="the spikes", never=True)])
+    guide.goals.append("Fling the hamster as far as it will go.")
+    guide.things["spikes"] = "avoid"
     said: list[str] = []
-
-    async def run() -> None:
-        assert ask_for_a_reading(guide, ask, task="play it", tell=said.append)
-        await guide.reading.asking
-
-    asyncio.run(run())
-    prompt, schema = asked[0]
-    assert "giant slingshot; hamster" in prompt and "Flight of the Hamsters" in prompt
-    hers = schema["$defs"] if "$defs" in schema else {}
-    assert "hamster" in str(schema["properties"]["hers"]) + str(hers)
+    assert read_what_this_place_is(guide, tell=said.append)
     reading = guide.reading.now
-    assert reading.rests_on == SEEN and reading.worked_with == "giant slingshot" and reading.by == "send"
-    assert said and "working the giant slingshot by pulling back and letting go" in said[0]
-    assert ways_it_is_played_by(guide) == ["send", "as it happens"]
-    assert guide.reading.role_of("giant slingshot") == "what I work with"
-    assert "What this place is (its name and what I see)" in guide.for_thinking()
-    # Asked again only on more to go on.
-    assert not ask_for_a_reading(guide, ask)
+    assert reading.rests_on == SAID and reading.by == "send" and reading.worked_with == "giant slingshot"
+    assert reading.doing == "Fling the hamster as far as it will go."
+    assert guide.reading.role_of("spikes") == "danger"
+    assert ways_it_is_played_by(guide) == ["send"]
+    assert said and "What this place is (what it says of itself)" in guide.for_thinking()
+    # Read again from the same words, nothing is new.
+    assert read_what_this_place_is(guide) == ""
+
+
+def test_what_play_showed_outranks_what_the_words_were_read_to_say():
+    from core.cognition.reading_the_rules import Frame
+
+    guide = Guide(place="a race")
+    guide.rules.hear(["Steer the red car around the track with the arrow keys."])
+    guide.rules.took([Frame("Steer the red car around the track with the arrow keys.", act="steer", thing="the red car",
+                            using="the arrow keys")])
+    guide.reading.show("hers", "blue cart")
+    read_what_this_place_is(guide)
+    assert guide.reading.now.hers == "blue cart"
 
 
 def test_the_ways_the_words_ask_come_before_the_ways_the_place_looks_to_be_played_by():
@@ -170,8 +172,13 @@ def test_a_screen_taken_in_at_a_glance_gives_the_setting_a_reading_rests_on():
         ["player in blue", "hoop"]
     assert glance_from('{"scene": "unclear", "things": []}') is None
 
+    from core.cognition.reading_the_rules import Frame
+
     guide = Guide(place="a sports game")
-    asked: list[str] = []
+    guide.rules.hear(["Use the arrow keys to steer the blue player to the hoop."])
+    guide.rules.took([Frame("Use the arrow keys to steer the blue player to the hoop.", act="steer",
+                            thing="the blue player", where="the hoop", using="the arrow keys")])
+    said: list[str] = []
 
     async def look():
         return np.zeros((60, 80, 3), np.uint8), 0.0
@@ -179,21 +186,18 @@ def test_a_screen_taken_in_at_a_glance_gives_the_setting_a_reading_rests_on():
     async def see(prompt, image):
         return '{"scene": "a basketball court in an arena", "things": ["player in blue", "player in red", "hoop", "ball"]}'
 
-    async def ask(prompt, schema, most):
-        asked.append(prompt)
-        return schema.model_validate({"about": "a basketball game on a court", "hers": "player in blue", "by": "steer",
-                                      "want": "more points than the other team"})
-
     async def run() -> None:
-        assert glance_beside(look, guide, screen="TIP OFF", see=see, then=lambda: ask_for_a_reading(guide, ask))
+        assert glance_beside(look, guide, screen="TIP OFF", see=see,
+                             then=lambda: read_what_this_place_is(guide, tell=said.append))
         assert not glance_beside(look, guide, screen="TIP OFF", see=see)          # the same screen once
         await guide.reading.glancing
-        await guide.reading.asking
 
     asyncio.run(run())
     assert guide.reading.scenes == ["a basketball court in an arena"]
-    assert "Its screens, at a glance: a basketball court in an arena" in asked[0] and "hoop" in asked[0]
-    assert guide.reading.now.rests_on == SEEN and guide.reading.now.hers == "player in blue"
+    # What stood out at a glance names the thing the place's words asked her to steer, and the place it is steered to.
+    reading = guide.reading.now
+    assert reading.rests_on == SAID and reading.hers == "player in blue" and reading.by == "steer"
+    assert guide.reading.role_of("hoop") == "to reach"
     assert GLANCES_A_PLACE >= 2
 
 
@@ -339,7 +343,8 @@ def test_what_a_place_says_it_is_for_overrules_what_her_model_supposed_and_is_sa
     if not semantic_routing_ready():
         pytest.skip("her encoder is not available here")
     guide = Guide(place="a trap game")
-    guide.take_in_what_i_know({"goal": "You play Tom in a side-scrolling level, chasing Jerry before he escapes."})
+    # What her model once said of it, kept as what she thinks, unchecked.
+    guide.unchecked = ["You play Tom in a side-scrolling level, chasing Jerry before he escapes."]
 
     async def run():
         guide.take_in(SCREEN, "Tom needs your help to build a trap to the cage that will catch Jerry!")
@@ -348,7 +353,8 @@ def test_what_a_place_says_it_is_for_overrules_what_her_model_supposed_and_is_sa
     asyncio.run(run())
     news = guide.unsaid
     assert any(line.startswith("It says itself what it's for: Tom needs your help to build a trap") for line in news)
-    assert guide.goals[0].startswith("Tom needs your help") and guide.goals[-1].startswith("You play Tom")
+    assert guide.goals[0].startswith("Tom needs your help") and not guide.unchecked
+    assert not any(goal.startswith("You play Tom") for goal in guide.goals)
     assert guide.reading.now.doing.startswith("Tom needs your help") and guide.reading.rests["doing"] == SAID
 
 

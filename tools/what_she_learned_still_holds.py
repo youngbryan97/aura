@@ -22,7 +22,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 #: The modules that keep a part of a world's record, imported so each registers how it reads its part again.
-KEEPERS = ("core.skills.screen_pursuit", "core.skills.screen_pursuit_board_of_pieces")
+KEEPERS = ("core.skills.screen_pursuit", "core.skills.screen_pursuit_board_of_pieces",
+           "core.cognition.a_guide_to_a_place")
 
 
 def main(argv: list[str] | None = None) -> int:

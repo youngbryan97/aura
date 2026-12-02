@@ -131,7 +131,7 @@ async def test_late_counsel_cannot_publish_or_launch_another_question(monkeypatc
         return []
 
     monkeypatch.setattr(manuals, "what_is_said_of", delayed)
-    monkeypatch.setattr(what_this_place_is, "ask_for_a_reading", lambda *_a, **_k: next_questions.append("asked"))
+    monkeypatch.setattr(what_this_place_is, "read_what_this_place_is", lambda *_a, **_k: next_questions.append("read"))
     async with guidance_work():
         assert manuals.look_it_up_beside(guide, task="use it", ask=lambda *_: None, tell=said.append)
         question = guide.asking_what_i_know
@@ -139,7 +139,7 @@ async def test_late_counsel_cannot_publish_or_launch_another_question(monkeypatc
     release.set()
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(question, 1)
-    assert not guide.supposed_goal and not said and not next_questions
+    assert not guide.unchecked and not said and not next_questions
     assert not guide.asked_what_i_know and guide.asking_what_i_know is None
 
 

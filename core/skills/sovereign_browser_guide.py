@@ -46,13 +46,13 @@ async def guide_to_the_page(page: Any, thing: str) -> Any:
     sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n", text) if 3 <= len(s.split()) <= 60]
     guide.take_in(PAGE, [s for s in sentences if says_how_it_is_worked(s)])
     read = await read_what_the_page_runs(page)
+    # What its code says of how it is played is read by her own reader of programs (core/perception/how_a_program_plays.py,
+    # into the guide by core/cognition/what_its_code_says.py). Her model wrote a player's manual from the code until
+    # 1 December 2026, and its goal, controls and how a round is won went into the guide: where her reader reads nothing
+    # of how a program plays, that stays unread, and play reads it.
     guide.take_in_program(read)
-    # And what its code says of how it is played, read by her model beside her work (core/cognition/reading_the_code.py).
-    from core.cognition.reading_the_code import read_the_code_beside
-    from core.rebuilding.her_model import ask_her_model
-    from core.skills.screen_pursuit import _tell
-
-    read_the_code_beside(guide, read, ask_her_model, tell=_tell)
+    if getattr(read, "code", None) and not getattr(read, "plays", None):
+        logger.info("how %r plays was not read from its code: her reader of programs reads AS1 and AS2", thing)
     logger.info("a guide to %r in %.1fs: %s", thing, time.monotonic() - began, guide.for_thinking()[:600])
     return guide
 

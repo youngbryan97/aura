@@ -7,7 +7,7 @@ import pytest
 
 from core.cognition.her_bearings import instructions_in
 from core.cognition.taking_stock import BEFORE, FAILING, HELPED_BEFORE, Heard, Situation, questions_for, what_to_take
-from core.cognition.what_this_place_is import hers_named_by
+from core.cognition.what_this_place_is import a_reading_from_its_words
 
 pytestmark = pytest.mark.unit
 
@@ -34,11 +34,61 @@ def test_what_helped_before_comes_first_whatever_else_matches_the_questions_bett
     assert what_to_take(heard, situation, questions_for(situation))[0].source == HELPED_BEFORE
 
 
+def _a_guide_told(sentence: str, frames, seen=()):
+    from core.cognition.a_guide_to_a_place import Guide
+
+    guide = Guide(place="Some Old Game")
+    for at, name in enumerate(seen):
+        guide.seen.saw(at, name)
+    guide.rules.hear([sentence])
+    guide.rules.took(frames)
+    return guide
+
+
 def test_what_she_is_told_to_drive_is_hers_by_the_name_it_was_seen_as():
-    assert hers_named_by("LEVEL 1 Park the red car", ["the red car", "a green car", "a sign"]) == "the red car"
-    assert hers_named_by("Steer your ship through the asteroids", ["ship", "asteroid"]) == "ship"
-    assert hers_named_by("Park the red car") == "red car"
-    assert hers_named_by("Use the arrow keys to move") == ""
+    """Her model read which thing was hers until 1 December 2026; it is the thing a step of the place's words asks her
+    to steer, by the name it was seen as where one shares its words."""
+    from core.cognition.reading_the_rules import Frame
+
+    said = "LEVEL 1 Park the red car"
+    guide = _a_guide_told(said, [Frame(said, act="steer", thing="the red car", using="the arrow keys")],
+                          ["red car", "green car", "sign"])
+    assert a_reading_from_its_words(guide).hers == "red car"
+    said = "Steer your ship through the asteroids with the mouse"
+    guide = _a_guide_told(said, [Frame(said, act="steer", thing="your ship", where="the asteroids", using="the mouse")],
+                          ["ship", "asteroid"])
+    assert a_reading_from_its_words(guide).hers == "ship"
+    said = "Park the red car with the arrow keys"
+    guide = _a_guide_told(said, [Frame(said, act="steer", thing="the red car", using="the arrow keys")])
+    assert a_reading_from_its_words(guide).hers == "the red car"
+    # Steered around, with no control said to move it, it is not who she is: play reads that.
+    said = "Steer around the falling rocks"
+    guide = _a_guide_told(said, [Frame(said, act="steer", thing="the falling rocks")], ["rock"])
+    assert a_reading_from_its_words(guide).hers == ""
+    said = "Use the arrow keys to move"
+    guide = _a_guide_told(said, [Frame(said, act="steer", using="the arrow keys")])
+    assert a_reading_from_its_words(guide).hers == ""
+
+
+@pytest.mark.model
+def test_the_thing_she_is_told_to_drive_is_read_from_the_sentence_itself():
+    """The same, from the sentences as her reader of rules reads them (core/cognition/reading_the_rules.py)."""
+    from core.cognition.evidence_relevance import prewarm_evidence_relevance
+    from core.cognition.reading_the_rules import _read
+    from core.language.english_grammar import prewarm_english_grammar
+
+    try:
+        prewarm_evidence_relevance()
+        prewarm_english_grammar()
+    except RuntimeError as exc:
+        pytest.skip(f"her encoder is not available here: {exc}")
+    for said, seen, hers in (("Use the arrow keys to park the red car.", ["red car", "green car"], "red car"),
+                             ("Steer your ship through the asteroids with the mouse.", ["ship", "asteroid"], "ship"),
+                             ("Use the arrow keys to guide the lander safely onto the landing platform.",
+                              ["lander", "platform"], "lander"),
+                             ("Move the mouse to control your boat.", ["boat", "rock"], "boat")):
+        guide = _a_guide_told(said, _read([said]), seen)
+        assert a_reading_from_its_words(guide).hers == hers, (said, guide.rules.steps())
 
 
 def test_the_web_asked_by_programs_includes_the_encyclopedias_own_search():

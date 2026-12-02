@@ -17,10 +17,11 @@ what the place itself says (its instructions, its page, what was found out about
 stronger evidence replaces one on weaker, never the other way round; what play showed replaces the part it showed, from
 whatever source; and where a new reading disagrees with the last, she says so and goes with the stronger.
 
-What a reading says is her own model's knowledge, asked beside her work (core/rebuilding/her_model.py), with its
-answers held to what is there: which of the things she has seen she is, which she works with, how each bears on her,
-and which of her own ways of playing (core/agency/ways_of_playing.py) the place is done by, makes sense in, or makes
-none in. Then it is used: the way it is done by is offered after any the place's words ask for
+What a reading says is read from the place's own words as she read them (core/cognition/reading_the_rules.py) and
+from what play shows, and from nothing else: which of the things she has seen she is, which she works with, how each
+bears on her, and which of her own ways of playing (core/agency/ways_of_playing.py) the place is done by, makes sense
+in, or makes none in. Her model read it until 1 December 2026; where the place's words say nothing of a part, the part
+stays unread until play reads it. Then it is used: the way it is done by is offered after any the place's words ask for
 (core/agency/the_way_it_is_played.py); what she works with is where a send is tried from first
 (core/agency/playing_by_shots.py); what each thing is to her there is what she supposes of it until meeting it says
 (core/agency/naming_what_she_sees.py); and the reading is in what she reasons with at every move
@@ -30,16 +31,16 @@ Nothing here knows a place.
 """
 from __future__ import annotations
 
-import asyncio
 import logging
 import re
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-__all__ = ["NAME", "PLAYED", "SAID", "SEEN", "Reading", "WhatThisPlaceIs", "ask_for_a_reading", "how_an_act_fits",
-           "not_steered", "played_shows_hers", "rests_on_for", "said_not_steered", "where_seen", "ways_it_is_played_by"]
+__all__ = ["NAME", "PLAYED", "SAID", "SEEN", "Reading", "WhatThisPlaceIs", "a_reading_from_its_words", "how_an_act_fits",
+           "not_steered", "played_shows_hers", "read_what_this_place_is", "rests_on_for", "said_not_steered", "where_seen",
+           "ways_it_is_played_by"]
 
 logger = logging.getLogger("Aura.WhatThisPlaceIs")
 
@@ -74,14 +75,9 @@ _REFLEX = {"send": "send", "type": "type", "copy a sequence": "copy a sequence",
 
 #: How much two sayings of what a place is about must share to be one reading of it.
 ALIKE = 0.25
-#: How many sightings make a reading by what she sees worth asking again: a first few, and a fuller picture.
-SEEN_AFTER = 2
-SEEN_FULLER = 5
-#: The most readings one place is asked for.
-MOST_READINGS = 5
-#: The most her model writes for a reading, and how many readings may go unanswered before none is asked again.
-MOST_TOKENS = 600
-UNANSWERED_AT_MOST = 3
+#: What a reading kept from 1 December 2026 on is marked as made from: one kept without it was her model's, and is not
+#: taken back (WhatThisPlaceIs.from_memory).
+READ_FROM = "its words and play"
 
 _WORD = re.compile(r"[a-z]{3,}")
 _COMMON = frozenset("""the and with for that this you your are its it's their there what who into from about game play
@@ -149,8 +145,8 @@ class WhatThisPlaceIs:
     shown: dict[str, str] = field(default_factory=dict)
     #: How each seen name looks to her play: (colour, size) of the kinds seen as it.
     looks: dict[str, list[tuple[tuple[int, int, int], float]]] = field(default_factory=dict)
-    asked: list[str] = field(default_factory=list)
-    asking: Any = None
+    #: The last reading made from the place's own words, as kept: a reading the same as it is not taken again.
+    from_its_words: dict[str, Any] = field(default_factory=dict)
     #: Lines already said, so a reading taken again is not said again.
     said: set[str] = field(default_factory=set)
     #: What her eyes took the screens in as at a glance (core/perception/what_a_scene_is.py): settings, and what stood
@@ -161,8 +157,6 @@ class WhatThisPlaceIs:
     glancing: Any = None
     #: The last glance, with when: what stood out on the screen in front of her lately.
     last_glimpsed: tuple[float, tuple[str, ...]] | None = None
-    #: Readings asked for and not answered.
-    unanswered: int = 0
     #: What each part of the reading rests on now, by part ("about", "hers", "role <name>").
     rests: dict[str, str] = field(default_factory=dict)
     #: What play has measured of the place, by what each fact is about ("crowd", "view", "control", "counted").
@@ -315,15 +309,22 @@ class WhatThisPlaceIs:
 
     def as_memory(self) -> dict[str, Any]:
         return {"now": self.now.as_memory() if self.now is not None else None, "shown": dict(self.shown),
-                "rests": dict(self.rests)}
+                "rests": dict(self.rests), "read_from": READ_FROM}
 
     @classmethod
     def from_memory(cls, held: Any) -> WhatThisPlaceIs:
+        """A reading kept between sittings. What play showed is taken back whenever it was kept. A reading kept before
+        1 December 2026 was her model's (its kind, who she was, what each thing was to her, how the place was done),
+        and taking it back would have it decide for her still: it is left, and the place is read again from its words
+        and play."""
         place = cls()
         if isinstance(held, dict):
-            place.now = Reading.from_memory(held.get("now"))
             place.shown = {str(k): str(v) for k, v in (held.get("shown") or {}).items()}
-            place.rests = {str(k): str(v) for k, v in (held.get("rests") or {}).items() if str(v) in _TRUST}
+            if held.get("read_from") == READ_FROM:
+                place.now = Reading.from_memory(held.get("now"))
+                place.rests = {str(k): str(v) for k, v in (held.get("rests") or {}).items() if str(v) in _TRUST}
+            elif held.get("now"):
+                logger.info("a reading of a place her model made was left behind: %s", str(held.get("now"))[:200])
             place._lay_shown_over()
         return place
 
@@ -458,96 +459,85 @@ def _seen(guide: Any) -> list[str]:
     return [n for n in dict.fromkeys(" ".join(str(n).lower().split()) for n in names) if n][:14]
 
 
-#: What a person is told to drive, steer or fly is the thing they are there: "Park the red car", "Guide the boat home".
-_STEERED = re.compile(
-    r"\b(?:park|drive|steer|guide|fly|pilot|ride|land|roll|race|sail|skate|swim)\s+(?:the|your|a|an)\s+"
-    r"((?:[a-z][a-z'-]*\s+){0,3}?[a-z][a-z'-]*?)(?=\s+(?:to|into|in|on|onto|through|around|past|across|and|with|before|"
-    r"while|until|so|as|without|from|at)\b|\s*[.,!;:]|\s*$)", re.I)
+#: What the place's words say to do about a thing (core/cognition/a_guide_to_a_place.py), as what the thing is to her.
+_ROLE_OF_A_STANCE = {"avoid": "danger", "meet": "to get", "shoot": "danger"}
 
 
-def hers_named_by(says: str, seen: Sequence[str] = ()) -> str:
-    """The thing a place's own words tell a person to drive, steer or fly, by the name it was seen as where one shares its
-    words ("Park the red car" and a red car seen), else as the words name it; "" where they name none."""
-    found = _STEERED.search(" ".join(str(says or "").split()))
-    if found is None:
-        return ""
-    named = found.group(1).lower()
-    wanted = set(re.findall(r"[a-z]{3,}", named))
-    best = max(seen, key=lambda name: len(wanted & set(re.findall(r"[a-z]{3,}", name.lower()))), default="")
-    return best if best and wanted & set(re.findall(r"[a-z]{3,}", best.lower())) else named
+def _as_seen(name: str, seen: Sequence[str] = ()) -> str:
+    """A thing the place's words name, by the name it was seen as where one shares the most of its words ("the blue
+    player" and a player in blue seen), else as the words name it."""
+    named = " ".join(str(name or "").lower().split())
+    wanted = _words(named)
+    if not wanted:
+        return named
+    best = max(seen, key=lambda one: len(wanted & _words(one)), default="")
+    return best if best and wanted & _words(best) else named
 
 
-def _hers_from_its_words(guide: Any, reading: WhatThisPlaceIs) -> str:
-    """Her thing as the place's own words name it, taken in at once, with nothing asked of her model: LIVE 2026-10-10 a
-    game said "Park the red car" and her reading of it left blank whose the car was. What to say, "" for nothing new."""
-    named = hers_named_by(_what_it_says(guide), _seen(guide))
-    if not named or reading.shown.get("hers") or (reading.now is not None and reading.now.hers == named):
-        return ""
-    return reading.take(Reading(hers=named, rests_on=SAID))
+def a_reading_from_its_words(guide: Any) -> Reading | None:
+    """What the place is, from what its own words were read to ask and to say (core/cognition/reading_the_rules.py,
+    core/cognition/a_guide_to_a_place.py), and nothing else: what it says it is for; the way most of its steps ask, and
+    the ways they ask; which thing a step asks her to move with a control, which is hers; what a send is made with; what
+    it says to do about each thing. Where it asks only for ways that are not played as things happen, those that are make
+    no sense there. None where its words have said nothing of these."""
+    from core.cognition.reading_the_rules import NOTHING, READ
 
-
-def ask_for_a_reading(guide: Any, ask: Callable[..., Awaitable[Any]] | None, *, task: str = "",
-                      tell: Callable[[str], Any] | None = None) -> bool:
-    """Ask her model for a reading of the place on what it can rest on now, beside her work, where one on that has not
-    been asked; taken into the guide's reading when it comes, and what it says said. Whether asked. What the place's own
-    words settle (which thing is hers) is taken in first, without asking."""
-    reading = getattr(guide, "reading", None)
-    if isinstance(reading, WhatThisPlaceIs) and getattr(guide, "place", ""):
-        line = _hers_from_its_words(guide, reading)
-        if line and tell is not None:
-            tell(line)
-    if ask is None or not isinstance(reading, WhatThisPlaceIs) or not getattr(guide, "place", ""):
-        return False
-    if reading.asking is not None and not reading.asking.done():
-        return False
-    rests_on = rests_on_for(guide)
+    rules = getattr(guide, "rules", None)
+    steps = [f for f in (rules.steps() if rules is not None else []) if f.act not in (READ, NOTHING)]
+    goals = [str(g) for g in getattr(guide, "goals", None) or [] if str(g).strip()]
+    things = dict(getattr(guide, "things", None) or {})
+    if not steps and not goals and not things:
+        return None
+    acts = [f.act for f in steps]
+    # Clicking is how any screen is worked, and says nothing of how this one is done where anything else is asked.
+    asking = [act for act in acts if act != "click things"] or acts
+    by = max(asking, key=lambda act: (asking.count(act), -asking.index(act))) if asking else ""
+    makes_sense = tuple(dict.fromkeys(acts))[:4]
+    no_sense = tuple(act for act, how in _REFLEX.items() if how == "as it happens" and act != "click things"
+                     and act not in makes_sense) if done_by_its_lesson(guide) else ()
     seen = _seen(guide)
-    # Asked again only on more to go on: stronger evidence, or what is seen grown from nothing to a few to a fuller
-    # picture; never on weaker evidence than a reading already asked on.
-    due = f"{rests_on}:{0 if len(seen) < SEEN_AFTER else 1 if len(seen) < SEEN_FULLER else 2}"
-    stronger = all(_TRUST[rests_on] >= _TRUST[r.split(":")[0]] for r in reading.asked)
-    if due in reading.asked or not stronger or len(reading.asked) >= MOST_READINGS or due == f"{SEEN}:0":
-        return False
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        # not a failure: with no running loop there is nowhere to start it, and False says it was not started
-        return False
-    reading.asked.append(due)
+    # Hers is what a step asks her to move with a control ("Use the mouse to move Frankie", "Move your boat with the
+    # mouse"): what is only steered toward, around or past ("Avoid the rocks", "Steer around the creepy background"
+    # without a control) is not, and is left for play to read. On the 17 places she kept whose words name what is
+    # hers, any steered thing was right in 8 of 17; a thing moved with a control, in 8 of the 9 it named
+    # (1 December 2026).
+    hers = _as_seen(next((f.thing for f in steps if f.act == "steer" and f.thing and f.using), ""), seen)
+    # What she works with is what a send is made with, as its thing ("Pull back the slingshot"), never the control it
+    # is done through ("Move your mouse to aim").
+    worked_with = next((f.thing for f in steps if f.act == "send" and f.thing), "")
+    roles = {_as_seen(name, seen): _ROLE_OF_A_STANCE[stance] for name, stance in things.items()
+             if stance in _ROLE_OF_A_STANCE}
+    for frame in steps:
+        if frame.where and not frame.never:
+            roles.setdefault(_as_seen(frame.where, seen), "to reach")
+    said = goals[0] if goals else ""
+    return Reading(about=said, doing=said, hers=hers, worked_with=_as_seen(worked_with, seen), by=by, want=said,
+                   makes_sense=makes_sense, no_sense=no_sense, roles={k: v for k, v in roles.items() if k},
+                   rests_on=SAID, at=time.monotonic())
 
-    async def asked() -> None:
-        from core.cognition.guidance_lifetime import publication_stamp
 
-        stamp = publication_stamp()
-        got = await _a_reading(guide.place, task, rests_on, seen if len(seen) >= SEEN_AFTER else [],
-                               _what_it_says(guide) if rests_on == SAID else "",
-                               _what_play_showed(reading), ask, scenes=reading.scenes[-3:])
-        stamp.check()
-        if got is None:
-            # Not answered: asked again when there is next more to go on, a few times at most.
-            reading.unanswered += 1
-            if reading.unanswered < UNANSWERED_AT_MOST and due in reading.asked:
-                reading.asked.remove(due)
-            return
-        line = reading.take(got)
-        if line and tell is not None:
-            tell(line)
-        notes = getattr(guide, "notes", None)
-        if notes is not None and reading.before and line:
-            notes.wonder("what this place is", line, time.monotonic())
+def read_what_this_place_is(guide: Any, *, tell: Callable[[str], Any] | None = None) -> str:
+    """What the place is, read again from what its words have said, and taken into the guide's reading where it is
+    new: what play showed outranks it (WhatThisPlaceIs.take). What to say of it, "" for nothing new.
 
-    from core.cognition.guidance_lifetime import create_guidance_task, retire_when_closed
-
-    reading.asking = task = create_guidance_task(asked())
-
-    def release() -> None:
-        if reading.asking is task:
-            reading.asking = None
-            if due in reading.asked:
-                reading.asked.remove(due)
-
-    retire_when_closed(task, release)
-    return True
+    Her model read what a place is until 1 December 2026, from its name and what she saw: its kind, which thing was
+    hers, what each thing was to her, and which way it was done by, the last of which chose how her reflexes played.
+    Bryan: her model decides nothing. Where the place's words say nothing of a part, it stays unread, and play reads it
+    (played_shows_hers, what meeting each thing did)."""
+    reading = getattr(guide, "reading", None)
+    if not isinstance(reading, WhatThisPlaceIs) or not getattr(guide, "place", ""):
+        return ""
+    got = a_reading_from_its_words(guide)
+    if got is None:
+        return ""
+    kept = got.as_memory()
+    if getattr(reading, "from_its_words", None) == kept:
+        return ""
+    reading.from_its_words = kept
+    line = reading.take(got)
+    if line and tell is not None:
+        tell(line)
+    return line
 
 
 def _what_play_showed(reading: WhatThisPlaceIs) -> str:
@@ -559,77 +549,6 @@ def _what_play_showed(reading: WhatThisPlaceIs) -> str:
     # And what its screen does, as play measured it: the reading must fit these.
     parts += list(reading.measured.values())
     return "; ".join(parts)
-
-
-async def _a_reading(place: str, task: str, rests_on: str, seen: list[str], says: str, showed: str,
-                     ask: Callable[..., Awaitable[Any]], *, scenes: Sequence[str] = ()) -> Reading | None:
-    """Her model's reading of a place, its choices held to what was seen and to her own ways; None where it gave none."""
-    from typing import Literal
-
-    from pydantic import BaseModel, Field, create_model
-
-    from core.agency.ways_of_playing import WAYS
-
-    acts = Literal[tuple(_ACTS)]  # type: ignore[valid-type]
-    if seen:
-        thing: Any = Literal[(*seen, NONE_OF_THESE)]  # type: ignore[valid-type]
-        role = create_model("_Role", name=(Literal[tuple(seen)], ...), role=(Literal[ROLES], ...))  # type: ignore[valid-type]
-    else:
-        thing = str
-        role = create_model("_Role", name=(str, Field(max_length=40)), role=(Literal[ROLES], ...))  # type: ignore[valid-type]
-    schema: type[BaseModel] = create_model(
-        "_Reading",
-        about=(str, Field(default="", max_length=160, description="what it is most likely about")),
-        doing=(str, Field(default="", max_length=160, description="what a person most likely does there")),
-        hers=(thing, Field(default=NONE_OF_THESE if seen else "", description="which thing the person most likely is or controls")),
-        worked_with=(thing, Field(default=NONE_OF_THESE if seen else "", description="which thing they most likely act with")),
-        by=(Literal[(*_ACTS, NONE_OF_THESE)], Field(default=NONE_OF_THESE, description="the way it is mostly done by")),  # type: ignore[valid-type]
-        want=(str, Field(default="", max_length=160, description="what a person wants to get out of it there")),
-        makes_sense=(list[acts], Field(default_factory=list, max_length=4, description="ways that make sense there")),
-        no_sense=(list[acts], Field(default_factory=list, max_length=4, description="ways that make no sense there")),
-        roles=(list[role], Field(default_factory=list, max_length=8, description="what each thing is to the person")),
-    )
-    ways = "; ".join(f"{w.name}: {w.asks}" for w in WAYS if w.name in _ACTS)
-    prompt = (f"Someone has just opened “{place}”" + (f" to {_the_task(task)}" if task else "") + ".\n"
-              + (f"What it says of itself: {says}\n" if says else "")
-              + (f"Its screens, at a glance: {'; '.join(scenes)}.\n" if scenes else "")
-              + (f"What they see in it: {'; '.join(seen)}.\n" if seen else "")
-              + (f"What playing it has shown: {showed}.\n" if showed else "")
-              + "From what you know of places like it and of what its name and what is in it usually mean, read it as "
-              "a person would on first opening it: what it is most likely about; what a person does there; which "
-              "thing they are or control and which they act with; which of these ways it is mostly done by, which "
-              "make sense there and which make none (" + ways + "); what they want out of it; and what each thing seen "
-              "is to them. Where what it says of itself and what its name suggests differ, what it says is so. Be "
-              "tentative where you are unsure.")
-    from core.cognition.asking_in_turn import THE_PLACE
-    from core.cognition.what_things_are import asked_patiently
-
-    try:
-        # Her thinking at each move holds her model; a question beside her work waits its turn and asks again.
-        got = await asked_patiently(ask, prompt, schema, MOST_TOKENS, matters=THE_PLACE)
-    except (RuntimeError, OSError, ValueError, TypeError, TimeoutError) as why:
-        logger.info("a reading of %r could not be asked: %s", place, str(why)[:160])
-        return None
-    if got is None:
-        return None
-    said = got.model_dump() if hasattr(got, "model_dump") else dict(got)
-    def pick(value: Any) -> str:
-        return "" if str(value or "") == NONE_OF_THESE else " ".join(str(value or "").split())[:60]
-
-    return Reading(about=" ".join(str(said.get("about") or "").split()), doing=" ".join(str(said.get("doing") or "").split()),
-                   hers=pick(said.get("hers")), worked_with=pick(said.get("worked_with")), by=pick(said.get("by")),
-                   want=" ".join(str(said.get("want") or "").split()),
-                   makes_sense=tuple(dict.fromkeys(str(w) for w in said.get("makes_sense") or ())),
-                   no_sense=tuple(dict.fromkeys(str(w) for w in said.get("no_sense") or ())),
-                   roles={" ".join(str(r.get("name") or "").lower().split()): str(r.get("role") or "")
-                          for r in said.get("roles") or () if isinstance(r, dict) and r.get("name")},
-                   rests_on=rests_on, at=time.monotonic())
-
-
-def _the_task(task: str) -> str:
-    said = " ".join(str(task or "").split())
-    said = re.sub(r"^(?:please\s+)?(?:go to\s+\S+\s+and\s+)?", "", said, flags=re.I).rstrip(".")
-    return said[:120]
 
 
 def played_shows_hers(guide: Any, kind: Any) -> str:

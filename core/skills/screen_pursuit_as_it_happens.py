@@ -787,10 +787,10 @@ class PlayingAsItHappens:
 
             guide = THE_GUIDE.get()
             if guide is not None:
-                from core.cognition.what_this_place_is import ask_for_a_reading
+                from core.cognition.what_this_place_is import read_what_this_place_is
 
-                glance_beside(self.look, guide, screen=said, then=lambda: ask_for_a_reading(
-                    guide, getattr(guide, "ask_her_model", None), task=self.goal, tell=_said_while_playing))
+                glance_beside(self.look, guide, screen=said,
+                              then=lambda: read_what_this_place_is(guide, tell=_said_while_playing))
         self.way_on_shown = any(0 < len(label) <= 40 and how_much_it_leads_on(label) > 1.0 for label in labels)
         from core.skills.current_words_before_play import remember_menu_pixels
 

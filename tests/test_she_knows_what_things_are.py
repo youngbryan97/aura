@@ -116,13 +116,13 @@ def test_the_names_a_place_gives_say_who_she_plays_what_to_flee_and_whom_to_save
     assert guide.names["avoid"] == ["zombies"] and guide.names["friend"] == ["princess"]
 
 
-def test_the_place_s_characters_as_her_model_knows_them_are_who_she_sees():
+def test_the_place_s_characters_are_who_she_sees():
     guide = Guide(place="a place")
-    filled = guide.take_in_what_i_know({"who": [{"name": "Cow", "what": "a big-hearted cow, Chicken's sister",
+    filled = guide.seen.take_in_cast([{"name": "Cow", "what": "a big-hearted cow, Chicken's sister",
                                                   "looks": "a purple cow", "side": "with you"},
                                                  {"name": "Red Guy", "what": "a red devil who schemes against them",
-                                                  "looks": "a red man with no trousers", "side": "against you"}]})
-    assert "who" in filled
+                                                  "looks": "a red man with no trousers", "side": "against you"}])
+    assert filled
     assert guide.seen.saw(3, "cow in a tutu") == "Cow"
     assert guide.seen.as_seen(3) == "Cow"
     assert "Who's who, from what I know: Cow" in guide.for_thinking()
@@ -246,8 +246,6 @@ def test_who_she_is_is_said_once_play_has_held_it_and_not_for_a_cursor():
 
     original = place.played_shows_hers
     place.played_shows_hers = lambda g, kind: calls.append(kind) or f"I'm the {kind}."
-    original_ask = place.ask_for_a_reading
-    place.ask_for_a_reading = lambda *a, **k: None
     try:
         seeing = SeeingInPlay()
         for at, kind in ((0.0, 1), (3.0, 2), (5.0, 1), (5.0 + HERS_HELD_S, 1), (30.0, 2), (30.0 + HERS_HELD_S, 2)):
@@ -262,7 +260,6 @@ def test_who_she_is_is_said_once_play_has_held_it_and_not_for_a_cursor():
         assert said == ["I'm the 1."]                                   # a cursor is not who she is
     finally:
         place.played_shows_hers = original
-        place.ask_for_a_reading = original_ask
 
 
 def test_what_things_are_worth_is_said_a_few_times_a_game_paced_and_never_both_ways_of_one_name():

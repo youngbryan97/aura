@@ -87,7 +87,8 @@ mastered; Hunicke, LeBlanc and Zubek's [MDA](https://users.cs.northwestern.edu/%
 mechanics (its rules), its dynamics (what the rules do in play) and its aesthetics (what a player feels). An agent can
 read the mechanics in code and the dynamics only by playing.
 
-- Mechanics from code: `core/cognition/reading_the_code.py`. Dynamics from play: `core/agency/what_meeting_things_does.py`,
+- Mechanics from code: `core/perception/how_a_program_plays.py`, into the guide by
+  `core/cognition/what_its_code_says.py`. Dynamics from play: `core/agency/what_meeting_things_does.py`,
   `core/perception/what_the_world_does.py`.
 
 **Progress is gated.** Dormans' missions and spaces split what a player must do (the mission, a graph of locks and keys)
@@ -140,8 +141,8 @@ scored under one percent. Coding agents given only an observation and action int
 StarCraft II's built-in AI and win Civilization ([Compiled Agency, 2026](https://arxiv.org/pdf/2609.18996)), and access
 to the environment while building added 10 to 78 points over building from the description alone.
 
-- Her rule of a world, compiled and searched: `a_world_compiled.py`. The program's own code read into a manual:
-  `reading_the_code.py`.
+- Her rule of a world, compiled and searched: `a_world_compiled.py`. The program's own code read for its keys and
+  ends: `how_a_program_plays.py`.
 
 **Machines built from parts.** In [BesiegeField](https://arxiv.org/html/2510.14980) models write machines as a tree of
 parts, each attached to a named face of its parent; that form gave valid machines far more often than coordinates did.

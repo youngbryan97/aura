@@ -111,7 +111,7 @@ def look_it_up_beside(guide: Any, *, task: str, ask: Callable[..., Awaitable[Any
     async def looked() -> None:
         from core.cognition.a_guide_to_a_place import COUNSEL
         from core.cognition.guidance_lifetime import publication_stamp
-        from core.cognition.what_this_place_is import ask_for_a_reading
+        from core.cognition.what_this_place_is import read_what_this_place_is
 
         stamp = publication_stamp()
         told = await what_is_said_of(guide.place)
@@ -123,8 +123,7 @@ def look_it_up_beside(guide: Any, *, task: str, ask: Callable[..., Awaitable[Any
         await _consulted_of(guide, task, told)
         logger.info("looked up %r: %s", guide.place,
                     [f"{getattr(t, 'source', '')}: {getattr(t, 'where', '')}" for t in told] or "nothing came back")
-        if ask is not None:
-            ask_for_a_reading(guide, ask, task=task, tell=tell)
+        read_what_this_place_is(guide, tell=tell)
 
     from core.cognition.guidance_lifetime import create_guidance_task, retire_when_closed
 

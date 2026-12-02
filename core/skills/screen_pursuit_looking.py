@@ -1119,16 +1119,15 @@ def _glance_at_where_she_is(guide: Any, says: str, task: str, tell: Any) -> None
     """A site or a program taken in at a glance, as a game handed to her reflexes is (core/perception/what_a_scene_is.py):
     its setting and what stands out in it, for the reading of what the place is. Where her reflexes are playing, they
     glance themselves."""
-    from core.cognition.what_this_place_is import ask_for_a_reading
+    from core.cognition.what_this_place_is import read_what_this_place_is
     from core.perception.what_a_scene_is import glance_beside
-    from core.rebuilding.her_model import ask_her_model
 
     from .screen_pursuit_as_it_happens import AS_IT_HAPPENS
 
     if AS_IT_HAPPENS.get() is not None:
         return
     glance_beside(_a_picture_of_what_is_in_front, guide, screen=says,
-                  then=lambda: ask_for_a_reading(guide, ask_her_model, task=task, tell=tell))
+                  then=lambda: read_what_this_place_is(guide, tell=tell))
 
 
 async def _a_picture_of_what_is_in_front() -> Any:

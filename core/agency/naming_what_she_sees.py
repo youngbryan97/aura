@@ -533,7 +533,7 @@ def _read_the_place(guide: Any, seeing: SeeingInPlay, hers: Any, at: float, ask:
     been seen as something, kept as who she is there over any reading. Who she is is put right aloud once a game: LIVE
     2026-10-10 play's guess went from one thing to another and back, and each change was said ("I'd taken myself for the
     letter, but what my keys move is the barrel", then the other way). A cursor she points with is not who she is."""
-    from core.cognition.what_this_place_is import ask_for_a_reading, played_shows_hers
+    from core.cognition.what_this_place_is import played_shows_hers, read_what_this_place_is
 
     kind = getattr(hers, "kind", None) if getattr(hers, "number", None) is not None else None
     if kind != seeing.hers_kind:
@@ -544,7 +544,7 @@ def _read_the_place(guide: Any, seeing: SeeingInPlay, hers: Any, at: float, ask:
     if said and not seeing.hers_shown:
         seeing.hers_shown = True
         tell(said, f"who I am: {said[:80]}")
-    ask_for_a_reading(guide, ask, task=" ".join(guide.goals[:1]), tell=lambda line: tell(line, f"what this place is: {line[:80]}"))
+    read_what_this_place_is(guide, tell=lambda line: tell(line, f"what this place is: {line[:80]}"))
 
 
 def _wonder_at(guide: Any, seeing: SeeingInPlay, what: str, odd: str, at: float, ask: Any) -> None:

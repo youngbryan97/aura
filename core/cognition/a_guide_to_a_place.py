@@ -32,6 +32,7 @@ Nothing here knows a place.
 from __future__ import annotations
 
 import contextvars
+import logging
 import re
 import time
 from collections.abc import Iterable
@@ -50,10 +51,12 @@ from core.cognition.what_she_notices import Notebook
 from core.cognition.what_things_are import WhatSheSees
 from core.cognition.what_this_place_is import WhatThisPlaceIs
 
+logger = logging.getLogger("Aura.AGuideToAPlace")
+
 __all__ = ["MODEL", "THE_GUIDE", "Guide", "carry_over", "confirmed_by", "guide_for", "guide_of", "heard_in_play", "the_guide"]
 
-#: Sources, most trusted first. What her own model knows of a place is the least sure of what is said of it: it may be
-#: of places like it, and it is never taken for how the place is worked (its controls), only for what it is for.
+#: Sources, most trusted first. What her own model says of a place is not one: since 1 December 2026 it is kept as what
+#: she thinks (Guide.unchecked), and MODEL only marks a guide kept before then with her model's words in it.
 SCREEN, TOLD, PAGE, COUNSEL, MODEL, PROGRAM = ("the screen", "its instructions", "its page", "what I looked up",
                                                "what I know of it", "its program")
 #: What its code was read to say (core/cognition/what_its_code_says.py) is what the place does: above all of them.
@@ -177,8 +180,6 @@ class Guide:
     #: name each thing she sees has been given, by the part it plays and what it looks like.
     names: dict[str, list[str]] = field(default_factory=dict)
     given: dict[tuple[str, str], str] = field(default_factory=dict)
-    #: Things her model supposed the place has, not the place's own words: never names for what she sees.
-    _supposed: set[str] = field(default_factory=set)
     #: What she notices there, and the theories it grew into (core/cognition/what_she_notices.py).
     notes: Notebook = field(default_factory=Notebook)
     #: What the things she sees there are, as they look, and who its characters are (core/cognition/what_things_are.py).
@@ -186,12 +187,6 @@ class Guide:
     #: What the place is: what it is about, who she is in it, what she works it with and by what, what she wants out of
     #: it, and what makes sense there (core/cognition/what_this_place_is.py).
     reading: WhatThisPlaceIs = field(default_factory=WhatThisPlaceIs)
-    #: What her own model supposed the place is for, until the place says it itself.
-    supposed_goal: str = ""
-    #: A player's manual of the place, as her model read it from the code of its program, as lines to reason with; and
-    #: the reading under way (core/cognition/reading_the_code.py).
-    from_its_code: list[str] = field(default_factory=list)
-    reading_the_code: Any = None
     #: Her plan from where things start to what she is there to do, the asking of it under way, and why it is to be
     #: made again (core/cognition/a_plan_to_an_end.py).
     plan: Any = None
@@ -231,9 +226,14 @@ class Guide:
     def take_in(self, source: str, said: str | Iterable[str], at: float | None = None, *,
                 passages: Iterable[str] | None = None) -> list[str]:
         """Writing from one source: its controls, goals, things, readouts and mechanics; what it changed, said.
-        ``passages`` are what its rules are read from, where its sentences are not: a screen's words read whole."""
+        ``passages`` are what its rules are read from, where its sentences are not: a screen's words read whole.
+
+        Her model's words are not taken in as the place's: what it says of a place is kept as what she thinks, unchecked
+        or checked by a source of hers (``unchecked``, ``checked_by_her_sources``), and sets nothing here."""
         from core.agency.mechanics_she_knows import changes_told, mechanics_in
 
+        if source == MODEL:
+            return []
         at = time.monotonic() if at is None else at
         lines = [said] if isinstance(said, str) else list(said)
         sentences = [s.strip() for line in lines for s in re.split(r"(?<=[.!?])\s+|\n|•", str(line or "")) if s and s.strip()]
@@ -244,22 +244,18 @@ class Guide:
         self.sources.add(source)
         text = " ".join(new)
         news: list[str] = []
-        if source != MODEL:
-            self._controls_from(new, source, at)
-            news += self._errands_from(new)
+        self._controls_from(new, source, at)
+        news += self._errands_from(new)
         goals_before = list(self.goals)
         self._goals_and_things_from(new)
-        if source != MODEL:
-            news += said_for_itself(self, [g for g in self.goals if g not in goals_before])
-            # Every passage the place shows is read for what it asks; one read before is understood at once, and the
-            # rest beside her work. What the place says it is for is read there too.
-            self.rules.hear(new if passages is None else passages)
-            news += rules_read(self, self.rules.in_order())
-            self.read_beside()
+        news += said_for_itself(self, [g for g in self.goals if g not in goals_before])
+        # Every passage the place shows is read for what it asks; one read before is understood at once, and the rest
+        # beside her work. What the place says it is for is read there too.
+        self.rules.hear(new if passages is None else passages)
+        news += rules_read(self, self.rules.in_order())
+        self.read_beside()
         self._sections_from(new)
-        if source != MODEL:
-            # Names come from the place's own words and what is said of it, never from what her model supposes.
-            self._names_from(new)
+        self._names_from(new)
         if source == SCREEN:
             # A label read off the screen with a value beside it; an instruction ("Watch your fuel") is not one.
             for label in new:
@@ -499,8 +495,7 @@ class Guide:
                  "Counsel: " + " ".join(self.strategy[:3]) if self.strategy else "",
                  "My model says, and a source of mine agrees: " + " | ".join(self.checked_by_her_sources[:2])
                  if self.checked_by_her_sources else "",
-                 "I think, unchecked (my model's word alone): " + " | ".join(self.unchecked[:2]) if self.unchecked else "",
-                 *(f"From its code — {line}" for line in self.from_its_code)]
+                 "I think, unchecked (my model's word alone): " + " | ".join(self.unchecked[:2]) if self.unchecked else ""]
         from core.agency.mechanics_she_knows import known
         from core.agency.the_craft_of_play import PRINCIPLES
 
@@ -609,8 +604,6 @@ class Guide:
             if name and name not in self.names.setdefault("me", []):
                 self.names["me"].append(name)
         for thing, stance in self.things.items():
-            if thing in self._supposed:
-                continue
             part = {"meet": "get", "avoid": "avoid", "shoot": "shoot"}.get(stance, "")
             name = _a_name(thing)
             if part and name and name not in self.names.setdefault(part, []):
@@ -644,36 +637,6 @@ class Guide:
                 if says.search(sentence) and sentence not in kept and not (controls and kept is not self.tips):
                     kept.append(sentence[:220])
                     del kept[:-6]
-
-    def take_in_what_i_know(self, manual: dict[str, Any], at: float | None = None) -> list[str]:
-        """What her own model knows of the place, as a manual's sections: kept as the least sure source, never as its
-        controls. The sections it filled that were empty, said."""
-        filled: list[str] = []
-        for part, kept in (("goal", self.goals), ("win", self.win), ("lose", self.lose)):
-            said = " ".join(str(manual.get(part) or "").split())
-            if said and said.lower() not in ("unknown", "none", "n/a"):
-                filled += [part] if not kept else []
-                kept.append(said[:220])
-                self.supposed_goal = said[:220] if part == "goal" else self.supposed_goal
-        for part, stance in (("get", "meet"), ("avoid", "avoid")):
-            for thing in manual.get(part) or []:
-                thing = " ".join(str(thing).lower().split())[:40]
-                if thing and thing not in self.things and thing not in ("unknown", "none"):
-                    self.things[thing] = stance
-                    self._supposed.add(thing)
-                    filled.append(part)
-        tips = [" ".join(str(t).split())[:220] for t in manual.get("tips") or [] if str(t).strip()]
-        if tips:
-            filled += ["tips"] if not self.tips else []
-            self.tips += [t for t in tips if t not in self.tips]
-            del self.tips[:-8]
-        if self.seen.take_in_cast(manual.get("who") or []):
-            filled.append("who")
-        self.sources.add(MODEL)
-        how = " ".join(str(manual.get("how") or "").split())
-        if how:
-            self.take_in(MODEL, how, at)
-        return list(dict.fromkeys(filled))
 
     def _know(self, name: str, evidence: list[str], source: str, at: float, *, late: bool = False) -> list[str]:
         known = self.mechanics.get(name)
@@ -738,7 +701,8 @@ class Guide:
                 # What the place's own words said to do, her plan, and the ways that would not open: known on the next
                 # visit before anything is read again.
                 "rules_heard": self.rules.heard[-40:], "plan": plan_as_memory(self.plan),
-                "locks": locks_as_memory(self.locks), "board": dict(self.board)}
+                "locks": locks_as_memory(self.locks), "board": dict(self.board),
+                "checked_by_her_sources": self.checked_by_her_sources[:4], "unchecked": self.unchecked[:4]}
 
     @classmethod
     def from_memory(cls, held: Any, place: str = "") -> Guide:
@@ -768,6 +732,10 @@ class Guide:
         guide.plan = plan_from_memory(held.get("plan"))
         guide.locks = locks_from_memory(held.get("locks"))
         guide.board = dict(held.get("board") or {})
+        guide.checked_by_her_sources = [str(x) for x in held.get("checked_by_her_sources") or []][:4]
+        guide.unchecked = [str(x) for x in held.get("unchecked") or []][:4]
+        if MODEL in guide.sources:
+            _what_her_model_filled_in_left(guide)
         return guide
 
 
@@ -838,38 +806,64 @@ _SAID_ELSEWHERE = frozenset({"steering", "menus", "information shown", "decorati
 
 
 def rules_read(guide: Guide, frames: list[Frame]) -> list[str]:
-    """What the rules as read change in the guide: a sentence read as saying what the place is for is its goal, ahead
-    of what her model supposed. What to say of it."""
+    """What the rules as read change in the guide: a sentence read as saying what the place is for is its goal, first;
+    and what the place is, read again from what its words now ask. What to say of it."""
     # What a place is for is something to do: a passage read as only to be read (a page's help, its notices) is not it.
     # LIVE 2026-10-10 an archive page's "Game won't load / Black screen / No sound" was said to be what a game was for.
+    from core.cognition.what_this_place_is import read_what_this_place_is
+
     said_for = list(dict.fromkeys(f.goal() for f in frames if f.is_what_it_is_for and f.act not in (READ, NOTHING)
                                   and f.goal() not in guide.goals))
-    if not said_for:
-        return []
-    guide.goals[:0] = said_for
-    del guide.goals[8:]
-    return said_for_itself(guide, said_for)
+    news: list[str] = []
+    if said_for:
+        guide.goals[:0] = said_for
+        del guide.goals[8:]
+        news += said_for_itself(guide, said_for)
+    # What the place is, read again from what its words now ask (core/cognition/what_this_place_is.py).
+    read = read_what_this_place_is(guide)
+    return [*news, *([read] if read else [])]
 
 
 def said_for_itself(guide: Guide, goals: list[str]) -> list[str]:
-    """What the place says itself it is for, put ahead of what her model supposed and into the reading of what the
-    place is (as the place's own word); where it parts from what her model supposed, said once. LIVE 2026-10-10
-    her model took a game of traps built from devices for a side-scroller, and said so, and the game's own words
-    that she was to build a trap to a cage changed nothing she said."""
+    """What the place says itself it is for, into the reading of what the place is (as the place's own word). What she
+    thought of it unchecked, on her model's word (``unchecked``), is put aside where the place's word parts from it, and
+    that is said once: LIVE 2026-10-10 her model took a game of traps built from devices for a side-scroller, and said
+    so, and the game's own words that she was to build a trap to a cage changed nothing she said."""
     from core.cognition.what_this_place_is import SAID, Reading, _alike_said
 
     if not goals:
         return []
     guide.reading.take(Reading(doing=goals[0], rests_on=SAID))
-    supposed = guide.supposed_goal
-    if not supposed or supposed not in guide.goals:
+    parted = [thought for thought in guide.unchecked if not _alike_said(thought, goals[0])]
+    if not parted:
         return []
-    guide.goals.remove(supposed)
-    guide.goals.append(supposed)
-    if _alike_said(supposed, goals[0]):
-        return []
-    guide.supposed_goal = ""
+    guide.unchecked = [thought for thought in guide.unchecked if thought not in parted]
     return [f"It says itself what it's for: {_short(goals[0])} That isn't what I'd thought, so I'm going by it."]
+
+
+def _what_her_model_filled_in_left(guide: Guide) -> None:
+    """A guide kept before 1 December 2026 with what her model said of the place taken in as the place's own words: its
+    goals, and things to get or keep clear of ("hesitation", "leaving your back row exposed"). What no passage the place
+    showed bears out is left: a goal is kept as what she thinks, unchecked, and a thing is let go. Kept, her model would
+    go on deciding what she plays for. Once done, the guide is no longer marked as holding her model's words."""
+    from core.cognition.what_this_place_is import _words
+
+    heard = [_words(passage) for passage in guide.rules.heard]
+
+    def borne_out(said: str) -> bool:
+        words = _words(said)
+        return bool(words) and any(words <= passage for passage in heard)
+
+    left_goals = [goal for goal in guide.goals if not borne_out(goal)]
+    left_things = [thing for thing in guide.things if not borne_out(thing)]
+    guide.goals = [goal for goal in guide.goals if goal not in left_goals]
+    for thing in left_things:
+        del guide.things[thing]
+    guide.unchecked = list(dict.fromkeys([*guide.unchecked, *left_goals]))[:4]
+    guide.sources.discard(MODEL)
+    if left_goals or left_things:
+        logger.info("what her model said of %s, kept as the place's word, was left: goals %s, things %s", guide.place,
+                    [g[:80] for g in left_goals], left_things)
 
 
 #: What an end screen says of itself, which says nothing of how a round came to end there.
@@ -1077,6 +1071,30 @@ def crafts_of(guide: Any, most: int = 3) -> list[Any]:
     said = " ".join([*getattr(guide, "_read", ()), *guide.goals, *guide.win, *guide.lose, *guide.tips, *guide.things,
                      *(f"{c.key} {c.act}" for c in guide.controls.values())])
     return crafts_for(said, [n for n in guide.mechanics if guide.in_play(n)], most=most)
+
+
+def _registered_to_be_read_again() -> None:
+    """How a guide kept in a world's record is read again (core/runtime/what_she_learned_still_holds.py): what play
+    showed of the place, a reading made from its words, and its controls each read back as they were kept. A reading
+    her model made before 1 December 2026 is left behind on purpose, and is no finding."""
+    from core.cognition.what_this_place_is import READ_FROM
+    from core.runtime.what_she_learned_still_holds import replays
+
+    @replays("reading")
+    def _what_no_longer_holds_of_a_guide(_world: str, record: dict[str, Any]) -> list[str]:
+        guide = Guide.from_memory(record)
+        kept = record.get("reading") or {}
+        wrong = []
+        if dict(kept.get("shown") or {}) != guide.reading.shown:
+            wrong.append(f"what play showed of it was kept as {kept.get('shown')} and reads back as {guide.reading.shown}")
+        if kept.get("read_from") == READ_FROM and kept.get("now") and guide.reading.now is None:
+            wrong.append("its reading, made from its words, reads back as nothing")
+        if len(record.get("controls") or {}) != len(guide.controls):
+            wrong.append(f"{len(record.get('controls') or {})} controls were kept and {len(guide.controls)} read back")
+        return wrong
+
+
+_registered_to_be_read_again()
 
 
 def guide_of(keep: dict[str, Any], place: str = "") -> Guide:

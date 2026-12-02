@@ -104,7 +104,7 @@ class ProgramRead:
     kind: str = ""
     #: The mechanics its text showed, where it was read before and only that was kept.
     mechanics_found: list[str] = field(default_factory=list)
-    #: Its code as statements, as written (core/cognition/reading_the_code.py reads it for how the thing is played).
+    #: Its code as statements, as written (core/perception/how_a_program_plays.py reads it for how the thing is played).
     code: list[str] = field(default_factory=list)
     #: What its code says of how it is played, read from its statements (core/perception/how_a_program_plays.py).
     plays: Any = None

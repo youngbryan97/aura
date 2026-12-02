@@ -1,6 +1,5 @@
 """A parsed body control retains its source when a lower-priority reading arrives."""
 from core.cognition.a_guide_to_a_place import PROGRAM, SCREEN, Guide
-from core.cognition.reading_the_code import take_in_the_code
 from core.cognition.what_its_code_says import CODE
 from core.perception.how_a_program_plays import AKey, HowItPlays
 from core.perception.reading_a_program import ProgramRead
@@ -14,9 +13,9 @@ def guide_with_a_parsed_body_control():
     return guide
 
 
-def test_a_model_reading_cannot_overwrite_a_parsed_body_control():
+def test_a_reading_at_the_program_s_standing_cannot_overwrite_a_parsed_body_control():
     guide = guide_with_a_parsed_body_control()
-    take_in_the_code(guide, {'controls': [{'control': 'J', 'does': 'jump'}]})
+    guide.take_in(PROGRAM, ['J to jump'], at=2.)
     assert guide.controls['j'].source == CODE and guide.controls['j'].act == 'move'
     assert guide.keys_for_play() == ['j']
 
