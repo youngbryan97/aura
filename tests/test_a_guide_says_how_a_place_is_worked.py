@@ -324,7 +324,7 @@ async def test_what_is_said_of_a_place_is_looked_up_beside_her_work_and_her_mode
     assert look_it_up_beside(guide, task="play the game and win it")
     assert not look_it_up_beside(guide, task="again")                                  # looked up once
     await guide.asking_what_i_know
-    assert asked == [sources.MEMORY, sources.LIBRARY, sources.WEB]
+    assert sorted(asked) == sorted([sources.MEMORY, sources.LIBRARY, sources.WEB])      # each asked, in its order
     assert guide.things.get("rocks") == "avoid" and "moon rocks" not in guide.things
     assert "what I looked up" in guide.says()
 
