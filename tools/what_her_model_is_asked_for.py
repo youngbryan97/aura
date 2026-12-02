@@ -90,6 +90,11 @@ REVIEWED: dict[str, tuple[str, str]] = {
         "The model supplies candidate prose. The source comparison decides its evidence status.",
         "tests/test_her_model_is_asked_last_as_a_consultant.py",
     ),
+    "core/phases/kept_procedures_in_a_turn.py:_restated_as": (
+        "The model writes the request in a kept kind's form. Her own check (kinds_by_meaning.restates) decides whether "
+        "that writing is the problem asked, and the kind's kept procedure computes the answer.",
+        "tests/test_kinds_by_meaning.py",
+    ),
 }
 
 _NUMBERS = {"float", "int", "Decimal"}
