@@ -19,6 +19,23 @@ __all__ = ["her_reading", "her_reading_chose"]
 _CHOSE: contextvars.ContextVar[tuple[str, str]] = contextvars.ContextVar("aura_her_reading_chose", default=("", ""))
 
 
+def _foreground_instruction(text: str) -> str:
+    """Read the instruction with quoted and fenced material removed."""
+    from core.conversation.request_coverage import markdown_fences
+    from core.language.typography import quotation_spans
+    from core.runtime.structured_input import extract_supplied_material
+
+    instruction = text
+    for fence in reversed(markdown_fences(text)):
+        instruction = instruction[:fence.start] + "\n" + instruction[fence.end:]
+    supplied = extract_supplied_material(instruction)
+    if supplied.has_material:
+        instruction = supplied.instruction_text
+    for start, end in reversed(quotation_spans(instruction)):
+        instruction = instruction[:start] + " " + instruction[end:]
+    return instruction
+
+
 async def her_reading(text: str, required: list[str], ceiling: str, scopes: Any) -> tuple[list[str], str, Any]:
     """Resolve a capability within the caller's effect contract."""
     from core.brain.requests_by_meaning import meant_capability
@@ -27,7 +44,8 @@ async def her_reading(text: str, required: list[str], ceiling: str, scopes: Any)
     from core.skills.catalog_policy import effect_scope_of
 
     _CHOSE.set(("", ""))
-    if not await asyncio.to_thread(the_acts_asked_of_her, text):
+    instruction = _foreground_instruction(text)
+    if not await asyncio.to_thread(the_acts_asked_of_her, instruction):
         return required, ceiling, scopes
 
     engine = ServiceContainer.get("capability_engine", default=None)
@@ -36,7 +54,7 @@ async def her_reading(text: str, required: list[str], ceiling: str, scopes: Any)
         if getattr(meta, "enabled", True)
         and not getattr(getattr(meta, "skill_class", None), "answers_in_words", False)
     }
-    meant = await asyncio.to_thread(meant_capability, text, skills)
+    meant = await asyncio.to_thread(meant_capability, instruction, skills)
     if meant not in skills:
         return required, ceiling, scopes
     if effect_scope_of(meant, skills[meant]) not in scopes:
