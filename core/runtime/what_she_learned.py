@@ -30,7 +30,8 @@ from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_lock
 from core.verify import invariant
 
-__all__ = ["forget", "kept_worlds", "named", "recall", "remember", "validate_indexed_state", "TRUST_CARRIED_OVER"]
+__all__ = ["as_it_held", "as_it_held_beside", "forget", "keep_as_it_held", "kept_worlds", "named",
+           "put_back_as_it_held", "recall", "remember", "validate_indexed_state", "TRUST_CARRIED_OVER"]
 
 logger = logging.getLogger("Aura.WhatSheLearned")
 
@@ -720,3 +721,103 @@ def forget(world: str) -> bool:
             exc,
         )
         return False
+
+
+#: Beside her records: a copy of each as it was when it last held up against what it was learned from
+#: (``keep_as_it_held``), and each as it stood when it was put back to that copy (``put_back_as_it_held``).
+_HELD = "as-it-last-held"
+_PUT_ASIDE = "as-it-was-when-put-back"
+
+
+def _files_of(directory: Path, world: str) -> dict[str, Path]:
+    """Every file of what is kept of ``world`` in ``directory``, by name: its record and what is kept beside it."""
+    key = named(world)
+    try:
+        return {path.name: path for path in directory.glob(f"{key}.*")
+                if path.is_file() and re.fullmatch(rf"{re.escape(key)}\.[a-z0-9-]+", path.name)}
+    # not a failure: a folder that cannot be listed holds nothing to copy.
+    except OSError:
+        return {}
+
+
+def _written_whole(directory: Path, world: str, files: dict[str, bytes]) -> None:
+    """``files`` written into ``directory`` as one, and every other file of ``world`` there let go."""
+    from core.runtime.file_write_gateway import FileWriteBatchEntry, get_file_write_gateway
+
+    gateway = get_file_write_gateway()
+    gateway.ensure_directory(directory, source="what_she_learned")
+    gateway.write_bytes_batch([FileWriteBatchEntry(directory / name, payload) for name, payload in files.items()],
+                              source="what_she_learned")
+    for name, path in _files_of(directory, world).items():
+        if name not in files:
+            gateway.delete_file(path, source="what_she_learned")
+
+
+def keep_as_it_held(world: str) -> bool:
+    """A copy of all she keeps of ``world``, its record and everything kept beside it, as the version to go back to:
+    for a caller that has checked the record against what it was learned from and found that it holds. The copy kept
+    before is replaced whole. Off the event loop: the copy runs to megabytes."""
+    from core.governance_context import local_internal_governed_scope
+
+    with _CHANGING:
+        files = _files_of(_kept_in(), world)
+        if f"{named(world)}.json" not in files:
+            return False
+        try:
+            with local_internal_governed_scope("what_she_learned.keep_as_it_held", domain="state_mutation",
+                                               constraints={"world": named(world)}):
+                _written_whole(_kept_in() / _HELD, world, {name: path.read_bytes() for name, path in files.items()})
+            return True
+        except Exception as exc:  # noqa: BLE001 - a copy not kept leaves the one before it to go back to
+            record_degradation("what_she_learned", exc, severity="info",
+                               action=f"kept {named(world)!r} without a new copy to go back to")
+            return False
+
+
+def as_it_held(world: str) -> dict[str, Any]:
+    """The record of ``world`` as it was when it was last kept as it held; empty where it never was."""
+    try:
+        held = json.loads((_kept_in() / _HELD / f"{named(world)}.json").read_text())
+    # not a failure: a record never kept as it held has no copy to read.
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(held, dict):
+        return {}
+    held.pop("_kept_for", None)
+    return held
+
+
+def as_it_held_beside(world: str, what: str) -> bytes | None:
+    """What was kept beside the record of ``world`` under ``what`` when it was last kept as it held, or None."""
+    if not re.fullmatch(r"[a-z0-9-]+", what or ""):
+        return None
+    try:
+        return (_kept_in() / _HELD / f"{named(world)}.{what}").read_bytes()
+    # not a failure: nothing kept beside the copy is what a record kept without it has.
+    except OSError:
+        return None
+
+
+def put_back_as_it_held(world: str) -> bool:
+    """All she keeps of ``world`` put back as it was when it was last kept as it held. What it held when put back is
+    moved aside whole, for whoever has to find out why, and a file the copy does not have goes with it. False where
+    there is no copy to go back to, or it could not be put back. Off the event loop."""
+    from core.governance_context import local_internal_governed_scope
+
+    with _CHANGING:
+        held = _files_of(_kept_in() / _HELD, world)
+        if f"{named(world)}.json" not in held:
+            return False
+        try:
+            with local_internal_governed_scope("what_she_learned.put_back_as_it_held", domain="state_mutation",
+                                               constraints={"world": named(world)}):
+                now = _files_of(_kept_in(), world)
+                if now:
+                    _written_whole(_kept_in() / _PUT_ASIDE, world,
+                                   {name: path.read_bytes() for name, path in now.items()})
+                _written_whole(_kept_in(), world, {name: path.read_bytes() for name, path in held.items()})
+            return True
+        except Exception as exc:  # noqa: BLE001 - reported, and the record is left as it stood
+            record_degradation("what_she_learned", exc, severity="warning",
+                               action=f"left {named(world)!r} as it stood, not put back as it last held")
+            return False

@@ -120,8 +120,6 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         keep["board_refused_with_words"] = words
         return None
     keep["board_looked_for_at"] = now
-    import asyncio
-
     window = await asyncio.to_thread(window_server.window_of, target_app)
     if window is None:
         return None
@@ -288,8 +286,14 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     if rehearsal_now is not None:
         keep["pieces_rehearsal"] = rehearsal_now
     # Off the loop: what she gathered beside the record runs to megabytes.
-    await asyncio.to_thread(_keep_what_she_learned, target_app, seat.looks, learned_now, rehearsal_now,
-                            went_wrong_now, they_answered_now, held_now)
+    if await asyncio.to_thread(_keep_what_she_learned, target_app, seat.looks, learned_now, rehearsal_now,
+                               went_wrong_now, they_answered_now, held_now):
+        # Her record went back as it last held: what this game left her in hand goes with it, and the next game here
+        # begins from the record.
+        for name in ("pieces_learned", "pieces_rehearsal", "pieces_went_wrong", "pieces_they_answered", "pieces_held"):
+            keep.pop(name, None)
+        _SUSPENDED_GAMES.pop(app_key, None)
+        came["her_record_put_back"] = True
     if came.get("moves") or came.get("theirs"):
         # What the goal asked has begun: the settings set for it are told what they came to.
         from .screen_pursuit_a_setting import what_was_asked_began
@@ -310,7 +314,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     put_away = FOR_HER_PRACTICE.get() and came.get("ended") == "out of time"
     if put_away:
         _SUSPENDED_GAMES.pop(app_key, None)
-    elif came.get("ended") not in GAME_OVER and playing.session.in_progress:
+    elif came.get("ended") not in GAME_OVER and playing.session.in_progress and not came.get("her_record_put_back"):
         came["resume_target"] = target_app
     if came.get("ended") in GAME_OVER or put_away:
         # Finished, she closes what she opened for it, as a person puts a game away.
@@ -621,17 +625,112 @@ def _what_no_longer_holds_of_the_positions_she_looked_at_longer(world: str, _rec
     return wrong
 
 
+#: How seldom rules of hers that learned soundly look as much worse than they last held as rules put back do: once in a
+#: thousand games. Putting her record back loses what a game taught it; keeping a record that broke loses every game
+#: after it. Measured 2 December 2026, on the chance a sign test gives (core/agency/what_the_game_showed.py, Compared):
+#: over 144 games of rules learning soundly from nothing, the least was 0.016; rules that fell, learning a take in
+#: passing as a move to an empty square, 2e-37; her record read under shifted names on 1 December, 3e-50.
+SOUND_LOOKS_AS_WORSE_AT_MOST = 1e-3
+
+
+def _her_rules_as_they_last_held(target_app: str) -> Any:
+    """Her rules of this board as they were when her record of it last held up against what the game had shown, read
+    back as a game begins with them; where her record was never kept as it held, as her record holds them now, which
+    is as the last game left them. None where neither holds any."""
+    from core.agency.how_the_pieces_move import HowThePiecesMove
+    from core.agency.what_the_game_showed import WhatTheGameShowed
+    from core.runtime.what_she_learned import as_it_held, as_it_held_beside, recall, recall_beside
+
+    record = _her_record(target_app)
+    held = as_it_held(record)
+    rules_held = (held or recall(record)).get("rules")
+    if not rules_held:
+        return None
+    rules = HowThePiecesMove.from_memory(rules_held)
+    if rules is None:
+        return None
+    rules.shown = WhatTheGameShowed.from_bytes(as_it_held_beside(record, _SHOWN) if held else
+                                               recall_beside(record, _SHOWN))
+    rules.withheld_takes_read_again()
+    rules.withheld_moves_read_again()
+    rules.refusals_read_again()
+    return rules
+
+
+def _against_how_they_last_held(target_app: str, learned: Any) -> Any:
+    """Her rules as this game leaves them and as they last held, each checked against the answers the game has shown
+    that both can be checked against (core/agency/what_the_game_showed.py, Compared). None where there is nothing to
+    check one against the other on, and where her rules are as they last held: practice between games keeps her record
+    after every round with the rules it read back."""
+    from core.runtime.what_she_learned import as_it_held, recall
+
+    shown = getattr(learned, "shown", None)
+    if shown is None or not (shown.offers or shown.refusals):
+        return None
+    record = _her_record(target_app)
+    if json.loads(json.dumps(learned.as_memory())) == (as_it_held(record) or recall(record)).get("rules"):
+        return None
+    before = _her_rules_as_they_last_held(target_app)
+    if before is None:
+        return None
+    compared = shown.compared(learned.family(), before.family())
+    return compared if compared.newer.answers else None
+
+
 def _keep_what_she_learned(target_app: str, looks: Any, learned: Any, rehearsal: Any, went_wrong: Any = None,
-                           they_answered: Any = None, held: Any = None) -> None:
+                           they_answered: Any = None, held: Any = None) -> bool:
+    """What she learned of this board this game, kept with her record of it; True where it was not kept, because her
+    rules as this game leaves them hold up worse against what the game has shown than they did when her record last
+    held, and her record was put back as it was then.
+
+    Her rules are her model of what the game allows, and the game's answers are the evidence they are learned from. A
+    model that agrees with less of that evidence than it did, by more than chance explains, did not learn: it broke.
+    LIVE 1 December 2026 the kinds on her board were read under new names (core/perception/pieces_by_their_look.py),
+    and her rules, worth and start were kept under the shifted names. Her end-of-game check saw it, 15 disagreeing
+    squares over 772 answers at one game's end, 298 at the next and 969 over 906 later, and nothing acted on it: she
+    lost every game until the record was put back by hand. Checked on the same answers, the shifted rules are the worse
+    at 171 and the better at one. The two versions are compared on the answers both can be checked against, so neither
+    is counted for a board it cannot read. Her whole record goes back, not her rules alone: what she judged each kind
+    worth, her looks and her start are kept under the same names."""
     from dataclasses import asdict
 
     from core.agency.what_a_kind_is_worth import RESULTS
     from core.cognition.when_more_thought_changes_the_answer import settled
-    from core.runtime.what_she_learned import recall, recall_beside, remember, remember_beside
+    from core.runtime.what_she_learned import (
+        as_it_held,
+        keep_as_it_held,
+        put_back_as_it_held,
+        recall,
+        recall_beside,
+        remember,
+        remember_beside,
+    )
 
     # How often another depth changed her answer in the searches of this game: the curve she spends a soft time by is
     # fitted again on them, and kept.
     settled()
+    compared = _against_how_they_last_held(target_app, learned) if learned is not None else None
+    if compared is not None:
+        chance = compared.chance_alike()
+        wrong_now = compared.newer.missing + compared.newer.spurious
+        wrong_then = compared.older.missing + compared.older.spurious
+        logger.info("her rules of %r against how they last held: %d square(s) wrong over %d answers, %d then; worse at "
+                    "%d answers, better at %d (chance %.3g)", target_app, wrong_now, compared.newer.answers, wrong_then,
+                    compared.worse, compared.better, chance)
+        if chance < SOUND_LOOKS_AS_WORSE_AT_MOST:
+            from core.runtime.errors import record_degradation
+
+            logger.warning("her rules of %r as this game leaves them are worse than when her record last held, at %d "
+                           "answers to %d, more than chance explains: her record goes back as it last held",
+                           target_app, compared.worse, compared.better)
+            record_degradation("screen_pursuit", RuntimeError(
+                f"her rules of {target_app!r} are worse than when her record last held at {compared.worse} of the "
+                f"game's answers and better at {compared.better} (chance {chance:.3g})"), severity="warning",
+                action="put her record back as it last held")
+            if not put_back_as_it_held(_her_record(target_app)) and not as_it_held(_her_record(target_app)):
+                # Never kept as it held: her record as the last game left it stands, and is the copy from now on.
+                keep_as_it_held(_her_record(target_app))
+            return True
     # What this run has nothing new of stays as it was kept: a record is written whole, and a run with no rehearsal in
     # hand (a board not yet taking moves) wrote hers without what she had measured each kind to be worth. LIVE 25
     # November 2026 her record had lost the worth 136 rounds had earned her, and she played on the first guess, which
@@ -695,7 +794,11 @@ def _keep_what_she_learned(target_app: str, looks: Any, learned: Any, rehearsal:
         # A rehearsal begun again has earned nothing, and the weights kept stand until it does; her points against the
         # world's other player are the world's, and are kept whatever her weights have earned.
         record["worth"] = {**record["worth"], "results_vary": dict(rehearsal.results_vary)}
-    remember(_her_record(target_app), record)
+    if remember(_her_record(target_app), record) and (compared is not None or not as_it_held(_her_record(target_app))):
+        # Checked and holding, or never kept as it held: the version to go back to from now on. A round of practice
+        # keeps her rules as they were and is not copied: what it changed since a game is lost if her record goes back.
+        keep_as_it_held(_her_record(target_app))
+    return False
 
 
 def _borrowed_from_a_board_like_it(target_app: str, start: dict, rows: int, columns: int,

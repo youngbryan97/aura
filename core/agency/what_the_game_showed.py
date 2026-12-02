@@ -18,12 +18,14 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from dataclasses import dataclass, field
+from fractions import Fraction
 from typing import Any
 
 logger = logging.getLogger("Aura.WhatTheGameShowed")
 
-__all__ = ["KEPT_AT_MOST", "Checked", "WhatTheGameShowed", "offered_where_it_began"]
+__all__ = ["KEPT_AT_MOST", "Checked", "Compared", "WhatTheGameShowed", "offered_where_it_began"]
 
 #: Answers kept at most, the latest: each is a whole situation written out.
 KEPT_AT_MOST = 800
@@ -55,6 +57,8 @@ class Checked:
     by_kind: dict[str, int] = field(default_factory=dict)
     #: A few of the situations, for whoever has to find out why.
     examples: list[dict[str, Any]] = field(default_factory=list)
+    #: Squares wrong at each answer checked, in the order the answers are kept.
+    each: list[int] = field(default_factory=list, repr=False)
 
     def says(self) -> str:
         if not self.answers:
@@ -68,6 +72,26 @@ class Checked:
     def as_dict(self) -> dict[str, Any]:
         return {"answers": self.answers, "missing": self.missing, "spurious": self.spurious,
                 "by_kind": dict(self.by_kind)}
+
+
+@dataclass
+class Compared:
+    """Two versions of her rules checked on the same answers: each one's account, and at how many answers the newer
+    gets more squares wrong than the older, and at how many fewer."""
+
+    newer: Checked
+    older: Checked
+    worse: int = 0
+    better: int = 0
+
+    def chance_alike(self) -> float:
+        """The chance of the newer rules being the worse at as many of the answers the two disagree on as they are,
+        were each version as likely as the other to be the worse at any one of them: the exact one-sided sign test.
+        Small, the newer rules are worse than chance explains; near one, they are no worse."""
+        disagree = self.worse + self.better
+        if not disagree:
+            return 1.0
+        return float(Fraction(sum(math.comb(disagree, k) for k in range(self.worse, disagree + 1)), 2 ** disagree))
 
 
 def _held_by(family: Any, position: Any) -> bool:
@@ -93,12 +117,15 @@ class WhatTheGameShowed:
         self.refusals.append({"at": _written(position), "from": list(move.start), "to": list(move.end)})
         del self.refusals[:-KEPT_AT_MOST]
 
-    def checked(self, family: Any) -> Checked:
+    def checked(self, family: Any, also_held_by: Any = None) -> Checked:
         """Her rules, as ``family``, against every answer kept. An offer is read as the act it stands for before it is
         checked: a game may offer a crossing as its partner's square, and the learner reads that square as the crossing
         (how_the_pieces_move), so the checker does too. Read as squares, a crossing offered by its partner's square
         was two disagreements, one square missing and one spurious, about a move her rules and the game agree on
-        (suggestions of 23 November 2026)."""
+        (suggestions of 23 November 2026).
+
+        Given ``also_held_by``, other rules of hers, only the answers both can be checked against are: two versions of
+        her rules are compared on the same answers, and neither is credited for passing over a board it cannot read."""
         from core.agency.pieces_by_their_kind import _possible, moves
 
         found = Checked()
@@ -114,7 +141,7 @@ class WhatTheGameShowed:
             # up on a game's setup board were counted as six disagreements.
             if start not in position.cells or position.cells[start][0] != position.turn or not answer["to"]:
                 continue
-            if not _held_by(family, position):
+            if not _held_by(family, position) or (also_held_by is not None and not _held_by(also_held_by, position)):
                 continue
             kind = position.cells[start][1]
             # Each partner's square her rules have the piece crossing with, read as the square the crossing ends on.
@@ -126,6 +153,7 @@ class WhatTheGameShowed:
             found.answers += 1
             found.missing += len(missing)
             found.spurious += len(spurious)
+            found.each.append(len(missing) + len(spurious))
             if missing or spurious:
                 found.by_kind[kind] = found.by_kind.get(kind, 0) + len(missing) + len(spurious)
                 if len(found.examples) < 5:
@@ -140,12 +168,23 @@ class WhatTheGameShowed:
             start, end = tuple(answer["from"]), tuple(answer["to"])
             if start not in position.cells or not _held_by(family, position):
                 continue
+            if also_held_by is not None and not _held_by(also_held_by, position):
+                continue
             found.answers += 1
-            if any(m.start == start and m.end == end for m in moves(family, position)):
+            allowed = any(m.start == start and m.end == end for m in moves(family, position))
+            found.each.append(int(allowed))
+            if allowed:
                 found.spurious += 1
                 kind = position.cells[start][1]
                 found.by_kind[kind] = found.by_kind.get(kind, 0) + 1
         return found
+
+    def compared(self, newer: Any, older: Any) -> Compared:
+        """Two versions of her rules, ``newer`` and ``older``, each checked against the answers both can be checked
+        against, answer by answer."""
+        now, then = self.checked(newer, also_held_by=older), self.checked(older, also_held_by=newer)
+        pairs = list(zip(now.each, then.each, strict=True))
+        return Compared(newer=now, older=then, worse=sum(a > b for a, b in pairs), better=sum(a < b for a, b in pairs))
 
     def as_bytes(self) -> bytes:
         return json.dumps({"offers": self.offers, "refusals": self.refusals}, separators=(",", ":")).encode()
