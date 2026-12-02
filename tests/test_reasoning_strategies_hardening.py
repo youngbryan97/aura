@@ -78,18 +78,6 @@ async def test_tree_of_thought_failure_falls_back_to_legacy_strategy():
 
 
 @pytest.mark.asyncio
-async def test_confidence_estimation_failure_returns_neutral_floor():
-    async def generate(prompt, **_kwargs):
-        if prompt:
-            raise RuntimeError("confidence backend offline")
-        return ""
-
-    strategies = ReasoningStrategies(generate)
-
-    assert await strategies.estimate_confidence("question", "answer") == 0.5
-
-
-@pytest.mark.asyncio
 async def test_tool_augmented_degradation_does_not_mask_reasoning(monkeypatch):
     from core.brain import tool_augmented_reasoning
 

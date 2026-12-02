@@ -1002,55 +1002,6 @@ class ReasoningStrategies:
 
     # ── Post-Processing Utilities ─────────────────────────────────────
 
-    async def estimate_confidence(self, question: str, answer: str, **kwargs) -> float:
-        """Estimate confidence in an answer (0-1)."""
-        prompt = (
-            f"On a scale of 0.0 to 1.0, how confident should I be in this answer?\n\n"
-            f"Question: {question}\n"
-            f"Answer: {answer}\n\n"
-            f"Respond with ONLY a number between 0.0 and 1.0."
-        )
-        response = await self._generate_text(prompt, **kwargs)
-        match = re.search(r'(0\.\d+|1\.0|0|1)', response)
-        if match:
-            return float(match.group(1))
-        return 0.5
-
-    async def verify_tool_output(self, task: str, tool_output: str, **kwargs) -> dict[str, Any]:
-        """Verify whether a tool's output actually solved the task."""
-        prompt = (
-            f"Task: {task}\n\n"
-            f"Tool output:\n{tool_output}\n\n"
-            f"Did the tool successfully accomplish the task?\n"
-            f"Answer with:\n"
-            f"- SUCCESS: <brief explanation> if the task was solved\n"
-            f"- PARTIAL: <what's missing> if partially solved\n"
-            f"- FAILURE: <what went wrong> if it failed"
-        )
-        
-        response = await self._generate_text(prompt, **kwargs)
-        if not response:
-            return {
-                "status": "failure",
-                "explanation": "Tool verification could not be completed by the reasoning backend.",
-                "should_retry": True,
-                "degraded": True,
-            }
-        response_upper = response.upper()
-        
-        if "SUCCESS" in response_upper:
-            status = "success"
-        elif "PARTIAL" in response_upper:
-            status = "partial"
-        else:
-            status = "failure"
-        
-        return {
-            "status": status,
-            "explanation": response,
-            "should_retry": status != "success"
-        }
-
     async def compress_context(self, history: str, max_tokens: int = 2000, **kwargs) -> str:
         """Compress a long conversation history while preserving key facts."""
         prompt = (
