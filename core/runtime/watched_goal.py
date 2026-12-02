@@ -478,9 +478,11 @@ def _value_named_in(text: str, *, skipping: str = "") -> str:
 
 
 def _named_app(text: str) -> str:
-    lowered = text.lower()
+    installed = _installed_destination(text)
+    if installed:
+        return installed
     for browser in BROWSERS:
-        if browser in lowered:
+        if names_any(text, (browser,)):
             return {
                 "chrome": "Google Chrome",
                 "safari": "Safari",
@@ -714,7 +716,7 @@ def _letters_of(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", str(name or "").lower())
 
 
-def _an_application_here(said: str, *, only_chosen: bool = False) -> str:
+def _an_application_here(said: str, *, only_chosen: bool = False, at_start: bool = False) -> str:
     """The installed application this names, or nothing.
 
     Asked of the machine rather than of a list. A phrase may carry words
@@ -733,11 +735,15 @@ def _an_application_here(said: str, *, only_chosen: bool = False) -> str:
     called_it_an_app = bool(
         re.search(r"\b(?:app|application|game)\b", spoken, re.IGNORECASE)
     )
-    words = [
-        one
-        for one in re.split(r"[^\w.+-]+", spoken)
-        if one and one.lower() not in {"the", "a", "an", "app", "application", "game"}
-    ]
+    words = [word for word in re.split(r"[^\w.+-]+", spoken) if word]
+    if at_start:
+        if words and words[0].lower() in {"the", "a", "an"}:
+            words = words[1:]
+    else:
+        words = [
+            word for word in words
+            if word.lower() not in {"the", "a", "an", "app", "application", "game"}
+        ]
     if not words:
         return ""
     here = _installed_here(only_chosen)
@@ -756,19 +762,33 @@ def _an_application_here(said: str, *, only_chosen: bool = False) -> str:
     # "en-croissant", and "en croissant" is not that until the hyphen and the capital stop counting.
     by_letters = {_letters_of(name): called for name, called in by_name.items() if _letters_of(name)}
     for take in range(len(words), 0, -1):
-        for at in range(0, len(words) - take + 1):
+        starts_at = range(1) if at_start else range(len(words) - take + 1)
+        for at in starts_at:
             tried = " ".join(words[at : at + take]).lower()
             if tried in by_name:
                 return by_name[tried]
             if _letters_of(tried) in by_letters:
                 return by_letters[_letters_of(tried)]
-            if not called_it_an_app:
+            if at_start or not called_it_an_app:
                 continue
             starts = {
                 name for lowered, name in by_name.items() if lowered.startswith(tried)
             }
             if len(starts) == 1:
                 return next(iter(starts))
+    return ""
+
+
+def _installed_destination(text: str) -> str:
+    """Resolve a named application immediately after the destination preposition."""
+    if named_url(text) or _they_said_on_the_web(text):
+        return ""
+    for match in re.finditer(r"\bin\s+([^,;!?\n]+)", text, re.IGNORECASE):
+        # A following sentence must not nominate a destination for this one.
+        phrase = re.split(r"\.\s+", match.group(1), maxsplit=1)[0]
+        installed = _an_application_here(phrase, at_start=True)
+        if installed:
+            return installed
     return ""
 
 
@@ -925,6 +945,8 @@ def _where_it_happens(text: str) -> str:
     url = named_url(text)
     if url:
         return url
+    if _installed_destination(text):
+        return ""
     for match in _SUBJECT_RE.finditer(text):
         before = str(match.group("before") or "").strip().lower()
         if before in _ALREADY_THERE:

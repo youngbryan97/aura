@@ -79,3 +79,27 @@ def test_an_application_is_found_however_its_name_is_spaced(monkeypatch, tmp_pat
     assert watched._an_application_here("En Croissant") == "en-croissant"
     goal = watched.read_watched_goal("Open En Croissant and play a game of chess against Stockfish.")
     assert goal is not None and goal.target_app == "en-croissant" and not goal.where
+
+
+@pytest.mark.parametrize("message", (
+    "Play a puzzle in Logic Board. Play it from the beginning.",
+    "Play a puzzle in logic-board. Use the full search budget.",
+    "Open Logic Board and play a puzzle. Use the full search budget.",
+))
+def test_local_destination_owns_the_pursuit(monkeypatch, tmp_path, message):
+    from core.runtime import watched_goal
+
+    bundle = tmp_path / "logic-board.app"
+    fallback = tmp_path / "Puzzle.app"
+    monkeypatch.setattr(watched_goal, "_installed_here", lambda only_chosen=False: [bundle, fallback])
+    goal = read_watched_goal(message)
+
+    assert goal is not None and goal.target_app == "logic-board"
+    assert not goal.where
+    assert goal.region_top == 0.0
+
+
+def test_an_explicit_browser_destination_still_works():
+    goal = read_watched_goal("Keep refreshing the build page in Arc until it passes.")
+    assert goal is not None and goal.target_app == "Arc"
+    assert goal.region_top > 0.0
