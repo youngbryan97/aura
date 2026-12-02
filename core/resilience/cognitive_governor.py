@@ -69,6 +69,7 @@ class CognitiveGovernor:
                             )
                             continue
                         running.cancel()
+                        await asyncio.gather(running, return_exceptions=True)
                         raise
                     self._record_success()
                     return result
@@ -92,12 +93,12 @@ class CognitiveGovernor:
                 return {"status": "timeout", "error": "Operation took too long"}
                 
             except asyncio.CancelledError:
-                # A cancellation is not a failure of the work. Listed among
-                # the transient errors below, it became
-                # {"status": "failed", "error": ""} — a live http_request was
-                # reported to the model as having failed for no stated
-                # reason, and the turn ended in an apology. Cancellation
-                # propagates, as asyncio requires.
+                # The shield lets a progress check time out without ending
+                # the work. A caller's stop still owns the child, whose
+                # teardown must run before the caller can report it stopped.
+                if not running.done():
+                    running.cancel()
+                    await asyncio.gather(running, return_exceptions=True)
                 raise
             except (RuntimeError, TimeoutError, AttributeError) as e:
                 record_degradation('cognitive_governor', e)

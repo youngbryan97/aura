@@ -66,8 +66,40 @@ async def test_work_that_moved_and_then_stopped_is_cancelled():
         "stalls", stalls, timeout_seconds=0.05
     )
     assert result["status"] == "timeout"
-    await asyncio.sleep(0.01)
     assert cancelled == [True], "the work it gave up on is stopped"
+
+
+@pytest.mark.asyncio
+async def test_a_stop_waits_for_the_nested_governed_work_to_put_its_state_away():
+    governor = CognitiveGovernor()
+    started = asyncio.Event()
+    saved = asyncio.Event()
+    stopped = asyncio.Event()
+
+    async def work():
+        try:
+            it_got_somewhere("the first action landed")
+            started.set()
+            await stopped.wait()
+            pytest.fail("the cancelled turn kept acting")
+        finally:
+            await asyncio.sleep(0)
+            saved.set()
+
+    async def turn():
+        return await governor.execute_safely("nested work", work)
+
+    running = asyncio.create_task(governor.execute_safely("turn", turn))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2)
+        running.cancel("stop requested")
+        with pytest.raises(asyncio.CancelledError, match="stop requested"):
+            await running
+        assert saved.is_set()
+        assert governor.error_count == 0
+    finally:
+        stopped.set()
+        await asyncio.gather(running, return_exceptions=True)
 
 
 @pytest.mark.asyncio

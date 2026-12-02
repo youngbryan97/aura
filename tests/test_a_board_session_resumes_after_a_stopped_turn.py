@@ -8,6 +8,7 @@ import pytest
 
 from core.agency import playing_pieces_by_kind as playing
 from core.agency.pieces_by_their_kind import SECOND, moves
+from core.resilience.cognitive_governor import CognitiveGovernor
 from core.skills import screen_pursuit as pursuit
 from core.skills import screen_pursuit_board_of_pieces as boards
 from tests.fixtures.a_board_application import BoardApplication
@@ -61,12 +62,17 @@ async def test_a_stopped_turn_resumes_only_on_the_same_observed_board(monkeypatc
             confirmed.set()
 
     monkeypatch.setattr(pursuit, "_tell", tell)
+    governor = CognitiveGovernor()
 
     async def interrupt_after_a_move(*, resume: bool = False):
+        async def play():
+            return await boards.played_a_board_of_pieces(window.owner, time.monotonic() + 20, {}, resume=resume)
+
+        async def desktop_step():
+            return await governor.execute_safely("computer use", play)
+
         confirmed.clear()
-        turn = asyncio.create_task(boards.played_a_board_of_pieces(
-            window.owner, time.monotonic() + 20, {}, resume=resume,
-        ))
+        turn = asyncio.create_task(governor.execute_safely("desktop task", desktop_step))
         witness = asyncio.create_task(confirmed.wait())
         try:
             done, _ = await asyncio.wait((turn, witness), timeout=12, return_when=asyncio.FIRST_COMPLETED)
@@ -78,6 +84,7 @@ async def test_a_stopped_turn_resumes_only_on_the_same_observed_board(monkeypatc
 
     await interrupt_after_a_move()
     retained = boards._SUSPENDED_GAMES[window.owner.casefold()].session.game
+    assert boards._ACTIVE_GAMES == set()
     assert retained.made == 1 and len(retained.played) == 1 and retained.believed.turn == SECOND
     assert retained.did.as_record()["done"] == 1
 
