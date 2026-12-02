@@ -509,7 +509,7 @@ class GodModeToolPhase(Phase):
 
     Dispatch pipeline:
     1. Use pre-matched skills from CognitiveRoutingPhase (pattern match, zero LLM cost)
-    2. Fall back to LLM-assisted skill selection if no pattern matched
+    2. Resolve remaining candidates through the capability catalogue
     3. Execute via CapabilityEngine
     4. For requests that need multi-step reasoning, delegate to think_and_act()
     """
@@ -1073,101 +1073,18 @@ class GodModeToolPhase(Phase):
 
         return normalized
 
-    async def _llm_select_skill(self, objective: str, cap) -> str | None:
-        """Ask the LLM to pick the best skill when pattern matching failed.
-
-        Returns skill name string or None.
-        """
-        try:
-            skill_items = []
-            for name, meta in list(cap.skills.items())[:40]:
-                if meta.enabled:
-                    skill_items.append(f"  {name}: {meta.description[:80]}")
-            if not skill_items:
-                return None
-
-            skill_list = "\n".join(skill_items)
-            prompt = (
-                f"Available skills:\n{skill_list}\n\n"
-                f"User request: {objective}\n\n"
-                "Which single skill is most appropriate? "
-                "Reply with ONLY the exact skill name, or 'none' if no skill applies."
-            )
-            llm = self.kernel.organs["llm"].get_instance()
-            result = await llm.think(
-                prompt,
-                system_prompt="You are a skill router. Output only the skill name or 'none'.",
-                is_background=True,
-                prefer_tier="tertiary",
-            )
-            if not result:
-                return None
-            chosen = result.strip().lower().split()[0].strip(".'\"")
-            if hasattr(cap, "resolve_skill_name"):
-                chosen = cap.resolve_skill_name(chosen)
-            else:
-                chosen = getattr(cap, "SKILL_ALIASES", {}).get(chosen, chosen)
-            if chosen == "none" or chosen not in cap.skills:
-                return None
-            return chosen
-        except (OSError, ConnectionError, TimeoutError) as e:
-            _record_upgrades_degradation(
-                e,
-                action="continued skill routing without LLM-assisted skill selection",
-            )
-            logger.debug("GodMode: LLM skill selection failed: %s", e)
+    async def _extract_params(self, skill_name: str, objective: str, cap) -> dict | None:
+        """Return native, contract-bound arguments. An unresolved form cannot dispatch."""
+        meta = cap.skills.get(skill_name)
+        if meta is None:
             return None
-
-    async def _extract_params(self, skill_name: str, objective: str, cap) -> dict:
-        """Use LLM to extract structured params from the objective for a given skill."""
-        try:
-            meta = cap.skills.get(skill_name)
-            if not meta:
-                return {"query": objective}
-
-            deterministic = self._normalize_skill_params(skill_name, objective, {})
-            if deterministic and deterministic != {"query": objective}:
-                return deterministic
-            if skill_name == "run_code":
-                return {}
-
-            # Build param schema hint
-            schema = meta.schema_def
-            props = schema.get("properties", {})
-            if not props:
-                return {"query": objective}
-
-            param_desc = ", ".join(
-                f"{k} ({v.get('type', 'string')}): {v.get('description', '')}"
-                for k, v in props.items()
-            )
-            prompt = (
-                f"Skill: {skill_name}\nParams needed: {param_desc}\n"
-                f"User request: {objective}\n\n"
-                "The params, as a JSON object."
-            )
-            llm = self.kernel.organs["llm"].get_instance()
-            raw = await llm.think(
-                prompt,
-                is_background=True,
-                prefer_tier="tertiary",
-                output_shape="json_object",
-            )
-            if raw:
-                import re as _re
-
-                m = _re.search(r"\{.*\}", raw, _re.DOTALL)
-                if m:
-                    import json as _json
-
-                    return _json.loads(m.group(0))
-        except (ImportError, AttributeError, RuntimeError, ValueError) as e:
-            _record_upgrades_degradation(
-                e,
-                action="used objective text as fallback skill query parameters",
-            )
-            logger.debug("GodMode: Param extraction failed: %s", e)
-        return {"query": objective}
+        params = self._normalize_skill_params(skill_name, objective, {})
+        if params or skill_name == "run_code":
+            return params
+        schema = getattr(meta, "schema_def", {})
+        if getattr(meta, "declares_its_arguments", False) and not schema.get("properties") and not schema.get("required"):
+            return {}
+        return None
 
     @staticmethod
     def _validate_skill_params(skill_name: str, params: dict, cap) -> tuple[bool, dict, str]:
@@ -1336,7 +1253,7 @@ class GodModeToolPhase(Phase):
             and not is_learning_bundle
         ):
             try:
-                matched_skill_hints = list(cap.detect_intent(skill_objective) or [])
+                matched_skill_hints = normalize_matched_skills(await asyncio.to_thread(cap.detect_intent, skill_objective))
             except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
                 _record_upgrades_degradation(
                     exc,
@@ -1397,9 +1314,8 @@ class GodModeToolPhase(Phase):
             if not matched_skills and contract.required_skill:
                 matched_skills = [contract.required_skill]
 
-            # 2. Re-run pattern match if routing didn't capture it
-            if not matched_skills and hasattr(cap, "detect_intent") and not is_nethack_directive:
-                matched_skills = cap.detect_intent(skill_objective)
+            if not matched_skills:
+                matched_skills = matched_skill_hints
 
             if _looks_like_search_capability_question(skill_objective):
                 matched_skills = [
@@ -1408,14 +1324,11 @@ class GodModeToolPhase(Phase):
                     if name not in {"web_search", "search_web", "free_search", "sovereign_browser"}
                 ]
 
-            # 3. LLM-assisted selection when patterns fail
             if not matched_skills:
-                chosen = await self._llm_select_skill(objective, cap)
-                if chosen:
-                    matched_skills = [chosen]
-
-            if not matched_skills:
-                logger.debug("GodMode: No skill matched (will chat): %s", objective[:60])
+                self._record_skill_blocked(state, "unresolved", "No capability was resolved for this action.")
+                state.response_modifiers["last_skill_result_payload"] = {
+                    "ok": False, "status": "not_dispatched", "error": "no_resolved_capability",
+                }
                 return state
 
             skill_name = self._choose_best_skill(skill_objective, matched_skills)
@@ -1428,14 +1341,13 @@ class GodModeToolPhase(Phase):
                 return state
             logger.info("GodMode: Dispatching '%s' for: %s", skill_name, objective[:60])
 
-            # 4. Extract params
+            # 4. Resolve inputs before reaching any execution or approval gate.
             param_objective = objective if skill_name == "run_code" else skill_objective
-            params = self._normalize_skill_params(
-                skill_name,
-                param_objective,
-                await self._extract_params(skill_name, param_objective, cap),
-            )
-            params_ok, params, params_error = self._validate_skill_params(skill_name, params, cap)
+            params = await self._extract_params(skill_name, param_objective, cap)
+            if params is None:
+                params_ok, params, params_error = False, {}, "The requested capability's inputs could not be resolved."
+            else:
+                params_ok, params, params_error = self._validate_skill_params(skill_name, params, cap)
             if not params_ok:
                 logger.warning(
                     "GodMode: invalid params for %s → %s | params=%s",

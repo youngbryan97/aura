@@ -182,3 +182,54 @@ def test_a_later_action_binding_of_the_same_words_is_not_held_back() -> None:
     bind_cognitive_execution_scope(AuraState.default(), words, CognitiveExecutionScope.REASONING_ONLY, source="a")
     bind_cognitive_execution_scope(AuraState.default(), words, CognitiveExecutionScope.GOVERNED_ACTIONS, source="b")
     assert cognitive_request_allows_actions(AuraState.default(), words)
+
+
+@pytest.mark.asyncio
+async def test_unresolved_capability_records_no_dispatch_without_asking_the_model(monkeypatch) -> None:
+    phase = GodModeToolPhase(SimpleNamespace(organs={"llm": SimpleNamespace(
+        get_instance=lambda: pytest.fail("Capability selection consulted a language model"),
+    )}))
+    state = AuraState.default()
+    state.cognition.current_origin = "user"
+    state.response_modifiers["intent_type"] = "SKILL"
+    detected = []
+
+    def detect(objective):
+        detected.append(objective)
+        return []
+
+    monkeypatch.setattr(phase, "_get_cap_engine", lambda: SimpleNamespace(detect_intent=detect))
+    monkeypatch.setattr("core.kernel.upgrades_10x.looks_like_desktop_objective", lambda _: False)
+    monkeypatch.setattr("core.kernel.upgrades_10x.build_response_contract",
+                        lambda *args, **kwargs: SimpleNamespace(required_skill="", to_dict=dict))
+    objective = "Apply the transformation we agreed on."
+
+    result = await phase.execute(state, objective=objective)
+
+    assert detected == [objective.lower()]
+    assert result.response_modifiers["last_skill_ok"] is False
+    assert result.response_modifiers["last_skill_result_payload"]["status"] == "not_dispatched"
+
+
+@pytest.mark.asyncio
+async def test_missing_effect_inputs_stop_before_a_capability_can_execute(monkeypatch) -> None:
+    phase = GodModeToolPhase(SimpleNamespace(organs={"llm": SimpleNamespace(
+        get_instance=lambda: pytest.fail("Action inputs consulted a language model"),
+    )}))
+    state = AuraState.default()
+    state.cognition.current_origin = "user"
+    state.response_modifiers.update({"intent_type": "SKILL", "matched_skills": ["file_operation"]})
+    cap = SimpleNamespace(
+        skills={"file_operation": SimpleNamespace(schema_def={"properties": {"path": {}, "destination": {}}})},
+        execute=lambda *args, **kwargs: pytest.fail("Unbound operation reached dispatch"),
+    )
+    monkeypatch.setattr(phase, "_get_cap_engine", lambda: cap)
+    monkeypatch.setattr("core.kernel.upgrades_10x.looks_like_desktop_objective", lambda _: False)
+    monkeypatch.setattr("core.kernel.upgrades_10x.build_response_contract",
+                        lambda *args, **kwargs: SimpleNamespace(required_skill="", to_dict=dict))
+    objective = "Copy the material into the other location."
+
+    result = await phase.execute(state, objective=objective)
+
+    assert result.response_modifiers["last_skill_ok"] is False
+    assert "inputs could not be resolved" in result.cognition.working_memory[-1]["content"]
