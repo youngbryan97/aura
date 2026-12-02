@@ -17671,7 +17671,11 @@ def test_collect_conversation_lane_status_ignores_router_foreground_override(mon
             return _FakeRouter()
         return default
 
-    monkeypatch.setattr(server_module.ServiceContainer, "get", staticmethod(_fake_get))
+    def _forbid_construction(*_args, **_kwargs):
+        pytest.fail("The server lane status must observe existing services.")
+
+    monkeypatch.setattr(server_module.ServiceContainer, "peek", staticmethod(_fake_get))
+    monkeypatch.setattr(server_module.ServiceContainer, "get", staticmethod(_forbid_construction))
 
     lane = server_module._collect_conversation_lane_status()
 
