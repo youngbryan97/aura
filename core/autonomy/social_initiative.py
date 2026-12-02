@@ -512,11 +512,15 @@ class _StartsSomethingSocial:
                             # something was recorded; what she made of it was
                             # not, so the reading could tell her nothing
                             # afterwards.
-                            line, comprehension = self._comprehend_reading(
-                                url=url,
-                                title=str(top_post.get("title") or ""),
-                                text=content,
-                                prefix=f"Reddit read r/{sub}:",
+                            # Off the loop: what it says is read against what she holds by her reader of
+                            # entailment (core/knowledge/source_comprehension.py assess_stance).
+                            line, comprehension = await asyncio.to_thread(
+                                lambda: self._comprehend_reading(
+                                    url=url,
+                                    title=str(top_post.get("title") or ""),
+                                    text=content,
+                                    prefix=f"Reddit read r/{sub}:",
+                                )
                             )
                             await self._remember_social_observation(
                                 line,

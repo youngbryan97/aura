@@ -21,7 +21,7 @@ class TestV30Opinions(unittest.IsolatedAsyncioTestCase):
 
     async def test_opinion_normalization_and_query(self):
         # Manually inject an opinion
-        from core.epistemics.opinion_engine import Opinion
+        from core.epistemics.opinion_engine import READ_FROM, Opinion
         op = Opinion(
             id="1",
             topic="ai_ethics",
@@ -29,7 +29,8 @@ class TestV30Opinions(unittest.IsolatedAsyncioTestCase):
             confidence=0.9,
             reasoning="Legacy reasons.",
             formed_at=1000,
-            last_updated=1000
+            last_updated=1000,
+            read_from=READ_FROM,
         )
         self.engine._opinions[op.topic] = op
         self.engine._save()

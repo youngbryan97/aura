@@ -365,8 +365,10 @@ class CuriosityEngine:
                                 # not whether the claim was new, not whether
                                 # it agreed with what she held, not whether
                                 # the source was worth believing.
-                                comprehension = self._comprehend(
-                                    topic.topic, result_content
+                                # Off the loop: what it says is read against what she holds by her reader of
+                                # entailment (core/knowledge/source_comprehension.py assess_stance).
+                                comprehension = await asyncio.to_thread(
+                                    self._comprehend, topic.topic, result_content
                                 )
                                 kg.add_knowledge(
                                     content=(

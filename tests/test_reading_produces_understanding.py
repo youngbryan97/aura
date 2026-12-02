@@ -134,6 +134,22 @@ def test_a_careful_source_has_no_weaknesses_invented():
 # --- where a claim sits against what she already holds ------------------
 
 
+@pytest.fixture(autouse=True)
+def _her_reader_of_entailment(monkeypatch):
+    """Her reader of entailment (core/epistemics/what_her_record_refutes.py), stood in for what it says of these
+    sentences: two about the moon's tides, one saying "not" and the other not, contradict; two that say it alike bear each
+    other out; any other pair, neither. tests/test_opinions_are_worked_out_from_her_evidence.py asks the reader itself."""
+    import core.epistemics.what_her_record_refutes as record
+
+    def reading(premise: str, hypothesis: str) -> str:
+        ahead, back = premise.lower().split(), hypothesis.lower().split()
+        if "tidal" in ahead and "tidal" in back:
+            return "contradiction" if ("not" in ahead) != ("not" in back) else "entailment"
+        return "neutral"
+
+    monkeypatch.setattr(record, "reading_of", reading)
+
+
 def test_agreement_strengthens_rather_than_being_discarded():
     """An affirmation is not nothing: a belief that survived contact with an
     independent source is harder to dismiss than one that has not."""

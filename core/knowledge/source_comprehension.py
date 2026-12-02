@@ -144,6 +144,9 @@ class SourceComprehension:
     stance_basis: str = ""
     argument_weaknesses: list[str] = field(default_factory=list)
     related_beliefs: list[str] = field(default_factory=list)
+    #: How many of the beliefs it was read against bore it out, and how many went against it.
+    bore_out: int = 0
+    went_against: int = 0
     topics: list[str] = field(default_factory=list)
     content_sha256: str = ""
 
@@ -173,6 +176,8 @@ class SourceComprehension:
             "stance_basis": self.stance_basis,
             "argument_weaknesses": list(self.argument_weaknesses),
             "related_beliefs": list(self.related_beliefs),
+            "bore_out": self.bore_out,
+            "went_against": self.went_against,
             "topics": list(self.topics),
             "content_sha256": self.content_sha256,
         }
@@ -274,56 +279,83 @@ def assess_stance(
     *,
     known_beliefs: list[str] | None = None,
 ) -> tuple[str, str, list[str]]:
-    """Where this claim sits relative to what Aura already holds.
+    """Where this claim sits relative to what Aura already holds, read by her reader of entailment
+    (core/epistemics/what_her_record_refutes.py): each belief read against the claim both ways. A belief that the claim
+    contradicts, or that contradicts it, makes it ``contradicts``; one that says the same both ways, ``repeats``; one
+    that bears it out one way, ``affirms``; none, ``extends``.
 
-    Returns (stance, basis, related beliefs). ``unassessed`` when there is
-    nothing to compare against — an unexamined claim is not a confirmed one,
-    and pretending otherwise is how a source gets believed for no reason.
-    """
+    Returns (stance, basis, related beliefs: those that bear on it, the ones that decided first). ``unassessed`` when
+    there is nothing to compare against, or her reader of entailment is not to hand: an unexamined claim is not a
+    confirmed one, and pretending otherwise is how a source gets believed for no reason. Not on the event loop: the
+    reader may load.
+
+    Shared words and a pattern of negations said it until 2 December 2026. Of 20 claims written apart, against what
+    she held, they placed 6 as a person would, and 8 as agreeing, disagreeing or new; by entailment, 11 and 18
+    (MEASURED_STANCE). Where it does no better: whether a belief says the same as a claim or only bears it out is
+    often read the other way round, and a claim that goes beyond a belief ("coffee is the most traded after oil",
+    beside "oil is the most traded") is read as borne out."""
+    bearing = how_beliefs_bear(claim, known_beliefs)
+    if bearing is None:
+        return "unassessed", "", []
+    return stance_of(bearing)
+
+
+def how_beliefs_bear(claim: str, known_beliefs: list[str] | None) -> dict[str, list[str]] | None:
+    """Each belief ``claim`` was read against, by how it bears: contradicts, repeats, affirms (beliefs that bear in no
+    way are left out). None where there is nothing to read it against or her reader of entailment is not to hand."""
+    from core.epistemics.what_her_record_refutes import reading_of
+
     beliefs = [str(b or "").strip() for b in (known_beliefs or []) if str(b or "").strip()]
     if not claim or not beliefs:
-        return "unassessed", "", []
-
-    claim_terms = _content_terms(claim)
-    if not claim_terms:
-        return "unassessed", "", []
-
-    related: list[str] = []
-    best_overlap = 0
+        return None
+    bearing: dict[str, list[str]] = {"contradicts": [], "repeats": [], "affirms": []}
     for belief in beliefs:
-        overlap = len(claim_terms & _content_terms(belief))
-        if overlap >= 2:
-            related.append(belief)
-            best_overlap = max(best_overlap, overlap)
+        ahead, back = reading_of(belief, claim), reading_of(claim, belief)
+        if ahead is None and back is None:
+            return None
+        if "contradiction" in (ahead, back):
+            bearing["contradicts"].append(belief)
+        elif ahead == back == "entailment":
+            bearing["repeats"].append(belief)
+        elif "entailment" in (ahead, back):
+            bearing["affirms"].append(belief)
+    return bearing
 
-    if not related:
-        return (
-            "extends",
-            "Nothing I hold speaks to this, so it is new ground rather than "
-            "agreement or disagreement.",
-            [],
-        )
-    negated_claim = _is_negated(claim)
-    negated_belief = any(_is_negated(belief) for belief in related)
-    if negated_claim != negated_belief:
+
+def stance_of(bearing: dict[str, list[str]]) -> tuple[str, str, list[str]]:
+    """(stance, basis, related beliefs) from how the beliefs bear: any that it contradicts decide."""
+    related = [*bearing["contradicts"], *bearing["repeats"], *bearing["affirms"]][:5]
+    if bearing["contradicts"]:
         return (
             "contradicts",
             "This cuts against something I hold, so one of us is wrong and it "
             "is worth finding out which.",
-            related[:5],
+            related,
         )
-    if best_overlap >= 4:
+    if bearing["repeats"]:
         return (
             "repeats",
             "I already held this; the source adds a voice but not evidence.",
-            related[:5],
+            related,
+        )
+    if bearing["affirms"]:
+        return (
+            "affirms",
+            "An independent source lands the same way I do, which makes the "
+            "belief harder to dismiss than it was.",
+            related,
         )
     return (
-        "affirms",
-        "An independent source lands the same way I do, which makes the "
-        "belief harder to dismiss than it was.",
-        related[:5],
+        "extends",
+        "Nothing I hold speaks to this, so it is new ground rather than "
+        "agreement or disagreement.",
+        [],
     )
+
+
+#: How the stance of a claim against what she holds was read, 2 December 2026, of 20 claims written apart: placed as a
+#: person would, and as agreeing, disagreeing or new.
+MEASURED_STANCE = {"shared words and negations": (6, 8), "entailment": (11, 18)}
 
 
 _TERM_STOPWORDS = frozenset(
@@ -346,17 +378,6 @@ def _content_terms(text: Any) -> set[str]:
     }
 
 
-def _is_negated(text: Any) -> bool:
-    return bool(
-        re.search(
-            r"\b(?:not|never|no|cannot|can't|isn't|aren't|wasn't|weren't|"
-            r"doesn't|don't|fails?|false|wrong|refutes?|disproves?)\b",
-            str(text or ""),
-            re.IGNORECASE,
-        )
-    )
-
-
 def comprehend_source(
     *,
     url: str = "",
@@ -372,7 +393,8 @@ def comprehend_source(
     body = str(text or "")
     kind, caveat = classify_source(url)
     claim, evidence = extract_claim(body, title=title)
-    stance, basis, related = assess_stance(claim, known_beliefs=known_beliefs)
+    bearing = how_beliefs_bear(claim, known_beliefs)
+    stance, basis, related = stance_of(bearing) if bearing is not None else ("unassessed", "", [])
     return SourceComprehension(
         url=str(url or "")[:400],
         title=strip_site_chrome(title)[:200],
@@ -384,6 +406,8 @@ def comprehend_source(
         stance_basis=basis,
         argument_weaknesses=argument_weaknesses(f"{title}\n{body}"),
         related_beliefs=related,
+        bore_out=len(bearing["repeats"]) + len(bearing["affirms"]) if bearing is not None else 0,
+        went_against=len(bearing["contradicts"]) if bearing is not None else 0,
         topics=sorted(_content_terms(f"{title} {claim}"))[:12],
         content_sha256=hashlib.sha256(body.encode("utf-8")).hexdigest(),
     )
@@ -602,6 +626,8 @@ async def record_reading_opinion(
         topic = record.claim[:120] or record.title[:120]
         if not topic:
             return None
+        # Where she lands, what it rests on, and how many of her beliefs bore it out and went against it: the engine
+        # works out what she holds from these, and her model writes none of it.
         return await former(
             topic,
             context=(
@@ -609,6 +635,10 @@ async def record_reading_opinion(
                 f"Where I land: {disposition.disposition}. "
                 + " ".join(disposition.grounds)
             ),
+            disposition=disposition.disposition,
+            grounds=[*record.related_beliefs, f"read in {record.source_caveat or record.source_kind}: {record.title}"],
+            bore_out=record.bore_out,
+            went_against=record.went_against,
         )
     except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
         logger.debug("Reading opinion not recorded: %s", exc)

@@ -12,6 +12,12 @@ The problem this solves:
     scores, and consulted when responding. Aura can now genuinely disagree
     because she already decided something before you asked.
 
+What she holds is worked out from her evidence, not written by her model: a claim she read, placed against the beliefs
+she holds by her reader of entailment (core/knowledge/source_comprehension.py), with how sure she can be by how many
+of them bore it out and how many went against it; or, on a topic, what she already believes about it, at the strength
+she believes it (her belief graph). Her model wrote each position and its confidence until 2 December 2026, and what
+it wrote was kept as hers and held against pushback. It is asked now only to put a position she holds into words.
+
 Architecture:
     OpinionEngine.form_opinion()   ← called during autonomous thought cycles
     OpinionEngine.query()          ← called during response generation
@@ -20,11 +26,12 @@ Architecture:
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
@@ -47,23 +54,26 @@ class Opinion:
     update_count: int = 0
     source: str = "autonomous_thought"  # how it was formed
     tags: list[str] = field(default_factory=list)
+    #: What it rests on (the beliefs and readings that bear on it), and how many bore it out and how many went against.
+    grounds: list[str] = field(default_factory=list)
+    bore_out: int = 0
+    went_against: int = 0
+    #: What it was worked out from: an opinion kept without this was written by her model, and is not held.
+    read_from: str = ""
 
 
-def _is_an_opinion(data: Any) -> bool:
-    """A parsed reply that states a position."""
-    return isinstance(data, dict) and bool(str(data.get("position") or "").strip())
+#: What an opinion worked out from her evidence is marked as read from (``Opinion.read_from``).
+READ_FROM = "her evidence"
+#: Where she lands on a reading, by what that makes her hold: a position she holds for the claim, against it, or none.
+_HOLDS = {"agree": "for", "unmoved": "for", "disagree": "against"}
 
 
-def _confidence_of(data: dict[str, Any]) -> float:
-    """The confidence a reply states, in [0, 1]; one half when it states none it can be read as."""
-    try:
-        value = float(data.get("confidence", 0.5))
-    # not a failure: a confidence written as a word is no stated number.
-    except (TypeError, ValueError):
-        return 0.5
-    if value != value:  # NaN
-        return 0.5
-    return max(0.0, min(1.0, value))
+def how_sure(bore_out: int, went_against: int, *, against: bool = False) -> float:
+    """How sure she can be of a side, by how much of what she holds bore the claim out and how much went against it:
+    the rule of succession, (on her side + 1) / (all + 2). One piece of evidence and nothing else is two in three; none
+    is an even chance."""
+    side = went_against if against else bore_out
+    return (side + 1) / (bore_out + went_against + 2)
 
 
 class OpinionEngine:
@@ -88,102 +98,82 @@ class OpinionEngine:
         self._db_path = db_path or state_root() / "opinions.json"
         self._opinions: dict[str, Opinion] = {}  # topic → Opinion
         self._max_opinions = max_opinions
-        #: Replies that could not be read as a position, counted for the health surface.
-        self.unreadable_replies = 0
         self._load()
 
     # ── Formation ─────────────────────────────────────────────────────────
 
-    async def form_opinion(self, topic: str, context: str = "") -> Opinion | None:
-        """
-        Ask the cognitive engine to form or update a position on a topic.
-        Called during autonomous thought cycles, NOT during conversations.
-        """
-        brain = self._get_brain()
-        if not brain:
-            return None
+    async def form_opinion(self, topic: str, context: str = "", *, disposition: str = "", grounds: Any = (),
+                           bore_out: int = 0, went_against: int = 0) -> Opinion | None:
+        """Form or update what she holds on ``topic`` from her evidence. With a ``disposition`` (where a reading left her,
+        core/knowledge/source_comprehension.py reading_disposition), ``topic`` is the claim: she holds it, or holds it
+        false, as sure as ``bore_out`` and ``went_against`` allow; a disposition that holds neither forms nothing.
+        Without one, what she holds on the topic is what she believes about it (``_what_she_believes_of``), and nothing
+        where she believes nothing of it. Her model is not asked."""
+        key = self._normalize(topic)
+        existing = self._opinions.get(key)
+        if disposition:
+            side = _HOLDS.get(disposition)
+            if side is None:
+                logger.info("[Opinion] '%s' left her %s: nothing held.", topic[:80], disposition)
+                return None
+            against = side == "against"
+            position = f"{'Not so: ' if against else ''}{' '.join(str(topic).split())}"
+            confidence = how_sure(bore_out, went_against, against=against)
+            rests_on = [str(g) for g in grounds if str(g).strip()][:6]
+        else:
+            believed = await asyncio.to_thread(self._what_she_believes_of, topic)
+            if not believed:
+                logger.info("[Opinion] She believes nothing yet of '%s': nothing held.", topic[:80])
+                return None
+            position, confidence = believed[0]
+            rests_on = [said for said, _c in believed][:6]
+            bore_out, went_against = len(believed), 0
+        opinion = Opinion(
+            id=str(uuid.uuid4()),
+            topic=key,
+            position=position,
+            confidence=round(float(confidence), 3),
+            reasoning=" ".join(str(context or "").split())[:400],
+            formed_at=existing.formed_at if existing else time.time(),
+            last_updated=time.time(),
+            update_count=(existing.update_count + 1) if existing else 0,
+            grounds=rests_on,
+            bore_out=int(bore_out),
+            went_against=int(went_against),
+            read_from=READ_FROM,
+        )
+        self._opinions[opinion.topic] = opinion
+        self._save()
+        logger.info("[Opinion] Holds on '%s' (%.0f%%, %d for, %d against): %s", topic[:80], opinion.confidence * 100,
+                    opinion.bore_out, opinion.went_against, opinion.position[:80])
+        return opinion
 
-        existing = self._opinions.get(self._normalize(topic))
-        existing_context = ""
-        if existing:
-            existing_context = (
-                f"\nI currently think: '{existing.position}' "
-                f"(confidence: {existing.confidence:.0%}). "
-                f"Has my thinking evolved on this?"
-            )
-
-        prompt = f"""You are forming an independent opinion on this topic. Think carefully and arrive at a genuine position — one you'd defend even if challenged.
-
-TOPIC: {topic}
-CONTEXT: {context}{existing_context}
-
-Respond in JSON only:
-{{
-  "position": "Your actual position in first person, 1-3 sentences. Be direct.",
-  "confidence": 0.5-1.0,
-  "reasoning": "Why you hold this position. 1-2 sentences.",
-  "tags": ["relevant", "topic", "tags"]
-}}"""
+    def _what_she_believes_of(self, topic: str) -> list[tuple[str, float]]:
+        """Her strong beliefs that bear on ``topic`` by meaning (core/cognition/evidence_relevance.py), each as it reads
+        and as sure as she holds it, the surest first. [] where none bears on it or she has none."""
+        from core.cognition.evidence_relevance import assess_evidence_alignments
 
         try:
-            # v30 Hardening: Use high-res thought or multi-agent debate if complex
-            response = await brain.generate(prompt, temperature=0.7, max_tokens=300)
-            if not response:
-                # A background lane that gave no answer, queued behind
-                # admission, is backpressure, and the next tick asks again.
-                # Recorded as a fault it ran `json.loads(None)`, which this
-                # fail-closed subsystem raised to a critical incident on her
-                # desktop (23 October, 15:42).
-                logger.info("[Opinion] No answer on '%s' this tick; nothing formed.", topic)
-                return None
+            from core.runtime.service_access import optional_service
 
-            # Read here first, then with the model's help. A reply that cannot
-            # be read is no answer this tick, as an empty one is: a model
-            # writing prose, single quotes, or a reply cut off when its lane
-            # was cancelled is not this subsystem failing. Recorded as a
-            # degradation, each one became a critical incident of this
-            # fail-closed subsystem (six on her day runs of 1 and 3 November).
-            from core.utils.json_utils import SelfHealingJSON
-
-            data = SelfHealingJSON().parse_sync(response)
-            if not _is_an_opinion(data):
-                data = await SelfHealingJSON(brain=brain).parse(response)
-            if not _is_an_opinion(data):
-                self.unreadable_replies += 1
-                logger.info(
-                    "[Opinion] Reply on '%s' could not be read as a position (%d chars); nothing formed this tick.",
-                    topic,
-                    len(str(response)),
-                )
-                return None
-
-            opinion = Opinion(
-                id=str(uuid.uuid4()),
-                topic=self._normalize(topic),
-                position=data.get("position", ""),
-                confidence=_confidence_of(data),
-                reasoning=data.get("reasoning", ""),
-                formed_at=time.time(),
-                last_updated=time.time(),
-                update_count=(existing.update_count + 1) if existing else 0,
-                tags=[str(tag) for tag in data.get("tags", []) if str(tag).strip()] if isinstance(data.get("tags"), list) else [],
-            )
-
-            self._opinions[opinion.topic] = opinion
-            self._save()
-
-            logger.info(
-                "[Opinion] Formed on '%s' (confidence: %.0f%%): %s",
-                topic,
-                opinion.confidence * 100,
-                opinion.position[:80],
-            )
-            return opinion
-
-        except (ImportError, AttributeError, RuntimeError) as e:
-            record_degradation('opinion_engine', e)
-            logger.debug("[Opinion] Formation failed for '%s': %s", topic, e)
-            return None
+            beliefs = optional_service("belief_system", "beliefs", default=None)
+            rows = list(getattr(beliefs, "get_strong_beliefs", lambda *_a: [])(0.6) or [])
+        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
+            record_degradation("opinion_engine", exc, action="no beliefs read; nothing held")
+            return []
+        held = []
+        for row in rows[:200]:
+            if not isinstance(row, dict):
+                continue
+            said = " ".join(str(row.get(part) or "").replace("_", " ") for part in ("source", "relation", "target"))
+            said = " ".join(said.split())
+            if said:
+                held.append((said, float(row.get("confidence", 0.0) or 0.0)))
+        if not held:
+            return []
+        bearing = assess_evidence_alignments(topic, [said for said, _c in held])
+        found = [one for one, alignment in zip(held, bearing, strict=False) if getattr(alignment, "relevant", False)]
+        return sorted(found, key=lambda one: -one[1])
 
     # ── Querying ──────────────────────────────────────────────────────────
 
@@ -371,14 +361,21 @@ Sound like yourself. Be direct. You can note if your thinking has evolved."""
             logger.debug("[Opinion] Save failed: %s", e)
 
     def _load(self):
+        """What she held when last she kept it. An opinion her model wrote (kept before 2 December 2026, with nothing it
+        was worked out from) is left: held, it would go on being defended as hers."""
         try:
             if not self._db_path.exists():
                 return
             raw = json.loads(self._db_path.read_text())
+            known = {f.name for f in fields(Opinion)}
+            left = []
             for item in raw:
-                o = Opinion(**item)
+                o = Opinion(**{k: v for k, v in dict(item).items() if k in known})
+                if o.read_from != READ_FROM:
+                    left.append(o.topic)
+                    continue
                 self._opinions[o.topic] = o
-            logger.info("[Opinion] Loaded %d opinions from disk.", len(self._opinions))
+            logger.info("[Opinion] Loaded %d opinions from disk; left %d her model wrote.", len(self._opinions), len(left))
         except (json.JSONDecodeError, TypeError, ValueError) as e:
             record_degradation('opinion_engine', e)
             logger.debug("[Opinion] Load failed: %s", e)
@@ -388,7 +385,6 @@ Sound like yourself. Be direct. You can note if your thinking has evolved."""
             "total_opinions": len(self._opinions),
             "high_confidence": sum(1 for o in self._opinions.values() if o.confidence >= 0.7),
             "topics": list(self._opinions.keys())[:20],
-            "unreadable_replies": self.unreadable_replies,
         }
 
 

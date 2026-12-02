@@ -35,8 +35,8 @@ def test_reading_does_not_own_a_second_opinion_system():
     calls = []
 
     class _Engine:
-        async def form_opinion(self, topic, context=""):
-            calls.append((topic, context))
+        async def form_opinion(self, topic, context="", **evidence):
+            calls.append((topic, context, evidence))
             return "stored"
 
     record = comprehend_source(
@@ -55,6 +55,8 @@ def test_reading_does_not_own_a_second_opinion_system():
     assert out == "stored"
     assert calls and calls[0][0]
     assert "Where I land:" in calls[0][1]
+    # What she holds is worked out from where she lands and what bore on it, which it is handed.
+    assert {"disposition", "grounds", "bore_out", "went_against"} <= set(calls[0][2])
     assert not hasattr(sc, "form_opinion"), "reading must not export its own form_opinion"
 
 
