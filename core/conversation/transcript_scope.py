@@ -2,8 +2,13 @@
 from __future__ import annotations
 
 import re
+from ipaddress import ip_address
 
 _EPOCH = re.compile(r"(.+):[0-9a-f]{8}:[0-9a-f]{8}")
+
+
+def is_desktop_epoch(session_id: str) -> bool:
+    return _EPOCH.fullmatch(session_id) is not None
 
 
 def desktop_transcript_host(session_id: str) -> str | None:
@@ -13,4 +18,12 @@ def desktop_transcript_host(session_id: str) -> str | None:
     supplied IDs used by automation. The host can itself contain colons.
     """
     match = _EPOCH.fullmatch(session_id)
-    return match[1] if match else None
+    if match:
+        return match[1]
+    # The native and voice bridges have historically used the stable peer
+    # address as their session key. A literal address is their legacy alias.
+    try:
+        ip_address(session_id)
+    except ValueError:
+        return None
+    return session_id

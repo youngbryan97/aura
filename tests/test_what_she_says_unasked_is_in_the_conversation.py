@@ -34,7 +34,7 @@ def store(monkeypatch, tmp_path):
 
 
 def _exchange(exchange_id, user, aura, status="complete"):
-    return {"id": exchange_id, "user": user, "aura": aura, "status": status, "session_id": "sitting",
+    return {"id": exchange_id, "user": user, "aura": aura, "status": status, "session_id": "127.0.0.1:deadbeef:deadbeef",
             "principal_id": "owner-a", "principal_surface": "owner"}
 
 

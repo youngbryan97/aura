@@ -6953,9 +6953,9 @@ async def api_chat(
 
     request_profile = request_access_profile(request)
     if not request_profile.get("conversation_only") and body.session_id:
-        from core.conversation.transcript_scope import desktop_transcript_host
+        from core.conversation.transcript_scope import is_desktop_epoch
 
-        if desktop_transcript_host(str(body.session_id).strip()) is not None:
+        if is_desktop_epoch(str(body.session_id).strip()):
             raise HTTPException(status_code=422, detail="Desktop transcript session IDs are issued by the runtime.")
     request_session = _chat_delivery._chat_turn_session_key(request, body)
     request_principal = _chat_delivery._chat_delivery_principal(

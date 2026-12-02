@@ -231,11 +231,12 @@ async def test_timed_out_history_read_is_delivered_on_the_next_poll(history_stor
 @pytest.mark.asyncio
 async def test_same_owner_automation_session_stays_out_of_desktop_transcript_and_context(history_store):
     record(history_store, "desktop", user="human")
+    record(history_store, "voice", user="spoken", session="127.0.0.1")
     record(history_store, "probe", user="automation", session="probe-run")
     chat_memory_state._conversation_log.append({
         "id": "live-probe", "session_id": "probe-run", "user": "automation", "status": "complete",
     })
-    assert [row["id"] for row in await chat_history.recent_ui_conversation(owner_request())] == ["desktop"]
+    assert [row["id"] for row in await chat_history.recent_ui_conversation(owner_request())] == ["desktop", "voice"]
 
     principal = _CHAT_REQUEST_PRINCIPAL.set("owner-a")
     surface = _CHAT_REQUEST_SURFACE.set("owner")
@@ -249,5 +250,5 @@ async def test_same_owner_automation_session_stays_out_of_desktop_transcript_and
     finally:
         _CHAT_REQUEST_SURFACE.reset(surface)
         _CHAT_REQUEST_PRINCIPAL.reset(principal)
-    assert [row["exchange_id"] for row in desktop] == ["desktop"]
+    assert [row["exchange_id"] for row in desktop] == ["desktop", "voice"]
     assert {row["exchange_id"] for row in explicit} == {"probe", "live-probe"}
