@@ -115,48 +115,14 @@ class ResponseProcessingMixin:
 
         get_watchdog().heartbeat("orchestrator")
 
-        # ── Action grounding: if the LLM emitted [SKILL:..]/[ACTION:..] markers,
-        # actually dispatch the skill and rewrite the response with the real
-        # outcome instead of letting hallucinated action text reach the user. ──
+        # Finalization can report effects already observed on this turn.
         try:
-            from core.phases.action_grounding import (
-                ground_response,
-                receipts_from_context,
-            )
+            from core.phases.action_grounding import ground_response
+            from core.phases.action_intent import apply_intent_to_context
 
-            grounding_ctx = {
-                "origin": origin,
-                "message": message,
-                "successful_tools": list(successful_tools or []),
-            }
-            # [HARDENING v56] Persist user_requested_action through response finalization
-            # Ensure action markers in responses are executed with proper authorization
-            is_user_facing_origin = origin in {
-                "user", "voice", "admin", "api", "gui", "ws", "websocket", "direct", "external", "desktop", "desktop-ui", "native-shell"
-            }
-            grounding_ctx["user_requested_action"] = is_user_facing_origin
             intent_ctx: dict = {}
-            try:
-                from core.phases.action_intent import apply_intent_to_context
-
-                apply_intent_to_context(message, intent_ctx)
-                grounding_ctx.update(intent_ctx)
-            except (ImportError, AttributeError, RuntimeError) as exc:
-                logger.debug(
-                    "%s unavailable (%s: %s); action intent is missing from this turn's grounding",
-                    "apply_intent_to_context",
-                    type(exc).__name__,
-                    exc,
-                )
-
-            existing_receipts = receipts_from_context(
-                {"skill_receipts": [{"skill": s} for s in (successful_tools or [])]}
-            )
-            grounding = await ground_response(
-                response or "",
-                context=grounding_ctx,
-                skill_receipts=existing_receipts,
-            )
+            apply_intent_to_context(message, intent_ctx)
+            grounding = await ground_response(response or "")
             if grounding.had_markers:
                 response = grounding.grounded_text
             # Record unverified action claims so memory/belief writers can

@@ -82,8 +82,8 @@ def _the_same_call(one: dict[str, Any], other: dict[str, Any]) -> bool:
     if made and also_made:
         return (made.get("id"), made.get("arguments")) == (also_made.get("id"), also_made.get("arguments"))
     return all(
-        str(one.get(field) or "") == str(other.get(field) or "")
-        for field in ("tool", "object_ref", "observed_content", "ok")
+        one.get(field) == other.get(field)
+        for field in ("tool", "action", "object_ref", "observed_content", "ok", "effect_observed", "input_dispatched")
     )
 
 

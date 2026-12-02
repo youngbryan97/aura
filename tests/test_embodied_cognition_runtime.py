@@ -123,24 +123,10 @@ def test_runtime_loads_existing_macro_skill_library(service_container, tmp_path)
 
 
 @pytest.mark.asyncio
-async def test_action_grounding_preserves_marker_args_for_embodied_actions():
-    class Engine:
-        def __init__(self):
-            self.calls = []
-
-        async def execute(self, name, params, context):
-            self.calls.append((name, params))
-            return {"ok": True, "summary": "sent"}
-
-    engine = Engine()
-    result = await ground_response(
-        "[ACTION:execute_nethack_action(key='y')]",
-        capability_engine=engine,
-    )
-
-    assert result.dispatched_ok == 1
-    assert engine.calls[0][1]["action"] == "y"
-
+async def test_generated_game_action_markers_have_no_effect():
+    result = await ground_response("[ACTION:execute_nethack_action(key='y')]")
+    assert result.marker_hits[0]["status"] == "unverified"
+    assert result.observed_actions == []
 
 def test_nethack_parser_is_an_adapter_to_general_environment_state():
     lines = ["You see here an orange potion."]

@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def _result(status: str) -> GroundingResult:
     return GroundingResult(
         grounded_text="",
-        marker_hits=[{"skill": "write_notes", "status": status, "ok": status == "executed"}],
+        observed_actions=[{"skill": "write_notes", "status": status, "ok": status == "executed"}],
     )
 
 

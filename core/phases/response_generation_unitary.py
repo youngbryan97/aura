@@ -29,7 +29,6 @@ import functools
 import hashlib
 import logging
 import re
-import threading
 import time
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
@@ -74,7 +73,6 @@ from core.social.witness import (
     is_witnessing,  # noqa: F401  (read at call time by the lifted module)
 )
 from core.state.aura_state import AuraState
-from core.utils.injected_blocks import stamp_grounding
 from core.utils.intent_normalization import normalize_memory_intent_text
 from core.utils.prompt_compression import compress_system_prompt
 from core.utils.task_tracker import get_task_tracker
@@ -89,17 +87,10 @@ from .response_generation_unitary_held_answer import (  # noqa: F401  (_a_gate_t
     _a_gate_took_something,
     _served_what_survived,
 )
-from .response_generation_unitary_manim import (  # noqa: F401  (re-exported: they were defined here)
-    _manim_source_for,
-    _render_manim_in_background,
-)
 from .response_generation_unitary_proof_turns import (  # noqa: F401  (re-exported: they were defined here)
     _repair_an_incomplete_proof_evaluation,
     _retry_against_the_answer_options,
     _set_the_strict_proof_worker_arguments,
-)
-from .response_generation_unitary_render import (  # noqa: F401  (re-exported: they were defined here)
-    _launch_a_manim_render,
 )
 from .unitary_memory_recall import _AnswersFromWhatSheRemembers
 
@@ -165,8 +156,6 @@ logger = logging.getLogger("Aura.UnitaryResponse")
 _RESPONSE_DEGRADATION_KEY = "response_generation_unitary"
 _AUTO_BROWSE_MAX_URLS = 1
 _AUTO_BROWSE_TIMEOUT_SECONDS = 12.0
-_MANIM_RENDER_TIMEOUT_SECONDS = 120
-_MANIM_RENDER_LOCK = threading.Lock()
 _RESPONSE_RECOVERABLE_ERRORS = (
     AttributeError,
     ImportError,
@@ -255,9 +244,6 @@ def _taste_conversation_id(state: Any) -> str:
         if isinstance(value, str) and value.strip():
             return value.strip()[:64]
     return "user"
-
-
-_A_SCENE_CLASS = re.compile(r"^class\s+([A-Za-z_]\w*)\s*\(\s*[\w.]*Scene\b", re.MULTILINE)
 
 
 def _timeout_for_request(
@@ -6414,77 +6400,20 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                     )
                     logger.debug("UnitaryResponse final reliability check skipped: %s", quality_exc)
 
-            # [PEDAGOGY UPGRADE] Autonomous Manim Generation
+            # Render evidence from the execution phase. Generated text cannot run tools.
             try:
-                if (
-                    is_user_facing
-                    and not proof_evaluation_turn
-                    and routing_origin != "benchmark"
-                    and response_text
-                    and (
-                        "$$" in response_text
-                        or "\\[" in response_text
-                        or "\\int" in response_text
-                        or "\\nabla" in response_text
-                    )
-                ):
-                    _launch_a_manim_render(
-                        response_text=response_text,
-                    )
-            except _RESPONSE_RECOVERABLE_ERRORS as e:
-                _record_response_degradation(e, "UnitaryResponse: Manim trigger parsing failed: %s")
-
-            # [ACTION GROUNDING] Parse markers and dispatch real execution before committing
-            try:
-                from core.container import ServiceContainer
                 from core.phases.action_grounding import (
                     ground_response,
                     perceive_failed_actions,
                     remember_last_action,
                 )
 
-                cap_engine = ServiceContainer.get("capability_engine", default=None)
-                if cap_engine:
-                    # [HARDENING v56] Persist user_requested_action through action grounding
-                    # Ensure tools invoked in response actions also go through proper authorization
-                    is_user_facing_origin = routing_origin in {
-                        "user", "voice", "admin", "api", "gui", "ws", "websocket", "direct", "external", "desktop", "desktop-ui", "native-shell"
-                    }
-                    grounding_context = {
-                        "origin": routing_origin,
-                        "state_id": new_state.state_id,
-                        "user_requested_action": is_user_facing_origin,
-                    }
-                    grounding_res = await ground_response(
-                        response_text,
-                        capability_engine=cap_engine,
-                        context=grounding_context,
-                    )
-                    response_text = grounding_res.grounded_text
-                    if grounding_res.marker_hits:
-                        new_state.response_modifiers["grounded_actions"] = grounding_res.as_dict()
-                        perceive_failed_actions(new_state.world, grounding_res)
-                        remember_last_action(new_state.world, grounding_res)
-                        for hit in grounding_res.marker_hits:
-                            new_state.response_modifiers["last_skill_run"] = hit.get("skill")
-                            new_state.response_modifiers["last_skill_ok"] = hit.get("ok", False)
-                            if hit.get("ok"):
-                                new_state.cognition.working_memory.append(
-                                    stamp_grounding(
-                                        {
-                                            "role": "system",
-                                            "content": hit.get(
-                                                "summary",
-                                                f"{hit.get('skill')} completed.",
-                                            ),
-                                            "metadata": {
-                                                "type": "skill_result",
-                                                "skill": hit.get("skill"),
-                                                "ok": True,
-                                            },
-                                        }
-                                    )
-                                )
+                grounding_res = await ground_response(response_text)
+                response_text = grounding_res.grounded_text
+                if grounding_res.marker_hits or grounding_res.observed_actions:
+                    new_state.response_modifiers["grounded_actions"] = grounding_res.as_dict()
+                    perceive_failed_actions(new_state.world, grounding_res)
+                    remember_last_action(new_state.world, grounding_res)
             except _RESPONSE_RECOVERABLE_ERRORS as g_err:
                 _record_response_degradation(g_err, "UnitaryResponse: action grounding failed: %s")
 

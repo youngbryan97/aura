@@ -1,62 +1,63 @@
-"""Tool selection asked for JSON in a sentence and parsed whatever arrived.
-
-The state machine pasted the OpenAI schema into a system prompt — "Output ONLY
-a JSON object with 'tool' (string) and 'params' (dict). Do not include any
-explanation or markdown formatting" — sampled, and ran `json.loads` on the
-result behind a comment reading "Robust JSON extraction".
-
-Every part of the alternative already existed. The tokenizer renders tool
-definitions natively; the worker logs "Rendering native chat/tool template";
-`_extract_tool_call_payload` on the client reads the call back and refuses one
-naming a tool nobody offered. This caller went around all of it.
-"""
-
+"""The fallback state machine shares native binding with the kernel."""
 from __future__ import annotations
 
-import inspect
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
-from core.cognitive import state_machine
+import pytest
+from pydantic import BaseModel
 
-
-def test_the_schema_is_not_serialised_into_a_sentence():
-    source = inspect.getsource(state_machine)
-    assert "Output ONLY a JSON object" not in source
-    assert "Available tools (OpenAI Function Schema)" not in source
-    assert "You are an action-taking AI" not in source
-
-
-def test_the_native_channel_is_what_is_called():
-    source = inspect.getsource(state_machine)
-    at = source.index("SKILL: Formulating tool call for")
-    window = source[at : at + 900]
-    assert "self.llm.think_and_act(" in window
-    assert "tools=_tools_for_the_native_channel(" in window
+from core.capability_engine import SkillMetadata
+from core.cognitive.router import Intent
+from core.cognitive.state_machine import StateMachine
+from core.runtime.turn_outcome import TurnOutcome, bind_turn
 
 
-def test_nothing_called_is_not_an_occasion_to_ask_again():
-    """A turn where no tool was called is a conversation, and _handle_chat
-    owns it. Sampling a second time with a firmer instruction is the shape
-    this change exists to remove."""
-    source = inspect.getsource(state_machine)
-    at = source.index("SKILL: Formulating tool call for")
-    window = source[at : at + 1600]
-    assert 'raise KeyError("tool")' in window
-    assert "retry" not in window.lower()
+class FileInput(BaseModel):
+    action: str
+    path: str
 
 
-def test_the_channel_is_handed_a_mapping_it_can_check_names_against():
-    offered = state_machine._tools_for_the_native_channel(
-        [
-            {"type": "function", "function": {"name": "local_file_read", "parameters": {}}},
-            {"name": "web_search", "parameters": {}},
-            {"function": {"name": "", "parameters": {}}},
-            "not a schema",
-            None,
-        ]
-    )
-    assert set(offered) == {"local_file_read", "web_search"}
+@pytest.fixture
+def machine(monkeypatch):
+    read = SkillMetadata(name="file_operation", description="Observe a file", input_model=FileInput)
+    other = SkillMetadata(name="other", description="Something else", input_model=FileInput)
+    catalog = SimpleNamespace(skills={item.name: item for item in (read, other)},
+                              detect_intent=lambda _text: ["file_operation"])
+    made = StateMachine(orchestrator=SimpleNamespace(capability_engine=catalog))
+    monkeypatch.setattr(made, "_emit", lambda *args: None)
+    monkeypatch.setattr(made, "_execute_skill_logic", AsyncMock(return_value=("From the runtime", ["file_operation"])))
+    monkeypatch.setattr(made, "llm", None)
+    return made, catalog
 
 
-def test_no_schemas_offers_nothing_rather_than_everything():
-    assert state_machine._tools_for_the_native_channel([]) == {}
-    assert state_machine._tools_for_the_native_channel(None) == {}
+@pytest.mark.asyncio
+async def test_bound_action_dispatches_without_a_language_model(machine):
+    made, _ = machine
+    reply, tools = await made.execute(Intent.SKILL, "Does notes.md exist?", {})
+    assert reply == "From the runtime" and tools == ["file_operation"]
+    assert made._execute_skill_logic.await_args.args[:2] == ("file_operation", {"action": "exists", "path": "notes.md"})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("names", "reason"), [
+    (["file_operation"], "unresolved_capability_inputs"),
+    (["file_operation", "other"], "unresolved_capability"),
+    ([], "unresolved_capability"),
+])
+async def test_incomplete_or_ambiguous_fallback_actions_remain_undispatched(machine, names, reason):
+    made, cap = machine
+    cap.detect_intent = lambda _text: names
+    with bind_turn(TurnOutcome()) as turn:
+        reply, tools = await made.execute(Intent.SKILL, "Handle my files", {})
+        assert "could not bind" in reply and tools == []
+        assert turn.receipts()[-1]["payload"]["reason"] == reason
+    made._execute_skill_logic.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_existing_chat_intent_does_not_escalate_because_it_mentions_an_action(machine, monkeypatch):
+    made, _ = machine
+    monkeypatch.setattr(made, "_handle_chat", AsyncMock(return_value="A reply"))
+    assert await made.execute(Intent.CHAT, "I was trying to open a file yesterday", {}) == ("A reply", [])
+    made._execute_skill_logic.assert_not_awaited()

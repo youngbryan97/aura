@@ -25,7 +25,7 @@ class _World:
 
 def _result(*hits: dict) -> GroundingResult:
     result = GroundingResult(grounded_text="")
-    result.marker_hits = list(hits)
+    result.observed_actions = list(hits)
     return result
 
 

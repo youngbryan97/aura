@@ -1073,12 +1073,13 @@ class GodModeToolPhase(Phase):
 
         return normalized
 
-    async def _extract_params(self, skill_name: str, objective: str, cap) -> dict | None:
+    @classmethod
+    async def _extract_params(cls, skill_name: str, objective: str, cap) -> dict | None:
         """Return native, contract-bound arguments. An unresolved form cannot dispatch."""
         meta = cap.skills.get(skill_name)
         if meta is None:
             return None
-        params = self._normalize_skill_params(skill_name, objective, {})
+        params = cls._normalize_skill_params(skill_name, objective, {})
         if params or skill_name == "run_code":
             return params
         schema = getattr(meta, "schema_def", {})

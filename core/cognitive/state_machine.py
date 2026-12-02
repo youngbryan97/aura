@@ -83,25 +83,6 @@ def _frame_perception(result, request: str) -> str | None:
         return None
 
 
-def _tools_for_the_native_channel(skill_schemas: Any) -> dict[str, Any]:
-    """The skill schemas keyed by name, which is what the tool channel takes.
-
-    The old path serialised this list into a sentence. The channel wants a
-    mapping, so the client can tell a call naming a tool that was offered from
-    one naming a tool that was not.
-    """
-
-    offered: dict[str, Any] = {}
-    for schema in skill_schemas or ():
-        if not isinstance(schema, dict):
-            continue
-        function = schema.get("function") if isinstance(schema.get("function"), dict) else schema
-        name = str(function.get("name") or "").strip()
-        if name:
-            offered[name] = schema
-    return offered
-
-
 class StateMachine:
     """Executes deterministic paths based on classified intent."""
 
@@ -253,21 +234,6 @@ class StateMachine:
 
         return "\n".join(blocks) if blocks else ""
 
-    # Patterns that strongly indicate the user wants an action, not a chat
-    _ACTION_PATTERNS = re.compile(
-        r"(?i)(?:"
-        r"(?:can you |please |could you )?"
-        r"(?:search|look up|google|find|check|what(?:'s| is) the weather|browse|open|download|"
-        r"generate|create|draw|make me|write a file|read the file|run |execute |scan|"
-        r"take a screenshot|look at|analyze|tell me (?:the |what )(?:time|date)|"
-        r"remember that|set a reminder|play |install |delete |deploy )"
-        r")"
-    )
-
-    def _should_escalate_to_skill(self, user_input: str) -> bool:
-        """Detect if a CHAT-classified input actually needs a skill."""
-        return bool(self._ACTION_PATTERNS.search(user_input))
-
     async def execute(
         self,
         intent: Intent,
@@ -286,14 +252,6 @@ class StateMachine:
         # responses, preventing real conversation.
 
         if intent == Intent.CHAT or intent == Intent.UNKNOWN:
-            # Pre-check: If the user is clearly requesting an action, escalate to SKILL
-            # This catches cases where the intent classifier says CHAT but the user wants a tool
-            if self._should_escalate_to_skill(user_input):
-                logger.info("Escalating CHAT→SKILL: user input implies action request")
-                response, tools = await self._handle_skill(
-                    user_input, context, priority=priority, origin=origin
-                )
-                return response, tools
             # _handle_chat already handles its own telemetry (streaming chunks)
             response = await self._handle_chat(
                 user_input, context, priority=priority, origin=origin
@@ -894,217 +852,59 @@ class StateMachine:
     async def _handle_skill(
         self, user_input: str, context: dict[str, Any], priority: float = 1.0, origin: str = "user"
     ) -> tuple[str, list[str]]:
-        """Determines the skill, extracts JSON deterministically, and executes."""
+        """Resolve one capability and its inputs before reaching the execution gate."""
+        from core.kernel.upgrades_10x import GodModeToolPhase
+        from core.runtime.skill_task_bridge import normalize_matched_skills
+        from core.runtime.turn_analysis import canonical_turn_text
+
         logger.info("Executing State: SKILL")
-        self._emit("State: SKILL", "Preparing to execute system action...")
+        self._emit("State: SKILL", "Resolving the action")
+        cap = getattr(self.orchestrator, "capability_engine", None)
+        if cap is None:
+            return self._no_skill_dispatched("capability_registry_unavailable"), []
 
-        if not self.orchestrator or not hasattr(self.orchestrator, "capability_engine"):
-            return "Skill systems are offline.", []
-
-        if not self.llm:
-            return "I am offline and cannot perform cognitive skill routing.", []
-
-        skills = (
-            self.orchestrator.capability_engine.skills
-            if self.orchestrator.capability_engine
-            else {}
-        )
-        active_names = (
-            self.orchestrator.capability_engine.active_skills
-            if self.orchestrator.capability_engine
-            else set()
-        )
-
-        if not skills:
-            return "I couldn't locate any active system skills to execute that request.", []
-
-        live_coding_result = await self._maybe_execute_live_coding_artifact(
-            user_input,
-            context,
-            priority=priority,
-            origin=origin,
-        )
-        if live_coding_result is not None:
-            return live_coding_result
-
-        # Optimization: Only show active skills to the LLM to reduce prompt size and timeout risk
-        skill_schemas = [s.to_json_schema() for name, s in skills.items() if name in active_names]
-
-        # ── SOVEREIGN SCANNER BYPASS (HIGH-SPEED AUTONOMY) ──
-        intent_hint = context.get("intent_hint")
-        if intent_hint and intent_hint.get("tool"):
-            tool_name = intent_hint["tool"]
-            validated_params = intent_hint.get("params", {})
-            if allow_intent_hint_bypass(context, origin):
-                logger.info("Sovereign Scanner Bypass: Directly executing %s", tool_name)
-
-                # v34 FIX: Directly execute the skill logic without requiring it to be in `active_names`
-                # The orchestrator will dynamically load it if necessary
-                return await self._execute_skill_logic(
-                    tool_name,
-                    validated_params,
-                    user_input,
-                    autonomic=True,
-                    priority=priority,
-                    origin=origin,
-                )
-            logger.info(
-                "StateMachine: Ignoring unsanctioned intent_hint for %s and falling back to governed tool selection.",
-                tool_name,
-            )
-
-        import json
-
-        # The model's own tool channel, not a paragraph asking for JSON.
-        #
-        # This used to paste the OpenAI schema into a system prompt — "Output
-        # ONLY a JSON object with 'tool' and 'params'. Do not include any
-        # explanation or markdown formatting" — and then `json.loads` whatever
-        # came back, behind a comment reading "Robust JSON extraction". That
-        # is a request where a contract belongs. The tokenizer renders tool
-        # definitions natively, the worker already logs "Rendering native
-        # chat/tool template", and `_extract_tool_call_payload` on the client
-        # reads the call back and refuses one that names a tool nobody
-        # offered. Every part of it existed; this caller went around it.
-        try:
-            logger.debug("SKILL: Formulating tool call for: %s...", user_input[:50])
-            # v26.1 Resilience: 60s timeout for tool selection (increased from 20s)
-            acted = await asyncio.wait_for(
-                self.llm.think_and_act(
-                    objective=user_input,
-                    tools=_tools_for_the_native_channel(skill_schemas),
-                    max_turns=1,
-                    max_tokens=512,
-                    temperature=0.0,
-                    priority=priority,
-                    origin=origin,
-                    purpose="tool_selection",
-                    # Which tool is hers to choose, by her reading of what was asked; her model writes its call.
-                    her_choice="by_meaning",
-                ),
-                timeout=60.0,
-            )
-            calls = list((acted or {}).get("tool_calls") or ())
-            raw_response = str((acted or {}).get("content") or "")
-            logger.debug("SKILL: native tool channel returned %d call(s)", len(calls))
-
+        hint = context.get("intent_hint")
+        autonomic = isinstance(hint, dict) and bool(hint.get("tool")) and allow_intent_hint_bypass(context, origin)
+        if autonomic:
+            name = str(hint["tool"])
+            params = hint.get("params", {})
+        else:
+            objective = canonical_turn_text(user_input) or user_input
             try:
-                if calls:
-                    first = calls[0] or {}
-                    tool_name = first.get("tool") or first.get("name")
-                    params = first.get("args") or first.get("params") or {}
-                else:
-                    # Nothing called. Not an occasion for a second ask: the
-                    # turn is a conversation, and _handle_chat below owns it.
-                    raise KeyError("tool")
+                names = normalize_matched_skills(await asyncio.to_thread(cap.detect_intent, objective))
+            except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
+                _record_state_machine_degradation(exc, action="left the action undispatched",
+                                                  enforce_failure_policy=False)
+                return self._no_skill_dispatched("capability_resolution_failed"), []
+            candidates = [name for name in dict.fromkeys(names) if name in cap.skills and cap.skills[name].enabled]
+            if len(candidates) != 1:
+                return self._no_skill_dispatched("unresolved_capability", candidates=candidates), []
+            name = candidates[0]
+            params = await GodModeToolPhase._extract_params(name, user_input if name == "run_code" else objective, cap)
 
-                # Validation
-                if not tool_name:
-                    raise KeyError("tool")
+        if name not in cap.skills or not cap.skills[name].enabled:
+            return self._no_skill_dispatched("unresolved_capability"), []
+        if not isinstance(params, dict):
+            return self._no_skill_dispatched("unresolved_capability_inputs", tool=name), []
+        valid, bound, _detail = GodModeToolPhase._validate_skill_params(name, params, cap)
+        if not valid:
+            return self._no_skill_dispatched("invalid_capability_inputs", tool=name), []
+        return await self._execute_skill_logic(
+            name, bound, user_input, autonomic=autonomic, priority=priority, origin=origin,
+        )
 
-                meta = skills.get(tool_name)
-                if not meta:
-                    logger.warning("LLM picked non-existent tool: %s", tool_name)
-                    res = await self._handle_chat(
-                        user_input, context, priority=priority, origin=origin
-                    )
-                    return res, []
+    @staticmethod
+    def _no_skill_dispatched(reason: str, **details: Any) -> str:
+        from core.conversation.runtime_notice import the_runtimes_notice
+        from core.runtime.turn_outcome import AlreadyFinalized, current_turn
 
-                # Extraction with safety
-                validated_params = params
-                try:
-                    if hasattr(meta, "extract_and_validate_args"):
-                        validated_params = await meta.extract_and_validate_args(
-                            json.dumps(params), self.llm
-                        )
-                except (json.JSONDecodeError, TypeError, ValueError) as eval_err:
-                    _record_state_machine_degradation(
-                        eval_err,
-                        action="executed skill with raw parameters after validation failed",
-                    )
-                    logger.warning("Param validation failed for %s: %s", tool_name, eval_err)
-                    # Fallback to raw params
-                    validated_params = params
-
-                # CP126: "Argument validation failure returns a dictionary
-                # containing raw_params and _error rather than a terminal
-                # rejection. Downstream callers can execute a skill with
-                # malformed or schema-incompatible input while the engine
-                # reports that it rejected them."
-                #
-                # This is that downstream caller. extract_and_validate_args
-                # deliberately does not raise — raising turned bad model input
-                # into CRITICAL incidents — so it marks the rejection with
-                # _error and trusts the consumer to read it. Nothing did, and
-                # the rejected parameters went straight into execution: a
-                # skill ran on input the engine had already refused, with the
-                # refusal riding along as an extra key.
-                if isinstance(validated_params, dict) and validated_params.get("_error"):
-                    rejection = str(validated_params.get("_error") or "invalid parameters")
-                    _record_state_machine_degradation(
-                        ValueError(f"{tool_name}: {rejection}"),
-                        action="refused skill execution on parameters the engine rejected",
-                        enforce_failure_policy=False,
-                    )
-                    logger.warning(
-                        "Refusing '%s': the engine rejected its parameters (%s)",
-                        tool_name,
-                        rejection[:200],
-                    )
-                    return {
-                        "ok": False,
-                        "error": f"Invalid parameters for {tool_name}: {rejection}",
-                        "status": "blocked_by_parameter_validation",
-                        "tool": tool_name,
-                    }, []
-
-                return await self._execute_skill_logic(
-                    tool_name, validated_params, user_input, priority=priority, origin=origin
-                )
-
-            except (json.JSONDecodeError, KeyError, TypeError) as e:
-                logger.warning("Failed to parse tool call from LLM (%s): %s", e, raw_response)
-                # Fallback: simple internal regex extraction for tool name
-                import re
-
-                match = re.search(r'"tool":\s*"([^"]+)"', raw_response)
-                if match:
-                    tool_name = match.group(1)
-                    params_match = re.search(r'"params":\s*(\{.*?\})', raw_response, re.DOTALL)
-                    try:
-                        params = json.loads(params_match.group(1)) if params_match else {}
-                        return await self._execute_skill_logic(
-                            tool_name, params, user_input, priority=priority, origin=origin
-                        )
-                    except (json.JSONDecodeError, TypeError, ValueError) as exc:
-                        _record_state_machine_degradation(
-                            exc,
-                            action="executed skill with empty fallback parameters",
-                        )
-                        logger.debug(
-                            "Fallback skill params parse failed for %s: %s", tool_name, exc
-                        )
-                        return await self._execute_skill_logic(
-                            tool_name, {}, user_input, priority=priority, origin=origin
-                        )
-
-                # Final fallback: chat instead of crashing with None tool_name
-                logger.warning("Could not extract tool from LLM response, falling back to chat.")
-                res = await self._handle_chat(user_input, context, priority=priority, origin=origin)
-                return res, []
-
-        except (ImportError, AttributeError, RuntimeError) as e:
-            _record_state_machine_degradation(
-                e,
-                action="returned skill-routing failure response and emitted error state",
-                severity="error",
-            )
-            logger.error("Skill routing failed: %s", e, exc_info=True)
-            self._emit("State: ERROR", f"Skill routing exception: {str(e)[:50]}")
-            return (
-                f"Skill routing failed before a coherent action could be selected: {str(e)[:80]}",
-                [],
-            )
+        turn = current_turn()
+        if turn is not None:
+            try:
+                turn.record_receipt("capability_not_dispatched", {"reason": reason, **details})
+            except AlreadyFinalized:
+                pass
+        return the_runtimes_notice("The runtime could not bind the request to one executable action.")
 
     def _looks_like_live_coding_artifact_request(self, user_input: str) -> bool:
         text = str(user_input or "").lower()

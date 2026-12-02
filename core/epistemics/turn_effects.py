@@ -129,6 +129,7 @@ def record_verified_effects(receipts: Any, *, lane: str = "desktop_task") -> int
                 object_ref=object_ref,
                 ok=verified,
                 effect_observed=verified,
+                input_dispatched=receipt.get("input_dispatched", result.get("input_dispatched")),
                 verification="postcondition_verified" if verified else "failed",
                 evidence=evidence or failure_detail,
                 observed_content=observed_content,

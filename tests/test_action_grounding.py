@@ -1,13 +1,5 @@
-"""Tests for action grounding + user-intent detection.
-
-Ensures the regression Bryan caught live — LLM emitting
-`[SKILL_RESULT:computer_use] I opened Notes` while nothing happens — is
-caught, executed, or explicitly labelled as unverified.
-"""
+"""Response action markers can only report effects owned by the current turn."""
 from __future__ import annotations
-
-import json
-from typing import Any
 
 import pytest
 
@@ -26,141 +18,60 @@ from core.phases.action_intent import (
 # ---------------------------------------------------------------------------
 
 
-class _StubCapabilityEngine:
-    def __init__(self, ok: bool = True, summary: str = "Did the thing.") -> None:
-        self.ok = ok
-        self.summary = summary
-        self.calls: list[dict[str, Any]] = []
-
-    async def execute(self, name: str, params: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
-        self.calls.append({"name": name, "params": dict(params), "context": dict(context)})
-        return {"ok": self.ok, "summary": self.summary, "error": "" if self.ok else "denied"}
-
-
 @pytest.mark.asyncio
-async def test_marker_gets_executed_and_replaced_on_success():
-    engine = _StubCapabilityEngine(ok=True, summary="Notes opened and the text was typed.")
-    text = "[SKILL_RESULT:computer_use] I opened the Notes app and created a new note."
-    result = await ground_response(text, capability_engine=engine)
-
-    assert result.had_markers is True
-    assert result.dispatched == 1
-    assert result.dispatched_ok == 1
-    assert result.marker_hits[0]["ok"] is True
-    assert result.marker_hits[0]["summary"] == "Notes opened and the text was typed."
-    assert "Notes opened and the text was typed." in result.grounded_text
-    # The fabricated suffix must be gone — the real summary replaces the whole marker line.
-    assert "[SKILL_RESULT:computer_use]" not in result.grounded_text
-
-
-@pytest.mark.asyncio
-async def test_marker_reports_failure_honestly_instead_of_pretending():
-    engine = _StubCapabilityEngine(ok=False)
-    text = "[ACTION:computer_use] terminal: echo hi"
-    result = await ground_response(text, capability_engine=engine)
-
-    assert result.dispatched == 1
-    assert result.dispatched_ok == 0
-    assert "did not complete" in result.grounded_text
-    assert "not pretending" in result.grounded_text
-
-
-@pytest.mark.asyncio
-async def test_marker_without_engine_marks_unverified():
-    text = "[SKILL:computer_use] I opened Notes."
-    result = await ground_response(text, capability_engine=None)
-
-    assert result.had_markers is True
-    assert result.dispatched == 0
-    assert "was not available" in result.grounded_text
-    assert "intent, not completed action" in result.grounded_text
-
-
-@pytest.mark.asyncio
-async def test_marker_with_omitted_engine_resolves_container_engine(monkeypatch):
+@pytest.mark.parametrize("text", [
+    "[ACTION:computer_use] open something",
+    '[ACTION:computer_use] {"action":"set_clipboard","target":"hypothetical"}',
+    '[SKILL_RESULT:computer_use] I opened a document.',
+    "[ACTION:execute_nethack_action(key='y')]",
+])
+async def test_response_markers_never_resolve_or_call_a_capability_executor(monkeypatch, text):
     from core.container import ServiceContainer
 
-    engine = _StubCapabilityEngine(ok=True, summary="Container engine opened Notes.")
-    monkeypatch.setattr(
-        ServiceContainer,
-        "get",
-        staticmethod(lambda name, default=None: engine if name == "capability_engine" else default),
-    )
+    def forbidden(*args, **kwargs):
+        pytest.fail("Grounding looked for an executor")
 
-    text = "[SKILL:computer_use] I opened Notes."
+    monkeypatch.setattr(ServiceContainer, "get", forbidden)
     result = await ground_response(text)
-
-    assert result.had_markers is True
-    assert result.dispatched == 1
-    assert result.dispatched_ok == 1
-    assert engine.calls[0]["name"] == "computer_use"
-    assert "Container engine opened Notes." in result.grounded_text
-
-
-@pytest.mark.asyncio
-async def test_multiple_markers_all_processed():
-    engine = _StubCapabilityEngine(ok=True, summary="done")
-    text = (
-        "First [SKILL:computer_use] open Notes.\n"
-        "Then [ACTION:computer_use] type a message."
-    )
-    result = await ground_response(text, capability_engine=engine)
-
-    assert result.dispatched == 2
-    assert result.replaced == 2
-    assert "[SKILL" not in result.grounded_text
+    assert result.had_markers and result.replaced == 1
+    assert not result.observed_actions
+    assert result.marker_hits[0]["status"] == "unverified"
+    assert "no unique verified result" in result.grounded_text
     assert "[ACTION" not in result.grounded_text
 
 
 @pytest.mark.asyncio
-async def test_structured_desktop_task_marker_dispatches_json_plan():
-    engine = _StubCapabilityEngine(ok=True, summary="Desktop task completed 2/2 governed computer-use steps.")
-    plan = {
-        "objective": "Open Notes and write a receipt.",
-        "steps": [
-            {"action": "open_app", "target": "Notes"},
-            {"action": "write_text_file", "target": {"path": "Aura Proof/receipt.txt", "content": "done"}},
-        ],
-    }
-    text = f"[ACTION:desktop_task] {json.dumps(plan)}"
+async def test_only_current_turn_verified_effects_can_be_reported():
+    from core.conversation.surface_disposition import record_tool_receipt
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
 
-    result = await ground_response(text, capability_engine=engine)
-
-    assert result.dispatched == 1
-    assert result.dispatched_ok == 1
-    assert engine.calls[0]["name"] == "desktop_task"
-    assert engine.calls[0]["params"]["objective"] == "Open Notes and write a receipt."
-    assert engine.calls[0]["params"]["steps"][1]["target"]["content"] == "done"
-    assert "Desktop task completed" in result.grounded_text
+    result_text = "[SKILL_RESULT:fixture_reader] I changed three files."
+    with bind_turn_evidence_custody(session_id="s", turn_id="first"):
+        assert record_tool_receipt("fixture_reader", action="read", ok=True, effect_observed=True,
+                                   evidence="Read 18 lines.")
+        result = await ground_response(result_text)
+        assert result.marker_hits[0]["status"] == "receipt_reported"
+        assert result.observed_actions[0]["action"] == "read"
+        assert "Read 18 lines" in result.grounded_text and "changed" not in result.grounded_text
+    with bind_turn_evidence_custody(session_id="s", turn_id="second"):
+        result = await ground_response(result_text)
+        assert not result.observed_actions
 
 
 @pytest.mark.asyncio
-async def test_structured_computer_use_marker_dispatches_json_payload():
-    engine = _StubCapabilityEngine(ok=True, summary="Clipboard set.")
-    text = '[ACTION:computer_use] {"action":"set_clipboard","target":"hello"}'
+async def test_unverified_success_and_refusals_cannot_mint_observed_actions():
+    from core.conversation.surface_disposition import record_tool_receipt
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
 
-    result = await ground_response(text, capability_engine=engine)
-
-    assert result.dispatched == 1
-    assert engine.calls[0]["name"] == "computer_use"
-    assert engine.calls[0]["params"] == {"action": "set_clipboard", "target": "hello"}
-    assert "Clipboard set." in result.grounded_text
-
-
-@pytest.mark.asyncio
-async def test_freeform_computer_use_type_marker_uses_target_schema():
-    engine = _StubCapabilityEngine(ok=True, summary="Typed text.")
-    text = "[ACTION:computer_use] type the timestamped summary into Notes"
-
-    result = await ground_response(text, capability_engine=engine)
-
-    assert result.dispatched == 1
-    assert engine.calls[0]["name"] == "computer_use"
-    assert engine.calls[0]["params"]["action"] == "type"
-    assert "target" in engine.calls[0]["params"]
-    assert "text" not in engine.calls[0]["params"]
-    assert "timestamped summary" in engine.calls[0]["params"]["target"]
-    assert "Typed text." in result.grounded_text
+    with bind_turn_evidence_custody(session_id="s", turn_id="third"):
+        assert record_tool_receipt("fixture_writer", action="write", ok=True, effect_observed=False)
+        assert record_tool_receipt("fixture_writer", action="write", ok=False, input_dispatched=False)
+        result = await ground_response("[ACTION:fixture_writer] all done")
+        assert not result.observed_actions and result.marker_hits[0]["status"] == "unverified"
+        assert record_tool_receipt("fixture_writer", action="write", ok=False, input_dispatched=True,
+                                   evidence="Write did not finish.")
+        result = await ground_response("A plain status update.")
+        assert not result.marker_hits and result.observed_actions[0]["status"] == "executed_failed"
 
 
 def test_unverified_action_claim_detector():
