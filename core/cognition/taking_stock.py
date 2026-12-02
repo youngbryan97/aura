@@ -14,8 +14,9 @@ So does she, with what she has:
 - her own copy of Wikipedia (``from_her_corpus``);
 - the web, where she can reach it (``from_the_web``, given a way to search and
   read pages: in a browser, a tab of her own);
-- her model, as one witness among the others, asked only where its answer can
-  come in the time there is (``from_her_model``).
+- her model, asked only where its answer can come in the time there is
+  (``from_her_model``), and kept only where a source of hers names the same act
+  or control: a consultant, never a witness on its own (Bryan, 1 December 2026).
 
 Each is asked the same few questions, made from the situation (``questions_for``),
 all at once and each within the time there is. What comes back is sentences; the
@@ -56,6 +57,8 @@ BEFORE = "before I begin"
 
 #: What helped her before is called this when she says where counsel came from.
 HELPED_BEFORE = "what helped me before"
+#: Who her model's answers are said to be from.
+MY_MODEL = "my model"
 
 #: The most questions asked at once, and the most sentences of counsel kept.
 MOST_QUESTIONS = 4
@@ -283,6 +286,18 @@ _A_HEADING_BEFORE = re.compile(
     r"Aim|Drag|Keep|Try|Get|Find|Make|Select|Choose|Match|Stay|Watch|Don't|Do)\b\s+[a-z])")
 
 
+def _borne_out_by_her_sources(cues: set[str], by_cue: dict[str, set[str]]) -> bool:
+    """Whether what her model said is said by a source of hers too: every control it names named by one, or, where it
+    names no control, an act named by one. The controls are what play acts on; how fast ("quickly", "rapidly") is how."""
+    from core.agency.the_controls_a_game_names import controls_named_in
+
+    controls = {cue for cue in cues if controls_named_in(cue, keys_without_words=())[0] or cue == "mouse"}
+    named_by_others = {cue for cue, sources in by_cue.items() if sources - {MY_MODEL}}
+    if controls:
+        return controls <= named_by_others
+    return bool(cues & named_by_others)
+
+
 def what_to_take(heard: Sequence[Heard], situation: Situation, questions: Sequence[str]) -> list[Heard]:
     """The sentences worth going by: about this thing and what was asked, saying what to do, and better where more than
     one source says the same acts and controls. One sentence a source at most, the best first."""
@@ -317,6 +332,12 @@ def what_to_take(heard: Sequence[Heard], situation: Situation, questions: Sequen
     for _score, one, cues in candidates:
         for cue in cues:
             by_cue.setdefault(cue, set()).add(one.source)
+    # Her model is a consultant: what it says is kept only where a source of hers names the same controls (every key or
+    # pointer it names), or, naming none, the same act. Alone, it was counsel play read as the place's own words, on her
+    # model's word. Bryan, 1 December 2026: "a last resort and consultant whose answer can get thrown out if legit
+    # sources disagree with it".
+    candidates = [(score, one, cues) for score, one, cues in candidates
+                  if one.source != MY_MODEL or _borne_out_by_her_sources(cues, by_cue)]
     # What helped her before here comes first, whatever else is said: it was tried, and it worked.
     ranked = sorted(((score + 1.5 * sum(len(by_cue[c]) - 1 for c in cues), one) for score, one, cues in candidates),
                     key=lambda pair: (pair[1].source != HELPED_BEFORE, -pair[0]))
@@ -446,7 +467,7 @@ def from_her_model(ask_typed: Callable[..., Awaitable[Any]], *, tokens: int = 22
         prompt = ("Answer each question from what you know, in a sentence or two that says what to do. "
                   "Where you do not know, leave the answer empty.\n" + "\n".join(f"- {q}" for q in questions))
         got = await ask_typed(prompt, _Answers, tokens)
-        return [Heard("my model", "", a.answer) for a in getattr(got, "answers", []) or [] if a.answer.strip()]
+        return [Heard(MY_MODEL, "", a.answer) for a in getattr(got, "answers", []) or [] if a.answer.strip()]
 
     return ask
 

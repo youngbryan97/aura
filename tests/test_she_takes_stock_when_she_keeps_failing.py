@@ -179,3 +179,15 @@ def test_the_results_of_a_page_for_browsers_without_scripts_are_read():
             'trap%2F&amp;rut=abc">Tom and Jerry: <b>Tom&#x27;s Trap-O-Matic</b> - Play</a>'
             '<a class="result__a" href="https://duckduckgo.com/y.js?ad">An advert</a>')
     assert _duckduckgo(page) == [("Tom and Jerry: Tom's Trap-O-Matic - Play", "https://www.example.com/game/trap/")]
+
+
+@pytest.mark.unit
+def test_what_her_model_alone_says_to_do_is_not_counsel():
+    """Her model is a consultant (Bryan, 1 December 2026): a control it names that no source of hers names is not kept,
+    and where a source names the same keys it is."""
+    heard = [
+        Heard("the web", "a fan wiki", "If Rigby gets captured, press the left and right arrow keys rapidly to break free."),
+        Heard("my model", "", "Press space when captured to win the round at once."),
+    ]
+    kept = what_to_take(heard, SITUATION, questions_for(SITUATION))
+    assert [h.source for h in kept] == ["the web"]
