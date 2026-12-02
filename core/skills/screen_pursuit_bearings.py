@@ -389,6 +389,23 @@ def restart_controls(observation: dict[str, Any]) -> frozenset[str]:
     return frozenset(found)
 
 
+def a_finished_board_is_showing(observation: dict[str, Any]) -> bool:
+    """Recognize a displayed result without assigning a named winner to a side."""
+    from core.language.how_a_game_ended import (
+        how_it_ended,
+        says_an_unresolved_result,
+        says_play_is_ongoing,
+        what_says_the_game_is_over,
+    )
+
+    if not observation.get("window_number") or not restart_controls(observation):
+        return False
+    words = "\n".join(str(region.get("text") or "") for region in observation.get("layout") or [])
+    if says_play_is_ongoing(words):
+        return False
+    return bool(what_says_the_game_is_over(words) or how_it_ended(words) or says_an_unresolved_result(words))
+
+
 def a_run_she_can_carry(
     named: Sequence[str],
     from_here: Any,

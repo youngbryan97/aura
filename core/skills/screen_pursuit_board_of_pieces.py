@@ -72,6 +72,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     from core.perception.what_the_pixels_show import _the_pixels_of
 
     from .screen_pursuit import _tell
+    from .screen_pursuit_bearings import a_finished_board_is_showing
     from .screen_pursuit_on_a_page import on_her_page
     from .screen_pursuit_surface import click_normalized
 
@@ -93,6 +94,12 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         # The board would not take a move, and nothing has been pressed or has changed on the screen since: it will
         # not now. Sitting down at it again cost twenty seconds a time: LIVE 26 November 2026 she tried a finished
         # game's board four times in two minutes before pressing "New Game".
+        return None
+    if not resume and seen is not None and a_finished_board_is_showing(seen):
+        # The result belongs to the board that was already open. A fresh
+        # pursuit must reach the setup controls before it can take a seat.
+        keep["board_would_not_take"] = True
+        keep["board_refused_with_words"] = words
         return None
     keep["board_looked_for_at"] = now
     import asyncio

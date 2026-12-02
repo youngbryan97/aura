@@ -16,6 +16,7 @@ an application or a word on a button.
 from __future__ import annotations
 
 import logging
+import re
 import time
 import unicodedata
 from typing import Any
@@ -382,6 +383,21 @@ async def took_a_way_on(target_app: str, goal: str, keep: dict[str, Any], *, not
     keep["surface_is_controls"] = bool(from_a_window and _a_surface_of_controls(reading.get("layout") or []))
     if not (nothing_answered or keep["surface_is_controls"]):
         return False
+    from .screen_pursuit_bearings import RESTART_LABELS, a_finished_board_is_showing
+
+    if (
+        re.search(r"\b(?:(?:new|fresh) (?:game|match|round)|play again|start over)\b", goal, re.IGNORECASE)
+        and a_finished_board_is_showing(reading)
+    ):
+        keep["surface_is_controls"] = True
+        keep["way_on_found_nothing"] = True
+        regions = _regions(reading)
+        ways_back = [region for region in regions if region["text"].casefold() in RESTART_LABELS]
+        if len(ways_back) != 1 or ways_back[0]["text"] in keep.get("ways_on_taken", ()):
+            return False
+        pressed = await _pressed(ways_back[0], regions, target_app, reading, keep, read_screen, from_a_window)
+        keep["way_on_found_nothing"] = not pressed
+        return pressed
     # What the goal sets comes before what it asks done: a form is filled in before it is sent
     # (core/skills/screen_pursuit_a_setting.py).
     from .screen_pursuit_a_setting import set_what_the_goal_sets, without_its_settings

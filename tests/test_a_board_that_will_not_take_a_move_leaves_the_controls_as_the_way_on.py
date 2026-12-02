@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import time
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
 
 from core.skills.screen_pursuit import a_board_waited_on, nothing_has_answered
 
@@ -63,3 +66,55 @@ def test_a_board_that_would_not_take_a_move_is_not_sat_at_again_on_the_same_scre
     changed = {"window_number": 7, "layout": [{"text": "Start game"}, {"text": "Stockfish"}]}
     asyncio.run(board_of_pieces.played_a_board_of_pieces("En Croissant", time.monotonic() + 60, keep, changed))
     assert looked_for == ["En Croissant"], "a screen that changed is looked at again"
+
+
+def _window(*labels: str) -> dict:
+    return {
+        "ok": True,
+        "window_number": 7,
+        "layout": [
+            {"text": label, "center_x": 0.5, "center_y": 0.1 * index}
+            for index, label in enumerate(labels, start=1)
+        ],
+    }
+
+
+@pytest.mark.parametrize("words", ("Your turn", "Previous game: Red wins", "Red wins if Blue passes"))
+def test_a_restart_control_alone_does_not_establish_a_result(words):
+    from core.skills.screen_pursuit_bearings import a_finished_board_is_showing
+
+    assert not a_finished_board_is_showing(_window("New Game", words))
+
+
+@pytest.mark.asyncio
+async def test_the_finished_board_is_left_without_probing_for_a_move(monkeypatch):
+    from core.skills import screen_pursuit_board_of_pieces as board_of_pieces
+    from core.skills import screen_pursuit_on_a_page as on_a_page
+
+    monkeypatch.setattr(on_a_page, "on_her_page", lambda: None)
+    looked_for = AsyncMock()
+    monkeypatch.setattr("core.perception.what_the_pixels_show._the_pixels_of", looked_for)
+    keep = {}
+    seen = _window("New Game", "Red wins")
+    assert await board_of_pieces.played_a_board_of_pieces("Logic Board", time.monotonic() + 5, keep, seen) is None
+    looked_for.assert_not_awaited()
+    assert keep["board_would_not_take"]
+
+
+@pytest.mark.asyncio
+async def test_a_fresh_game_takes_the_restart_control_before_trying_settings(monkeypatch):
+    from core.skills import screen_pursuit_a_way_on as way_on
+    from core.skills import screen_pursuit_on_a_page as on_a_page
+
+    seen = _window("New Game", "Red wins", "Rating")
+    monkeypatch.setattr(on_a_page, "on_her_page", lambda: None)
+    monkeypatch.setattr(way_on, "_a_reading", AsyncMock(return_value=seen))
+    pressed = AsyncMock(return_value=True)
+    monkeypatch.setattr(way_on, "_pressed", pressed)
+    settings = AsyncMock()
+    monkeypatch.setattr("core.skills.screen_pursuit_a_setting.set_what_the_goal_sets", settings)
+    keep = {}
+    assert await way_on.took_a_way_on("Logic Board", "Play a fresh game at full strength.", keep,
+                                    nothing_answered=True, seen=seen)
+    assert pressed.await_args.args[0]["text"] == "New Game"
+    settings.assert_not_awaited()
