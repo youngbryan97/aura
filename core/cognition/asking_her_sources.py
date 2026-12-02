@@ -19,14 +19,17 @@ Two kinds of asking, each with its own identity:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import asdict, dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field
+
+from core.runtime.shared_read import SharedRead
 
 if TYPE_CHECKING:
     from core.cognition.a_decision_asked_of_her_mind import Asked
@@ -46,7 +49,8 @@ SOURCES = (WEB, LIBRARY, MEMORY)
 WITHIN_S = {MEMORY: 10.0, LIBRARY: 10.0, WEB: 90.0}
 #: Answers of a source kept for a question, and how much of each is read.
 OF_EACH, AN_ANSWER = 2, 600
-_SOURCE_SCHEMA = "aura.source_lookup.v2"
+_SOURCE_SCHEMA = "aura.source_lookup.v3"
+_SCOPED_SCHEMAS = {"aura.source_lookup.v2", _SOURCE_SCHEMA}
 
 
 @dataclass(frozen=True)
@@ -56,6 +60,27 @@ class Told:
     where: str
     words: str
     at: float
+
+
+@dataclass(frozen=True)
+class SourceRead:
+    """One source attempt, distinguished from an answer attributed to it."""
+
+    source: str
+    status: Literal["complete", "empty", "timeout", "unavailable"]
+    at: float
+    told: tuple[Told, ...] = ()
+
+    @property
+    def completed(self) -> bool:
+        return self.status in {"complete", "empty"}
+
+    def receipt(self) -> dict[str, Any]:
+        return {"source": self.source, "status": self.status, "at": self.at}
+
+
+def _query_scope(about: str) -> str:
+    return hashlib.sha256(about.encode()).hexdigest() if about else ""
 
 
 def _short(text: str, most: int = AN_ANSWER) -> str:
@@ -93,21 +118,26 @@ def _kept(change: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
 
 def told_about(
     question: str, *, sources: Sequence[str] = SOURCES, require_coverage: bool = False,
+    about: str = "", exact: bool = False,
 ) -> list[Told]:
     """Find earlier evidence of the requested kinds with its provenance intact."""
     question = " ".join(str(question or "").split())
     requested = {source for source in SOURCES if source in sources}
     if not question or not requested:
         return []
+    scope = _query_scope(about)
     kept = []
     for row in _recalled().get("questions") or []:
-        if not isinstance(row, dict):
+        if not isinstance(row, dict) or (exact and row.get("question") != question):
             continue
-        scoped_memory = row.get("schema") == _SOURCE_SCHEMA
+        if str(row.get("query_scope") or "") != scope:
+            continue
+        scoped_memory = row.get("schema") in _SCOPED_SCHEMAS
         evidence = [told for told in row.get("told") or [] if isinstance(told, dict)
                     and told.get("source") in requested and told.get("words")
                     and (told["source"] != MEMORY or scoped_memory)]
-        coverage = set(row.get("sources") or ())
+        coverage = (set(row.get("sources") or ()) if row.get("schema") == _SOURCE_SCHEMA
+                    else {item["source"] for item in evidence})
         if not scoped_memory:
             coverage.discard(MEMORY)
         if not evidence or (require_coverage and not requested.issubset(coverage)):
@@ -193,7 +223,7 @@ async def _her_memories(question: str, about: str) -> list[Told]:
     facade = ServiceContainer.get("memory_facade", default=None)
     find = getattr(facade, "search", None)
     if not callable(find):
-        return []
+        raise LookupError("shared memory search is unavailable")
     found = await find(question, limit=OF_EACH, shared_only=True)
     return [Told(question, MEMORY, str(one.get("id") or "shared recall"), _short(str(one.get("content") or "")), time.time())
             for one in found or () if isinstance(one, dict) and str(one.get("content") or "").strip()]
@@ -215,42 +245,97 @@ def _ask_of(source: str) -> Callable[[str, str], Awaitable[list[Told]]]:
     return _ASKS.get(source) or {MEMORY: _her_memories, LIBRARY: _her_library, WEB: _the_web}[source]
 
 
-async def _from(sources: Sequence[str], question: str, about: str) -> list[Told]:
-    told: list[Told] = []
+async def _from(sources: Sequence[str], question: str, about: str) -> list[SourceRead]:
+    readings = []
     for source in sources:
+        evidence: tuple[Told, ...] = ()
         try:
             answers = await asyncio.wait_for(_ask_of(source)(question, about), timeout=WITHIN_S[source])
-            told.extend(answer for answer in answers if answer.source == source)
+            evidence = tuple(t for t in answers if isinstance(t, Told) and t.source == source and t.words.strip())
+            status = "complete" if evidence else "empty"
         except TimeoutError:
-            logger.info("%s did not answer %r in %.0f s", source, question[:120], WITHIN_S[source])
-        # not a failure: a source that cannot be asked now is one source fewer for this question.
-        except (OSError, RuntimeError, ValueError, TypeError, ImportError, AttributeError) as why:
-            logger.info("%s could not be asked %r: %s", source, question[:120], str(why)[:160])
-    return told
+            status = "timeout"
+            logger.info("%s did not answer within %.0f s", source, WITHIN_S[source])
+        except (OSError, RuntimeError, ValueError, TypeError, ImportError, AttributeError, LookupError) as exc:
+            status = "unavailable"
+            logger.info("%s could not be asked (%s)", source, type(exc).__name__)
+        readings.append(SourceRead(source, status, time.time(), evidence))
+    return readings
+
+
+def _prior_readings(question: str, scope: str, selected: tuple[str, ...]) -> dict[str, SourceRead]:
+    """Reuse completed attempts for the exact same source request."""
+    for row in reversed(_recalled().get("questions") or []):
+        if (
+            not isinstance(row, dict) or row.get("schema") != _SOURCE_SCHEMA
+            or (row.get("question"), row.get("query_scope"), row.get("requested_sources")) != (question, scope, list(selected))
+        ):
+            continue
+        try:
+            pieces = [Told(**item) for item in row.get("told") or ()]
+            readings = [SourceRead(**read, told=tuple(piece for piece in pieces if piece.source == read["source"]))
+                        for read in row.get("readings") or ()]
+        except (TypeError, KeyError, ValueError):
+            return {}
+        return {read.source: read for read in readings if read.completed}
+    return {}
+
+
+_LOOKUPS = SharedRead(retention_s=0)
 
 
 async def asked(question: str, *, about: str = "", sources: Sequence[str] = SOURCES, again: bool = False) -> list[Told]:
-    """Retrieve evidence from the web, encyclopedia and memory in that order."""
+    """Retrieve independent evidence and retain the outcome of each source attempt."""
     question = " ".join(str(question or "").split())
     selected = tuple(source for source in SOURCES if source in sources)
     if not question or not selected:
         return []
-    before = [] if again else await asyncio.to_thread(told_about, question, sources=selected, require_coverage=True)
-    if before:
-        return before
-    told = await _from(selected, question, about)
+    scope = _query_scope(about)
+    key = (question, scope, selected, again)
+    told = await _LOOKUPS.read(
+        key, lambda: _lookup(question, about, scope, selected, again=again),
+        wait_s=sum(WITHIN_S[source] for source in selected) + 1.0,
+    )
+    return list(told)
+
+
+async def _lookup(question: str, about: str, scope: str, selected: tuple[str, ...], *, again: bool) -> list[Told]:
+    started = time.time()
+    prior = {} if again else await asyncio.to_thread(_prior_readings, question, scope, selected)
+    # A broader completed lookup can also cover a narrower request.
+    if not prior and not again:
+        before = await asyncio.to_thread(told_about, question, sources=selected, require_coverage=True, about=about, exact=True)
+        if before:
+            return before
+    missing = tuple(source for source in selected if source not in prior)
+    latest = await _from(missing, question, about)
+    by_source = {**prior, **{read.source: read for read in latest}}
+    readings = [by_source[source] for source in selected]
+    told = [piece for read in readings for piece in read.told]
+    if not latest:
+        return told
 
     def keep(record: dict[str, Any]) -> dict[str, Any]:
-        questions = [row for row in record.get("questions") or []
-                     if isinstance(row, dict) and (row.get("question"), row.get("sources")) != (question, list(selected))]
+        questions = []
+        for row in record.get("questions") or []:
+            if not isinstance(row, dict):
+                continue
+            same = (row.get("question"), row.get("query_scope"), row.get("requested_sources")) == (question, scope, list(selected))
+            if not same:
+                questions.append(row)
+            elif float(row.get("started") or 0) > started:
+                return record
         return {**record, "questions": [*questions, {
-            "schema": _SOURCE_SCHEMA, "question": question, "sources": list(selected), "told": [asdict(t) for t in told],
+            "schema": _SOURCE_SCHEMA, "question": question, "query_scope": scope, "started": started,
+            "requested_sources": list(selected), "sources": [read.source for read in readings if read.completed],
+            "told": [asdict(piece) for piece in told], "readings": [read.receipt() for read in readings],
         }]}
 
-    _kept(keep)
-    logger.info("asked %r: %s", question[:160], ", ".join(t.source for t in told) or "nothing came back")
-    _publish("asked", {"question": question, "told": [{"source": t.source, "where": t.where, "words": t.words}
-                                                      for t in told]})
+    await asyncio.to_thread(_kept, keep)
+    logger.info("Evidence retrieval: %s", ", ".join(f"{read.source} {read.status}" for read in readings))
+    _publish("asked", {"question": question,
+                       "told": [{"source": t.source, "where": t.where, "words": t.words} for t in told],
+                       "attempts": [read.receipt() for read in readings]})
     return told
 
 
@@ -262,7 +347,7 @@ def _identity(asked: Asked) -> str:
     return f"{asked.kind}|{where}"
 
 
-_CONTEXT_SCHEMA = "aura.decision_context.v2"
+_CONTEXT_SCHEMA = "aura.decision_context.v3"
 # Retry empty lookups later so an unavailable source cannot monopolize the background lane.
 _EMPTY_RETRY_S = 300.0
 
@@ -275,12 +360,14 @@ def _choice_questions(decision: Asked) -> tuple[str, str]:
 async def _collect_choice_context(
     decision: Asked, local: str, public: str,
 ) -> None:
-    evidence = await _from((WEB,), public, "") if public else []
+    readings = await _from((WEB,), public, "") if public else []
     if local or public:
-        evidence.extend(await _from((LIBRARY, MEMORY), local or public, ""))
+        readings.extend(await _from((LIBRARY, MEMORY), local or public, ""))
     identity = _identity(decision)
     context = {"schema": _CONTEXT_SCHEMA, "queries": [local, public], "at": time.time(),
-               "found": [asdict(told) for told in evidence if told.source in SOURCES]}
+               "complete": all(read.completed for read in readings),
+               "found": [asdict(told) for read in readings for told in read.told],
+               "attempts": [read.receipt() for read in readings]}
 
     def keep(record: dict[str, Any]) -> dict[str, Any]:
         by_decision = dict(record.get("choices") or {})
@@ -288,8 +375,9 @@ async def _collect_choice_context(
         by_decision[identity] = context
         return {**record, "choices": by_decision}
 
-    _kept(keep)
-    _publish("decision context", {"kind": decision.kind, "decision_id": decision.id, "found": context["found"]})
+    await asyncio.to_thread(_kept, keep)
+    _publish("decision context", {"kind": decision.kind, "decision_id": decision.id, "found": context["found"],
+                                  "attempts": context["attempts"]})
 
 
 # ── setting either going, and going on ──────────────────────────────────────────────────────────────────────────────
@@ -323,9 +411,10 @@ def _set_going(identity: str, work: Callable[[], Awaitable[Any]], said: str) -> 
 def wonder(question: str, *, about: str = "", sources: Sequence[str] = SOURCES) -> bool:
     """``question`` set going while she goes on; whether it was. Not where she was told of it already."""
     question = " ".join(str(question or "").split())
-    if not question or told_about(question, sources=sources, require_coverage=True):
+    if not question or told_about(question, sources=sources, require_coverage=True, about=about, exact=True):
         return False
-    return _set_going(f"question|{question}", lambda: asked(question, about=about, sources=sources), question)
+    identity = f"question|{_query_scope(about)}|{question}"
+    return _set_going(identity, lambda: asked(question, about=about, sources=sources), question)
 
 
 def wonder_about_a_choice(decision: Asked) -> bool:
@@ -337,7 +426,7 @@ def wonder_about_a_choice(decision: Asked) -> bool:
     prior = (_recalled().get("choices") or {}).get(identity)
     if isinstance(prior, dict) and prior.get("schema") == _CONTEXT_SCHEMA and prior.get("queries") == [local, public]:
         at = prior.get("at")
-        if prior.get("found") or (isinstance(at, (int, float)) and 0 <= time.time() - at < _EMPTY_RETRY_S):
+        if (prior.get("complete") and prior.get("found")) or (isinstance(at, (int, float)) and 0 <= time.time() - at < _EMPTY_RETRY_S):
             return False
     return _set_going(identity, lambda: _collect_choice_context(decision, local, public), decision.kind)
 

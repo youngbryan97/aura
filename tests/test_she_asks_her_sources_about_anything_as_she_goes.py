@@ -179,7 +179,7 @@ def test_an_open_decision_gets_local_context_without_a_model_vote(her_sources, m
     name, payload = published.pop()
     assert name == "decision context" and payload["decision_id"] == decision.id
     assert [answer["source"] for answer in payload["found"]] == [LIBRARY, MEMORY]
-    assert set(payload) == {"kind", "decision_id", "found"}
+    assert [item["status"] for item in payload["attempts"]] == ["complete", "complete"]
     second = asyncio.run(ask_her_mind(decision))
     assert second.chosen is None and not second.answers and not pending
 
@@ -214,3 +214,60 @@ def test_an_empty_source_lookup_retries_after_the_cooldown(her_sources, monkeypa
     assert not sources.wonder_about_a_choice(decision)
     now[0] += sources._EMPTY_RETRY_S
     assert sources.wonder_about_a_choice(decision)
+
+
+def test_only_failed_sources_are_retried_on_an_identical_lookup(her_sources, monkeypatch):
+    ready = False
+    original = sources._ASKS[WEB]
+
+    async def sometimes_unavailable(question, about):
+        if not ready:
+            raise OSError("temporarily unavailable")
+        return await original(question, about)
+
+    monkeypatch.setitem(sources._ASKS, WEB, sometimes_unavailable)
+    question = "How does longshore drift form?"
+    first = asyncio.run(asked(question))
+    assert [piece.source for piece in first] == [LIBRARY, MEMORY]
+    assert told_about(question, require_coverage=True) == []
+    ready = True
+    second = asyncio.run(asked(question))
+    assert [piece.source for piece in second] == [WEB, LIBRARY, MEMORY]
+    assert [name for name, _ in her_sources] == [LIBRARY, MEMORY, WEB]
+    assert told_about(question, require_coverage=True) == second
+
+
+def test_same_question_in_a_different_context_does_not_reuse_a_lookup(her_sources):
+    question = "What pressure should it hold?"
+    asyncio.run(asked(question, about="a bicycle tire", sources=(LIBRARY,)))
+    asyncio.run(asked(question, about="a boiler rating", sources=(LIBRARY,)))
+    assert her_sources == [(LIBRARY, question), (LIBRARY, question)]
+    assert told_about(question, sources=(LIBRARY,), exact=True) == []
+
+
+def test_simultaneous_requests_share_one_source_read_even_after_a_waiter_leaves(her_sources, monkeypatch):
+    original = sources._ASKS[LIBRARY]
+    entered: list[str] = []
+
+    async def run():
+        release = asyncio.Event()
+        began = asyncio.Event()
+
+        async def slow(question, about):
+            entered.append(question)
+            began.set()
+            await release.wait()
+            return await original(question, about)
+
+        monkeypatch.setitem(sources._ASKS, LIBRARY, slow)
+        question = "What do lysozymes do?"
+        first = asyncio.create_task(asked(question, sources=(LIBRARY,)))
+        await began.wait()
+        second = asyncio.create_task(asked(question, sources=(LIBRARY,)))
+        first.cancel()
+        await asyncio.gather(first, return_exceptions=True)
+        release.set()
+        return await second
+
+    assert len(asyncio.run(run())) == 1
+    assert entered == ["What do lysozymes do?"]
