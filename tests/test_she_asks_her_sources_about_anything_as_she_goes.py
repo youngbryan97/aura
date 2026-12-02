@@ -15,7 +15,7 @@ import pytest
 import core.cognition.a_decision_asked_of_her_mind as mind
 import core.cognition.asking_her_sources as sources
 from core.cognition.a_decision_asked_of_her_mind import Asked, ask_her_mind
-from core.cognition.asking_her_sources import LIBRARY, MEMORY, MODEL, WEB, Told, asked, choice_read, told_about, wonder
+from core.cognition.asking_her_sources import LIBRARY, MEMORY, MODEL, WEB, Told, asked, told_about, wonder
 
 pytestmark = pytest.mark.unit
 
@@ -129,69 +129,64 @@ def test_she_wonders_only_inside_her_running_mind_and_one_question_at_a_time(her
     assert first is True and second is False and [t.source for t in told] == [WEB, LIBRARY, MEMORY]
 
 
-@pytest.fixture
-def her_reading(monkeypatch):
-    """Her model reading choices: the form it is given is the choices themselves."""
-    asked_with: list[type] = []
+def test_an_open_decision_gets_local_context_without_a_model_vote(her_sources, monkeypatch) -> None:
+    async def unexpected_model(*args, **kwargs):
+        pytest.fail("Option evaluation must never ask the language model")
 
-    async def ask_her_model(prompt, schema, max_tokens, *, router=None):
-        asked_with.append(schema)
-        return schema(does="+ New Game", does_not=["Resign"], because="A new game begins from there.")
+    monkeypatch.setattr("core.rebuilding.her_model.ask_her_model", unexpected_model)
+    monkeypatch.setattr(mind, "_ANSWERERS", {})
+    kind = "which control leads on"
+    decision = Asked(kind, ("Cancel", "Continue"), key="demo|proceed", situation={"document": "Private budget"})
+    identity = sources._identity(decision)
+    sources._kept(lambda record: {**record, "choices": {identity: {"does": "Cancel", "does_not": ["Continue"]}}})
+    published = []
+    monkeypatch.setattr(sources, "_publish", lambda name, payload: published.append((name, payload)))
+    pending = []
 
-    async def no_web(question, about):
+    def schedule(identity, run, label):
+        pending.append(run)
+        return True
+
+    monkeypatch.setattr(sources, "_set_going", schedule)
+    first = asyncio.run(ask_her_mind(decision))
+    assert first.chosen is None and len(pending) == 1
+    asyncio.run(pending.pop()())
+    assert her_sources == [(LIBRARY, "document Private budget"), (MEMORY, "document Private budget")]
+    name, payload = published.pop()
+    assert name == "decision context" and payload["decision_id"] == decision.id
+    assert [answer["source"] for answer in payload["found"]] == [LIBRARY, MEMORY]
+    assert set(payload) == {"kind", "decision_id", "found"}
+    second = asyncio.run(ask_her_mind(decision))
+    assert second.chosen is None and not second.answers and not pending
+
+    @mind.answers("observed control effects", kinds=(kind,))
+    def observed(_asked):
+        return mind.Answer("observed control effects", {"Continue": 0.4})
+
+    assert asyncio.run(ask_her_mind(decision)).chosen == "Continue"
+
+
+def test_an_explicit_public_question_is_the_only_part_sent_outside(her_sources, monkeypatch) -> None:
+    decision = Asked("which explanation fits", ("A", "B"), situation={"private": "Account details"},
+                     public_context_question="How does invoice numbering work?")
+    local, public = sources._choice_questions(decision)
+    asyncio.run(sources._collect_choice_context(decision, local, public))
+    assert her_sources == [(WEB, decision.public_context_question),
+                           (LIBRARY, "private Account details"), (MEMORY, "private Account details")]
+
+
+def test_an_empty_source_lookup_retries_after_the_cooldown(her_sources, monkeypatch) -> None:
+    decision = Asked("which meaning fits", ("A", "B"), situation={"topic": "botany"})
+    now = [1000.0]
+    monkeypatch.setattr(sources.time, "time", lambda: now[0])
+    monkeypatch.setattr(sources, "_set_going", lambda *_: True)
+
+    async def unavailable(*_):
         return []
 
-    monkeypatch.setattr("core.rebuilding.her_model.ask_her_model", ask_her_model)
-    monkeypatch.setitem(sources._ASKS, WEB, no_web)
-    return asked_with
-
-
-def test_a_choice_is_read_by_her_model_within_the_choices_themselves(her_reading) -> None:
-    from pydantic import ValidationError
-
-    decision = Asked(kind="which control leads on, read", options=("Resign", "Analyze", "+ New Game"),
-                     situation={"application": "A Board App"}, key="A Board App|play a game")
-    read = asyncio.run(sources.read_a_choice(decision))
-    assert read["does"] == "+ New Game" and read["does_not"] == ["Resign"]
-    assert choice_read(decision)["does"] == "+ New Game"
-    # What it may answer is held to the choices by the form, not read out of its words.
-    with pytest.raises(ValidationError):
-        her_reading[0](does="Quit")
-
-
-def test_a_decision_left_open_is_read_and_the_reading_is_heard_and_decides_nothing(her_reading, monkeypatch) -> None:
-    """LIVE 29 November 2026 a practice game's pursuit asked which control led on, every 34 s for 14 minutes, and
-    nothing she had could say; nothing was asked of anyone else.
-
-    Her model's reading of the choices is its judgement of them, and Bryan, 30 November 2026: "as a consultant, yes", and
-    never "the authority or deciding factor". What gets her on where nothing speaks for a control is what she has seen
-    the controls lead to (core/skills/screen_pursuit_what_a_control_led_to.py)."""
-    kind = "which control leads on, in a test"
-    own = ("her memory of her own decisions", "her sense of what can be done", "what she was told")
-    monkeypatch.setattr(mind, "_ANSWERERS", {key: held for key, held in mind._ANSWERERS.items() if key[0] in own})
-    wondered: list[str] = []
-    monkeypatch.setattr(sources, "wonder_about_a_choice", lambda asked: wondered.append(asked.kind) or True)
-    decision = Asked(kind=kind, options=("Resign", "Analyze", "+ New Game"), situation={"application": "A Board App"},
-                     key="A Board App|play a game")
-    first = asyncio.run(ask_her_mind(decision))
-    assert first.chosen is None and wondered == [kind]
-    asyncio.run(sources.read_a_choice(decision))
-    second = asyncio.run(ask_her_mind(decision))
-    told = next(a for a in second.answers if a.faculty == "what she was told")
-    # A view, never a choice ruled out, and on its own never the choice.
-    assert told.favours == {"+ New Game": 1.0, "Resign": -1.0} and not told.rules_out
-    assert second.chosen is None
-    # What else she knows decides, against the reading where they differ.
-    @mind.answers("what she has seen of it", kinds=(kind,))
-    def what_she_has_seen_of_it(_asked):
-        return mind.Answer("what she has seen of it", {"Resign": 0.4}, because="it has led there")
-
-    seen = asyncio.run(ask_her_mind(decision))
-    assert {a.faculty for a in seen.answers} >= {"what she was told", "what she has seen of it"}
-    assert seen.chosen == "Resign"
-    # It is scored by what came of the choice, and her memory of what came of it holds against the choice there.
-    mind.came_of_it(seen, "+ New Game", False)
-    assert mind.worth_of(kind, "what she was told") < 0.5
-    third = asyncio.run(ask_her_mind(decision))
-    memory = next(a for a in third.answers if a.faculty == "her memory of her own decisions")
-    assert memory.favours["+ New Game"] < 0
+    monkeypatch.setitem(sources._ASKS, MEMORY, unavailable)
+    monkeypatch.setitem(sources._ASKS, LIBRARY, unavailable)
+    asyncio.run(sources._collect_choice_context(decision, *sources._choice_questions(decision)))
+    assert not sources.wonder_about_a_choice(decision)
+    now[0] += sources._EMPTY_RETRY_S
+    assert sources.wonder_about_a_choice(decision)

@@ -101,9 +101,10 @@ class Asked:
     given_up_after: int = 0
     within_s: float = 5.0
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
-    #: Whether, left open, it is read by her sources in the background (core/cognition/asking_her_sources.py): not
-    #: where her model is a faculty of it already.
+    #: Collect independent context in the background if the decision remains open.
     asks_her_sources: bool = True
+    #: A caller-supplied question explicitly suitable to send to an external search source.
+    public_context_question: str = ""
 
 
 @dataclass(frozen=True)
@@ -385,9 +386,7 @@ async def ask_her_mind(asked: Asked) -> Heard:
             chosen, why, standing = _weighed(asked, heard, kept)
     result = Heard(asked=asked, answers=heard, chosen=chosen, why=why, standing=standing)
     if chosen is None and standing and asked.asks_her_sources:
-        # Left open by every faculty she has: she asks her sources, and goes on. What they say goes into her stream. How
-        # her model reads the choices from it is heard the next time, and decides nothing
-        # (core/cognition/asking_her_sources.py).
+        # Source receipts enter the workspace separately from the faculties' votes.
         from core.cognition.asking_her_sources import wonder_about_a_choice
 
         wonder_about_a_choice(asked)

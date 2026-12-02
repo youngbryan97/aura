@@ -26,7 +26,6 @@
   "core/brain/planner.py:Planner.score_plan": 1,
   "core/brain/react_loop.py:ReActLoop._run_generator": 3,
   "core/brain/semantic_memory.py:SemanticMemory.consolidate_from_history": 1,
-  "core/cognition/asking_her_sources.py:read_a_choice": 1,
   "core/cognition/cognitive_integration_layer.py:_run_inline_inference": 1,
   "core/cognition/her_ways_of_thinking.py:_put_to": 1,
   "core/cognition/how_she_goes_about_it.py:think_over": 1,

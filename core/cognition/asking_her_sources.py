@@ -12,14 +12,9 @@ Two kinds of asking, each with its own identity:
 
 - A question, in words (``asked``, ``wonder``): look in the web, the encyclopedia and her memory. Keep source provenance
   and the set of sources the lookup covered. An earlier question can be found by meaning through the encoder.
-- A choice she could not make (``wonder_about_a_choice``): a decision her whole mind left open
-  (core/cognition/a_decision_asked_of_her_mind.py), known by its kind and the situation it was asked in. The web is
-  searched for the situation, and her own model reads what was found against the choices themselves, answering with
-  one of them and those it holds do not do it, and why. What it read is kept under the decision's identity.
-
-Neither decides. What she is told is evidence: in a decision, the faculty "what she was told" is one voice among her
-faculties, worth what its views have come to on that kind of decision, and it never rules a choice out. Her whole mind
-weighs it with the rest and chooses, and what the world shows her outweighs it.
+- An unresolved decision (``wonder_about_a_choice``): collect context in the background and publish the source
+  receipts to the workspace. An explicitly public question may go to the web. The decision's situation goes only to
+  local sources. The receipts carry the decision identity and never enter the option ledger as a vote.
 """
 from __future__ import annotations
 
@@ -27,26 +22,28 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import asdict, dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field
 
+if TYPE_CHECKING:
+    from core.cognition.a_decision_asked_of_her_mind import Asked
+
 logger = logging.getLogger("Aura.Cognition.AskingHerSources")
 
-__all__ = ["CHECKED", "KEPT", "SOURCES", "THROWN_OUT", "UNCHECKED", "Told", "asked", "consulted", "choice_read", "read_a_choice", "told_about", "wonder",
+__all__ = ["CHECKED", "KEPT", "SOURCES", "THROWN_OUT", "UNCHECKED", "Told", "asked", "consulted", "told_about", "wonder",
            "wonder_about_a_choice"]
 
-#: Where what she was told is kept: questions in words with what each source said, and choices with how her model read
-#: them.
+#: The retained source evidence for ordinary questions and unresolved decisions.
 KEPT = "what-she-was-told"
 #: Evidence sources in retrieval order. Model consultation is a separate step after retrieval and computation.
 MEMORY, LIBRARY, MODEL, WEB = "her memories", "her library", "her own model", "the web"
 SOURCES = (WEB, LIBRARY, MEMORY)
 #: Each source's own time, in seconds: her memories and her library answer in well under a second; her model is given a
 #: short answer's time on a busy lane; the web, a search's pages in her browser.
-WITHIN_S = {MEMORY: 10.0, LIBRARY: 10.0, MODEL: 120.0, WEB: 90.0}
+WITHIN_S = {MEMORY: 10.0, LIBRARY: 10.0, WEB: 90.0}
 #: Answers of a source kept for a question, and how much of each is read.
 OF_EACH, AN_ANSWER = 2, 600
 
@@ -216,9 +213,10 @@ async def _from(sources: Sequence[str], question: str, about: str) -> list[Told]
     told: list[Told] = []
     for source in sources:
         try:
-            told += await asyncio.wait_for(_ask_of(source)(question, about), timeout=WITHIN_S.get(source, 60.0))
+            answers = await asyncio.wait_for(_ask_of(source)(question, about), timeout=WITHIN_S[source])
+            told.extend(answer for answer in answers if answer.source == source)
         except TimeoutError:
-            logger.info("%s did not answer %r in %.0f s", source, question[:120], WITHIN_S.get(source, 60.0))
+            logger.info("%s did not answer %r in %.0f s", source, question[:120], WITHIN_S[source])
         # not a failure: a source that cannot be asked now is one source fewer for this question.
         except (OSError, RuntimeError, ValueError, TypeError, ImportError, AttributeError) as why:
             logger.info("%s could not be asked %r: %s", source, question[:120], str(why)[:160])
@@ -252,75 +250,40 @@ async def asked(question: str, *, about: str = "", sources: Sequence[str] = SOUR
 
 # ── a choice she could not make ─────────────────────────────────────────────────────────────────────────────────────
 
-def _identity(asked: Any) -> str:
+def _identity(asked: Asked) -> str:
     """A decision's identity: its kind and the situation it was asked in, as the seam keys it."""
     where = asked.key or json.dumps(dict(asked.situation or {}), sort_keys=True, default=str)
     return f"{asked.kind}|{where}"
 
 
-def choice_read(asked: Any) -> dict[str, Any] | None:
-    """How her model read this decision's choices from what was found, where it has: {"choices", "does",
-    "does_not", "because", "found", "at"}; None where it has not."""
-    read = (_recalled().get("choices") or {}).get(_identity(asked))
-    return dict(read) if isinstance(read, Mapping) else None
+_CONTEXT_SCHEMA = "aura.decision_context.v1"
+# Retry empty lookups later so an unavailable source cannot monopolize the background lane.
+_EMPTY_RETRY_S = 300.0
 
 
-def _a_reading_of(choices: Sequence[str]) -> type[BaseModel]:
-    """What her model is asked to give: one of the choices as written, or none; those it holds do not do it; and why.
-    Its answer is held to the choices by the form it fills in, not read for their words."""
-    from typing import Literal
-
-    from pydantic import create_model
-
-    one = Literal[tuple(choices) + ("",)]  # type: ignore[valid-type]
-    return create_model(
-        "AReadingOfTheChoices",
-        does=(one, Field(default="", description="The choice that does what is to be decided, or empty if none does.")),
-        does_not=(list[one], Field(default_factory=list, description="Choices that do not do it.")),
-        because=(str, Field(default="", description="Why, in a sentence or two, from what was found.")),
-    )
+def _choice_questions(decision: Asked) -> tuple[str, str]:
+    local = " ".join(f"{key} {value}" for key, value in sorted(decision.situation.items()) if str(value).strip())
+    return local, decision.public_context_question.strip()
 
 
-async def read_a_choice(asked: Any) -> dict[str, Any] | None:
-    """The web searched for the situation, and her model asked to read the choices against what was found and what it
-    knows; what it read kept under the decision's identity. None where her model gave no reading."""
-    from core.rebuilding.her_model import ask_her_model
-
-    choices = [str(o) for o in asked.options]
-    if not choices:
-        return None
-    situation = "; ".join(f"{k}: {v}" for k, v in sorted(dict(asked.situation or {}).items()) if str(v).strip())
-    looked_for = " ".join(str(v) for _k, v in sorted(dict(asked.situation or {}).items()) if str(v).strip())
-    found = await _from((WEB,), looked_for, situation) if looked_for else []
-    shown = "\n".join(f"- {t.where}: {t.words}" for t in found) or "- nothing was found"
-    try:
-        read = await asyncio.wait_for(ask_her_model(
-            f"Where: {situation}\nWhat is to be decided: {asked.kind}\nThe choices: {json.dumps(choices)}\n"
-            f"What was found about it:\n{shown}", _a_reading_of(choices), 400), timeout=WITHIN_S[MODEL])
-    except TimeoutError:
-        logger.info("her model did not read %s in %.0f s", asked.kind, WITHIN_S[MODEL])
-        return None
-    if read is None:
-        return None
-    reading = {"choices": choices, "does": str(getattr(read, "does", "") or ""),
-               "does_not": [str(o) for o in getattr(read, "does_not", []) or [] if o],
-               "because": _short(str(getattr(read, "because", "") or "")),
-               "found": [asdict(t) for t in found], "at": time.time()}
-    identity = _identity(asked)
+async def _collect_choice_context(
+    decision: Asked, local: str, public: str,
+) -> None:
+    evidence = await _from((WEB,), public, "") if public else []
+    if local or public:
+        evidence.extend(await _from((LIBRARY, MEMORY), local or public, ""))
+    identity = _identity(decision)
+    context = {"schema": _CONTEXT_SCHEMA, "queries": [local, public], "at": time.time(),
+               "found": [asdict(told) for told in evidence if told.source in SOURCES]}
 
     def keep(record: dict[str, Any]) -> dict[str, Any]:
-        choices_so_far = dict(record.get("choices") or {})
-        choices_so_far.pop(identity, None)
-        choices_so_far[identity] = reading
-        record["choices"] = choices_so_far
-        return record
+        by_decision = dict(record.get("choices") or {})
+        by_decision.pop(identity, None)
+        by_decision[identity] = context
+        return {**record, "choices": by_decision}
 
     _kept(keep)
-    logger.info("her model read %s (%s): %s does it%s", asked.kind, identity.split("|", 1)[-1][:80],
-                reading["does"] or "none", f"; {reading['because']}" if reading["because"] else "")
-    _publish("read a choice", {"kind": asked.kind, "identity": identity,
-                               **{k: reading[k] for k in ("does", "does_not", "because")}})
-    return reading
+    _publish("decision context", {"kind": decision.kind, "decision_id": decision.id, "found": context["found"]})
 
 
 # ── setting either going, and going on ──────────────────────────────────────────────────────────────────────────────
@@ -359,40 +322,21 @@ def wonder(question: str, *, about: str = "", sources: Sequence[str] = SOURCES) 
     return _set_going(f"question|{question}", lambda: asked(question, about=about, sources=sources), question)
 
 
-def wonder_about_a_choice(asked: Any) -> bool:
-    """A decision her whole mind left open, set going to be read while she goes on; whether it was. Not where her
-    model has read these choices in this situation already."""
-    read = choice_read(asked)
-    if read is not None and set(read.get("choices") or []) >= {str(o) for o in asked.options}:
+def wonder_about_a_choice(decision: Asked) -> bool:
+    """Schedule independent evidence gathering for an unresolved decision."""
+    local, public = _choice_questions(decision)
+    if not local and not public:
         return False
-    return _set_going(_identity(asked), lambda: read_a_choice(asked), f"{asked.kind} ({_identity(asked)})")
+    identity = _identity(decision)
+    prior = (_recalled().get("choices") or {}).get(identity)
+    if isinstance(prior, dict) and prior.get("schema") == _CONTEXT_SCHEMA and prior.get("queries") == [local, public]:
+        at = prior.get("at")
+        if prior.get("found") or (isinstance(at, (int, float)) and 0 <= time.time() - at < _EMPTY_RETRY_S):
+            return False
+    return _set_going(identity, lambda: _collect_choice_context(decision, local, public), decision.kind)
 
 
 def _publish(what: str, payload: dict[str, Any]) -> None:
     from core.cognition.a_decision_asked_of_her_mind import _publish as into_the_stream
 
     into_the_stream("her_sources", {"schema": "aura.what_she_was_told.v1", "what": what, **payload}, what)
-
-
-# ── what she was told, as one faculty of her whole mind ─────────────────────────────────────────────────────────────
-
-def _register() -> None:
-    from core.cognition.a_decision_asked_of_her_mind import HER_MODEL, Answer, answers
-
-    @answers("what she was told", kinds=None, rests_on=(HER_MODEL,))
-    def what_she_was_told(asked: Any) -> Answer | None:
-        """How her model read these choices from what was found: for the one it held does it, and against those it held
-        do not. It is her model's judgement, so it is heard and scored, and decides nothing."""
-        read = choice_read(asked)
-        if read is None:
-            return None
-        here = {str(o) for o in asked.options}
-        favours = {o: -1.0 for o in read.get("does_not") or [] if o in here}
-        if read.get("does") in here:
-            favours[read["does"]] = 1.0
-        if not favours:
-            return None
-        return Answer("what she was told", favours, because=f"her model read it: {read.get('because') or 'no reason'}")
-
-
-_register()
