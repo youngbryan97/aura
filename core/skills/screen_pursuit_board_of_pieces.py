@@ -51,6 +51,24 @@ def _the_words_shown(seen: dict[str, Any] | None) -> tuple[str, ...]:
                  for region in ((seen or {}).get("layout") or []))
 
 
+def _other_kinds_than_it_begins_with(start: dict, learned: Any) -> bool:
+    """Whether a board read as two sides at their start names most of its pieces otherwise than her record's start
+    names the pieces on those squares, as it stands or turned for the other side's seat. Everything she learned of a
+    game is kept under the names of its kinds; read under other names, the board is not the start of the game she knows.
+    LIVE 1 December 2026 every kind read one name up, and taken for the start it had her play her rook as a knight and
+    keep her queen safe for her king. One piece misread among the rest is still the game she knows."""
+    kept = getattr(learned, "start", None) or {}
+    if not kept or not start:
+        return False
+    columns = 1 + max(column for _row, column in kept)
+
+    def agreeing(turned: bool) -> int:
+        return sum(1 for (row, column), (_side, kind) in start.items()
+                   if (kept.get((row, columns - 1 - column) if turned else (row, column)) or (None, None))[1] == kind)
+
+    return 2 * max(agreeing(False), agreeing(True)) < len(start)
+
+
 def _fewer_than_it_begins_with(start: dict, learned: Any) -> bool:
     """Whether a board read as two sides at their start holds fewer pieces than her record says this board's game
     begins with."""
@@ -127,6 +145,13 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         # one at its start; read as one, it taught her a look of a glow round a piece, and became her record's start.
         logger.info("two sides in %r with fewer pieces than its game begins with: a game under way or over",
                     target_app)
+        return None
+    if retained is None and kept.get("looks") is not None and _other_kinds_than_it_begins_with(seat.start, learned):
+        # Not taken for the board's start, where it would be kept as the start of what she knows of the game. Where her
+        # record keeps no looks, the names it holds were never read from this board, and there is nothing to hold a
+        # reading to.
+        logger.warning("two sides in %r read under other names than the game she knows begins with: not played as it",
+                       target_app)
         return None
     # The rehearsal she has in hand from a game this sitting, or the one kept with her record, whichever has run more
     # rounds: practice between games (core/agency/practising_between_games.py) keeps its rounds with the record.
