@@ -426,6 +426,17 @@ def _its_core(words: str) -> str:
 _REWEIGHED: dict[tuple[Any, ...], tuple[dict[str, tuple[str, ...]], dict[str, tuple[str, ...]]]] = {}
 
 
+def _a_key_it_names(said: str, sentence: str) -> bool:
+    """Whether an object is a key the sentence names, by her reader of controls
+    (core/agency/the_controls_a_game_names.py): a key's name alone ("Hit X", "Press P") means too little to her encoder
+    beside the examples of controls, and was read as a thing done to."""
+    from core.agency.the_controls_a_game_names import controls_named_in
+
+    keys, _pointer = controls_named_in(sentence, keys_without_words=(), during_play=True)
+    words = " ".join(str(said or "").lower().replace("the ", " ").split())
+    return bool(words) and words in {str(key).lower() for key in keys}
+
+
 def _ways_of(texts: Sequence[str], ways: Mapping[str, Sequence[str]]) -> list[str]:
     """The way each of ``texts`` asks, weighed three times against the ways' examples read the same way: whole, without
     the things it names, and as its core. The three nearnesses are added, none weighted over another (MEASURED_WAYS).
@@ -511,8 +522,8 @@ def steps_asked(text: str, ways: Mapping[str, Sequence[str]] | None = None) -> l
     # Whether what a step names is a control it is done through: then what it is for is the step.
     named = [(at, step["reading"].said(step["objects"][0].subtree)) for at, step in enumerate(raw)
              if step["purpose"] is not None and step["objects"]]
-    for (at, _named), kind in zip(named, _nearest([n for _at, n in named], OBJECTS), strict=False):
-        raw[at]["through"] = kind == "a control"
+    for (at, said), kind in zip(named, _nearest([n for _at, n in named], OBJECTS), strict=False):
+        raw[at]["through"] = kind == "a control" or _a_key_it_names(said, raw[at]["reading"].source)
     for step in raw:
         if step["purpose"] is not None and not step["objects"] and not step["phrases"]:
             step["through"] = True                                   # "Tap anywhere to start", "Click here to open"

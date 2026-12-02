@@ -339,3 +339,11 @@ def test_a_step_done_through_a_control_is_an_end_only_where_what_it_is_for_is_on
     right = sum(said == wanted for (_s, said), (_s2, wanted) in zip(read, THROUGH_HELD_OUT, strict=True))
     # 7 of 8 on 1 December 2026 ("Tap the screen to flap your wings" is not); left out of what decides an end, 5 of 8.
     assert right >= 7, read
+
+
+@pytest.mark.model
+def test_a_key_named_alone_is_the_control_a_step_is_done_through(her_encoder):
+    """A key's name alone ("Hit X") meant too little to her encoder beside the examples of controls, and the key was
+    read as the thing done to: it is a control where her reader of controls names it a key in the sentence."""
+    step, = steps_asked("Hit X to throw a snowball.")
+    assert step.using == "X" and step.thing == "a snowball" and step.verb == "throw"
