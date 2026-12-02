@@ -9473,7 +9473,8 @@ needs her 27B free (her app down, or her app's own influence trials).
     solvers offer themselves when their inputs bind. Mid-task plans record the whole-mind decision and prior
     outcomes. The fallback state machine binds through the native capability contract. Response action markers
     report current-turn execution receipts and have no dispatch path. Source-read receipts retain timeouts and
-    failures separately from evidence and retry the missing sources.
+    failures separately from evidence and retry the missing sources. The library distinguishes an interrupted index
+    query from a completed search with no matches. A browser fetch without verified results leaves web coverage open.
   - The natural-language input binder remains an offline experiment. The 32 requests first held out from development
     yielded 11 exact bindings, 18 incomplete and 3 wrong. A rerun after integration changes yielded 9 exact,
     20 incomplete and 3 wrong. A copy request still reversed its paths. The next comparison needs a fresh set and

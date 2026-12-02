@@ -199,6 +199,28 @@ def test_an_explicit_public_question_is_the_only_part_sent_outside(her_sources, 
                            (LIBRARY, "private Account details"), (MEMORY, "private Account details")]
 
 
+def test_decision_context_retry_keeps_completed_reads_and_their_original_scope(her_sources, monkeypatch):
+    decision = Asked("which procedure fits", ("A", "B"), situation={"private": "reference X"},
+                     public_context_question="How do numbered references work?")
+    online = sources._ASKS[WEB]
+
+    async def offline(*_):
+        raise OSError("connection unavailable")
+
+    monkeypatch.setitem(sources._ASKS, WEB, offline)
+    local, public = sources._choice_questions(decision)
+    asyncio.run(sources._collect_choice_context(decision, local, public))
+    first = sources._decision_context(sources._identity(decision), local, public)
+    assert not first["complete"]
+
+    monkeypatch.setitem(sources._ASKS, WEB, online)
+    asyncio.run(sources._collect_choice_context(decision, local, public))
+    second = sources._decision_context(sources._identity(decision), local, public)
+    assert second["complete"]
+    assert second["found"][1:] == first["found"]
+    assert her_sources == [(LIBRARY, "private reference X"), (MEMORY, "private reference X"), (WEB, public)]
+
+
 def test_an_empty_source_lookup_retries_after_the_cooldown(her_sources, monkeypatch) -> None:
     decision = Asked("which meaning fits", ("A", "B"), situation={"topic": "botany"})
     now = [1000.0]
@@ -235,6 +257,36 @@ def test_only_failed_sources_are_retried_on_an_identical_lookup(her_sources, mon
     assert [piece.source for piece in second] == [WEB, LIBRARY, MEMORY]
     assert [name for name, _ in her_sources] == [LIBRARY, MEMORY, WEB]
     assert told_about(question, require_coverage=True) == second
+
+
+def test_unavailable_browser_and_corpus_are_retried_through_their_adapters(tmp_path, monkeypatch):
+    from core.knowledge.local_corpus import LocalCorpusStore
+
+    question = "photosynthesis"
+    store = LocalCorpusStore(tmp_path / "library.db")
+    monkeypatch.setattr("core.knowledge.local_corpus.get_local_corpus_store", lambda: store)
+    web_rows = []
+    web_calls = []
+
+    async def search(queries, **kwargs):
+        web_calls.extend(queries)
+        return {question: web_rows}
+
+    monkeypatch.setattr("core.search.engines_in_her_browser.search_in_her_browser", search)
+    sources._kept(lambda record: {**record, "questions": [{
+        "schema": "aura.source_lookup.v3", "question": question, "query_scope": sources._query_scope(""),
+        "requested_sources": [WEB, LIBRARY], "sources": [WEB, LIBRARY], "told": [],
+        "readings": [{"source": name, "status": "empty", "at": 0.0} for name in (WEB, LIBRARY)],
+    }]})
+    assert asyncio.run(asked(question, sources=(WEB, LIBRARY))) == []
+    receipt = sources._recalled()["questions"][-1]
+    assert receipt["sources"] == []
+    assert [read["status"] for read in receipt["readings"]] == ["unavailable", "unavailable"]
+
+    web_rows.append(("https://example.org/biology", "Plant energy", "How photosynthesis stores energy."))
+    store.add_documents([("Plant energy", "Plants capture energy through photosynthesis.", "wikipedia")])
+    assert [item.source for item in asyncio.run(asked(question, sources=(WEB, LIBRARY)))] == [WEB, LIBRARY]
+    assert web_calls == [question, question]
 
 
 def test_same_question_in_a_different_context_does_not_reuse_a_lookup(her_sources):

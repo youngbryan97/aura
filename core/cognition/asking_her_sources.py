@@ -49,8 +49,8 @@ SOURCES = (WEB, LIBRARY, MEMORY)
 WITHIN_S = {MEMORY: 10.0, LIBRARY: 10.0, WEB: 90.0}
 #: Answers of a source kept for a question, and how much of each is read.
 OF_EACH, AN_ANSWER = 2, 600
-_SOURCE_SCHEMA = "aura.source_lookup.v3"
-_SCOPED_SCHEMAS = {"aura.source_lookup.v2", _SOURCE_SCHEMA}
+_SOURCE_SCHEMA = "aura.source_lookup.v4"
+_SCOPED_SCHEMAS = {"aura.source_lookup.v2", "aura.source_lookup.v3", _SOURCE_SCHEMA}
 
 
 @dataclass(frozen=True)
@@ -177,7 +177,7 @@ def _nearest_by_meaning(question: str, kept: list[dict[str, Any]]) -> dict[str, 
 async def _her_library(question: str, about: str) -> list[Told]:
     from core.knowledge.local_corpus import get_local_corpus_store
 
-    hits = await asyncio.to_thread(get_local_corpus_store().search, question, OF_EACH)
+    hits = await asyncio.to_thread(get_local_corpus_store().search, question, OF_EACH, require_complete=True)
     return [Told(question, LIBRARY, f"{hit.title} ({hit.source})", _short(hit.snippet), time.time())
             for hit in hits if str(getattr(hit, "snippet", "") or "").strip()]
 
@@ -233,8 +233,12 @@ async def _the_web(question: str, about: str) -> list[Told]:
     from core.search.engines_in_her_browser import search_in_her_browser
 
     found = await search_in_her_browser([question], at_most=OF_EACH, principal="research_pipeline")
-    return [Told(question, WEB, f"{_short(title, 90)} <{url}>", _short(around), time.time())
+    told = [Told(question, WEB, f"{_short(title, 90)} <{url}>", _short(around), time.time())
             for url, title, around in (found.get(question) or [])[:OF_EACH] if str(around).strip()]
+    if not told:
+        # The browser adapter has no provider-issued empty-result receipt.
+        raise LookupError("browser search could not establish coverage")
+    return told
 
 
 #: Each source by name, where something stands in for it (a test, or another way of reaching it).
@@ -271,14 +275,18 @@ def _prior_readings(question: str, scope: str, selected: tuple[str, ...]) -> dic
             or (row.get("question"), row.get("query_scope"), row.get("requested_sources")) != (question, scope, list(selected))
         ):
             continue
-        try:
-            pieces = [Told(**item) for item in row.get("told") or ()]
-            readings = [SourceRead(**read, told=tuple(piece for piece in pieces if piece.source == read["source"]))
-                        for read in row.get("readings") or ()]
-        except (TypeError, KeyError, ValueError):
-            return {}
-        return {read.source: read for read in readings if read.completed}
+        return _completed_readings(row, "told")
     return {}
+
+
+def _completed_readings(row: dict[str, Any], evidence_key: str) -> dict[str, SourceRead]:
+    try:
+        pieces = [Told(**item) for item in row.get(evidence_key) or ()]
+        readings = [SourceRead(**read, told=tuple(piece for piece in pieces if piece.source == read["source"]))
+                    for read in row.get("readings", row.get("attempts")) or ()]
+    except (TypeError, KeyError, ValueError):
+        return {}
+    return {read.source: read for read in readings if read.completed}
 
 
 _LOOKUPS = SharedRead(retention_s=0)
@@ -347,7 +355,7 @@ def _identity(asked: Asked) -> str:
     return f"{asked.kind}|{where}"
 
 
-_CONTEXT_SCHEMA = "aura.decision_context.v3"
+_CONTEXT_SCHEMA = "aura.decision_context.v4"
 # Retry empty lookups later so an unavailable source cannot monopolize the background lane.
 _EMPTY_RETRY_S = 300.0
 
@@ -360,10 +368,15 @@ def _choice_questions(decision: Asked) -> tuple[str, str]:
 async def _collect_choice_context(
     decision: Asked, local: str, public: str,
 ) -> None:
-    readings = await _from((WEB,), public, "") if public else []
-    if local or public:
-        readings.extend(await _from((LIBRARY, MEMORY), local or public, ""))
     identity = _identity(decision)
+    prior = await asyncio.to_thread(_decision_context, identity, local, public)
+    retained = _completed_readings(prior, "found") if not prior.get("complete") else {}
+    fresh = await _from((WEB,), public, "") if public and WEB not in retained else []
+    if local or public:
+        pending_local = tuple(source for source in (LIBRARY, MEMORY) if source not in retained)
+        fresh.extend(await _from(pending_local, local or public, ""))
+    by_source = {**retained, **{read.source: read for read in fresh}}
+    readings = [by_source[source] for source in SOURCES if source in by_source]
     context = {"schema": _CONTEXT_SCHEMA, "queries": [local, public], "at": time.time(),
                "complete": all(read.completed for read in readings),
                "found": [asdict(told) for read in readings for told in read.told],
@@ -423,12 +436,18 @@ def wonder_about_a_choice(decision: Asked) -> bool:
     if not local and not public:
         return False
     identity = _identity(decision)
+    prior = _decision_context(identity, local, public)
+    at = prior.get("at")
+    if (prior.get("complete") and prior.get("found")) or (isinstance(at, (int, float)) and 0 <= time.time() - at < _EMPTY_RETRY_S):
+        return False
+    return _set_going(identity, lambda: _collect_choice_context(decision, local, public), decision.kind)
+
+
+def _decision_context(identity: str, local: str, public: str) -> dict[str, Any]:
     prior = (_recalled().get("choices") or {}).get(identity)
     if isinstance(prior, dict) and prior.get("schema") == _CONTEXT_SCHEMA and prior.get("queries") == [local, public]:
-        at = prior.get("at")
-        if (prior.get("complete") and prior.get("found")) or (isinstance(at, (int, float)) and 0 <= time.time() - at < _EMPTY_RETRY_S):
-            return False
-    return _set_going(identity, lambda: _collect_choice_context(decision, local, public), decision.kind)
+        return prior
+    return {}
 
 
 def _publish(what: str, payload: dict[str, Any]) -> None:

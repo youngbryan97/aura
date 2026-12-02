@@ -123,9 +123,9 @@ class LocalCorpusStore:
         conn.execute("PRAGMA synchronous=NORMAL")
         return conn
 
-    def _connect_ro(self) -> sqlite3.Connection:
+    def _connect_ro(self, *, timeout_s: float = 10.0) -> sqlite3.Connection:
         return sqlite3.connect(
-            f"file:{self.db_path}?mode=ro", uri=True, timeout=10.0,
+            f"file:{self.db_path}?mode=ro", uri=True, timeout=timeout_s,
         )
 
     def _ensure_schema(self) -> None:
@@ -285,7 +285,7 @@ class LocalCorpusStore:
 
     def search(
         self, query: str, limit: int = 5, *, deadline_s: float = SEARCH_DEADLINE_S,
-        source: str = "", not_source: str = "",
+        source: str = "", not_source: str = "", require_complete: bool = False,
     ) -> list[CorpusHit]:
         """BM25 search; AND semantics with an OR fallback pass.
 
@@ -301,31 +301,45 @@ class LocalCorpusStore:
         so a turn that needed no reference at all was the slowest turn there
         was.
 
-        The deadline is enforced with sqlite's own progress handler, which is
-        the supported way to abandon a running statement. That bounds every
-        caller rather than the one that noticed, and an abandoned search
-        returns [] — the same as no match, which is what it is.
+        Callers collecting coverage can set ``require_complete`` to receive
+        TimeoutError for an interrupted search or LookupError for an
+        unavailable index. A completed query with no matches returns [].
         """
-        if not self.db_path.exists():
-            return []
         match = self._fts_query(query)
         if not match:
             return []
+        budget = max(0.01, float(deadline_s))
         try:
-            conn = self._connect_ro()
-        except sqlite3.OperationalError:
+            conn = self._connect_ro(timeout_s=budget)
+        except sqlite3.DatabaseError as exc:
+            if require_complete:
+                raise LookupError("local corpus could not be opened") from exc
             return []
-        expires_at = time.monotonic() + max(0.01, float(deadline_s))
+        expires_at = time.monotonic() + budget
         # Checked every N VM instructions; small enough to be responsive, large
         # enough that the callback is not itself the cost.
         conn.set_progress_handler(lambda: 1 if time.monotonic() > expires_at else 0, 2000)
         try:
             rows = self._search_conn(conn, match, limit, source=source, not_source=not_source)
-            if not rows and time.monotonic() < expires_at:
+            if not rows:
                 fallback = self._fts_query(query, any_term=True)
                 if fallback and fallback != match:
+                    remaining = expires_at - time.monotonic()
+                    if remaining <= 0.0:
+                        if require_complete:
+                            raise TimeoutError("corpus search ended before the fallback query")
+                        return []
+                    conn.execute(f"PRAGMA busy_timeout = {int(remaining * 1000)}")
                     rows = self._search_conn(conn, fallback, limit, source=source, not_source=not_source)
             return rows
+        except sqlite3.DatabaseError as exc:
+            if require_complete:
+                code = getattr(exc, "sqlite_errorcode", 0) & 0xFF
+                if code in (sqlite3.SQLITE_INTERRUPT, sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                    raise TimeoutError("corpus search did not finish") from exc
+                raise LookupError("local corpus index could not be read") from exc
+            logger.debug("Corpus search unavailable: %s", exc)
+            return []
         finally:
             conn.set_progress_handler(None, 0)
             conn.close()
@@ -334,41 +348,35 @@ class LocalCorpusStore:
         self, conn: sqlite3.Connection, match: str, limit: int,
         *, source: str = "", not_source: str = "",
     ) -> list[CorpusHit]:
-        try:
-            cursor = conn.execute(
-                """
-                SELECT f.rowid,
-                       d.title,
-                       d.source,
-                       snippet(docs_fts, 1, '', '', ' … ', 40),
-                       bm25(docs_fts),
-                       d.ingested_at
-                FROM docs_fts AS f
-                JOIN docs AS d ON d.id = f.rowid
-                WHERE docs_fts MATCH ?
-                  AND (? = '' OR d.source = ?)
-                  AND (? = '' OR d.source != ?)
-                ORDER BY bm25(docs_fts)
-                LIMIT ?
-                """,
-                (match, source, source, not_source, not_source, max(1, int(limit))),
+        cursor = conn.execute(
+            """
+            SELECT f.rowid,
+                   d.title,
+                   d.source,
+                   snippet(docs_fts, 1, '', '', ' … ', 40),
+                   bm25(docs_fts),
+                   d.ingested_at
+            FROM docs_fts AS f
+            JOIN docs AS d ON d.id = f.rowid
+            WHERE docs_fts MATCH ?
+              AND (? = '' OR d.source = ?)
+              AND (? = '' OR d.source != ?)
+            ORDER BY bm25(docs_fts)
+            LIMIT ?
+            """,
+            (match, source, source, not_source, not_source, max(1, int(limit))),
+        )
+        return [
+            CorpusHit(
+                doc_id=int(row[0]),
+                title=str(row[1]),
+                source=str(row[2]),
+                snippet=str(row[3]),
+                rank=float(row[4]),
+                ingested_at=float(row[5] or 0.0),
             )
-            return [
-                CorpusHit(
-                    doc_id=int(row[0]),
-                    title=str(row[1]),
-                    source=str(row[2]),
-                    snippet=str(row[3]),
-                    rank=float(row[4]),
-                    ingested_at=float(row[5] or 0.0),
-                )
-                for row in cursor.fetchall()
-            ]
-        except sqlite3.OperationalError as exc:
-            # Missing FTS table (pre-ingest DB) or malformed match string
-            # that survived sanitization — a miss, never a crash.
-            logger.debug("Corpus search degraded to empty: %s", exc)
-            return []
+            for row in cursor.fetchall()
+        ]
 
     def search_titles(self, name: str, limit: int = 5, *, deadline_s: float = SEARCH_DEADLINE_S,
                       about: Sequence[str] = ()) -> list[CorpusHit]:
@@ -396,6 +404,9 @@ class LocalCorpusStore:
             match += " AND (" + " OR ".join('"' + t.replace('"', '""') + '"' for t in around) + ")"
         try:
             return self._search_conn(conn, match, limit)
+        except sqlite3.DatabaseError as exc:
+            logger.debug("Corpus title search unavailable: %s", exc)
+            return []
         finally:
             conn.set_progress_handler(None, 0)
             conn.close()

@@ -72,7 +72,32 @@ def test_an_engine_that_refuses_is_not_asked_again():
             return None
 
         async def evaluate(self, js):
-            return [] if "yahoo" in asked[-1] else ROWS
+            return ROWS
+
+    class Browser:
+        page = Page()
+
+        async def ensure_ready(self):
+            return True
+
+        async def browse(self, url):
+            asked.append(url)
+            return "yahoo" not in url
+
+    found = asyncio.run(search_in_her_browser(["one", "two"], browser=Browser()))
+    assert all(found[q] for q in ("one", "two"))
+    assert sum("yahoo" in url for url in asked) == 1
+
+
+def test_an_empty_engine_response_does_not_close_later_queries():
+    asked = []
+
+    class Page:
+        async def wait_for_timeout(self, ms):
+            return None
+
+        async def evaluate(self, js):
+            return ROWS if asked[-1].endswith("=two") else []
 
     class Browser:
         page = Page()
@@ -85,8 +110,7 @@ def test_an_engine_that_refuses_is_not_asked_again():
             return True
 
     found = asyncio.run(search_in_her_browser(["one", "two"], browser=Browser()))
-    assert all(found[q] for q in ("one", "two"))
-    assert sum("yahoo" in url for url in asked) == 1
+    assert not found["one"] and found["two"]
 
 
 # ── a page ───────────────────────────────────────────────────────────

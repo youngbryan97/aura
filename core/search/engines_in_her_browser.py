@@ -109,7 +109,6 @@ async def search_in_her_browser(queries: Sequence[str], *, at_most: int = 10, pr
                 answers[query] = result_links(rows, engine=engine, at_most=at_most)
                 if answers[query]:
                     break
-                refused.add(engine)
     except (ImportError, OSError, RuntimeError, AttributeError) as exc:
         record_degradation("search.browser", exc, severity="info", action="searched without her browser")
     finally:

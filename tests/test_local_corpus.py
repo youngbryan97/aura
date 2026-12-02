@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from core.knowledge.local_corpus import LocalCorpusStore
 
 
@@ -80,6 +82,24 @@ class TestLocalCorpusStore:
         store = _seeded_store(tmp_path)
         assert store.search("", limit=3) == []
         assert store.search("  !!  ", limit=3) == []
+
+    def test_coverage_distinguishes_missing_and_interrupted_from_no_matches(self, tmp_path, monkeypatch):
+        absent = LocalCorpusStore(tmp_path / "missing.db")
+        with pytest.raises(LookupError):
+            absent.search("photosynthesis", require_complete=True)
+
+        store = _seeded_store(tmp_path)
+        assert store.search("ceramics", require_complete=True) == []
+        search = store._search_conn
+
+        def interrupt(conn, *args, **kwargs):
+            conn.set_progress_handler(lambda: 1, 1)
+            return search(conn, *args, **kwargs)
+
+        monkeypatch.setattr(store, "_search_conn", interrupt)
+        with pytest.raises(TimeoutError):
+            store.search("photosynthesis", require_complete=True)
+        assert store.search("photosynthesis") == []
 
     def test_meta_roundtrip_and_status(self, tmp_path):
         store = _seeded_store(tmp_path)
