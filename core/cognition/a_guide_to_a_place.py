@@ -575,29 +575,44 @@ class Guide:
 
     def _goals_and_things_from(self, sentences: list[str]) -> None:
         from core.agency.the_controls_a_game_names import without_a_legend
+        from core.cognition.what_a_sentence_asks import things_there
         from core.perception.what_a_legend_shows import stance_of
 
+        said: list[tuple[str, str]] = []
         for sentence in sentences:
             # A legend of controls says nothing of the things in the place: LIVE 2026-10-10 "Forward Reverse Turn left
             # Turn right Quit Music on/off" was taken for a game's goal. What the place is for is read with its rules.
             sentence = without_a_legend(_A_HEADING.sub("", sentence))
             # Each thing by what its own clause says to do about it ("steer the cart and collect the coins": the coins
             # are to get), else by what a caption beside it says ("Candy: gives you invincibility").
-            for verb, thing in _things_spoken_of(sentence):
-                stance = _STANCE_OF_A_VERB.get(verb.lower(), "") or stance_of(sentence)
-                if stance:
-                    self.things[thing] = stance
+            said.extend((thing, _STANCE_OF_A_VERB.get(verb.lower(), "") or stance_of(sentence))
+                        for verb, thing in _things_spoken_of(sentence))
+        said = [(thing, stance) for thing, stance in said if stance]
+        # Only what names something in the place one can act on: not a time, an amount, a manner or a page ("same time",
+        # "the way", a wiki's name), by her encoder where she holds it (what_a_sentence_asks.things_there).
+        there = things_there([thing for thing, _stance in said])
+        for (thing, stance), kept in zip(said, there if there is not None else [True] * len(said), strict=True):
+            if kept:
+                self.things[thing] = stance
         del self.goals[:-8]
 
     def _names_from(self, sentences: list[str]) -> None:
         """The place's own names for what plays each part: what its controls move, where it is to be brought, what to
         get, keep clear of and shoot."""
-        for sentence in sentences:
-            for part, says in _NAMING:
-                for found in says.finditer(sentence):
-                    name = _a_name(found.group(1))
-                    if name and name not in self.names.setdefault(part, []):
-                        self.names[part].append(name)
+        from core.cognition.what_a_sentence_asks import things_there
+
+        named = [(part, _a_name(found.group(1))) for sentence in sentences for part, says in _NAMING
+                 for found in says.finditer(sentence)]
+        named = [(part, name) for part, name in named if name and name not in self.names.get(part, [])]
+        # Who she is, and what she is to get, keep clear of or shoot, each names something in the place ("good job",
+        # "keep it low" and "in air" were taken for her, "extra turns" for a thing to get); where she is to go is a
+        # place, and is not weighed so (what_a_sentence_asks.things_there).
+        weighed = list(dict.fromkeys(name for part, name in named if part != "goal"))
+        there = things_there(weighed)
+        not_there = {name for name, kept in zip(weighed, there or [], strict=False) if not kept}
+        for part, name in named:
+            if not (part != "goal" and name in not_there) and name not in self.names.setdefault(part, []):
+                self.names[part].append(name)
         # Whose the place is, by its title ("Buddy's Big Adventure"): who she likely plays, after what its words say.
         for found in _A_TITLE_OWNER.finditer(self.place or ""):
             name = _a_name(found.group(1))

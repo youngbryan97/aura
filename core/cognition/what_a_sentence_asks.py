@@ -36,7 +36,8 @@ from core.runtime.lockdep import LockRank, checked_lock
 
 logger = logging.getLogger("Aura.WhatASentenceAsks")
 
-__all__ = ["AStep", "CLAUSES", "ENDS", "OBJECTS", "ROLES", "WAYS_ASKED", "nearness_to", "steps_asked"]
+__all__ = ["AStep", "CLAUSES", "ENDS", "OBJECTS", "ROLES", "THERE", "WAYS_ASKED", "nearness_to", "steps_asked",
+           "things_there"]
 
 #: How each of her ways of acting is asked for, in sentences of the kind places show: a step is the way whose examples,
 #: taken together, are nearest it in meaning. Examples, not words looked for: what decides is what the step means beside
@@ -111,6 +112,21 @@ OBJECTS = {
                   "the left button"),
     "a thing": ("the apple", "a photo", "the blocks", "the gate", "the enemy", "your name", "a level"),
 }
+#: Whether a phrase names something in a place one can act on (get, keep clear of, shoot or help), or no such thing: a
+#: time, an amount, a manner, a page. Her guides kept "same time", "the way", "a try", "minutes" and a wiki's name as
+#: things to get or keep clear of, and "good job", "keep it low" and "in air" as who she is. MEASURED_THERE.
+THERE = {
+    "a thing there": ("the apple", "the blocks", "the enemy", "the spikes", "the robot", "a coin", "the castle guard"),
+    "no thing there": ("the time", "your score", "the way to do it", "a web page", "a turn", "the end of the game",
+                       "an hour"),
+}
+#: Of 40 noun phrases written apart (2 December 2026, 20 things and 20 times, amounts, pages and the like), weighed
+#: whole, the 20 things were kept and none of the rest; it was the best of eight ways tried on them. On her 90 kept guides,
+#: labelled by hand: of what the verb lists put in their things, 38 right and 27 wrong before, 35 and 17 with it; of the
+#: names the patterns gave her for who she is and where she goes (only who she is is weighed, a place to go is no thing
+#: to act on), 35 right and 70 wrong before, 34 and 50 with it.
+MEASURED_THERE = {"phrases written apart": (20, 0, 20), "things of her guides": ((38, 27), (35, 17)),
+                  "names of her guides": ((35, 70), (34, 50))}
 
 #: Whether a step asked is an end the place is for, or a means to one: "Bring all the sheep into the pen" says what the
 #: place is for; "Hold shift to run faster" says how it is worked. A list of words that win stood here
@@ -353,6 +369,19 @@ def nearness_to(texts: Sequence[str], choices: Mapping[str, Sequence[str]]) -> A
     if centres is None or centres.shape[1] != matrix.shape[1]:
         return None
     return matrix[:-1] @ centres.T
+
+
+def things_there(phrases: Sequence[str]) -> list[bool] | None:
+    """Whether each phrase names something in a place one can act on (``THERE``), by her encoder, asked only where she
+    already holds it: what is heard in play is not held up while a model loads. None where it is not held."""
+    from core.cognition.evidence_relevance import semantic_routing_ready
+
+    if not phrases:
+        return []
+    if not semantic_routing_ready():
+        return None
+    found = _nearest(list(phrases), THERE)
+    return [one == "a thing there" for one in found] if len(found) == len(phrases) else None
 
 
 def _nearest(texts: Sequence[str], choices: Mapping[str, Sequence[str]]) -> list[str]:
