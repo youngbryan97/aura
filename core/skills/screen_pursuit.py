@@ -1760,9 +1760,9 @@ async def pursue_on_screen(
         result["responds_described"] = describe(where_it_answers)
     _pursue_on_screen_part_5(began_at, cannot_explain, endings, narrate, pending, plan, result, trying)
 
-    # What she worked out about this thing, for the next time she is in it.
-    remember(
-        this_world,
+    # What she worked out about this thing, for the next time she is in it: gathered here, and written off the loop. LIVE
+    # 1 December 2026 it was written with an fsync on her event loop, which every task waited on.
+    record = (
         _kept_as_it_was(knew, loaded_as, {
             "responds": responds["state"].as_memory(),
             # What a person calls it, for saying so when another thing is shaped like it.
@@ -1815,8 +1815,9 @@ async def pursue_on_screen(
                 if said in (lines.known.get(A_LINE_HERE) or {})
             },
             "approach": plan["held"].as_memory() if plan["held"] is not None else {},
-        }),
+        })
     )
+    await asyncio.to_thread(remember, this_world, record)
     # And the half of it that is about the KIND of world rather than this one,
     # filed under the kind, so the next world that moves like this starts
     # knowing how it moves. Written only when she got far enough to have
@@ -1834,7 +1835,7 @@ async def pursue_on_screen(
     # enough time to make the moves it is allowed to make.
     spent = max(0.0, time.monotonic() - began)
     if receipt.cycles:
-        a_cycle_took(spent / float(receipt.cycles))
+        await asyncio.to_thread(a_cycle_took, spent / float(receipt.cycles))
     # How the line she took turned out, written where consequences live, so
     # an approach that keeps failing is harder to reach for next time.
     doing.how_it_went(
