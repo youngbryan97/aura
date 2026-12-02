@@ -56,17 +56,6 @@ def _get_field_info(field_name: str, field_obj: Any) -> tuple[Any, Any, bool]:
     return annotation, default_val, has_default
 
 
-def _minimal_model_payload(fields: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
-    minimal: dict[str, Any] = {}
-    for field_name, field_obj in fields.items():
-        _, default_val, has_default = _get_field_info(field_name, field_obj)
-        if has_default:
-            minimal[field_name] = default_val
-        elif field_name in params:
-            minimal[field_name] = params[field_name]
-    return minimal
-
-
 def _get_base_types(annotation: Any) -> list[Any]:
     if annotation is None:
         return []
@@ -146,19 +135,19 @@ def _coerce_and_harmonize_params(params: dict[str, Any], input_model: Any) -> di
                     if val_str in {"true", "yes", "1", "t", "y", "on"}:
                         healed[name] = True
                         coerced = True
-                    elif val_str in {"false", "no", "0", "f", "n", "off", ""}:
+                    elif val_str in {"false", "no", "0", "f", "n", "off"}:
                         healed[name] = False
                         coerced = True
-                    elif isinstance(val, (int, float)):
+                    elif isinstance(val, (int, float)) and val in (0, 1):
                         healed[name] = bool(val)
                         coerced = True
                 elif t is int:
-                    if isinstance(val, float):
+                    if isinstance(val, float) and val.is_integer():
                         healed[name] = int(val)
                         coerced = True
                     elif isinstance(val, str):
                         cleaned = val.strip()
-                        healed[name] = int(float(cleaned))
+                        healed[name] = int(cleaned)
                         coerced = True
                 elif t is float:
                     if isinstance(val, (int, str)):

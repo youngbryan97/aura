@@ -33,7 +33,6 @@ from .capability_engine_params import (  # noqa: F401  (re-exported: they were d
     _coerce_and_harmonize_params,
     _get_base_types,
     _get_field_info,
-    _minimal_model_payload,
     _note_double_nested_params,
     _safe_field_default,
 )
@@ -687,79 +686,34 @@ class SkillMetadata(BaseModel):
             "authority_class": self.authority_class,
         }
 
-    async def extract_and_validate_args(self, params_raw: str, llm: Any) -> dict[str, Any]:
-        """Validates raw JSON parameters against the skill's input model.
+    def validate_arguments(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Validate prepared arguments. Schema defaults apply only to omitted fields."""
+        check = getattr(self.input_model, "model_validate", None)
+        return dict(check(params).model_dump()) if callable(check) else params
 
-        If input_model is missing, returns the raw params.
-        """
+    async def extract_and_validate_args(self, params_raw: str, llm: Any) -> dict[str, Any]:
+        """Decode arguments and mark a rejected call for its caller."""
         import json
 
-        # Input validation logic remains here, but AST auditing is moved to registration
-
         try:
-            decoded = json.loads(params_raw)
-            if not isinstance(decoded, dict):
+            params = json.loads(params_raw)
+            if not isinstance(params, dict):
                 raise ValueError("skill parameters must decode to a JSON object")
-            params: dict[str, Any] = decoded
-            if not self.input_model:
-                return params
-
-            # 1. Self-healing Parameter Coercion & Schema Harmonization
-            if isinstance(params, dict):
-                params = _coerce_and_harmonize_params(params, self.input_model)
-
-            # Simple validation if it's a Pydantic model
-            if hasattr(self.input_model, "model_validate"):
-                try:
-                    return dict(self.input_model.model_validate(params).model_dump())
-                except _SCHEMA_RECOVERY_ERRORS:
-                    # 2. Non-destructive Recovery / Sanitized Subset fallback
-                    sanitized = {}
-                    fields = {}
-                    if hasattr(self.input_model, "model_fields"):
-                        fields = self.input_model.model_fields
-                    elif hasattr(self.input_model, "__fields__"):
-                        fields = self.input_model.__fields__
-
-                    for field_name in fields:
-                        if field_name in params:
-                            sanitized[field_name] = params[field_name]
-
-                    try:
-                        return dict(self.input_model.model_validate(sanitized).model_dump())
-                    except _SCHEMA_RECOVERY_ERRORS:
-                        minimal = _minimal_model_payload(fields, params)
-                        try:
-                            return dict(self.input_model.model_validate(minimal).model_dump())
-                        except _SCHEMA_RECOVERY_ERRORS as final_err:
-                            # Classifier/user-supplied params that can't satisfy a
-                            # skill schema (e.g. an image-gen dispatch with no
-                            # prompt) is bad INPUT, not a capability_engine fault —
-                            # the engine correctly rejected it. Recording it as a
-                            # fail-closed degradation minted a CRITICAL incident and
-                            # spiked existential threat (observed live, July 2026).
-                            _record_capability_degradation(
-                                final_err,
-                                action="rejected unfillable skill parameters; returned sanitized fallback",
-                                severity="warning",
-                                enforce_failure_policy=False,
-                            )
-                            fallback_dict = {k: v for k, v in params.items() if k in fields}
-                            fallback_dict["_error"] = f"Validation failed: {final_err}"
-                            return fallback_dict
-
-            return params
-        except (json.JSONDecodeError, TypeError, ValueError) as e:
-            # Malformed parameter JSON from the model/user is bad input the
-            # engine correctly rejected — return the raw-params fallback rather
-            # than let a fail-closed policy convert it into a CRITICAL failure.
-            _record_capability_degradation(
-                e,
-                action="returned raw skill parameters after argument validation failed",
-                enforce_failure_policy=False,
-            )
-            # Fallback for complex extraction failures
-            return {"raw_params": params_raw, "_error": str(e)}
+        except (TypeError, ValueError) as exc:
+            _record_capability_degradation(exc, action="refused malformed skill argument JSON",
+                                           enforce_failure_policy=False)
+            return {"raw_params": params_raw, "_error": str(exc)}
+        params = _coerce_and_harmonize_params(params, self.input_model)
+        try:
+            return self.validate_arguments(params)
+        except _SCHEMA_RECOVERY_ERRORS as exc:
+            _record_capability_degradation(ValueError(f"{self.name} arguments failed validation"),
+                                           action="refused invalid skill argument values",
+                                           severity="warning", enforce_failure_policy=False)
+            # Some callers display these fields while reporting a rejected call.
+            fields = getattr(self.input_model, "model_fields", {})
+            return {**{key: value for key, value in params.items() if key in fields},
+                    "_error": f"Validation failed: {type(exc).__name__}"}
 
 
 # Arguments that turn an allowlisted binary into an arbitrary-code
@@ -4832,7 +4786,8 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
 
     @staticmethod
     def _normalize_execution_params(
-        params: dict[str, Any], text_fields: frozenset[str] = frozenset()
+        params: dict[str, Any], text_fields: frozenset[str] = frozenset(), *,
+        declared_fields: frozenset[str] = frozenset(),
     ) -> dict[str, Any]:
         """Unwrap nested params, and read a string as the bool or number it spells.
 
@@ -4841,16 +4796,19 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
         False and failed validation, and a new_text of "1" would have become True.
         """
         normalized = dict(params or {})
-        if "params" in normalized and isinstance(normalized["params"], dict):
+        if "params" not in declared_fields and isinstance(normalized.get("params"), dict):
             nested_params = dict(normalized["params"])
             for key, value in normalized.items():
-                if key != "params":
-                    nested_params.setdefault(key, value)
+                if key == "params":
+                    continue
+                if key in nested_params and (type(nested_params[key]) is not type(value) or nested_params[key] != value):
+                    raise ValueError(f"conflicting values for argument {key}")
+                nested_params[key] = value
             normalized = nested_params
 
         # Safe general basic type coercion for obvious types
         for k, v in list(normalized.items()):
-            if isinstance(v, str) and k not in text_fields:
+            if isinstance(v, str) and k not in text_fields and k not in declared_fields:
                 v_strip = v.strip()
                 if v_strip.lower() in ("true", "yes", "1", "t", "y", "on"):
                     normalized[k] = True
@@ -4975,11 +4933,17 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
         # Resolve compatibility aliases without collapsing real registered skills.
         skill_name = self.resolve_skill_name(skill_name)
 
-        # Sanitize double-nested "params" from LLM hallucinations before execution.
-        # Preserve any top-level fields we already inferred instead of discarding them.
-        normalized_params = self._normalize_execution_params(
-            params, _declared_text_fields(self.skills.get(skill_name))
-        )
+        if not isinstance(params, dict) or "_error" in params:
+            return {"ok": False, "status": "invalid_arguments", "error": "The supplied arguments were rejected."}
+        declared = self.skills.get(skill_name)
+        schema = getattr(declared, "schema_def", {})
+        fields = frozenset(schema.get("properties") or {})
+        try:
+            normalized_params = self._normalize_execution_params(
+                params, _declared_text_fields(declared), declared_fields=fields,
+            )
+        except ValueError as exc:
+            return {"ok": False, "status": "invalid_arguments", "error": str(exc)}
         _note_double_nested_params(self.logger, skill_name, params, normalized_params)
         params = normalized_params
 
@@ -5169,50 +5133,15 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
                 }
             is_forged = _is_forged_skill(meta)
 
-            # Harmonize and self-heal parameters before gates and execution
-            if meta.input_model and isinstance(params, dict):
-                params = _coerce_and_harmonize_params(params, meta.input_model)
-                if hasattr(meta.input_model, "model_validate"):
-                    try:
-                        params = meta.input_model.model_validate(params).model_dump()
-                    except _SCHEMA_RECOVERY_ERRORS as val_error:
-                        self.logger.warning(
-                            "[%s] Parameters validation failed: %s. Attempting self-healing recovery.",
-                            skill_name,
-                            val_error,
-                        )
-                        # 2. Non-destructive Recovery / Sanitized Subset fallback
-                        sanitized = {}
-                        fields = {}
-                        if hasattr(meta.input_model, "model_fields"):
-                            fields = meta.input_model.model_fields
-                        elif hasattr(meta.input_model, "__fields__"):
-                            fields = meta.input_model.__fields__
-
-                        for field_name in fields:
-                            if field_name in params:
-                                sanitized[field_name] = params[field_name]
-
-                        try:
-                            params = meta.input_model.model_validate(sanitized).model_dump()
-                        except _SCHEMA_RECOVERY_ERRORS:
-                            minimal = _minimal_model_payload(fields, params)
-                            try:
-                                params = meta.input_model.model_validate(minimal).model_dump()
-                            except _SCHEMA_RECOVERY_ERRORS as final_err:
-                                # Bad classifier/user input (e.g. image-gen with no
-                                # prompt), not a subsystem fault — don't escalate a
-                                # fail-closed CRITICAL for input the engine correctly
-                                # rejected (observed live: INC image-gen missing prompt).
-                                _record_capability_degradation(
-                                    final_err,
-                                    action="rejected unfillable skill parameters in execute; returned sanitized fallback",
-                                    severity="warning",
-                                    enforce_failure_policy=False,
-                                )
-                                fallback_dict = {k: v for k, v in params.items() if k in fields}
-                                fallback_dict["_error"] = f"Validation failed: {final_err}"
-                                params = fallback_dict
+            try:
+                params = meta.validate_arguments(_coerce_and_harmonize_params(params, meta.input_model))
+            except _SCHEMA_RECOVERY_ERRORS as exc:
+                failure = f"Argument validation failed for {skill_name}."
+                _record_capability_degradation(ValueError(failure), action="blocked dispatch of invalid argument values",
+                                               severity="warning", enforce_failure_policy=False)
+                invalid = [list(error["loc"]) for error in exc.errors(include_input=False)] if isinstance(exc, ValidationError) else []
+                return {"ok": False, "status": "invalid_arguments", "error": failure,
+                        "invalid_fields": invalid}
 
             ok, errors = meta.requirements.check()
             if not ok:

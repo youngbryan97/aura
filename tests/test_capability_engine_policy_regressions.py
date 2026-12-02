@@ -1287,3 +1287,38 @@ async def test_high_cost_tool_blocks_when_self_preservation_check_fails(monkeypa
 
     assert result["ok"] is False
     assert result["status"] == "blocked_by_self_preservation_unavailable"
+
+
+@pytest.mark.asyncio
+async def test_engine_blocks_invalid_or_conflicting_params_before_a_skill_can_run(monkeypatch):
+    from typing import Literal
+
+    from pydantic import BaseModel
+
+    class Arguments(BaseModel):
+        mode: Literal["inspect", "apply"] = "apply"
+        limit: int = 1
+
+    name = "fixture_with_arguments"
+    engine = _engine_with_skill(name)
+    engine.skills[name].input_model = Arguments
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("invalid arguments passed the capability boundary")
+
+    monkeypatch.setattr(engine, "_self_preservation_block_reason", forbidden)
+    for params in (
+        {"mode": "unrecognized", "limit": 5},
+        {"mode": "inspect", "limit": 1.5},
+        {"params": {"mode": "apply"}, "mode": "inspect"},
+        {"mode": "apply", "_error": "rejected earlier"},
+    ):
+        result = await engine.execute(name, params, {"source": "test"})
+        assert result["ok"] is False and result["status"] == "invalid_arguments", result
+
+
+def test_declared_params_field_is_not_mistaken_for_an_outer_wrapper():
+    original = {"params": {"label": "a nested parameter"}, "mode": "inspect"}
+    assert CapabilityEngine._normalize_execution_params(
+        original, declared_fields=frozenset(original),
+    ) == original

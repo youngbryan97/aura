@@ -131,3 +131,21 @@ async def test_uncoercible_param_does_not_raise_under_live_fail_closed(monkeypat
     # returned gracefully, did not raise
     assert "_error" in result
     assert result.get("name") == "Aura"
+
+
+@pytest.mark.asyncio
+async def test_invalid_explicit_optional_fields_cannot_be_replaced_by_defaults():
+    from typing import Literal
+
+    class Arguments(BaseModel):
+        mode: Literal["inspect", "apply"] = "apply"
+        limit: int = 1
+
+    meta = ce.SkillMetadata(name="test_skill", description="validation regression", input_model=Arguments)
+    invalid_mode = await meta.extract_and_validate_args('{"mode": "inspec", "limit": 5}', llm=None)
+    fractional = await meta.extract_and_validate_args('{"mode": "inspect", "limit": 1.5}', llm=None)
+    assert "_error" in invalid_mode and invalid_mode["mode"] == "inspec"
+    assert "_error" in fractional and fractional["limit"] == 1.5
+    assert await meta.extract_and_validate_args('{"mode": "inspect", "limit": "5"}', llm=None) == {
+        "mode": "inspect", "limit": 5,
+    }
