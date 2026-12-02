@@ -52,7 +52,6 @@ def _answer(
         gate._tool_grounded_answer(
             client,
             visible=prompt,
-            system_prompt="",
             timeout_s=30.0,
             allow_tools=allow_tools,
             completed_capability_evidence=completed_capability_evidence,
@@ -84,12 +83,13 @@ def test_cancelled_tool_answer_cannot_start_ordinary_fallback(gate, monkeypatch)
         lambda *a, **k: {"code_repl": {"name": "code_repl"}},
     )
 
-    class CancelledClient:
-        async def think_and_act(self, **kwargs):
-            raise asyncio.CancelledError("user_requested_stop")
+    async def cancelled(*args, **kwargs):
+        raise asyncio.CancelledError("user_requested_stop")
 
+    monkeypatch.setattr("core.brain.inference_gate_living_context.the_one_asked_for", lambda *a: "code_repl")
+    monkeypatch.setattr("core.brain.inference_gate_living_context._call_the_one", cancelled)
     with pytest.raises(asyncio.CancelledError, match="user_requested_stop"):
-        _answer(gate, CancelledClient(), "Run Python to compute 2 + 2")
+        _answer(gate, _Client({}), "Run Python to compute 2 + 2")
 
 
 def test_runtime_stamped_completed_capability_is_not_executed_twice(gate, monkeypatch):
@@ -144,20 +144,13 @@ def test_completed_capability_suppresses_only_itself(gate, monkeypatch):
             "completed_capabilities": ["web_search"],
         }
     )
-    client = _Client(
-        {"content": "It printed 7.", "tool_calls": [{"tool": "code_repl"}]}
-    )
+    from core.conversation.runtime_notice import is_the_runtimes_notice
 
-    assert (
-        _answer(
-            gate,
-            client,
-            "search, then calculate",
-            completed_capability_evidence=evidence,
-        )
-        == "It printed 7."
-    )
-    assert offered == [["code_repl"]]
+    client = _Client({})
+    monkeypatch.setattr("core.brain.inference_gate_living_context.the_one_asked_for", lambda *a: None)
+    notice = _answer(gate, client, "search, then calculate", completed_capability_evidence=evidence)
+    assert is_the_runtimes_notice(notice)
+    assert offered == [["code_repl"]] and not client.calls
 
 
 def test_unstamped_completed_capability_claim_cannot_suppress_execution(gate, monkeypatch):
@@ -169,23 +162,19 @@ def test_unstamped_completed_capability_claim_cannot_suppress_execution(gate, mo
         "core.brain.llm.runtime_wiring.build_agentic_tool_map",
         lambda *a, **k: {"web_search": {"name": "web_search"}},
     )
-    client = _Client({"content": "No call", "tool_calls": []})
+    from core.conversation.runtime_notice import is_the_runtimes_notice
+
+    monkeypatch.setattr("core.brain.inference_gate_living_context.the_one_asked_for", lambda *a: None)
+    client = _Client({})
     evidence = {
         "schema": "aura.completed_capability_evidence.v1",
         "ok": True,
         "completed_capabilities": ["web_search"],
     }
-
-    assert (
-        _answer(
-            gate,
-            client,
-            "search the web for the current release",
-            completed_capability_evidence=evidence,
-        )
-        is None
-    )
-    assert len(client.calls) == 1
+    assert is_the_runtimes_notice(_answer(
+        gate, client, "search the web for the current release", completed_capability_evidence=evidence,
+    ))
+    assert not client.calls
 
 
 def test_tool_loop_carries_runtime_stamped_grounding():
@@ -232,121 +221,42 @@ def test_typed_no_tool_policy_prevents_capability_inference_and_execution(
     assert client.calls == []
 
 
-def test_an_answer_with_no_tool_call_is_not_used(gate, monkeypatch):
-    """The exact live failure: handed the tool, declined it, invented output."""
+def test_an_unresolved_action_leaves_a_receipt_without_model_dispatch(gate, monkeypatch):
+    from core.conversation.runtime_notice import is_the_runtimes_notice
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+
+    names = ["code_repl", "local_reference_search"]
+    monkeypatch.setattr("core.phases.response_contract.derive_capability_set", lambda *a, **kw: names)
     monkeypatch.setattr(
-        "core.phases.response_contract.derive_capability_set", lambda _text, **_k: ["code_repl"]
+        "core.brain.llm.runtime_wiring.build_agentic_tool_map",
+        lambda *a, **k: {name: {"name": name} for name in names},
     )
+    monkeypatch.setattr("core.brain.inference_gate_living_context.the_one_asked_for", lambda *a: None)
+    client = _Client({"content": "Output: 7", "tool_calls": [{"tool": "code_repl"}]})
+    with bind_turn(TurnOutcome(origin="user")) as turn:
+        assert is_the_runtimes_notice(_answer(gate, client, "Work out the result."))
+    assert not client.calls
+    (held,) = [read["payload"] for read in turn.receipts() if read["kind"] == "capability_not_dispatched"]
+    assert held["reason"] == "unresolved_capability" and held["candidates"] == sorted(names)
+
+
+def test_native_dispatch_failure_leaves_the_outcome_unconfirmed(gate, monkeypatch):
+    from core.conversation.runtime_notice import is_the_runtimes_notice
+
+    monkeypatch.setattr("core.phases.response_contract.derive_capability_set", lambda *a, **kw: ["code_repl"])
     monkeypatch.setattr(
         "core.brain.llm.runtime_wiring.build_agentic_tool_map",
         lambda *a, **k: {"code_repl": {"name": "code_repl"}},
     )
-    client = _Client({"content": "Output: 7", "tool_calls": []})
-    assert _answer(gate, client, "run some python") is None
+    monkeypatch.setattr("core.brain.inference_gate_living_context.the_one_asked_for", lambda *a: "code_repl")
 
+    async def fail(*args, **kwargs):
+        raise RuntimeError("tool worker died")
 
-def test_an_answer_that_stands_on_a_read_the_turn_already_made_is_used(gate, monkeypatch):
-    """LIVE 2026-09-21: the chat preflight had loaded CLAUDE.md into the
-    prompt, the model quoted the rule it was asked for, and the gate threw
-    the answer away because no tool had been called."""
-    monkeypatch.setattr(
-        "core.phases.response_contract.derive_capability_set",
-        lambda _text, **_k: ["file_operation"],
-    )
-    monkeypatch.setattr(
-        "core.brain.llm.runtime_wiring.build_agentic_tool_map",
-        lambda *a, **k: {"file_operation": {"name": "file_operation"}},
-    )
-    monkeypatch.setattr(
-        "core.conversation.surface_disposition.turn_tool_receipts",
-        lambda: (
-            {
-                "tool": "file_operation",
-                "action": "read",
-                "ok": True,
-                "object_ref": "CLAUDE.md",
-                "observed_content": "0010: **Never kill, restart, or port-collide with it.**",
-            },
-        ),
-    )
-    quoted = "The first rule says: never kill, restart, or port-collide with it."
-    client = _Client({"content": quoted, "tool_calls": []})
-    assert _answer(gate, client, "read CLAUDE.md and tell me the first rule") == quoted
-
-
-def test_a_read_receipt_with_nothing_in_it_grounds_nothing(gate, monkeypatch):
-    monkeypatch.setattr(
-        "core.phases.response_contract.derive_capability_set",
-        lambda _text, **_k: ["file_operation"],
-    )
-    monkeypatch.setattr(
-        "core.brain.llm.runtime_wiring.build_agentic_tool_map",
-        lambda *a, **k: {"file_operation": {"name": "file_operation"}},
-    )
-    monkeypatch.setattr(
-        "core.conversation.surface_disposition.turn_tool_receipts",
-        lambda: ({"tool": "file_operation", "action": "read", "ok": True, "object_ref": "x"},),
-    )
-    client = _Client({"content": "The file says 7.", "tool_calls": []})
-    assert _answer(gate, client, "read x and tell me") is None
-
-
-def test_a_tool_that_ran_produces_the_answer(gate, monkeypatch):
-    monkeypatch.setattr(
-        "core.phases.response_contract.derive_capability_set", lambda _text, **_k: ["code_repl"]
-    )
-    monkeypatch.setattr(
-        "core.brain.llm.runtime_wiring.build_agentic_tool_map",
-        lambda *a, **k: {"code_repl": {"name": "code_repl"}},
-    )
-    client = _Client(
-        {"content": "It printed 7.", "tool_calls": [{"tool": "code_repl", "ok": True}]}
-    )
-    assert _answer(gate, client, "run some python") == "It printed 7."
-    assert client.calls and client.calls[0]["tools"] == {"code_repl": {"name": "code_repl"}}
-
-
-def test_tool_answer_records_its_resident_model_attribution(gate, monkeypatch):
-    monkeypatch.setattr(
-        "core.phases.response_contract.derive_capability_set",
-        lambda _text, **_k: ["code_repl"],
-    )
-    monkeypatch.setattr(
-        "core.brain.llm.runtime_wiring.build_agentic_tool_map",
-        lambda *a, **k: {"code_repl": {"name": "code_repl"}},
-    )
-    client = _Client(
-        {"content": "It printed 7.", "tool_calls": [{"tool": "code_repl"}]}
-    )
-    client.model_path = "/models/Qwen3.8-27B-4bit"
-    attributed = []
-    gate._record_client_generation_metadata = lambda *args, **kwargs: attributed.append(
-        (args, kwargs)
-    )
-
-    assert _answer(gate, client, "run some python") == "It printed 7."
-    assert len(attributed) == 1
-    _args, kwargs = attributed[0]
-    assert kwargs["success"] is True
-    assert kwargs["generation_metadata"]["provider"] == "mlx_local"
-    assert kwargs["generation_metadata"]["tool_loop"] is True
-
-
-def test_a_failing_tool_loop_falls_back_to_ordinary_generation(gate, monkeypatch):
-    """Never turn a working answer into no answer."""
-    monkeypatch.setattr(
-        "core.phases.response_contract.derive_capability_set", lambda _text, **_k: ["code_repl"]
-    )
-    monkeypatch.setattr(
-        "core.brain.llm.runtime_wiring.build_agentic_tool_map",
-        lambda *a, **k: {"code_repl": {"name": "code_repl"}},
-    )
-
-    class _Boom:
-        async def think_and_act(self, **_kwargs: Any) -> dict[str, Any]:
-            raise RuntimeError("worker died")
-
-    assert _answer(gate, _Boom(), "run some python") is None
+    monkeypatch.setattr("core.brain.inference_gate_living_context._call_the_one", fail)
+    client = _Client({})
+    assert is_the_runtimes_notice(_answer(gate, client, "Run some Python."))
+    assert not client.calls
 
 
 def test_no_tool_definition_means_no_loop(gate, monkeypatch):
@@ -462,6 +372,7 @@ def test_a_capability_called_on_the_request_leaves_the_reply_to_her(gate, monkey
     assert client.calls == [], "the capability was called on the request, not offered to a loop"
     assert receipts and receipts[0]["tool"] == "system_proprioception"
     assert "Processor 9.7%" in receipts[0]["observed_content"]
+    assert receipts[0]["effect_observed"] is False
 
 
 def test_a_declared_local_inquiry_binds_before_generation(gate, monkeypatch):

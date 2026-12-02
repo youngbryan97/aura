@@ -20,38 +20,32 @@ from pathlib import Path
 
 
 def _handed_off(ceiling: str) -> dict:
-    """The context the tool-grounded answer hands the tool loop, for one ceiling.
-
-    The handoff runs for real against a client that records what it was
-    given; the size sweep cut it out of `_tool_grounded_answer` and a lift
-    moved it into `inference_gate_living_context`.
-    """
+    """Capture the authority context passed to native dispatch."""
     import asyncio
+    from unittest.mock import patch
 
     from core.brain.inference_gate import InferenceGate
 
     given: dict = {}
 
-    class _Client:
-        model_path = ""
+    async def dispatch(name, text, context, *, arguments):
+        given.update(context)
+        return {"tool_calls": []}
 
-        async def think_and_act(self, **kwargs):
-            given.update(kwargs["context"])
-            return {"text": "built it"}
-
-    asyncio.run(
-        InferenceGate._tool_grounded_answer_part_1(
+    namespace = "core.brain.inference_gate_living_context"
+    with (
+        patch(f"{namespace}.the_one_asked_for", return_value="build_app"),
+        patch(f"{namespace}._call_the_one", dispatch),
+    ):
+        asyncio.run(InferenceGate._tool_grounded_answer_part_1(
             ceiling,
-            _Client(),
-            0,
-            [],
+            object(),
             "user",
             ["build_app"],
             "build me a small web app, one self-contained HTML file",
             60.0,
             {"build_app": {}},
-        )
-    )
+        ))
     return given
 
 

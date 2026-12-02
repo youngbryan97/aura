@@ -13,7 +13,6 @@ rather than on wherever it came from.
 from __future__ import annotations
 
 import asyncio
-import os
 import time
 from typing import Any
 
@@ -23,24 +22,6 @@ from core.conversation.surface_disposition import capabilities_run_this_turn
 from core.intent.capability_selection import the_one_asked_for
 from core.utils.completed_capability import remaining_capabilities
 from core.verify.turn_receipt import timed_as
-
-
-def _her_loops_answer_is_read_as_any_reply_is(client: Any, answer: str, asked: str, stopped: Any) -> None:
-    """Her tool loop's last generation is her reply, so whether it is finished is read as for any reply of hers.
-
-    The loop's generations are asked for no such reading, so the turn held no proof that the answer was finished and
-    withheld it as unfinished. LIVE 18 November 2026, "Is 2^61 - 1 prime? Check it by actually computing": she ran the
-    code three times, wrote her answer and ended her turn, and the person got nothing.
-    """
-    from core.brain.llm.mlx_worker_surface_quality import _semantic_completion_receipt_state
-
-    keep = getattr(client, "_set_task_surface_control_receipt", None)
-    if not answer or not callable(keep):
-        return
-    reading = _semantic_completion_receipt_state(
-        {"semantic_completion_contract": True, "user_surface_validation_prompt": asked}, answer,
-        generated_tokens=len(answer.split()), generation_stop_reason=str(stopped or ""))
-    keep({**(client.get_last_surface_control_receipt() or {}), **reading, "generation_stop_reason": str(stopped or "")})
 
 
 async def _call_the_one(
@@ -53,8 +34,12 @@ async def _call_the_one(
         _agent_execution_context,
         _refuse_action_beyond_authority,
         _serialize_tool_result_for_model,
+        _tool_effect_observed,
+        _tool_turn_outcome,
     )
     from core.container import ServiceContainer
+
+    from .inference_gate import _what_a_tool_returned
 
     engine = ServiceContainer.get("capability_engine", default=None)
     call_id = f"call_{uuid.uuid4().hex[:12]}"
@@ -67,7 +52,8 @@ async def _call_the_one(
         raw = await engine.execute(
             name, args, _agent_execution_context(loop_context, objective=text, tool_name=name, tool_call_id=call_id, model_path="")
         )
-    ok = bool(isinstance(raw, dict) and raw.get("ok", True))
+    ok = _tool_turn_outcome(raw) == "ok"
+    effect_observed = isinstance(raw, dict) and raw.get("effect_verified") is True and _tool_effect_observed(raw)
     # What the capability says, refused, failed or done, goes back as her call's result, and the reply is hers to
     # write. LIVE 2026-10-28 (seed 89's reports run) a refusal ("'file_operation' with action 'unspecified' needs
     # state_mutation authority ... Ask for it explicitly") was served as her reply to "Write today's plan into
@@ -84,6 +70,9 @@ async def _call_the_one(
         "content": "",
         "tool_calls": [{
             "id": call_id, "tool": name, "args": args, "ok": ok,
+            "effect_observed": effect_observed,
+            "input_dispatched": raw.get("input_dispatched") if isinstance(raw, dict) else None,
+            "observed_content": _what_a_tool_returned(raw),
             "result": _serialize_tool_result_for_model(name, raw),
         }],
     }
@@ -171,385 +160,79 @@ class _BuildsTheLivingContext:
 
     @staticmethod
     async def _tool_grounded_answer_part_1(
-        ceiling: Any,
+        ceiling: str,
         client: Any,
-        decode_budget: int,
-        evidence: Any,
         origin: str,
-        required: Any,
+        required: list[str],
         text: str,
         timeout_s: float,
-        tools: Any,
-    ) -> Any:
+        tools: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        from core.brain.llm.mlx_client import _tool_arguments_schema_error
+        from core.brain.llm_health_router_waiting import _await_while_it_is_working
+        from core.cognition.invoking_herself import bind_skill_arguments
+        from core.container import ServiceContainer
+        from core.conversation.turn_evidence_custody import record_turn_tools_offered
+
         from .inference_gate import (
             _REQUESTED_ARTIFACT_EFFECT_CEILING,
             _SELF_SERVICE_EFFECT_CEILING,
             _answer_reserve_seconds,
             _tool_loop_budget,
-            logger,
         )
-
-        logger.info(
-            "Tool handoff: wanted=%s offered=%s",
-            ",".join(required),
-            ",".join(sorted(tools)),
-        )
-        # What she could have done this turn, kept beside what she did (core/epistemics/what_her_record_refutes.py).
-        from core.conversation.turn_evidence_custody import record_turn_tools_offered
 
         record_turn_tools_offered(sorted(tools))
-        # The receipts this loop writes belong to the turn that started it.
-        # That used to need a hand-threaded lease, because custody was
-        # keyed on the exact (thread, task) that opened the turn and this
-        # loop does not always run there. Belonging is inherited from the
-        # turn's context now, so the loop needs nothing to be part of it.
-        # The tool loop is the part of a turn that takes the time, and it
-        # was the one clock left holding an absolute number. Live on
-        # 2026-08-28 a ledgerkit turn read three files and died here at
-        # 138.9 seconds while every clock around it was holding itself
-        # open, because this one still counted.
-        from core.brain.llm_health_router_waiting import _await_while_it_is_working
+        one = the_one_asked_for(text, tools) or her_reading_chose(text, tools)
+        if one is None:
+            return {"unbound_capability": {
+                "reason": "unresolved_capability", "candidates": sorted(tools),
+                "detail": "The runtime could not identify one action to perform.",
+            }}
+        if one in capabilities_run_this_turn():
+            return None
 
-        loop_context = {
+        engine = ServiceContainer.get("capability_engine", default=None)
+        meta = (getattr(engine, "skills", None) or {}).get(one)
+        arguments = bind_skill_arguments(meta, inquiry=text) if meta is not None else None
+        arguments = arguments if arguments is not None else {}
+        needs = _tool_arguments_schema_error(tools.get(one), arguments)
+        if needs:
+            return {"unbound_capability": {
+                "tool": one, "reason": "unresolved_capability_inputs",
+                "detail": f"The runtime left {one} open. {needs}.",
+            }}
+
+        context = {
             "required_skills": list(required),
             "foreground_request": True,
-            # Who asked, and what they said.
-            #
-            # The conscience holds a skill whose worst case looks
-            # harmful unless a person asked for it directly, in the
-            # foreground, on their own machine — and it decides
-            # that from the origin and the message on this context.
-            # Neither was here, so every dispatch arrived as
-            # origin=unknown and the override could not fire.
-            #
-            # LIVE, 2026-08-29: asked to use a library at a named
-            # path, the model called code_repl with that path, was
-            # held at "worst-case harm 0.80", tried sys, importlib
-            # and exec in turn — each correctly refused — and came
-            # back to the right call, which was held again. The
-            # person had asked for it in those words.
             "origin": origin or "user",
             "message": text,
-            # The fact, rather than a name to be parsed again. This
-            # gate already decided whether somebody is waiting on
-            # this turn; the conscience downstream needs the same
-            # answer, and deriving it twice from origin strings is
-            # how the two came to disagree.
             "a_person_is_waiting": True,
-            # What this turn may do. The dispatch refuses any
-            # action ranked above it, so a skill can be offered
-            # for its safe actions without offering its
-            # dangerous ones.
             "authorised_effect_scope": ceiling,
-            # Consent the request itself carries.
-            #
-            # The permission model already asks whether the person
-            # pre-approved this class of action, and nothing ever
-            # answered. So "build me a small web app, one
-            # self-contained file" was refused with "Requires user
-            # confirmation" — a confirmation prompt for the thing
-            # that had just been asked for in those words.
-            #
-            # Deliberately narrow, and it was narrower than the
-            # thing it was arguing for.
-            #
-            # Set only for the artifact ceiling, it left the
-            # SELF-SERVICE ceiling asking for a confirmation
-            # nobody can give — and that ceiling is defined, where
-            # it is declared, as "the most a turn may do without
-            # the person having asked for that effect... it can
-            # calculate anything and change nothing outside its own
-            # sandbox". Something that by definition needs no
-            # permission was being refused for want of one.
-            #
-            # LIVE, 2026-08-28: "read the docs, then actually use
-            # it" reached code_repl and came back "Permission
-            # denied: Requires user confirmation: Typed execution
-            # contract: scope=sandboxed_compute". She read the
-            # library three times over and never ran it.
-            #
-            # Still narrow: these are the two ceilings a request
-            # can establish for itself. Nothing here authorises
-            # external_io, privileged mutation, deleting, sending
-            # or spending — those need their own consent, because
-            # nobody asked for them.
-            "user_explicitly_authorized": (
-                ceiling
-                in {
-                    _SELF_SERVICE_EFFECT_CEILING,
-                    _REQUESTED_ARTIFACT_EFFECT_CEILING,
-                }
-            ),
+            "user_explicitly_authorized": ceiling in {
+                _SELF_SERVICE_EFFECT_CEILING, _REQUESTED_ARTIFACT_EFFECT_CEILING,
+            },
         }
-        # The one capability plainly asked for is called, not offered. Offered
-        # alone, LIVE 2026-10-04, the model read the program it was handed
-        # and began mending it in words, and the repair the request named
-        # was never run. Where what the request says matches one
-        # capability's own declaration decisively, and its own trigger
-        # phrases too, two readings agree on what was asked for.
-        resolved_by_meaning = her_reading_chose(text, tools)
-        one = the_one_asked_for(text, tools) or resolved_by_meaning
-        # Called once a turn. LIVE 2026-10-04 a repair that had run sixteen
-        # minutes and come back mended was called twice more by a later pass
-        # reading the same request.
-        if one is not None and one in capabilities_run_this_turn():
-            logger.info("Tool handoff skipped: %s already ran this turn.", one)
-            return None
-        arguments: dict[str, Any] = {}
-        if one is not None:
-            from core.brain.llm.mlx_client import _tool_arguments_schema_error
-            from core.cognition.invoking_herself import bind_skill_arguments
-            from core.container import ServiceContainer
-
-            engine = ServiceContainer.get("capability_engine", default=None)
-            meta = (getattr(engine, "skills", None) or {}).get(one)
-            if meta is not None:
-                arguments = bind_skill_arguments(meta, inquiry=text) or {}
-            needs = _tool_arguments_schema_error(tools.get(one), arguments)
-            if needs:
-                logger.info("Tool handoff: %s still needs inputs (%s).", one, needs)
-                if one == resolved_by_meaning:
-                    return {"unbound_capability": {
-                        "tool": one, "reason": "unresolved_capability_inputs", "detail": needs,
-                    }}
-                one = None
-        if one is not None:
-            return await _await_while_it_is_working(
-                _call_the_one(one, text, loop_context, arguments=arguments),
-                budget_s=_tool_loop_budget(timeout_s, _answer_reserve_seconds(client, len(str(text or "")))),
-                user_facing=True,
-                person_is_waiting=True,
-            )
-        loop_budget_s = _tool_loop_budget(
-            timeout_s,
-            _answer_reserve_seconds(
-                client,
-                # What the answer will be read from: everything handed
-                # to the loop, because that is what comes back with it.
-                len(str(text or ""))
-                + sum(
-                    len(str((item or {}).get("content") or ""))
-                    for item in (evidence or [])
-                    if isinstance(item, dict)
-                ),
-            ),
-        )
-        # By when her loop must be writing: what a person waiting on a tool turn is given, not one generation's budget.
-        # LIVE 18 November 2026 a 148 s budget made the second pass write, and she wrote a plan for work she had not done.
-        from core.brain.llm_health_router_waiting import a_waiting_persons_ceiling
-
-        loop_context["write_by"] = time.monotonic() + max(loop_budget_s, a_waiting_persons_ceiling())
-        result = await _await_while_it_is_working(
-            client.think_and_act(
-                objective=text,
-                # The budget this turn decided on, not the client's default.
-                #
-                # LIVE, 2026-08-28: "read the docs, then use it" read three
-                # files, said "Running it now:", and emitted a code_repl
-                # call whose argument was cut off mid-import. The turn's
-                # clock had allocated 1536 tokens and every generation in
-                # the loop got 399, so the narration and the opening of the
-                # program together reached the ceiling and the call was
-                # never a call — it arrived as prose, was judged prose
-                # containing prompt scaffolding, and was correctly refused.
-                #
-                # She decided to run the code. The room to say so was the
-                # thing missing, and the room had already been worked out
-                # one function up.
-                **(
-                    {"max_tokens": int(decode_budget)}
-                    if int(decode_budget or 0) > 0
-                    else {}
-                ),
-                # An execution turn is not a conversation turn.
-                #
-                # The foreground system prompt is the full conversational
-                # scaffold — persona, instruments, present moment, running
-                # to five thousand tokens. Wrapped around a tool call it
-                # produced an immediate end-of-turn: one token, no text,
-                # every time. A call needs the objective and the tools; the
-                # voice belongs to the reply, which is generated
-                # separately.
-                #
-                # It is also most of the latency of a tool turn.
-                system_prompt="",
-                tools=tools,
-                # A step, a look at what it returned, and a chance to do
-                # something else because of it — three is one attempt with
-                # no room to be wrong. Scaled to the working set so a
-                # single-capability turn stays cheap.
-                #
-                # And one more than the calls, because the last turn has to
-                # be free to WRITE. Two tools gave five turns; a turn that
-                # was refused twice and then read three files used all five
-                # on calls, and the person got a list of what ran instead of
-                # an answer.
-                #
-                # LIVE, 2026-08-28: "read the docs, then actually use it"
-                # spent turns on a denied path, a refused execution, and
-                # three successful reads. Nothing was left to say what it
-                # had found.
-                max_turns=max(4, 2 * len(tools) + 2),
-                context=loop_context,
-                # What the turn has already read. Without it the loop
-                # fetched the same document a second time, from a URL it
-                # rebuilt from memory, and got a 400.
-                evidence=evidence,
-            ),
-            # The tool loop's job is to GET the evidence; the reply's job
-            # is to SAY it, and evidence nobody can say is worth nothing.
-            #
-            # LIVE, 2026-08-27: a repository diagnosis ran in 389ms and
-            # came back complete — the contradiction, the line, the
-            # project's own broken invariant. The tool-calling pass had
-            # taken 65s of a 148s turn and the presenting pass was refused
-            # before dispatch, "because the request budget was already
-            # spent". The answer was in hand and there was no time left to
-            # say it.
-            budget_s=loop_budget_s,
+        return await _await_while_it_is_working(
+            _call_the_one(one, text, context, arguments=arguments),
+            budget_s=_tool_loop_budget(timeout_s, _answer_reserve_seconds(client, len(text))),
             user_facing=True,
-            # The same fact the loop puts on its own context. A person
-            # asked for this in the foreground and is sitting in front of
-            # it, so the bound is the turn's ceiling rather than a
-            # multiple of one step's budget — which cut a loop that was
-            # producing 0.2s earlier, LIVE 2026-08-29.
             person_is_waiting=True,
         )
-        return result
-
-    def _tool_grounded_answer_model_path(self, called: list[Any], client: Any, text: str) -> None:
-        from .inference_gate import (
-            logger,
-        )
-
-        model_path = str(getattr(client, "model_path", "") or "").strip()
-        if text and model_path:
-            # The receipt for the work, carried with the record of it.
-            #
-            # Ownership of a foreground answer is proven by a surface-control
-            # receipt with a token count in it: the resident model generated
-            # these words, on this turn, once. This path recorded that a tool
-            # loop had run and nothing about the generation inside it, so an
-            # answer the 27B plainly wrote could not be shown to have been
-            # written by anything.
-            #
-            # LIVE 2026-08-29: six tool calls, the last one returning the
-            # trial balance, an answer composed from them and trimmed, and
-            # then "missing: foreground_model_generation_ownership_unproven"
-            # with generations=0 consumed=False. The turn failed closed on
-            # bookkeeping for work it had done.
-            tool_loop_metadata = {
-                "provider": "mlx_local",
-                "model": model_path,
-                "endpoint": os.path.basename(model_path),
-                "is_local": True,
-                "provider_verified": True,
-                "tool_loop": True,
-                "tool_calls": len(called),
-            }
-            receipt = None
-            reader = getattr(client, "get_last_surface_control_receipt", None)
-            if callable(reader):
-                try:
-                    receipt = reader()
-                except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
-                    logger.debug(
-                        "tool loop could not read the surface control receipt: %s", exc
-                    )
-            if isinstance(receipt, dict) and receipt:
-                tool_loop_metadata["live_mind_surface_control_receipt"] = dict(receipt)
-            self._record_client_generation_metadata(
-                client,
-                label=os.path.basename(model_path),
-                success=True,
-                text=text,
-                generation_metadata=tool_loop_metadata,
-            )
-            # And on the turn, which is the one thing every path shares.
-            #
-            # The line above publishes on this gate. The layer that checks
-            # authorship reads the health router. Both are right about their
-            # own object, and the answer falls between them — LIVE 2026-08-29,
-            # "ownership_evidence=[live_mind(tokens=-,decode=-); latent_cortex
-            # (decode=0)]" on a turn whose fifth tool call had just returned
-            # the trial balance.
-            _tokens = 0
-            for _key in ("generated_tokens", "decode_generated_tokens"):
-                _value = (receipt or {}).get(_key)
-                if isinstance(_value, int) and _value > 0:
-                    _tokens = _value
-                    break
-            if _tokens <= 0:
-                # What the client counted arriving, when the worker attached
-                # no total. The tokens are the same tokens; only the reporting
-                # differs, and an answer must not fail to prove itself because
-                # of which branch of the worker replied.
-                _counter = getattr(client, "tokens_generated_for_this_request", None)
-                if callable(_counter):
-                    try:
-                        _tokens = max(0, int(_counter() or 0))
-                    except (TypeError, ValueError) as exc:
-                        logger.debug("Token counter is not an integer, counting none: %s", exc)
-                        _tokens = 0
-            try:
-                from core.conversation.turn_evidence_custody import (
-                    record_turn_model_generation,
-                )
-
-                _recorded = (
-                    record_turn_model_generation(
-                        model_path, tokens=_tokens, path="tool_loop"
-                    )
-                    if _tokens > 0
-                    else False
-                )
-            except (ImportError, RuntimeError, TypeError, ValueError) as exc:
-                _recorded = False
-                logger.debug("tool loop could not record its generation: %s", exc)
-            # Which of the two, when the answer cannot prove who wrote it.
-            #
-            # A receipt with no count and a turn that would not take the
-            # record are different faults: the first is a generation whose
-            # tokens nobody added up, the second is custody this execution
-            # does not belong to. Both end as
-            # "foreground_model_generation_ownership_unproven" and the name
-            # says neither.
-            if not _recorded:
-                logger.info(
-                    "tool loop generation unrecorded: tokens=%d receipt_keys=%s",
-                    _tokens,
-                    ",".join(sorted(receipt or {}))[:300] or "none",
-                )
 
     async def _tool_grounded_answer(
         self,
         client: Any,
         *,
         visible: Any,
-        system_prompt: Any,
         timeout_s: float,
-        evidence: Any = None,
         completed_capability_evidence: Any = None,
         allow_tools: bool = True,
-        decode_budget: int = 0,
         origin: str = "",
     ) -> str | None:
-        """Answer by running the capability the request needs, or return None.
+        """Run a bound capability and leave its receipt for response generation."""
+        from core.conversation.runtime_notice import the_runtimes_notice
 
-        LIVE DEFECT, 2026-08-19. Asked to run Python and report the number,
-        with code_repl READY, she wrote a snippet and stated an invented
-        "Output:". The runtime HAS a tool loop — parse a call, bind it to the
-        tool's advertised schema, execute, feed the result back — and reaching
-        it goes through `should_force_tool_handoff` in the health router. Chat
-        never gets there: this lane calls the MLX client directly
-        (`local_client = self._mlx_client`), so the router's contract, its
-        handoff, and the loop behind it apply to every OTHER caller and not to
-        the one people actually type into.
-
-        Returns text only when a tool really ran. Anything else — no
-        capability needed, no tool map, the model declining to call — returns
-        None so the ordinary generation proceeds untouched.
-        """
         from .inference_gate import (
             _INFERENCE_RECOVERABLE_ERRORS,
             _tools_within_reach,
@@ -654,7 +337,7 @@ class _BuildsTheLivingContext:
                     ceiling,
                 )
                 return None
-            result = await self._tool_grounded_answer_part_1(ceiling, client, decode_budget, evidence, origin, required, text, timeout_s, tools)
+            result = await self._tool_grounded_answer_part_1(ceiling, client, origin, required, text, timeout_s, tools)
         except asyncio.CancelledError:
             # Stop belongs to the whole turn, including its fallback path.
             raise
@@ -663,10 +346,10 @@ class _BuildsTheLivingContext:
                 "inference_gate.tool_grounded_answer",
                 exc,
                 severity="info",
-                action="answered on the ordinary lane after the tool loop ran out of time",
+                action="reported that the capability result could not be confirmed",
                 enforce_failure_policy=False,
             )
-            return None
+            return the_runtimes_notice("The capability timed out. The runtime could not confirm its outcome.")
         except _INFERENCE_RECOVERABLE_ERRORS as exc:
             # Named, like every other handler in this file. A bare `except
             # Exception` here also swallowed KeyboardInterrupt-adjacent and
@@ -677,16 +360,15 @@ class _BuildsTheLivingContext:
                 "inference_gate.tool_grounded_answer",
                 exc,
                 severity="warning",
-                action="answered on the ordinary lane after the tool loop failed",
+                action="reported that the capability result could not be confirmed",
                 enforce_failure_policy=False,
             )
-            return None
+            return the_runtimes_notice("The capability failed to return a result. Its outcome could not be confirmed.")
 
         if not isinstance(result, dict):
             return None
         unbound = result.get("unbound_capability")
         if isinstance(unbound, dict):
-            from core.conversation.runtime_notice import the_runtimes_notice
             from core.runtime.turn_outcome import AlreadyFinalized, current_turn
 
             turn = current_turn()
@@ -695,32 +377,9 @@ class _BuildsTheLivingContext:
                     turn.record_receipt("capability_not_dispatched", unbound)
                 except AlreadyFinalized:
                     pass
-            return the_runtimes_notice(
-                f"{unbound['tool']} was left open because the runtime could not bind its inputs. {unbound['detail']}."
-            )
+            return the_runtimes_notice(str(unbound["detail"]))
+
         called = result.get("tool_calls") or []
-        text = str(result.get("content") or "").strip()
-        if not called:
-            # The model was handed the tool and answered without it. That
-            # answer is ungrounded by construction, and it is exactly how
-            # "Output: 7" reached the screen — unless the turn already holds
-            # the read the tool would have made. LIVE 2026-09-21: the chat
-            # preflight had loaded CLAUDE.md into the prompt, the model quoted
-            # the rule it was asked for, and this line discarded it; the
-            # generation that followed said no such file had been reported.
-            already = _what_the_turn_already_read(text)
-            if not already:
-                return None
-            logger.info(
-                "Tools offered and none called; the turn already holds a read "
-                "of %s and the answer stands on it.",
-                already,
-            )
-            return text or None
-        # Read before the receipt is copied onto the turn below. Read after it, LIVE 20 November 2026, the turn was
-        # marked "authored_answer_incomplete:nobody_checked" on a finished answer.
-        _her_loops_answer_is_read_as_any_reply_is(client, text, str(visible or ""), result.get("generation_stop_reason"))
-        self._tool_grounded_answer_model_path(called, client, text)
         from core.conversation.surface_disposition import record_tool_receipt
 
         for call in called:
@@ -734,19 +393,20 @@ class _BuildsTheLivingContext:
             # and the record of the read held the arguments and no result — so
             # the fallback that reports what the tools found had nothing to
             # report.
-            observed = _what_a_tool_returned(call.get("result"))
+            observed = str(call.get("observed_content") or _what_a_tool_returned(call.get("result")))
             record_tool_receipt(
                 str(call.get("tool") or call.get("name") or "tool"),
                 ok=bool(call.get("ok", True)),
                 action="execute",
                 object_ref=str(call.get("args") or "")[:200],
-                effect_observed=bool(call.get("effect_observed", call.get("ok", True))),
-                verification="tool loop returned a result for this turn",
+                effect_observed=call.get("effect_observed") is True,
+                input_dispatched=call.get("input_dispatched"),
+                verification="runtime capability returned a result for this turn",
                 observed_content=observed[:2000],
                 as_made={"id": str(call.get("id") or ""), "arguments": dict(call.get("args") or {}),
                          "returned": str(call.get("result") or "")},
             )
-        return text or None
+        return None
 
     @staticmethod
     def _build_living_mind_context_memory_pressure(
@@ -1568,26 +1228,3 @@ class _BuildsTheLivingContext:
         rendered, receipt = segments.render()
         self._living_mind_receipt = receipt
         return rendered
-
-
-def _what_the_turn_already_read(answer: str) -> str:
-    """The object of a read receipt this turn already holds, or "".
-
-    Only a read that returned content counts, and only one the answer could
-    stand on: an empty receipt grounds nothing.
-    """
-    try:
-        from core.conversation.surface_disposition import turn_tool_receipts
-
-        receipts = turn_tool_receipts()
-    except (ImportError, AttributeError, RuntimeError, TypeError, ValueError):
-        return ""
-    for receipt in receipts:
-        if not isinstance(receipt, dict) or not receipt.get("ok"):
-            continue
-        if str(receipt.get("action") or "") != "read":
-            continue
-        if not str(receipt.get("observed_content") or "").strip():
-            continue
-        return str(receipt.get("object_ref") or receipt.get("tool") or "a file")
-    return ""

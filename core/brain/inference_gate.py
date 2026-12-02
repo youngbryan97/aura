@@ -9883,13 +9883,10 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                         tool_grounded = await self._tool_grounded_answer(
                             local_client,
                             visible=(initial_visible_user_prompt or visible_user_prompt),
-                            system_prompt=system_prompt,
                             timeout_s=float(timeout_val),
-                            evidence=messages,
                             completed_capability_evidence=context.get(
                                 "completed_capability_evidence"
                             ),
-                            decode_budget=int(max_tokens or 0),
                             origin=str(origin or ""),
                             allow_tools=(
                                 bool(context.get("allow_tools", True)) and not context.get("her_own_turn")

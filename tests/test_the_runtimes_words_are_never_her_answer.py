@@ -72,7 +72,7 @@ def gate() -> InferenceGate:
 
 def _answer(gate: Any, client: Any, prompt: str) -> str | None:
     return asyncio.run(
-        gate._tool_grounded_answer(client, visible=prompt, system_prompt="", timeout_s=30.0)
+        gate._tool_grounded_answer(client, visible=prompt, timeout_s=30.0)
     )
 
 
@@ -112,6 +112,16 @@ def test_what_a_capability_produced_reaches_her_as_her_call_not_as_her_words(mon
     assert "Mended: the ball now bounces." in str(result["tool_calls"][0]["result"])
 
 
+@pytest.mark.parametrize("payload, observed", [
+    ({"ok": True}, False),
+    ({"ok": True, "effect_verified": True}, True),
+    ({"ok": True, "effect_verified": True, "simulated": True}, False),
+])
+def test_the_native_receipt_preserves_the_adapter_verification(monkeypatch, payload, observed):
+    result = _call_the_one(monkeypatch, executed=payload)
+    assert result["tool_calls"][0]["effect_observed"] is observed
+
+
 def _one_capability(monkeypatch, name: str, definition: dict[str, Any], called: list[str]) -> None:
     async def _call(one, text, loop_context, *, arguments):
         called.append(one)
@@ -126,14 +136,16 @@ def _one_capability(monkeypatch, name: str, definition: dict[str, Any], called: 
     monkeypatch.setattr("core.brain.inference_gate_living_context.capabilities_run_this_turn", lambda: frozenset())
 
 
-def test_a_capability_that_needs_arguments_is_offered_not_called_alone(gate, monkeypatch):
+def test_a_directly_requested_capability_stays_open_when_its_inputs_do_not_bind(gate, monkeypatch):
+    from core.conversation.runtime_notice import is_the_runtimes_notice
+
     called: list[str] = []
     _one_capability(monkeypatch, "file_operation", _FILE_OPERATION, called)
-    client = _Client({"content": "", "tool_calls": []})
-    _answer(gate, client, "Write today's plan into notes.txt.")
-    assert called == []
-    assert len(client.calls) == 1
-    assert set(client.calls[0]["tools"]) == {"file_operation"}
+    client = _Client({"content": "Written", "tool_calls": []})
+    notice = _answer(gate, client, "Write today's plan into notes.txt.")
+    assert is_the_runtimes_notice(notice)
+    assert "missing required argument(s)" in notice
+    assert not called and not client.calls
 
 
 def test_a_semantically_selected_capability_stays_open_when_its_inputs_do_not_bind(gate, monkeypatch):
@@ -160,22 +172,9 @@ def test_a_capability_that_needs_none_is_still_called_on_the_request(gate, monke
     called: list[str] = []
     _one_capability(monkeypatch, "repair_a_program", _REPAIR, called)
     client = _Client({"content": "unused", "tool_calls": []})
-    assert _answer(gate, client, "The game at /tmp/pong.html is broken. Fix it.") == "mended"
+    assert _answer(gate, client, "The game at /tmp/pong.html is broken. Fix it.") is None
     assert called == ["repair_a_program"]
     assert client.calls == []
-
-
-def test_a_loop_out_of_turns_leaves_the_answer_to_her(gate, monkeypatch):
-    monkeypatch.setattr("core.phases.response_contract.derive_capability_set", lambda _text, **_k: ["code_repl"])
-    monkeypatch.setattr(
-        "core.brain.llm.runtime_wiring.build_agentic_tool_map",
-        lambda *a, **k: {"code_repl": {"name": "code_repl"}},
-    )
-    monkeypatch.setattr("core.brain.inference_gate_living_context.the_one_asked_for", lambda text, tools: None)
-    monkeypatch.setattr("core.brain.inference_gate_living_context.her_reading_chose", lambda text, tools: None)
-    ran = {"tool": "code_repl", "args": {"code": "print(2 + 2)"}, "result": "4", "ok": True}
-    client = _Client({"content": "", "turns": 4, "tool_calls": [ran], "exhausted": True})
-    assert _answer(gate, client, "Run Python to compute 2 + 2") is None
 
 
 def test_the_loop_writes_no_answer_of_its_own_when_it_runs_out(monkeypatch):

@@ -12,7 +12,6 @@ import inspect
 
 from core.brain.llm.mlx_client import MLXLocalClient, _tool_loop_evidence_messages
 from core.utils.injected_blocks import is_stamped_grounding
-from tests.source_contract import family_text_at
 
 
 def test_only_what_a_skill_produced_is_carried() -> None:
@@ -69,11 +68,18 @@ def test_the_loop_accepts_evidence() -> None:
     assert "evidence" in inspect.signature(MLXLocalClient.think_and_act).parameters
 
 
-def test_the_gate_hands_the_turn_messages_over() -> None:
-    from pathlib import Path
+def test_the_reply_writer_receives_the_runtime_calls_after_the_request() -> None:
+    from core.brain.inference_gate_turn_serving import _her_calls_after_the_persons_message
+    from core.conversation.surface_disposition import record_tool_receipt
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
 
-    gate = family_text_at(Path('core/brain/inference_gate.py'))
-    assert "evidence=messages," in gate
-    handoff = gate[gate.index("async def _tool_grounded_answer") :]
-    handoff = handoff[: handoff.index("\n    async def ", 10)]
-    assert "evidence=evidence," in handoff
+    messages = [{"role": "system", "content": "Context"}, {"role": "user", "content": "What did it read?"}]
+    with bind_turn_evidence_custody(session_id="f25", turn_id="native-read"):
+        record_tool_receipt(
+            "local_reference_search", ok=True, action="read", observed_content="A passage returned by the library",
+            as_made={"id": "runtime-1", "arguments": {"query": "library"}, "returned": "A passage returned by the library"},
+        )
+        augmented = _her_calls_after_the_persons_message(messages)
+    assert augmented[:2] == messages
+    assert augmented[2]["tool_calls"][0]["function"]["name"] == "local_reference_search"
+    assert "A passage returned by the library" in augmented[3]["content"]
