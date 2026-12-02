@@ -42,7 +42,9 @@ def _skill(name, *, takes=None, gives=None, **how):
 
 @pytest.fixture
 def hers(monkeypatch):
-    """A place for each thing she has, with nothing in any of them."""
+    """A place for each thing she has, with nothing in any of them. Her ways of thinking register as they are first
+    imported, so they are imported before they are emptied: whichever test is first, nothing registers here."""
+    from core.cognition import her_ways_of_thinking  # noqa: F401 - read, it registers them
     from core.cognition import procedure
     from core.metacognition import faculty_model
 
