@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from dataclasses import dataclass
 from typing import Any
 
 from core.brain.her_reading_of_a_request import her_reading, her_reading_chose
@@ -22,6 +23,14 @@ from core.conversation.surface_disposition import capabilities_run_this_turn
 from core.intent.capability_selection import the_one_asked_for
 from core.utils.completed_capability import remaining_capabilities
 from core.verify.turn_receipt import timed_as
+
+
+@dataclass(frozen=True)
+class ForegroundDispatch:
+    """Action evidence for this request, bounded by the runtime's authority."""
+
+    notice: str | None = None
+    calls: tuple[dict[str, Any], ...] = ()
 
 
 async def _call_the_one(
@@ -231,6 +240,25 @@ class _BuildsTheLivingContext:
         origin: str = "",
     ) -> str | None:
         """Run a bound capability and leave its receipt for response generation."""
+        dispatch = await self.dispatch_foreground_capability(
+            client, visible=visible, timeout_s=timeout_s, completed_capability_evidence=completed_capability_evidence,
+            allow_tools=allow_tools, origin=origin,
+        )
+        return dispatch.notice
+
+    @classmethod
+    async def dispatch_foreground_capability(
+        cls,
+        client: Any,
+        *,
+        visible: Any,
+        timeout_s: float,
+        completed_capability_evidence: Any = None,
+        allow_tools: bool = True,
+        origin: str = "",
+        required_skill: str = "",
+    ) -> ForegroundDispatch:
+        """Compile and execute one selected capability before response generation."""
         from core.conversation.runtime_notice import the_runtimes_notice
 
         from .inference_gate import (
@@ -247,21 +275,21 @@ class _BuildsTheLivingContext:
         # lane the caller explicitly closed.
         if not allow_tools:
             logger.info("Tool handoff: not offered, this turn does not allow tools.")
-            return None
+            return ForegroundDispatch()
         # Work the turn asked for has begun, or is being told of: a second way to do it would do it twice.
         from core.runtime.what_this_turn_asks import this_turn
 
         asked = this_turn()
         if asked is not None and asked.request_id:
             logger.info("Tool handoff: not offered, the turn belongs to request %s.", asked.request_id)
-            return None
+            return ForegroundDispatch()
 
         # The person's own words, not the assembled prompt. The scaffold runs
         # to thousands of characters around a request of a hundred, and asking
         # a question about the whole envelope answers about the envelope.
         text = str(visible or "").strip()
         if not text:
-            return None
+            return ForegroundDispatch()
         try:
             from core.brain.llm.runtime_wiring import build_agentic_tool_map
             from core.phases.response_contract import (
@@ -276,13 +304,18 @@ class _BuildsTheLivingContext:
             # veto on code_repl.
             ceiling, allowed_scopes = requested_effect_ceiling(text)
 
-            required, ceiling, allowed_scopes = await her_reading(text, derive_capability_set(text), ceiling, allowed_scopes)
+            nominated = derive_capability_set(text)
+            if required_skill and required_skill not in nominated:
+                nominated.append(required_skill)
+            required, ceiling, allowed_scopes = await her_reading(text, nominated, ceiling, allowed_scopes)
+            if required_skill:
+                required = [name for name in required if name == required_skill]
             if not required:
                 # Said, so a request that should have reached a capability and
                 # was answered in words can be traced: LIVE 2026-10-05 a repair
                 # request became a conversation and nothing said why.
                 logger.info("Tool handoff: no capability derived for this request (ceiling %s).", ceiling)
-                return None
+                return ForegroundDispatch()
             pending = remaining_capabilities(required, completed_capability_evidence)
             if required and not pending:
                 logger.info(
@@ -290,7 +323,7 @@ class _BuildsTheLivingContext:
                     "has runtime-stamped evidence (%s).",
                     ",".join(sorted(required)),
                 )
-                return None
+                return ForegroundDispatch()
             required = pending
             # The looking was done: the sources this turn read travel beside it
             # (core/conversation/what_the_world_says.py). LIVE 2026-10-03, after
@@ -302,7 +335,7 @@ class _BuildsTheLivingContext:
                 required = await asyncio.to_thread(what_is_left_once_the_world_was_read, required, text)
                 if not required:
                     logger.info("Tool handoff skipped: this turn already read the world for its answer.")
-                    return None
+                    return ForegroundDispatch()
             tools = build_agentic_tool_map(
                 required, objective=text, max_tools=len(required)
             )
@@ -311,7 +344,7 @@ class _BuildsTheLivingContext:
                     "Tool handoff: skill=%s offered=NONE (no tool definition)",
                     ",".join(required),
                 )
-                return None
+                return ForegroundDispatch()
             # The ceiling above was computed and then discarded, so the rule
             # the comment states was never enforced.
             #
@@ -336,8 +369,8 @@ class _BuildsTheLivingContext:
                     ",".join(required),
                     ceiling,
                 )
-                return None
-            result = await self._tool_grounded_answer_part_1(ceiling, client, origin, required, text, timeout_s, tools)
+                return ForegroundDispatch()
+            result = await cls._tool_grounded_answer_part_1(ceiling, client, origin, required, text, timeout_s, tools)
         except asyncio.CancelledError:
             # Stop belongs to the whole turn, including its fallback path.
             raise
@@ -349,7 +382,7 @@ class _BuildsTheLivingContext:
                 action="reported that the capability result could not be confirmed",
                 enforce_failure_policy=False,
             )
-            return the_runtimes_notice("The capability timed out. The runtime could not confirm its outcome.")
+            return ForegroundDispatch(notice=the_runtimes_notice("The capability timed out. The runtime could not confirm its outcome."))
         except _INFERENCE_RECOVERABLE_ERRORS as exc:
             # Named, like every other handler in this file. A bare `except
             # Exception` here also swallowed KeyboardInterrupt-adjacent and
@@ -363,10 +396,10 @@ class _BuildsTheLivingContext:
                 action="reported that the capability result could not be confirmed",
                 enforce_failure_policy=False,
             )
-            return the_runtimes_notice("The capability failed to return a result. Its outcome could not be confirmed.")
+            return ForegroundDispatch(notice=the_runtimes_notice("The capability failed to return a result. Its outcome could not be confirmed."))
 
         if not isinstance(result, dict):
-            return None
+            return ForegroundDispatch()
         unbound = result.get("unbound_capability")
         if isinstance(unbound, dict):
             from core.runtime.turn_outcome import AlreadyFinalized, current_turn
@@ -377,14 +410,12 @@ class _BuildsTheLivingContext:
                     turn.record_receipt("capability_not_dispatched", unbound)
                 except AlreadyFinalized:
                     pass
-            return the_runtimes_notice(str(unbound["detail"]))
+            return ForegroundDispatch(notice=the_runtimes_notice(str(unbound["detail"])))
 
-        called = result.get("tool_calls") or []
+        called = tuple(call for call in (result.get("tool_calls") or ()) if isinstance(call, dict))
         from core.conversation.surface_disposition import record_tool_receipt
 
         for call in called:
-            if not isinstance(call, dict):
-                continue
             # What it RETURNED, not only that it ran.
             #
             # A receipt saying a tool executed and not what came back cannot
@@ -406,7 +437,7 @@ class _BuildsTheLivingContext:
                 as_made={"id": str(call.get("id") or ""), "arguments": dict(call.get("args") or {}),
                          "returned": str(call.get("result") or "")},
             )
-        return None
+        return ForegroundDispatch(calls=called)
 
     @staticmethod
     def _build_living_mind_context_memory_pressure(

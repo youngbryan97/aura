@@ -643,10 +643,8 @@ async def test_completion_generation_cannot_enter_tool_handoff(
         "core.brain.llm_health_router.should_force_tool_handoff",
         lambda *_args, **_kwargs: True,
     )
-    monkeypatch.setattr(
-        "core.brain.llm_health_router.build_agentic_tool_map",
-        lambda *_args, **_kwargs: {"code_repl": object()},
-    )
+    native = AsyncMock()
+    monkeypatch.setattr("core.brain.llm_health_router.prepare_capability_handoff", native)
 
     result = await router._generate_with_metadata_gated(
         "Continue the answer about code execution.",
@@ -658,6 +656,7 @@ async def test_completion_generation_cannot_enter_tool_handoff(
     )
 
     assert result["text"] == "continued answer"
+    native.assert_not_awaited()
     router.think_and_act.assert_not_awaited()
     router._generate_core.assert_awaited_once()
 

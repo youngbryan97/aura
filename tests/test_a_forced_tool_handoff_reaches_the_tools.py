@@ -1,73 +1,150 @@
-"""The forced tool handoff died on a duplicate keyword before it dispatched.
-
-`should_force_tool_handoff` decides that a turn needs tools, builds the map,
-and delegates to `think_and_act(prompt, system_prompt=..., tools=..., ...,
-**kwargs)`. If `kwargs` already carries any of those names — and the
-non-streaming path writes `system_prompt` into `kwargs` a few lines earlier —
-Python rejects the call with a duplicate-keyword TypeError BEFORE the coroutine
-runs. Nothing around it catches that, so the entire forced-tool route died on
-the turns that most needed a tool.
-
-The non-streaming path was fixed; the streaming one still passed `**kwargs`
-straight through, one caller keyword away from the same crash.
-"""
+"""Forced handoffs use runtime-bound capabilities before response generation."""
 from __future__ import annotations
 
-import ast
-import inspect
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+
+from core.brain.llm.runtime_wiring import CapabilityHandoff, prepare_capability_handoff
+from core.conversation.runtime_notice import is_the_runtimes_notice, the_runtimes_notice
+from core.utils.injected_blocks import is_stamped_grounding
 
 
-def _handoff_calls():
-    import core.brain.llm.llm_router as router_mod
+@pytest.mark.asyncio
+async def test_handoff_carries_native_evidence_without_requiring_chat_custody(monkeypatch):
+    from core.skills.local_reference import LocalReferenceInput
 
-    source = inspect.getsource(router_mod)
-    tree = ast.parse(source)
-    calls = []
-    for node in ast.walk(tree):
-        if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "think_and_act"
-            and isinstance(node.func.value, ast.Name)
-            and node.func.value.id == "self"
-        ):
-            calls.append((node, ast.get_source_segment(source, node) or ""))
-    return calls
+    tool = "local_reference_search"
+    visible = "Look up the origin of tides in the local library."
+    messages = [{"role": "user", "content": "Previous request"}, {"role": "user", "content": visible}]
+    execute = AsyncMock(return_value={"ok": True, "summary": "Tides come mainly from the Moon's gravity."})
+    engine = SimpleNamespace(
+        skills={tool: SimpleNamespace(effect_scope="read_only", input_model=LocalReferenceInput, enabled=True)},
+        execute=execute,
+    )
+    monkeypatch.setattr("core.container.ServiceContainer.get", lambda *a, **kw: engine)
+    monkeypatch.setattr("core.brain.llm.mlx_client._refuse_action_beyond_authority", lambda *a: None)
+    monkeypatch.setattr("core.brain.requests_by_meaning.served", lambda *a: None)
+    monkeypatch.setattr("core.phases.response_contract.derive_capability_set", lambda *a, **kw: [])
+    monkeypatch.setattr(
+        "core.brain.llm.runtime_wiring.build_agentic_tool_map",
+        lambda *a, **kw: {tool: {"parameters": LocalReferenceInput.model_json_schema()}},
+    )
+    monkeypatch.setattr("core.brain.inference_gate_living_context.the_one_asked_for", lambda *a: tool)
+
+    handoff = await prepare_capability_handoff(
+        "Earlier messages and runtime context", messages, required_skill=tool, origin="user", budget_s=5,
+    )
+    assert not handoff.notice and 0 < handoff.remaining_s <= 5
+    execute.assert_awaited_once()
+    name, arguments, context = execute.await_args.args
+    assert name == tool and arguments == {"query": visible, "limit": 5}
+    assert context["origin"] == "user"
+    assert handoff.messages[1:] == messages and len(messages) == 2
+    assert is_stamped_grounding(handoff.messages[0])
+    assert "Tides come mainly from the Moon's gravity." in handoff.messages[0]["content"]
+    assert '"effect_observed": false' in handoff.messages[0]["content"]
 
 
-def test_both_handoff_sites_exist():
-    assert len(_handoff_calls()) == 2, (
-        "the forced tool handoff no longer has both a streaming and a "
-        "non-streaming call site"
+@pytest.mark.asyncio
+async def test_handoff_timeout_does_not_compose_an_answer_to_an_unconfirmed_action(monkeypatch):
+    cancelled = asyncio.Event()
+
+    async def stall(*args, **kwargs):
+        try:
+            await asyncio.sleep(5)
+        finally:
+            cancelled.set()
+
+    monkeypatch.setattr(
+        "core.brain.inference_gate_living_context._BuildsTheLivingContext.dispatch_foreground_capability", stall,
+    )
+    handoff = await prepare_capability_handoff(
+        "Read it.", None, required_skill="file_operation", origin="user", budget_s=0.01,
+    )
+    assert handoff.remaining_s == 0
+    assert cancelled.is_set()
+    assert is_the_runtimes_notice(handoff.notice) and "unconfirmed" in handoff.notice
+
+
+@pytest.mark.asyncio
+async def test_a_different_capability_does_not_satisfy_the_contract(monkeypatch):
+    build = Mock()
+    monkeypatch.setattr("core.brain.llm.runtime_wiring.build_agentic_tool_map", build)
+    monkeypatch.setattr(
+        "core.brain.inference_gate_living_context.her_reading",
+        AsyncMock(return_value=(["system_proprioception"], "sandboxed_compute", {"read_only"})),
     )
 
-
-def test_no_handoff_splats_unfiltered_kwargs():
-    """**kwargs must be a copy with the consumed names removed."""
-    for _node, rendered in _handoff_calls():
-        assert "**kwargs," not in rendered, (
-            "a forced tool handoff splats the caller's kwargs unfiltered, so "
-            "one duplicate keyword raises TypeError before dispatch"
-        )
-        assert "**handoff_kwargs," in rendered
+    handoff = await prepare_capability_handoff(
+        "Look up the origin of tides.", None, required_skill="web_search", origin="user", budget_s=5,
+    )
+    assert is_the_runtimes_notice(handoff.notice)
+    build.assert_not_called()
 
 
-def test_every_explicitly_passed_name_is_popped_first():
-    import core.brain.llm.llm_router as router_mod
+@pytest.mark.asyncio
+@pytest.mark.parametrize("router_path", ["health", "legacy", "stream"])
+@pytest.mark.parametrize("resolved", [True, False])
+async def test_router_handoff_keeps_the_model_in_the_reply_path(monkeypatch, router_path, resolved):
+    from core.brain import llm_health_router as health
+    from core.brain.llm import llm_router as legacy
 
-    source = inspect.getsource(router_mod)
+    prompt = "Look up the origin of tides in the local library."
+    contract = SimpleNamespace(required_skill="local_reference_search", requires_search=False, tool_evidence_available=False)
+    messages = [{"role": "user", "content": prompt}]
+    composed = [{"role": "system", "content": "Measured evidence"}, *messages]
+    notice = None if resolved else the_runtimes_notice("No result was available.")
+    handoff = AsyncMock(return_value=CapabilityHandoff(composed, 6, notice))
+    module = health if router_path == "health" else legacy
 
-    for name in ("tools", "context", "prefer_tier", "_contract_tool_handoff"):
-        assert f'handoff_kwargs.pop("{name}", None)' in source or (
-            f'"{name}",' in source
-        ), f"{name} is passed explicitly but never removed from the kwargs copy"
-    assert source.count('handoff_kwargs.pop("system_prompt", "")') == 2
+    monkeypatch.setattr(module, "prepare_runtime_payload", AsyncMock(return_value=(prompt, "", messages, contract, None)))
+    monkeypatch.setattr(module, "prepare_capability_handoff", handoff)
+    monkeypatch.setattr(module, "should_force_tool_handoff", lambda *a, **kw: True)
 
+    if router_path == "health":
+        router = health.HealthAwareLLMRouter()
+        composer = AsyncMock(return_value={"ok": True, "text": "The measured answer"})
+        monkeypatch.setattr(router, "_generate_core", composer)
+        monkeypatch.setattr(router, "think_and_act", AsyncMock())
+        result = await router._generate_with_metadata_gated(prompt, timeout=20, origin="user", tools={"ghost": {}})
+        text = result["text"]
+        if resolved:
+            assert composer.await_args.args[2] == 6
+            passed = composer.await_args.kwargs
+    else:
+        router = legacy.IntelligentLLMRouter()
+        monkeypatch.setattr(router, "_try_substrate_primary", AsyncMock(return_value=None))
+        monkeypatch.setattr(router, "think_and_act", AsyncMock())
+        if router_path == "legacy":
+            composer = AsyncMock(return_value=("The measured answer", ""))
+            monkeypatch.setattr(legacy, "_think_routed_try_each_endpoint", composer)
+            text = await router.think(prompt, origin="user", tools={"ghost": {}})
+            if resolved:
+                passed = composer.await_args.kwargs["kwargs"]
+        else:
+            class Adapter:
+                async def generate_stream(self, prompt, **kwargs):
+                    composer(**kwargs)
+                    yield "The measured answer"
 
-def test_the_streaming_handoff_keeps_its_system_prompt():
-    """Popping must not silently discard the prompt the stream computed."""
-    import core.brain.llm.llm_router as router_mod
-
-    source = inspect.getsource(router_mod)
-
-    assert 'handoff_kwargs.pop("system_prompt", "") or system_prompt or ""' in source
+            composer = Mock()
+            router.endpoints["test"] = SimpleNamespace(timeout=10, tier=legacy.LLMTier.PRIMARY)
+            router.adapters["test"] = Adapter()
+            router.stats["calls_by_endpoint"]["test"] = 0
+            monkeypatch.setattr(router, "_get_ordered_endpoints", lambda *a, **kw: ["test"])
+            monkeypatch.setattr(router.health_monitor, "is_healthy", lambda *_: True)
+            chunks = [event.content async for event in router.generate_stream(prompt, origin="user", tools={"ghost": {}})]
+            text = "".join(chunks)
+            if resolved:
+                passed = composer.call_args.kwargs
+    handoff.assert_awaited_once()
+    router.think_and_act.assert_not_awaited()
+    if resolved:
+        assert text == "The measured answer"
+        assert passed["messages"] == composed and passed["allow_tools"] is False
+        assert "tools" not in passed
+    else:
+        assert text == notice and not composer.called

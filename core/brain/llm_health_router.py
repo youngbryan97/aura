@@ -48,7 +48,7 @@ from core.brain.llm.model_registry import (
 )
 from core.brain.llm.runtime_wiring import (
     _merge_system_prompt,
-    build_agentic_tool_map,
+    prepare_capability_handoff,
     prepare_runtime_payload,
     should_force_tool_handoff,
 )
@@ -2213,77 +2213,25 @@ class HealthAwareLLMRouter(_CallsTheEndpoint, _DefersBackgroundWork):
         not_a_person_asking = inferred_background or non_chat_inference
         if should_force_tool_handoff(
             contract, is_background=not_a_person_asking
-        ) and (tool_handoff_allowed and not _contract_tool_handoff_val):
-            tools = build_agentic_tool_map(
-                contract.required_skill if contract else None,
-                objective=prompt,
-                max_tools=getattr(contract, "max_tools", 8) if contract else 8,
+        ) and tool_handoff_allowed and not _contract_tool_handoff_val:
+            handoff = await prepare_capability_handoff(
+                prompt, prepared_messages, required_skill=str(getattr(contract, "required_skill", "") or ""),
+                origin=origin or "user", budget_s=timeout,
             )
-            # Whether a turn was offered its tools is not otherwise visible
-            # anywhere: the worker logs "Rendering native chat/tool template"
-            # for every templated generation, with or without tools, so the
-            # one line that looked like evidence was not. Diagnosing a turn
-            # that should have called a tool and did not starts here.
-            logger.info(
-                "Tool handoff: skill=%s offered=%s",
-                str(getattr(contract, "required_skill", "") or "?"),
-                ",".join(sorted(tools)) if tools else "NONE",
-            )
-            if tools:
-                handoff_kwargs = dict(kwargs)
-                handoff_kwargs.pop("origin", None)
-                handoff_kwargs.pop("is_background", None)
-                handoff_kwargs.pop("_contract_tool_handoff", None)
-                result = await self.think_and_act(
-                    objective=prompt,
-                    system_prompt=system_prompt or "",
-                    tools=tools,
-                    context={"response_contract": contract.to_dict()} if contract else {},
-                    prefer_tier=prefer_tier,
-                    origin=origin or "user",
-                    is_background=False,
-                    _contract_tool_handoff=True,
-                    **handoff_kwargs,
-                )
-                text = str(result.get("content", "") or "").strip()
-                called = result.get("tool_calls") or []
-                if text and called:
-                    return {
-                        "ok": True,
-                        "text": text,
-                        "endpoint": "contract_tool_handoff",
-                        "tokens": len(text.split()),
-                        "error": "",
-                    }
-                if not text:
-                    return {
-                        "ok": False,
-                        "text": "",
-                        "endpoint": "contract_tool_handoff",
-                        "tokens": 0,
-                        "error": "grounding_required_no_tool_result",
-                    }
-                # Text, but the model never called the tool it was handed.
-                #
-                # This returned that prose as a success. The handoff exists
-                # because the turn cannot be answered without the capability,
-                # so an answer produced without it is ungrounded by
-                # construction — and it also skipped `_generate_core`, where
-                # the user-facing integrity checks live. Live 2026-08-19, that
-                # is how "Output: 7" reached the screen with nothing executed:
-                # the tool was offered, declined, and the invention served
-                # without ever meeting the gate that exists to catch it.
-                #
-                # Falling through re-answers on the ordinary lane, which does
-                # run those checks. Costs one generation on a turn the model
-                # ignored its tool; the alternative is serving the invention.
-                record_degradation(
-                    "llm_health_router.tool_handoff",
-                    RuntimeError("model answered without calling the offered tool"),
-                    severity="info",
-                    action="re-answered on the ordinary lane so integrity checks apply",
-                    enforce_failure_policy=False,
-                )
+            if handoff.notice:
+                return {
+                    "ok": False,
+                    "text": handoff.notice,
+                    "endpoint": "contract_tool_handoff",
+                    "tokens": 0,
+                    "error": "grounding_required_no_tool_result",
+                    "string_surface_fallback": True,
+                }
+            kwargs["messages"] = handoff.messages
+            kwargs["allow_tools"] = False
+            kwargs.pop("tools", None)
+            kwargs.pop("tool_choice", None)
+            timeout = handoff.remaining_s
         from core.consciousness.state_freeze import state_freeze
         async with state_freeze():
             return await self._generate_core(

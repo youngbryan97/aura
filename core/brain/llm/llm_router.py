@@ -38,8 +38,8 @@ from core.brain.llm.model_registry import (
     normalize_endpoint_name,
 )
 from core.brain.llm.runtime_wiring import (
-    build_agentic_tool_map,
     derive_substrate_generation_overrides,
+    prepare_capability_handoff,
     prepare_runtime_payload,
     should_force_tool_handoff,
 )
@@ -1813,36 +1813,25 @@ class IntelligentLLMRouter:
         if substrate_text:
             return substrate_text
 
-        if origin != "benchmark" and should_force_tool_handoff(contract, is_background=is_background) and not _contract_tool_handoff_val:
-            tools = build_agentic_tool_map(
-                contract.required_skill if contract else None,
-                objective=prompt,
-                max_tools=getattr(contract, "max_tools", 8) if contract else 8,
+        tool_handoff_allowed = (
+            bool(kwargs.get("allow_tools", True))
+            and not kwargs.get("user_surface_completion_retry")
+            and not kwargs.get("user_surface_continuation_contract")
+        )
+        if (
+            origin != "benchmark" and tool_handoff_allowed and not _contract_tool_handoff_val
+            and should_force_tool_handoff(contract, is_background=is_background)
+        ):
+            handoff = await prepare_capability_handoff(
+                prompt, _messages, required_skill=str(getattr(contract, "required_skill", "") or ""),
+                origin=origin, budget_s=self._request_budget_s(kwargs.get("timeout")) - (time.monotonic() - start_time),
             )
-            if tools:
-                # Pop duplicated keywords out of kwargs BEFORE the call —
-                # passing system_prompt both explicitly and via **kwargs
-                # raised TypeError before the coroutine ever dispatched,
-                # killing the forced tool handoff route entirely.
-                handoff_kwargs = dict(kwargs)
-                handoff_system_prompt = str(handoff_kwargs.pop("system_prompt", "") or "")
-                handoff_kwargs.pop("tools", None)
-                handoff_kwargs.pop("context", None)
-                handoff_kwargs.pop("prefer_tier", None)
-                handoff_kwargs.pop("_contract_tool_handoff", None)
-                result = await self.think_and_act(
-                    prompt,
-                    system_prompt=handoff_system_prompt,
-                    tools=tools,
-                    context={"response_contract": contract.to_dict()} if contract else {},
-                    prefer_tier=prefer_tier,
-                    _contract_tool_handoff=True,
-                    **handoff_kwargs,
-                )
-                text = str(result.get("content", "") or "").strip()
-                if text:
-                    return text
-                return "I don't have grounded results yet, so I shouldn't guess."
+            if handoff.notice:
+                return handoff.notice
+            kwargs["messages"] = handoff.messages
+            kwargs["allow_tools"] = False
+            kwargs.pop("tools", None)
+            kwargs.pop("tool_choice", None)
 
         # 0. Check Cache — DISABLED for user-facing turns.
         # Caching conversational responses caused the "stale response loop" bug
@@ -2009,45 +1998,28 @@ class IntelligentLLMRouter:
             kwargs.pop("messages", None)
             system_prompt = system_prompt_from_payload or system_prompt or ""
 
-        if origin != "benchmark" and should_force_tool_handoff(contract, is_background=is_background) and not _contract_tool_handoff_val:
-            tools = build_agentic_tool_map(
-                contract.required_skill if contract else None,
-                objective=prompt,
-                max_tools=getattr(contract, "max_tools", 8) if contract else 8,
+        tool_handoff_allowed = (
+            bool(kwargs.get("allow_tools", True))
+            and not kwargs.get("user_surface_completion_retry")
+            and not kwargs.get("user_surface_continuation_contract")
+        )
+        if (
+            origin != "benchmark" and tool_handoff_allowed and not _contract_tool_handoff_val
+            and should_force_tool_handoff(contract, is_background=is_background)
+        ):
+            handoff = await prepare_capability_handoff(
+                prompt, prepared_messages, required_skill=str(getattr(contract, "required_skill", "") or ""),
+                origin=origin, budget_s=self._request_budget_s(kwargs.get("timeout")),
             )
-            if tools:
-                # Same defence the non-streaming handoff already carries: any
-                # of these five arriving in **kwargs makes Python reject the
-                # call with a duplicate-keyword TypeError BEFORE the coroutine
-                # dispatches, and no boundary here catches it — the forced tool
-                # handoff would simply die on the stream lane.
-                handoff_kwargs = dict(kwargs)
-                handoff_system_prompt = str(
-                    handoff_kwargs.pop("system_prompt", "") or system_prompt or ""
-                )
-                for _consumed in (
-                    "tools",
-                    "context",
-                    "prefer_tier",
-                    "_contract_tool_handoff",
-                ):
-                    handoff_kwargs.pop(_consumed, None)
-                result = await self.think_and_act(
-                    prompt,
-                    system_prompt=handoff_system_prompt,
-                    tools=tools,
-                    context={"response_contract": contract.to_dict()} if contract else {},
-                    prefer_tier=prefer_tier,
-                    _contract_tool_handoff=True,
-                    **handoff_kwargs,
-                )
-                text = str(result.get("content", "") or "").strip()
-                if text:
-                    yield ChatStreamEvent(type="token", content=text)
-                    return
-                yield ChatStreamEvent(type="token", content="I don't have grounded results yet, so I shouldn't guess.")
+            if handoff.notice:
+                yield ChatStreamEvent(type="token", content=handoff.notice)
                 return
-        
+            kwargs["messages"] = handoff.messages
+            kwargs["allow_tools"] = False
+            kwargs.pop("tools", None)
+            kwargs.pop("tool_choice", None)
+            kwargs["timeout"] = handoff.remaining_s
+
         # Resolve tier with the same aliases as non-streaming generation. The
         # legacy stream path used to invert api_fast/local routing, causing
         # apparently random lane choices under live chat pressure.
