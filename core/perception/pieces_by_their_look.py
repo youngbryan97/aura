@@ -408,6 +408,10 @@ class Looks:
     #: Looks whose colour read as the other side where they stood at a game's start: their side is the one they began
     #: on, whatever their colour says.
     side_of_kind: dict[int, int] = field(default_factory=dict)
+    #: While the looks are being learned again: the looks kept before, and the cut they were told apart by, so each
+    #: look learned again takes the name of the one it is alike with.
+    before: list[np.ndarray] = field(default_factory=list, repr=False)
+    cut_before: float = field(default=0.0, repr=False)
 
     def as_memory(self) -> dict:
         """The looks she knows on this board, kept with what she learned of the game, so the next sitting calls each
@@ -493,6 +497,7 @@ class Looks:
                 found[(row, column)] = (_look(silhouette, square), colour)
         if not self.kinds and found:
             self._learn([v[0] for v in found.values()], [v[1] for v in found.values()])
+            self._named_as_before()
         cells: list[list[tuple[int, int | None] | None]] = [[None] * lattice.columns for _ in range(lattice.rows)]
         nearest: dict[tuple[int, int], int] = {}
         for (row, column), (look, colour) in found.items():
@@ -522,6 +527,10 @@ class Looks:
                 if not any(float(np.abs(square - kept).mean()) < UNLIKE_GROUND / 4 for kept in images):
                     images.append(square)
         self.empty = images
+        # Each kind's name is its place among the looks, and everything learned of how the kinds move is kept under
+        # those names: the looks are learned again, and each then takes the name of the one it was before.
+        if self.kinds:
+            self.before, self.cut_before = list(self.kinds), self.cut
         self.kinds, self.cut, self.sides, self.side_colours = [], 0.0, [], []
 
     def _learn(self, looks: list[np.ndarray], colours: list[Any]) -> None:
@@ -540,6 +549,31 @@ class Looks:
             self.sides = [float(np.median(light)), float(np.median(dark))]
         else:
             self.sides = [values[0]] if values else []
+
+    def _named_as_before(self) -> None:
+        """The looks just learned again, named as before: each takes the name of the look kept before that it is alike
+        with, by the wider of the two cuts, the nearest pairs first; a name no new look took keeps its old look; and a
+        look like none kept takes a name after them all. Numbered in the order a reading met them, a look met first that
+        was new took the first name, and every kind after it moved up one: LIVE 1 December 2026 her record held each
+        kind's ways under its old name and the board's start under the new."""
+        if not self.before:
+            return
+        before, self.before = self.before, []
+        cut = max(self.cut, self.cut_before)
+        pairs = sorted((_apart(new, old), i, j) for i, new in enumerate(self.kinds) for j, old in enumerate(before))
+        named: dict[int, int] = {}
+        taken: set[int] = set()
+        for apart, i, j in pairs:
+            if apart > cut:
+                break
+            if i not in named and j not in taken:
+                named[i] = j
+                taken.add(j)
+        kinds = list(before)
+        for i, j in named.items():
+            kinds[j] = self.kinds[i]
+        kinds.extend(look for i, look in enumerate(self.kinds) if i not in named)
+        self.kinds = kinds
 
     def _side_of(self, colour: Any) -> int:
         if np.ndim(colour) == 1 and self.side_colours:
