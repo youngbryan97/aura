@@ -1283,17 +1283,39 @@ async def test_task_engine_universal_fallbacks():
 # ── CP126 security-authority contracts ─────────────────────────────────────
 
 
-def test_shadow_mode_simulates_all_side_effecting_tools():
-    """CP126 8cdd4a4e: shadow mode is fail-closed — only read-only tools run
-    for real; shell/browser/computer-use/unknown tools are simulated."""
-    engine = AutonomousTaskEngine.__new__(AutonomousTaskEngine)
-    for tool in ("sovereign_terminal", "computer_use", "browser_open",
-                 "run_python", "write_file", "social_post", "delete_file",
-                 "some_unknown_capability"):
-        assert engine._is_read_only_tool(tool) is False, tool
-    for tool in ("read_file", "recall_memory", "web_search", "clock",
-                 "get_status", "list_files"):
-        assert engine._is_read_only_tool(tool) is True, tool
+def test_shadow_mode_uses_the_registered_executor_scope(monkeypatch):
+    from core.container import ServiceContainer
+
+    catalog = SimpleNamespace(
+        resolve_skill_name=lambda name: {"files": "file_operation", "time": "clock"}.get(name, name),
+        skills={
+            "clock": SimpleNamespace(enabled=True, effect_scope="status"),
+            "file_operation": SimpleNamespace(enabled=True, effect_scope="state_mutation"),
+            "disabled_read": SimpleNamespace(enabled=False, effect_scope="read_only"),
+        },
+    )
+    monkeypatch.setattr(
+        ServiceContainer, "peek", staticmethod(lambda name, default=None: catalog if name == "capability_engine" else default),
+    )
+
+    assert AutonomousTaskEngine._catalogued_tool_is_read_only("time")
+    for tool in ("files", "get_status", "disabled_read", "some_unknown_capability"):
+        assert not AutonomousTaskEngine._catalogued_tool_is_read_only(tool), tool
+
+
+@pytest.mark.asyncio
+async def test_shadow_dispatch_uses_the_local_executor_declaration(tmp_path):
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._capability_manager = SimpleNamespace(verify_access=lambda *_: True)
+    undeclared = AsyncCallRecorder(return_value="unexpected effect")
+    engine.register_tool("read_measurement", undeclared)
+
+    await engine._invoke_tool("read_measurement", {}, is_shadow=True)
+
+    undeclared.assert_not_awaited()
+    note = tmp_path / "note.txt"
+    note.write_text("observed value", encoding="utf-8")
+    assert await engine._invoke_tool("read_file", {"path": str(note)}, is_shadow=True) == "observed value"
 
 
 def test_tool_result_is_failure_catches_plain_string_failures():

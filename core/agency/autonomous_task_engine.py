@@ -27,6 +27,7 @@ from core.runtime.skill_task_bridge import (
     looks_like_multi_step_skill_request,
     normalize_matched_skills,
 )
+from core.skills.action_scope import within_scope
 from core.utils.file_utils import atomic_write_json
 
 logger = logging.getLogger("Aura.TaskEngine")
@@ -722,18 +723,17 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                     f"Capability Error: Tool '{tool_name}' is not authorized for this specific session."
                 )
 
-        # ── Shadow Mode Check (Simulation) ──
-        # Shadow mode is FAIL-CLOSED: only tools proven side-effect-free run
-        # for real; everything else is simulated. The old denylist named
-        # three tools (run_python, write_file, social_post) and let shell,
-        # computer-use, browser, OS, rollback, and any unknown
-        # capability-engine tool execute real side effects during a dry run —
-        # the exact thing shadow mode exists to prevent.
-        if is_shadow and not self._is_read_only_tool(tool_name):
-            logger.info("TaskEngine: [SHADOW MODE] Simulating execution of '%s'", tool_name)
-            return f"[SHADOW_SUCCESS] Simulated {tool_name} with args {args}"
-
         tool_fn = self._tool_registry.get(tool_name)
+        if is_shadow:
+            read_only = (
+                within_scope(getattr(tool_fn, "effect_scope", None), "read_only")
+                if tool_fn is not None
+                else await asyncio.to_thread(self._catalogued_tool_is_read_only, tool_name)
+            )
+            if not read_only:
+                logger.info("TaskEngine: [SHADOW MODE] Simulating execution of '%s'", tool_name)
+                return f"[SHADOW_SUCCESS] Simulated {tool_name} with args {args}"
+
         if tool_fn is not None:
             # Her model writes a step's details. Who asked for the step, and under what, is never one of them.
             call_args = {name: value for name, value in (args or {}).items() if name not in self.NOT_A_STEP_S_TO_SAY}
@@ -770,37 +770,21 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
 
         raise RuntimeError(f"Tool '{tool_name}' not found in registry or orchestrator")
 
-    # Tools that only READ state and can safely run during a shadow (dry-run)
-    # plan. Anything not on this allowlist is simulated. Keep this tight: a
-    # tool belongs here only if it provably cannot mutate the world, the
-    # filesystem, the network, or another agent.
-    _READ_ONLY_TOOLS = frozenset({
-        "read_file",
-        "recall_memory",
-        "web_search",
-        "clock",
-        "get_time",
-        "list_files",
-        "read_memory",
-    })
+    @staticmethod
+    def _catalogued_tool_is_read_only(tool_name: str) -> bool:
+        """Use the active capability catalogue to admit a shadow call."""
+        from core.container import ServiceContainer
+        from core.skills.catalog_policy import effect_scope_of
 
-    def _is_read_only_tool(self, tool_name: str) -> bool:
-        name = str(tool_name or "").strip().lower()
-        if name in self._READ_ONLY_TOOLS:
-            return True
-        # Conservative name-shape allowance for obviously-read verbs, still
-        # excluding anything that writes/executes/posts/deletes.
-        read_prefixes = ("read_", "get_", "list_", "search_", "recall_", "fetch_")
-        write_markers = ("write", "exec", "run", "post", "delete", "remove",
-                         "shell", "terminal", "browser", "computer", "install",
-                         "send", "create", "update", "modify", "rollback")
-        # Substring, deliberately: `name` is a tool identifier, not a
-        # sentence, and the words in one run together — `shell_exec`,
-        # `desktop_computer_use`. Word matching would let `gh_exec` through
-        # as read-only, and this gate is what says a tool may run unasked.
-        if any(marker in name for marker in write_markers):
+        capabilities = ServiceContainer.peek("capability_engine", default=None)
+        if capabilities is None:
             return False
-        return name.startswith(read_prefixes)
+        name = capabilities.resolve_skill_name(tool_name)
+        meta = capabilities.skills.get(name)
+        if meta is None or not meta.enabled:
+            return False
+
+        return within_scope(effect_scope_of(name, meta), "read_only")
 
     # ── Public interface ──────────────────────────────────────────────────────
 
@@ -2930,6 +2914,8 @@ The plan is a JSON array of steps:
                 return f"Remember failed: {e}"
             return "Memory not available"
 
+        _web_search.effect_scope = "read_only"
+        _read_file.effect_scope = "read_only"
         self._tool_registry["think"] = _think
         self._tool_registry["web_search"] = _web_search
         self._tool_registry["run_python"] = _run_python
