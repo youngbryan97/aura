@@ -47,3 +47,17 @@ def test_one_misread_piece_among_the_rest_is_still_the_game_she_knows() -> None:
 def test_a_first_game_has_nothing_to_hold_it_to() -> None:
     assert not _other_kinds_than_it_begins_with(_start("12345321", "6"), SimpleNamespace(start={}))
     assert not _other_kinds_than_it_begins_with(_start("12345321", "6"), None)
+
+
+def test_looks_kept_that_cannot_be_read_back_are_said(caplog, monkeypatch) -> None:
+    """Read back as none, kept looks would have the next board name its kinds afresh; that is said."""
+    import logging
+
+    import core.runtime.what_she_learned as learned
+    from core.skills import screen_pursuit_board_of_pieces as board
+
+    monkeypatch.setattr(learned, "recall", lambda record: {"app": "A Board App", "looks": {"kinds": ["not a look"]}})
+    with caplog.at_level(logging.WARNING, logger=board.logger.name):
+        kept = board._what_she_kept("A Board App")
+    assert not kept["looks"].kinds
+    assert any("could not be read back" in record.getMessage() for record in caplog.records)

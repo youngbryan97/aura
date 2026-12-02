@@ -447,6 +447,11 @@ def _kept_under(record: str) -> dict[str, Any]:
     kept: dict[str, Any] = {"app": str(held.get("app") or "")}
     if held.get("looks"):
         kept["looks"] = Looks.from_memory(held["looks"])
+        if not kept["looks"].kinds and (held["looks"] or {}).get("kinds"):
+            # Its looks are what names the kinds everything else here is kept under: read back as none, the next
+            # board would name them afresh, in the order a reading meets them.
+            logger.warning("the looks kept of %r could not be read back: %d kept, none read", record,
+                           len(held["looks"]["kinds"]))
     if held.get("rules"):
         kept["rules"] = HowThePiecesMove.from_memory(held["rules"])
         if kept["rules"] is not None:
