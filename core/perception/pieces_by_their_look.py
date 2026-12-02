@@ -20,12 +20,15 @@ Nothing here knows a game, a piece set or a colour scheme.
 """
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
 
 from core.verify import invariant
+
+logger = logging.getLogger("Aura.PiecesByTheirLook")
 
 __all__ = ["Lattice", "Looks", "PiecesSeen", "squares_of_one_ground"]
 
@@ -573,6 +576,9 @@ class Looks:
         for i, j in named.items():
             kinds[j] = self.kinds[i]
         kinds.extend(look for i, look in enumerate(self.kinds) if i not in named)
+        logger.info("a board's pieces' looks learned again against its empty squares: %d of %d looks took the names of "
+                    "looks kept before, %d were new and named after them", len(named), len(self.kinds),
+                    len(self.kinds) - len(named))
         self.kinds = kinds
 
     def _side_of(self, colour: Any) -> int:
