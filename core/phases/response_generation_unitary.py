@@ -3686,43 +3686,10 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
             # return, and the caller checks for None.
             return None
 
-    @never_leaves_a_turn_holding_its_answer
-    async def execute(self, state: AuraState, objective: str | None = None, **kwargs) -> AuraState:
-        priority = kwargs.get("priority", False)
-        runtime_context = kwargs.get("context")
-        if not isinstance(runtime_context, dict):
-            runtime_context = {}
-        from core.conversation.user_surface_contract import (
-            bind_user_surface_prompt,
-            resolve_user_surface_prompt,
-        )
-
-        surface_prompt = resolve_user_surface_prompt(
-            runtime_context,
-            fallback=objective,
-        )
-        if not surface_prompt.bound:
-            bind_user_surface_prompt(
-                runtime_context,
-                surface_prompt.prompt or objective,
-                source="unitary_response.visible_user_message",
-                overwrite=True,
-            )
-            surface_prompt = resolve_user_surface_prompt(runtime_context)
-        desktop_cognitive_engine_required = bool(
-            runtime_context.get("desktop_cognitive_engine_required", False)
-            or runtime_context.get("cognitive_engine_required", False)
-        )
-        if not objective:
-            return state
-        new_state = state.derive("unitary_response", origin="UnitaryResponsePhase")
-        strict_proof_answer_request = is_strict_proof_answer_prompt(
-            objective,
-            origin=new_state.cognition.current_origin,
-        )
-        if strict_proof_answer_request:
-            new_state.response_modifiers["strict_proof_answer_request"] = True
-
+    def _respond_to_dispatch_status(
+        self, new_state: AuraState, objective: str, strict_proof_answer_request: bool,
+    ) -> AuraState | None:
+        """Report a started task or a blocked current-turn action using the runtime result."""
         # [CRITICAL FIX v58] Check if a task was already dispatched asynchronously.
         # If outcome="started", the task engine is running in background.
         # Do NOT generate a normal response claiming actions are being taken;
@@ -3797,6 +3764,49 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
                 return self._commit_response(
                     new_state, "I didn’t take the action because I couldn’t identify a capability for it.", fixed=True,
                 )
+
+        return None
+
+    @never_leaves_a_turn_holding_its_answer
+    async def execute(self, state: AuraState, objective: str | None = None, **kwargs) -> AuraState:
+        priority = kwargs.get("priority", False)
+        runtime_context = kwargs.get("context")
+        if not isinstance(runtime_context, dict):
+            runtime_context = {}
+        from core.conversation.user_surface_contract import (
+            bind_user_surface_prompt,
+            resolve_user_surface_prompt,
+        )
+
+        surface_prompt = resolve_user_surface_prompt(
+            runtime_context,
+            fallback=objective,
+        )
+        if not surface_prompt.bound:
+            bind_user_surface_prompt(
+                runtime_context,
+                surface_prompt.prompt or objective,
+                source="unitary_response.visible_user_message",
+                overwrite=True,
+            )
+            surface_prompt = resolve_user_surface_prompt(runtime_context)
+        desktop_cognitive_engine_required = bool(
+            runtime_context.get("desktop_cognitive_engine_required", False)
+            or runtime_context.get("cognitive_engine_required", False)
+        )
+        if not objective:
+            return state
+        new_state = state.derive("unitary_response", origin="UnitaryResponsePhase")
+        strict_proof_answer_request = is_strict_proof_answer_prompt(
+            objective,
+            origin=new_state.cognition.current_origin,
+        )
+        if strict_proof_answer_request:
+            new_state.response_modifiers["strict_proof_answer_request"] = True
+
+        dispatch_reply = self._respond_to_dispatch_status(new_state, objective, strict_proof_answer_request)
+        if dispatch_reply is not None:
+            return dispatch_reply
 
         # Pre-generation refusal gate: catch identity erosion BEFORE wasting LLM compute
         if self._refusal and objective and not strict_proof_answer_request:
