@@ -287,7 +287,8 @@ class _BuildsTheLivingContext:
         # was never run. Where what the request says matches one
         # capability's own declaration decisively, and its own trigger
         # phrases too, two readings agree on what was asked for.
-        one = the_one_asked_for(text, tools) or her_reading_chose(text, tools)
+        resolved_by_meaning = her_reading_chose(text, tools)
+        one = the_one_asked_for(text, tools) or resolved_by_meaning
         # Called once a turn. LIVE 2026-10-04 a repair that had run sixteen
         # minutes and come back mended was called twice more by a later pass
         # reading the same request.
@@ -307,6 +308,10 @@ class _BuildsTheLivingContext:
             needs = _tool_arguments_schema_error(tools.get(one), arguments)
             if needs:
                 logger.info("Tool handoff: %s still needs inputs (%s).", one, needs)
+                if one == resolved_by_meaning:
+                    return {"unbound_capability": {
+                        "tool": one, "reason": "unresolved_capability_inputs", "detail": needs,
+                    }}
                 one = None
         if one is not None:
             return await _await_while_it_is_working(
@@ -679,6 +684,20 @@ class _BuildsTheLivingContext:
 
         if not isinstance(result, dict):
             return None
+        unbound = result.get("unbound_capability")
+        if isinstance(unbound, dict):
+            from core.conversation.runtime_notice import the_runtimes_notice
+            from core.runtime.turn_outcome import AlreadyFinalized, current_turn
+
+            turn = current_turn()
+            if turn is not None:
+                try:
+                    turn.record_receipt("capability_not_dispatched", unbound)
+                except AlreadyFinalized:
+                    pass
+            return the_runtimes_notice(
+                f"{unbound['tool']} was left open because the runtime could not bind its inputs. {unbound['detail']}."
+            )
         called = result.get("tool_calls") or []
         text = str(result.get("content") or "").strip()
         if not called:

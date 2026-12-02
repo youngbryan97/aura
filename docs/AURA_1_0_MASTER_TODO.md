@@ -9479,7 +9479,8 @@ needs her 27B free (her app down, or her app's own influence trials).
     retains that provenance and has no vote, including when the same faculty can answer independently in other turns.
     Foreground capability selection uses the request's grammatical acts and the capability index. The effect scope
     comes from the caller's turn contract. A local inquiry uses the same declared input projection as a mid-task inquiry.
-    Foreground tools without a native input binding can still reach the model's tool loop.
+    A capability selected by the index with unresolved inputs leaves an undispatched receipt. Other foreground
+    tool loops still need native input binding.
   - Replayed the guide filters against the 90 saved guides. Stances moved from 38 correct and 27 incorrect to 35
     correct and 17 incorrect. The broader guide rewrite remains off the serving path pending a better comparison.
   - The natural-language input binder remains an offline experiment. The 32 requests first held out from development

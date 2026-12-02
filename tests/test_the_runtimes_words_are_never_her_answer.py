@@ -136,6 +136,26 @@ def test_a_capability_that_needs_arguments_is_offered_not_called_alone(gate, mon
     assert set(client.calls[0]["tools"]) == {"file_operation"}
 
 
+def test_a_semantically_selected_capability_stays_open_when_its_inputs_do_not_bind(gate, monkeypatch):
+    from core.conversation.runtime_notice import is_the_runtimes_notice
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+
+    called: list[str] = []
+    _one_capability(monkeypatch, "file_operation", _FILE_OPERATION, called)
+    monkeypatch.setattr(
+        "core.brain.inference_gate_living_context.her_reading_chose", lambda *args: "file_operation",
+    )
+    client = _Client({"content": "", "tool_calls": []})
+
+    with bind_turn(TurnOutcome(origin="user")) as turn:
+        result = _answer(gate, client, "Write today's plan into notes.txt.")
+    assert is_the_runtimes_notice(result)
+    assert "missing required argument(s)" in result
+    assert not called and not client.calls
+    (receipt,) = [row["payload"] for row in turn.receipts() if row["kind"] == "capability_not_dispatched"]
+    assert receipt["reason"] == "unresolved_capability_inputs" and receipt["tool"] == "file_operation"
+
+
 def test_a_capability_that_needs_none_is_still_called_on_the_request(gate, monkeypatch):
     called: list[str] = []
     _one_capability(monkeypatch, "repair_a_program", _REPAIR, called)
