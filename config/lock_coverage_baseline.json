@@ -1,7 +1,7 @@
 {
-  "raw_lock_calls": 649,
-  "files_with_raw_locks": 407,
-  "files_using_checked_locks": 369,
+  "raw_lock_calls": 648,
+  "files_with_raw_locks": 406,
+  "files_using_checked_locks": 370,
   "raw_by_file": {
     "core/actuators/actuator_registry.py": 3,
     "core/actuators/actuator_synthesis.py": 2,
@@ -261,7 +261,6 @@
     "core/perception/spatial_ring_buffer.py": 1,
     "core/perception/visual_speech.py": 3,
     "core/perception/visual_speech_auto_avsr.py": 2,
-    "core/phases/response_generation_unitary.py": 1,
     "core/pipeline/pass_manager.py": 2,
     "core/planning/plan_failure_memory.py": 2,
     "core/pneuma/neural_ode_flow.py": 1,

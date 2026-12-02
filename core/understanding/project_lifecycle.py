@@ -9,6 +9,8 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from core.runtime.lockdep import checked_async_lock
+
 if TYPE_CHECKING:
     from core.understanding.requests_of_her import Request, RequestsOfHer
 
@@ -16,7 +18,7 @@ EXPERIMENT_LIMIT = 3
 EXPERIMENT_BYTES = 128 * 1024**2
 EXPERIMENT_LIFETIME_S = 7 * 24 * 60 * 60
 
-_lock = asyncio.Lock()
+_lock = checked_async_lock("understanding.project_lifecycle")
 
 
 class ProjectConflictError(RuntimeError):

@@ -12,7 +12,6 @@ Kept on disk as it changes. Work that was under way when she stopped is read bac
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import re
@@ -23,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from core.runtime.errors import record_degradation
-from core.runtime.lockdep import checked_lock
+from core.runtime.lockdep import checked_async_lock, checked_lock
 
 logger = logging.getLogger("Aura.Understanding")
 
@@ -209,7 +208,7 @@ class RequestsOfHer:
         #: For each conversation, what was given in it, in order: the words it came with and the files.
         self._gave: dict[str, list[dict[str, Any]]] = {}
         self._loaded = False
-        self._writing: asyncio.Lock | None = None
+        self._writing = checked_async_lock("understanding.requests_of_her.writing")
 
     def _where(self) -> Path:
         if self._path is None:
@@ -250,8 +249,6 @@ class RequestsOfHer:
         from core.governance_context import local_internal_governed_scope
         from core.runtime.file_write_gateway import get_file_write_gateway
 
-        if self._writing is None:
-            self._writing = asyncio.Lock()
         async with self._writing:
             with self._lock:
                 kept = {"requests": [asdict(request) for request in list(self._held.values())],
