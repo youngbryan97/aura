@@ -1947,12 +1947,15 @@ The plan is a JSON array of steps:
                 ordering.add(AStep(step.step_id, requires=tuple(step.depends_on)))
             ordering.sequence()
             prerequisites = ordering.edges()
+            for step in plan.steps:
+                if step.status == StepStatus.PENDING:
+                    self._resolve_step_args(step.args, plan, step, preflight=True)
         except ValueError as exc:
             plan.status = "failed"
             for step in plan.steps:
                 if step.status == StepStatus.PENDING:
                     step.status = StepStatus.SKIPPED
-                    step.error = f"Invalid step dependencies: {exc}"
+                    step.error = f"Invalid step graph: {exc}"
                     await self._emit_step_progress(step, on_progress, plan)
             self._persist_plan_state(plan)
             return
@@ -2077,8 +2080,10 @@ The plan is a JSON array of steps:
                     return str(value)
         return ""
 
-    def _resolve_step_args(self, args: dict[str, Any], plan: TaskPlan, step: TaskStep) -> dict[str, Any]:
-        """Bind results from verified dependencies to declared data inputs."""
+    def _resolve_step_args(
+        self, args: dict[str, Any], plan: TaskPlan, step: TaskStep, *, preflight: bool = False,
+    ) -> dict[str, Any]:
+        """Validate declared data flow and bind results once the sources are verified."""
         references = re.compile(r"\{\{\s*(?:step_result:(?P<step_id>[A-Za-z0-9_.:-]+)|previous_result)\s*\}\}")
         dependencies = {
             candidate.step_id: candidate for candidate in plan.steps
@@ -2103,10 +2108,14 @@ The plan is a JSON array of steps:
                 if source_id is None and len(dependencies) == 1:
                     source_id = next(iter(dependencies))
                 source = dependencies.get(source_id)
-                if source is None or source.status != StepStatus.SUCCEEDED or not source.verified:
-                    raise ValueError(f"Step input {field!r} needs a verified dependency")
+                if source is None:
+                    raise ValueError(f"Step input {field!r} needs an explicit dependency")
                 if source.tool in self.NON_EXECUTING_TOOLS:
                     raise ValueError(f"Step input {field!r} needs an observed result")
+                if preflight:
+                    return match[0]
+                if source.status != StepStatus.SUCCEEDED or not source.verified:
+                    raise ValueError(f"Step input {field!r} needs a verified dependency")
                 observed = self._step_result_text(source)
                 if not observed or observed.startswith(_NOT_AN_ANSWER):
                     raise ValueError(f"Step input {field!r} needs a result from its dependency")

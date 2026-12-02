@@ -467,6 +467,33 @@ async def test_task_engine_rejects_unproven_step_input_bindings(field, dependenc
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("field", "reference", "dependencies", "producer", "reason"), [
+    ("path", "{{step_result:agent}}", ["agent"], "read_file", "cannot receive"),
+    ("content", "{{step_result:agent}}", [], "read_file", "explicit dependency"),
+    ("content", "{{previous_result}}", ["agent", "independent"], "read_file", "explicit dependency"),
+    ("content", "{{step_result:agent}}", ["agent"], "think", "observed result"),
+])
+async def test_task_engine_preflights_bound_fields_before_independent_actions(
+    field, reference, dependencies, producer, reason,
+):
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._execute_step_with_retry = AsyncCallRecorder(return_value=None)
+    engine._persist_plan_state = lambda _plan: None
+    steps = [
+        TaskStep("independent", "An independent action", "example", {}, "complete"),
+        TaskStep("agent", "Produce a value", producer, {}, "complete"),
+        TaskStep("consumer", "Use the value", "write_file", {field: reference}, "complete", depends_on=dependencies),
+    ]
+    plan = TaskPlan(plan_id="bound", goal="Work across two branches", steps=steps, trace_id="trace")
+    await engine._execute_plan(plan, None)
+
+    assert plan.status == "failed"
+    assert all(step.status == StepStatus.SKIPPED for step in steps)
+    assert reason in steps[-1].error
+    engine._execute_step_with_retry.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("step_id", "dependencies"), [
     ("unreachable", ["unknown"]),
     ("unreachable", ["unreachable"]),
