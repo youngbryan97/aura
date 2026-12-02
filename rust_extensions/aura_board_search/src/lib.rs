@@ -235,6 +235,9 @@ struct Habits {
     /// of its pieces would each be lost to an exchange on their squares, it can save one, and the next largest loss
     /// is counted, by this share. Nought counts none: a look that stops with two threats standing sees neither.
     double_threats: f64,
+    /// How much a quiet move is put forward for having refuted, before, the move just made by the same piece to the
+    /// same square (a history of answers to each arrival): nought leaves the order to the history of the move alone.
+    follow_up: f64,
 }
 
 impl Default for Habits {
@@ -294,6 +297,10 @@ impl Default for Habits {
             expected_weight: 0.0,
             // Measured in her model of chess at equal nodes, 300 games: 0.465 +- 0.025 at a full share.
             double_threats: 0.0,
+            // Measured 28 November 2026 on her kept weights in her model of chess, against the habits as they were:
+            // 0.520 +- 0.025 and 0.525 +- 0.025 over 300 games from two sets of openings at 20,000 nodes a move,
+            // 0.528 +- 0.032 over 180 at 100,000; twice the weight 0.493. It costs 2.5 per cent of nodes a second.
+            follow_up: 1.0,
         }
     }
 }
@@ -413,6 +420,8 @@ struct Game {
     zob_passable: Vec<u64>,
     zob_turn: u64,
     on_board: Vec<usize>,
+    /// Each square's place among the board's own squares, NONE off the board.
+    place: Vec<u16>,
     /// Per side, the lines its pieces take along, each walked once whatever kinds share it.
     rays: [Vec<Ray>; 2],
     /// The kinds that take over: asked about apart from the lines.
@@ -743,6 +752,13 @@ impl Game {
             zob_unmoved,
             zob_passable,
             zob_turn,
+            place: {
+                let mut place = vec![NONE; size];
+                for (i, &sq) in on_board.iter().enumerate() {
+                    place[sq] = i as u16;
+                }
+                place
+            },
             on_board,
             through: {
                 let span = f.rows.max(f.columns);
@@ -1790,6 +1806,9 @@ struct Accounting {
     iterations: Vec<(i32, i32, bool, u64)>,
 }
 
+/// The most entries a history of answers to arrivals may have (16 MB of them): a larger board does without.
+const FOLLOWS_AT_MOST: usize = 4 << 20;
+
 /// Positions whose judgement one search keeps, at most: a power of two, about a megabyte.
 const JUDGEMENTS_KEPT: usize = 1 << 16;
 
@@ -1803,6 +1822,9 @@ struct Searcher<'a> {
     listed: Vec<Move>,
     /// A board's cells, copied to play an exchange out on.
     scratch: Vec<u8>,
+    /// Where `follow_up` is weighed: per arrival (a piece of a kind and side on a square) and the answer to it (the
+    /// same), how often the answer has refuted it; empty otherwise.
+    follow: Vec<i32>,
     /// Per ply, which of the moves in the order they were put in are takes that lose; and, kept for ordering, which
     /// in the order they were listed.
     losing: Vec<Vec<bool>>,
@@ -2260,6 +2282,28 @@ impl<'a> Searcher<'a> {
         best.map(|(_, at)| at)
     }
 
+    /// Where in `follow` the answer ``m`` to the move made at the ply before stands; None where there is no such move
+    /// or no history of answers.
+    fn follow_at(&self, m: &Move, ply: usize) -> Option<usize> {
+        if self.follow.is_empty() || ply == 0 || ply > MAX_PLY {
+            return None;
+        }
+        let p = self.played[ply - 1];
+        if p == Move::null() {
+            return None;
+        }
+        let g = self.g;
+        let squares = g.on_board.len();
+        let span = (1 + 2 * g.kinds.len()) * squares;
+        let (before, after) = (g.place[p.to as usize], g.place[m.to as usize]);
+        if before == NONE || after == NONE {
+            return None;
+        }
+        let arrived = self.b.cells[p.to as usize] as usize * squares + before as usize;
+        let answer = self.b.cells[m.from as usize] as usize * squares + after as usize;
+        Some(arrived * span + answer)
+    }
+
     /// Whether taking with ``m`` loses once both sides have taken back on its square. A take of a piece worth as
     /// much as the one taking cannot: the worst that can follow is losing the taker for what it took.
     fn loses(&self, m: &Move, scratch: &mut Vec<u8>) -> bool {
@@ -2307,7 +2351,8 @@ impl<'a> Searcher<'a> {
                 } {
                     (1 << 29) - 2
                 } else {
-                    self.history[m.from as usize * self.g.size + m.to as usize] as i64
+                    let follows = self.follow_at(&m, ply).map_or(0.0, |at| self.follow[at] as f64 * self.g.habits.follow_up);
+                    self.history[m.from as usize * self.g.size + m.to as usize] as i64 + follows as i64
                 };
                 (std::cmp::Reverse(key), i as u32)
             }));
@@ -2796,6 +2841,17 @@ impl<'a> Searcher<'a> {
                             let h = &mut self.history[q.from as usize * g.size + q.to as usize];
                             *h = (*h - depth * depth).max(-(1 << 20));
                         }
+                        // And as answers to the move just made, by its piece arriving where it did.
+                        if !self.follow.is_empty() {
+                            if let Some(at) = self.follow_at(&m, ply) {
+                                self.follow[at] = (self.follow[at] + depth * depth).min(1 << 20);
+                            }
+                            for q in &quiets_tried {
+                                if let Some(at) = self.follow_at(q, ply) {
+                                    self.follow[at] = (self.follow[at] - depth * depth).max(-(1 << 20));
+                                }
+                            }
+                        }
                     }
                     break;
                 }
@@ -2897,6 +2953,10 @@ impl<'a> Searcher<'a> {
             keyed: Vec::new(),
             listed: Vec::new(),
             scratch: Vec::new(),
+            follow: {
+                let span = (1 + 2 * g.kinds.len()) * g.on_board.len();
+                if g.habits.follow_up > 0.0 && span * span <= FOLLOWS_AT_MOST { vec![0; span * span] } else { Vec::new() }
+            },
             losing: vec![Vec::new(); MAX_PLY + 1],
             losing_listed: Vec::new(),
             stands: vec![-INF; MAX_PLY + 1],
