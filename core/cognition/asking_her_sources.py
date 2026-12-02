@@ -10,10 +10,8 @@ provide context and information, and help answer questions ... The combined MIND
 
 Two kinds of asking, each with its own identity:
 
-- A question, in words (``asked``, ``wonder``): put to her sources cheapest first, each within its own time (her
-  library, the encyclopaedia on this machine; her own model; the web in her own browser), and kept with where each
-  answer came from. Asked again in other words, it is found by meaning: her encoder's nearest kept question, where it
-  stands out from the rest by the rule her other readings by meaning use.
+- A question, in words (``asked``, ``wonder``): look in the web, the encyclopedia and her memory. Keep source provenance
+  and the set of sources the lookup covered. An earlier question can be found by meaning through the encoder.
 - A choice she could not make (``wonder_about_a_choice``): a decision her whole mind left open
   (core/cognition/a_decision_asked_of_her_mind.py), known by its kind and the situation it was asked in. The web is
   searched for the situation, and her own model reads what was found against the choices themselves, answering with
@@ -43,10 +41,9 @@ __all__ = ["CHECKED", "KEPT", "SOURCES", "THROWN_OUT", "UNCHECKED", "Told", "ask
 #: Where what she was told is kept: questions in words with what each source said, and choices with how her model read
 #: them.
 KEPT = "what-she-was-told"
-#: Her sources, cheapest first. Her memories are asked by name, for what she remembers that names it
-#: (core/memory/memory_facade.py search_by_entity_mention), and only where a caller asks them.
+#: Evidence sources in retrieval order. Model consultation is a separate step after retrieval and computation.
 MEMORY, LIBRARY, MODEL, WEB = "her memories", "her library", "her own model", "the web"
-SOURCES = (LIBRARY, MODEL, WEB)
+SOURCES = (WEB, LIBRARY, MEMORY)
 #: Each source's own time, in seconds: her memories and her library answer in well under a second; her model is given a
 #: short answer's time on a busy lane; the web, a search's pages in her browser.
 WITHIN_S = {MEMORY: 10.0, LIBRARY: 10.0, MODEL: 120.0, WEB: 90.0}
@@ -61,10 +58,6 @@ class Told:
     where: str
     words: str
     at: float
-
-
-class _Said(BaseModel):
-    answer: str = Field(default="", description="What it is, means or comes to, in a few sentences; empty if unknown.")
 
 
 def _short(text: str, most: int = AN_ANSWER) -> str:
@@ -100,16 +93,28 @@ def _kept(change: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
 
 # ── a question, in words ────────────────────────────────────────────────────────────────────────────────────────────
 
-def told_about(question: str) -> list[Told]:
-    """What she was told of ``question`` before: the kept question that is the same one, or, asked in other words, the
-    one her encoder holds nearest where it stands out from every other kept question; [] where none is."""
+def told_about(
+    question: str, *, sources: Sequence[str] = SOURCES, require_coverage: bool = False,
+) -> list[Told]:
+    """Find earlier evidence of the requested kinds with its provenance intact."""
     question = " ".join(str(question or "").split())
-    kept = [row for row in _recalled().get("questions") or [] if isinstance(row, dict) and row.get("told")]
-    if not question or not kept:
+    requested = {source for source in SOURCES if source in sources}
+    if not question or not requested:
+        return []
+    kept = []
+    for row in _recalled().get("questions") or []:
+        if not isinstance(row, dict):
+            continue
+        evidence = [told for told in row.get("told") or [] if isinstance(told, dict)
+                    and told.get("source") in requested and told.get("words")]
+        if not evidence or (require_coverage and not requested.issubset(row.get("sources") or ())):
+            continue
+        kept.append({"question": row.get("question"), "told": evidence})
+    if not kept:
         return []
     same = [row for row in kept if row.get("question") == question]
     row = same[-1] if same else _nearest_by_meaning(question, kept)
-    return [Told(**told) for told in (row or {}).get("told") or [] if isinstance(told, dict) and told.get("words")]
+    return [Told(**told) for told in (row or {}).get("told", ())]
 
 
 def _nearest_by_meaning(question: str, kept: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -191,14 +196,6 @@ async def _her_memories(question: str, about: str) -> list[Told]:
             for one in found or () if isinstance(one, dict) and str(one.get("content") or "").strip()]
 
 
-async def _her_model(question: str, about: str) -> list[Told]:
-    from core.rebuilding.her_model import ask_her_model
-
-    said = await ask_her_model(f"{about}\n\n{question}" if about else question, _Said, 400)
-    words = getattr(said, "answer", "") if said is not None else ""
-    return [Told(question, MODEL, "asked", _short(words), time.time())] if str(words).strip() else []
-
-
 async def _the_web(question: str, about: str) -> list[Told]:
     from core.search.engines_in_her_browser import search_in_her_browser
 
@@ -212,7 +209,7 @@ _ASKS: dict[str, Callable[[str, str], Awaitable[list[Told]]]] = {}
 
 
 def _ask_of(source: str) -> Callable[[str, str], Awaitable[list[Told]]]:
-    return _ASKS.get(source) or {MEMORY: _her_memories, LIBRARY: _her_library, MODEL: _her_model, WEB: _the_web}[source]
+    return _ASKS.get(source) or {MEMORY: _her_memories, LIBRARY: _her_library, WEB: _the_web}[source]
 
 
 async def _from(sources: Sequence[str], question: str, about: str) -> list[Told]:
@@ -229,21 +226,22 @@ async def _from(sources: Sequence[str], question: str, about: str) -> list[Told]
 
 
 async def asked(question: str, *, about: str = "", sources: Sequence[str] = SOURCES, again: bool = False) -> list[Told]:
-    """What her sources say of ``question``: what she was told before, where she was, unless ``again``; otherwise each
-    source in turn, cheapest first, each within its own time. ``about`` is what she is doing, given to her model with
-    the question. Nothing that does not answer in its time holds anything up."""
+    """Retrieve evidence from the web, encyclopedia and memory in that order."""
     question = " ".join(str(question or "").split())
-    if not question:
+    selected = tuple(source for source in SOURCES if source in sources)
+    if not question or not selected:
         return []
-    before = [] if again else await asyncio.to_thread(told_about, question)
+    before = [] if again else await asyncio.to_thread(told_about, question, sources=selected, require_coverage=True)
     if before:
         return before
-    told = await _from(sources, question, about)
+    told = await _from(selected, question, about)
 
     def keep(record: dict[str, Any]) -> dict[str, Any]:
-        questions = [row for row in record.get("questions") or [] if row.get("question") != question]
-        record["questions"] = [*questions, {"question": question, "told": [asdict(t) for t in told]}]
-        return record
+        questions = [row for row in record.get("questions") or []
+                     if isinstance(row, dict) and (row.get("question"), row.get("sources")) != (question, list(selected))]
+        return {**record, "questions": [*questions, {
+            "question": question, "sources": list(selected), "told": [asdict(t) for t in told],
+        }]}
 
     _kept(keep)
     logger.info("asked %r: %s", question[:160], ", ".join(t.source for t in told) or "nothing came back")
@@ -356,7 +354,7 @@ def _set_going(identity: str, work: Callable[[], Awaitable[Any]], said: str) -> 
 def wonder(question: str, *, about: str = "", sources: Sequence[str] = SOURCES) -> bool:
     """``question`` set going while she goes on; whether it was. Not where she was told of it already."""
     question = " ".join(str(question or "").split())
-    if not question or told_about(question):
+    if not question or told_about(question, sources=sources, require_coverage=True):
         return False
     return _set_going(f"question|{question}", lambda: asked(question, about=about, sources=sources), question)
 

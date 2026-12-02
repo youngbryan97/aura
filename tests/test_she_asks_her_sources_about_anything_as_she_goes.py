@@ -15,14 +15,14 @@ import pytest
 import core.cognition.a_decision_asked_of_her_mind as mind
 import core.cognition.asking_her_sources as sources
 from core.cognition.a_decision_asked_of_her_mind import Asked, ask_her_mind
-from core.cognition.asking_her_sources import LIBRARY, MODEL, WEB, Told, asked, choice_read, told_about, wonder
+from core.cognition.asking_her_sources import LIBRARY, MEMORY, MODEL, WEB, Told, asked, choice_read, told_about, wonder
 
 pytestmark = pytest.mark.unit
 
 
 @pytest.fixture
 def her_sources(monkeypatch):
-    """Her library, her model and the web, as callables that say what they were asked."""
+    """Evidence sources that record each lookup."""
     heard: list[tuple[str, str]] = []
 
     def source(name: str, says: str):
@@ -32,15 +32,16 @@ def her_sources(monkeypatch):
         return answer
 
     monkeypatch.setattr(sources, "_ASKS", {LIBRARY: source(LIBRARY, "An encyclopedia says this."),
+                                           MEMORY: source(MEMORY, "She remembers this."),
                                            MODEL: source(MODEL, "Her model says this."),
                                            WEB: source(WEB, "A page says this.")})
     return heard
 
 
-def test_a_question_goes_to_each_source_cheapest_first_and_what_she_was_told_is_kept(her_sources) -> None:
+def test_a_question_collects_evidence_in_source_order_and_keeps_provenance(her_sources) -> None:
     told = asyncio.run(asked("What is a fork in a board game?"))
-    assert [t.source for t in told] == [LIBRARY, MODEL, WEB]
-    assert [name for name, _q in her_sources] == [LIBRARY, MODEL, WEB]
+    assert [t.source for t in told] == [WEB, LIBRARY, MEMORY]
+    assert [name for name, _q in her_sources] == [WEB, LIBRARY, MEMORY]
     assert [t.words for t in told_about("What is a fork in a board game?")] == [t.words for t in told]
     # Asked again, it is what she was told before: no source is asked a second time.
     asyncio.run(asked("What is a fork in a board game?"))
@@ -55,11 +56,30 @@ def test_a_source_that_does_not_answer_in_its_time_or_breaks_holds_nothing_up(he
     async def broken(question, about):
         raise RuntimeError("the lane is away")
 
-    monkeypatch.setitem(sources._ASKS, MODEL, slow)
+    monkeypatch.setitem(sources._ASKS, WEB, slow)
     monkeypatch.setitem(sources._ASKS, LIBRARY, broken)
-    monkeypatch.setitem(sources.WITHIN_S, MODEL, 0.05)
+    monkeypatch.setitem(sources.WITHIN_S, WEB, 0.05)
     told = asyncio.run(asked("What does en passant mean?"))
-    assert [t.source for t in told] == [WEB]
+    assert [t.source for t in told] == [MEMORY]
+
+
+def test_a_narrower_cached_lookup_cannot_satisfy_a_broader_one(her_sources) -> None:
+    question = "Why does the sky look red at sunset?"
+    assert [t.source for t in asyncio.run(asked(question, sources=(LIBRARY,)))] == [LIBRARY]
+    assert [t.source for t in asyncio.run(asked(question))] == [WEB, LIBRARY, MEMORY]
+    assert [name for name, _q in her_sources] == [LIBRARY, WEB, LIBRARY, MEMORY]
+    assert [t.source for t in asyncio.run(asked(question, sources=(MEMORY, MODEL)))] == [MEMORY]
+    assert [name for name, _q in her_sources] == [LIBRARY, WEB, LIBRARY, MEMORY]
+
+
+def test_historical_model_words_are_excluded_from_retrieval(her_sources) -> None:
+    question = "What causes a tide?"
+    sources._kept(lambda record: {**record, "questions": [{
+        "question": question, "sources": [MODEL],
+        "told": [{"question": question, "source": MODEL, "where": "model", "words": "A draft", "at": 0.0}],
+    }]})
+    assert told_about(question) == []
+    assert [t.source for t in asyncio.run(asked(question))] == [WEB, LIBRARY, MEMORY]
 
 
 def test_a_question_asked_in_other_words_is_found_by_meaning_or_not_at_all(monkeypatch) -> None:
@@ -106,7 +126,7 @@ def test_she_wonders_only_inside_her_running_mind_and_one_question_at_a_time(her
         return first, second, told_about("What is a pin?")
 
     first, second, told = asyncio.run(in_her_mind())
-    assert first is True and second is False and [t.source for t in told] == [LIBRARY, MODEL, WEB]
+    assert first is True and second is False and [t.source for t in told] == [WEB, LIBRARY, MEMORY]
 
 
 @pytest.fixture
