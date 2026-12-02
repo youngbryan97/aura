@@ -148,7 +148,7 @@ def test_the_way_turned_to_is_used_within_her_time_and_what_it_came_to_is_learne
     assert mind.worth_of(KIND, "what each way is for") < 0.5
 
 
-def test_a_skill_is_used_through_her_capability_engine_with_its_form_filled_by_her_model(monkeypatch) -> None:
+def test_a_skill_is_used_through_her_capability_engine_with_the_callers_typed_arguments(monkeypatch) -> None:
     from core.container import ServiceContainer
 
     class Form(BaseModel):
@@ -168,15 +168,29 @@ def test_a_skill_is_used_through_her_capability_engine_with_its_form_filled_by_h
     monkeypatch.setattr(ServiceContainer, "get", classmethod(
         lambda cls, name, default=None: engine if name == "capability_engine" else default))
 
-    async def ask_her_model(prompt, schema, max_tokens, *, router=None):
-        assert "what is this thing?" in prompt and "Looks something up" in prompt
-        assert schema is Form, "it is asked to put it into the form, and nothing else"
-        return Form(query="what the concern needs")
+    async def forbidden(*args, **kwargs):
+        pytest.fail("skill arguments cannot come from generation")
 
-    monkeypatch.setattr("core.rebuilding.her_model.ask_her_model", ask_her_model)
-    way = next(w for w in her_ways(Concern("what is this thing?", "something new", TASK)) if w.name == "looking_up")
-    found = asyncio.run(way.invoke(Concern("what is this thing?", "something new", TASK)))
+    monkeypatch.setattr("core.rebuilding.her_model.ask_her_model", forbidden)
+    concern = Concern("what is this thing?", "something new", TASK)
+    way = next(w for w in her_ways(concern) if w.name == "looking_up")
+    assert asyncio.run(way.invoke(concern)) is None
+    assert not executed
+    concern = Concern("what is this thing?", "something new", TASK, skill_arguments={"looking_up": {"query": "what the concern needs"}})
+    found = asyncio.run(way.invoke(concern))
     assert found == {"ok": True, "result": "what was found"}
     name, params, context = executed[0]
     assert name == "looking_up" and params == {"query": "what the concern needs"}
     assert context["origin"] == "her_with_his_yes"
+
+
+def test_local_inquiry_projection_uses_the_declared_field_and_keeps_other_scopes_unbound():
+    from core.skills.local_reference import LocalReferenceInput
+
+    concern = Concern("Unrelated words in the work log", "an inquiry", inquiry="How does an eclipse happen?")
+    local = SimpleNamespace(input_model=LocalReferenceInput, effect_scope="read_only")
+    remote = SimpleNamespace(input_model=LocalReferenceInput, effect_scope="external_io")
+    assert herself._bound_skill("any_local_reference", local, concern) == {
+        "query": concern.inquiry, "limit": 5,
+    }
+    assert herself._bound_skill("any_remote_reference", remote, concern) is None

@@ -65,7 +65,7 @@ class InSteps:
             return None
         about = Concern(what="\n".join(part for part in (self.toward, f"{step}: {brought_back[:SEEN]}") if part),
                         kind="how it stands" if done else "a step that did not come back done", task=self.task, has_s=has_s,
-                        private=True, for_somebody_else=self.for_somebody_else,
+                        private=True, for_somebody_else=self.for_somebody_else, inquiry=self.toward,
                         no_more_than=(self.no_more_than or NO_MORE_THAN) if self.for_somebody_else else "")
         self._paused = await at_a_pause(Pause(
             self.task, f"{len(self.steps)} steps taken; the last {'came back done' if done else 'did not come back done'}",

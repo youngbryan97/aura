@@ -584,7 +584,8 @@ class NothingToChangeSkill(BaseSkill):
 
 #: Her tools, in the order a goal is worked.
 class LookUpInput(BaseModel):
-    query: str = Field(..., description="What to look up: an error, a function or library, a protocol, an idea.")
+    query: str = Field(..., description="What to look up: an error, a function or library, a protocol, an idea.",
+                      json_schema_extra={"aura_evidence": "local_inquiry"})
 
 
 class LookUpSkill(BaseSkill):

@@ -18,15 +18,9 @@ that has more often than not taken longer. Her memory of what came of turning to
 them. Left open by them all, she goes on as she is. Until 30 November 2026 her model named the way wherever they left it
 open, and a skill her mind turned to was used only where her model agreed. It decides neither now.
 
-A skill is used through her capability engine, as everything she does on the machine is, so her will and her
-permissions still decide on it. Her model puts the concern into the skill's own form, as her organ of language. Where
-the use would reach beyond what she makes of her own, two more things are her system's to see to:
-
-- her sense of what things are for has to be surer (``SURELY``);
-- nothing of what it is given may be made up (``made_up``). Each input is in what she was told or found, word for word,
-  or is the form's own, or is one the skill says is for her own words, as a message's is. What she said herself is not
-  among what she was told: her model writes that. So where something is sent, who it is to and what is run are never her
-  model's.
+A skill is used through her capability engine. It receives a typed argument
+map from a caller or a projection declared by the skill's input schema. Effect
+scope and destination authorization apply to that exact validated call.
 
 What comes back goes to the task that raised the concern, as what she found; and the task says what came of it
 (``came_of``), so she turns to what helps more, and less to what did not.
@@ -35,13 +29,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 logger = logging.getLogger("Aura.Cognition.InvokingHerself")
 
@@ -75,9 +68,6 @@ class Concern:
     #: What is to be done, in its own words, where ``what`` holds more than that: what each way is for is held beside
     #: this. "" where it is all of ``what``.
     to_do: str = ""
-    #: What of it is not her own words: what somebody said, and what came back to her. What reaches beyond her own is
-    #: given nothing that is not in this. None where none of ``what`` is hers.
-    not_hers: str | None = None
     #: Which one of its sort she is doing, where there can be several at once. ``task`` is the sort, and what she learns
     #: is of the sort; what she has of this one, her plan and her place, is of this one alone.
     instance: str = ""
@@ -104,9 +94,10 @@ class Concern:
     #: Told of a skill as it is about to be used, by its name and the most this use of it does, so what raised the
     #: concern can keep that it was begun. Where this raises, the skill is not used.
     begins: Callable[[str, str], Awaitable[Any]] | None = None
-    #: How her model is asked what a skill is to be given, with the prompt, the skill's form and how long the answer may
-    #: be. None, and it is asked as any part of her asks it, where other things of hers can be put beside the prompt.
-    ask: Callable[[str, Any, int], Awaitable[Any]] | None = None
+    #: Typed inputs already held by the caller, keyed by capability identity.
+    skill_arguments: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    #: An inquiry the caller has already identified for local lookup.
+    inquiry: str = ""
     #: What can be raised while a way is used that is no failing of the way's, and is for what raised the concern.
     let_out: tuple[type[Exception], ...] = ()
 
@@ -120,6 +111,7 @@ class AWay:
     what_for: str
     invoke: Callable[[Concern], Awaitable[Any]]
     in_tasks: frozenset[str] | None = None
+    available: Callable[[Concern], bool] | None = None
 
 
 @dataclass
@@ -138,12 +130,13 @@ class Invoked:
 _WAYS: dict[str, AWay] = {}
 
 
-def a_way_she_can(name: str, what_for: str, *, in_tasks: tuple[str, ...] | None = None
+def a_way_she_can(name: str, what_for: str, *, in_tasks: tuple[str, ...] | None = None,
+                  available: Callable[[Concern], bool] | None = None
                   ) -> Callable[[Callable[[Concern], Awaitable[Any]]], Callable[[Concern], Awaitable[Any]]]:
     """Register a way a part of her has of addressing a concern."""
 
     def register(invoke: Callable[[Concern], Awaitable[Any]]) -> Callable[[Concern], Awaitable[Any]]:
-        _WAYS[name] = AWay(name, what_for, invoke, frozenset(in_tasks) if in_tasks is not None else None)
+        _WAYS[name] = AWay(name, what_for, invoke, frozenset(in_tasks) if in_tasks is not None else None, available)
         return invoke
 
     return register
@@ -170,7 +163,8 @@ def her_ways(concern: Concern, offered: tuple[AWay, ...] = ()) -> list[AWay]:
             description = str(getattr(meta, "description", "") or "").strip()
             if (getattr(meta, "enabled", True) and description and name not in {w.name for w in ways}
                     and _can_stay_within(meta, _most_there_is(concern))):
-                ways.append(AWay(str(name), description, _a_skill(str(name))))
+                ways.append(AWay(str(name), description, _a_skill(str(name)),
+                                 available=lambda query, name=str(name), meta=meta: _bound_skill(name, meta, query) is not None))
     return ways
 
 
@@ -222,33 +216,6 @@ def _does(meta: Any, params: Mapping[str, Any]) -> str:
 _UNTOLD = (AttributeError, ImportError, KeyError, TypeError, ValueError)
 
 
-def made_up(thought: str, given: Any, form: type[BaseModel] | None, own_words: frozenset[str] = frozenset()) -> list[str]:
-    """What in ``given`` is neither in ``thought``, word for word, nor what ``form`` gives of itself, nor one of the inputs
-    that are for her own words (``own_words``): the names of those inputs, in order.
-
-    Her model puts what she is thinking about into the form. It can put in a name, an address or a command that is
-    nowhere in it, and nothing in the form tells that from one that is."""
-    held = " ".join(str(thought).split()).casefold()
-
-    def is_there(value: Any) -> bool:
-        if isinstance(value, Mapping):
-            return all(is_there(one) for pair in value.items() for one in pair)
-        if isinstance(value, (list, tuple, set, frozenset)):
-            return all(is_there(one) for one in value)
-        if isinstance(value, float) and value.is_integer():
-            value = int(value)
-        said = " ".join(str(getattr(value, "value", value)).split()).casefold()
-        # Nothing at all is not made up, and yes or no is never words: it is the form's own or it was chosen.
-        return value is None or not said or (not isinstance(value, bool)
-                                             and re.search(rf"(?<!\w){re.escape(said)}(?!\w)", held) is not None)
-
-    fields = form.model_fields if form is not None else {}
-    return [name for name, value in given.items()
-            if name not in own_words and not (name in fields and not fields[name].is_required()
-                                              and value == fields[name].get_default(call_default_factory=True))
-            and not is_there(value)]
-
-
 def _surely_for(name: str, concern: Concern) -> bool:
     """Whether what a skill is for fits what she is thinking about as surely as one that reaches beyond her own must."""
     from core.cognition.what_fits import SURELY_AHEAD, what_fits
@@ -259,42 +226,69 @@ def _surely_for(name: str, concern: Concern) -> bool:
 
 def form_of(meta: Any) -> type[BaseModel] | None:
     """The form of what a skill takes; None where it has none."""
-    return next((model for model in (getattr(meta, "input_model", None),
-                                     getattr(getattr(meta, "instance", None), "input_model", None),
-                                     getattr(getattr(meta, "skill_class", None), "input_model", None),
-                                     getattr(_the_class(meta), "input_model", None))
-                 if isinstance(model, type) and issubclass(model, BaseModel)), None)
+    for owner in (meta, getattr(meta, "instance", None), getattr(meta, "skill_class", None)):
+        model = getattr(owner, "input_model", None)
+        if isinstance(model, type) and issubclass(model, BaseModel):
+            return model
+    model = getattr(_the_class(meta), "input_model", None)
+    return model if isinstance(model, type) and issubclass(model, BaseModel) else None
+
+
+def _bound_skill(name: str, meta: Any, concern: Concern) -> dict[str, Any] | None:
+    """Resolve only declared arguments with a caller-owned source."""
+    form = form_of(meta)
+    given = concern.skill_arguments.get(name)
+    if form is None:
+        schema = getattr(meta, "schema_def", {})
+        no_inputs = (
+            getattr(meta, "declares_its_arguments", False)
+            and schema.get("type") == "object" and schema.get("additionalProperties") is False
+            and not schema.get("properties") and not schema.get("required")
+            and not set(schema) - {"type", "title", "description", "properties", "required", "additionalProperties"}
+        )
+        return {} if no_inputs and not given else None
+    if given is not None:
+        values = dict(given)
+    elif not form.model_fields:
+        values = {}
+    else:
+        values = _project_inquiry(form, meta, concern)
+        if values is None:
+            return None
+    try:
+        bound = form.model_validate(values, strict=True, extra="forbid", by_alias=True, by_name=True).model_dump()
+    except ValidationError:
+        return None
+    if given is None and values and not _stays_within(meta, bound, "read_only"):
+        return None
+    return bound
+
+
+def _project_inquiry(form: type[BaseModel], meta: Any, concern: Concern) -> dict[str, str] | None:
+    if not concern.inquiry.strip() or getattr(meta, "effect_scope", "") != "read_only":
+        return None
+    fields = [name for name, info in form.model_fields.items()
+              if isinstance(info.json_schema_extra, dict) and info.json_schema_extra.get("aura_evidence") == "local_inquiry"]
+    if len(fields) != 1:
+        return None
+    return {fields[0]: concern.inquiry}
 
 
 def _a_skill(name: str) -> Callable[[Concern], Awaitable[Any]]:
     async def use(concern: Concern) -> Any:
-        from core.rebuilding.her_model import ask_her_model
         from core.skills.where_it_goes import new_to_her, places_of
 
         engine = _engine()
-        meta = engine.skills[name]
-        form = form_of(meta)
-        params: dict[str, Any] = {}
-        if form is not None:
-            # Her model puts what she is thinking about into the skill's own form. Whether it is used is not asked of it.
-            given = await (concern.ask or ask_her_model)(
-                f"What she is doing: {concern.task}\nWhat she is thinking about: {concern.what}\n"
-                f"She is turning to {name}: {meta.description}\nWhat it is to be given:", form, 600)
-            if given is None:
-                logger.info("%s was not used for %s: what it was to be given could not be told", name, concern.kind)
-                return None
-            params = dict(given.model_dump())
-        if not _stays_within(meta, params, OF_HER_OWN):
-            if not _surely_for(name, concern):
-                logger.info("%s was not used for %s: it would reach beyond her own, and it is not plain enough that it is what "
-                            "this is for", name, concern.kind)
-                return None
-            invented = made_up(concern.what if concern.not_hers is None else concern.not_hers, params, form, frozenset(getattr(_its_class(meta), "own_words", ()) or ()))
-            if invented:
-                # Their names are the form's. What was put in them can be somebody's words.
-                logger.info("%s was not used for %s: it would reach beyond her own, and what it was to be given for %s is nowhere "
-                            "in what she was told or found", name, concern.kind, ", ".join(invented))
-                return None
+        meta = engine.skills.get(name) if engine is not None else None
+        if meta is None or not getattr(meta, "enabled", True):
+            return None
+        params = _bound_skill(name, meta, concern)
+        if params is None:
+            logger.info("%s was not used for %s: declared inputs were unbound", name, concern.kind)
+            return None
+        if not _stays_within(meta, params, OF_HER_OWN) and not _surely_for(name, concern):
+            logger.info("%s was not used for %s: scope requires a stronger capability match", name, concern.kind)
+            return None
         into = await new_to_her(await places_of(_its_class(meta), params))
         if into or not _stays_within(meta, params, concern.no_more_than or (UNASKED if concern.hold is not None else "")):
             if concern.hold is not None:
@@ -491,14 +485,22 @@ def declare_what_she_does_faculties(registry: Any) -> None:
         )))
 
 
-def _asked_of(concern: Concern, ways: list[AWay]) -> Any:
+def _asked_of(concern: Concern, ways: list[AWay], purposes: Mapping[str, str] | None = None) -> Any:
     from core.cognition.a_decision_asked_of_her_mind import Asked
 
     return Asked(kind=KIND, options=tuple(w.name for w in ways), key=f"{concern.task}|{concern.kind}",
                  situation={"task": concern.task, "instance": concern.instance, "concern": concern.kind, "what": concern.what,
                             "to_do": concern.to_do or concern.what,
-                            "has_s": concern.has_s, "ways": {w.name: w.what_for for w in ways}},
+                            "has_s": concern.has_s, "ways": dict(purposes) if purposes is not None else {w.name: w.what_for for w in ways},
+                            "bound_calls": tuple(w.name for w in ways if w.name in concern.skill_arguments)},
                  within_s=max(1.0, concern.has_s), asks_her_sources=False)
+
+
+def available_ways(concern: Concern, offered: tuple[AWay, ...] = ()) -> tuple[list[AWay], dict[str, str]]:
+    """Executable ways, and the full reference set for judging semantic fit."""
+    catalog = her_ways(concern, offered)
+    ready = [way for way in catalog if way.available is None or way.available(concern)]
+    return ready, {way.name: way.what_for for way in catalog}
 
 
 async def considered(concern: Concern, offered: tuple[AWay, ...] = (), *,
@@ -507,10 +509,11 @@ async def considered(concern: Concern, offered: tuple[AWay, ...] = (), *,
     and she goes on as she is. ``leaving_out`` are those already turned to for it, to no end."""
     from core.cognition.a_decision_asked_of_her_mind import ask_her_mind
 
-    ways = [way for way in her_ways(concern, offered) if way.name not in leaving_out]
+    ready, purposes = await asyncio.to_thread(available_ways, concern, offered)
+    ways = [way for way in ready if way.name not in leaving_out]
     if not ways:
         return None, None
-    heard = await ask_her_mind(_asked_of(concern, ways))
+    heard = await ask_her_mind(_asked_of(concern, ways, purposes))
     chosen = next((w for w in ways if w.name == heard.chosen), None)
     return chosen, heard
 
@@ -625,12 +628,18 @@ def _register() -> None:
         from core.cognition.what_fits import FITS, what_fits
 
         ways = dict(asked.situation.get("ways") or {})
-        fits = what_fits(str(asked.situation.get("to_do") or asked.situation.get("what") or ""), {o: ways[o] for o in asked.options if o in ways})
-        if fits is None:
+        fits = what_fits(str(asked.situation.get("to_do") or asked.situation.get("what") or ""), ways)
+        if fits is None or fits[0] not in asked.options:
             return None
         name, how_well = fits
         # Fitting by the bar is half her support, and by twice the bar all of it.
         return Answer("what each way is for", {name: min(1.0, how_well / (2.0 * FITS))}, because="what it is for fits")
+
+    @answers("a call bound by the caller", kinds=(KIND,))
+    def caller_bound(asked: Any) -> Answer | None:
+        bound = asked.situation.get("bound_calls") or ()
+        return Answer("a call bound by the caller", dict.fromkeys(bound, 1.0),
+                      because="validated typed inputs on this step") if bound else None
 
     @answers("the time she has", kinds=(KIND,))
     def in_time(asked: Any) -> Answer | None:

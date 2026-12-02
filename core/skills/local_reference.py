@@ -20,7 +20,7 @@ from core.skills.base_skill import BaseSkill
 
 
 class LocalReferenceInput(BaseModel):
-    query: str = Field(..., min_length=1, max_length=500)
+    query: str = Field(..., min_length=1, max_length=500, json_schema_extra={"aura_evidence": "local_inquiry"})
     limit: int = Field(default=5, ge=1, le=20)
 
 

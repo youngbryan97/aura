@@ -122,12 +122,11 @@ def test_each_place_its_reading_of_words_is_weighed_is_named_here_with_how_it_is
     assert found == set(READS_WORDS) and all(READS_WORDS.values())
 
 
-def test_what_turns_her_to_a_part_of_herself_never_asks_her_model_which_or_whether():
-    """Her model is asked there for one thing: to put what she is thinking about into a skill's own form."""
+def test_invoking_a_skill_never_asks_her_model_to_select_or_fill_it():
     path = ROOT / "core/cognition/invoking_herself.py"
     tree = ast.parse(path.read_text(encoding="utf-8"))
     asks = [node for node in ast.walk(tree) if isinstance(node, ast.Call) and "ask_her_model" in ast.unparse(node.func)]
-    assert len(asks) == 1 and ast.unparse(asks[0].args[1]) == "form"
+    assert not asks
     assert not any("HER_MODEL" in said.get("rests_on", "") for _node, said in _marks(path))
 
 

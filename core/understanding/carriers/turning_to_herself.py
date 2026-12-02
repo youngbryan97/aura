@@ -94,18 +94,11 @@ def _to_be_done(request: Request, step: Step) -> str:
     return step.do or " and ".join(what_she_undertakes(said, hers=hers)) or said
 
 
-def _not_hers(request: Request, step: Step) -> str:
-    """What of a step is not her own words: what they said, or she set herself, what of what was said before it is theirs,
-    and what those it goes on from came back with. What she told them, or offered them, is hers."""
-    return "\n".join([request.whole, *request.theirs, *(request.steps[before].says for before in step.goes_on_from)])
-
-
 async def _take(request: Request, step: Step) -> None:
     """Take one step: turn to one part of herself for it, and keep how it then stands."""
     from core.cognition.invoking_herself import Concern, came_of, invoked
-    from core.rebuilding.her_model import HerModelIsAwayError
     from core.skills.action_scope import within_scope
-    from core.understanding.her_model_between_turns import ask, nobody_waiting
+    from core.understanding.her_model_between_turns import nobody_waiting
 
     ledger = get_requests_of_her()
 
@@ -117,12 +110,10 @@ async def _take(request: Request, step: Step) -> None:
         return await get_acts_held().hold(skill, params, what_for=what_for, scope=scope, request_id=request.id, into=into)
 
     await nobody_waiting()
-    # Asked this way, her model is given the prompt and nothing else, and is waited for where it is busy. Asked as a
-    # reply's own parts are, LIVE 29 November 2026 every form was refused.
     concern = Concern(what=_of(request, step), kind="something she said she would do", task=TASK, instance=request.id, has_s=HAS_S,
-                      to_do=await asyncio.to_thread(_to_be_done, request, step), not_hers=_not_hers(request, step),
+                      to_do=await asyncio.to_thread(_to_be_done, request, step),
                       private=True, for_somebody_else=not request.his, no_more_than="" if request.his else NO_MORE_THAN,
-                      hold=hold, begins=begins, ask=ask, let_out=(HerModelIsAwayError,))
+                      hold=hold, begins=begins, inquiry=request.whole, skill_arguments=step.skill_arguments)
     turned = await invoked(concern, leaving_out=frozenset(step.tried))
     if turned is None:
         step.stands, step.says = OPEN, "she has nothing that does it" if not step.tried else "nothing else in her does it"

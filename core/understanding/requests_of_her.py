@@ -68,6 +68,8 @@ class Step:
     tried: list[str] = field(default_factory=list)
     #: Whether the act last begun for it could reach outside the Mac or use the screen, kept before it is begun.
     reaches: bool = False
+    #: Typed calls supplied by a trusted caller when it creates this step.
+    skill_arguments: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 @dataclass

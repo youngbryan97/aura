@@ -11,13 +11,11 @@ import asyncio
 import dataclasses
 import json
 import logging
-from enum import Enum
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
 
 import pytest
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 import core.executive.her_own_passes as passes
 from core.cognition import invoking_herself as invoking
@@ -360,18 +358,15 @@ def _engine(monkeypatch, at="192.0.2.40"):
             used.append((name, params, context["origin"], goes.may_go_into(name, params), goes.may_go_into(name, {"at": "203.0.113.9"})))
             return {"ok": True, "summary": "it came back done"}
 
-    async def ask(_prompt, schema, _tokens):
-        return schema(at=at)
-
     engine = Engine()
     monkeypatch.setattr(invoking, "_engine", lambda: engine)
     monkeypatch.setattr(invoking, "_surely_for", lambda *_of: True)
     monkeypatch.setattr(action_scope, "skill_class_named", lambda name: _Probe if name == "probes" else None)
-    return engine, used, ask
+    return engine, used, {"probes": {"at": at}}
 
 
 def test_she_asks_before_she_goes_into_a_network_once_and_goes_there_after(mac, monkeypatch):
-    _engine_, used, ask = _engine(monkeypatch)
+    _engine_, used, arguments = _engine(monkeypatch)
     asked = []
 
     async def hold(*act):
@@ -379,7 +374,7 @@ def test_she_asks_before_she_goes_into_a_network_once_and_goes_there_after(mac, 
         return "held"
 
     def probes(**how):
-        return asyncio.run(invoking._a_skill("probes")(Concern("what is at 192.0.2.40?", "a kind", ask=ask, **how)))
+        return asyncio.run(invoking._a_skill("probes")(Concern("what is at 192.0.2.40?", "a kind", skill_arguments=arguments, **how)))
 
     assert probes() is None and probes(hold=hold) == "held" and used == []
     assert asked == [("probes", {"at": "192.0.2.40"}, "Probe an address.", "external_io", (AT_HOME,))]
@@ -418,28 +413,18 @@ class _Note(BaseModel):
 BEYOND = ["external_io", "foreground_desktop_control", "state_mutation", "privileged_mutation", ""]
 
 
-@pytest.mark.parametrize("to", ["Sam", "Robin"])
-@pytest.mark.parametrize("surely", [True, False])
-@pytest.mark.parametrize("form", [_Note, None])
 @pytest.mark.parametrize("scope", [*BEYOND, "read_only", "read_write_artifacts"])
-def test_what_reaches_beyond_her_own_is_used_only_where_it_is_plain_and_nothing_is_made_up(monkeypatch, caplog, scope, form, surely, to):
-    """Where nothing of hers fitted, her mind still took one 21 times in 100, and it can be a message to somebody. Her
-    model puts what she is thinking about into the form. It is never asked whether the skill is used."""
-    ran, held, prompts, begun = [], [], [], []
+@pytest.mark.parametrize("surely", [True, False])
+def test_a_bound_call_keeps_its_scope_gate(monkeypatch, caplog, scope, surely):
+    ran, held, begun = [], [], []
+    args = {"does": {"to": "Sam", "words": "Come and look."}}
 
     class Engine:
-        skills = {"does": SimpleNamespace(description="Does a thing.", enabled=True, effect_scope=scope, input_model=form,
-                                          instance=None, skill_class=None, module_path="", class_name="",
-                                          own_words=frozenset({"words"}))}
+        skills = {"does": SimpleNamespace(description="Does a thing.", enabled=True, effect_scope=scope, input_model=_Note)}
 
         async def execute(self, *how):
             ran.append(how[:2])
             return {"ok": True, "summary": "done"}
-
-    async def ask(prompt, schema, _tokens):
-        prompts.append(prompt)
-        assert schema is form
-        return schema(words="Come and look.", to=to)
 
     async def hold(*act):
         held.append(act)
@@ -449,73 +434,26 @@ def test_what_reaches_beyond_her_own_is_used_only_where_it_is_plain_and_nothing_
 
     monkeypatch.setattr(invoking, "_engine", lambda: Engine())
     monkeypatch.setattr(invoking, "_surely_for", lambda name, concern: surely and name == "does")
-    thought = "Sam's geese are loose"
     with caplog.at_level(logging.DEBUG):
-        asyncio.run(invoking._a_skill("does")(Concern(thought, "a surprise", private=True, hold=hold, ask=ask, begins=begins)))
-    goes = scope not in BEYOND or (surely and (to == "Sam" or form is None))
-    assert len(prompts) == int(form is not None) and all(thought in prompt and "Does a thing." in prompt for prompt in prompts)
-    assert not any("called for" in prompt for prompt in prompts)
+        asyncio.run(invoking._a_skill("does")(Concern("Sam's geese are loose", "a surprise", private=True,
+                                                        hold=hold, begins=begins, skill_arguments=args)))
+    goes = scope not in BEYOND or surely
     if scope:
         assert bool(ran) is bool(begun) is goes and held == []
-        assert not ran or ran == [("does", {"words": "Come and look.", "to": to} if form else {})]
+        assert not ran or ran == [("does", args["does"])]
     else:
-        assert not ran and not begun and bool(held) is goes, "he is asked of nothing that is not plain, or that is made up"
-    assert not any(words in caplog.text for words in ("geese", "Robin", "Come and look"))
+        assert not ran and not begun and bool(held) is goes
+    assert "geese" not in caplog.text and "Come and look" not in caplog.text
 
 
-def test_where_what_it_is_given_cannot_be_put_into_its_form_it_is_not_used(monkeypatch):
-    _engine_, used, _ask = _engine(monkeypatch)
-
-    async def cannot(*_how):
-        return None
-
-    assert asyncio.run(invoking._a_skill("probes")(Concern("what is at 192.0.2.40?", "a kind", ask=cannot))) is None and used == []
-
-
-class _Colour(Enum):
-    RED = "red"
-
-
-class _Given(BaseModel):
-    to: str = ""
-    mode: str = "read"
-    at: float = 0.0
-    much: int = 3
-    really: bool = False
-    colour: _Colour | None = None
-    names: list[str] = Field(default_factory=lambda: ["all"])
-    more: dict[str, Any] = Field(default_factory=dict)
-
-
-HEARD = "Please  send Sam Reed (sam@example.test) 12 red   tulips by 7, and open https://example.test/a?b=1."
-
-
-@pytest.mark.parametrize(("given", "invented"), [
-    ({}, []),
-    ({"to": "sam@example.test", "mode": "send", "much": 12, "at": 7.0}, []),
-    ({"to": "sam reed"}, []), ({"to": "Send  Sam\nReed"}, []), ({"to": "https://example.test/a?b=1"}, []),
-    ({"to": "robin@example.test"}, ["to"]), ({"to": "Sam Reeve"}, ["to"]), ({"to": "am"}, ["to"]), ({"to": "Re"}, ["to"]),
-    ({"mode": "delete"}, ["mode"]), ({"mode": "read"}, []),
-    ({"much": 4}, ["much"]), ({"much": 3}, []), ({"much": 2}, ["much"]), ({"at": 7.5}, ["at"]), ({"at": 5.0}, ["at"]),
-    ({"really": True}, ["really"]), ({"really": False}, []),
-    ({"colour": _Colour.RED}, []),
-    ({"names": ["Sam", "tulips"]}, []), ({"names": ["Sam", "roses"]}, ["names"]), ({"names": ["all"]}, []), ({"names": []}, []),
-    ({"more": {"Sam": ["red", 12]}}, []), ({"more": {"Sam": "blue"}}, ["more"]), ({"more": {"Robin": "red"}}, ["more"]),
-    ({"to": "Robin", "more": {"Robin": 1}}, ["to", "more"]),
-    ({"words": "A poem about tulips"}, []), ({"unknown": "a poem"}, ["unknown"]), ({"to": None, "words": None}, []),
-])
-def test_what_is_made_up_is_what_is_neither_there_word_for_word_nor_its_own_nor_for_her_to_say(given, invented):
-    assert invoking.made_up(HEARD, given, _Given, frozenset({"words"})) == invented
-
-
-def test_with_no_form_or_nothing_heard_all_that_is_given_has_to_be_there():
-    assert invoking.made_up(HEARD, {"mode": "read", "to": "Sam"}, None) == ["mode"]
-    assert invoking.made_up("", {"mode": "read", "to": "Sam"}, _Given) == ["to"]
-
-    class Asked(BaseModel):
-        to: str
-
-    assert invoking.made_up("", {"to": "Sam"}, Asked) == ["to"], "one it must be given has nothing of its own"
+def test_unbound_or_invalid_call_cannot_dispatch(monkeypatch):
+    _, used, _ = _engine(monkeypatch)
+    for arguments in ({}, {"probes": {"at": 42}}, {"probes": {"at": "somewhere", "extra": True}}):
+        result = asyncio.run(invoking._a_skill("probes")(
+            Concern("an address appears here", "a kind", skill_arguments=arguments),
+        ))
+        assert result is None
+    assert used == []
 
 
 def test_it_is_surely_what_a_skill_is_for_only_where_it_is_as_far_ahead_as_that_takes(monkeypatch):
@@ -564,7 +502,7 @@ def test_where_no_form_comes_with_a_skill_one_that_is_not_a_form_is_not_taken_fo
 
     monkeypatch.setattr(invoking, "_engine", lambda: Engine())
     asyncio.run(invoking._a_skill("reads")(Concern("a thought", "a kind")))
-    assert ran == [("reads", {})]
+    assert ran == []
 
 
 # ── asking from anywhere in her, and what comes of it ───────────────────────
@@ -577,7 +515,7 @@ def her(mac, monkeypatch, tmp_path):
         monkeypatch.setattr(where, "get_acts_held", lambda: made.acts)
     for where in (asking_him, doing):
         monkeypatch.setattr(where, "get_requests_of_her", lambda: made.ledger)
-    made.engine, made.used, made.ask = _engine(monkeypatch)
+    made.engine, made.used, made.arguments = _engine(monkeypatch)
     return made
 
 
@@ -589,7 +527,7 @@ def _in_a_pause(monkeypatch, her, **how):
     from core.agency.in_the_middle_of_something import Pause, _turned_to_herself
 
     async def invoked(concern, **_how):
-        return Invoked(concern, "probes", await invoking._a_skill("probes")(dataclasses.replace(concern, ask=her.ask)), 0.1, None)
+        return Invoked(concern, "probes", await invoking._a_skill("probes")(dataclasses.replace(concern, skill_arguments=her.arguments)), 0.1, None)
 
     monkeypatch.setattr(invoking, "invoked", invoked)
     pause = Pause("something of hers", "how it stands", 5.0, concern=Concern(THOUGHT, "a surprise", **how))
@@ -622,13 +560,10 @@ def test_from_a_pause_in_anything_she_can_ask_and_it_is_done_and_told_once_he_sa
 
 def test_into_a_place_nothing_tells_from_others_his_yes_is_for_the_once(her, monkeypatch):
     """There it cannot be kept that she was let in, so the act is done for where it was shown to go."""
-    async def ask(_prompt, schema, _tokens):
-        return schema(at="203.0.113.9")
-
     async def tell(_request):
         return None
 
-    her.ask = ask
+    her.arguments = {"probes": {"at": "203.0.113.9"}}
     for times in (1, 2):
         act = _in_a_pause(monkeypatch, her)
         assert act.into == [{"called": "203.0.113.9, which is beyond the network this Mac is on", "known_by": ""}]
@@ -877,5 +812,4 @@ def test_what_she_set_herself_is_read_and_thought_of_as_hers_and_not_as_somethin
     for request in (hers, theirs):
         (step,) = asyncio.run(steps_of(request))
         assert step.do == "" and word._to_be_done(request, step) == "Put the kettle on"
-    assert word._not_hers(theirs, Step("")) == "Is there tea?" and "kettle" in word._not_hers(hers, Step(""))
     assert word._of(hers, Step("")) == "Put the kettle on.\nIt is in the shed." and word._of(theirs, Step("")).startswith("They said: ")

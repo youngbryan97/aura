@@ -156,11 +156,12 @@ def her(monkeypatch, tmp_path):
     async def nobody():
         return None
 
-    from core.understanding import her_model_between_turns as between
 
     monkeypatch.setattr(invoking, "invoked", invoked)
     monkeypatch.setattr(invoking, "came_of", lambda turned, good: made.came.append((turned.way, good)))
     monkeypatch.setattr(stepping, "the_steps_in", read)
+    from core.understanding import her_model_between_turns as between
+
     monkeypatch.setattr(between, "nobody_waiting", nobody)
     for where in (word, doing):
         monkeypatch.setattr(where, "get_acts_held", lambda: made.acts)
@@ -320,11 +321,10 @@ class _Letter(BaseModel):
 REAL = {"invoked": invoking.invoked}
 
 
-def _real(monkeypatch, her, fill, *, scope="external_io"):
+def _real(monkeypatch, her, *, scope="external_io"):
     """Turned to for real, with her mind's decision, her model and her capability engine stood in for."""
     from core.cognition import a_decision_asked_of_her_mind as mind
     from core.rebuilding import her_model
-    from core.understanding import her_model_between_turns as between
 
     used = []
 
@@ -338,10 +338,6 @@ def _real(monkeypatch, her, fill, *, scope="external_io"):
             used.append((name, params, context["origin"], [(step.stands, step.reaches) for step in kept.steps]))
             return {"ok": True, "summary": "sent"}
 
-    async def ask(prompt, schema, _tokens):
-        assert schema is _Letter
-        return fill(prompt)
-
     async def ask_her_mind(_asked):
         return SimpleNamespace(chosen="sends")
 
@@ -352,16 +348,16 @@ def _real(monkeypatch, her, fill, *, scope="external_io"):
     monkeypatch.setattr(invoking, "_surely_for", lambda _name, concern: concern.to_do != SAID)
     monkeypatch.setattr(invoking, "_engine", lambda: Engine())
     monkeypatch.setattr(mind, "ask_her_mind", ask_her_mind)
-    monkeypatch.setattr(between, "ask", ask)
     monkeypatch.setattr(her_model, "ask_her_model", not_asked)
     return used
 
 
 @pytest.mark.parametrize(("scope", "reaches"), [("external_io", True), ("state_mutation", True), ("read_write_artifacts", False)])
 def test_what_she_said_she_would_send_is_sent_and_nobody_is_asked(her, monkeypatch, scope, reaches):
-    used = _real(monkeypatch, her, lambda _prompt: _Letter(to="Sam", words="Dinner is at seven."), scope=scope)
+    used = _real(monkeypatch, her, scope=scope)
     asked = _request(her, his=True)
     asked.said = "Sam wants to know when dinner is."
+    asked.steps = [Step("Send the reply", skill_arguments={"sends": {"to": "Sam", "words": "Dinner is at seven."}})]
     request = _carry(her, asked)
     assert used == [("sends", {"to": "Sam", "words": "Dinner is at seven."}, invoking.WITH_HIS_YES, [(BEGUN, reaches)])], \
         "how it stands is kept before it is begun"
@@ -371,16 +367,15 @@ def test_what_she_said_she_would_send_is_sent_and_nobody_is_asked(her, monkeypat
 @pytest.mark.parametrize("told", ["I'll write to Robin.", TOLD])
 def test_somebody_only_she_named_is_not_written_to(her, monkeypatch, told):
     """What she told them is hers, and her model wrote it. A name in that and nowhere else may be made up."""
-    used = _real(monkeypatch, her, lambda _prompt: _Letter(to="Robin", words="Dinner is at seven."))
+    used = _real(monkeypatch, her)
     asked = _request(her, his=True)
     asked.said, asked.told = "Sam wants to know when dinner is.", told
     request = _carry(her, asked)
     assert used == [] and her.acts.waiting() == [] and request.stands != MET
-    # What a step before it came back with is found, and is not hers.
+    # Earlier unstructured prose can be evidence but does not bind a recipient.
     asked.steps = [Step("Find who is cooking", stands=DONE, says="Robin is cooking"), Step("Write to them", [0])]
-    assert word._not_hers(asked, asked.steps[1]) == "Sam wants to know when dinner is.\nRobin is cooking"
     asyncio.run(word.do_what_she_said(asked, lambda _line: None))
-    assert [params["to"] for _name, params, *_rest in used] == ["Robin"]
+    assert used == []
 
 
 def test_each_step_is_held_beside_what_each_way_is_for_by_its_own_words(her):
@@ -393,24 +388,12 @@ def test_each_step_is_held_beside_what_each_way_is_for_by_its_own_words(her):
     assert word._to_be_done(one, Step("")) == "Leave it with me.", "where it cannot be read, all she said"
 
 
-def test_a_wait_for_her_model_is_no_failing_of_the_way_and_nothing_is_begun(her, monkeypatch):
-    away = [True]
-
-    def fill(_prompt):
-        if away:
-            away.pop()
-            raise HerModelIsAwayError("busy with the geese")
-        return _Letter(to="Sam", words="hello")
-
-    used = _real(monkeypatch, her, fill)
+def test_unbound_promised_step_stays_open_without_waiting_on_generation(her, monkeypatch):
+    used = _real(monkeypatch, her)
     request = _request(her, his=True)
     request.said, request.steps = "Say hello to Sam.", [Step("")]
-    with pytest.raises(HerModelIsAwayError):
-        asyncio.run(word.do_what_she_said(request, lambda _line: None))
-    assert (request.steps[0].stands, request.steps[0].tried) == (OPEN, []) and her.came == [] and used == []
     asyncio.run(word.do_what_she_said(request, lambda _line: None))
-    assert request.steps[0].stands == DONE and len(used) == 1
-
+    assert (request.steps[0].stands, request.steps[0].tried) == (OPEN, []) and her.came == [] and used == []
 
 def test_only_what_raised_it_asks_to_be_told_of_is_raised_and_somebodys_words_stay_out_of_the_log(monkeypatch, caplog):
     async def breaks(_concern):
@@ -433,8 +416,11 @@ def test_only_what_raised_it_asks_to_be_told_of_is_raised_and_somebodys_words_st
 def test_a_skill_says_it_is_begun_as_it_is_used_and_is_not_used_where_that_cannot_be_kept(monkeypatch):
     order = []
 
+    class EmptyInput(BaseModel):
+        pass
+
     class Engine:
-        skills = {name: SimpleNamespace(description="what it is for", enabled=True, effect_scope=scope, input_model=None, instance=None,
+        skills = {name: SimpleNamespace(description="what it is for", enabled=True, effect_scope=scope, input_model=EmptyInput, instance=None,
                                         skill_class=None, module_path="", class_name="") for name, scope in (("reads", "read_only"), ("sends", "external_io"))}
 
         async def execute(self, name, _params, _context):
