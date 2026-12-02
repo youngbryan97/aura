@@ -60,17 +60,19 @@ class Came(StrEnum):
 async def _goes_elsewhere(form: Any, at: str, site: str) -> bool:
     """Whether a form could send what is put into it to another site, or put it into an address."""
     action = await form.get_attribute("action", timeout=WAITS_MS)
-    method = (await form.get_attribute("method", timeout=WAITS_MS) or "").strip().casefold()
+    method = (await form.get_attribute("method", timeout=WAITS_MS) or "").casefold()
+    # A missing or invalid HTML method defaults to GET.
+    if method != "post" or (action is not None and site_of(urljoin(at, action)) != site):
+        return True
     buttons = form.locator("[formaction], [formmethod]")
     for button in [buttons.nth(i) for i in range(await buttons.count())]:
         its = await button.get_attribute("formaction", timeout=WAITS_MS)
         if its is not None and site_of(urljoin(at, its)) != site:
             return True
-        if (await button.get_attribute("formmethod", timeout=WAITS_MS) or "").strip().casefold() == "get":
+        override = await button.get_attribute("formmethod", timeout=WAITS_MS)
+        if override is not None and override.casefold() != "post":
             return True
-    # With nothing said of either, a page's own code takes what is sent. A form that says where it goes, and not how, goes
-    # by its address.
-    return bool(action is not None and site_of(urljoin(at, action)) != site or method == "get" or action is not None and not method)
+    return False
 
 
 async def _who(inside: Any) -> Any | None:

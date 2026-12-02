@@ -113,8 +113,10 @@ BUTTONS = "[formaction], [formmethod]"
     _Found(1, {"action": "https://login.www.example.org/take", "method": "post"}),
     _Found(1, {"action": "javascript:take()", "method": "post"}),
     _Found(1, {"action": "/in", "method": "GET"}), _Found(1, {"method": " get "}), _Found(1, {"action": "/in"}),
+    _Found(1), _Found(1, {"method": ""}), _Found(1, {"method": " post "}), _Found(1, {"method": "invalid"}),
     _Found(1, {"method": "post"}, {BUTTONS: _Found(1, {"formaction": "https://evil.example/take"})}),
     _Found(1, {"method": "post"}, {BUTTONS: _Found(1, {"formmethod": "GET"})}),
+    _Found(1, {"method": "post"}, {BUTTONS: _Found(1, {"formmethod": ""})}),
 ])
 def test_nothing_is_put_into_a_form_that_could_send_it_elsewhere_or_show_it(does, form):
     asked = []
@@ -123,7 +125,8 @@ def test_nothing_is_put_into_a_form_that_could_send_it_elsewhere_or_show_it(does
 
 
 @pytest.mark.parametrize("form", [_Found(1, {"action": "/in", "method": "post"}), _Found(1, {"action": "", "method": "POST"}),
-                                  _Found(1, {"action": SITE + "/in", "method": "post"}), _Found(1), _Found(0)])
+                                  _Found(1, {"action": SITE + "/in", "method": "post"}),
+                                  _Found(1, {"method": "post"}), _Found(0)])
 def test_a_form_that_sends_it_to_its_own_site_is_signed_in_to(does, form):
     assert _signs_in(_Page(form=form)) in (Came.SENT, Came.NOT_TAKEN) and len(does[0]) == 3
 
@@ -351,6 +354,7 @@ def test_in_a_browser_a_code_that_is_asked_for_is_left(monkeypatch):
 @pytest.mark.parametrize(("form", "button"), [
     ('method=post action="{other}/take"', ""), ('method=post action="/in"', 'formaction="{other}/take"'),
     ('method=get action="/in"', ""), ('action="/in"', ""), ('method=post action="/in"', "formmethod=get"),
+    ("", ""), ('method=post action="/in"', 'formmethod=""'),
 ])
 def test_in_a_browser_nothing_leaves_for_another_site_or_in_an_address(monkeypatch, form, button):
     with _Served("<h1>Elsewhere</h1>") as other:
