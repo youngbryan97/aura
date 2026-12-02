@@ -68,15 +68,44 @@ def _what_she_kept_of(page: Any) -> dict[str, Any]:
     return kept_from(held)
 
 
-def _keep_what_she_learned(page: Any, keep: dict[str, Any]) -> None:
-    from core.agency.what_she_keeps_of_a_game import to_keep
-    from core.cognition.when_more_thought_changes_the_answer import LOOKS_AHEAD, settled
-    from core.runtime.what_she_learned import remember
+#: The one thread that keeps what she learned of a game when the keep is asked for on her event loop: one, so each keep
+#: lands after the one before it.
+_KEEPS: list[Any] = []
 
-    remember(_this_game(page), to_keep(keep))
-    # How often looking a level further changed what she would do, in her looks ahead while she played: the curve
-    # her looks stop by is fitted again on them, and kept.
-    settled(LOOKS_AHEAD)
+
+def _keep_what_she_learned(page: Any, keep: dict[str, Any]) -> None:
+    """What she learned of the game, kept: read from ``keep`` now, where her play owns it, and written in a thread
+    where she is called on her event loop. Each of the three callers is a coroutine of her play, and the write fsyncs:
+    LIVE 1 and 2 December 2026 every task of hers waited on the disk at the end of a game."""
+    import asyncio
+
+    from core.agency.what_she_keeps_of_a_game import to_keep
+
+    world, record = _this_game(page), to_keep(keep)
+
+    def written() -> None:
+        from core.cognition.when_more_thought_changes_the_answer import LOOKS_AHEAD, settled
+        from core.runtime.what_she_learned import remember
+
+        try:
+            remember(world, record)
+            # How often looking a level further changed what she would do, in her looks ahead while she played: the
+            # curve her looks stop by is fitted again on them, and kept.
+            settled(LOOKS_AHEAD)
+        except Exception as exc:  # noqa: BLE001 - a keep that fails is said, never raised into the thread
+            logger.info("what she learned of %r was not kept (%s: %s)", world, type(exc).__name__, exc)
+
+    try:
+        asyncio.get_running_loop()
+    # not a failure: called off any loop, it is kept here.
+    except RuntimeError:
+        written()
+    else:
+        if not _KEEPS:
+            from concurrent.futures import ThreadPoolExecutor
+
+            _KEEPS.append(ThreadPoolExecutor(max_workers=1, thread_name_prefix="keeps-a-game"))
+        _KEEPS[0].submit(written)
 
     ended_play(page)
 
