@@ -52,7 +52,10 @@ def action_runtime(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
 async def test_file_write_requires_readback_and_emits_complete_causal_receipt(
     action_runtime: Any,
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from core.agency.autonomous_task_engine import AutonomousTaskEngine, TaskStep
+
     executor, fake_will, store = action_runtime
     target = tmp_path / "artifact.txt"
 
@@ -86,6 +89,12 @@ async def test_file_write_requires_readback_and_emits_complete_causal_receipt(
     assert receipt.transport_succeeded is True
     assert receipt.effect_verified is True
     assert receipt.welfare_transaction_completed is True
+    monkeypatch.setattr("core.runtime.post_action_receipt.get_post_action_receipt_store", lambda: store)
+    engine = AutonomousTaskEngine.__new__(AutonomousTaskEngine)
+    step = TaskStep(step_id="write", description="Write the artifact", tool="file_operation", args={},
+                    success_criterion="the file contains the requested bytes")
+    assert await engine._verify_step(step, result)
+    assert not await engine._verify_step(step, {**result, "request_digest": "different request"})
 
 
 @pytest.mark.asyncio

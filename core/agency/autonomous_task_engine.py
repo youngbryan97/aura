@@ -22,6 +22,7 @@ from core.knowledge.mycelial_graph import get_mycelial
 from core.runtime.errors import record_degradation
 from core.runtime.flags import FlagKind, declare
 from core.runtime.service_access import resolve_orchestrator
+from core.runtime.skill_contract import SkillStatus
 from core.runtime.skill_task_bridge import (
     looks_like_multi_step_skill_request,
     normalize_matched_skills,
@@ -2228,6 +2229,13 @@ The plan is a JSON array of steps:
                     self._persist_plan_state(plan)
                     return
                 else:
+                    if isinstance(raw_result, Mapping) and (
+                        raw_result.get("manual_reconciliation_required") is True
+                        or raw_result.get("post_action_receipt_pending") is True
+                        or raw_result.get("retry_safe") is False
+                    ):
+                        step.error = "the tool result does not authorize a retry"
+                        break
                     # Verification failed — modify args and retry
                     step.error = "verification failed"
                     self._record_coding_execution(
@@ -2396,12 +2404,7 @@ The plan is a JSON array of steps:
     # ── Verification ─────────────────────────────────────────────────────────
 
     async def _verify_step(self, step: TaskStep, result: Any) -> bool:
-        """
-        LLM-based verification: does the result satisfy the success criterion?
-
-        This is the key to reliable task execution. We don't just check if a
-        tool ran — we check if it produced the expected outcome.
-        """
+        """Check the result against the execution evidence for this step."""
         if not result:
             return False
 
@@ -2416,6 +2419,34 @@ The plan is a JSON array of steps:
         criterion = str(step.success_criterion or "").lower()
 
         if isinstance(result, dict):
+            if result.get("post_action_receipt_pending") is True or result.get("receipt_persisted") is False:
+                return False
+            if "post_action_receipt_id" in result:
+                receipt_id = result["post_action_receipt_id"]
+                if not isinstance(receipt_id, str) or not receipt_id:
+                    return False
+                from core.runtime.post_action_receipt import get_post_action_receipt_store
+
+                try:
+                    receipt = await asyncio.to_thread(
+                        lambda: get_post_action_receipt_store().get_receipt(receipt_id)
+                    )
+                except (OSError, ValueError) as exc:
+                    record_degradation("autonomous_task_engine", exc, action="left step unverified")
+                    return False
+                return (
+                    receipt is not None
+                    and receipt.action_id == result.get("action_id")
+                    and receipt.request_digest == result.get("request_digest")
+                    and receipt.output_hash == result.get("post_action_output_hash")
+                    and receipt.effect_verified is True
+                    and receipt.welfare_transaction_completed is True
+                    and receipt.status == SkillStatus.SUCCESS_VERIFIED
+                )
+            verdict = result.get("expectation_verdict")
+            if isinstance(verdict, Mapping):
+                return verdict.get("passed") is True and verdict.get("status") == SkillStatus.SUCCESS_VERIFIED
+
             if result.get("verified") is True:
                 return True
             if result.get("verified") is False:
@@ -2456,62 +2487,7 @@ The plan is a JSON array of steps:
         if any(t in step.success_criterion.lower() for t in trivial_pass):
             return bool(result_str.strip())
 
-        if step.tool in {"read_file", "think"} and self._looks_technical_fact(result_str):
-            return True
-
-        try:
-            llm = self.kernel.organs["llm"].get_instance()
-            prompt = (
-                f"Did this step succeed?\n\n"
-                f"Step: {step.description}\n"
-                f"Success criterion: {step.success_criterion}\n"
-                f"Result: {result_str}\n\n"
-                "Answer with ONLY 'YES' or 'NO' followed by one sentence of evidence."
-            )
-            verification_started_at = time.time()
-            raw = await asyncio.wait_for(
-                llm.think(
-                    prompt,
-                    origin="autonomous_task_engine",
-                    is_background=True,
-                    prefer_tier="tertiary",
-                    allow_cloud_fallback=False,
-                ),
-                timeout=15.0,
-            )
-            if not str(raw or "").strip():
-                deferral = take_deferral(
-                    origin="autonomous_task_engine",
-                    not_before=verification_started_at,
-                )
-                if deferral is not None:
-                    raise TaskExecutionDeferred(str(deferral.reason or "verifier_deferred"))
-                # Blank verifier output is NOT a pass: an empty verdict is a
-                # verifier outage, and treating "nothing came back" as success
-                # let unrelated or failure output satisfy arbitrary criteria.
-                logger.warning(
-                    "Verification returned no verdict for %s; failing closed.",
-                    step.description[:40],
-                )
-                return False
-            verdict = raw.strip().upper()
-            passed = verdict.startswith("YES")
-            logger.debug("Verification: %s → %s", step.description[:40], verdict[:50])
-            return passed
-        except asyncio.CancelledError:
-            # Cancellation is shutdown/caller intent, never a verification
-            # outcome — propagate it rather than converting it into a pass.
-            raise
-        except TaskExecutionDeferred:
-            raise
-        except (RuntimeError, TimeoutError, AttributeError) as e:
-            # Verifier exception or timeout: FAIL CLOSED. Assuming pass here
-            # let every verifier outage certify arbitrary output as correct.
-            record_degradation("autonomous_task_engine", e)
-            logger.warning(
-                "Verification LLM call failed: %s. Failing closed (unverified).", e
-            )
-            return False
+        return False
 
     async def _alternative_args_are_safe(self, step: TaskStep, new_args: dict) -> bool:
         """Re-screen model-generated retry args through the goal safety policy.

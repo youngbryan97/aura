@@ -678,58 +678,77 @@ async def test_task_engine_think_tool_has_deterministic_empty_llm_fallback():
 
 
 @pytest.mark.asyncio
-async def test_task_engine_verifier_fails_closed_on_blank_llm_verdict():
-    """CP126 6671cd3d: a blank verifier verdict is an OUTAGE, not a pass.
+async def test_task_engine_requires_evidence_for_an_open_criterion():
+    llm = SimpleNamespace(think=AsyncCallRecorder(return_value="YES"))
+    engine = AutonomousTaskEngine.__new__(AutonomousTaskEngine)
+    engine.kernel = SimpleNamespace(organs={"llm": SimpleNamespace(get_instance=lambda: llm)})
+    step = TaskStep(step_id="read", description="Check the sources", tool="web_search", args={},
+                    success_criterion="sources support the claim")
 
-    Treating "nothing came back" as success let unrelated or failure output
-    satisfy arbitrary success criteria. A verifier that produced no verdict
-    fails the step closed."""
-    llm = SimpleNamespace(think=AsyncCallRecorder(return_value=""))
-    kernel = SimpleNamespace(organs={"llm": SimpleNamespace(get_instance=lambda: llm)})
-    engine = AutonomousTaskEngine(kernel)
-    step = TaskStep(
-        step_id="s1",
-        description="Reason about the failure.",
-        tool="web_search",
-        args={"prompt": "debug"},
-        success_criterion="answer meets the planning objective",
-    )
-
-    result = await engine._verify_step(step, "Investigated the failure and listed next checks.")
-
-    assert result is False
-    llm.think.assert_awaited()
+    result = {"ok": True, "results": ["a source"]}
+    assert await engine._verify_step(step, result) is False
+    llm.think.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_task_engine_verifier_propagates_inference_admission_deferral():
-    from core.brain.llm import deferral_record
-
-    async def deferred_think(*_args, **_kwargs):
-        deferral_record.record_deferral(
-            origin="autonomous_task_engine",
-            reason="foreground_quiet_window",
-        )
-        return ""
-
+@pytest.mark.parametrize(("passed", "status", "verified"), [
+    (True, "success_verified", True),
+    (True, "success_unverified", False),
+    (False, "success_verified", False),
+])
+async def test_task_engine_accepts_only_a_verified_action_expectation(passed, status, verified):
     engine = AutonomousTaskEngine.__new__(AutonomousTaskEngine)
-    engine.kernel = SimpleNamespace(
-        organs={"llm": SimpleNamespace(get_instance=lambda: SimpleNamespace(think=deferred_think))}
-    )
-    step = TaskStep(
-        step_id="s1",
-        description="Verify grounded research",
-        tool="web_search",
-        args={"query": "consensus history"},
-        success_criterion="sources support the claim",
-    )
+    step = TaskStep(step_id="read", description="Check the sources", tool="web_search", args={},
+                    success_criterion="sources support the claim")
+    result = {"ok": True, "verified": True, "expectation_verdict": {"passed": passed, "status": status}}
 
-    deferral_record.reset_for_test()
-    try:
-        with pytest.raises(TaskExecutionDeferred, match="foreground_quiet_window"):
-            await engine._verify_step(step, {"ok": True, "results": ["source"]})
-    finally:
-        deferral_record.reset_for_test()
+    assert await engine._verify_step(step, result) is verified
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("recorded_hash", "effect_verified", "pending", "verified"), [
+    ("same", True, False, True),
+    ("other", True, False, False),
+    ("same", False, False, False),
+    ("same", True, True, False),
+    (None, True, False, False),
+])
+async def test_task_engine_checks_the_recorded_action_receipt(monkeypatch, recorded_hash, effect_verified, pending, verified):
+    receipt = SimpleNamespace(
+        action_id="step-action", request_digest="request", output_hash=recorded_hash,
+        effect_verified=effect_verified, welfare_transaction_completed=True, status="success_verified",
+    )
+    store = SimpleNamespace(get_receipt=lambda receipt_id: receipt if receipt_id == "action" and recorded_hash else None)
+    monkeypatch.setattr("core.runtime.post_action_receipt.get_post_action_receipt_store", lambda: store)
+    engine = AutonomousTaskEngine.__new__(AutonomousTaskEngine)
+    step = TaskStep(step_id="change", description="Apply the change", tool="example", args={},
+                    success_criterion="the change took effect")
+    result = {
+        "ok": True, "verified": True, "post_action_receipt_id": "action",
+        "post_action_output_hash": "same", "post_action_receipt_pending": pending,
+        "action_id": "step-action", "request_digest": "request",
+    }
+
+    assert await engine._verify_step(step, result) is verified
+
+
+@pytest.mark.asyncio
+async def test_task_engine_keeps_an_unreconciled_action_from_running_twice():
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._invoke_tool = AsyncCallRecorder(return_value={
+        "ok": False, "transport_succeeded": True, "manual_reconciliation_required": True,
+    })
+    engine._get_alternative_approach = AsyncCallRecorder(return_value={"value": "other"})
+    engine._persist_plan_state = lambda _plan: None
+    step = TaskStep(step_id="change", description="Apply the change", tool="example", args={},
+                    success_criterion="the change took effect")
+    plan = TaskPlan(plan_id="plan", goal="Change the setting", trace_id="trace", steps=[step])
+
+    await engine._execute_step_with_retry(step, plan)
+
+    assert step.status == StepStatus.FAILED
+    assert step.attempts == 1
+    engine._get_alternative_approach.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -869,7 +888,7 @@ async def test_task_engine_scheduler_retains_deferred_plan_for_resume():
 
 
 @pytest.mark.asyncio
-async def test_task_engine_verify_step_uses_deterministic_result_checks_before_llm():
+async def test_task_engine_checks_the_legacy_literal_result_contract():
     llm = SimpleNamespace(think=AsyncCallRecorder(return_value="NO"))
     engine = AutonomousTaskEngine.__new__(AutonomousTaskEngine)
     engine.kernel = SimpleNamespace(organs={"llm": SimpleNamespace(get_instance=lambda: llm)})
