@@ -523,15 +523,17 @@ async def _a_practice_game(name: str, app: str, setting: int) -> dict[str, Any] 
         logger.info("a practice game in %s came to nothing kept: ended %r, settings set %s", app, played.get("ended"),
                     settings)
         return None
-    # The game wrote her record as it ended: what it wrote is carried on from.
-    held = _written_now(name)
-    if held is None or _held(name, held) is None:
+    # The game wrote her record as it ended: what it wrote is carried on from. Read and written in a thread: this runs
+    # on her event loop, and LIVE 1 December 2026 the write fsynced there, which every task waited on.
+    held = await asyncio.to_thread(_written_now, name)
+    if held is None or await asyncio.to_thread(_held, name, held) is None:
         return None
     kept, rehearsal = _HELD["kept"], _HELD["rehearsal"]
     at = float(next(iter(settings.values())))
     said = came_from_a_game(rehearsal, at, points)
-    _keep_what_she_learned(kept.get("app") or name, kept["looks"], kept["rules"], rehearsal, kept.get("went_wrong"))
-    last = _the_board_she_last_played()
+    await asyncio.to_thread(_keep_what_she_learned, kept.get("app") or name, kept["looks"], kept["rules"], rehearsal,
+                            kept.get("went_wrong"))
+    last = await asyncio.to_thread(_the_board_she_last_played)
     if last is not None and last[0] == name:
         _HELD["written"] = last[1]
     logger.info("a practice game in %s at %s: %s%s", app, at, points, f"; the keep on trial: {said}" if said else "")
