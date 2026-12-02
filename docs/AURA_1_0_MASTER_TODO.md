@@ -9436,12 +9436,13 @@ needs her 27B free (her app down, or her app's own influence trials).
     cannot. No words are matched, and no table says which part takes which question. What comes of each is kept, and it
     says which parts are worth asking about what, and which tool to use.
   - A fact is looked up on the internet where she has it, then in her encyclopaedia, then in the rest of her mind, and
-    last with her model. Today `core/skills/web_search.py` asks the encyclopaedia first, and
-    `core/cognition/asking_her_sources.py` asks it, then her model, then the web.
+    last with her model. Ordinary source collection follows this order. The web-search skill falls back to the local
+    snapshot after web retrieval fails. The local-reference skill serves explicitly offline requests.
   - What one source says is set against others that do not come from it. Copies of a page are one source, and her model
     agreeing with itself is none. Where they differ, or one alone speaks, she says so.
-  - What can be worked out or tested is. What cannot is said to be untested. Her model may propose, is heard and scored,
-    and decides nothing.
+  - What can be worked out or tested is. What cannot is said to be untested. Model consultation provides contextual
+    words after independent sources and computation. Unresolved decisions receive source receipts outside the option
+    ledger.
   - Her body acts and her model speaks. A prose reply can take the place of a needed action. In her model's tool loops
     (`core/brain/llm/local_agent_client.py`, `core/brain/llm/mlx_client.py`) a call is read out of what her model wrote.
     So a tool runs only where her model writes the call, and writes it well, and an answer it writes instead can be the

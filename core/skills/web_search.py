@@ -274,27 +274,6 @@ class EnhancedWebSearchSkill(BaseSkill):
         source_reading = query_requires_source_reading(query)
         effective_deep = bool(deep or source_reading)
 
-        # Ask the local corpus BEFORE the network when the question is not
-        # time-sensitive.
-        #
-        # LIVE, 2026-08-10. Asked for a detail about Michael T. Wright's
-        # Antikythera planetarium model, she correctly decided to look it up and
-        # spent 23,145ms on a web search. The same fact is in the local corpus —
-        # 7,189,653 Wikipedia pages — which answers that class of query in
-        # 29-77ms. The corpus was already wired here, but only as a DEGRADED
-        # fallback for when the web is unreachable, so the fast, private, offline
-        # copy was consulted only after the slow path had already failed.
-        #
-        # For a dated-snapshot question that ordering is backwards on every
-        # axis: latency, privacy (no egress at all), and offline capability. The
-        # web stays first for anything the snapshot cannot know, which is what
-        # freshness_window_for_query already decides for the research pipeline —
-        # reused here rather than restated.
-        if not force_refresh and not source_reading:
-            local_first = await self._local_corpus_first_async(query, num_results)
-            if local_first is not None:
-                return self._finalize_result(query, local_first)
-
         logger.info(
             "WebSearch: '%s' (deep=%s, effective_deep=%s, retain=%s, force_refresh=%s)",
             query[:80],
@@ -425,62 +404,38 @@ class EnhancedWebSearchSkill(BaseSkill):
             domain="network_research",
             action=f"web_search:{query[:80]}",
         )
-        pipeline_error = ""
-        try:
-            result = await self.pipeline.search(
-                query,
-                num_results=num_results,
-                deep=effective_deep,
-                retain=retain,
-                context=context or {},
-                force_refresh=force_refresh,
-            )
-        except (RuntimeError, OSError, ValueError, TypeError, AttributeError, ImportError) as exc:
-            # A RAISING pipeline (missing backend, hard network failure) must
-            # reach the local-corpus fallback exactly like a returned
-            # failure — observed live: the exception path bypassed the
-            # fallback and the curiosity loop logged web_search FAILED with
-            # 6.5M offline documents sitting available.
-            record_degradation(
-                "web_search", exc, severity="warning",
-                action="pipeline raised; degrading to local corpus",
-            )
-            offline = await self._local_corpus_fallback_async(query, num_results)
-            if offline is not None:
-                pipeline_error = str(exc)[:200]
-                offline["web_error"] = pipeline_error
-                result = offline
-            else:
-                _tx.complete(outcome="failure", error=str(exc)[:200])
-                raise
-        _tx.complete(
-            outcome="partial" if pipeline_error else ("success" if result.get("ok") else "failure"),
-            error=pipeline_error or ("" if result.get("ok") else str(result.get("error") or "")[:200]),
-        )
-        if not result.get("ok") and force_refresh:
-            logger.info(
-                "WebSearch forced refresh failed for '%s'; retrying with retained-artifact fallback.",
-                query[:80],
-            )
-            result = await self.pipeline.search(
-                query,
-                num_results=num_results,
-                deep=effective_deep,
-                retain=retain,
-                context=context or {},
-                force_refresh=False,
-            )
-        if not result.get("ok"):
-            # Web unreachable/failed: answer from the local knowledge corpus
-            # (6.5M offline reference docs) instead of returning empty-handed.
-            # Provenance is explicit — a dated snapshot, never passed off as
-            # live web results.
-            offline = await self._local_corpus_fallback_async(query, num_results)
-            if offline is not None:
-                offline["web_error"] = str(
-                    result.get("error") or result.get("message") or "web search failed"
+        result: dict[str, Any] = {}
+        failure: Exception | None = None
+        for refresh in (True, False) if force_refresh else (False,):
+            try:
+                result = await self.pipeline.search(
+                    query,
+                    num_results=num_results,
+                    deep=effective_deep,
+                    retain=retain,
+                    context=context or {},
+                    force_refresh=refresh,
                 )
-                result = offline
+                failure = None
+            except asyncio.CancelledError:
+                _tx.complete(outcome="failure", error="web search cancelled")
+                raise
+            except (RuntimeError, OSError, ValueError, TypeError, AttributeError, ImportError) as exc:
+                record_degradation(
+                    "web_search", exc, severity="warning",
+                    action="continued after a failed web retrieval attempt",
+                )
+                result, failure = {"ok": False, "error": str(exc)[:200]}, exc
+            if result.get("ok"):
+                break
+        error = "" if result.get("ok") else str(result.get("error") or result.get("message") or "web search failed")[:200]
+        _tx.complete(outcome="failure" if error else "success", error=error)
+        if error:
+            offline = await self._local_corpus_fallback_async(query, num_results)
+            if offline is not None:
+                result = {**offline, "web_error": error}
+            elif failure is not None:
+                raise failure
         result = self._finalize_result(query, result)
         try:
             from core.advanced_cognition import ExternalEvidenceDeliberator
@@ -507,63 +462,6 @@ class EnhancedWebSearchSkill(BaseSkill):
         except (ImportError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
             record_degradation("web_search", exc, severity="warning", action="continued without evidence deliberation receipts")
         return result
-
-    @classmethod
-    def _local_corpus_first(
-        cls, query: str, num_results: int
-    ) -> dict[str, Any] | None:
-        """Answer from the offline corpus when the web cannot know better.
-
-        Returns None — and the caller proceeds to the network unchanged —
-        whenever the corpus is absent, has no match, or the question is
-        time-sensitive. Provenance is stated explicitly: a snapshot answer must
-        never be presentable as live web evidence, which is a mistake this
-        runtime has already made out loud ("I checked live web evidence" over a
-        result that was not live).
-        """
-        if cls._query_wants_current_information(query):
-            return None
-        answered = cls._local_corpus_fallback(query, num_results)
-        if answered is None:
-            return None
-        answered["offline_fallback"] = False
-        answered["offline_preferred"] = True
-        answered["summary"] = (
-            "Answered from the local offline reference corpus (dated snapshot, "
-            "no network used). Ask again with force_refresh for live sources."
-        )
-        return answered
-
-    @classmethod
-    async def _local_corpus_first_async(
-        cls, query: str, num_results: int
-    ) -> dict[str, Any] | None:
-        """Run the complete SQLite-backed preference probe off the event loop."""
-        return await asyncio.to_thread(cls._local_corpus_first, query, num_results)
-
-    @staticmethod
-    def _query_wants_current_information(query: str) -> bool:
-        """True when a dated snapshot is the wrong source for this question.
-
-        Delegates to the research pipeline's own freshness policy so there is
-        one definition of "this needs to be current" in the runtime rather than
-        a second list that drifts from the first.
-        """
-        try:
-            from core.search.research_pipeline import (
-                _query_is_current,
-                freshness_window_for_query,
-            )
-        except (ImportError, AttributeError):
-            # Unknown freshness means the network is the safe answer.
-            return True
-        try:
-            if bool(_query_is_current(query)):
-                return True
-            # A short retention window is the pipeline saying this decays fast.
-            return int(freshness_window_for_query(query)) < 24 * 60 * 60
-        except (RuntimeError, TypeError, ValueError):
-            return True
 
     @staticmethod
     def _local_corpus_fallback(query: str, num_results: int) -> dict[str, Any] | None:
@@ -627,7 +525,7 @@ class EnhancedWebSearchSkill(BaseSkill):
     async def _local_corpus_fallback_async(
         cls, query: str, num_results: int
     ) -> dict[str, Any] | None:
-        """Run fallback retrieval off-loop on success, miss, and timeout paths."""
+        """Retrieve snapshot evidence off the event loop."""
         return await asyncio.to_thread(
             cls._local_corpus_fallback,
             query,

@@ -122,27 +122,21 @@ class TestWebSearchOfflineFallback:
         assert out["web_error"] == "network unreachable"
         assert out["results"][0]["title"].startswith("Hafele")
 
-    def test_timeless_query_never_reaches_the_web(self, tmp_path, monkeypatch):
-        """The corpus answers a dated-snapshot question without egress.
-
-        Live 2026-08-10: a question the corpus holds cost 23,145ms over the
-        network because the corpus was only consulted after the web failed.
-        """
+    def test_dated_query_uses_available_web_evidence_before_snapshot(self, tmp_path, monkeypatch):
         import core.knowledge.local_corpus as corpus_mod
         from core.skills.web_search import EnhancedWebSearchSkill
 
         monkeypatch.setattr(corpus_mod, "_store", _seeded_store(tmp_path))
         skill = EnhancedWebSearchSkill()
-        skill.pipeline.search = AsyncMock(
-            side_effect=AssertionError("the network was reached for a timeless query")
-        )
-
+        skill.pipeline.search = AsyncMock(return_value={
+            "ok": True,
+            "results": [{"title": "Timekeeping", "url": "https://example.org/timekeeping"}],
+        })
         out = asyncio.run(skill.execute({"query": "atomic clocks time dilation"}, {}))
 
+        skill.pipeline.search.assert_awaited_once()
         assert out["ok"] is True
-        assert out["provenance"] == "local_corpus"
-        assert out["offline_preferred"] is True
-        assert out["offline_fallback"] is False
+        assert out["sources"][0]["url"] == "https://example.org/timekeeping"
         assert "web_error" not in out
 
     def test_force_refresh_still_reaches_the_web(self, tmp_path, monkeypatch):

@@ -299,7 +299,7 @@ class TestLocalCorpusExistenceGuard:
         loop_thread = threading.get_ident()
         observed_thread: list[int] = []
 
-        def local_first(_query, _limit):
+        def local_fallback(_query, _limit):
             observed_thread.append(threading.get_ident())
             return {
                 "ok": True,
@@ -307,15 +307,11 @@ class TestLocalCorpusExistenceGuard:
                 "results": [{"title": "Solaris", "source": "wikipedia"}],
             }
 
-        monkeypatch.setattr(
-            "core.skills.web_search.query_requires_source_reading",
-            lambda _query: False,
-        )
-        monkeypatch.setattr(
-            EnhancedWebSearchSkill,
-            "_local_corpus_first",
-            staticmethod(local_first),
-        )
+        async def web_unavailable(*args, **kwargs):
+            return {"ok": False, "error": "offline"}
+
+        monkeypatch.setattr(skill.pipeline, "search", web_unavailable)
+        monkeypatch.setattr(EnhancedWebSearchSkill, "_local_corpus_fallback", staticmethod(local_fallback))
         result = await skill.execute({"query": "Who wrote Solaris?"}, context={})
 
         assert result["ok"] is True
