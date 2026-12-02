@@ -6265,6 +6265,30 @@
       "scope": "<module>._write_down"
     },
     {
+      "callee": "<file_write_gateway>.delete_file",
+      "canonical_owner": false,
+      "category": "file_write_gateway",
+      "count": 1,
+      "path": "core/runtime/what_she_learned.py",
+      "scope": "<module>._written_whole"
+    },
+    {
+      "callee": "<file_write_gateway>.ensure_directory",
+      "canonical_owner": false,
+      "category": "file_write_gateway",
+      "count": 1,
+      "path": "core/runtime/what_she_learned.py",
+      "scope": "<module>._written_whole"
+    },
+    {
+      "callee": "<file_write_gateway>.write_bytes_batch",
+      "canonical_owner": false,
+      "category": "file_write_gateway",
+      "count": 1,
+      "path": "core/runtime/what_she_learned.py",
+      "scope": "<module>._written_whole"
+    },
+    {
       "callee": "core.runtime.file_write_gateway.get_file_write_gateway().delete_file",
       "canonical_owner": false,
       "category": "file_write_gateway",
@@ -17754,6 +17778,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "a5a85dda08719322e73d4c1b8a5167d7bb7c7b00532bc7f1d73b0214c85c7d02",
+  "inventory_sha256": "5698a87a00d2034035107efd0e5b0bb55d463b442c9b0b4f32d25259596c00a8",
   "schema_version": 1
 }
