@@ -134,3 +134,14 @@ def test_a_topic_is_what_the_context_speaks_of_that_she_believes_something_of(tm
     assert picked == "sleep"                        # the Moon is named first, and she believes nothing of it
     monkeypatch.setattr(relevance, "assess_evidence_alignments", lambda topic, said: [SimpleNamespace(relevant=False)] * len(said))
     assert asyncio.run(engine._pick_topic("Last night the Moon was bright.")) is None
+
+
+def test_what_she_cares_about_is_touched_by_what_a_reading_means_not_by_its_words(monkeypatch):
+    import core.cognition.evidence_relevance as relevance
+    from core.knowledge.source_comprehension import SourceComprehension, reading_disposition
+
+    monkeypatch.setattr(relevance, "assess_evidence_alignments",
+                        lambda claim, said: [SimpleNamespace(relevant="somewhere to live" in one) for one in said])
+    record = SourceComprehension(claim="Rents in the city rose by a third.", stance="extends")
+    grounds = reading_disposition(record, values=["people having somewhere to live", "music"]).grounds
+    assert "It touches something I care about: people having somewhere to live." in grounds

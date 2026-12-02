@@ -576,11 +576,17 @@ def reading_disposition(
             "than as a finding."
         )
 
-    for value in list(values or [])[:3]:
-        text = str(value or "").strip()
-        if text and _content_terms(text) & _content_terms(record.claim):
-            grounds.append(f"It touches something I care about: {text[:120]}.")
-            break
+    # Whether it bears on something she cares about, by meaning (core/cognition/evidence_relevance.py), where shared
+    # words decided it: "the cost of rent" and "people having somewhere to live" share none.
+    cared = [str(value or "").strip() for value in list(values or [])[:3] if str(value or "").strip()]
+    if cared and record.claim:
+        from core.cognition.evidence_relevance import assess_evidence_alignments
+
+        bearing = assess_evidence_alignments(record.claim, cared)
+        touched = next((value for value, alignment in zip(cared, bearing, strict=False)
+                        if getattr(alignment, "relevant", False)), "")
+        if touched:
+            grounds.append(f"It touches something I care about: {touched[:120]}.")
 
     invitation = {
         "disagree": "I'd rather argue about this than agree — where do you land?",
