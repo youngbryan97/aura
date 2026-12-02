@@ -43,8 +43,10 @@ def _her_loops_answer_is_read_as_any_reply_is(client: Any, answer: str, asked: s
     keep({**(client.get_last_surface_control_receipt() or {}), **reading, "generation_stop_reason": str(stopped or "")})
 
 
-async def _call_the_one(name: str, text: str, loop_context: dict[str, Any]) -> dict[str, Any]:
-    """Run the one capability asked for, through the same refusal and dispatch as a model's call to it."""
+async def _call_the_one(
+    name: str, text: str, loop_context: dict[str, Any], *, arguments: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Dispatch one capability through the authority check using its bound inputs."""
     import uuid
 
     from core.brain.llm.mlx_client import (
@@ -56,13 +58,14 @@ async def _call_the_one(name: str, text: str, loop_context: dict[str, Any]) -> d
 
     engine = ServiceContainer.get("capability_engine", default=None)
     call_id = f"call_{uuid.uuid4().hex[:12]}"
+    args = dict(arguments or {})
     raw: Any = {"ok": False, "error": f"{name} is unavailable"}
-    refusal = _refuse_action_beyond_authority(engine, name, {}, loop_context)
+    refusal = _refuse_action_beyond_authority(engine, name, args, loop_context)
     if refusal:
         raw = refusal
     elif engine is not None:
         raw = await engine.execute(
-            name, {}, _agent_execution_context(loop_context, objective=text, tool_name=name, tool_call_id=call_id, model_path="")
+            name, args, _agent_execution_context(loop_context, objective=text, tool_name=name, tool_call_id=call_id, model_path="")
         )
     ok = bool(isinstance(raw, dict) and raw.get("ok", True))
     # What the capability says, refused, failed or done, goes back as her call's result, and the reply is hers to
@@ -80,7 +83,7 @@ async def _call_the_one(name: str, text: str, loop_context: dict[str, Any]) -> d
     return {
         "content": "",
         "tool_calls": [{
-            "id": call_id, "tool": name, "args": {}, "ok": ok,
+            "id": call_id, "tool": name, "args": args, "ok": ok,
             "result": _serialize_tool_result_for_model(name, raw),
         }],
     }
@@ -291,22 +294,23 @@ class _BuildsTheLivingContext:
         if one is not None and one in capabilities_run_this_turn():
             logger.info("Tool handoff skipped: %s already ran this turn.", one)
             return None
-        # Called on the request alone, so only when its own schema admits a
-        # call with no arguments. LIVE 2026-10-28: file_operation, which needs
-        # an action and a path, was called with none; the authority check
-        # could not name the action, ranked it at the skill's worst scope and
-        # refused a write to a file the person had named. Offered instead, the
-        # model writes the arguments and the loop checks them.
+        arguments: dict[str, Any] = {}
         if one is not None:
             from core.brain.llm.mlx_client import _tool_arguments_schema_error
+            from core.cognition.invoking_herself import bind_skill_arguments
+            from core.container import ServiceContainer
 
-            needs = _tool_arguments_schema_error(tools.get(one), {})
+            engine = ServiceContainer.get("capability_engine", default=None)
+            meta = (getattr(engine, "skills", None) or {}).get(one)
+            if meta is not None:
+                arguments = bind_skill_arguments(meta, inquiry=text) or {}
+            needs = _tool_arguments_schema_error(tools.get(one), arguments)
             if needs:
-                logger.info("Tool handoff: %s offered, not called on the request alone (%s).", one, needs)
+                logger.info("Tool handoff: %s still needs inputs (%s).", one, needs)
                 one = None
         if one is not None:
             return await _await_while_it_is_working(
-                _call_the_one(one, text, loop_context),
+                _call_the_one(one, text, loop_context, arguments=arguments),
                 budget_s=_tool_loop_budget(timeout_s, _answer_reserve_seconds(client, len(str(text or "")))),
                 user_facing=True,
                 person_is_waiting=True,
@@ -584,7 +588,7 @@ class _BuildsTheLivingContext:
             # veto on code_repl.
             ceiling, allowed_scopes = requested_effect_ceiling(text)
 
-            required, ceiling, allowed_scopes = await her_reading(text, derive_capability_set(text), ceiling, allowed_scopes, client=client)
+            required, ceiling, allowed_scopes = await her_reading(text, derive_capability_set(text), ceiling, allowed_scopes)
             if not required:
                 # Said, so a request that should have reached a capability and
                 # was answered in words can be traced: LIVE 2026-10-05 a repair

@@ -20,6 +20,7 @@ ordinary generation alone.
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -420,7 +421,7 @@ def test_the_capability_plainly_asked_for_is_called_once_a_turn(gate, monkeypatc
     back mended, and a later pass reading the same request called it twice more."""
     called: list[str] = []
 
-    async def _call(name, text, loop_context):
+    async def _call(name, text, loop_context, *, arguments):
         called.append(name)
         return {"content": "mended", "tool_calls": []}
 
@@ -461,3 +462,37 @@ def test_a_capability_called_on_the_request_leaves_the_reply_to_her(gate, monkey
     assert client.calls == [], "the capability was called on the request, not offered to a loop"
     assert receipts and receipts[0]["tool"] == "system_proprioception"
     assert "Processor 9.7%" in receipts[0]["observed_content"]
+
+
+def test_a_declared_local_inquiry_binds_before_generation(gate, monkeypatch):
+    from core.skills.local_reference import LocalReferenceInput
+
+    tool = "local_reference_search"
+    inquiry = "Look up why the Moon has phases in your local library."
+    meta = SimpleNamespace(input_model=LocalReferenceInput, effect_scope="read_only", enabled=True)
+    authorized = []
+    executed = []
+
+    async def execute(name, args, context):
+        executed.append((name, args))
+        return {"ok": True, "summary": "The visible lit fraction changes as the Moon orbits."}
+
+    def check(engine, name, args, context):
+        authorized.append((name, args))
+
+    engine = SimpleNamespace(skills={tool: meta}, execute=execute)
+    monkeypatch.setattr("core.container.ServiceContainer.get", lambda *a, **k: engine)
+    monkeypatch.setattr("core.brain.llm.mlx_client._refuse_action_beyond_authority", check)
+    monkeypatch.setattr("core.brain.requests_by_meaning.served", lambda *a: None)
+    monkeypatch.setattr("core.phases.response_contract.derive_capability_set", lambda *a, **k: [tool])
+    monkeypatch.setattr(
+        "core.brain.llm.runtime_wiring.build_agentic_tool_map",
+        lambda *a, **k: {tool: {"name": tool, "parameters": LocalReferenceInput.model_json_schema()}},
+    )
+    monkeypatch.setattr("core.brain.inference_gate_living_context.the_one_asked_for", lambda *a: tool)
+    monkeypatch.setattr("core.brain.inference_gate_living_context.capabilities_run_this_turn", frozenset)
+    client = _Client({"content": "", "tool_calls": []})
+
+    _answer(gate, client, inquiry)
+    assert authorized == executed == [(tool, {"query": inquiry, "limit": 5})]
+    assert client.calls == []

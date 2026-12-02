@@ -30,7 +30,6 @@ def catalogue(monkeypatch):
     original = ServiceContainer.get
     monkeypatch.setattr(ServiceContainer, "get",
                         lambda name, default=None: fake if name == "capability_engine" else original(name, default=default))
-    monkeypatch.setattr("core.intent.capability_selection.the_one_asked_for", lambda text, offered: next(iter(offered)))
     return skills
 
 
@@ -42,7 +41,7 @@ def test_where_the_meaning_clearly_asks_for_another_capability_that_one_is_offer
     from core.brain.her_reading_of_a_request import her_reading
 
     _meaning_says(monkeypatch, "local_reference_search")
-    required, _ceiling, _ = asyncio.run(her_reading(LIVE, ["code_repl"], "sandboxed_compute", frozenset()))
+    required, _ceiling, _ = asyncio.run(her_reading(LIVE, ["code_repl"], "sandboxed_compute", frozenset({"read_only"})))
     assert required[0] == "local_reference_search", required
 
 
@@ -72,15 +71,9 @@ def test_work_on_code_keeps_the_runner_its_words_found(catalogue, monkeypatch, w
 
     catalogue["file_operation"] = SimpleNamespace(description="Read, write and list files on disk.", enabled=True,
                                                   trigger_patterns=[])
-    monkeypatch.setattr("core.intent.capability_selection.the_one_asked_for", lambda text, offered: None)
-    monkeypatch.setattr("core.together.taking_it_up.asked_to_do_something", _yes)
     monkeypatch.setattr(asks_for_code_work, "asks_for_code_work", lambda text: work_on_code)
     _meaning_says(monkeypatch, "file_operation")
     required, _ceiling, _ = asyncio.run(her_reading(ASKED_TO_RUN, ["file_operation", "code_repl", "build_document"],
-                                                    "sandboxed_compute", frozenset()))
+                                                    "sandboxed_compute", frozenset({"state_mutation", "sandboxed_compute"})))
     assert required == offered
-
-
-async def _yes(_text):
-    return True
 

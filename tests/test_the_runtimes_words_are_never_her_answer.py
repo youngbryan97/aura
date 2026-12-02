@@ -113,7 +113,7 @@ def test_what_a_capability_produced_reaches_her_as_her_call_not_as_her_words(mon
 
 
 def _one_capability(monkeypatch, name: str, definition: dict[str, Any], called: list[str]) -> None:
-    async def _call(one, text, loop_context):
+    async def _call(one, text, loop_context, *, arguments):
         called.append(one)
         return {"content": "mended", "tool_calls": [{"tool": one, "ok": True, "result": "mended"}]}
 

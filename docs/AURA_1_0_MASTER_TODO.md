@@ -9477,6 +9477,11 @@ needs her 27B free (her app down, or her app's own influence trials).
     query from a completed search with no matches. A browser fetch without verified results leaves web coverage open.
     Open choices require positive support for the selected option. An answer that uses the model as a fallback
     retains that provenance and has no vote, including when the same faculty can answer independently in other turns.
+    Foreground capability selection uses the request's grammatical acts and the capability index. The effect scope
+    comes from the caller's turn contract. A local inquiry uses the same declared input projection as a mid-task inquiry.
+    Foreground tools without a native input binding can still reach the model's tool loop.
+  - Replayed the guide filters against the 90 saved guides. Stances moved from 38 correct and 27 incorrect to 35
+    correct and 17 incorrect. The broader guide rewrite remains off the serving path pending a better comparison.
   - The natural-language input binder remains an offline experiment. The 32 requests first held out from development
     yielded 11 exact bindings, 18 incomplete and 3 wrong. A rerun after integration changes yielded 9 exact,
     20 incomplete and 3 wrong. A copy request still reversed its paths. The next comparison needs a fresh set and

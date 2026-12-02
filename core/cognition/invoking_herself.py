@@ -38,7 +38,8 @@ from pydantic import BaseModel, ValidationError
 
 logger = logging.getLogger("Aura.Cognition.InvokingHerself")
 
-__all__ = ["KIND", "AWay", "Concern", "Invoked", "a_way_she_can", "came_of", "came_to_before", "considered", "her_ways", "invoked"]
+__all__ = ["KIND", "AWay", "Concern", "Invoked", "a_way_she_can", "bind_skill_arguments", "came_of", "came_to_before",
+           "considered", "her_ways", "invoked"]
 
 #: The kind of decision turning to a part of herself is, as her whole mind is asked it.
 KIND = "what in her addresses what she is thinking about"
@@ -236,9 +237,14 @@ def form_of(meta: Any) -> type[BaseModel] | None:
 
 
 def _bound_skill(name: str, meta: Any, concern: Concern) -> dict[str, Any] | None:
+    return bind_skill_arguments(meta, given=concern.skill_arguments.get(name), inquiry=concern.inquiry)
+
+
+def bind_skill_arguments(
+    meta: Any, *, given: Mapping[str, Any] | None = None, inquiry: str = "",
+) -> dict[str, Any] | None:
     """Resolve only declared arguments with a caller-owned source."""
     form = form_of(meta)
-    given = concern.skill_arguments.get(name)
     if form is None:
         schema = getattr(meta, "schema_def", {})
         no_inputs = (
@@ -253,7 +259,7 @@ def _bound_skill(name: str, meta: Any, concern: Concern) -> dict[str, Any] | Non
     elif not form.model_fields:
         values = {}
     else:
-        values = _project_inquiry(form, meta, concern)
+        values = _project_inquiry(form, meta, inquiry)
         if values is None:
             return None
     try:
@@ -265,14 +271,14 @@ def _bound_skill(name: str, meta: Any, concern: Concern) -> dict[str, Any] | Non
     return bound
 
 
-def _project_inquiry(form: type[BaseModel], meta: Any, concern: Concern) -> dict[str, str] | None:
-    if not concern.inquiry.strip() or getattr(meta, "effect_scope", "") != "read_only":
+def _project_inquiry(form: type[BaseModel], meta: Any, inquiry: str) -> dict[str, str] | None:
+    if not inquiry.strip() or getattr(meta, "effect_scope", "") != "read_only":
         return None
     fields = [name for name, info in form.model_fields.items()
               if isinstance(info.json_schema_extra, dict) and info.json_schema_extra.get("aura_evidence") == "local_inquiry"]
     if len(fields) != 1:
         return None
-    return {fields[0]: concern.inquiry}
+    return {fields[0]: inquiry}
 
 
 def _a_skill(name: str) -> Callable[[Concern], Awaitable[Any]]:
