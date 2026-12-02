@@ -7,7 +7,6 @@ import pytest
 from core.agency.autonomous_task_engine import (
     AutonomousTaskEngine,
     StepStatus,
-    TaskExecutionDeferred,
     TaskPlan,
     TaskStep,
 )
@@ -439,8 +438,8 @@ async def test_task_engine_resolves_prior_tool_results_into_later_step_args():
 
 
 @pytest.mark.asyncio
-async def test_task_engine_empty_result_synthesis_falls_back_to_completed_summary():
-    llm = SimpleNamespace(think=AsyncCallRecorder(return_value=""))
+async def test_task_engine_reports_the_recorded_completion():
+    llm = SimpleNamespace(think=AsyncCallRecorder(return_value="No work was done."))
     engine = AutonomousTaskEngine.__new__(AutonomousTaskEngine)
     engine.kernel = SimpleNamespace(organs={"llm": SimpleNamespace(get_instance=lambda: llm)})
 
@@ -465,8 +464,29 @@ async def test_task_engine_empty_result_synthesis_falls_back_to_completed_summar
     result = await AutonomousTaskEngine._synthesize_result(engine, plan, duration=0.0)
 
     assert result.succeeded is True
-    assert result.summary.startswith("Completed 1/1 steps toward")
-    assert result.summary != "Task failed"
+    assert result.summary.startswith("Verified 1/1 steps toward")
+    assert "Remembered" in result.summary
+    llm.think.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("status", "verified"), [
+    (StepStatus.SKIPPED, False),
+    (StepStatus.PENDING, False),
+    (StepStatus.SUCCEEDED, False),
+])
+async def test_task_engine_cannot_report_an_unverified_step_as_completion(status, verified):
+    engine = AutonomousTaskEngine.__new__(AutonomousTaskEngine)
+    step = TaskStep(
+        step_id="work", description="Apply the change", tool="example", args={},
+        success_criterion="the change took effect", status=status, verified=verified, raw_result="Work is complete.",
+    )
+    plan = TaskPlan(plan_id="plan", goal="Change the setting", trace_id="trace", steps=[step])
+
+    result = await engine._synthesize_result(plan, duration=0.0)
+
+    assert not result.succeeded and not result.evidence
+    assert result.summary.startswith("Verified 0/1")
 
 
 @pytest.mark.asyncio
@@ -1310,9 +1330,16 @@ async def test_shadow_dispatch_uses_the_local_executor_declaration(tmp_path):
     undeclared = AsyncCallRecorder(return_value="unexpected effect")
     engine.register_tool("read_measurement", undeclared)
 
-    await engine._invoke_tool("read_measurement", {}, is_shadow=True)
+    simulated = await engine._invoke_tool("read_measurement", {}, is_shadow=True)
 
     undeclared.assert_not_awaited()
+    assert simulated["simulated"] is True and simulated["effect_verified"] is False
+    step = TaskStep(step_id="simulated", description="Read the measurement", tool="read_measurement", args={},
+                    success_criterion="non-empty")
+    plan = TaskPlan(plan_id="plan", goal="Read the measurement", trace_id="trace", steps=[step], is_shadow=True)
+    await engine._execute_step_with_retry(step, plan)
+    assert step.status == StepStatus.SKIPPED and not step.verified
+    assert not (await engine._synthesize_result(plan, duration=0.0)).succeeded
     note = tmp_path / "note.txt"
     note.write_text("observed value", encoding="utf-8")
     assert await engine._invoke_tool("read_file", {"path": str(note)}, is_shadow=True) == "observed value"

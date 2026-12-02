@@ -395,21 +395,6 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         "sovereign_vision",
         "sovereign_terminal",
     )
-    COMPLETION_HEDGE_MARKERS = (
-        "i attempted",
-        "i tried",
-        "i meant to",
-        "i intended to",
-        "i wasn't able to",
-        "i was not able to",
-        "i could not",
-        "i couldn't",
-        "did not complete",
-        "not complete",
-        "not completed",
-        "not finish",
-        "still running",
-    )
     LEARNING_BUNDLE_INTRO_MARKERS = (
         "i have some suggestions",
         "places to start",
@@ -732,7 +717,13 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             )
             if not read_only:
                 logger.info("TaskEngine: [SHADOW MODE] Simulating execution of '%s'", tool_name)
-                return f"[SHADOW_SUCCESS] Simulated {tool_name} with args {args}"
+                return {
+                    "ok": False,
+                    "simulated": True,
+                    "effect_verified": False,
+                    "retry_safe": False,
+                    "error": "shadow mode skipped this action",
+                }
 
         if tool_fn is not None:
             # Her model writes a step's details. Who asked for the step, and under what, is never one of them.
@@ -1822,10 +1813,6 @@ The plan is a JSON array of steps:
 
         return the_app_asked_for(goal)
 
-    def _summary_hedges_completion(self, summary: str) -> bool:
-        lowered = str(summary or "").lower()
-        return any(marker in lowered for marker in self.COMPLETION_HEDGE_MARKERS)
-
     def _compact_tool_result(self, result: Any) -> str:
         if result is None:
             return ""
@@ -2166,6 +2153,13 @@ The plan is a JSON array of steps:
 
                 step.raw_result = self._compact_tool_result(raw_result)
                 step.result_summary = step.raw_result
+                if isinstance(raw_result, Mapping) and raw_result.get("simulated") is True:
+                    step.status = StepStatus.SKIPPED
+                    step.verified = False
+                    step.error = "shadow mode skipped this action"
+                    step.completed_at = time.time()
+                    self._persist_plan_state(plan)
+                    return
 
                 # Verify the step succeeded
                 self._record_coding_execution(
@@ -2391,6 +2385,8 @@ The plan is a JSON array of steps:
         """Check the result against the execution evidence for this step."""
         if not result:
             return False
+        if isinstance(result, str) and result.startswith(_NOT_AN_ANSWER):
+            return False
 
         # A tool result that ANNOUNCES its own failure (even as a plain
         # string like "Search failed") never satisfies a success criterion,
@@ -2602,100 +2598,38 @@ The plan is a JSON array of steps:
     # ── Result synthesis ──────────────────────────────────────────────────────
 
     async def _synthesize_result(self, plan: TaskPlan, duration: float) -> TaskResult:
-        """Use LLM to synthesize a natural language summary of what was accomplished."""
+        """Report the work recorded by the task engine."""
         plan.completed_at = time.time()
-        succeeded_steps = plan.succeeded_steps  # Initialize succeeded_steps here
-        # "succeeded" requires EVERY step to have actually succeeded — a plan
-        # with skipped, pending, or safety-aborted steps is at most "partial",
-        # and a plan already marked failed/aborted keeps that verdict.
-        if plan.status in ("failed", "aborted", "rejected"):
-            pass  # a terminal failure verdict is never upgraded by synthesis
-        elif plan.all_succeeded and not plan.any_failed:
-            plan.status = "succeeded"
-        else:
-            plan.status = "partial"
+        verified_steps = [
+            step for step in plan.succeeded_steps
+            if step.verified and step.raw_result and _NOT_AN_ANSWER not in str(step.raw_result)
+        ]
+        total = len(plan.steps)
+        completed = len(verified_steps)
+        if plan.status not in {"failed", "aborted", "rejected"}:
+            if total and completed == total:
+                plan.status = "succeeded"
+            else:
+                plan.status = "partial" if completed else "failed"
 
-        # What the steps found out, which is not the same as what they did.
-        #
-        # A step whose result is the deterministic scaffold has not found
-        # anything: the lane returned nothing and a description of how to work
-        # was written in its place. Reported as "Key finding" it reads as a
-        # discovery, and it is the one thing in the record guaranteed to be
-        # true of every task equally.
-        evidence = []
-        scaffolded = 0
-        for step in succeeded_steps:
-            if not step.raw_result:
-                continue
-            result_str = str(step.raw_result)[:200]
-            if _NOT_AN_ANSWER in str(step.raw_result):
-                scaffolded += 1
-                continue
-            evidence.append(f"[{step.description[:40]}]: {result_str}")
-
-        # LLM synthesis
-        try:
-            llm = self.kernel.organs["llm"].get_instance()
-            steps_summary = "\n".join(
-                f"  {'✓' if s.status == StepStatus.SUCCEEDED else '✗'} {s.description}"
-                for s in plan.steps
-            )
-            findings = "\n".join(evidence[:5])
-            prompt = (
-                f"Summarize what was accomplished for this goal.\n\n"
-                f"Goal: {plan.goal}\n"
-                f"Steps executed:\n{steps_summary}\n\n"
-                f"Key findings:\n{findings}\n\n"
-                f"Write a concise, first-person summary of what was done and what was found. "
-                f"Be specific. If steps failed, acknowledge it honestly. 3-5 sentences max."
-            )
-            summary = await asyncio.wait_for(
-                llm.think(
-                    prompt,
-                    origin="autonomous_task_engine",
-                    is_background=True,
-                    prefer_tier="tertiary",
-                    allow_cloud_fallback=False,
-                ),
-                timeout=20.0,
-            )
-            if not str(summary or "").strip():
-                raise ValueError("LLM returned empty response for result synthesis")
-            plan.final_result = str(summary).strip()
-        except asyncio.CancelledError:
-            raise
-        except (RuntimeError, TimeoutError, AttributeError, ValueError):
-            n_done = len(succeeded_steps)
-            n_total = len(plan.steps)
-            summary = f"Completed {n_done}/{n_total} steps toward '{plan.goal}'. " + (
-                f"Key finding: {evidence[0]}"
-                if evidence
-                else (
-                    f"No finding: {scaffolded} step(s) got nothing back from the "
-                    "reasoning lane and fell through to a method rather than an "
-                    "answer."
-                    if scaffolded
-                    else "Nothing was found."
-                )
-            )
-            plan.final_result = summary
-
-        succeeded = not plan.any_failed
-        if self._requires_grounded_action(
-            plan.goal, plan.context
-        ) and self._summary_hedges_completion(plan.final_result or summary):
-            succeeded = False
-
+        evidence = [f"[{step.description[:40]}] {str(step.raw_result)[:200]}" for step in verified_steps]
+        summary = f"Verified {completed}/{total} steps toward '{plan.goal}'."
+        if evidence:
+            summary = f"{summary} {evidence[0]}"
+        if plan.status != "succeeded":
+            reason = next((step.error for step in plan.steps if step.error), None)
+            summary = f"{summary} {reason or f'The goal ended with status {plan.status}.'}"
+        plan.final_result = summary
         return TaskResult(
             plan_id=plan.plan_id,
             goal=plan.goal,
-            succeeded=succeeded,
-            summary=plan.final_result or "Task failed",
+            succeeded=plan.status == "succeeded",
+            summary=summary,
             trace_id=plan.trace_id,
-            steps_completed=len(plan.succeeded_steps),
-            steps_total=len(plan.steps),
+            steps_completed=completed,
+            steps_total=total,
             evidence=evidence[:6],
-            duration_s=time.time() - plan.created_at,
+            duration_s=duration,
         )
 
     # ── State integration ─────────────────────────────────────────────────────

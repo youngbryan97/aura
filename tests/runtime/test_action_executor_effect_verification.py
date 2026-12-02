@@ -150,6 +150,8 @@ async def test_desktop_transport_success_is_not_completion_without_observed_effe
     action_runtime: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from core.agency.autonomous_task_engine import AutonomousTaskEngine, TaskStep
+
     executor, _fake_will, store = action_runtime
 
     class Gateway:
@@ -172,6 +174,11 @@ async def test_desktop_transport_success_is_not_completion_without_observed_effe
     assert result["retry_safe"] is False
     receipt = store.get_receipt(result["post_action_receipt_id"])
     assert receipt is not None and receipt.actual_outcome == "partial"
+    monkeypatch.setattr("core.runtime.post_action_receipt.get_post_action_receipt_store", lambda: store)
+    engine = AutonomousTaskEngine.__new__(AutonomousTaskEngine)
+    step = TaskStep(step_id="focus", description="Focus the window", tool="computer_use", args={},
+                    success_criterion="the requested window is in front")
+    assert not await engine._verify_step(step, {**result, "ok": True, "verified": True})
 
 
 @pytest.mark.asyncio
