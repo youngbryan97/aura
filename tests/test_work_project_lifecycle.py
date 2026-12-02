@@ -1,0 +1,124 @@
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+import pytest
+
+from core.understanding import project_lifecycle as projects
+from core.understanding.requests_of_her import MET, WORKING, RequestsOfHer
+from interface.routes import work
+
+
+@pytest.fixture
+def ledger(tmp_path, monkeypatch):
+    root = tmp_path / "experiments"
+    held = RequestsOfHer(tmp_path / "requests.json")
+    monkeypatch.setattr(projects, "experiment_root", lambda: root)
+    monkeypatch.setattr(work, "get_requests_of_her", lambda: held)
+    return held
+
+
+def _project(ledger, *, temporary=True):
+    project = ledger.asked("Offline test project", effect="program", conversation="herself")
+    project.experiment = temporary
+    project.stands = MET
+    return project
+
+
+def _write(root: Path) -> Path:
+    root.mkdir(parents=True)
+    page = root / "index.html"
+    page.write_text("<!doctype html>")
+    (root / "program.json").write_text("{}")
+    return page
+
+
+@pytest.mark.asyncio
+async def test_expiry_releases_exact_workspace_and_keep_survives_a_new_ledger(ledger, tmp_path):
+    held, expired = (_project(ledger) for _ in range(2))
+    for item in (held, expired):
+        item.opened_at = time.time() - 2 * projects.EXPERIMENT_LIFETIME_S
+        item.made["page"] = str(_write(projects.project_root(item) / "app"))
+    await projects.retain(held, ledger)
+    await projects.expire(ledger)
+    assert projects.project_root(held).is_dir()
+    assert not projects.project_root(expired).exists()
+    assert projects.experiment_budget(ledger)["slots"] == 0
+    restored = RequestsOfHer(tmp_path / "requests.json")
+    assert restored.get(held.id).retained_at
+    assert restored.get(expired.id).removed_at
+    assert all(item.id != expired.id for item in restored.of("herself"))
+
+
+@pytest.mark.asyncio
+async def test_api_fences_nonowner_working_and_shared_deletions(ledger, tmp_path, monkeypatch):
+    project = _project(ledger, temporary=False)
+    root = tmp_path / "legacy"
+    monkeypatch.setattr(projects, "_known_build_roots", lambda: (root,))
+    page = _write(root / project.id)
+    project.made["page"] = str(page)
+    monkeypatch.setattr(work, "request_access_profile", lambda request: {"surface": "paired_device"})
+    with pytest.raises(work.HTTPException) as error:
+        await work.retention(project.id, "delete", None)
+    assert error.value.status_code == 403
+    monkeypatch.setattr(work, "request_access_profile", lambda request: {"surface": "owner"})
+    project.stands = WORKING
+    with pytest.raises(work.HTTPException) as error:
+        await work.retention(project.id, "delete", None)
+    assert error.value.status_code == 409
+    project.stands = MET
+
+    revision = _project(ledger, temporary=False)
+    revision.made["page"] = str(page)
+    with pytest.raises(work.HTTPException) as error:
+        await work.retention(project.id, "delete", None)
+    assert error.value.status_code == 409
+    assert page.is_file() and not project.removed_at
+
+    revision.effect = "program_changed"
+    result = await work.retention(project.id, "delete", None)
+    assert result.status_code == 200 and project.removed_at and not page.exists()
+    assert revision.removed_at and revision.removed_with == project.id
+
+
+@pytest.mark.asyncio
+async def test_interrupted_delete_is_fenced_and_retries_after_reload(ledger, tmp_path, monkeypatch):
+    from core.runtime.file_write_gateway import get_file_write_gateway
+
+    project = _project(ledger)
+    root = projects.project_root(project)
+    _write(root)
+    gateway = get_file_write_gateway()
+    real = gateway.delete_path_async
+
+    async def interrupted(*args, **kwargs):
+        raise OSError("unavailable")
+
+    monkeypatch.setattr(gateway, "delete_path_async", interrupted)
+    with pytest.raises(OSError):
+        await projects.remove(project, ledger)
+    assert project.removed_at and list(project.removal_paths) == [str(root)] and root.exists()
+
+    from core.understanding.carrying_out import begin
+
+    restored = RequestsOfHer(tmp_path / "requests.json")
+    pending = restored.get(project.id)
+    assert not begin(pending, tell=None, told=None)
+    monkeypatch.setattr(gateway, "delete_path_async", real)
+    # A partial delete can already have removed witnesses inside the directory.
+    (root / "program.json").unlink()
+    await projects.remove(pending, restored)
+    assert not pending.removal_paths and not root.exists()
+
+
+def test_slot_limit_and_storage_budget_are_admission_authority(ledger, monkeypatch):
+    monkeypatch.setattr(projects, "EXPERIMENT_LIMIT", 1)
+    project = _project(ledger)
+    with pytest.raises(projects.ProjectConflictError, match="slots"):
+        projects.require_experiment_room(ledger, new=True)
+    page = _write(projects.project_root(project) / "app")
+    assert projects.experiment_budget(ledger)["bytes"] > 0
+    monkeypatch.setattr(projects, "EXPERIMENT_BYTES", projects.experiment_budget(ledger)["bytes"])
+    with pytest.raises(projects.ProjectConflictError, match="storage"):
+        projects.check_build_write(project, ledger, page, 100)

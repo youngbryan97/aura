@@ -470,12 +470,16 @@ async def said_to_work(work_id: str, words: str) -> str:
             return "no such request"
         work.say(words)
         return "heard"
+    if request.removed_at:
+        return "no such request"
     request.added.append(words)
     await ledger.keep()
+    if request.removed_at:
+        return "no such request"
     if work is not None and carrying_out.is_under_way(request):
         work.say(words)
         return "heard"
-    if request.effect == "program" and request.made.get("page"):
+    if request.effect == "program" and request.made.get("page") and not request.experiment:
         request.effect = "program_changed"
     bench = get_workbench().begin(request.id, request.said, request.effect)
     bench.happened("said", words=words)
@@ -492,7 +496,7 @@ async def gone_on_with(work_id: str) -> str:
 
     ledger = get_requests_of_her()
     request = ledger.get(work_id)
-    if request is None:
+    if request is None or request.removed_at:
         return "no such request"
     if carrying_out.is_under_way(request):
         return "under way"

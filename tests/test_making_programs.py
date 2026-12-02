@@ -1438,14 +1438,14 @@ def test_how_far_two_texts_are_the_same():
 
 def test_the_program_is_shown_running_apart_from_everything_of_hers(tmp_path, monkeypatch):
     client, routes = _bench_client()
-    _ledger, request = _request(tmp_path)
+    ledger, request = _request(tmp_path)
     folder = tmp_path / "moth"
     (folder / "pictures").mkdir(parents=True)
     (folder / "index.html").write_text("<p>moths</p>")
     (folder / "icon.png").write_bytes(b"\x89PNG")
     (folder / "program.json").write_text(json.dumps({"design": {"kind": "game"}, "parts": {"functions": {"update": "update(s) {}"}, "tests": "test();"}}))
     request.made["page"] = str(folder / "index.html")
-    monkeypatch.setattr(routes, "get_requests_of_her", lambda: type("L", (), {"get": staticmethod(lambda i: request if i == request.id else None)}))
+    monkeypatch.setattr(routes, "get_requests_of_her", lambda: ledger)
     get_workbench().begin(request.id, "moths").finished("done")
     shown = client.get(f"/api/work/{request.id}/preview")
     assert shown.text == "<p>moths</p>" and shown.headers["content-security-policy"] == "sandbox allow-scripts"

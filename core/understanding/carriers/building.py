@@ -161,16 +161,39 @@ async def build(request: Request, tell: Tell) -> CameTo:
     from core.making import maker
     from core.making.pictures import by_her
 
+    from contextlib import nullcontext
+
+    from core.rebuilding.her_build_writes import bounded_build_storage
+    from core.understanding.project_lifecycle import check_build_write, project_root, require_experiment_room
+    from core.understanding.requests_of_her import HERSELF, get_requests_of_her
+
+    experiment = project_root(request) if request.experiment else None
+    if request.conversation == HERSELF and experiment is None and not request.made.get("page"):
+        return CameTo(how="checked project custody", came_to="Self-directed builds require an experiment workspace.")
     page = Path(str(request.made.get("page") or ""))
     folder = page.parent if request.made.get("page") and await asyncio.to_thread(page.is_file) else None
-    async with _a_browser() as browser:
-        if folder is None:
-            made = await maker.make(request.whole, ask=_ask, write=_write, work=_this(request), where=_builds(), browser=browser,
-                                    told=request.told, when_kept=_keeps(request), paints=by_her, eyes=_her_eyes, thinking=_room_to_think())
-        elif request.added and not await asyncio.to_thread(_taken_in, folder, request.added[-1]):
-            made = await maker.change(folder, "\n".join(request.added), ask=_ask, write=_write, work=_this(request), browser=browser, paints=by_her, eyes=_her_eyes, thinking=_room_to_think())
-        else:
-            made = await maker.mend(folder, ask=_ask, write=_write, work=_this(request), browser=browser, paints=by_her, eyes=_her_eyes, thinking=_room_to_think())
+    scope = nullcontext()
+    if experiment is not None:
+        def within_workspace() -> bool:
+            return experiment.resolve() == experiment and (folder is None or folder.resolve().is_relative_to(experiment))
+
+        if not await asyncio.to_thread(within_workspace):
+            return CameTo(how="checked project custody", came_to="The project is outside its experiment workspace.")
+        ledger = get_requests_of_her()
+        if not request.retained_at:
+            await asyncio.to_thread(require_experiment_room, ledger, new=False)
+        scope = bounded_build_storage(lambda path, size: check_build_write(request, ledger, path, size))
+
+    async with _a_browser(experiment=experiment) as browser:
+        paints, eyes = (None, None) if experiment is not None else (by_her, _her_eyes)
+        with scope:
+            if folder is None:
+                made = await maker.make(request.whole, ask=_ask, write=_write, work=_this(request), where=experiment or _builds(), browser=browser,
+                                        told=request.told, when_kept=_keeps(request), paints=paints, eyes=eyes, thinking=_room_to_think())
+            elif request.added and not await asyncio.to_thread(_taken_in, folder, request.added[-1]):
+                made = await maker.change(folder, "\n".join(request.added), ask=_ask, write=_write, work=_this(request), browser=browser, paints=paints, eyes=eyes, thinking=_room_to_think())
+            else:
+                made = await maker.mend(folder, ask=_ask, write=_write, work=_this(request), browser=browser, paints=paints, eyes=eyes, thinking=_room_to_think())
     if made is None:
         return CameTo(how="read what was asked as a design", came_to="no design of it could be had",
                       parts=[Part("the program exists", "unmet", "no design of it came that held everything asked")])
@@ -179,6 +202,9 @@ async def build(request: Request, tell: Tell) -> CameTo:
 
 async def change(request: Request, tell: Tell) -> CameTo:
     """Change a program she made to what was asked, everything that held still held to."""
+    if request.experiment:
+        return await build(request, tell)
+
     from core.making import maker
     from core.making.pictures import by_her
     from core.rebuilding.rebuilding_a_program import the_build_meant
@@ -190,6 +216,11 @@ async def change(request: Request, tell: Tell) -> CameTo:
     if folder is None or not await asyncio.to_thread((folder / "program.json").is_file):
         return CameTo(how="looked for the program meant", again=False, came_to="no program of hers was found to change",
                       parts=[Part("the program meant was found", "unmet", "she has built none that matches")])
+    from core.understanding.project_lifecycle import claim_existing_build
+    from core.understanding.requests_of_her import get_requests_of_her
+
+    if not claim_existing_build(request, folder, get_requests_of_her()):
+        return CameTo(how="checked project custody", came_to="This build is being deleted.")
     if not await asyncio.to_thread(_made_here, folder):
         return await _changed_as_rebuilt(request, folder, tell)
     wanted = (request.added or [request.said])[-1]
@@ -233,13 +264,19 @@ def _this(request: Request) -> Work:
 
 
 @asynccontextmanager
-async def _a_browser() -> AsyncIterator[Any]:
+async def _a_browser(*, experiment: Path | None = None) -> AsyncIterator[Any]:
     from playwright.async_api import async_playwright
 
+    from core.making.experiment_browser import ExperimentBrowser
+
     async with async_playwright() as started:
-        browser = await started.chromium.launch(headless=True)
+        flags = [
+            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+            "--host-resolver-rules=MAP * ~NOTFOUND",
+        ] if experiment else []
+        browser = await started.chromium.launch(headless=True, args=flags, chromium_sandbox=experiment is not None)
         try:
-            yield browser
+            yield ExperimentBrowser(browser, experiment) if experiment is not None else browser
         finally:
             await browser.close()
 
@@ -260,7 +297,9 @@ async def _as_it_came_out(request: Request, made: Any) -> CameTo:
     parts += [Part(r.name, "met" if r.ok else "unmet", ("its test holds" + (", as it was read again and corrected" if r.name in made.corrected else ""))
                    if r.ok else r.why[:300]) for r in by_rule(made.trial.rules)]
     where: dict[str, Any] = {"page": str(made.path), "heard": "\n".join(request.added)}
-    if made.working():
+    from core.understanding.requests_of_her import HERSELF
+
+    if made.working() and request.conversation != HERSELF and not request.experiment:
         placed, places = await _put_where_it_belongs(made, request)
         parts += placed
         where.update(places)

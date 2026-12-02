@@ -119,6 +119,14 @@ class Request:
     told: str = ""
     #: Whether it is for the owner, or for her own ends, and not for somebody else who asked.
     his: bool = False
+    purpose: str = ""
+    experiment_basis: str = ""
+    experiment: bool = False
+    retained_at: float = 0.0
+    removed_at: float = 0.0
+    removed_with: str = ""
+    removal_paths: dict[str, list[int]] = field(default_factory=dict)
+    installed_copy_left: bool = False
     now: str = ""
     opened_at: float = 0.0
     changed_at: float = 0.0
@@ -240,12 +248,15 @@ class RequestsOfHer:
         from core.governance_context import local_internal_governed_scope
         from core.runtime.file_write_gateway import get_file_write_gateway
 
-        with self._lock:
-            kept = {"requests": [asdict(request) for request in list(self._held.values())[-KEPT:]],
-                    "gave": {c: given[-KEPT_GIVEN:] for c, given in list(self._gave.items())[-KEPT:]}}
-        with local_internal_governed_scope("understanding.requests", domain="file_write"):
-            await get_file_write_gateway().write_text_async(self._where(), json.dumps(kept, ensure_ascii=False),
-                                                            source="understanding.requests")
+        if self._writing is None:
+            self._writing = asyncio.Lock()
+        async with self._writing:
+            with self._lock:
+                kept = {"requests": [asdict(request) for request in list(self._held.values())],
+                        "gave": {c: given[-KEPT_GIVEN:] for c, given in list(self._gave.items())[-KEPT:]}}
+            with local_internal_governed_scope("understanding.requests", domain="file_write"):
+                await get_file_write_gateway().write_text_async(self._where(), json.dumps(kept, ensure_ascii=False),
+                                                                source="understanding.requests")
 
     def gave(self, conversation: str, said: str, files: list[str]) -> None:
         """What a person gave with a turn, held for the turns after it."""
@@ -272,8 +283,11 @@ class RequestsOfHer:
         with self._lock:
             self._load()
             self._held[request.id] = request
-            while len(self._held) > KEPT:
-                self._held.pop(next(iter(self._held)))
+            # Project ownership outlives the conversation request window.
+            ordinary = [key for key, item in self._held.items()
+                        if not item.experiment and not item.made.get("page") and not item.removed_at]
+            for key in ordinary[:-KEPT]:
+                self._held.pop(key)
         return request
 
     def get(self, request_id: str) -> Request | None:
@@ -286,7 +300,7 @@ class RequestsOfHer:
         with self._lock:
             self._load()
             line = line_of(conversation)
-            return [r for r in self._held.values() if r.conversation == line]
+            return [r for r in self._held.values() if r.conversation == line and not r.removed_at]
 
     def all(self) -> list[Request]:
         with self._lock:
@@ -295,7 +309,7 @@ class RequestsOfHer:
 
     def left_off(self) -> list[Request]:
         """What she was in the middle of when she stopped running, the oldest first."""
-        return [r for r in self.all() if r.stands == CUT_SHORT and r.tries and r.tries[-1].how == LEFT_OFF]
+        return [r for r in self.all() if not r.removed_at and r.stands == CUT_SHORT and r.tries and r.tries[-1].how == LEFT_OFF]
 
     def unfinished(self, conversation: str) -> Request | None:
         """The latest request of a conversation that leaves something to do."""

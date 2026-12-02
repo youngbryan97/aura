@@ -1,0 +1,331 @@
+"""Storage and retention authority for software made through the workbench."""
+from __future__ import annotations
+
+import asyncio
+import os
+import plistlib
+import re
+import time
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from core.understanding.requests_of_her import Request, RequestsOfHer
+
+EXPERIMENT_LIMIT = 3
+EXPERIMENT_BYTES = 128 * 1024**2
+EXPERIMENT_LIFETIME_S = 7 * 24 * 60 * 60
+
+_lock = asyncio.Lock()
+
+
+class ProjectConflictError(RuntimeError):
+    """The project cannot be changed safely in its current state."""
+
+
+def experiment_root() -> Path:
+    from core.runtime.state_ownership import state_root
+
+    return state_root() / "data" / "understanding" / "experiments"
+
+
+def project_root(request: Request) -> Path:
+    if not re.fullmatch(r"[0-9a-f]{8}", request.id):
+        raise ProjectConflictError("The experiment has an invalid work ID.")
+    return experiment_root() / request.id
+
+
+def _existing_directory(path: Path) -> Path:
+    while not path.is_dir():
+        path = path.parent
+    return path
+
+
+def _allocated(path: Path) -> int:
+    """Allocated storage, without following symlinks or counting a hard link twice."""
+    seen: set[tuple[int, int]] = set()
+
+    def visit(node: Path) -> int:
+        try:
+            stat = node.lstat()
+        except FileNotFoundError:
+            return 0
+        key = (stat.st_dev, stat.st_ino)
+        if key in seen:
+            return 0
+        seen.add(key)
+        own = stat.st_blocks * 512
+        if node.is_symlink() or not node.is_dir():
+            return own
+        try:
+            return own + sum(visit(child) for child in node.iterdir())
+        except FileNotFoundError:
+            return 0
+
+    return visit(path)
+
+
+def experiment_budget(ledger: RequestsOfHer) -> dict[str, int]:
+    from core.runtime.disk_budget import free_space
+
+    root = experiment_root()
+    records = ledger.all()
+    active = sum(r.experiment and not r.removed_at and not r.retained_at for r in records)
+    # Count orphaned and pending-removal artifacts as well. Kept projects are
+    # separately authorized, but still count against actual volume headroom.
+    kept = {
+        request.id for request in records
+        if request.experiment and request.retained_at and not request.removed_at
+    }
+    try:
+        used = sum(_allocated(path) for path in root.iterdir() if path.name not in kept)
+    except FileNotFoundError:
+        used = 0
+    return {"slots": active, "slot_limit": EXPERIMENT_LIMIT, "bytes": used,
+            "byte_limit": EXPERIMENT_BYTES, "volume_free_bytes": free_space(_existing_directory(root)).free}
+
+
+def require_experiment_room(ledger: RequestsOfHer, *, new: bool, pending_bytes: int = 0) -> None:
+    from core.runtime.disk_budget import ensure_headroom_for
+
+    budget = experiment_budget(ledger)
+    if new and budget["slots"] >= budget["slot_limit"]:
+        raise ProjectConflictError("The experiment slots are full. Keep or delete an existing experiment to make room.")
+    available = budget["byte_limit"] - budget["bytes"]
+    if available <= 0 or pending_bytes > available:
+        raise ProjectConflictError("The experiments have reached their storage budget.")
+    # A new experiment reserves the remainder of its pool against the
+    # machine's disk-pressure policy. Check actual bytes before each write.
+    ensure_headroom_for(available if new else pending_bytes, path=_existing_directory(experiment_root()),
+                        purpose="Work experiments")
+
+
+def check_build_write(request: Request, ledger: RequestsOfHer, path: Path, payload_bytes: int) -> None:
+    """Reserve measured storage for a staged atomic write to a project."""
+    from core.runtime.disk_budget import ensure_headroom_for
+
+    root = project_root(request)
+    resolved = path.resolve()
+    if not resolved.is_relative_to(root):
+        if path.absolute().is_relative_to(root):
+            raise ProjectConflictError("An experiment write would leave its managed workspace.")
+        return  # Shared maker bookkeeping is not a project artifact.
+    volume = _existing_directory(root)
+    blocks = os.statvfs(volume)
+    unit = blocks.f_frsize or blocks.f_bsize
+    pending = ((payload_bytes + unit - 1) // unit + 1) * unit
+    if request.retained_at:
+        ensure_headroom_for(pending, path=volume, purpose="Retained Work project")
+    else:
+        require_experiment_room(ledger, new=False, pending_bytes=pending)
+
+
+def _page_folder(request: Request) -> Path | None:
+    page = request.made.get("page")
+    away = request.made.get("put_away")
+    if isinstance(away, str) and away:
+        return Path(away)
+    return Path(page).parent if isinstance(page, str) and page else None
+
+
+def project_bytes(request: Request) -> int | None:
+    folder = project_root(request) if request.experiment else _page_folder(request)
+    try:
+        return _allocated(folder) if folder is not None and folder.is_absolute() and folder.resolve() == folder else None
+    except OSError:
+        return None
+
+
+def _known_build_roots() -> tuple[Path, ...]:
+    from core.skills.changing_a_program import where_builds_are
+
+    return tuple(root.resolve() for root in where_builds_are())
+
+
+def _installed_copy(request: Request, folder: Path, others: list[Request]) -> Path | None:
+    name = request.made.get("app")
+    if not isinstance(name, str) or not name:
+        return None
+    app = Path(name)
+    if (
+        not app.is_dir() or app.resolve() != app or app.suffix != ".app"
+        or app.parent not in {Path("/Applications").resolve(), (Path.home() / "Applications").resolve()}
+        or any(r.made.get("app") == name for r in others)
+    ):
+        return None
+    info = app / "Contents" / "Info.plist"
+    page = app / "Contents" / "Resources" / "index.html"
+    original = folder / "index.html"
+    try:
+        if any(path.resolve() != path for path in (info, page, original)):
+            return None
+        metadata = plistlib.loads(info.read_bytes())
+        if (isinstance(metadata, dict) and str(metadata.get("CFBundleIdentifier", "")).startswith("com.aura.built.")
+                and page.read_bytes() == original.read_bytes()):
+            return app
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        pass
+    return None
+
+
+def _removal_plan(request: Request, ledger: RequestsOfHer) -> tuple[dict[str, list[int]], bool, list[Request]]:
+    """Resolve project custody and the revisions that share one artifact."""
+    folder = _page_folder(request)
+    others = [r for r in ledger.all() if r.id != request.id]
+    aliases: list[Request] = []
+    apps: set[Path] = set()
+    copies_left = bool(request.made.get("app"))
+    if request.experiment:
+        target = project_root(request)
+        if target.resolve() != target:
+            raise ProjectConflictError("The experiment path is no longer in the managed workspace.")
+    elif folder is not None and folder.exists():
+        if (
+            (folder.parent not in _known_build_roots() and (
+                folder.parent.name != "put_away" or folder.parent.parent not in _known_build_roots()
+            )) or folder.resolve() != folder
+            or not (folder / "program.json").is_file()
+            or (folder / "program.json").is_symlink()
+            or not (folder / Path(str(request.made.get("page") or "index.html")).name).is_file()
+        ):
+            raise ProjectConflictError("Aura could not verify exclusive ownership of this build folder.")
+        aliases = [r for r in others if (held := _page_folder(r)) is not None and held.resolve() == folder]
+        family = [request, *aliases]
+        if sum(r.effect == "program" for r in family) > 1 or any(r.removed_at or r.experiment for r in aliases):
+            raise ProjectConflictError("Independent projects share this build folder.")
+        outsiders = [r for r in others if r not in aliases]
+        copies_left = False
+        for item in family:
+            app = _installed_copy(item, folder, outsiders)
+            if app is not None:
+                apps.add(app)
+            elif item.made.get("app") and os.path.lexists(str(item.made["app"])):
+                copies_left = True
+        target = folder
+    else:
+        target = None
+    paths = {
+        str(path): _directory_identity(path)
+        for path in (*sorted(apps), target) if path is not None and path.exists()
+    }
+    return paths, copies_left, aliases
+
+
+def _directory_identity(path: Path) -> list[int]:
+    info = path.lstat()
+    if path.resolve() != path or not path.is_dir():
+        raise ProjectConflictError("The project artifact is no longer a managed directory.")
+    return [info.st_dev, info.st_ino, int(getattr(info, "st_birthtime", 0) * 10**9)]
+
+
+def claim_existing_build(request: Request, folder: Path, ledger: RequestsOfHer) -> bool:
+    """Publish the work's custody before the carrier yields to another task."""
+    if any(str(folder) in item.removal_paths for item in ledger.all() if item.removed_at):
+        return False
+    request.made["page"] = request.made.get("page") or str(folder / "index.html")
+    return True
+
+
+def _can_remove(path: Path, identity: list[int], request: Request, ledger: RequestsOfHer) -> bool:
+    if not os.path.lexists(path):
+        return False
+    if _directory_identity(path) != identity:
+        raise ProjectConflictError("The pending deletion no longer owns its original artifact.")
+    for other in ledger.all():
+        if other.id == request.id or other.removed_with == request.id:
+            continue
+        folder = _page_folder(other)
+        if other.made.get("app") == str(path) or (folder is not None and folder.resolve().is_relative_to(path)):
+            raise ProjectConflictError("Another work references this project artifact.")
+    return True
+
+
+def _assert_idle(request: Request) -> None:
+    from core.understanding.carrying_out import is_under_way
+    from core.understanding.requests_of_her import WORKING
+
+    if request.stands == WORKING or is_under_way(request):
+        raise ProjectConflictError("Stop the work and wait for it to finish before changing its retention.")
+
+
+async def _persist_binding(ledger: RequestsOfHer) -> None:
+    # Keep the lifecycle lock across the durable write even if a client
+    # disconnects while the file gateway is completing it.
+    task = asyncio.create_task(ledger.keep())
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await task
+        raise
+
+
+async def retain(request: Request, ledger: RequestsOfHer) -> None:
+    async with _lock:
+        _assert_idle(request)
+        if not request.experiment or request.removed_at:
+            raise ProjectConflictError("This work is no longer a temporary experiment.")
+        if not request.retained_at:
+            request.retained_at = time.time()
+            try:
+                await _persist_binding(ledger)
+            except Exception:
+                request.retained_at = 0.0
+                raise
+
+
+async def remove(request: Request, ledger: RequestsOfHer, *, expired: bool = False) -> bool:
+    """Permanently delete owned program files after recording the exact plan.
+
+    The tombstone fences retry/resume before the file effect. A partial
+    deletion stays visible as pending so the same plan can be retried.
+    """
+    from core.governance_context import local_internal_governed_scope
+    from core.runtime.file_write_gateway import get_file_write_gateway
+
+    async with _lock:
+        if request.removed_with:
+            primary = ledger.get(request.removed_with)
+            if primary is None:
+                raise ProjectConflictError("Could not resolve the project deletion record.")
+            request = primary
+        _assert_idle(request)
+        if expired and (
+            not request.experiment or request.retained_at
+            or request.opened_at + EXPERIMENT_LIFETIME_S > time.time()
+        ):
+            return False
+        if not request.removed_at:
+            paths, installed_copy_left, aliases = await asyncio.to_thread(_removal_plan, request, ledger)
+            for item in [request, *aliases]:
+                _assert_idle(item)
+            request.removal_paths = paths
+            request.installed_copy_left = installed_copy_left
+            request.removed_at = time.time()
+            for item in aliases:
+                item.removed_at, item.removed_with = request.removed_at, request.id
+        await _persist_binding(ledger)
+        # Revalidate custody before a retry. Never delete a path acquired by a
+        # different work while a prior attempt was incomplete.
+        for raw, identity in request.removal_paths.items():
+            path = Path(raw)
+            if not await asyncio.to_thread(_can_remove, path, identity, request, ledger):
+                continue
+            with local_internal_governed_scope("work.delete", domain="file_write"):
+                await get_file_write_gateway().delete_path_async(path, recursive=True, source="work.delete")
+        request.removal_paths = {}
+        await _persist_binding(ledger)
+        return request.installed_copy_left
+
+
+async def expire(ledger: RequestsOfHer) -> None:
+    from core.runtime.errors import record_degradation
+
+    for request in ledger.all():
+        if not request.experiment or request.retained_at or request.opened_at + EXPERIMENT_LIFETIME_S > time.time():
+            continue
+        if request.removed_at and not request.removal_paths:
+            continue
+        try:
+            await remove(request, ledger, expired=True)
+        except (ProjectConflictError, OSError) as exc:
+            record_degradation("work.experiment_expiry", exc, action="preserved an experiment that could not be removed")

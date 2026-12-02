@@ -135,7 +135,7 @@ async def carry_out(request: Request, carrier: Carrier, *, tell: Tell, ledger: R
     ledger = ledger or get_requests_of_her()
     missing_before: int | None = None
     away = 0
-    while True:
+    while not request.removed_at:
         await ledger.changed(request, stands=WORKING, now="")
         began = time.time()
         try:
@@ -185,6 +185,8 @@ async def carry_out(request: Request, carrier: Carrier, *, tell: Tell, ledger: R
         await ledger.changed(request, stands=stands, now="")
         tell("Trying again for what is missing." if came.private
              else f"Trying again for what is missing: {'; '.join(part.what for part in missing[:6])}.")
+
+    return request
 
 
 #: How often, and how long each time, her model is waited for where it is away, in seconds.
@@ -278,7 +280,7 @@ def begin(request: Request, *, tell: Tell, told: Callable[[Request], Awaitable[N
     from core.utils.task_tracker import get_task_tracker
 
     carrier = carrier or carriers().get(request.effect)
-    if carrier is None or is_under_way(request):
+    if carrier is None or request.removed_at or is_under_way(request):
         return False
 
     bench = get_workbench().begin(request.id, _title(request), request.effect)

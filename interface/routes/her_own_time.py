@@ -10,6 +10,7 @@ import json
 import logging
 import math
 import time
+from collections.abc import Callable
 from typing import Any
 
 from fastapi import APIRouter, Depends
@@ -40,12 +41,14 @@ SHE_LOOKS_WITH = ("what_she_made", "look_up", "read_source", "find_in_source")
 CARRIED_S, PUT_DOWN_S = 1700.0, 80.0
 
 
-async def _while_under_way(request: Any, for_s: float) -> bool:
+async def _while_under_way(request: Any, for_s: float, *, yield_when: Callable[[], bool] | None = None) -> bool:
     """Wait for a request as long as that; whether it is over."""
     from core.understanding import carrying_out
 
     ends = monotonic_time() + for_s
     while carrying_out.is_under_way(request) and monotonic_time() < ends:
+        if yield_when is not None and yield_when():
+            return False
         await asyncio.sleep(min(2.0, for_s))
     return not carrying_out.is_under_way(request)
 
@@ -62,38 +65,30 @@ async def _carry_on(request: Any) -> None:
 
 
 async def _make_her_own(request: Any) -> None:
-    """Make a thing she set out to make for herself, as anybody's is made, or do one. Nobody is told as it goes, and nobody
-    is asked: what it came to is something she found, hers to tell or not.
-
-    When her time for it is over it is put down, with the best of it kept, and whether she goes on with it is the next
-    thing she chooses. Until 30 November 2026 it was only waited for no longer. It went on, and nothing else she could
-    have chosen was done until it ended."""
-    from core.agency.her_own_time import get_her_own_time
+    """Run an experiment until its slice ends or foreground work takes priority."""
+    from core.runtime.foreground_guard import foreground_activity_reason
+    from core.runtime.work_somebody_asked_for import under_way
     from core.understanding import carrying_out
+
+    def foreground_waits() -> bool:
+        return bool(foreground_activity_reason()) or under_way()
+
+    if foreground_waits():
+        return
 
     def as_it_goes(line: str, **_how: Any) -> None:
         logger.info("Making her own: %s", " ".join(str(line).split())[:200])
 
     async def made(request: Any) -> None:
-        get_her_own_time().finds(f"what she made for herself, {request.said[:90]}", "; ".join(request.account()[1:5]), str(request.made.get("page") or ""))
+        logger.info("Experiment work %s ended with state %s.", request.id, request.stands)
 
     if not carrying_out.begin(request, tell=as_it_goes, told=made):
         return
-    if not await _while_under_way(request, CARRIED_S) and carrying_out.put_down(request):
-        logger.info("Her time for %s is over, so it is put down for now.", request.id)
+    if not await _while_under_way(request, CARRIED_S, yield_when=foreground_waits) and carrying_out.put_down(request):
+        logger.info("Putting down experiment %s for %s.", request.id,
+                    "foreground work" if foreground_waits() else "the end of its time slice")
         if not await _while_under_way(request, PUT_DOWN_S):
             logger.warning("%s was put down %.0f s ago and is still under way.", request.id, PUT_DOWN_S)
-
-
-async def _imagines(facts: str) -> Any:
-    """Her model's reading of whether there is something she wants made now, thought first and then written in its shape;
-    None where her model is away or wrote nothing."""
-    from core.agency.what_she_could_do import WhatSheWouldMake
-
-    got = await _thinks(facts, "Is there something you would like to make for yourself now: a program, a tool, a game, an experiment, "
-                        "something to practise on? You need not make anything. Is there anything you made for yourself that you no "
-                        "longer want kept?", WhatSheWouldMake)
-    return got[1] if got else None
 
 
 def _what_her_thinking_takes() -> int:
@@ -276,7 +271,7 @@ def begin_what_she_does_unasked() -> None:
     from core.container import ServiceContainer
 
     hers = begin_her_own_time(get_her_own_time(), carry_on=_carry_on, looks=_looks, tell=_tell, here=_here, asks=_asks,
-                              make=_make_her_own, imagines=_imagines, thinks=_thinks)
+                              make=_make_her_own, thinks=_thinks)
     hers.may, hers.reflects = _her_will_says, _reflects
     # Where the runtime's own loop, which is under her agency and may not reach up to it, finds it.
     ServiceContainer.register_instance("her_own_time", hers)

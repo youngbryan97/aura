@@ -213,7 +213,10 @@ def another_way(check: Another) -> str:
 
 class _Maker:
     def __init__(self, asked: str, *, ask: Asks, write: Writes, work: Work, folder: Path, browser: Any) -> None:
+        from core.making.experiment_browser import ExperimentBrowser
+
         self.asked, self.work, self.folder, self.browser = asked, work, folder, browser
+        self.preview_only = isinstance(browser, ExperimentBrowser)
         self.ask, self.write = _waiting_for_her_model(ask, work), _waiting_for_her_model(write, work)
         self.design: Design | None = None
         self.parts = Parts()
@@ -321,6 +324,9 @@ class _Maker:
             if not isinstance(got, Design):
                 wrong = ["it was not a whole design"]
                 continue
+            if self.preview_only and got.kind == "tool":
+                wrong = ["this experiment can only use an offline browser design"]
+                continue
             was = wrong
             wrong = left_out(got)
             got = with_every_ask(got, await self._what_adds(asks, got))
@@ -419,7 +425,7 @@ class _Maker:
         each with where it came from (core/making/consulting.py), or nothing where none of them could be asked."""
         from core.making.consulting import consult, questions_of
 
-        self.work.step("Asking her library, the web and her own model what is worth knowing")
+        self.work.step("Checking references for what she is making")
         try:
             # What is looked up is each part of what was asked for, read by its grammar (core/making/inquiry.py): her model writes none
             # of it, and advises once. Bryan, 30 November 2026, of a search that was the whole request pasted in: "not breaking the
@@ -2498,6 +2504,8 @@ async def change(folder: Path, asked: str, *, ask: Asks, write: Writes, work: Wo
     """Change a program made before to what is asked of it now, its tests kept and held to."""
     design, parts, was_asked = await asyncio.to_thread(parts_of, folder)
     maker = _Maker(f"{was_asked}\n{asked}", ask=ask, write=write, work=work, folder=folder, browser=browser)
+    if maker.preview_only and design.kind == "tool":
+        return None
     maker.design, maker.parts, maker.paints, maker.eyes, maker.thinking = design, parts, paints, eyes, thinking or {}
     maker.has = await asyncio.to_thread(_built_of, folder, design)
     maker.last_view = await asyncio.to_thread(_her_view_of, folder)
@@ -2510,6 +2518,8 @@ async def mend(folder: Path, *, ask: Asks, write: Writes, work: Work, browser: A
     """Go on with a program made before where something of it still fails."""
     design, parts, was_asked = await asyncio.to_thread(parts_of, folder)
     maker = _Maker(was_asked, ask=ask, write=write, work=work, folder=folder, browser=browser)
+    if maker.preview_only and design.kind == "tool":
+        return None
     maker.design, maker.parts, maker.paints, maker.eyes, maker.thinking = with_an_icon(design), parts, paints, eyes, thinking or {}
     maker.has = await asyncio.to_thread(_built_of, folder, design)
     maker.last_view = await asyncio.to_thread(_her_view_of, folder)

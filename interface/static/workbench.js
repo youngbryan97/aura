@@ -111,15 +111,36 @@
         <div class="wb-session" data-view="session"><div class="wb-log" role="log" aria-live="off"></div></div>
         <button class="wb-latest" hidden>${icon('down')}Latest</button>
         ${wide ? '' : '<div class="wb-view" hidden></div>'}
-        <footer class="wb-foot"><div class="wb-status" aria-live="polite"></div><form class="wb-say"><textarea rows="1" placeholder="Say something to her about this work" aria-label="Say something to this work"></textarea><button type="button" data-do="stop" class="wb-round wb-stop" title="Stop">${icon('stop')}</button><button type="submit" class="wb-round" title="Say it">${icon('send')}</button></form></footer>
+        <footer class="wb-foot"><div class="wb-status" aria-live="polite"></div>
+          <div class="wb-retention" hidden><span class="wb-storage"></span>
+            <button type="button" data-do="keep-project" class="wb-quiet" hidden>Keep</button>
+            <button type="button" data-do="delete-project" class="wb-quiet">Delete</button></div>
+          <div class="wb-retention-message" role="status" hidden></div><form class="wb-say"><textarea rows="1" placeholder="Say something to her about this work" aria-label="Say something to this work"></textarea><button type="button" data-do="stop" class="wb-round wb-stop" title="Stop">${icon('stop')}</button><button type="submit" class="wb-round" title="Say it">${icon('send')}</button></form></footer>
       </section>
       ${wide ? '<aside class="wb-canvas"><div class="wb-tabs" role="tablist"></div><div class="wb-view"></div></aside>' : ''}`;
     const $ = (q) => root.querySelector(q);
     const log = $('.wb-log'), scroller = $('.wb-session'), say = $('.wb-say textarea'), view = $('.wb-view'), latest = $('.wb-latest'), menu = $('.wb-menu'), switcher = $('.wb-switch');
     const HERS = { id: OWN, title: 'Her own time' };
     // The head: the work's name, what was asked of it under that, and its picture.
+    const space = (bytes) => `${(bytes / (1024 ** 2)).toLocaleString(undefined, { maximumFractionDigits: 2 })} MiB`;
     function named(w) {
       const at = w.id === OWN ? HERS : { ...(list.find((x) => x.id === w.id) || {}), ...w, name: (list.find((x) => x.id === w.id) || {}).name || (design && design.name) || w.name };
+      const project = at.project, retention = $('.wb-retention');
+      retention.hidden = !project;
+      $('[data-do=open]').disabled = !!(project && (project.sandboxed || project.deletion_pending));
+      if (project) {
+        const temporary = project.temporary && project.expires_at;
+        const expiry = temporary ? `Expires ${new Date(project.expires_at * 1000).toLocaleDateString()}` : '';
+        const bytes = project.bytes == null ? '' : space(project.bytes);
+        const going = at.state === 'going' || at.state === 'held';
+        const keep = $('[data-do=keep-project]'), remove = $('[data-do=delete-project]');
+        keep.hidden = !temporary || project.deletion_pending;
+        keep.disabled = remove.disabled = going;
+        remove.textContent = project.deletion_pending ? 'Retry deletion' : 'Delete';
+        const storage = $('.wb-storage');
+        storage.textContent = [project.sandboxed && temporary ? 'Experiment' : '', bytes, expiry, project.purpose].filter(Boolean).join(' · ');
+        storage.title = [project.purpose, storage.dataset.budget].filter(Boolean).join('\n');
+      }
       const t = $('.wb-title'), sub = $('.wb-sub'), name = nameOf(at), asked = at.id === OWN ? 'What she does with nobody asking' : at.name && at.title !== at.name ? at.title : '';
       if (t.textContent !== name) t.textContent = name; if (sub.textContent !== asked) { sub.textContent = asked; sub.title = asked; }
       const thumb = thumbOf(at); const box = $('.wb-head-thumb'); if (box.__h !== thumb) { box.__h = thumb; box.innerHTML = thumb; }
@@ -315,7 +336,13 @@
       if (rail.__h !== html) { rail.__h = html; rail.innerHTML = html; }
     }
     async function works() {
-      try { list = (await get('/api/work')).works || []; } catch (e) { return; }
+      try {
+        const snapshot = await get('/api/work');
+        list = snapshot.works || [];
+        const budget = snapshot.experiments;
+        const limits = budget ? `Experiments: ${budget.slots}/${budget.slot_limit} slots, ${space(budget.bytes)} of ${space(budget.byte_limit)}, ${space(budget.volume_free_bytes)} free on disk` : '';
+        $('.wb-storage').dataset.budget = limits;
+      } catch (e) { return; }
       const button = document.querySelector('.tab-btn[data-tab="work"]');
       if (button) { const going = list.some((w) => w.state === 'going' || w.state === 'held'); button.classList.toggle('wb-going', going); button.title = going ? 'She is working on something' : 'Her work'; }
       if (!visible()) { if (source) { source.close(); source = null; } return; }
@@ -338,6 +365,33 @@
       const p = e.target.closest('[data-part]'); if (p) { part = p.dataset.part; drawView(); return; }
       const b = e.target.closest('[data-do]'); if (!b) return; const what = b.dataset.do;
       if (!chosen || chosen === OWN) { if (what === 'wide') window.open('/api/workbench', 'aura-workbench', 'width=1360,height=880'); return; }
+      if (what === 'keep-project' || what === 'delete-project') {
+        const id = chosen, project = list.find((item) => item.id === id);
+        const remove = what === 'delete-project';
+        if (remove) {
+          const message = `Permanently delete “${nameOf(project || last)}” and its related build revisions and managed files?`;
+          const confirmed = window.auraConfirm ? await window.auraConfirm(message, { confirmLabel: 'Delete' }) : window.confirm(message);
+          if (!confirmed) return;
+        }
+        b.disabled = true;
+        const result = $('.wb-retention-message');
+        result.hidden = false;
+        try {
+          const response = await post(`/api/work/${id}/retention/${remove ? 'delete' : 'keep'}`);
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.detail || 'The project could not be updated.');
+          result.textContent = data.installed_copy_left ? 'Project deleted. Aura could not verify ownership of a separate installed copy.'
+            : remove ? 'Project deleted.' : 'Experiment kept.';
+          if (remove && chosen === id) { if (source) source.close(); source = null; chosen = ''; last = null; log.replaceChildren(); drawStatus(); }
+          await works();
+        } catch (error) {
+          result.textContent = error.message;
+          await works();
+        } finally {
+          b.disabled = false;
+        }
+        return;
+      }
       if (what === 'again') { b.hidden = true; await post(`/api/work/${chosen}/again`); if (!source) poll(); return; }
       if (what === 'wide') return void window.open('/api/workbench', 'aura-workbench', 'width=1360,height=880');
       await post(`/api/work/${chosen}/${what === 'hold' && last && last.state === 'held' ? 'go_on' : what}`); if (!source) poll();

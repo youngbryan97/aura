@@ -38,7 +38,7 @@ pytestmark = pytest.mark.unit
 def works(monkeypatch, tmp_path):
     """Requests carried out for real, by what is stood in for what does each kind of thing."""
     from core.agency import her_own_time
-    from core.understanding import requests_of_her
+    from core.understanding import project_lifecycle, requests_of_her
 
     made = SimpleNamespace(ledger=RequestsOfHer(tmp_path / "requests.json"), bench=Workbench(tmp_path / "bench.json"), counted=[], told=[], found=[],
                            best_kept=0, looks=0)
@@ -63,6 +63,7 @@ def works(monkeypatch, tmp_path):
     made.ends = 10**9
     for where in (carrying_out, requests_of_her):
         monkeypatch.setattr(where, "get_requests_of_her", lambda: made.ledger)
+    monkeypatch.setattr(project_lifecycle, "experiment_root", lambda: tmp_path / "experiments")
     monkeypatch.setattr(carrying_out, "get_workbench", lambda: made.bench)
     monkeypatch.setattr(carrying_out, "carriers", lambda: {"program": builds})
     monkeypatch.setattr(carrying_out, "nobody_waiting", nothing)
@@ -75,6 +76,7 @@ def works(monkeypatch, tmp_path):
 
 def _asked(works, conversation=HERSELF, **how) -> Request:
     request = works.ledger.asked("Make a tide clock.", effect="program", conversation=conversation)
+    request.experiment = conversation == HERSELF
     for name, value in how.items():
         setattr(request, name, value)
     return request
@@ -101,12 +103,12 @@ def test_when_her_time_for_it_is_over_it_is_put_down_and_can_be_gone_on_with(wor
     assert request.stands == CUT_SHORT and request.tries[-1].how == PUT_DOWN and works.found == [], "nothing is told of it yet"
     assert RequestsOfHer(works.ledger._path).get(request.id).stands == CUT_SHORT
     # It is among what she could do, beside making something new, and one of the things she chooses from.
-    offered = could.things_to_make(SimpleNamespace(), route._make_her_own, None)
-    assert [option.id for option in offered] == [f"make:{request.id}", "make:new"]
+    offered = could.things_to_make(route._make_her_own)
+    assert f"make:{request.id}" in [option.id for option in offered]
     # Gone on with, it can be finished, and is told as what she found.
     works.ends = works.looks + 1
     asyncio.run(route._make_her_own(request))
-    assert request.stands == MET and len(works.found) == 1
+    assert request.stands == MET and request.tries[-1].how == "built" and not works.found
 
 
 def test_somebodys_is_not_put_down_when_her_time_for_it_is_over(works, monkeypatch):
@@ -223,7 +225,7 @@ def test_what_was_her_own_is_not_taken_up_for_her_when_she_is_opened(works):
         return taken
 
     assert asyncio.run(run()) == [theirs] and theirs.stands == MET and hers.stands == CUT_SHORT
-    assert f"make:{hers.id}" in [option.id for option in could.things_to_make(SimpleNamespace(), route._make_her_own, None)]
+    assert f"make:{hers.id}" in [option.id for option in could.things_to_make(route._make_her_own)]
 
 
 # ── what came of it ─────────────────────────────────────────────────────────
@@ -242,3 +244,18 @@ def test_what_she_put_down_herself_has_come_to_what_there_is_of_it(works, stands
     for does in (lambda: could._made(_asked(works), make, began=True), lambda: could._did(_asked(works), make)):
         came = asyncio.run(does())
         assert came.put_down is stopped and (stopped or came.got == 0.5)
+
+
+def test_experiment_yields_when_a_foreground_turn_arrives(works, monkeypatch):
+    from core.runtime import foreground_guard
+
+    request = _asked(works)
+    monkeypatch.setattr(route, "CARRIED_S", 12.0)
+    monkeypatch.setattr(foreground_guard, "foreground_activity_reason",
+                        lambda: "foreground_chat_active" if works.looks else "")
+
+    async def run():
+        await route._make_her_own(request)
+
+    asyncio.run(run())
+    assert request.stands == CUT_SHORT and request.tries[-1].how == PUT_DOWN

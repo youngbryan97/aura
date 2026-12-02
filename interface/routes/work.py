@@ -15,21 +15,21 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
+from core.making.experiment_browser import OFFLINE_CSP
+from core.understanding import project_lifecycle
 from core.understanding.requests_of_her import get_requests_of_her
 from core.understanding.workbench import Work, get_workbench
-from interface.auth import _require_internal
+from interface.auth import _require_internal, request_access_profile
 
 logger = logging.getLogger("Aura.Server.Work")
 router = APIRouter(tags=["work"])
 
 __all__ = ["router"]
 
-#: How many works are listed.
-LISTED = 20
 #: How often a stream looks for what has happened, and how long it says nothing where nothing has, in seconds.
 LOOKS_S, QUIET_S = 0.06, 2.0
 #: What a made program may do in the panel it is shown running in: run, and nothing of hers.
@@ -49,6 +49,18 @@ def _listed(work: Work) -> dict[str, Any]:
     request = get_requests_of_her().get(work.id)
     # What she made for herself, with nobody asking for it.
     seen["hers"] = request is not None and request.conversation == "herself"
+    if request is not None and request.effect in {"program", "program_changed"}:
+        seen["project"] = {
+            "bytes": project_lifecycle.project_bytes(request),
+            "purpose": request.purpose,
+            "temporary": request.experiment and not request.retained_at,
+            "expires_at": (
+                request.opened_at + project_lifecycle.EXPERIMENT_LIFETIME_S
+                if request.experiment and not request.retained_at else None
+            ),
+            "deletion_pending": bool(request.removal_paths),
+            "sandboxed": request.experiment,
+        }
     # What it makes is named once it is designed: by that name it is known, and what was asked stands under it.
     designed = next((row.get("design") for row in reversed(work._happened) if row.get("what") == "design"), None)
     seen["name"] = str((designed or {}).get("name") or "") if isinstance(designed, dict) else ""
@@ -58,15 +70,29 @@ def _listed(work: Work) -> dict[str, Any]:
 def _folder(work_id: str) -> Path | None:
     """The folder of what a work is making, where there is one."""
     request = get_requests_of_her().get(work_id)
-    page = str((request.made.get("page") or "") if request is not None else "")
+    page = str((request.made.get("page") or "") if request is not None and not request.removed_at else "")
     return Path(page).parent if page and Path(page).is_file() else None
 
 
 @router.get("/work")
 async def works(_: None = Depends(_require_internal)) -> JSONResponse:
     """The works, the newest first."""
-    works = list(reversed(get_workbench().all()[-LISTED:]))
-    return JSONResponse({"works": await asyncio.to_thread(lambda: [_listed(work) for work in works])})
+    ledger = get_requests_of_her()
+
+    def snapshot() -> dict[str, Any]:
+        works = [work for work in reversed(get_workbench().all()) if _visible(ledger.get(work.id))]
+        # Programs outlive the session log's display window.
+        known = {work.id for work in works}
+        for project in reversed(ledger.all()):
+            if (
+                project.id not in known and _visible(project)
+                and project.effect in {"program", "program_changed"} and (project.experiment or project.made.get("page"))
+            ):
+                works.append(_from_project(project))
+        return {"works": [_listed(work) for work in works],
+                "experiments": project_lifecycle.experiment_budget(ledger)}
+
+    return JSONResponse(await asyncio.to_thread(snapshot))
 
 
 @router.get("/work/{work_id}")
@@ -121,7 +147,9 @@ async def preview(work_id: str, _: None = Depends(_require_internal)) -> HTMLRes
     page = folder / "index.html" if folder is not None else None
     if page is None or not await asyncio.to_thread(page.is_file):
         raise HTTPException(status_code=404, detail="nothing to show yet")
-    return HTMLResponse(await asyncio.to_thread(page.read_text, "utf-8"), headers=_APART)
+    project = get_requests_of_her().get(work_id)
+    headers = {**_APART, "Content-Security-Policy": f"sandbox allow-scripts; {OFFLINE_CSP}"} if project and project.experiment else _APART
+    return HTMLResponse(await asyncio.to_thread(page.read_text, "utf-8"), headers=headers)
 
 
 @router.get("/work/{work_id}/program")
@@ -161,19 +189,44 @@ async def say(work_id: str, said: Said, _: None = Depends(_require_internal)) ->
     """Say something to a work."""
     from interface.routes.chat_carrying_out import said_to_work
 
-    if get_workbench().get(work_id) is None and get_requests_of_her().get(work_id) is None:
+    project = get_requests_of_her().get(work_id)
+    if (project is None and get_workbench().get(work_id) is None) or (project and project.removed_at):
         raise HTTPException(status_code=404, detail="no such work")
     return JSONResponse({"what": await said_to_work(work_id, said.words)})
+
+
+@router.post("/work/{work_id}/retention/{operation}")
+async def retention(work_id: str, operation: str, request: Request, _: None = Depends(_require_internal)) -> JSONResponse:
+    """Apply an explicit owner retention choice to a work ID."""
+    if request_access_profile(request).get("surface") != "owner":
+        raise HTTPException(status_code=403, detail="Project retention requires the owner.")
+    ledger = get_requests_of_her()
+    project = ledger.get(work_id)
+    if project is None or project.effect not in {"program", "program_changed"}:
+        raise HTTPException(status_code=404, detail="No such project.")
+    try:
+        if operation == "keep":
+            await project_lifecycle.retain(project, ledger)
+            return JSONResponse({"kept": True})
+        if operation == "delete":
+            left = await project_lifecycle.remove(project, ledger)
+            return JSONResponse({"deleted": True, "installed_copy_left": left})
+    except project_lifecycle.ProjectConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except OSError as exc:
+        logger.warning("Project retention failed for %s (%s)", work_id, type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Project retention did not finish. Retry to complete it.") from exc
+    raise HTTPException(status_code=404, detail="Unknown project retention operation.")
 
 
 @router.post("/work/{work_id}/{what}")
 async def told(work_id: str, what: str, _: None = Depends(_require_internal)) -> JSONResponse:
     """Hold a work, let it go on, or stop it; open what it made; or go on with a work that has ended with some of it failing."""
+    work = _the(work_id)
     if what == "again":
         from interface.routes.chat_carrying_out import gone_on_with
 
         return JSONResponse({"what": await gone_on_with(work_id)})
-    work = _the(work_id)
     if what == "hold":
         work.hold()
     elif what == "go_on":
@@ -194,8 +247,26 @@ async def workbench_page() -> HTMLResponse:
     return HTMLResponse(await asyncio.to_thread(page.read_text, "utf-8"))
 
 
+def _visible(project: Any) -> bool:
+    return project is None or not project.removed_at or bool(project.removal_paths)
+
+
+def _from_project(project: Any) -> Work:
+    from core.understanding.requests_of_her import CUT_SHORT, SET_ASIDE
+
+    work = Work(project.id, project.said, kind=project.effect)
+    work.state = "stopped" if project.stands in {CUT_SHORT, SET_ASIDE} else "done"
+    work.began, work.ended = project.opened_at, project.changed_at
+    return work
+
+
 def _the(work_id: str) -> Work:
+    project = get_requests_of_her().get(work_id)
     work = get_workbench().get(work_id)
+    if project is not None and project.removed_at:
+        raise HTTPException(status_code=404, detail="no such work")
+    if work is None and project is not None and (project.experiment or project.made.get("page")):
+        work = _from_project(project)
     if work is None:
         raise HTTPException(status_code=404, detail="no such work")
     return work
@@ -207,7 +278,9 @@ def _open(work_id: str) -> str:
     from core.runtime.subprocess_gateway import get_subprocess_gateway
 
     request = get_requests_of_her().get(work_id)
-    made = str((request.made.get("app") or request.made.get("page") or "") if request is not None else "")
+    if request is None or request.removed_at or request.experiment:
+        return ""
+    made = str(request.made.get("app") or request.made.get("page") or "")
     if not made or not Path(made).exists():
         return ""
     with local_internal_governed_scope("work.open", domain="tool_execution"):

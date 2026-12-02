@@ -7497,6 +7497,14 @@
       "scope": "<module>.FittedOnHerModel._save"
     },
     {
+      "callee": "core.runtime.file_write_gateway.get_file_write_gateway().delete_path_async",
+      "canonical_owner": false,
+      "category": "file_write_gateway",
+      "count": 1,
+      "path": "core/understanding/project_lifecycle.py",
+      "scope": "<module>.remove"
+    },
+    {
       "callee": "core.runtime.file_write_gateway.get_file_write_gateway().write_text_async",
       "canonical_owner": false,
       "category": "file_write_gateway",
@@ -8193,6 +8201,14 @@
       "scope": "<module>._ActsOnThePage.type"
     },
     {
+      "callee": "<page_gateway>.go_to",
+      "canonical_owner": false,
+      "category": "page_gateway",
+      "count": 2,
+      "path": "core/making/experiment_browser.py",
+      "scope": "<module>.open_trial"
+    },
+    {
       "callee": "core.runtime.page_gateway.get_page_gateway().new_page",
       "canonical_owner": false,
       "category": "page_gateway",
@@ -8271,14 +8287,6 @@
       "count": 1,
       "path": "core/making/kits.py",
       "scope": "<module>.what_it_begins_as"
-    },
-    {
-      "callee": "core.runtime.page_gateway.get_page_gateway().go_to",
-      "canonical_owner": false,
-      "category": "page_gateway",
-      "count": 1,
-      "path": "core/making/searching.py",
-      "scope": "<module>._in_page"
     },
     {
       "callee": "core.runtime.page_gateway.get_page_gateway().read",
@@ -8311,14 +8319,6 @@
       "count": 3,
       "path": "core/making/trying.py",
       "scope": "<module>._gone_through"
-    },
-    {
-      "callee": "core.runtime.page_gateway.get_page_gateway().go_to",
-      "canonical_owner": false,
-      "category": "page_gateway",
-      "count": 1,
-      "path": "core/making/trying.py",
-      "scope": "<module>.try_page"
     },
     {
       "callee": "core.runtime.page_gateway.get_page_gateway().read",
@@ -17754,6 +17754,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "9c2e21c99debc3d7f811fe8345d301dc0012dc5d8f43ba5a148a1fb933a3cca7",
+  "inventory_sha256": "a5a85dda08719322e73d4c1b8a5167d7bb7c7b00532bc7f1d73b0214c85c7d02",
   "schema_version": 1
 }

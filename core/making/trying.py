@@ -269,8 +269,9 @@ async def try_page(html: str, where: Path, browser: Any) -> Trial:
         page = await context.new_page()
         page.on("pageerror", lambda error: problems.append(str(error)))
         watch = await _watched(context, page) if "window.__played" in html else None
-        await get_page_gateway().go_to(page, await asyncio.to_thread(lambda: where.resolve().as_uri()),
-                                       source="making.trying", wait_until="load", timeout=20000)
+        from core.making.experiment_browser import open_trial
+
+        await open_trial(browser, page, where, source="making.trying", timeout_ms=20000)
         try:
             # What a page raises before it is tried is the program's: a name used before it is given a value raises
             # wherever it is read. LIVE 24 November 2026 it raised here, and a game at 24 of 25 was given up for it.

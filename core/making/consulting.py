@@ -8,7 +8,7 @@ What is asked is built from what there is, and not written by her model: the req
 what a failing check said first, and the questions on record whose answers went into kept mends of failures like it
 (questions_of). Bryan, 30 November 2026: the system works out what to look up; "The model will hallucinate". Each question goes to
 her library on this machine (the encyclopaedia, textbooks and manuals) and to the web, through her own browser as the finding of
-things does; and what her own model would advise is asked of it once, as advice. Each answer is kept with where it came from, and
+things does. Her model can advise on an unresolved question after those sources have returned. Each answer is kept with where it came from, and
 what goes to her is a reading of them, said to be advice. What is so of the program is still what its tests and checks show, which
 no source is asked.
 """
@@ -206,9 +206,7 @@ async def the_web(queries: Sequence[str]) -> list[tuple[str, str, str, str]]:
 
 async def consult(asked: Sequence[Any], *, write: Write, library: Library | None = None, web: Web | None = None,
                   advice_on: str = "") -> Consulted:
-    """Ask her sources the questions ``asked`` (core/making/inquiry.py), each of the sources it is for: the web and her library
-    every one meant for them, and her own model the first that is for its advice, or, where none is and ``advice_on`` is given,
-    what it would advise of that. Nothing that does not answer holds anything up: what comes back by its time is what was said."""
+    """Gather reference evidence, then seek advice on one unresolved question."""
     from core.making.inquiry import by_intent
 
     # Her library and the web as they are when she asks, where she is not given others to ask.
@@ -216,8 +214,6 @@ async def consult(asked: Sequence[Any], *, write: Write, library: Library | None
     web = web or the_web
     questions = by_intent([q for q in asked if q.asked.strip() and q.search.strip()])[:QUESTIONS]
 
-    # Her library, the web and her own model are asked at once, and none waits on another: the web is pages loading and her model
-    # is writing. MEASURED 29 November 2026, asked one after another they took four of the first five minutes of making a game.
     async def from_the_library() -> list[Said]:
         out: list[Said] = []
         for q in (q for q in questions if "library" in q.sources):
@@ -250,32 +246,28 @@ async def consult(asked: Sequence[Any], *, write: Write, library: Library | None
         return [Said(by_search[query].asked if query in by_search else query, "web", f"{_short(title, 90)} <{url}>", _short(around),
                      by_search[query].intent if query in by_search else "") for query, url, title, around in found if around.strip()]
 
-    async def from_her_model() -> list[Said]:
-        mine = next((q for q in questions if "her model" in q.sources), None)
-        if mine is not None:
-            words = await write(f"{advice_on}\n\nWhat would you advise of this: {mine.asked}? Say it briefly.".strip(), 700)
-            return [Said(mine.asked, "her model", "asked", _short(words, 1600), mine.intent)] if words.strip() else []
-        if not advice_on:
-            return []
-        words = await write(f"{advice_on}\n\nWhat would you advise, as somebody who has made many of these: what makes one feel finished and "
-                            "well made, and what is easy to get wrong?", 700)
-        return [Said("", "her model", "asked", _short(words, 1600), "best practice")] if words.strip() else []
-
-    # A source that fails says nothing, and holds up none of the others; and whatever is still asking when this is left is
-    # stopped, so that no page is left loading behind it. A web search left running when one of the others failed kept a browser's
-    # connection open past the end of the loop that asked, and the loop could not be closed.
-    asking = [asyncio.ensure_future(ask()) for ask in (from_the_library, from_the_web, from_her_model)]
-    try:
-        answered = await asyncio.gather(*asking, return_exceptions=True)
-    finally:
-        for task in asking:
-            if not task.done():
-                task.cancel()
-    for source, got in zip(("her library", "the web", "her model"), answered, strict=True):
+    answered = await asyncio.gather(from_the_web(), from_the_library(), return_exceptions=True)
+    said: list[Said] = []
+    for source, got in zip(("the web", "her library"), answered, strict=True):
         if isinstance(got, BaseException):
             record_degradation("making.consulting", got, action=f"{source} said nothing to this consult")
-    library_said, web_said, model_said = (got if isinstance(got, list) else [] for got in answered)
-    said: list[Said] = [*library_said, *web_said, *model_said]
+        else:
+            said.extend(got)
+
+    covered = {(item.intent, item.question) for item in said}
+    missing = next((q for q in questions if (q.intent, q.asked) not in covered
+                    and ("her model" in q.sources or advice_on)), None)
+    if missing is not None:
+        try:
+            words = await write(
+                f"{advice_on}\n\nWhat contextual advice would you offer about {missing.asked}? "
+                "Give a short suggestion that can be tested.".strip(), 700,
+            )
+        except (OSError, RuntimeError, TimeoutError, ValueError) as why:
+            record_degradation("making.consulting", why, action="No model advice was available for the unresolved question")
+        else:
+            if words.strip():
+                said.append(Said(missing.asked, "her model", "asked", _short(words, 1600), missing.intent))
     logger.info("Consulted on %d question(s): %d from her library, %d from the web, %d from her model.", len(questions),
                 sum(s.source == "library" for s in said), sum(s.source == "web" for s in said), sum(s.source == "her model" for s in said))
     return Consulted([q.asked for q in questions], said)

@@ -21,7 +21,7 @@ QUESTIONS = [Question("how to build it", q, s, ("web", "library")) for q, s in [
                                                                                 ("How is a recipe scaled?", "scaling recipe servings")]]
 
 
-def test_each_question_is_asked_of_her_library_and_the_web_and_her_model_advises():
+def test_covered_questions_do_not_consult_the_model():
     """Bryan, 27 November 2026: the internet, her own models and her Wikipedia corpus, for advice, as consulting."""
     write, written = _her_model()
     looked = []
@@ -36,13 +36,35 @@ def test_each_question_is_asked_of_her_library_and_the_web_and_her_model_advises
     got = asyncio.run(consult(QUESTIONS, write=write, library=library, web=web, advice_on="a dinner planner"))
     # Looked up by the words to look it up by, and by the question as it is asked.
     assert looked == ["common food allergens", "Which foods cause the most allergies?", "scaling recipe servings", "How is a recipe scaled?"]
-    assert [s.source for s in got.said] == ["library", "web", "her model"]
+    assert [s.source for s in got.said] == ["web", "library"]
     reading = got.reading()
     assert "advice to weigh and not what is so" in reading
     assert "- library, Food allergy (wikipedia): The most common are milk" in reading
     assert "- web, Scaling recipes <https://example.org/scale>: Multiply each amount" in reading
-    assert "What her own model would advise, not looked up, a view to weigh: Make the clash plain" in reading
-    assert "dinner planner" in written[0]
+    assert not written
+
+
+def test_the_model_is_consulted_after_both_sources_for_one_unresolved_question():
+    seen = set()
+    question = Question("how to build it", "How do list items get checked off?", "checklist", ("web", "library", "her model"))
+
+    def library(_query):
+        seen.add("library")
+        return []
+
+    async def web(_queries):
+        await asyncio.sleep(0)
+        seen.add("web")
+        return []
+
+    async def write(prompt, _room):
+        assert seen == {"web", "library"}
+        assert question.asked in prompt
+        return "Test whether a checked item remains checked after reloading."
+
+    got = asyncio.run(consult([question], write=write, library=library, web=web))
+    assert [item.source for item in got.said] == ["her model"]
+    assert got.said[0].question == question.asked
 
 
 def test_a_source_that_does_not_answer_holds_nothing_up(monkeypatch):
@@ -126,7 +148,7 @@ def test_her_design_is_written_with_what_her_sources_say(tmp_path, monkeypatch):
     finally:
         consulting_module.consult = original
     designed = [p for name, p in prompts if name == "Design"]
-    assert designed and "Peanuts and shellfish are common." in designed[0] and "Show each clash beside the dish." in designed[0]
+    assert designed and "Peanuts and shellfish are common." in designed[0] and "Show each clash beside the dish." not in designed[0]
     assert looked and "dinner party" in looked[0] and looked[0] != "Make me an app for my dinner party" \
         and not any("Engineered pieces" in q or "Tools can be written in" in q for q in looked), \
         "her sources are asked about what was asked for, broken into what it is about, and not about what she makes things from"
@@ -196,25 +218,28 @@ def test_what_her_library_gives_that_does_not_answer_the_question_is_left_on_the
         "where her encoder is not there, every passage is read as it was"
 
 
-def test_her_library_the_web_and_her_model_are_asked_at_once(monkeypatch):
-    """MEASURED 29 November 2026: asked one after another, they took four of the first five minutes of making a game. Here the
-    web answers only once her model has begun to write, which it could never do were it waited for first."""
+def test_independent_references_can_run_in_parallel(monkeypatch):
+    import threading
+
     from core.making import consulting
 
     monkeypatch.setattr(consulting, "WEB_S", 2.0)
-    writing = asyncio.Event()
+    web_started, library_started = threading.Event(), threading.Event()
+    write, written = _her_model()
 
-    async def write(prompt, _room):
-        writing.set()
-        return "Let the clash show at a glance."
+    def library(query):
+        library_started.set()
+        assert web_started.wait(1.0)
+        return [("Recipe scaling", "wikipedia", "Use the ratio of desired to original servings.")] if "scaling" in query else []
 
     async def web(queries):
-        await writing.wait()
+        web_started.set()
+        assert await asyncio.to_thread(library_started.wait, 1.0)
         return [(queries[0], "https://example.org/a", "Allergens", "Milk, eggs and peanuts are the most common.")]
 
-    got = asyncio.run(consult(QUESTIONS, write=write, library=lambda _q: [], web=web, advice_on="a dinner planner"))
-    assert [s.source for s in got.said] == ["web", "her model"]
-
+    got = asyncio.run(consult(QUESTIONS, write=write, library=library, web=web, advice_on="a dinner planner"))
+    assert [item.source for item in got.said] == ["web", "library"]
+    assert not written
 
 def test_the_questions_that_helped_before_are_asked_again_of_failures_like_it():
     """Bryan, 29 November 2026: better questions about how to fix, what to fix and why something fails. The questions whose

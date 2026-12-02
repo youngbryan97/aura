@@ -228,7 +228,9 @@ async def _in_page(design: Design, program: str, tests: str, blocks: int, browse
         page = await context.new_page()
         problems: list[str] = []
         page.on("pageerror", lambda error: problems.append(str(error)))
-        await get_page_gateway().go_to(page, await asyncio.to_thread(lambda: where.resolve().as_uri()), source="making.searching", wait_until="load", timeout=30000)
+        from core.making.experiment_browser import open_trial
+
+        await open_trial(browser, page, where, source="making.searching", timeout_ms=30000)
         for script, given in asks:
             out.append(await asyncio.wait_for(get_page_gateway().read(page, script, given, source="making.searching"), timeout=BATCH_S))
         if act is not None:
