@@ -1,7 +1,7 @@
 {
-  "raw_lock_calls": 650,
-  "files_with_raw_locks": 408,
-  "files_using_checked_locks": 329,
+  "raw_lock_calls": 649,
+  "files_with_raw_locks": 407,
+  "files_using_checked_locks": 369,
   "raw_by_file": {
     "core/actuators/actuator_registry.py": 3,
     "core/actuators/actuator_synthesis.py": 2,
