@@ -317,7 +317,7 @@ async def test_what_is_said_of_a_place_is_looked_up_beside_her_work_and_her_mode
 
     monkeypatch.setattr(sources, "_ASKS", {sources.MEMORY: her_memories, sources.LIBRARY: her_library,
                                            sources.WEB: the_web, sources.MODEL: her_model})
-    monkeypatch.setattr(sources, "told_about", lambda question: [])
+    monkeypatch.setattr(sources, "told_about", lambda question, **_how: [])
     monkeypatch.setattr(sources, "_kept", lambda change: None)
     guide = Guide(place="a lander game")
     guide.take_in(TOLD, "Use the arrow keys to guide the lander.")
