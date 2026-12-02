@@ -22,10 +22,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.fixture(autouse=True)
 def _the_bars_these_were_written_for(monkeypatch):
-    """What each test's encoder says is put against bars of 1 and 0.5, whatever the bars are settled at. These hold the
-    working of it, and the bars are measured on the cases (tools/measure_what_each_input_is.py)."""
+    """What each test's encoder says is put against bars of 1 and 0.5, and 0.5 for what is for her own words, whatever
+    the bars are settled at. These hold the working of it, and the bars are measured on the cases
+    (tools/measure_what_each_input_is.py). Her reader of what follows is not loaded here: where a test does not say which
+    goes where, what her encoder learned says, as it does wherever that reader is not there."""
     monkeypatch.setattr(inputs, "FITS", 1.0)
     monkeypatch.setattr(inputs, "AHEAD", 0.5)
+    monkeypatch.setattr(inputs, "FITS_HER_WORDS", 0.5)
+    monkeypatch.setattr("core.cognition.which_goes_where.how_it_reads_by_entailment", lambda: None)
 
 
 class _Moves(BaseModel):
@@ -72,6 +76,33 @@ def test_the_part_a_thing_plays_is_put_as_what_it_would_answer(said: str, value:
 def test_the_two_ends_of_a_range_are_told_apart() -> None:
     parts = {one.value: one.part for one in held_in("Read lines 10 to 25 of /tmp/a.txt")}
     assert "first" in parts["10"] and "last" in parts["25"] and "lines" in parts["10"] and "lines" in parts["25"]
+    # What the first is named by can be said again before the last, and the parser may read it again as a verb.
+    parts = {one.value: one.part for one in held_in("Show me /tmp/a.log from line 40 to line 60")}
+    assert "first line" in parts["40"] and "last line" in parts["60"]
+
+
+@pytest.mark.parametrize(("said", "value", "part"), [
+    ("What does https://example.org/status say?", "https://example.org/status", "the web address that does say"),
+    ("Does /tmp/key.pem exist?", "/tmp/key.pem", "the file path that does exist"),
+    ("Does Sam know?", "Sam", "the one who does know"),
+])
+def test_what_does_something_keeps_its_sort_where_it_is_told_from_how_it_is_written(said: str, value: str, part: str) -> None:
+    assert part in {one.part for one in held_in(said) if one.value == value}
+
+
+@pytest.mark.parametrize(("said", "value", "named"), [
+    ("Put 'Garden' as the title", "Garden", "title"),
+    ("Use 'Daniel' as its voice", "Daniel", "voice"),
+    ("Make it 640 wide", "640", "wide"),
+])
+def test_what_names_the_part_can_come_after_what_plays_it(said: str, value: str, named: str) -> None:
+    assert any(named in one.part for one in held_in(said) if one.value == value)
+
+
+def test_a_thing_keeps_what_was_hung_on_what_it_is_in() -> None:
+    """The parser hung "at night" on the picture, and it says more of the street."""
+    values = {one.value for one in held_in("I'd like a picture of a snowy street at night, 640 wide and 960 tall")}
+    assert "a snowy street at night" in values
 
 
 @pytest.mark.parametrize(("said", "values"), [
@@ -248,9 +279,16 @@ def test_what_is_for_her_own_words_is_somebody_s_only_where_they_say_it() -> Non
     assert said.given == {"text": "it is done"} and said.hers_to_word == ()
 
 
+class _Acts(BaseModel):
+    act: Literal["move", "copy", "check"] = Field(..., json_schema_extra={"enumDescriptions": [
+        "Takes it away from where it was.", "Leaves it where it was and makes another.", "Says whether it is there."]})
+    what: str = Field(..., description="what there is now")
+    into: str | None = Field(None, description="where it is to go, for move or copy")
+
+
 def test_one_of_a_set_is_the_act_that_is_asked_for_or_is_clearly_the_nearest() -> None:
-    def act(said: str, near=None):
-        return what_each_input_is(_Moves, [], said=said, near=near or _nearness({})).given.get("act")
+    def act(said: str, near=None, form=_Moves):
+        return what_each_input_is(form, [], said=said, near=near or _nearness({})).given.get("act")
 
     assert act("Copy it") == "copy" == act("Could you copy it?")
     # Told of and not asked for, or denied: however near it is, it is not what is done.
@@ -261,10 +299,53 @@ def test_one_of_a_set_is_the_act_that_is_asked_for_or_is_clearly_the_nearest() -
     assert act("Don't copy it, move it", sure) == "move"
     # More than one is asked for, and which is done is not said.
     assert act("Copy it and move it", sure) is None
-    # Neither is said: her encoder says of the one act asked for, where it is clear.
-    assert act("Put it there") is None
-    assert act("Put it there", _nearness({("there", "move"): 9.0, ("there", "copy"): 1.0})) == "move"
-    assert act("Put it there", _nearness({("there", "move"): 9.0, ("there", "copy"): 9.0})) is None
+    # Named in what is asked, other than as what is done.
+    assert act("Make a move of it", form=_Acts) == "move" and act("Make a copy at /tmp/b", form=_Acts) == "copy"
+    # An act asked in other words than any of their names is left to be asked about, however near it is.
+    assert act("Put it there", _nearness({("there", "move"): 9.0, ("there", "copy"): 1.0}), form=_Acts) is None
+    # A question put to her is read by how near it is to what each does, where that is clear.
+    asks = _nearness({("there", "whether it is there"): 9.0, ("there", "away"): 1.0})
+    assert act("Is it there?", asks, form=_Acts) == "check"
+    assert act("Is it there?", _nearness({("there", "whether"): 9.0, ("there", "away"): 9.0}), form=_Acts) is None
+    # Where the form does one unless told otherwise, a question being like another does not tell it otherwise.
+    assert act("Is it there?", _nearness({("there", "move"): 9.0}), form=_Moves) is None
+
+
+def test_what_each_of_a_set_does_is_read_with_its_name() -> None:
+    does = inputs._what_each_does(_Acts.model_fields["act"], ["move", "copy", "check"])
+    assert does == {"move": "move. Takes it away from where it was.", "copy": "copy. Leaves it where it was and makes another.",
+                    "check": "check. Says whether it is there."}
+    # Without one for each, each is read by its name alone.
+    assert inputs._what_each_does(_Moves.model_fields["act"], ["move", "copy"]) == {"move": "move", "copy": "copy"}
+    for form, name in ((FORMS["file"], "action"), (FORMS["http"], "method")):
+        info = getattr(__import__(form[0], fromlist=[form[1]]), form[1]).model_fields[name]
+        assert len(info.json_schema_extra["enumDescriptions"]) == len(inputs._set_of(info.annotation))
+
+
+def test_what_an_act_says_is_not_to_be_had_is_taken_out_and_ruled_out() -> None:
+    act, denied = inputs._denied_in("Put the thing in the thing, not a copy, the file itself")
+    assert denied == ["a copy"] and "copy" not in act and "the file itself" in act
+    assert inputs._denied_in("Make a picture, not a photo")[1] == ["a photo"]
+    assert inputs._denied_in("Do not move it") == ("Do not move it", [])
+    near = _nearness({("copy", "makes another"): 9.0, ("it", "away"): 8.0, ("it", "makes another"): 7.5})
+    assert inputs._one_of("Is it in the box, not a copy?", _Acts.model_fields["act"], near) == "move"
+
+
+def test_only_one_that_every_input_given_is_for_can_be_the_one() -> None:
+    fields = _Acts.model_fields
+    assert inputs._served_by(fields, fields["act"], ["into"]) == {"move", "copy"}
+    assert inputs._served_by(fields, fields["act"], ["what"]) == {"move", "copy", "check"}
+    # One that is named and that nothing given is for is not given, nor another in its place.
+    assert inputs._one_of("Check it", fields["act"], _nearness({}), {"move", "copy"}) is None
+    assert inputs._one_of("Move it", fields["act"], _nearness({}), {"move", "copy"}) == "move"
+
+
+def test_a_question_put_to_her_is_told_from_talk_and_commands() -> None:
+    from core.language.what_she_is_asked_to_do import the_questions_put_to_her
+
+    assert the_questions_put_to_her("Is there a file at the thing?") == ["Is there a file at the thing?"]
+    for said in ("She moved it", "Don't move it", "Move it", ""):
+        assert the_questions_put_to_her(said) == [], said
 
 
 def test_what_an_ability_gave_can_be_what_another_needs() -> None:
@@ -323,3 +404,21 @@ def test_what_is_wrong_is_never_counted_as_short() -> None:
     # To give anything that was left open is wrong, and what the form has anyway is not judged.
     left = next(one for one in SETTLED_ON if one.open == {"query"})
     assert judged(left, {"query": "it"})[0] == WRONG and judged(left, {"num_results": 5})[0] == EXACT
+
+
+def test_words_for_her_own_are_placed_on_less_only_where_they_are_the_only_ones_of_their_sort(monkeypatch) -> None:
+    """An input for her own words takes nothing but what somebody quoted. Where one thing is quoted and there is one such
+    input, the part only has to bear it out; where there are two of either, it has to say which as clearly as anything."""
+    class One(BaseModel):
+        text: str
+
+    class Two(BaseModel):
+        title: str = ""
+        text: str = ""
+
+    quoted = Held("good night", "quoted words", "say", "what was said")
+    near = _nearness({("say", ""): 0.8})
+    assert what_each_input_is(One, [quoted], hers={"text"}, near=near).given == {"text": "good night"}
+    assert what_each_input_is(Two, [quoted], hers={"title", "text"}, near=near).given == {}
+    other = Held("all aboard", "quoted words", "shout", "what was said")
+    assert what_each_input_is(One, [quoted, other], hers={"text"}, near=near).given == {}

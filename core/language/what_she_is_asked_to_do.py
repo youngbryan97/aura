@@ -177,6 +177,16 @@ def the_acts_asked_of_her(text: str) -> list[str] | None:
     return asked
 
 
+def the_questions_put_to_her(text: str) -> list[str] | None:
+    """The sentences of ``text`` that ask her something as a question: "is there a file at /tmp/lock?". A statement
+    ("she moved it") and a command ("don't move it") are not. [] when none does; None when it cannot be read."""
+    words = str(text or "").strip()
+    doc = _parse(words) if words else None
+    if doc is None:
+        return None if words else []
+    return [sentence.text.strip() for sentence in doc.sents if _a_question(sentence) and not _only_talk(sentence)]
+
+
 def _points_back(sentence: Any) -> bool:
     """Whether the sentence names what it is about with a word that points back: "play it", "open that"."""
     return any(t.pos_ == "PRON" and t.dep_ in ("dobj", "obj", "pobj", "nsubjpass")

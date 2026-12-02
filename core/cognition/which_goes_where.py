@@ -21,6 +21,14 @@ author, who had written what it is measured on first. So it may do less well on 
 How much it leans on any one example is settled by leaving each out in turn and reading it by the rest. So is how sure it
 must be. No answer is given where one that was as sure was wrong (``how_it_was_settled``). Where it is not sure, or her
 encoder is not there, it says nothing.
+
+Her reader of what follows from what (what_her_record_refutes.READER) does better, and learns nothing from the examples
+(``which_way_round``). What was said is read against "French is the source language." and "Spanish is the target
+language.", and against the two the other way round. On 2 December 2026, of the 80 examples, it put 76 the right way
+round and 4 the wrong way, and 62 were past the surest of those 4. Read by her encoder, each by the rest, it was 69
+right, 11 wrong and 31 sure enough to say. A part read as what it is for did better than with what is said of it too
+(75, 5 and 49), and her runtime's smaller reader did worse (71, 9 and 43). So the examples now settle only how sure that
+reader must be, and her encoder's way is kept for where the reader is not there.
 """
 from __future__ import annotations
 
@@ -34,7 +42,8 @@ import numpy as np
 
 from core.runtime.lockdep import checked_lock
 
-__all__ = ["EXAMPLES", "READ_AS", "Example", "Settled", "how_it_was_settled", "which_goes_where"]
+__all__ = ["EXAMPLES", "READ_AS", "Example", "ReadByEntailment", "Settled", "how_it_reads_by_entailment", "how_it_was_settled",
+           "which_goes_where", "which_way_round"]
 
 logger = logging.getLogger("Aura.Cognition.WhichGoesWhere")
 
@@ -275,6 +284,81 @@ def how_it_was_settled() -> Settled | None:
         # not a failure: it is learned once her encoder is there, and says nothing until then.
         except LookupError:
             return None
+
+
+# ── by entailment ─────────────────────────────────────────────────────────────
+
+Follows = Callable[[str, list[str]], "list[float] | None"]
+
+
+def _role(is_for: str) -> str:
+    """What an input is for, as the name of the part: "source language", of "source language. The language it is in now"."""
+    return is_for.split(". ", 1)[0].strip().rstrip(".")
+
+
+def _turned(said: str, one: str, other: str, one_is_for: str, other_is_for: str, follows: Follows) -> float | None:
+    """How far what was said bears out each going where it is put, less how far it bears out the other way round."""
+    first, second = _role(one_is_for), _role(other_is_for)
+    borne = follows(said, [f"{one} is the {first}.", f"{other} is the {second}.", f"{one} is the {second}.",
+                           f"{other} is the {first}."])
+    if borne is None or len(borne) != 4:
+        return None
+    return float(borne[0] + borne[1] - borne[2] - borne[3])
+
+
+@dataclass(frozen=True)
+class ReadByEntailment:
+    """How the examples came out read by entailment, each by itself, since nothing is learned from the others."""
+
+    #: How sure an answer must be: beyond the surest of the examples that came out wrong.
+    sure: float
+    right: int
+    wrong: int
+    said: int
+
+
+def _by_her_reader(premise: str, hypotheses: list[str]) -> list[float] | None:
+    from core.epistemics.what_her_record_refutes import how_far_each_follows
+
+    return how_far_each_follows(premise, hypotheses)
+
+
+@lru_cache(maxsize=1)
+def _read_by_entailment() -> ReadByEntailment:
+    came = [_turned(one.said, one.one, one.other, one.one_is_for, one.other_is_for, _by_her_reader) for one in EXAMPLES]
+    if any(one is None for one in came):
+        # Not kept, so it is read once her reader is there.
+        raise LookupError("her reader is not there")
+    turned = np.asarray(came, dtype=np.float64)
+    wrong = turned[turned <= 0]
+    sure = float(np.abs(wrong).max()) if len(wrong) else 0.0
+    read = ReadByEntailment(sure, int((turned > 0).sum()), len(wrong), int((turned > sure).sum()))
+    logger.info("which goes where, by entailment: of %d examples, %d came out right, %d wrong, and %d surely enough to "
+                "say (past %.2f)", len(EXAMPLES), read.right, read.wrong, read.said, read.sure)
+    return read
+
+
+def how_it_reads_by_entailment() -> ReadByEntailment | None:
+    """How the examples came out by entailment; None where her reader is not there. Read with no lock held: loading her
+    reader writes down its place in the model lane, and a write that waits on the disk under a lock can freeze her."""
+    try:
+        return _read_by_entailment()
+    # not a failure: it is read once her reader is there, and says nothing until then.
+    except LookupError:
+        return None
+
+
+def which_way_round(said: str, one: Any, other: Any, one_is_for: str, other_is_for: str, *,
+                    read: ReadByEntailment | None = None, follows: Follows | None = None) -> bool | None:
+    """Whether what was said bears out the first thing going in the first input and the second in the second, by
+    entailment: True, False where it bears out the other way round, and None where it is not sure or her reader is not
+    there. "From /tmp/a, make a copy at /tmp/b" is read as bearing out "/tmp/b is the destination" and not "/tmp/a is the
+    destination", which her encoder could not tell from each other."""
+    read = read if read is not None else how_it_reads_by_entailment()
+    if read is None or not str(said or "").strip():
+        return None
+    turned = _turned(said, str(one.value), str(other.value), one_is_for, other_is_for, follows or _by_her_reader)
+    return turned > 0 if turned is not None and abs(turned) > read.sure else None
 
 
 def which_goes_where(one: Any, other: Any, one_is_for: str, other_is_for: str, *,

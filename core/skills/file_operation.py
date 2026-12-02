@@ -30,7 +30,18 @@ class FileOpInput(BaseModel):
     # `type: string, enum: None` and the model had to invent an action name.
     action: Literal[
         "read", "list", "exists", "write", "append", "patch", "move", "copy", "delete"
-    ] = Field(..., description="Action to perform.")
+    ] = Field(..., description="Action to perform.", json_schema_extra={"enumDescriptions": [
+        # What each action does, in the order they are listed.
+        "Gives back what a file holds, or some of its lines.",
+        "Gives the names of what is in a folder.",
+        "Says whether there is anything at a path.",
+        "Makes a file hold the given content in place of what it held.",
+        "Adds the given content after what a file holds.",
+        "Changes some lines of a file and leaves the rest as they were.",
+        "Takes a file from where it is and puts it somewhere else, so it is no longer where it was.",
+        "Makes another file like it somewhere else, and leaves the first where it is.",
+        "Removes a file or folder.",
+    ]})
     path: str = Field(..., description="Target file or directory path.")
     content: Optional[str] = Field(None, description="Content for write, append, or patch actions.")
     destination: Optional[str] = Field(None, description="Destination path for move or copy actions.")

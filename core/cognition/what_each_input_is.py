@@ -13,10 +13,12 @@ It is worked out in four steps:
 3. Which goes where. The part each plays is put as what it would answer: in "move a to b", "the file path to move", and
    "the file path to move it to". Her encoder says how near that is to what each input is for, beside how near everyday
    thoughts come to it (what_fits.py). That tells one sort of thing from another, and hardly tells two of one sort
-   apart. Where each of two could go where the other does, which goes where is learned from other subjects
-   (which_goes_where.py). All of them are placed together, and no words are used twice. One is given only where anything
-   else there, or it anywhere else, comes to clearly less (``AHEAD``). Of two readings of one thing, the one that leaves
-   out less of what was said is taken, but nothing is added to a name.
+   apart. Where each of two could go where the other does, which goes where is read by her reader of what follows from
+   what was said, and learned from other subjects where that reader is not there (which_goes_where.py). All of them are
+   placed together, and no words are used twice. One is given only where anything else there, or it anywhere else, comes
+   to clearly less (``AHEAD``). Of two readings of one thing, the one that leaves out less of what was said is taken, but
+   nothing is added to a name. One of a set is the one an act asked of her names, or the one a question put to her is
+   clearly nearest by what each does, of those the inputs given are for (``_one_of``).
 4. What is left. An input an ability cannot do without, and that this does not settle, is left open with why. A question
    is not its own answer. "Install what you need" was as near the name of a package as "numpy" was. What only finds
    things out can be given a question. For anything else its answer has to be found out first (``to_find_out``).
@@ -28,6 +30,18 @@ moved what she was told to the wrong input.
 
 Nothing here chooses an ability, runs one, or gives a yes or no that a form leaves to whoever asks. What an ability says
 is for her own words is hers to word, unless somebody said what it is to be.
+
+Measured 2 December 2026 (tools/measure_what_each_input_is.py), with the bars settled on SETTLED_ON alone: of its 32,
+30 exact, 2 short and none wrong, where it had been 22, 10 and none. Of the 32 held out, 19, 12 and 1, where it had been
+9, 20 and 3. Of 52 written blind that day before any of this was changed, 24, 22 and 6, where it had been 21, 24 and 7.
+HELD_OUT was read case by case while this was worked on, so the blind set is the one to go by, and there it did little
+better: three more exact and one fewer wrong. Her readers run on the GPU and do not give exactly the same figures each
+time, and one of the 52 sits on a bar: of four runs, one gave 24, 21 and 7. Only its counts were read, after every change. Twice its wrong ones rose,
+and that sent the change back to be looked at on the other two, where what was done about it was decided; so it is not
+wholly blind either. What none of this does yet: a clause still goes in an input for a name ("an
+alert saying ...", read as a sound); an act asked in other words than any of a set's names is left to be asked about;
+what is on disk is not read to tell where a file is from and where it is going, since none of the paths measured on are
+there; a word that stands for a thing said before ("install it") is not read as that thing.
 """
 from __future__ import annotations
 
@@ -42,17 +56,26 @@ import numpy as np
 
 from core.language.english_grammar import parse
 from core.language.named_paths import trim_sentence_punctuation
-from core.language.what_she_is_asked_to_do import the_acts_asked_of_her, the_verbs_asked_of_her
+from core.language.what_she_is_asked_to_do import (
+    the_acts_asked_of_her,
+    the_questions_put_to_her,
+    the_verbs_asked_of_her,
+)
 from core.language.words_of_the_language import is_a_word
 
-__all__ = ["AHEAD", "FITS", "Held", "Inputs", "found", "held_in", "what_each_input_is"]
+__all__ = ["AHEAD", "FITS", "FITS_HER_WORDS", "Held", "Inputs", "found", "held_in", "what_each_input_is"]
 
 logger = logging.getLogger("Aura.Cognition.WhatEachInputIs")
 
 #: How near, in deviations of everyday thoughts, the part something plays must be to what an input is for; and how much
 #: less every other way of placing them all must come to. Settled on SETTLED_ON alone (tests/fixtures/inputs_to_work_out.py),
-#: 1 December 2026: fewest wrong, then most exact, then the highest bars, came to 22 exact, 10 short and none wrong.
-FITS, AHEAD = 5.0, 0.5
+#: with FITS_HER_WORDS, 2 December 2026: fewest wrong, then most exact, then the highest bars, came to 30 exact, 2 short
+#: and none wrong. On 1 December, before what is above was changed, they were 5.0 and 0.5.
+FITS, AHEAD = 4.75, 0.25
+#: How near the part quoted words play must be to an input for her own words, where they are the only words quoted and it
+#: is the only such input. Those take nothing but what somebody quoted, so what they could be is settled before the part
+#: is read.
+FITS_HER_WORDS = 3.5
 
 #: What can be told from how it is written, in the order it is looked for. What is found first is not looked in again.
 _WRITTEN: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -170,13 +193,20 @@ def _whose(token: Any) -> tuple[Any, list[Any]]:
 
 def _named_by(token: Any) -> str:
     """What says what sort of thing a word is, right beside it: "title" in "the title 'Oven'", "pixels wide" in "512
-    pixels wide". It is read by their places, since a thing that is only set beside its name is often parsed as one
-    thing more that the verb is done to."""
+    pixels wide", "wide" in "640 wide", and "title" in "'Garden' as the title", where the part is named after what plays
+    it. It is read by their places, since a thing that is only set beside its name is often parsed as one thing more that
+    the verb is done to."""
     doc = token.doc
-    after = doc[token.i + 1:token.i + 3]
+    after = doc[token.i + 1:token.i + 4]
     if token.like_num and len(after) and after[0].pos_ == "NOUN":
         says = [after[0]] + ([after[1]] if len(after) > 1 and after[1].pos_ in ("ADJ", "ADV") else [])
         return " ".join(one.text for one in says)
+    if token.like_num and len(after) and after[0].pos_ in ("ADJ", "ADV") and (len(after) == 1 or after[1].pos_ != "NOUN"):
+        return after[0].text
+    if len(after) > 1 and after[0].lower_ == "as" and after[0].pos_ == "ADP":
+        named = after[2] if after[1].pos_ in ("DET", "PRON") and len(after) > 2 else after[1]
+        if named.pos_ == "NOUN":
+            return named.text
     before = token.i - (2 if token.i and doc[token.i - 1].pos_ == "DET" else 1)
     return doc[before].text if before >= 0 and doc[before].pos_ == "NOUN" else ""
 
@@ -206,9 +236,12 @@ def _as_what_it_answers(token: Any, sort: str, *, named: str = "", stands_in: Co
         verb = top
     what = " ".join(filter(None, (named, "" if named and sort == "words" else sort))) or "thing"
     if top.dep_ in _WHO_DOES and verb is not None and path and path[0].i == verb.i:
-        # Who does it, put as who it is: "the one who wants", and the one it is done to, "the one who is told".
+        # Who does it, put as who it is: "the one who wants", and the one it is done to, "the one who is told". What can be
+        # told from how it is written keeps its sort, which says more of what it could be than anything else here: "the
+        # web address that does say", of "what does https://example.org say?", and not "the one who does say".
         done = [one.text for one in verb.children if one.dep_ in ("aux", "auxpass") and one.i < verb.i]
-        return " ".join(["the one who", *(["does it"] if plainly else [*done, verb.text])]).casefold()
+        who = f"the {what} that" if sort not in ("words", "") and not plainly else "the one who"
+        return " ".join([who, *(["does it"] if plainly else [*done, verb.text])]).casefold()
     if token.like_num:
         what = f"number of {named}" if named else "number"
     if plainly and not named:
@@ -232,7 +265,13 @@ def _ends_of_a_range(doc: Any) -> dict[int, str]:
     which end it is, and of what. What says that is beside one of them, and it is so of both."""
     ends: dict[int, str] = {}
     for first, joins, last in zip(doc, doc[1:], doc[2:], strict=False):
-        between = first.i > 0 and doc[first.i - 1].lemma_.lower() == "between" and joins.lemma_ == "and"
+        # What the first is named by may be said again before the last: "from line 40 to line 60". The parser can read
+        # that again as a verb, so it is the same word, whatever it is read as.
+        kind = doc[first.i - 1] if first.i and doc[first.i - 1].pos_ == "NOUN" else None
+        if kind is not None and not last.like_num and last.lemma_.lower() == kind.lemma_.lower() and last.i + 1 < len(doc):
+            last = doc[last.i + 1]
+        opens = first.i - (2 if kind is not None else 1)
+        between = opens >= 0 and doc[opens].lemma_.lower() == "between" and joins.lemma_ == "and"
         if first.like_num and last.like_num and (joins.lemma_ == "to" or joins.text in ("-", "\u2013") or between):
             of_what = _named_by(first) or _named_by(last)
             ends[first.i], ends[last.i] = (f"{end} {of_what}".strip() for end in ("first", "last"))
@@ -273,21 +312,22 @@ def _read_as_asked(plain: str) -> tuple[Any | None, int]:
 
 
 def _read_on(token: Any) -> list[Any]:
-    """The words of a thing, with what follows it at once and was read as saying more of what is done: "tide times in
-    Whitby" and "tomorrow". [] where nothing does, or where it is a name, which is as it was said."""
-    words = list(token.subtree)
-    top = token
-    while top.head.i != top.i and top.head.pos_ not in ("VERB", "AUX"):
-        top = top.head
-    if _is_a_name(token) or top.head.i == top.i or [one.i for one in top.subtree][-1] != words[-1].i:
+    """The words of a thing, with what follows it at once and was read as saying more of something it is in, up to what
+    is done: "tide times in Whitby" and "tomorrow", "a snowy street" and "at night" in "a picture of a snowy street at
+    night", where the parser hung "at night" on the picture. [] where nothing does, or where it is a name, which is as
+    it was said."""
+    if _is_a_name(token):
         return []
-    more: list[Any] = []
-    for beside in sorted((one for one in top.head.children if one.i > words[-1].i), key=lambda one: one.i):
-        its_own = list(beside.subtree)
-        last = (more or words)[-1]
-        if beside.dep_ not in ("prep", "npadvmod", "advmod") or its_own[0].i != last.i + 1:
+    words, more, at = list(token.subtree), [], token
+    while at.head.i != at.i:
+        at = at.head
+        for beside in sorted((one for one in at.children if one.i > (more or words)[-1].i), key=lambda one: one.i):
+            its_own = list(beside.subtree)
+            if beside.dep_ not in ("prep", "npadvmod", "advmod") or its_own[0].i != (more or words)[-1].i + 1:
+                break
+            more += its_own
+        if at.pos_ in ("VERB", "AUX"):
             break
-        more += its_own
     return [*words, *more] if more else []
 
 
@@ -411,6 +451,22 @@ def _by_her_encoder(part: str, inputs: Mapping[str, str]) -> Mapping[str, float]
     return how_each_fits(part, inputs)
 
 
+def _either_way(said: str) -> Order:
+    """Which of two goes where, by her reader of what follows from what was said (which_goes_where.which_way_round); by
+    what her encoder learned from other subjects only where that reader is not there."""
+    def order(one: Held, other: Held, one_is_for: str, other_is_for: str) -> bool | None:
+        from core.cognition.which_goes_where import (
+            how_it_reads_by_entailment,
+            which_goes_where,
+            which_way_round,
+        )
+
+        if said.strip() and how_it_reads_by_entailment() is not None:
+            return which_way_round(said, one, other, one_is_for, other_is_for)
+        return which_goes_where(one, other, one_is_for, other_is_for)
+    return order
+
+
 def _placed(worth: np.ndarray, apart: Collection[tuple[int, int]] = ()) -> tuple[float, dict[int, int]]:
     """The way of placing them that is worth most, where each can also be placed nowhere, for nothing, and no two of
     ``apart`` are both placed."""
@@ -449,10 +505,29 @@ def _otherwise(worth: np.ndarray, apart: Collection[tuple[int, int]], row: int, 
 
 
 def _the_right_way_round(worth: np.ndarray, apart: Collection[tuple[int, int]], has: Sequence[Held], purposes: Sequence[str],
-                         order: Order) -> np.ndarray:
-    """``worth`` with the wrong way round ruled out, for each two things that are placed and could each go where the other
-    does, where it is known which goes where."""
+                         order: Order, could: Collection[tuple[int, int]] = ()) -> np.ndarray:
+    """``worth`` with the wrong way round ruled out, for each two things that could each go where the other does, where
+    it is known which goes where.
+
+    Two things of one sort that is told from how they are written, that could each go in either of two inputs, are asked
+    about where either could be placed in either, and not only where both could be placed in both: her encoder tells
+    sorts apart and hardly two of one sort, so it can leave the right way round under FITS and the wrong way over it.
+    Two that are placed and could each go where the other does are asked too, whatever sort they are."""
     worth, asked = worth.copy(), set()
+    for one, other in ((a, b) for a in range(len(has)) for b in range(a + 1, len(has))):
+        if has[one].sort != has[other].sort or has[one].sort == "words" or (one, other) in apart:
+            continue
+        for to, there in ((a, b) for a in range(worth.shape[1]) for b in range(a + 1, worth.shape[1])):
+            if not {(one, to), (one, there), (other, to), (other, there)} <= set(could):
+                continue
+            if max(worth[one, to], worth[one, there], worth[other, to], worth[other, there]) <= 0:
+                continue
+            asked.add((one, other, to, there))
+            right = order(has[one], has[other], purposes[to], purposes[there])
+            if right is None:
+                continue
+            ones, others = (to, there) if right else (there, to)
+            worth[one, others] = worth[other, ones] = _NEVER
     while True:
         placed = sorted(_placed(worth, apart)[1].items())
         turned = False
@@ -483,9 +558,7 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
     words. ``said`` is what was asked, which one of a set can be told from. ``finds_out`` is that all the ability does is
     find things out, so a question can be what it is given."""
     fields = dict(getattr(form, "model_fields", None) or {})
-    from core.cognition.which_goes_where import which_goes_where
-
-    near, order = near or _by_her_encoder, order or which_goes_where
+    near, order = near or _by_her_encoder, order or _either_way(said)
     everything = list(has)
     has = [one for one in everything if finds_out or not one.outside]
     given: dict[str, Any] = {}
@@ -493,18 +566,14 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
     why: dict[str, str] = {}
     to_find_out: dict[str, Held] = {}
 
-    for name, info in fields.items():
-        options = _set_of(info.annotation)
-        if options:
-            chosen = _one_of(said, options, near)
-            if chosen is not None:
-                given[name] = chosen
-                came_from[name] = Held(chosen, "one of a set", said, "what was said")
-
     names = [name for name, info in fields.items() if not _set_of(info.annotation)]
     for_what = {name: ". ".join(filter(None, (name.replace("_", " "), str(fields[name].description or "")))) for name in names}
     worth = np.full((len(has), len(names)), _NEVER)
     as_taken: dict[tuple[int, int], Any] = {}
+    # One thing quoted, and one input for her own words: what it could be is settled by both being the only ones of
+    # their sort, so the part only has to bear it out. Where there are two of either, the part has to say which.
+    quoted = [one for one in has if one.sort == "quoted words"]
+    only_quoted = len(quoted) == 1 and len([name for name in names if name in hers]) == 1
     for row, one in enumerate(has):
         could = {name: value for name in names for could_be, value in [_could_be(one, fields[name])] if could_be}
         # What is for her own words is somebody's only where they say it in so many words.
@@ -514,13 +583,13 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
             column = names.index(name)
             as_taken[row, column] = value
             if name in fits:
-                worth[row, column] = fits[name] - FITS
+                worth[row, column] = fits[name] - (FITS_HER_WORDS if name in hers and only_quoted else FITS)
                 if worth[row, column] > 0 and one.sort == "words":
                     worth[row, column] += _A_WORD * len(str(one.value).split())
 
     if len(has) and len(names):
         apart = [(one, other) for one in range(len(has)) for other in range(one + 1, len(has)) if _share(has[one], has[other])]
-        worth = _the_right_way_round(worth, apart, has, [for_what[name] for name in names], order)
+        worth = _the_right_way_round(worth, apart, has, [for_what[name] for name in names], order, set(as_taken))
         best, placed = _placed(worth, apart)
         for row, column in placed.items():
             name = names[column]
@@ -532,6 +601,13 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
                 why[name], to_find_out[name] = "the answer to a question, which has to be found out first", has[row]
             else:
                 given[name], came_from[name] = as_taken[row, column], has[row]
+
+    for name, info in fields.items():
+        if _set_of(info.annotation):
+            chosen = _one_of(said, info, near, _served_by(fields, info, [given_one for given_one in given if given_one in names]))
+            if chosen is not None:
+                given[name] = chosen
+                came_from[name] = Held(chosen, "one of a set", said, "what was said")
 
     for one in everything if len(has) < len(everything) else ():
         for name in names if one.outside else ():
@@ -551,21 +627,111 @@ def _share(one: Held, other: Held) -> bool:
             and one.at[0] < other.at[1] and other.at[0] < one.at[1])
 
 
-def _one_of(said: str, options: Sequence[Any], near: Near) -> Any | None:
+def _what_each_does(info: Any, options: Sequence[Any]) -> dict[str, str]:
+    """Each of a set by its name, and what it does where the form says so (``enumDescriptions``, in the order of the set):
+    "delete. Removes a file or folder." That is how an input is read too, by its name and what it is for."""
+    extra = info.json_schema_extra if isinstance(getattr(info, "json_schema_extra", None), Mapping) else {}
+    does = extra.get("enumDescriptions")
+    does = list(does) if isinstance(does, Sequence) and not isinstance(does, str) and len(does) == len(options) else []
+    names = [str(getattr(one, "value", one)) for one in options]
+    return {name.casefold().replace("_", " "): ". ".join(filter(None, (name.replace("_", " "), str(does[at]) if does else "")))
+            for at, name in enumerate(names)}
+
+
+#: What joins a word to the one it says more of within the words that name one thing: "a", "red" and "kite" in "a red kite".
+_IN_ONE_PHRASE = frozenset({"det", "amod", "compound", "nummod", "poss", "quantmod"})
+
+
+def _denied_in(act: str) -> tuple[str, list[str]]:
+    """An act without what it says is not to be had, and each of those: "put it in the box, not a copy" is "put it in the
+    box", and "a copy" is denied. What is denied is the thing named right after "not", by its place, since the parser
+    hangs "not" on the thing before as often as on the one after."""
+    doc = parse(act)
+    if doc is None:
+        return act, []
+    left_out: set[int] = set()
+    denied: list[str] = []
+    for word in doc:
+        if word.dep_ != "neg" or word.head.pos_ in ("VERB", "AUX") or word.i + 1 >= len(doc):
+            continue
+        top = doc[word.i + 1]
+        # Up to the word it says more of, and no further: in "a picture, not a photo", "a photo" and not the picture.
+        while top.dep_ in _IN_ONE_PHRASE and top.head.i > top.i:
+            top = top.head
+        if top.pos_ not in ("NOUN", "PROPN", "NUM") or top.i <= word.i:
+            continue
+        thing = [one for one in top.subtree if word.i < one.i <= top.i]
+        denied.append(" ".join(one.text for one in thing))
+        left_out |= {word.i, *(one.i for one in thing)}
+    if not denied:
+        return act, []
+    return "".join(one.text_with_ws for one in doc if one.i not in left_out).strip(" ,;"), denied
+
+
+def _served_by(fields: Mapping[str, Any], info: Any, given: Iterable[str]) -> set[str]:
+    """Which of a set every input that was given serves, by what the form says each input is for: "content for write,
+    append, or patch actions" serves those three. An input that names none of them serves them all."""
+    serves = set(_what_each_does(info, _set_of(info.annotation)))
+    for name in given:
+        said_of = str(fields[name].description or "").casefold().replace("_", " ")
+        named = {one for one in serves if re.search(rf"(?<!\w){re.escape(one)}(?!\w)", said_of)}
+        serves = serves & named if named else serves
+    return serves
+
+
+def _clearly_nearest(what: str, does: Mapping[str, str], near: Near) -> str | None:
+    fits = sorted(near(what, does).items(), key=lambda one: -one[1])
+    if not fits or fits[0][1] < FITS or (len(fits) > 1 and fits[0][1] - fits[1][1] < AHEAD):
+        return None
+    return fits[0][0]
+
+
+def _one_of(said: str, info: Any, near: Near, served: Collection[str] | None = None) -> Any | None:
     """Which of a set what was asked says: the one that is an act asked of her, by its grammar, else the one her encoder
-    finds in the one act that is. None where neither says, or where more than one is asked.
+    finds clearly nearest what each act asked of her does. Where nothing is asked, a question put to her is read in its
+    place: "is there a file at /tmp/lock?". None where none says, where they say different ones, or where more than one is
+    named.
 
     Only what is asked of her is looked at. "Don't delete it" says "delete", and her encoder finds it as near that as
-    "delete it" is, so neither is ever given what is not asked."""
+    "delete it" is, so neither is ever given what is not asked. What an act says is not to be had is taken out of it
+    before it is read, and anything it is clearly nearest is not given: in "put it there, not a copy", "a copy". One
+    written in an act, other than as what is done, is named too: "send a DELETE request". Where the form has one it
+    does unless told otherwise, only one that is named is given.
+
+    Only one of those the inputs given serve (``served``) can be the one: where something was put in what a move or a
+    copy is given, it is one of those two."""
+    options = _set_of(info.annotation)
     written = {str(getattr(one, "value", one)).casefold().replace("_", " "): one for one in options}
+    does = _what_each_does(info, options)
     plain = _in_plain_words(said, _written_in(said))[0]
     verbs, acts = the_verbs_asked_of_her(plain), the_acts_asked_of_her(plain)
     named = set(verbs or ()) & set(written)
+    if served is not None:
+        # One that is named and that nothing given is for is not given, and nor is another in its place.
+        written = {name: one for name, one in written.items() if name in served}
+        does = {name: what for name, what in does.items() if name in served}
+        if named - set(written):
+            return None
     if len(named) == 1:
         return written[named.pop()]
-    if named or not acts or len(acts) != 1:
+    if named or acts is None:
         return None
-    fits = sorted(near(acts[0], {word: word for word in written}).items(), key=lambda one: -one[1])
-    if not fits or fits[0][1] < FITS or (len(fits) > 1 and fits[0][1] - fits[1][1] < AHEAD):
+    read = [_denied_in(act) for act in acts or the_questions_put_to_her(plain) or ()]
+    # Named in what is asked, other than as what is done: "send a DELETE request", "make a copy at /tmp/b".
+    named = {name for act, _denied in read for name in written
+             if re.search(rf"(?<!\w){re.escape(name)}(?!\w)", act.casefold().replace("_", " "))}
+    if len(named) == 1:
+        return written[named.pop()]
+    # What a form does where nothing says otherwise is what it is given, and an act being like another of the set does
+    # not say otherwise. An act asked in other words than any of their names is left to be asked about: read by how near
+    # it is to what each does, it was the right one in 2 of 3 held out (1 December 2026), and a wrong one is run. A
+    # question asks her only to find something out, and was read rightly in 2 of 2.
+    if named or not info.is_required() or acts:
         return None
-    return written[fits[0][0]]
+    chosen: set[str] = set()
+    for act, denied in read:
+        ruled_out = {one for one in (_clearly_nearest(thing, does, near) for thing in denied) if one is not None}
+        nearest = _clearly_nearest(act, {name: what for name, what in does.items() if name not in ruled_out}, near)
+        if nearest is not None:
+            chosen.add(nearest)
+    return written[chosen.pop()] if len(chosen) == 1 else None

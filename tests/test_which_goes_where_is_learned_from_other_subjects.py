@@ -139,9 +139,16 @@ def test_what_it_says_settles_which_goes_where_and_where_it_says_nothing_neither
     assert len(asked) == 1, "each two are asked about once"
     unsaid = what_each_input_is(_Moves, has, near=_both_near, order=lambda *_four: None)
     assert unsaid.given == {} and "more than one way" in unsaid.open["what"]
-    # It is asked only where each could go where the other does.
-    far = what_each_input_is(_Moves, has, order=lambda *_four: pytest.fail("it was asked"),
-                             near=lambda part, these: {name: 6.0 if ("first" in part) == (name == "what") else 0.0 for name in these})
+    # Two of one sort are asked about even where her encoder puts each in only one of the two, since it hardly tells two
+    # of one sort apart: what is asked settles it, and where it is not sure, her encoder does.
+    apart = lambda part, these: {name: 6.0 if ("first" in part) == (name == "what") else 0.0 for name in these}  # noqa: E731
+    asked.clear()
+    assert what_each_input_is(_Moves, has, near=apart, order=order_of).given == {"what": "a", "into": "b"} and len(asked) == 1
+    assert what_each_input_is(_Moves, has, near=apart, order=lambda *_four: None).given == {"what": "a", "into": "b"}
+    assert what_each_input_is(_Moves, has, near=apart, order=lambda *_four: False).given == {}
+    # Two of no sort told from how they are written are asked about only where each could go where the other does.
+    words = [Held("a", "words", "first", "what was said"), Held("b", "words", "second", "what was said")]
+    far = what_each_input_is(_Moves, words, order=lambda *_four: pytest.fail("it was asked"), near=apart)
     assert far.given == {"what": "a", "into": "b"}
 
 
@@ -172,3 +179,50 @@ def test_how_a_part_is_read_is_settled_by_the_examples_and_each_way_reads_what_i
 def test_her_model_is_asked_nothing_here() -> None:
     source = (ROOT / "core/cognition/which_goes_where.py").read_text(encoding="utf-8")
     assert asks_in(source, "core/cognition/which_goes_where.py") == []
+
+
+def _reader_of(said_of: dict[str, float]):
+    """A reader of what follows that says what it is told to: how far each hypothesis is borne out, and 0 for the rest."""
+    def follows(premise: str, hypotheses: list[str]) -> list[float]:
+        return [said_of.get(one, 0.0) for one in hypotheses]
+    return follows
+
+
+def test_by_entailment_it_says_which_way_round_only_past_how_sure_it_must_be() -> None:
+    a, b = Held("/tmp/a", "file path", "x", "what was said"), Held("/tmp/b", "file path", "y", "what was said")
+    path, destination = "path. Target file or directory path.", "destination. Destination path for move or copy actions."
+    follows = _reader_of({"/tmp/b is the destination.": 0.9, "/tmp/a is the destination.": -0.8})
+    read = order.ReadByEntailment(sure=1.0, right=1, wrong=0, said=1)
+    said = "From /tmp/a, make a copy at /tmp/b"
+    assert order.which_way_round(said, a, b, path, destination, read=read, follows=follows) is True
+    # Turned round, it says the opposite.
+    assert order.which_way_round(said, b, a, path, destination, read=read, follows=follows) is False
+    assert order.which_way_round(said, a, b, destination, path, read=read, follows=follows) is False
+    # No surer than one of the examples that came out wrong, it says nothing.
+    unsure = order.ReadByEntailment(sure=2.0, right=1, wrong=1, said=0)
+    assert order.which_way_round(said, a, b, path, destination, read=unsure, follows=follows) is None
+    assert order.which_way_round("", a, b, path, destination, read=read, follows=follows) is None
+
+
+def test_by_entailment_the_examples_settle_how_sure_it_must_be(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nothing is learned from the examples, so each is read by itself, and none surer than the surest wrong is said."""
+    monkeypatch.setattr(order, "_by_her_reader", lambda premise, hypotheses: [0.5, 0.5, 0.0, 0.0]
+                        if "Spanish" not in premise else [0.0, 0.0, 0.2, 0.1])
+    order._read_by_entailment.cache_clear()
+    try:
+        read = order.how_it_reads_by_entailment()
+        assert read is not None and read.wrong == 1 and read.right == len(EXAMPLES) - 1
+        assert read.sure == pytest.approx(0.3) and read.said == len(EXAMPLES) - 1
+    finally:
+        order._read_by_entailment.cache_clear()
+
+
+def test_without_her_reader_nothing_is_said_by_entailment_and_her_encoder_is_asked(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(order, "_by_her_reader", lambda premise, hypotheses: None)
+    order._read_by_entailment.cache_clear()
+    try:
+        assert order.how_it_reads_by_entailment() is None
+        a, b = Held("/tmp/a", "file path", "x", "what was said"), Held("/tmp/b", "file path", "y", "what was said")
+        assert order.which_way_round("Move /tmp/a to /tmp/b", a, b, "path", "destination") is None
+    finally:
+        order._read_by_entailment.cache_clear()

@@ -74,11 +74,22 @@ def judged(case: Case, given: Mapping[str, Any]) -> tuple[str, list[str]]:
     return (SHORT, left) if left else (EXACT, [])
 
 
-def worked_out(cases: Iterable[Case], near: Any = None) -> list[tuple[Case, str, list[str]]]:
+def worked_out(cases: Iterable[Case], near: Any = None, ordered: dict[tuple[Any, ...], Any] | None = None) -> list[tuple[Case, str, list[str]]]:
+    """How each case came out. ``ordered`` keeps which of two went where, by the case, the two and their inputs, so it is
+    read once however often the bars are tried."""
     out = []
     for case in cases:
+        order = None
+        if ordered is not None:
+            either = inputs._either_way(case.said)
+
+            def order(one: Any, other: Any, one_is_for: str, other_is_for: str, said: str = case.said, either: Any = either) -> Any:
+                key = (said, str(one.value), one.part, str(other.value), other.part, one_is_for, other_is_for)
+                if key not in ordered:
+                    ordered[key] = either(one, other, one_is_for, other_is_for)
+                return ordered[key]
         got = inputs.what_each_input_is(form_of(case), inputs.held_in(case.said), hers=FORMS[case.ability][2], said=case.said,
-                                        finds_out=finds_out(case), near=near)
+                                        finds_out=finds_out(case), near=near, order=order)
         out.append((case, *judged(case, got.given)))
     return out
 
@@ -117,22 +128,25 @@ def main() -> int:
         return kept[key]
 
     cases = SETTLED_ON if told.settle else BLIND if told.blind else HELD_OUT
+    ordered: dict[tuple[Any, ...], Any] = {}
     if told.settle:
         tried = []
         for fits in [x / 4 for x in range(0, 25)]:
             for ahead in [x / 4 for x in range(0, 13)]:
-                inputs.FITS, inputs.AHEAD = fits, ahead
-                came = counts(worked_out(cases, near))
-                tried.append((came[WRONG], -came[EXACT], -fits, -ahead, came))
-        best = min(tried, key=lambda one: one[:4])
-        inputs.FITS, inputs.AHEAD = -best[2], -best[3]
-        print(f"fewest wrong, then most exact, then the highest bars: FITS {inputs.FITS}, AHEAD {inputs.AHEAD}")
-    results = worked_out(cases, near)
+                for hers in [x / 2 for x in range(0, 13)]:
+                    inputs.FITS, inputs.AHEAD, inputs.FITS_HER_WORDS = fits, ahead, hers
+                    came = counts(worked_out(cases, near, ordered))
+                    tried.append((came[WRONG], -came[EXACT], -fits, -ahead, -hers, came))
+        best = min(tried, key=lambda one: one[:5])
+        inputs.FITS, inputs.AHEAD, inputs.FITS_HER_WORDS = -best[2], -best[3], -best[4]
+        print(f"fewest wrong, then most exact, then the highest bars: FITS {inputs.FITS}, AHEAD {inputs.AHEAD}, "
+              f"FITS_HER_WORDS {inputs.FITS_HER_WORDS}")
+    results = worked_out(cases, near, ordered)
     for case, how, why in results if not told.blind or told.which else ():
         if how != EXACT:
             print(f"  {how}: {case.ability} | {case.said} | {', '.join(why)}")
     which = "settled on" if told.settle else "blind" if told.blind else "held out"
-    print(f"{which}: {counts(results)} of {len(cases)} (FITS {inputs.FITS}, AHEAD {inputs.AHEAD})")
+    print(f"{which}: {counts(results)} of {len(cases)} (FITS {inputs.FITS}, AHEAD {inputs.AHEAD}, FITS_HER_WORDS {inputs.FITS_HER_WORDS})")
     return 0
 
 

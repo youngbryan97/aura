@@ -208,6 +208,17 @@ def _reader() -> Callable[[str, str], str] | None:
                     pair = tokenizer(premise, hypothesis, return_tensors="pt", truncation="only_first").to(device)
                     with torch.no_grad():
                         return labels[int(model(**pair).logits[0].argmax())]
+
+                yes, no = (next(at for at, name in labels.items() if name == one) for one in ("entailment", "contradiction"))
+
+                def bears(premise: str, hypotheses: list[str]) -> list[float]:
+                    pairs = tokenizer([premise] * len(hypotheses), hypotheses, return_tensors="pt", padding=True,
+                                      truncation="only_first").to(device)
+                    with torch.no_grad():
+                        chances = torch.softmax(model(**pairs).logits.float(), dim=-1).cpu()
+                    return [float(row[yes] - row[no]) for row in chances]
+
+                _LOADED["bears"] = bears
             else:
                 logger.info("the record is not read: %s names no entailment (%s)", READER, sorted(labels.values()))
         except Exception as exc:  # noqa: BLE001 - an absent reader is a reading of nothing
@@ -226,6 +237,16 @@ def reading_of(premise: str, hypothesis: str) -> str | None:
     if read is None or not str(premise or "").strip() or not str(hypothesis or "").strip():
         return None
     return read(str(premise), str(hypothesis))
+
+
+def how_far_each_follows(premise: str, hypotheses: list[str]) -> list[float] | None:
+    """For each hypothesis, how far ``premise`` bears it out: the chance it follows less the chance it is contradicted,
+    -1 to +1, by the same inference model; None where it cannot be loaded now. Not on the event loop: it may load."""
+    if _reader() is None or not str(premise or "").strip() or not hypotheses:
+        return None
+    with _LOCK:
+        bears = _LOADED.get("bears")
+    return bears(str(premise), [str(one) for one in hypotheses]) if bears is not None else None
 
 
 def _admitted() -> bool:
@@ -272,6 +293,7 @@ def _give_back(reason: str) -> None:
     with _LOCK:
         if reason != "no_reader":
             _LOADED.pop("read", None)
+            _LOADED.pop("bears", None)
         lease = _LOADED.pop("lease", None)
     release = getattr(lease, "release", None)
     if callable(release):
