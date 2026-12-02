@@ -265,7 +265,7 @@
       "scope": "<module>.AmbientLifeDirector._save"
     },
     {
-      "callee": "core.utils.file_utils.atomic_write_json",
+      "callee": "core.runtime.atomic_writer.atomic_write_text",
       "canonical_owner": false,
       "category": "direct_atomic_file_write",
       "count": 1,
@@ -17754,6 +17754,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "6405d30cafa0aac14c652399caeb801441e9c6c1eb4642e1d0f445b9195f4a64",
+  "inventory_sha256": "9c2e21c99debc3d7f811fe8345d301dc0012dc5d8f43ba5a148a1fb933a3cca7",
   "schema_version": 1
 }

@@ -17,6 +17,7 @@ from core.agency.capability_system import get_capability_manager
 from core.agency.safety_registry import get_safety_registry
 from core.config import config
 from core.conversation.word_markers import names_any
+from core.runtime.atomic_writer import atomic_write_text
 from core.runtime.errors import record_degradation
 from core.runtime.flags import FlagKind, declare
 from core.runtime.service_access import resolve_orchestrator
@@ -27,7 +28,6 @@ from core.runtime.skill_task_bridge import (
 )
 from core.runtime.what_runs_before_what import AStep, TheOrder
 from core.skills.action_scope import within_scope
-from core.utils.file_utils import atomic_write_json
 
 logger = logging.getLogger("Aura.TaskEngine")
 
@@ -125,6 +125,7 @@ class TaskStep:
     result_summary: str | None = None
     started_at: float | None = None
     completed_at: float | None = None
+    read_only_at_dispatch: bool | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -152,6 +153,7 @@ class TaskStep:
                 "result_summary": str(self.result_summary or "")[:2400] or None,
                 "started_at": self.started_at,
                 "completed_at": self.completed_at,
+                "read_only_at_dispatch": self.read_only_at_dispatch,
             }
         )
         return payload
@@ -183,6 +185,9 @@ class TaskStep:
             result_summary=str(payload.get("result_summary", "") or "") or None,
             started_at=payload.get("started_at"),
             completed_at=payload.get("completed_at"),
+            read_only_at_dispatch=(
+                payload["read_only_at_dispatch"] if isinstance(payload.get("read_only_at_dispatch"), bool) else None
+            ),
         )
 
 
@@ -516,13 +521,14 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             or "execution_admission_deferred"
         )[:240]
 
-    def _persist_active_plans(self) -> None:
+    def _persist_active_plans(self) -> bool:
         try:
             payload = {
                 "updated_at": time.time(),
                 "plans": [plan.to_runtime_dict() for plan in self._active_plans.values()],
             }
-            atomic_write_json(str(self._persist_path), payload)
+            atomic_write_text(self._persist_path, json.dumps(payload, indent=2), require_sync=True)
+            return True
         except (OSError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
             # OSError included: a full/read-only/permission-denied disk is a
             # normal failure the caller must survive, not a crash mid-plan.
@@ -542,12 +548,15 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 enforce_failure_policy=False,
             )
             logger.debug("TaskEngine: active plan persistence skipped: %s", exc)
+            return False
 
-    def _persist_plan_state(self, plan: TaskPlan) -> None:
+    def _persist_plan_state(self, plan: TaskPlan) -> bool:
         active_plans = getattr(self, "_active_plans", None)
-        if isinstance(active_plans, dict) and plan.plan_id in active_plans:
+        registered = isinstance(active_plans, dict) and plan.plan_id in active_plans
+        if registered:
             active_plans[plan.plan_id] = plan
-        self._persist_active_plans()
+        durable = self._persist_active_plans()
+        return registered and durable
 
     def _normalize_loaded_plan(self, plan: TaskPlan) -> TaskPlan:
         plan.context = dict(plan.context or {})
@@ -560,7 +569,9 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             could_have_dispatched = step.status in {StepStatus.RUNNING, StepStatus.FAILED} or (
                 step.attempts > 0 and step.started_at is not None
             )
-            if could_have_dispatched and not self._tool_is_read_only(step.tool):
+            if could_have_dispatched and not (
+                step.read_only_at_dispatch is True and self._tool_is_read_only(step.tool)
+            ):
                 step.status = StepStatus.RECONCILIATION_REQUIRED
                 step.verified = False
                 step.error = "Interrupted action may have dispatched. Reconcile its effect before resuming."
@@ -1769,6 +1780,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             except (ImportError, AttributeError, KeyError, RuntimeError) as res_err:
                 logger.debug("Failed to check should_persist: %s", res_err)
 
+            step.read_only_at_dispatch = await asyncio.to_thread(self._tool_is_read_only, step.tool)
             step.attempts += 1
             step.status = StepStatus.RUNNING
             step.started_at = time.time()
@@ -1783,7 +1795,10 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 steps_completed=len(plan.succeeded_steps),
                 steps_total=len(plan.steps),
             )
-            self._persist_plan_state(plan)
+            durable = self._persist_plan_state(plan)
+            if not durable and not plan.is_shadow and not step.read_only_at_dispatch:
+                step.error = "Action did not dispatch because its recovery record could not be saved."
+                break
 
             # Dynamically scale step timeout based on ResilienceEngine effort
             step_timeout = self.STEP_TIMEOUT
@@ -1932,6 +1947,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 step.error = f"execution deferred: {exc.reason}"
                 step.started_at = None
                 step.completed_at = None
+                step.read_only_at_dispatch = None
                 plan.status = "deferred"
                 plan.context["execution_deferred_reason"] = exc.reason
                 plan.context["execution_deferred_at"] = time.time()
