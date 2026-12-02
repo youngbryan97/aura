@@ -11,6 +11,7 @@ import asyncio
 from typing import Any
 
 from core.container import ServiceContainer
+from core.conversation.transcript_scope import desktop_transcript_host
 from core.runtime.errors import record_degradation
 from interface.routes.chat_common import _CHAT_RECOVERABLE_ERRORS
 
@@ -31,6 +32,8 @@ async def _keep_what_she_said_unasked(words: str, origin: str, at: float) -> boo
                 entry
                 for entry in reversed(state._conversation_log)
                 if str(entry.get("status") or "complete").strip().lower() == "complete"
+                and desktop_transcript_host(str(entry.get("session_id") or "")) is not None
+                and str(entry.get("principal_surface") or "owner") == "owner"
             ),
             None,
         )
@@ -48,7 +51,7 @@ async def _keep_what_she_said_unasked(words: str, origin: str, at: float) -> boo
         # it", and the companion panel opened on nothing. Read as the owner, whose desk it is.
         surface_token = state._CHAT_REQUEST_SURFACE.set("owner")
         try:
-            durable = await state._load_durable_conversation_exchanges(limit=1)
+            durable = await state._load_durable_conversation_exchanges(limit=1, desktop_host="127.0.0.1")
         finally:
             state._CHAT_REQUEST_SURFACE.reset(surface_token)
         if not durable:

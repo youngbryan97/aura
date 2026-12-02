@@ -1272,6 +1272,7 @@ class ConversationPersistence:
         *,
         principal_id: str = "",
         principal_surface: str = "",
+        desktop_host: str | None = None,
     ) -> list[dict[str, Any]]:
         """Read recent authorized turns, independent of session boundaries."""
         limit = _safe_limit(limit, 100)
@@ -1288,6 +1289,15 @@ class ConversationPersistence:
                 # caller's history window. Match the session reader's policy.
                 con.create_function("history_authorized", 1, authorized, deterministic=True)
                 where = "history_authorized(s.metadata)"
+            if desktop_host is not None:
+                from core.conversation.transcript_scope import desktop_transcript_host
+
+                con.create_function(
+                    "in_desktop_transcript", 1,
+                    lambda sid: desktop_transcript_host(sid) == desktop_host,
+                    deterministic=True,
+                )
+                where += " AND in_desktop_transcript(t.session_id)"
             return self._read_turn_history(con, where, (), limit)
 
     @staticmethod

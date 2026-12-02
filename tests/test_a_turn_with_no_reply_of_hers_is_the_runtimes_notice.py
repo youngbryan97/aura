@@ -337,3 +337,31 @@ def test_no_floor_is_chosen_for_her_by_phrases_in_the_request():
     assert not hasattr(response_reliability, "reliability_floor_for_user")
     asked = "A live chat reply passes in headless testing but fails in the GUI. What coding checks would you run first?"
     assert verified_answer_floor(asked) == ""
+
+
+async def test_memory_abort_is_read_from_this_turn_and_bypasses_a_second_generation(monkeypatch):
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat, chat_no_reply
+
+    async def no_generation(*args, **kwargs):
+        pytest.fail("foreground memory pressure already stopped this turn's generation")
+
+    async def record(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(chat, "_anything_better_than_giving_up", no_generation)
+    monkeypatch.setattr(chat, "_emit_chat_output_receipt", record)
+    monkeypatch.setattr(chat_no_reply, "what_the_runtime_held", lambda *args, **kwargs: "")
+    monkeypatch.setattr(chat_no_reply, "close_unanswered", record)
+    with bind_turn(TurnOutcome("pressure")) as turn:
+        turn.record_receipt("generation_aborted_memory_pressure", {"foreground": True})
+        response = await chat_no_reply.what_a_turn_with_no_reply_returns(
+            semantic_message="How are you?", original_message="How are you?", session_id="s",
+            pending_exchange_id=None, status="desktop_cognitive_engine_unavailable", reason="engine",
+            lane={}, reply_source="engine", is_benchmark=False, budget_s=1.0,
+            live_turn_contract=lambda **kwargs: kwargs,
+        )
+    result = json.loads(response.body)
+    assert result["said_by"] == "runtime" and not result["response"]
+    assert result["reason"] == "memory_pressure_during_generation"
+    assert "available memory was too low" in result["notice"]

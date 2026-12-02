@@ -172,14 +172,25 @@ async def what_a_turn_with_no_reply_returns(
     """
     from . import chat as _chat
 
+    from core.runtime.turn_outcome import current_turn
+
+    turn = current_turn()
+    interrupted = turn is not None and any(
+        receipt["kind"] == "generation_aborted_memory_pressure" and receipt["payload"].get("foreground")
+        for receipt in turn.receipts()
+    )
+    why = NO_REPLY_FORMED
+    if interrupted:
+        reason = "memory_pressure_during_generation"
+        why = "Aura stopped generating this reply because available memory was too low. Send it again to retry."
     held = what_the_runtime_held(semantic_message, session_id=session_id)
-    said = "" if held else await _chat._anything_better_than_giving_up(
+    said = "" if held or interrupted else await _chat._anything_better_than_giving_up(
         semantic_message, reason="the cognitive engine could not serve this turn", already="", budget_s=budget_s,
     )
     status_code = 503 if is_benchmark else 200
     if not said:
         return await no_reply_response(
-            held=held, status=status, user_message=semantic_message if pending_exchange_id else original_message,
+            why=why, held=held, status=status, user_message=semantic_message if pending_exchange_id else original_message,
             pending_exchange_id=pending_exchange_id, status_code=status_code, reason=reason, path=receipt_path or reply_source,
             conversation_lane=lane, live_turn_contract=live_turn_contract(
                 lane_status=lane, response_confidence="failed", status=status, reply_source=reply_source,

@@ -4,6 +4,8 @@ from typing import Any
 
 from fastapi import Request
 
+from core.conversation.transcript_scope import desktop_transcript_host
+
 from interface.auth import paired_device_session_id, request_access_profile
 from interface.routes import chat_delivery, chat_memory_state
 from interface.routes.chat_common import _CHAT_REQUEST_PRINCIPAL, _CHAT_REQUEST_SURFACE
@@ -20,6 +22,7 @@ async def recent_ui_conversation(
     session = str(paired_device_session_id(request) or "") if paired else ""
     if paired and not session:
         return []
+    host = None if paired else chat_delivery._chat_turn_session_key(request, None)
     principal = chat_delivery._chat_delivery_principal(
         request,
         chat_delivery._authenticated_chat_principal(request),
@@ -31,7 +34,10 @@ async def recent_ui_conversation(
         async with chat_memory_state._get_convo_lock():
             visible = []
             for entry in chat_memory_state._conversation_log:
-                if session and str(entry.get("session_id") or "") != session:
+                entry_session = str(entry.get("session_id") or "")
+                if session and entry_session != session:
+                    continue
+                if host is not None and desktop_transcript_host(entry_session) != host:
                     continue
                 # Old paired rows carry the device session but no principal.
                 legacy_device_row = bool(
@@ -51,6 +57,7 @@ async def recent_ui_conversation(
     try:
         durable = await chat_memory_state._load_durable_conversation_exchanges(
             limit=limit, session_id=session, allow_cross_session=not paired,
+            **({"desktop_host": host} if host is not None else {}),
         )
     finally:
         _CHAT_REQUEST_SURFACE.reset(surface_token)

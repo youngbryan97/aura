@@ -436,6 +436,14 @@ class _WaitsForTheResult:
             os.path.basename(self.model_path),
             memory_snapshot.reason,
         )
+        from core.runtime.turn_outcome import AlreadyFinalized, current_turn
+
+        turn = current_turn()
+        if turn is not None:
+            try:
+                turn.record_receipt("generation_aborted_memory_pressure", {"foreground": foreground_request})
+            except AlreadyFinalized:
+                pass
         self._pending_generations.pop(req_id, None)
         self._record_degraded_event(
             "generation_aborted_memory_pressure",

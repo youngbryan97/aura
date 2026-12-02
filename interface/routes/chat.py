@@ -3314,7 +3314,7 @@ async def _run_cognitive_engine_chat_turn(
             current_user_message=visible,
             session_id=session_id,
             limit=recent_context_limit,
-            allow_cross_session=True,
+            allow_cross_session=not conversation_only_surface,
         )
     else:
         recent_exchanges = []
@@ -6952,6 +6952,11 @@ async def api_chat(
     )
 
     request_profile = request_access_profile(request)
+    if not request_profile.get("conversation_only") and body.session_id:
+        from core.conversation.transcript_scope import desktop_transcript_host
+
+        if desktop_transcript_host(str(body.session_id).strip()) is not None:
+            raise HTTPException(status_code=422, detail="Desktop transcript session IDs are issued by the runtime.")
     request_session = _chat_delivery._chat_turn_session_key(request, body)
     request_principal = _chat_delivery._chat_delivery_principal(
         request,

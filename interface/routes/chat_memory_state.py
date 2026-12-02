@@ -1652,9 +1652,16 @@ async def _recent_completed_conversation_exchanges(
     session_id: str = "",
     limit: int = 6,
     allow_cross_session: bool = True,
+    desktop_host: str | None = None,
 ) -> list[dict[str, Any]]:
+    from core.conversation.transcript_scope import desktop_transcript_host
+
     safe_session_id = str(session_id or "")[:64]
     principal_id, principal_surface = _chat_memory_identity()
+    if safe_session_id and allow_cross_session:
+        if desktop_host is None and principal_surface != "paired_device":
+            desktop_host = desktop_transcript_host(safe_session_id)
+        allow_cross_session = desktop_host is not None
     async with _get_convo_lock():
         completed = [
             entry
@@ -1665,7 +1672,11 @@ async def _recent_completed_conversation_exchanges(
                 principal_id=principal_id,
                 principal_surface=principal_surface,
             )
-            and (not safe_session_id or str(entry.get("session_id") or "")[:64] == safe_session_id)
+            and (
+                desktop_transcript_host(str(entry.get("session_id") or "")) == desktop_host
+                if desktop_host is not None
+                else not safe_session_id or str(entry.get("session_id") or "")[:64] == safe_session_id
+            )
         ]
 
     exchanges: list[dict[str, str]] = []
@@ -1714,6 +1725,7 @@ async def _recent_completed_conversation_exchanges(
         limit=max(1, int(limit)),
         session_id=safe_session_id,
         allow_cross_session=allow_cross_session,
+        **({"desktop_host": desktop_host} if desktop_host is not None else {}),
     )
     in_memory_ids = {
         str(entry.get("exchange_id") or "").strip()
@@ -1765,7 +1777,10 @@ def _load_durable_conversation_exchanges_sync(
     limit: int,
     session_id: str = "",
     allow_cross_session: bool = True,
+    desktop_host: str | None = None,
 ) -> list[dict[str, Any]]:
+    from core.conversation.transcript_scope import desktop_transcript_host
+
     persistence = ServiceContainer.get("persistence", default=None)
     get_recent_sessions = getattr(persistence, "get_recent_sessions", None)
     get_session_history = getattr(persistence, "get_session_history", None)
@@ -1788,8 +1803,17 @@ def _load_durable_conversation_exchanges_sync(
     current_rows: list[dict[str, Any]] = []
     chronological_rows: list[dict[str, Any]] | None = None
     if allow_cross_session and callable(get_recent_history):
-        history = get_recent_history(limit=fetch_limit, **scope_kwargs)
-        chronological_rows = [item for item in list(history or []) if isinstance(item, dict)]
+        if desktop_host is not None:
+            try:
+                history = get_recent_history(limit=fetch_limit, desktop_host=desktop_host, **scope_kwargs)
+            except TypeError:
+                # Older persistence implementations can still honor the
+                # transcript filter through the session reader below.
+                history = None
+        else:
+            history = get_recent_history(limit=fetch_limit, **scope_kwargs)
+        if history is not None:
+            chronological_rows = [item for item in history if isinstance(item, dict)]
     elif safe_session_id:
         history = get_session_history(
             safe_session_id,
@@ -1855,6 +1879,8 @@ def _load_durable_conversation_exchanges_sync(
             durable_session_id = str(session.get("id") or "").strip()
             if not durable_session_id or durable_session_id == safe_session_id:
                 continue
+            if desktop_host is not None and desktop_transcript_host(durable_session_id) != desktop_host:
+                continue
             history = get_session_history(
                 durable_session_id,
                 limit=fetch_limit,
@@ -1878,6 +1904,8 @@ def _load_durable_conversation_exchanges_sync(
         if not content:
             continue
         row_session_id = str(row.get("session_id") or safe_session_id or "")[:64]
+        if desktop_host is not None and desktop_transcript_host(row_session_id) != desktop_host:
+            continue
         cid = str(row.get("cid") or "").strip()
         # Something she said unasked after an exchange (_keep_what_she_said_unasked): read back with it.
         followed, after_marker, nth = cid.rpartition(":after:")
@@ -2001,6 +2029,7 @@ async def _load_durable_conversation_exchanges(
     limit: int,
     session_id: str = "",
     allow_cross_session: bool = True,
+    desktop_host: str | None = None,
 ) -> list[dict[str, Any]]:
     from core.runtime.executors import run_durable_receipt_io
 
@@ -2014,7 +2043,7 @@ async def _load_durable_conversation_exchanges(
     safe_session = str(session_id or "")[:64]
     read_key = (
         id(persistence), getattr(persistence, "_db", ""),
-        principal, surface, safe_session, bool(allow_cross_session), safe_limit,
+        principal, surface, safe_session, bool(allow_cross_session), desktop_host, safe_limit,
     )
 
     async def read_history():
@@ -2024,6 +2053,7 @@ async def _load_durable_conversation_exchanges(
             limit=safe_limit,
             session_id=safe_session,
             allow_cross_session=allow_cross_session,
+            **({"desktop_host": desktop_host} if desktop_host is not None else {}),
             timeout_s=None,
             label="conversation_history_read",
         )

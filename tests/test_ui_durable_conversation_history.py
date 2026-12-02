@@ -32,7 +32,10 @@ def owner_request():
                     "server": ("127.0.0.1", 8000), "headers": [(b"host", b"127.0.0.1:8000")]})
 
 
-def record(store, cid, user="same question", answer="same answer", *, principal="owner-a", surface="owner", session="before-reboot"):
+DESKTOP = "127.0.0.1:deadbeef:deadbeef"
+
+
+def record(store, cid, user="same question", answer="same answer", *, principal="owner-a", surface="owner", session=DESKTOP):
     store.record_exchange(user, answer, session_id=session, cid=cid,
                           principal_id=principal, principal_surface=surface)
 
@@ -59,8 +62,8 @@ async def test_identical_text_in_distinct_turns_survives_but_live_ids_do_not_dup
     record(history_store, "first")
     record(history_store, "second")
     chat_memory_state._conversation_log.extend([
-        {"id": "second", "user": "same question", "aura": "same answer", "status": "complete"},
-        {"id": "third", "user": "pending question", "aura": "", "status": "running"},
+        {"id": "second", "session_id": DESKTOP, "user": "same question", "aura": "same answer", "status": "complete"},
+        {"id": "third", "session_id": DESKTOP, "user": "pending question", "aura": "", "status": "running"},
     ])
     rows = await chat_history.recent_ui_conversation(owner_request())
     assert [row["id"] for row in rows] == ["first", "second", "third"]
@@ -92,7 +95,7 @@ async def test_paired_restore_never_reads_another_principal_or_session(history_s
 
 @pytest.mark.asyncio
 async def test_completion_during_disk_read_uses_newest_live_state(history_store, monkeypatch):
-    chat_memory_state._conversation_log.append({"id": "active", "user": "question", "aura": "", "status": "running"})
+    chat_memory_state._conversation_log.append({"id": "active", "session_id": DESKTOP, "user": "question", "aura": "", "status": "running"})
 
     async def read(**kwargs):
         await asyncio.sleep(0)
@@ -108,7 +111,7 @@ async def test_completion_during_disk_read_uses_newest_live_state(history_store,
 @pytest.mark.asyncio
 async def test_full_live_window_needs_no_disk_read(history_store, monkeypatch):
     count = chat_history.UI_CONVERSATION_EXCHANGES + 5
-    chat_memory_state._conversation_log.extend({"id": str(i), "user": "question", "status": "running"} for i in range(count))
+    chat_memory_state._conversation_log.extend({"id": str(i), "session_id": DESKTOP, "user": "question", "status": "running"} for i in range(count))
 
     async def forbidden(**kwargs):
         pytest.fail("a full live window should not read older disk history")
@@ -121,7 +124,7 @@ async def test_full_live_window_needs_no_disk_read(history_store, monkeypatch):
 @pytest.mark.asyncio
 async def test_display_restores_one_hundred_exchanges_across_session_boundaries(history_store):
     for i in range(105):
-        record(history_store, str(i), session=f"session-{i}")
+        record(history_store, str(i), session=f"127.0.0.1:deadbeef:{i:08x}")
     rows = await chat_history.recent_ui_conversation(owner_request())
     assert [row["id"] for row in rows] == [str(i) for i in range(5, 105)]
     # Display history must not enlarge the model's admission window.
@@ -159,7 +162,7 @@ async def test_history_restores_scoped_rows_while_default_executor_is_occupied(
     history_store, monkeypatch, paired,
 ):
     surface = "paired_device" if paired else "owner"
-    session = "paired-a" if paired else "before-reboot"
+    session = "paired-a" if paired else DESKTOP
     if paired:
         monkeypatch.setattr(chat_history, "request_access_profile", lambda request: {
             "surface": surface, "conversation_only": True,
@@ -223,3 +226,28 @@ async def test_timed_out_history_read_is_delivered_on_the_next_poll(history_stor
     rows = await chat_history.recent_ui_conversation(owner_request())
     assert [(row["id"], row["aura"]) for row in rows] == [("saved", "still here")]
     assert calls == [("owner-a", "owner")]
+
+
+@pytest.mark.asyncio
+async def test_same_owner_automation_session_stays_out_of_desktop_transcript_and_context(history_store):
+    record(history_store, "desktop", user="human")
+    record(history_store, "probe", user="automation", session="probe-run")
+    chat_memory_state._conversation_log.append({
+        "id": "live-probe", "session_id": "probe-run", "user": "automation", "status": "complete",
+    })
+    assert [row["id"] for row in await chat_history.recent_ui_conversation(owner_request())] == ["desktop"]
+
+    principal = _CHAT_REQUEST_PRINCIPAL.set("owner-a")
+    surface = _CHAT_REQUEST_SURFACE.set("owner")
+    try:
+        desktop = await chat_memory_state._recent_completed_conversation_exchanges(
+            current_user_message="next", session_id=DESKTOP,
+        )
+        explicit = await chat_memory_state._recent_completed_conversation_exchanges(
+            current_user_message="next", session_id="probe-run",
+        )
+    finally:
+        _CHAT_REQUEST_SURFACE.reset(surface)
+        _CHAT_REQUEST_PRINCIPAL.reset(principal)
+    assert [row["exchange_id"] for row in desktop] == ["desktop"]
+    assert {row["exchange_id"] for row in explicit} == {"probe", "live-probe"}
