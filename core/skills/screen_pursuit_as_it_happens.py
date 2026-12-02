@@ -1896,21 +1896,70 @@ def _time_to_answer() -> float:
     return ANSWER_WHILE_IT_WAITS_S
 
 
+#: A sum written in a question: numbers joined by the signs of arithmetic, as notation writes them ("What is 12 x 7?").
+_A_WRITTEN_SUM = re.compile(r"\(?\s*\d[\d.,]*\s*\)?(?:\s*[-+*/×÷x^]\s*\(?\s*\d[\d.,]*\s*\)?)+")
+
+
+def _worked_out(question: str) -> str:
+    """What a sum written in ``question`` comes to, worked out exactly (core/reasoning/symbolic_bridge.py); "" where it
+    holds none, or none that can be worked out."""
+    from core.reasoning.symbolic_bridge import (
+        SymbolicBridge,
+        _format_arithmetic_value,
+        _normalize_arithmetic_expression,
+    )
+
+    written = max(_A_WRITTEN_SUM.findall(str(question or "")), key=len, default="")
+    if not written:
+        return ""
+    expression = _normalize_arithmetic_expression(written).replace("÷", "/").replace("^", "**")
+    result = SymbolicBridge().evaluate(expression)
+    if not result.ok:
+        return ""
+    value = result.result
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    return _format_arithmetic_value(number)
+
+
 async def _an_answer_she_has(question: str) -> str | None:
-    """Her answer to a question a screen asks, from her model as one witness, within a few seconds; else none."""
-    from core.cognition.taking_stock import from_her_model
-    from core.rebuilding.her_model import ask_her_model
+    """Her answer to a question a screen asks, within the time the place gives her: what a sum written in it comes to,
+    worked out; else what her memories, her library and the web say, with her model asked last, as a consultant, given
+    what they said (core/cognition/asking_her_sources.py consulted). Its answer is typed only where a source of hers bears
+    it out: one that nothing of hers bears out is kept as what she thinks (the guide's ``unchecked``), and nothing is
+    typed. Her model answered every such question alone until 2 December 2026, and what it said was typed."""
+    worked = _worked_out(question)
+    if worked:
+        logger.info("the answer to %r, worked out: %s", question[:80], worked)
+        return worked
+    import asyncio
+
+    from core.cognition.a_guide_to_a_place import THE_GUIDE
+    from core.cognition.asking_her_sources import CHECKED, LIBRARY, MEMORY, WEB, asked, consulted
+
+    async def found() -> tuple[str, str]:
+        told = await asked(question, sources=(MEMORY, LIBRARY, WEB))
+        return await consulted(question, told=told)
 
     try:
-        heard = await from_her_model(ask_her_model)([question], _time_to_answer())
+        answer, verdict = await asyncio.wait_for(found(), _time_to_answer())
     except (RuntimeError, OSError, ValueError, TypeError, AttributeError, TimeoutError) as why:
         logger.info("no answer to %r: %s", question[:80], why)
         return None
-    for one in heard:
-        said = re.sub(r"^(?:the answer is|it is|it's)\s+", "", str(one.text or "").strip(), flags=re.I).rstrip(".")
-        if said:
-            return said
-    return None
+    said = re.sub(r"^(?:the answer is|it is|it's)\s+", "", answer.strip(), flags=re.I).rstrip(".")
+    if not said:
+        return None
+    if verdict != CHECKED:
+        guide = THE_GUIDE.get()
+        if guide is not None and hasattr(guide, "unchecked"):
+            thought = f"{question.strip()} {said}"[:220]
+            guide.unchecked = list(dict.fromkeys([thought, *guide.unchecked]))[:4]
+        logger.info("her model's answer to %r is not borne out by anything of hers (%s): not typed", question[:80],
+                    verdict)
+        return None
+    return said
 
 
 def _said_while_playing(line: str) -> None:
