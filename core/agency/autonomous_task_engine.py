@@ -2177,6 +2177,7 @@ The plan is a JSON array of steps:
                 if verified:
                     step.status = StepStatus.SUCCEEDED
                     step.verified = True
+                    step.error = None
                     step.completed_at = time.time()
                     self._record_coding_execution(
                         "record_execution_step",
@@ -2207,14 +2208,6 @@ The plan is a JSON array of steps:
                     self._persist_plan_state(plan)
                     return
                 else:
-                    if isinstance(raw_result, Mapping) and (
-                        raw_result.get("manual_reconciliation_required") is True
-                        or raw_result.get("post_action_receipt_pending") is True
-                        or raw_result.get("retry_safe") is False
-                    ):
-                        step.error = "the tool result does not authorize a retry"
-                        break
-                    # Verification failed — modify args and retry
                     step.error = "verification failed"
                     self._record_coding_execution(
                         "record_execution_step",
@@ -2243,35 +2236,21 @@ The plan is a JSON array of steps:
                     except (ImportError, AttributeError, KeyError, RuntimeError) as res_err:
                         logger.debug("Failed to record verification failure: %s", res_err)
 
-                    # Modify args for retry: ask LLM for an alternative approach
-                    if attempt < self.MAX_RETRIES - 1:
-                        new_args = await self._get_alternative_approach(step)
-                        if new_args is None:
-                            step.error = "verification failed with no viable alternative"
-                            logger.warning(
-                                "TaskEngine: no viable alternative for '%s'. Failing fast after verification miss.",
-                                step.description[:40],
-                            )
-                            self._persist_plan_state(plan)
-                            break
-                        # Model-generated replacement args are re-screened
-                        # through the goal safety policy before they replace
-                        # the approved ones — a retry must not smuggle a
-                        # disallowed command/path/url into an already-approved
-                        # step.
-                        if not await self._alternative_args_are_safe(step, new_args):
-                            step.error = "alternative args blocked by safety policy"
-                            logger.warning(
-                                "TaskEngine: alternative args for '%s' blocked by safety; not retrying.",
-                                step.description[:40],
-                            )
-                            self._persist_plan_state(plan)
-                            break
-                        step.args = new_args
+                    if not (
+                        isinstance(raw_result, Mapping)
+                        and raw_result.get("retry_safe") is True
+                        and raw_result.get("transport_succeeded") is False
+                        and raw_result.get("effect_verified") is False
+                        and raw_result.get("manual_reconciliation_required") is not True
+                        and raw_result.get("post_action_receipt_pending") is not True
+                    ):
+                        step.error = "verification failed without evidence that another attempt is safe"
+                        break
+                    if attempt < self.MAX_RETRIES:
                         self._record_coding_execution(
                             "record_execution_repair",
                             step_description=step.description,
-                            reason=step.error or step.success_criterion,
+                            reason="the executor confirmed dispatch did not occur",
                             new_args=step.args,
                         )
                     self._persist_plan_state(plan)
@@ -2323,6 +2302,7 @@ The plan is a JSON array of steps:
                     logger.debug("Failed to record timeout failure: %s", res_err)
 
                 self._persist_plan_state(plan)
+                break
             except asyncio.CancelledError:
                 # Shutdown/caller cancellation must abort the plan, not be
                 # laundered into another retry-and-fallback cycle that
@@ -2373,6 +2353,7 @@ The plan is a JSON array of steps:
                     logger.debug("Failed to record exception failure: %s", res_err)
 
                 self._persist_plan_state(plan)
+                break
 
         # If all retries fail
         step.status = StepStatus.FAILED
@@ -2468,86 +2449,6 @@ The plan is a JSON array of steps:
             return bool(result_str.strip())
 
         return False
-
-    async def _alternative_args_are_safe(self, step: TaskStep, new_args: dict) -> bool:
-        """Re-screen model-generated retry args through the goal safety policy.
-
-        The values a verification-failure retry substitutes (command, code,
-        path, filename, url, content, …) are exactly the fields that carry
-        side-effect authority. Approving the original step never approved
-        these, so each string value is checked before it can be adopted.
-        """
-        try:
-            if not isinstance(new_args, dict):
-                return False
-            for key, value in new_args.items():
-                if not isinstance(value, str) or not value.strip():
-                    continue
-                probe = f"{step.tool} {key}: {value}"
-                if not await self._safety_registry.is_allowed(probe):
-                    return False
-            return True
-        except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
-            # Fail closed: a safety probe that cannot run does not license the
-            # substitution.
-            record_degradation(
-                "autonomous_task_engine",
-                exc,
-                action="rejected retry args because the safety probe could not run",
-            )
-            return False
-
-    async def _get_alternative_approach(self, step: TaskStep) -> dict | None:
-        """Ask LLM to suggest alternative args after verification failure."""
-        try:
-            llm = self.kernel.organs["llm"].get_instance()
-            prompt = (
-                f"This step failed verification. Suggest alternative arguments.\n\n"
-                f"Step: {step.description}\n"
-                f"Tool: {step.tool}\n"
-                f"Original args: {json.dumps(step.args)}\n"
-                f"Error: {step.error}\n"
-                f"Success criterion: {step.success_criterion}\n\n"
-                "The new args, as a JSON object."
-            )
-            raw = await asyncio.wait_for(
-                llm.think(
-                    prompt,
-                    origin="autonomous_task_engine",
-                    is_background=True,
-                    prefer_tier="tertiary",
-                    allow_cloud_fallback=False,
-                    output_shape="json_object",
-                ),
-                timeout=15.0,
-            )
-            if not raw:
-                raise ValueError("LLM returned empty response for alternative approach")
-            start = raw.find("{")
-            end = raw.rfind("}") + 1
-            if start != -1 and end > start:
-                new_args = json.loads(raw[start:end])
-                # Issue ATE-005: Only accept genuinely different args
-                if new_args != step.args:
-                    return new_args
-                logger.debug(
-                    "Alternative approach returned identical args for '%s'", step.description[:40]
-                )
-        except (json.JSONDecodeError, TypeError, ValueError) as e:
-            record_degradation(
-                "autonomous_task_engine_retry",
-                e,
-                severity="warning",
-                action="failed the step after retry synthesis produced no executable alternative",
-                enforce_failure_policy=False,
-            )
-            logger.debug("Alternative approach generation failed: %s", e)
-
-        # Signal exhaustion rather than silently looping identically
-        logger.warning(
-            "No alternative found for '%s'; step will likely fail.", step.description[:40]
-        )
-        return None
 
     # ── Rollback ─────────────────────────────────────────────────────────────
 

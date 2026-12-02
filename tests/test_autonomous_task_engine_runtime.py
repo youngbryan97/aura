@@ -758,7 +758,6 @@ async def test_task_engine_keeps_an_unreconciled_action_from_running_twice():
     engine._invoke_tool = AsyncCallRecorder(return_value={
         "ok": False, "transport_succeeded": True, "manual_reconciliation_required": True,
     })
-    engine._get_alternative_approach = AsyncCallRecorder(return_value={"value": "other"})
     engine._persist_plan_state = lambda _plan: None
     step = TaskStep(step_id="change", description="Apply the change", tool="example", args={},
                     success_criterion="the change took effect")
@@ -768,7 +767,7 @@ async def test_task_engine_keeps_an_unreconciled_action_from_running_twice():
 
     assert step.status == StepStatus.FAILED
     assert step.attempts == 1
-    engine._get_alternative_approach.assert_not_awaited()
+    assert engine._invoke_tool.await_count == 1
 
 
 @pytest.mark.asyncio
@@ -788,16 +787,11 @@ async def test_task_engine_records_execution_repair_pressure(monkeypatch):
     )
 
     engine = AutonomousTaskEngine.__new__(AutonomousTaskEngine)
-    engine._invoke_tool = AsyncCallRecorder(return_value={"ok": True, "stdout": "still failing"})
-    engine._verify_step = AsyncCallRecorder(side_effect=[False, True])
-    engine._get_alternative_approach = AsyncCallRecorder(
-        return_value={"command": "pytest tests/test_runtime_service_access.py -q"}
-    )
-    # CP126 96a878ce: retry args are re-screened by the safety policy before
-    # they replace approved args. A benign pytest command is allowed.
-    engine._safety_registry = SimpleNamespace(
-        is_allowed=AsyncCallRecorder(return_value=True)
-    )
+    rejected = {
+        "ok": False, "retry_safe": True, "transport_succeeded": False, "effect_verified": False,
+    }
+    engine._invoke_tool = AsyncCallRecorder(side_effect=[rejected, {"ok": True, "verified": True}])
+    engine._persist_plan_state = lambda _plan: None
 
     step = TaskStep(
         step_id="plan-1_s0",
@@ -811,16 +805,18 @@ async def test_task_engine_records_execution_repair_pressure(monkeypatch):
     await AutonomousTaskEngine._execute_step_with_retry(engine, step, plan)
 
     assert step.status.value == "succeeded"
+    assert step.error is None
     assert any(kind == "step" and item["status"] == "verification_failed" for kind, item in events)
     assert any(kind == "repair" for kind, _item in events)
+    assert engine._invoke_tool.await_count == 2
+    assert engine._invoke_tool.await_args_list[0] == engine._invoke_tool.await_args_list[1]
 
 
 @pytest.mark.asyncio
-async def test_task_engine_fails_fast_when_no_alternative_args_exist():
+async def test_task_engine_stops_when_dispatch_outcome_is_unknown():
     engine = AutonomousTaskEngine.__new__(AutonomousTaskEngine)
     engine._invoke_tool = AsyncCallRecorder(return_value={"ok": True, "stdout": "still failing"})
     engine._verify_step = AsyncCallRecorder(return_value=False)
-    engine._get_alternative_approach = AsyncCallRecorder(return_value=None)
     engine._persist_plan_state = lambda plan: None
     engine._record_coding_execution = lambda *_args, **_kwargs: None
 
@@ -1391,22 +1387,6 @@ def test_all_succeeded_excludes_skipped_and_pending():
                          trace_id="t")
     assert with_skip.all_complete is True      # nothing left to run
     assert with_skip.all_succeeded is False     # but the goal was not achieved
-
-
-@pytest.mark.asyncio
-async def test_alternative_retry_args_are_re_screened_by_safety():
-    """CP126 96a878ce: model-generated retry args go back through the safety
-    policy before they can replace approved ones."""
-    engine = AutonomousTaskEngine.__new__(AutonomousTaskEngine)
-    engine._safety_registry = SimpleNamespace(
-        is_allowed=AsyncCallRecorder(return_value=False)
-    )
-    step = TaskStep(step_id="s1", description="d", tool="sovereign_terminal",
-                    args={"command": "ls"}, success_criterion="c")
-    ok = await engine._alternative_args_are_safe(
-        step, {"command": "rm -rf / --no-preserve-root"}
-    )
-    assert ok is False
 
 
 @pytest.mark.asyncio
