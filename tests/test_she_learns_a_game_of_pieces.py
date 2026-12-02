@@ -15,7 +15,7 @@ import pytest
 
 import core.agency.playing_pieces_by_kind as playing
 from core.agency.how_the_pieces_move import HowThePiecesMove
-from core.agency.pieces_by_their_kind import FIRST, after, moves, outcome
+from core.agency.pieces_by_their_kind import FIRST, Move, after, moves, outcome
 from core.agency.searching_by_kind import described, placed
 from core.perception.pieces_by_their_look import Looks, squares_of_one_ground
 from tests.fixtures.a_board_application import BoardApplication
@@ -29,6 +29,17 @@ PUBLISHED = (
     ("r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1", (6, 264, 9467)),
     ("rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8", (44, 1486)),
 )
+
+
+def test_a_settled_offer_rules_out_all_contradicted_candidates():
+    direct = Move((0, 0), (1, 1))
+    sequence = Move((0, 0), (3, 3), via=((1, 1),))
+    unavailable = [Move((0, 0), (2, 2)), Move((0, 0), (3, 2), via=((2, 1),))]
+    unread = Move((0, 1), (1, 2))
+    unprobed = Move((0, 2), (1, 3))
+    candidates = [direct, sequence, *unavailable, unread, unprobed]
+
+    assert playing._withheld_moves(candidates, {(0, 0): {(1, 1)}, (0, 1): set()}) == unavailable
 
 
 def _perft(family, position, depth: int) -> int:

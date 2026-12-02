@@ -291,7 +291,8 @@ def _how_it_stands(found: Any, weights: Any, start: dict | None = None) -> str:
     rehearsal finds worth next to nothing made "of my least piece" a unit of nothing: LIVE 21 November 2026, "I judge
     myself behind by about 48.1 of my least piece"."""
     if getattr(found, "mate", False):
-        return "I can force a win from here" if found.score > 0 else "They can force a win from here"
+        side = "for me" if found.score > 0 else "for them"
+        return f"My current model predicts a forced win {side}"
     worth = dict(weights.worth) if weights else {}
     unit, noun = _her_unit(worth, start)
     ahead = found.score / unit
@@ -1302,6 +1303,9 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             share, on_her_clock, time_left,
         ))
         for _ in range(CHECKS_A_TURN):
+            # A readable offer settles every destination for this piece at
+            # this position, even where the learned rules still allow it.
+            set_aside = list(dict.fromkeys([*set_aside, *_withheld_moves(legal, offered)]))
             # What is left of the turn, less what making the move and seeing it shown has taken her this game. After a
             # move the game refused, her model was wrong where she was about to act: the look that replaces it gets a
             # turn's share again, not what the refusal left. LIVE 23 November 2026 the look after a refusal had 0.2 s
@@ -1427,6 +1431,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 game.untaken.append((game.believed, found.move, family))
             set_aside.append(found.move)
             family = game.learned.family(unseen_go_every_way=True)
+            legal = moves(family, game.believed)
             weights = rehearsing.weights_to_play(family)
         else:
             # Every move she looked at was refused: she picks up every piece of hers to check if play can continue.
@@ -2245,6 +2250,14 @@ def _landing(move: Move) -> tuple[int, int]:
     """The first square a move lands on, which is what a game offers for it: for a take over again and again, the
     first landing, not the end."""
     return move.via[0] if move.via else move.end
+
+
+def _withheld_moves(legal: list[Move], offered: dict[tuple[int, int], set]) -> list[Move]:
+    """Remove modeled moves contradicted by a piece's positive, settled offer."""
+    return [
+        move for move in legal
+        if (destinations := offered.get(move.start)) and _landing(move) not in destinations
+    ]
 
 
 async def _by_hand(seat: Seat, click: Click, picture: Any, move: Move, wait_s: float) -> bool:

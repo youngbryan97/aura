@@ -24,3 +24,10 @@ def test_where_the_commonest_kind_has_no_worth_a_middling_piece_is_the_unit() ->
     weights = SimpleNamespace(worth={"P": 0.0, "R": 500.0, "N": 300.0})
     said = playing._how_it_stands(SimpleNamespace(mate=False, score=600), weights, START)
     assert said == "I judge myself ahead by about 1.2 of a middling piece of mine"
+
+
+def test_a_forced_win_by_search_is_a_prediction() -> None:
+    prediction = SimpleNamespace(mate=True, score=1)
+    assert playing._how_it_stands(prediction, None) == "My current model predicts a forced win for me"
+    prediction.score = -1
+    assert playing._how_it_stands(prediction, None) == "My current model predicts a forced win for them"
