@@ -382,6 +382,11 @@ async def read_screen(
             return seen
         logger.info("reading %r from a picture of its rectangle, not from its own pixels", app_name)
     window = await window_bounds(app_name) if app_name else None
+    if app_name and not window:
+        return {
+            "ok": False, "text": "", "layout": [], "bounds": [],
+            "error": "target_window_unavailable",
+        }
     # Read the thing at the size the thing is.
     #
     # A window is mostly not the task. Reading all of it spends the whole

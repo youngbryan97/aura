@@ -17,6 +17,11 @@ same rule for looking.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
 from core.skills.screen_pursuit import _both_of_the_thing, _was_of_that_window
 
 
@@ -91,3 +96,23 @@ def test_the_window_server_is_asked_about_the_application_being_driven():
     front, drawing = _who_the_screen_belongs_to("a name no application has")
     assert drawing is False
     assert isinstance(front, str)
+
+
+@pytest.mark.asyncio
+async def test_a_missing_target_window_does_not_return_the_desktop_as_evidence(monkeypatch):
+    from core.skills import screen_pursuit
+
+    get_screen_text = AsyncMock(return_value=SimpleNamespace(success=True, result="another window"))
+    monkeypatch.setattr("core.capabilities.host_automation.get_host_automation",
+                        lambda: SimpleNamespace(get_screen_text=get_screen_text))
+    monkeypatch.setattr("core.perception.what_the_pixels_show.look_at_window", AsyncMock(return_value=None))
+    monkeypatch.setattr(screen_pursuit, "window_bounds", AsyncMock(return_value=None))
+    monkeypatch.setattr("core.skills.screen_pursuit_on_a_page.on_her_page", lambda: None)
+
+    missing = await screen_pursuit.read_screen("Work Board")
+    assert not missing["ok"] and missing["error"] == "target_window_unavailable"
+    get_screen_text.assert_not_awaited()
+
+    desktop = await screen_pursuit.read_screen()
+    assert desktop["ok"] and desktop["text"] == "another window"
+    get_screen_text.assert_awaited_once_with(region=None, retain_screenshot=False)
