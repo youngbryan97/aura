@@ -233,26 +233,17 @@ def test_they_are_among_her_ways_whatever_she_is_doing(monkeypatch):
         assert all(offered.values())
 
 
-def test_her_model_only_puts_the_problem_and_one_that_is_not_that_kind_is_not_worked_out(monkeypatch):
+def test_unstructured_solver_prose_does_not_ask_the_model_to_fill_inputs(monkeypatch):
     from core.rebuilding import her_model
 
-    worked = []
+    async def unexpected(*args, **kwargs):
+        pytest.fail("Unresolved prose reached a solver or the language model")
 
-    async def apart_(engine, given, *, within_s):
-        worked.append((engine, dict(given), within_s))
-        return "worked out"
-
-    async def puts(_prompt, form, _tokens):
-        return form(fits=fits, do="value", expression="2 + 2")
-
-    monkeypatch.setattr(thinking, "worked_apart", apart_)
-    monkeypatch.setattr(her_model, "ask_her_model", puts)
+    monkeypatch.setattr(her_model, "ask_her_model", unexpected)
+    monkeypatch.setattr(thinking, "worked_apart", unexpected)
     concern = Concern("how many is two and two", "a thought", "anything", has_s=7.0)
-    fits = False
-    assert asyncio.run(thinking.mathematics(concern)) is None and worked == []
-    fits = True
-    assert asyncio.run(thinking.mathematics(concern)) == "worked out"
-    assert worked == [("mathematics", {"do": "value", "expression": "2 + 2", "unknown": "x", "first": 0, "last": ""}, 7.0)]
+    assert asyncio.run(thinking.mathematics(concern)) is None
+    assert asyncio.run(thinking.logic(concern)) is None
 
 
 @pytest.mark.parametrize(("way", "engine", "put"), [
@@ -261,21 +252,24 @@ def test_her_model_only_puts_the_problem_and_one_that_is_not_that_kind_is_not_wo
     (thinking.how_many, "how many", {"rule": "n % 4 == 1", "first": 1, "last": 100}),
 ])
 def test_what_she_has_put_to_an_engine_is_what_it_takes(monkeypatch, way, engine, put):
-    """Her model is stood in for, and the engine itself works out what came of the form."""
+    """Runtime-supplied problems use each solver's real input and computation."""
     from core.rebuilding import her_model
 
     given = {}
 
-    async def puts(_prompt, form, _tokens):
-        return form(fits=True, **put)
+    async def unexpected(*args, **kwargs):
+        pytest.fail("A typed problem consulted the language model")
 
     async def apart_(asked_of, form, *, within_s):
         given.update(engine=asked_of, form=dict(form))
         return "worked out"
 
-    monkeypatch.setattr(her_model, "ask_her_model", puts)
+    monkeypatch.setattr(her_model, "ask_her_model", unexpected)
     monkeypatch.setattr(thinking, "worked_apart", apart_)
-    assert asyncio.run(way(Concern("in words", "a thought", "anything", has_s=7.0))) == "worked out"
+    backed = Concern("in words", "a thought", "anything", has_s=7.0, problems={engine: put})
+    assert asyncio.run(way(backed)) == "worked out"
+    invalid = Concern("in words", "a thought", problems={engine: {**put, "unknown_input": True}})
+    assert asyncio.run(way(invalid)) is None
     assert given["engine"] == engine and "answer" in _works(engine, given["form"])
 
 
@@ -323,7 +317,8 @@ def test_what_is_held_or_written_as_a_problem_goes_to_its_engine_and_no_model_is
     monkeypatch.setattr(thinking, "worked_apart", apart_)
     monkeypatch.setattr(her_model, "ask_her_model", never)
     assert asyncio.run(thinking.mathematics(Concern(what, "a thought", "anything", problems=problems))) == "worked out"
-    assert worked == [("mathematics", given)]
+    assert worked and len(worked) == 1 and worked[0][0] == "mathematics"
+    assert {field: worked[0][1][field] for field in given} == given
 
 
 @pytest.mark.parametrize("words", ["toast", "well-known", "42", "x + y", "x = y", "what is 2 + 2?", "a = b = c", "", "2 == 2"])

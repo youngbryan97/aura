@@ -9,11 +9,9 @@ Each way says what it is for, and which she turns to is a decision of her whole 
 
 - Exact ones. An engine works the problem out, in a process of its own (core/cognition/worked_apart.py), and says what
   it was asked, so a problem put to it wrongly can be seen to be. What theory settles is not counted case by case,
-  except to check that the two agree (core/reasoning/counting.py, core/reasoning/pile_games.py). As little of this as
-  can be is her model's. Bryan: "the less we can put on the model the better as a general rule". What the task holds in
-  the engine's form is given to it as it is. What she is thinking about, where the whole of it is written as
-  mathematics or as a grid, is read by that grammar. Only what there is in words alone is put into form by her model,
-  which may say it is not that kind of thing.
+  except to check that the two agree (core/reasoning/counting.py, core/reasoning/pile_games.py). Engines take structured
+  problems supplied by the caller. Mathematics and grids can also read inputs in their own notation. All numeric
+  bounds, premises, variables, and operations come from those inputs.
 - Her model as a consultant, taken further than one answer: several lines checked against each other, or the question
   sharpened first. What it says comes back as advice (``Advised``), never as something worked out. Bryan: "the model
   should be a consultant ... but if something can be exact and general and reliable, we should build that".
@@ -25,8 +23,7 @@ Left out:
 - the audit of inferences (core/reasoning/inference_audit.py), the reading of sentences into logic beside it, and the
   readings of seating puzzles and of games (core/reasoning/positional_constraints.py, game_planner.py): they find a
   problem by its wording. The first read none of five plain arguments of several sentences, and the third neither of
-  two plain puzzles. Her model puts an argument into logic here, and an arrangement into unknowns and rules. It says
-  what each letter and unknown stands for, and that is worked out.
+  two plain puzzles. Expressing prose as a sound formal problem remains a separate grounding task.
 
 Running code and designing physical things are skills she has, and are turned to as those.
 """
@@ -37,113 +34,109 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from core.cognition.invoking_herself import Concern, a_way_she_can
 from core.cognition.worked_apart import Worked, worked_apart
 
 __all__ = ["Advised", "Form"]
 
-#: How long what is put into an engine's form may be, in tokens, as a skill's is (core/cognition/invoking_herself.py).
-_FORM_TOKENS = 600
-
-
 class Form(BaseModel):
     """What an exact engine takes."""
 
-    fits: bool = Field(description="Whether what she is thinking about holds a problem of this kind, with all it takes to put it.")
+    model_config = ConfigDict(extra="forbid", strict=True)
 
 
 class _Mathematics(Form):
-    do: Literal["value", "solve", "simplify", "differentiate", "integrate", "sum"] = "value"
-    expression: str = Field("", description="The expression, or for solve the equation, every product written with *: 2*x**2 - 3 = 0")
+    do: Literal["value", "solve", "simplify", "differentiate", "integrate", "sum"]
+    expression: str = Field(description="The expression, or for solve the equation, every product written with *: 2*x**2 - 3 = 0")
     unknown: str = Field("x", description="The unknown to solve for, or to differentiate, integrate or add up by.")
     first: int = Field(0, description="For sum, the whole number the unknown starts at.")
     last: str = Field("", description="For sum, where the unknown ends: a whole number, or a name such as n.")
 
 
 class _Follows(Form):
-    premises: list[str] = Field(default_factory=list)
-    goal: str = ""
+    premises: list[str]
+    goal: str
 
 
 class _Inequalities(_Follows):
-    premises: list[str] = Field(default_factory=list, description="What is given, each a linear equation or inequality: 2*x + y <= 10")
-    goal: str = Field("", description="The linear inequality that may follow.")
+    premises: list[str] = Field(description="What is given, each a linear equation or inequality: 2*x + y <= 10")
+    goal: str = Field(description="The linear inequality that may follow.")
 
 
-class _Letter(BaseModel):
+class _Letter(Form):
     letter: str
     says: str = Field(description="What it stands for, as a statement that is true or false.")
 
 
 class _Logic(_Follows):
-    letters: list[_Letter] = Field(default_factory=list, description="Each statement, with a letter of its own. One that denies another is ~ and its letter.")
-    premises: list[str] = Field(default_factory=list, description="What is given, each a formula of the letters with ~ & | ->: p -> q")
-    goal: str = Field("", description="The formula that may follow, in the same letters.")
+    letters: list[_Letter] = Field(description="Each statement, with a letter of its own. One that denies another is ~ and its letter.")
+    premises: list[str] = Field(description="What is given, each a formula of the letters with ~ & | ->: p -> q")
+    goal: str = Field(description="The formula that may follow, in the same letters.")
 
 
 class _Together(Form):
-    letters: list[_Letter] = Field(default_factory=list, description="Each statement, with a letter of its own. One that denies another is ~ and its letter.")
-    claims: list[str] = Field(default_factory=list, description="Each claim, a formula of the letters with ~ & | ->: p -> q")
+    letters: list[_Letter] = Field(description="Each statement, with a letter of its own. One that denies another is ~ and its letter.")
+    claims: list[str] = Field(description="Each claim, a formula of the letters with ~ & | ->: p -> q")
 
 
-class _Unknown(BaseModel):
+class _Unknown(Form):
     name: str = Field(description="A name of letters, as the rules write it.")
     says: str = Field(description="What its number stands for: the seat Ana is in, counted from the left")
     values: list[int] = Field(description="Every whole number it could be.")
 
 
 class _Arrangement(Form):
-    unknowns: list[_Unknown] = Field(default_factory=list)
-    rules: list[str] = Field(default_factory=list, description="Each rule, written of the names with + - * == != < <= > >= and or not abs: abs(ana - ben) == 1")
+    unknowns: list[_Unknown]
+    rules: list[str] = Field(description="Each rule, written of the names with + - * == != < <= > >= and or not abs: abs(ana - ben) == 1")
     all_different: list[list[str]] = Field(default_factory=list, description="Each group of names no two of which are the same number.")
 
 
-class _Piece(BaseModel):
+class _Piece(Form):
     name: str
     size: int
     at_most: int | None = Field(None, description="How many of it there are, where it can run out.")
 
 
 class _Total(Form):
-    total: int = 0
-    pieces: list[_Piece] = Field(default_factory=list, description="Each kind of piece a total can be made from.")
+    total: int
+    pieces: list[_Piece] = Field(description="Each kind of piece a total can be made from.")
     in_order: bool = Field(False, description="Whether the same pieces in another order are another way.")
     remainder_by: int = Field(0, description="Where only the count's remainder is wanted, what it is divided by: 1000 for its last three digits.")
 
 
 class _Sequence(Form):
-    first_terms: list[int] = Field(default_factory=list, description="As many of its first terms as each later one is worked out from.")
-    times_those_before: list[int] = Field(default_factory=list, description="How many times each of the terms before it a term is, the nearest first: [1, 1] where it is the sum of the last two.")
+    first_terms: list[int] = Field(description="As many of its first terms as each later one is worked out from.")
+    times_those_before: list[int] = Field(description="How many times each of the terms before it a term is, the nearest first: [1, 1] where it is the sum of the last two.")
     plus: int = Field(0, description="What is added to that every time.")
     numbered_from: int = Field(1, description="The number its first term has.")
-    wanted: int = Field(1, description="The number of the term wanted.")
+    wanted: int = Field(description="The number of the term wanted.")
     remainder_by: int = Field(0, description="Where only the term's remainder is wanted, what it is divided by: 1000 for its last three digits.")
 
 
 class _HowMany(Form):
     name: str = Field("n", description="What the rule calls the number.")
-    rule: str = Field("", description="The rule, written with the name and + - * % ** == != < <= > >= and or not: n % 3 == 0 and n % 5 != 0")
-    first: int = 0
-    last: int = 0
+    rule: str = Field(description="The rule, written with the name and + - * % ** == != < <= > >= and or not: n % 3 == 0 and n % 5 != 0")
+    first: int
+    last: int
 
 
-class _Input(BaseModel):
+class _Input(Form):
     name: str = Field(description="A name of letters, as the expression writes it.")
     value: float
     plus_or_minus: float = Field(description="Its standard uncertainty.")
 
 
 class _HowSure(Form):
-    expression: str = Field("", description="How the result is worked out from the inputs: mass * speed**2 / 2")
-    inputs: list[_Input] = Field(default_factory=list)
+    expression: str = Field(description="How the result is worked out from the inputs: mass * speed**2 / 2")
+    inputs: list[_Input]
 
 
 class _Quantity(Form):
-    value: float = 0.0
-    unit: str = Field("", description="The unit it is in: km/h")
-    to: str = Field("", description="The unit it is wanted in: m/s")
+    value: float
+    unit: str = Field(description="The unit it is in: km/h")
+    to: str = Field(description="The unit it is wanted in: m/s")
 
 
 def _written_as_mathematics(text: str) -> dict[str, Any] | None:
@@ -167,20 +160,17 @@ def _written_as_mathematics(text: str) -> dict[str, Any] | None:
 
 
 async def _put_to(engine: str, form: type[Form], concern: Concern) -> Worked | None:
-    """What she is thinking about, as a problem for an engine, worked out; None where it is not one. Her model is asked
-    to put it only where it is neither held in form already nor written in one."""
+    """Check the caller's typed problem, or read the engine's native notation."""
     given: Mapping[str, Any] | None = concern.problems.get(engine)
     if given is None and engine == "mathematics":
         given = await asyncio.to_thread(_written_as_mathematics, concern.what.strip())
-    if given is not None:
-        return await worked_apart(engine, given, within_s=concern.has_s)
-    from core.rebuilding.her_model import ask_her_model
-
-    put = await ask_her_model(f"What she is doing: {concern.task}\nWhat she is thinking about: {concern.what}\n"
-                              "What the engine is to be given:", form, _FORM_TOKENS)
-    if not isinstance(put, Form) or not put.fits:
+    if given is None:
         return None
-    return await worked_apart(engine, put.model_dump(exclude={"fits"}), within_s=concern.has_s)
+    try:
+        problem = form.model_validate(given)
+    except ValidationError:
+        return None
+    return await worked_apart(engine, problem.model_dump(), within_s=concern.has_s)
 
 
 async def _as_it_is(engine: str, concern: Concern) -> Worked | None:
