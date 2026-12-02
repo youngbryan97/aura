@@ -426,7 +426,10 @@ class _Maker:
             # request down into parts".
             from core.making.inquiry import of_a_request
 
-            consulted = await consult(of_a_request(self.asked) or questions_of([self.asked]), write=self.write, advice_on=about)
+            # Read off the loop: there the grammar of English is loaded where it is not yet held, and on the loop it is not, and
+            # the request went whole to her sources whenever making began before the grammar was warm.
+            parts = await asyncio.to_thread(of_a_request, self.asked)
+            consulted = await consult(parts or questions_of([self.asked]), write=self.write, advice_on=about)
         except (OSError, RuntimeError, ValueError, TypeError) as why:
             self.work.trouble(f"Her sources could not be asked ({type(why).__name__}).")
             return ""
