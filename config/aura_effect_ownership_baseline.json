@@ -8241,6 +8241,38 @@
       "scope": "<module>._shot"
     },
     {
+      "callee": "core.runtime.page_gateway.get_page_gateway().new_page",
+      "canonical_owner": false,
+      "category": "page_gateway",
+      "count": 1,
+      "path": "core/making/her_ways.py",
+      "scope": "<module>.checked"
+    },
+    {
+      "callee": "core.runtime.page_gateway.get_page_gateway().read",
+      "canonical_owner": false,
+      "category": "page_gateway",
+      "count": 1,
+      "path": "core/making/her_ways.py",
+      "scope": "<module>.checked"
+    },
+    {
+      "callee": "core.runtime.page_gateway.get_page_gateway().new_page",
+      "canonical_owner": false,
+      "category": "page_gateway",
+      "count": 1,
+      "path": "core/making/kits.py",
+      "scope": "<module>.what_it_begins_as"
+    },
+    {
+      "callee": "core.runtime.page_gateway.get_page_gateway().read",
+      "canonical_owner": false,
+      "category": "page_gateway",
+      "count": 1,
+      "path": "core/making/kits.py",
+      "scope": "<module>.what_it_begins_as"
+    },
+    {
       "callee": "core.runtime.page_gateway.get_page_gateway().go_to",
       "canonical_owner": false,
       "category": "page_gateway",
@@ -8255,6 +8287,14 @@
       "count": 1,
       "path": "core/making/searching.py",
       "scope": "<module>._in_page"
+    },
+    {
+      "callee": "core.runtime.page_gateway.get_page_gateway().read",
+      "canonical_owner": false,
+      "category": "page_gateway",
+      "count": 1,
+      "path": "core/making/searching.py",
+      "scope": "<module>._killed.batches"
     },
     {
       "callee": "core.runtime.page_gateway.get_page_gateway().read",
@@ -15413,22 +15453,6 @@
       "canonical_owner": false,
       "category": "raw_subprocess",
       "count": 1,
-      "path": "core/skills/program_dna_reconstruct.py",
-      "scope": "<module>._open_for_the_person"
-    },
-    {
-      "callee": "subprocess.run",
-      "canonical_owner": false,
-      "category": "raw_subprocess",
-      "count": 1,
-      "path": "core/skills/using_a_program.py",
-      "scope": "<module>._shown"
-    },
-    {
-      "callee": "subprocess.run",
-      "canonical_owner": false,
-      "category": "raw_subprocess",
-      "count": 1,
       "path": "core/skills/watching_the_screen.py",
       "scope": "<module>._close_the_tab_it_opened_in"
     },
@@ -15943,6 +15967,14 @@
       "count": 1,
       "path": "core/capabilities/keeping_the_screen_awake.py",
       "scope": "<module>._take_hold"
+    },
+    {
+      "callee": "core.runtime.subprocess_gateway.get_subprocess_gateway().run_async",
+      "canonical_owner": false,
+      "category": "subprocess_gateway",
+      "count": 1,
+      "path": "core/capabilities/opening_for_the_person.py",
+      "scope": "<module>.open_for_the_person"
     },
     {
       "callee": "core.runtime.subprocess_gateway.get_subprocess_gateway().spawn_async",
@@ -17722,6 +17754,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "22bda106b08d293cbc6c4b50e877ec7c9cda072252fb0bb16843881bdabf8b94",
+  "inventory_sha256": "9ce03f08de3b9ecd694f0b770665dfc0b155156808e38debb014f8a6b5356eb4",
   "schema_version": 1
 }

@@ -24,8 +24,11 @@ async def open_for_the_person(path: str | Path) -> bool:
     if platform.system() != "Darwin":
         return False
     try:
+        # `open` hands the file to what opens it, and runs no model of its own. The gateway refuses a call that does
+        # not say so, and until it did, nothing was ever opened.
         done = await get_subprocess_gateway().run_async(["open", str(path)], timeout=30.0,
-                                                        source="capabilities.opening_for_the_person")
+                                                        source="capabilities.opening_for_the_person",
+                                                        accelerator_capability="none")
     except (OSError, RuntimeError, subprocess.SubprocessError) as why:
         logger.info("%s could not be opened: %s", path, why)
         return False
