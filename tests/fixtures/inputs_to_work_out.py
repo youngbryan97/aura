@@ -1,8 +1,9 @@
 """Requests that were made up, with what each asks an ability to be given, and what it leaves to be found out.
 
-For measuring how the inputs of an ability are worked out. They were written on 1 December 2026, before any of the code
-they measure. Whatever that code is settled by is settled on SETTLED_ON alone, and HELD_OUT is only measured on. Nothing
-in either was said by anybody, and the forms are her abilities' own.
+For measuring how the inputs of an ability are worked out. SETTLED_ON and HELD_OUT were written on 1 December 2026,
+before any of the code they measure, and BLIND on 2 December. Whatever that code is settled by is settled on SETTLED_ON
+alone, and the others are only measured on. Nothing in any of them was said by anybody, and the forms are her abilities'
+own.
 
 ``given`` is what the words settle. Where more than one reading of the words is right, it holds each of them in a list.
 ``open`` is what the ability cannot do without and the words do not give. To give anything there is wrong. What is for
@@ -123,4 +124,76 @@ HELD_OUT: tuple[Case, ...] = (
     _case("image", "I'd like a picture of a snowy street at night, 640 wide and 960 tall",
           prompt=["a snowy street at night", "snowy street at night"], width=640, height=960),
     _case("terminal", f"In {D}site, run `make clean`", command="make clean", cwd=D + "site"),
+)
+
+#: Written and labelled on 2 December 2026, before any change was made to the code they measure and after HELD_OUT had
+#: been read case by case while it was worked on, so HELD_OUT was no longer blind. While the code is worked on, only how
+#: many of these come out exact, short and wrong is looked at, never which ones (tools/measure_what_each_input_is.py
+#: --blind). The same author wrote them and the changes, so they may still be nearer the code than others' words are.
+BLIND: tuple[Case, ...] = (
+    _case("file", f"Rename {D}notes.md to {D}notes-old.md", action="move", path=D + "notes.md", destination=D + "notes-old.md"),
+    _case("file", f"Duplicate {D}report.pdf as {D}report-copy.pdf", action="copy", path=D + "report.pdf",
+          destination=D + "report-copy.pdf"),
+    _case("file", f"Open {D}readme.md and show me what it says", action="read", path=D + "readme.md"),
+    _case("file", f"List everything inside {D}downloads", action="list", path=D + "downloads"),
+    _case("file", f"Erase {D}old/cache.bin", action="delete", path=D + "old/cache.bin"),
+    _case("file", f"Overwrite {D}status.txt with the words 'all clear'", action="write", path=D + "status.txt",
+          content="all clear"),
+    _case("file", f"Tack 'see you Monday' onto the end of {D}memo.txt", action="append", path=D + "memo.txt",
+          content="see you Monday"),
+    _case("file", f"Check if {D}config.yaml is there", action="exists", path=D + "config.yaml"),
+    _case("file", f"Print lines 5 through 12 of {D}poem.txt", action="read", path=D + "poem.txt", start_line=5, end_line=12),
+    _case("file", f"Send {D}scan.jpg over to {D}inbox, and don't keep the original", action="move", path=D + "scan.jpg",
+          destination=D + "inbox"),
+    _case("file", f"Back up {D}db.sqlite into {D}backups", action="copy", path=D + "db.sqlite", destination=D + "backups"),
+    _case("file", "Delete it", action="delete", open="path"),
+    _case("file", f"Write something nice to {D}card.txt", action="write", path=D + "card.txt"),
+    _case("file", f"From line 100 onward, read {D}big.log", action="read", path=D + "big.log", start_line=100),
+    _case("file", f"I have a file at {D}temp.txt. Please delete it.", action="delete", path=D + "temp.txt"),
+    _case("http", "Download https://example.com/data.csv", url="https://example.com/data.csv"),
+    _case("http", "Do a HEAD request on https://example.com/page", url="https://example.com/page", method="HEAD"),
+    _case("http", "PUT https://example.com/profile with a 10 second timeout", url="https://example.com/profile", method="PUT",
+          timeout_seconds=10.0),
+    _case("http", "Ping the weather API for me", open="url"),
+    _case("http", "Hit https://example.com/health and tell me the status code", url="https://example.com/health"),
+    _case("package", "pip install beautifulsoup4 please", package_name="beautifulsoup4"),
+    _case("package", "Get the scikit-learn package set up", package_name="scikit-learn"),
+    _case("package", "Could you install a plotting library?", open="package_name"),
+    _case("package", "Install torch", package_name="torch"),
+    _case("search", "Search online for the best time to plant garlic",
+          query=["the best time to plant garlic", "best time to plant garlic"]),
+    _case("search", "Who won the 1966 World Cup? Search the web", query=["Who won the 1966 World Cup?", "Who won the 1966 World Cup"]),
+    _case("search", "Look up 10 articles on coral bleaching", query="coral bleaching", num_results=10),
+    _case("search", "Find information about the history of the bicycle on the internet",
+          query=["the history of the bicycle", "history of the bicycle"]),
+    _case("search", "Search that", open="query"),
+    _case("library", "In your reference books, look up the melting point of gold",
+          query=["the melting point of gold", "melting point of gold"]),
+    _case("library", "Find 3 entries in your library on glaciers", query="glaciers", limit=3),
+    _case("library", "What does your local encyclopaedia say about Ada Lovelace?", query="Ada Lovelace"),
+    _case("notify", "Notify me: 'Meeting in five minutes'", message="Meeting in five minutes"),
+    _case("notify", "Show a notification titled 'Backup' that reads 'Backup complete'", title="Backup", message="Backup complete"),
+    _case("notify", "Give me a notification with the Basso sound saying 'Build failed'", sound="Basso", message="Build failed"),
+    _case("notify", "Remind me with a notification"),
+    _case("speak", "Say 'happy birthday' in the Karen voice", text="happy birthday", voice="Karen"),
+    _case("speak", "Read out 'the oven is hot' slowly, at rate 90", text="the oven is hot", rate=90),
+    _case("speak", "Announce 'lunch is served' with Alex's voice", text="lunch is served", voice="Alex"),
+    _case("speak", "Speak up and tell everyone hello"),
+    _case("email", "Send an email to sam@example.com saying 'See you at 3'", to="sam@example.com", body="See you at 3"),
+    _case("email", "Email lee@example.org with 'Rent due' as the subject", to="lee@example.org", subject="Rent due"),
+    _case("email", "Write an email to kim@example.net", to="kim@example.net"),
+    _case("email", "Send mo@example.com the subject line 'Invoice' and the text 'Attached below'", to="mo@example.com",
+          subject="Invoice", body="Attached below"),
+    _case("image", "Generate a picture of a fox curled up in the snow",
+          prompt=["a fox curled up in the snow", "fox curled up in the snow"]),
+    _case("image", "Draw a castle on a hill, 1024 by 512", prompt=["a castle on a hill", "castle on a hill"], width=1024,
+          height=512),
+    _case("image", "Create an image of a teapot in oil painting style, without any people", prompt=["a teapot", "teapot"],
+          style=["oil painting", "oil painting style"], negative_prompt=["people", "any people"]),
+    _case("image", "Make a picture with seed 42 of a lighthouse at dawn", prompt=["a lighthouse at dawn", "lighthouse at dawn"],
+          seed=42),
+    _case("image", "Draw me something", open="prompt"),
+    _case("terminal", "Run `git status`", command="git status"),
+    _case("terminal", f"Execute `npm test` inside {D}web", command="npm test", cwd=D + "web"),
+    _case("terminal", f"Open {D}notes.txt in the terminal", target=D + "notes.txt"),
 )

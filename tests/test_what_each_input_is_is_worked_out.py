@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 import core.cognition.what_each_input_is as inputs
 from core.cognition.what_each_input_is import Held, found, held_in, what_each_input_is
-from tests.fixtures.inputs_to_work_out import FORMS, HELD_OUT, SETTLED_ON
+from tests.fixtures.inputs_to_work_out import BLIND, FORMS, HELD_OUT, SETTLED_ON
 from tools.measure_what_each_input_is import EXACT, SHORT, WRONG, form_of, judged
 from tools.what_her_model_is_asked_for import asks_in
 
@@ -305,9 +305,10 @@ def test_her_model_is_asked_nothing_here() -> None:
     assert "ask_her_model" not in source and "her_model" not in source.replace("Her model", "")
 
 
-def test_the_two_halves_share_no_request_and_name_only_what_their_forms_take() -> None:
-    assert not {one.said for one in SETTLED_ON} & {one.said for one in HELD_OUT}
-    for case in (*SETTLED_ON, *HELD_OUT):
+def test_the_sets_share_no_request_and_name_only_what_their_forms_take() -> None:
+    sets = [{one.said for one in cases} for cases in (SETTLED_ON, HELD_OUT, BLIND)]
+    assert sum(map(len, sets)) == len(set().union(*sets))
+    for case in (*SETTLED_ON, *HELD_OUT, *BLIND):
         assert set(case.given) | case.open | FORMS[case.ability][2] <= set(form_of(case).model_fields), case
         assert not set(case.given) & case.open, case
 

@@ -3,6 +3,8 @@
 
     python tools/measure_what_each_input_is.py --settle     # the bars, by the half they are settled on and nothing else
     python tools/measure_what_each_input_is.py --held-out   # the other half, with the bars as the code has them
+    python tools/measure_what_each_input_is.py --blind      # how many of the blind set came out each way, and no more
+    python tools/measure_what_each_input_is.py --blind --which   # and which, once the code is no longer worked on
 
 A request is exact where every input its words settle is given, and nothing else. It is wrong where anything is given
 that they do not say, or in the wrong place. Otherwise it is short: something was left out, and nothing that was given
@@ -22,6 +24,7 @@ sys.path.insert(0, str(ROOT))
 
 from core.cognition import what_each_input_is as inputs  # noqa: E402
 from tests.fixtures.inputs_to_work_out import (  # noqa: E402
+    BLIND,
     FORMS,
     HELD_OUT,
     NOT_JUDGED,
@@ -92,6 +95,8 @@ def main() -> int:
     half = ask.add_mutually_exclusive_group(required=True)
     half.add_argument("--settle", action="store_true", help="the half the bars are settled on")
     half.add_argument("--held-out", action="store_true", help="the other half, only measured on")
+    half.add_argument("--blind", action="store_true", help="the blind set: how many came out each way")
+    ask.add_argument("--which", action="store_true", help="with --blind, which came out how")
     told = ask.parse_args()
 
     from core.cognition.evidence_relevance import prewarm_evidence_relevance, semantic_routing_ready
@@ -111,7 +116,7 @@ def main() -> int:
             kept[key] = how_each_fits(part, these)
         return kept[key]
 
-    cases = SETTLED_ON if told.settle else HELD_OUT
+    cases = SETTLED_ON if told.settle else BLIND if told.blind else HELD_OUT
     if told.settle:
         tried = []
         for fits in [x / 4 for x in range(0, 25)]:
@@ -123,10 +128,11 @@ def main() -> int:
         inputs.FITS, inputs.AHEAD = -best[2], -best[3]
         print(f"fewest wrong, then most exact, then the highest bars: FITS {inputs.FITS}, AHEAD {inputs.AHEAD}")
     results = worked_out(cases, near)
-    for case, how, why in results:
+    for case, how, why in results if not told.blind or told.which else ():
         if how != EXACT:
             print(f"  {how}: {case.ability} | {case.said} | {', '.join(why)}")
-    print(f"{'settled on' if told.settle else 'held out'}: {counts(results)} of {len(cases)} (FITS {inputs.FITS}, AHEAD {inputs.AHEAD})")
+    which = "settled on" if told.settle else "blind" if told.blind else "held out"
+    print(f"{which}: {counts(results)} of {len(cases)} (FITS {inputs.FITS}, AHEAD {inputs.AHEAD})")
     return 0
 
 
