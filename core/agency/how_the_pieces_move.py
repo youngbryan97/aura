@@ -130,6 +130,10 @@ class _Seen:
     took: int = 0
     would_not_take: int = 0
     moved_to_empty: int = 0
+    #: Empty squares this way could have gone to and the game kept it off, counted square by square as
+    #: ``moved_to_empty`` counts the ones it was offered or seen going to: what going to an empty square is weighed
+    #: against.
+    kept_off: int = 0
     jumped: int = 0
     #: Distances it was offered or seen to go to an empty square beyond exactly one piece of the other side; how often
     #: that piece then went; and how often the game refused such a move.
@@ -234,7 +238,8 @@ class _Seen:
         return _Seen(offered=self.offered | other.offered, offered_unmoved=self.offered_unmoved | other.offered_unmoved,
                      withheld=self.withheld | other.withheld, withheld_unmoved=self.withheld_unmoved | other.withheld_unmoved,
                      took=self.took + other.took, would_not_take=self.would_not_take + other.would_not_take,
-                     moved_to_empty=self.moved_to_empty + other.moved_to_empty, jumped=self.jumped + other.jumped,
+                     moved_to_empty=self.moved_to_empty + other.moved_to_empty,
+                     kept_off=self.kept_off + other.kept_off, jumped=self.jumped + other.jumped,
                      over=self.over | other.over, over_took=self.over_took + other.over_took,
                      over_refused=self.over_refused + other.over_refused, swapped=self.swapped | other.swapped,
                      went_at=_summed(self.went_at, other.went_at), took_at=_summed(self.took_at, other.took_at),
@@ -402,6 +407,7 @@ class HowThePiecesMove:
                             if not self._kept_safe_explains(position, Move(square, there), family):
                                 way = self.seen[kind][direction]
                                 (way.withheld_unmoved if unmoved else way.withheld).add(times)
+                                way.kept_off += 1
                     else:
                         if held[0] != side:
                             if is_offered:
@@ -848,6 +854,7 @@ class HowThePiecesMove:
             way.would_not_take += 1
         else:
             (way.withheld_unmoved if unmoved else way.withheld).add(times)
+            way.kept_off += 1
 
     def stopped_with_open(self, position: Position, family: Family) -> None:
         """The game ended her turn with no move: the kinds of the side to move that the other side could take are what
@@ -1076,8 +1083,14 @@ class HowThePiecesMove:
             # straight ahead stood against four times the kind would not take, and she tried to take straight ahead;
             # at one in ten against, ten refusals would have been needed to let go of what one look had shown.
             thinly_taken = way.took < SEEN_TO_BELIEVE and way.would_not_take > way.took
-            if (way.took and not thinly_taken and way.moved_to_empty <= AGAINST_AT_MOST * way.took
-                    and (way.withheld or way.withheld_unmoved)):
+            # Seldom going to an empty square is seldom against its takes, or against the empty squares it was kept
+            # off. A take in passing lands on an empty square: offered once to a kind seen taking eight times along a
+            # way, and kept off its empty squares 138 times, it made the way one that goes to empty squares, and her
+            # rules offered every empty square along it (measured 2 December 2026, rules learning from the game's own
+            # answers, the one game in 144 where they fell).
+            seldom_to_empty = (way.moved_to_empty <= AGAINST_AT_MOST * way.took
+                               or way.moved_to_empty <= AGAINST_AT_MOST * (way.moved_to_empty + way.kept_off))
+            if way.took and not thinly_taken and seldom_to_empty and (way.withheld or way.withheld_unmoved):
                 may = "takes"
             elif way.would_not_take and (thinly_taken or way.took <= AGAINST_AT_MOST * way.would_not_take):
                 may = "moves"
@@ -1141,7 +1154,7 @@ class HowThePiecesMove:
             return {"offered": sorted(seen.offered), "offered_unmoved": sorted(seen.offered_unmoved),
                     "withheld": sorted(seen.withheld), "withheld_unmoved": sorted(seen.withheld_unmoved),
                     "took": seen.took, "would_not_take": seen.would_not_take,
-                    "moved_to_empty": seen.moved_to_empty, "jumped": seen.jumped,
+                    "moved_to_empty": seen.moved_to_empty, "kept_off": seen.kept_off, "jumped": seen.jumped,
                     "over": sorted(seen.over), "over_took": seen.over_took, "over_refused": seen.over_refused,
                     "swapped": sorted(seen.swapped), "not_swapped": sorted(seen.not_swapped),
                     **{name: {str(t): n for t, n in sorted(getattr(seen, name).items())} for name in _COUNTED}}
@@ -1181,6 +1194,7 @@ class HowThePiecesMove:
                     seen.withheld, seen.withheld_unmoved = set(w["withheld"]), set(w["withheld_unmoved"])
                     seen.took, seen.would_not_take = int(w["took"]), int(w["would_not_take"])
                     seen.moved_to_empty, seen.jumped = int(w["moved_to_empty"]), int(w["jumped"])
+                    seen.kept_off = int(w.get("kept_off", 0))
                     seen.over = {int(t) for t in w.get("over", [])}
                     seen.over_took, seen.over_refused = int(w.get("over_took", 0)), int(w.get("over_refused", 0))
                     seen.swapped = {int(t) for t in w.get("swapped", [])}
