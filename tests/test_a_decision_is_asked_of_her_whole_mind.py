@@ -58,6 +58,23 @@ def test_a_costly_faculty_is_asked_only_where_the_others_leave_it_open(faculties
     assert len(faculties) == 1 and heard.chosen == "a"
 
 
+def test_an_open_choice_needs_positive_support_beyond_elimination(faculties) -> None:
+    opened = Asked(kind=KIND, options=("unverified", "c"), asks_her_sources=False)
+    heard = asyncio.run(ask_her_mind(opened))
+    assert heard.chosen is None and heard.standing == {"unverified": 0.0}
+
+    closed = Asked(kind=KIND, options=opened.options, one_right=True, asks_her_sources=False)
+    assert asyncio.run(ask_her_mind(closed)).chosen == "unverified"
+
+
+def test_contradictory_prior_successes_cannot_establish_the_unique_answer(faculties, monkeypatch):
+    kept = {KIND: {"situations": {"counter": {"old A": [1, 1], "old B": [1, 1]}}}}
+    monkeypatch.setattr(mind, "_kept", lambda: kept)
+    asked = Asked(kind=KIND, options=("b",), key="counter", one_right=True)
+    heard = asyncio.run(ask_her_mind(asked))
+    assert heard.chosen == "b"
+
+
 def test_each_faculty_counts_by_what_its_views_have_come_to(faculties) -> None:
     assert worth_of(KIND, "one that likes b") == pytest.approx(0.5)
     for _ in range(3):
@@ -86,6 +103,15 @@ def test_a_faculty_that_fails_does_not_stop_the_others(faculties) -> None:
 
     heard = asyncio.run(ask_her_mind(Asked(kind=KIND, options=("a", "b"))))
     assert heard.chosen == "b"
+
+
+def test_a_malformed_faculty_response_does_not_exclude_a_valid_option(faculties) -> None:
+    @mind.answers("a malformed faculty", kinds=(KIND,))
+    def malformed(asked):
+        return Answer("a malformed faculty", rules_out="b")
+
+    heard = asyncio.run(ask_her_mind(Asked(kind=KIND, options=("a", "b"))))
+    assert heard.chosen == "b" and "b" in heard.standing
 
 
 def test_which_control_sets_a_setting_is_asked_of_her_whole_mind_and_her_memory_of_it_holds(monkeypatch) -> None:

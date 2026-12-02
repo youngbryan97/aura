@@ -300,6 +300,21 @@ async def _one(faculty: str, answerer: Answerer, asked: Asked, within_s: float,
                 said = await asyncio.to_thread(answerer, asked)
                 if inspect.isawaitable(said):
                     said = await said
+        if (
+            not isinstance(said, Answer) or not isinstance(said.favours, Mapping)
+            or not isinstance(said.rests_on, (set, frozenset)) or not isinstance(said.rules_out, (set, frozenset))
+        ):
+            return None
+        origins = rests_on | frozenset(said.rests_on)
+        removed = frozenset(said.rules_out)
+        favours = {}
+        for option in asked.options:
+            value = said.favours.get(option)
+            if isinstance(value, Real) and not isinstance(value, bool) and -math.inf < value < math.inf:
+                favours[option] = float(max(-1.0, min(1.0, value)))
+        return Answer(faculty=faculty, favours=favours, rules_out=removed.intersection(asked.options),
+                      because=said.because, rests_on=origins, record=_record_of(faculty, origins),
+                      reads_words=reads_words or said.reads_words)
     except TimeoutError:
         logger.info("%s gave no answer to %r within %.1f s", faculty, asked.kind, within_s)
         return None
@@ -307,16 +322,6 @@ async def _one(faculty: str, answerer: Answerer, asked: Asked, within_s: float,
         record_degradation("a_decision_asked_of_her_mind", exc, severity="info",
                            action=f"decided {asked.kind!r} without {faculty}")
         return None
-    if not isinstance(said, Answer):
-        return None
-    options = set(asked.options)
-    return Answer(faculty=faculty,
-                  favours={
-                      o: max(-1.0, min(1.0, float(v))) for o, v in said.favours.items()
-                      if o in options and isinstance(v, Real) and not isinstance(v, bool) and math.isfinite(v)
-                  },
-                  rules_out=frozenset(o for o in said.rules_out if o in options), because=said.because,
-                  rests_on=rests_on, record=_record_of(faculty, rests_on), reads_words=reads_words)
 
 
 def _weighed(asked: Asked, heard: list[Answer], kept: Mapping[str, Any]) -> tuple[str | None, str, dict[str, float]]:
@@ -336,8 +341,8 @@ def _weighed(asked: Asked, heard: list[Answer], kept: Mapping[str, Any]) -> tupl
                 standing[option] += max(weight for weight, _support in says) * sum(w * s for w, s in says) / whole
     if not standing:
         return None, "every option was ruled out", standing
-    if out and len(standing) == 1:
-        # What is ruled out decides where it leaves one option, whatever is said of that one.
+    if asked.one_right and out and len(standing) == 1:
+        # Elimination is sufficient only when the caller declares one right option.
         return next(iter(standing)), "", standing
     ranked = sorted(standing.items(), key=lambda kv: -kv[1])
     best, score = ranked[0]
@@ -497,15 +502,16 @@ def _what_came_of_it_before(asked: Asked) -> Answer | None:
         return None
     favours = {o: 2 * (int(g) + 1) / (int(t) + 2) - 1 for o, (g, t) in here.items() if o in asked.options}
     good = [o for o, (g, _t) in here.items() if int(g) > 0]
+    established = good[0] if asked.one_right and len(good) == 1 else None
     given_up = {o for o, (g, t) in here.items()
                 if asked.given_up_after and int(g) == 0 and int(t) >= asked.given_up_after}
     rules_out = frozenset(o for o in asked.options
-                          if (asked.one_right and good and o not in good) or o in given_up)
+                          if (established is not None and o != established) or o in given_up)
     if not favours and not rules_out:
         return None
     because = "what each option came to here before"
-    if asked.one_right and good:
-        because += f"; {good[0]!r} is the one"
+    if established is not None:
+        because += f"; {established!r} is the one supported by prior outcomes"
     if given_up:
         because += f"; given up: {', '.join(sorted(given_up))}"
     return Answer("her memory of her own decisions", favours, rules_out, because)

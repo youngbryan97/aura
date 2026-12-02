@@ -99,6 +99,21 @@ def test_a_semantic_label_does_not_allow_a_model_vote(alone):
     assert reads() is None
 
 
+def test_a_facultys_conditional_model_reading_preserves_its_provenance(alone):
+    @answers("a faculty with two sources", kinds=(KIND,), rests_on=("instrument",))
+    def measured(asked):
+        sources = frozenset({HER_MODEL}) if asked.key == "instrument unavailable" else frozenset()
+        return Answer("a faculty with two sources", {"a": 1.0}, frozenset({"b"}), rests_on=sources)
+
+    used_instrument = asyncio.run(mind.ask_her_mind(Asked(KIND, ("a", "b"), asks_her_sources=False)))
+    assert used_instrument.chosen == "a"
+    fallback = asyncio.run(mind.ask_her_mind(Asked(
+        KIND, ("a", "b"), key="instrument unavailable", asks_her_sources=False,
+    )))
+    assert fallback.chosen is None and set(fallback.standing) == {"a", "b"}
+    assert fallback.answers[0].rests_on == {"instrument", HER_MODEL}
+
+
 # ── in her code ─────────────────────────────────────────────────────────────
 
 #: Each place her model's reading of words has a part in a decision, and how what comes of it is found out. There is none.
