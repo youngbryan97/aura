@@ -183,6 +183,17 @@ SANCTIONED_BLOCKING_LOCKS: dict[str, str] = {
         "(core/memory/what_she_was_asked_to_keep.py). LIVE 17 to 19 November "
         "2026 every pin tainted her runtime as a lock-order violation."
     ),
+    "what_she_learned.changing": (
+        "Held across one read, change and write of a record she keeps of a "
+        "world, and the write fsyncs: that is its commit step. Released "
+        "before the write, two changes made at once would each read the "
+        "record without the other, and the second would be kept over the "
+        "first, losing what the first kept (a game's outcome beside a "
+        "decision's). Never taken on the event loop: change() makes the "
+        "change in an executor thread when it is called there "
+        "(core/runtime/what_she_learned.py). LIVE 29 November to 2 December "
+        "2026 it tainted her runtime at the end of 14 games."
+    ),
     "ghost_line.advance_lock": (
         "Wraps audit_chain.append_with_body for one frame, so it inherits "
         "the same commit point. It exists because the frame body and its "
