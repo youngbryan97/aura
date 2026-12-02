@@ -312,14 +312,13 @@ def test_a_kinds_posing_is_kept_and_put_back_before_its_procedures_read() -> Non
     assert ProcedureBook.merged([again]).posing == again.posing
 
 
-def test_a_request_between_two_near_kinds_is_narrowed_to_them_and_her_model_reads_which(monkeypatch) -> None:
+def test_a_request_between_two_near_kinds_is_narrowed_to_them_and_the_one_it_restates_as_answers(monkeypatch) -> None:
     """Measured 29 November 2026 on 33 of her kept kinds asked in a person's words: the right kind was the nearest for
     28 and chosen for 10; of the rest, 16 were refused for a neighbouring kind too near, the right kind first or
     second each time."""
     import asyncio
 
     import core.phases.kept_procedures_in_a_turn as phase
-    import core.rebuilding.her_model as her_model
     from core.learning.kinds_by_meaning import kinds_near_by_meaning
 
     # Thirty kinds, as her book has more than a hundred: among twelve, two kinds meant equally cannot both stand out.
@@ -345,16 +344,30 @@ def test_a_request_between_two_near_kinds_is_narrowed_to_them_and_her_model_read
     # One kind alone: it is the only one near.
     assert kinds_near_by_meaning(embed(["kind5"])[0], meanings) == ["kind5"]
 
-    async def ask(prompt, schema, *args, **kwargs):
-        assert "kind3 problem" in prompt and "kind7 problem" in prompt
-        return schema(kind=str(near.index("kind7") + 1))
+    # Which of them it is, is the one it restates as by her own check, her model writing the request in each kind's form:
+    # her model chose by number until 2 December 2026.
+    from types import SimpleNamespace
 
-    async def patiently(asker, prompt, schema, *args, **kwargs):
-        return await asker(prompt, schema)
+    import core.brain.reasoning_amplifier_v2 as amplifier
+    import core.learning.kinds_by_meaning as by_meaning
+    import core.learning.procedures_from_solved_examples as procedures
 
-    import core.cognition.what_things_are as what_things_are
+    book = SimpleNamespace(meanings=meanings, procedures={k: ["kept"] for k in near},
+                           examples={k: [{"problem": f"{k} problem 0", "answer": "1"}] for k in near},
+                           route_by_meaning=lambda vector: (None, 0.5, "a neighbour too near"),
+                           answer_restated=lambda kind, written: {"kind": kind, "written": written})
+    monkeypatch.setattr(procedures, "kept_procedure_book", lambda: book)
+    monkeypatch.setattr(phase, "her_query_vector", lambda text, task: between)
+    monkeypatch.setattr(by_meaning, "kinds_near_by_meaning", lambda vector, kept: list(near))
+    monkeypatch.setattr(amplifier, "amplified_from_kept_receipt", lambda receipt: receipt)
+    restates_as = {"kind7"}
 
-    monkeypatch.setattr(her_model, "ask_her_model", ask)
-    monkeypatch.setattr(what_things_are, "asked_patiently", patiently)
-    examples = {k: [{"problem": f"{k} problem 0", "answer": "1"}] for k in near}
-    assert asyncio.run(phase.the_kind_she_reads_it_as("a request of either kind", near, examples)) == "kind7"
+    async def restated(objective, kind, examples, **_how):
+        return f"{kind} problem, restated" if kind in restates_as else ""
+
+    monkeypatch.setattr(phase, "_restated_as", restated)
+    got = asyncio.run(phase.kept_answer_by_meaning("a request of either kind", router=object(), origin="t", tier=None))
+    assert got["kind"] == "kind7" and got["written"] == "kind7 problem, restated"
+    restates_as = {"kind3", "kind7"}                                     # both: neither is chosen
+    assert asyncio.run(phase.kept_answer_by_meaning("a request of either kind", router=object(), origin="t",
+                                                    tier=None)) is None

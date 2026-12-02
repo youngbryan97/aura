@@ -78,46 +78,18 @@ def states_the_answer(draft: str, answer: str) -> bool:
     ) is not None
 
 
-async def the_kind_she_reads_it_as(request: str, kinds: list[str], examples: Any) -> str | None:
-    """Which of ``kinds`` the request is a problem of, as her own model reads it beside one problem of each, the kinds
-    the only answers it may give; None where it says none of them, or cannot be asked."""
-    from typing import Literal
-
-    from pydantic import create_model
-
-    from core.cognition.asking_in_turn import THE_PLACE
-    from core.cognition.what_things_are import asked_patiently
-    from core.rebuilding.her_model import ask_her_model
-
-    if not kinds:
-        return None
-    shown = list(kinds)
-    numbers = [str(index + 1) for index in range(len(shown))]
-    none = "none of these"
-    schema = create_model("_Kind", kind=(Literal[(*numbers, none)], ...))  # type: ignore[valid-type]
-    problems = "\n\n".join(f"{number}. {' '.join(str(examples[k][0]['problem']).split())[:600]}"
-                             for number, k in zip(numbers, shown, strict=True))
-    prompt = (f"Here is one problem of each of {len(shown)} kinds:\n\n{problems}\n\nA person asked: "
-              f"“{' '.join(request.split())[:800]}”\nWhich kind of problem is what they asked, by its number? Where it "
-              f"is none of them, say “{none}”.")
-    try:
-        got = await asked_patiently(ask_her_model, prompt, schema, 120, matters=THE_PLACE)
-    except (RuntimeError, OSError, ValueError, TypeError, TimeoutError) as why:
-        logger.info("which kind the request is was not asked: %s", str(why)[:160])
-        return None
-    said = str(getattr(got, "kind", "") or "")
-    return shown[numbers.index(said)] if said in numbers else None
-
-
 async def kept_answer_by_meaning(objective: str, *, router: Any, origin: str, tier: str | None) -> Any:
     """A kept procedure's answer to a request that means its kind in other words; None when there is none.
 
-    Her embedding model is used only if the runtime already holds it, so a
-    turn never waits on loading one; the restatement is one short decode of
-    hers with the private channel closed.
+    Her embedding model is used only if the runtime already holds it, so a turn never waits on loading one. The kind is
+    the one the request means by her embedding; where it means several about as much, each of them is tried: the
+    request written in that kind's form (one short decode of hers, words only), and kept where her own check reads the
+    restatement as the problem asked (core/learning/kinds_by_meaning.py restates). Exactly one kept decides it; none, or
+    more than one, leaves it unanswered. Her model chose among the near kinds by number until 2 December 2026, and the
+    kind it chose computed her answer.
     """
     from core.brain.reasoning_amplifier_v2 import amplified_from_kept_receipt
-    from core.learning.kinds_by_meaning import TASK, restatement_request, restates
+    from core.learning.kinds_by_meaning import TASK, kinds_near_by_meaning
     from core.learning.procedures_from_solved_examples import kept_procedure_book
 
     if router is None:
@@ -129,19 +101,32 @@ async def kept_answer_by_meaning(objective: str, *, router: Any, origin: str, ti
     if vector is None:
         return None
     kind, similarity, why = book.route_by_meaning(vector)
-    if kind is None:
-        # Narrowed to a few and not chosen: her model reads which of them the request is, each by its own problems.
-        from core.learning.kinds_by_meaning import kinds_near_by_meaning
-
-        near = [k for k in kinds_near_by_meaning(vector, book.meanings)
-                if book.procedures.get(k) and book.examples.get(k)]
-        kind = await the_kind_she_reads_it_as(objective, near, book.examples) if near else None
-        if kind is not None:
-            logger.info("the request read as %s among the kinds near it by meaning (%s)", kind, ", ".join(near))
-    if kind is None or kind not in book.procedures or not book.examples.get(kind):
-        logger.debug("no kept kind meant by this request (%s, %.3f)", why, similarity)
+    tried = [kind] if kind is not None else [k for k in kinds_near_by_meaning(vector, book.meanings)
+                                             if book.procedures.get(k) and book.examples.get(k)]
+    restated: dict[str, str] = {}
+    for one in tried:
+        if one in book.procedures and book.examples.get(one):
+            written = await _restated_as(objective, one, book.examples[one], router=router, origin=origin, tier=tier)
+            if written:
+                restated[one] = written
+    if len(restated) != 1:
+        logger.debug("no one kept kind meant by this request (%s, %.3f; restated as %d of %d tried)", why, similarity,
+                     len(restated), len(tried))
         return None
-    examples = book.examples[kind]
+    (kind, written), = restated.items()
+    if len(tried) > 1:
+        logger.info("the request read as %s, the one of the kinds near it by meaning it restates as (%s)", kind,
+                    ", ".join(tried))
+    receipt = await asyncio.to_thread(book.answer_restated, kind, written)
+    receipt["similarity"] = round(similarity, 4)
+    return amplified_from_kept_receipt(receipt)
+
+
+async def _restated_as(objective: str, kind: str, examples: Any, *, router: Any, origin: str, tier: str | None) -> str:
+    """The request written in the form of ``kind``'s problems by her model, where her own check reads it as the problem
+    asked; "" otherwise."""
+    from core.learning.kinds_by_meaning import restatement_request, restates
+
     # About as long as the kind's longest shown problem and the request together, at under two
     # characters a token: room for the problem written out, and no more.
     cap = (max(len(e["problem"]) for e in examples) + len(objective)) // 2
@@ -168,18 +153,16 @@ async def kept_answer_by_meaning(objective: str, *, router: Any, origin: str, ti
     except (OSError, ConnectionError, TimeoutError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
         record_degradation("kept_procedure_restatement", exc, severity="warning",
                            action="drafted without restating the request for its kind")
-        return None
+        return ""
     restated = str((out.get("content") or out.get("response") or "") if isinstance(out, dict) else (out or ""))
     restated = restated.strip().removeprefix(A_PROBLEM.opens.strip()).split(A_PROBLEM.closes.strip())[0]
     if not restated.strip():
-        return None
+        return ""
     if not restates(objective, restated, examples):
         logger.info("kept procedure for %s not consulted: the restatement is not the problem asked (%r)",
                     kind, restated[:160])
-        return None
-    receipt = await asyncio.to_thread(book.answer_restated, kind, restated.strip())
-    receipt["similarity"] = round(similarity, 4)
-    return amplified_from_kept_receipt(receipt)
+        return ""
+    return restated.strip()
 
 
 async def kept_answer_among_the_word_near(objective: str) -> Any:
