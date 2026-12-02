@@ -14,6 +14,9 @@ tired. It is not a veto on what was asked for. Panic is still absolute.
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 ENGINE = Path(__file__).resolve().parents[1] / "core" / "capability_engine.py"
 WIRING = Path(__file__).resolve().parents[1] / "core" / "brain" / "llm" / "runtime_wiring.py"
@@ -79,16 +82,32 @@ def test_an_empty_ranking_is_not_an_empty_answer() -> None:
     assert body.index("asked_for = {") < body.index("if not ordered and not asked_for:")
 
 
-def test_the_planner_asks_for_what_the_goal_needs() -> None:
+@pytest.mark.asyncio
+async def test_the_goal_keeps_its_required_write_through_plan_compilation(monkeypatch) -> None:
     """LIVE: "[COST] build_app (cost 3) withheld: this turn allows 2."
 
-    The chat lane exempts a capability the person asked for from the metabolic
-    throttle. The engine planning that same request did not, so the tool built
-    for the job was withheld from the plan that needed it.
+    A required step stays in the plan when the discretionary catalogue cannot
+    offer it. The runtime checks execution admission when the step runs.
     """
-    engine = Path(__file__).resolve().parents[1] / "core" / "agency" / "autonomous_task_engine.py"
-    source = engine.read_text(encoding="utf-8")
-    body = source[source.index("if hasattr(cap, \"select_tool_definitions\")") :]
-    body = body[: body.index("selected_defs = list(cap.get_tool_definitions()")]
-    assert "derive_capability_set(goal)" in body
-    assert "requested=requested_for_goal" in body
+    from core.agency.autonomous_task_engine import AutonomousTaskEngine
+    from core.container import ServiceContainer
+
+    def discretionary_tools(*args, **kwargs):
+        pytest.fail("binding the required plan steps must not query the discretionary catalogue")
+
+    catalogue = SimpleNamespace(select_tool_definitions=discretionary_tools, get_tool_definitions=discretionary_tools)
+    original = ServiceContainer.peek
+
+    def peek(name, default=None):
+        return catalogue if name == "capability_engine" else original(name, default=default)
+
+    monkeypatch.setattr(ServiceContainer, "peek", peek)
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    plan = await engine._decompose_goal(
+        "Search the web for tidal cycles and save the result to tides.md.", "bound", None,
+    )
+    assert [step.tool for step in plan.steps] == ["web_search", "write_file"]
+    search, write = plan.steps
+    assert search.args == {"query": "tidal cycles"}
+    assert write.depends_on == [search.step_id]
+    assert write.args == {"path": "tides.md", "content": "{{step_result:bound_s0}}"}
