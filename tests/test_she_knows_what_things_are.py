@@ -74,39 +74,109 @@ def test_her_eyes_are_asked_of_each_kind_once_hers_first_and_never_of_a_speck_or
     assert len(asked) == 2
 
 
-def test_what_a_kind_of_thing_usually_means_is_asked_once_and_kept_for_every_place():
-    from pydantic import BaseModel
+def _her_readings(monkeypatch, read):
+    """Her own readings of how things bear (core/cognition/what_things_are.py read_by_meaning), stood in for: her
+    encoder and her library are not loaded here."""
+    import core.cognition.what_things_are as things
+    from core.cognition.what_things_are import READ, WhatAThingIs
 
-    from core.cognition.what_things_are import WhatThingsAre, first_guess, what_things_are
+    def reading(names):
+        return [WhatAThingIs(name=n, bears=read.get(n, ("unsure", ""))[0], usually=read.get(n, ("", ""))[1],
+                             thought=read.get(n, ("", ""))[1].split(". ")[0], source=READ) for n in names]
+
+    monkeypatch.setattr(things, "read_by_meaning", reading)
+
+
+ZOMBIE = "A zombie is a mythological undead corporeal revenant created through the reanimation of a corpse."
+
+
+def test_how_a_kind_of_thing_bears_is_read_by_her_and_her_model_is_asked_last_and_decides_nothing(monkeypatch):
+    """Her model said how each thing bears until 1 December 2026, and that set her stance toward it. Her own readings
+    say it now; her model is asked, last, only what a thing her readings left unsure usually is, and is kept as what she
+    thinks."""
+    from core.cognition.what_things_are import MODEL_SAID, READ, WhatThingsAre, first_guess
+    from core.cognition.what_things_are import what_things_are as her_store
+    from core.runtime.what_she_learned import named, recall
 
     assert first_guess("spikes").bears == "danger"
+    _her_readings(monkeypatch, {"zombie": ("danger", ZOMBIE)})
     asked: list[str] = []
 
     async def ask(prompt, schema, most):
         asked.append(prompt)
-        assert issubclass(schema, BaseModel)
-        return schema(things=[{"name": "zombie", "usually": "a walking corpse that attacks people", "bears": "danger",
-                               "thought": "Zombies are usually hostile; best kept clear of, or fought."},
-                              {"name": "baseball bat", "usually": "swung to hit a ball, or anything", "bears": "to use",
-                               "thought": "Maybe something to swing, to defend myself."}])
+        return schema(things=[{"name": "baseball bat", "usually": "A bat swung to hit a ball."}])
 
     async def asking():
-        store = what_things_are()
+        store = her_store()
         assert store.ask_about(["zombie", "baseball bat"], ask)
-        assert not store.ask_about(["zombie"], ask)                   # already being asked
-        for _ in range(5):
-            await asyncio.sleep(0)
+        assert not store.ask_about(["zombie"], ask)                   # already being read
+        await store.asker
         return store
 
     store = asyncio.run(asking())
-    assert store.of("zombie").bears == "danger" and store.of("a green zombie").bears == "danger"
-    assert store.of("old baseball bat").bears == "to use"            # known by its last word too
-    assert len(asked) == 1
-    from core.runtime.what_she_learned import named, recall
-
+    assert store.of("a green zombie").bears == "danger" and store.known["zombie"].source == READ
+    bat = store.of("old baseball bat")                                # known by its last words too
+    assert bat.bears == "unsure" and bat.source == MODEL_SAID and bat.thought == "I think a bat swung to hit a ball."
+    assert len(asked) == 1 and "baseball bat" in asked[0] and "zombie" not in asked[0]
+    # Kept for every place; and how a thing bears, as her model said it before 1 December 2026, is left.
+    held = recall(named("what holds everywhere", "what things are"))
+    held["things"]["coin"] = {"usually": "money", "bears": "to get", "thought": "Probably worth getting.", "looks": "",
+                              "source": "her model"}
     again = WhatThingsAre()
-    again.take_in(recall(named("what holds everywhere", "what things are")))
-    assert again.of("zombie").thought.startswith("Zombies are usually hostile")
+    again.take_in(held)
+    assert again.of("zombie").bears == "danger"
+    assert again.of("coin").bears == "unsure" and again.of("coin").thought == "I think probably worth getting."
+
+
+def test_what_meeting_things_by_a_name_did_in_every_place_outranks_how_the_name_was_read():
+    from core.agency.what_meeting_things_does import SETTLED_ENOUGH
+    from core.cognition.what_things_are import MET, READ, WhatAThingIs, WhatThingsAre
+
+    store = WhatThingsAre()
+    store.known["coin"] = WhatAThingIs(name="coin", bears="to get", source=READ)
+    store.met("coin", touched=-1.0, touches=1)
+    assert store.of("coin").source == READ                            # too few meetings to say
+    store.met("coin", touched=-2.0, touches=SETTLED_ENOUGH - 1)
+    assert store.of("gold coin").bears == "danger" and store.of("coin").source == MET
+    store.met("star", touched=3.0, touches=3, passes=1)
+    assert store.of("star").bears == "to get"
+    store.met("robot", passed=-3.0, passes=3)                         # let by, it cost: worth meeting
+    assert store.of("robot").bears == "to get"
+    again = WhatThingsAre()
+    again.take_in(store.as_memory())
+    assert again.of("coin").source == MET and again.of("coin").bears == "danger"
+
+
+@pytest.mark.model
+def test_how_a_thing_bears_is_named_only_where_its_name_and_its_library_opening_agree(tmp_path):
+    """Read by her encoder beside her library's opening, from where the article names its thing (a picture's caption
+    before it is passed over). How it did on her own library is MEASURED in core/cognition/what_things_are.py
+    (BEARS_MEASURED): her library is not opened by a test."""
+    from core.cognition.evidence_relevance import prewarm_evidence_relevance
+    from core.cognition.what_things_are import read_by_meaning
+    from core.knowledge.local_corpus import LocalCorpusStore
+
+    try:
+        prewarm_evidence_relevance()
+    except RuntimeError as exc:
+        pytest.skip(f"her encoder is not available here: {exc}")
+    library = LocalCorpusStore(tmp_path / "library.db")
+    library.add_documents([
+        ("Coin", "thumb|A coin from 1900]] A coin is a small object, usually round and flat, used primarily as a medium "
+                 "of exchange or legal tender. They are standardized in weight.", "encyclopedia"),
+        ("Bomb", "A bomb is an explosive weapon that uses the release of energy to cause destruction and injury.",
+         "encyclopedia"),
+        ("Sofa", "A sofa is a piece of furniture for seating two or more people in the form of a bench.", "encyclopedia"),
+        ("Glimmer", "Glimmer may refer to: a band, a film, a town.", "encyclopedia"),
+    ])
+    read = {one.name: one for one in read_by_meaning(["coin", "bomb", "sofa", "glimmer", "wibblewob"], library=library)}
+    assert read["coin"].usually.startswith("A coin is a small object") and read["coin"].bears == "to get"
+    assert read["bomb"].bears == "danger"
+    # Its opening is furniture, which is scenery; where its name alone is read otherwise, the two do not agree, and it is
+    # left unsure rather than either.
+    assert read["sofa"].usually.startswith("A sofa is") and read["sofa"].bears in ("scenery", "unsure")
+    # No article, or only a page of what a name may mean: nothing to agree with, so unsure.
+    assert read["glimmer"].bears == read["wibblewob"].bears == "unsure" and not read["glimmer"].usually
 
 
 def test_the_names_a_place_gives_say_who_she_plays_what_to_flee_and_whom_to_save():
@@ -128,16 +198,16 @@ def test_the_place_s_characters_are_who_she_sees():
     assert "Who's who, from what I know: Cow" in guide.for_thinking()
 
 
-def test_what_she_sees_a_thing_as_names_it_sets_what_she_does_about_it_and_what_looks_odd_she_wonders_at():
+def test_what_she_sees_a_thing_as_names_it_sets_what_she_does_about_it_and_what_looks_odd_she_wonders_at(monkeypatch):
     from core.agency.naming_what_she_sees import SeeingInPlay, describe, seen_in_play
     from core.agency.what_meeting_things_does import AVOID, MEET, WhatMeetingDoes
     from core.perception.what_things_look_like import Sighting
 
+    _her_readings(monkeypatch, {"zombie": ("danger", ZOMBIE), "coin": ("to get", "A coin is a small round piece of money.")})
+
     async def ask(prompt, schema, most):
         if "things" in schema.model_fields:
-            return schema(things=[{"name": "zombie", "usually": "a walking corpse that attacks people",
-                                   "bears": "danger", "thought": "zombies are usually hostile; best kept clear of"},
-                                  {"name": "coin", "usually": "money", "bears": "to get", "thought": ""}])
+            return schema(things=[])
         return schema(maybe="maybe it has been made into one of them")
 
     class Eyes:
@@ -166,17 +236,16 @@ def test_what_she_sees_a_thing_as_names_it_sets_what_she_does_about_it_and_what_
             for step in range(4):
                 seen_in_play(run, moves, hers, meeting, picture, 10.0 + step * 7, lambda line, once: said.append(line),
                              ask=ask)
-                for _ in range(5):
-                    await asyncio.sleep(0)
+                await asyncio.sleep(0.05)                               # what things are is read off the loop
 
         asyncio.run(play())
         assert meeting.supposed == {1: AVOID, 2: MEET}
         assert meeting.stance(1) == AVOID                              # until meeting one says otherwise
-        assert said and said[0].startswith("That looks like a zombie. Zombies are usually hostile")
+        assert said and said[0].startswith("That looks like a zombie. A zombie is a mythological undead")
         assert describe(moves, 1) == "green zombie" and describe(moves, 2) == "yellow coin"
         wondered = [n.said for n in guide.notes.notes.values() if n.kind == "wondered"]
         assert any("wears a crown" in w and "made into one of them" in w for w in wondered)
-        assert "What I see here: zombie (danger: a walking corpse" in guide.for_thinking()
+        assert "What I see here: zombie (danger: A zombie is a mythological" in guide.for_thinking()
     finally:
         THE_GUIDE.reset(token)
 

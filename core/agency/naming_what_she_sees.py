@@ -227,15 +227,10 @@ _WORTH_SAYING = frozenset({"danger", "to get", "to use", "to stand on", "to reac
 SAY_EVERY_S = 6.0
 MOST_SAID = 5
 MOST_WONDERED = 3
-#: How long what a thing usually is waits on her model before a first guess is gone with; and how long what she is
-#: waits on her eyes.
-WAIT_FOR_HER_MODEL_S = 30.0
+#: How long what a thing usually is waits on its reading (core/cognition/what_things_are.py) before she goes on unsure;
+#: and how long what she is waits on her eyes.
+WAIT_FOR_WHAT_IT_IS_S = 30.0
 WAIT_FOR_EYES_S = 6.0
-#: What she thinks of a thing by how it bears, where her model gave no thought of its own.
-_THOUGHT_OF = {"danger": "Probably trouble; I'll keep clear of it until I know better.",
-               "to get": "Probably worth getting.", "to use": "Maybe something I can use.",
-               "to stand on": "Probably something to stand on.", "to reach": "Maybe where I'm meant to go.",
-               "a friend": "Probably on my side.", "to press": "Probably something to press."}
 
 
 @dataclass
@@ -265,6 +260,8 @@ class SeeingInPlay:
     avatar_renewal: ReadingAgain = field(default_factory=ReadingAgain)
     began: float | None = None
     avatar_said: bool = False
+    #: What meeting each kind had done when it was last kept for every place, as the sums and counts kept of it.
+    met_kept: dict[int, tuple[float, ...]] = field(default_factory=dict)
 
 
 def seen_in_play(run: Any, moves: Any, hers: Any, meeting: Any, picture: Any, at: float,
@@ -287,8 +284,7 @@ def seen_in_play(run: Any, moves: Any, hers: Any, meeting: Any, picture: Any, at
         seeing.asked_names = True
         named = [n for part in ("avoid", "get", "shoot", "goal", "friend") for n in guide.names.get(part, [])]
         # Not the place's characters: who they are is the cast's (its what and its side), not what such things are.
-        if ask is not None:
-            store.ask_about(named, ask)
+        store.ask_about(named, ask)
     if isinstance(seeing.looking, LookingAtThings):
         guide.seen.instances.begin(moves)
     if isinstance(seeing.looking, LookingAtThings):
@@ -327,27 +323,47 @@ def seen_in_play(run: Any, moves: Any, hers: Any, meeting: Any, picture: Any, at
         instance_key = f'{kind}:{sighting.query.number}:{sighting.query.born}' if sighting.query is not None else str(kind)
         guide.notes.notice(f"looks like {instance_key}", f"the {colour} one looks like {_a(who or sighting.what)}", at,
                            kind="seen", about=str(kind))
-        if ask is not None:
-            store.ask_about([sighting.what], ask)
+        store.ask_about([sighting.what], ask)
         seeing.pending[kind] = at
         if sighting.odd:
             _wonder_at(guide, seeing, who or sighting.what, sighting.odd, at, ask)
     for kind in guide.seen.refresh_instances(moves):
         meeting.supposed.pop(kind, None)
         seeing.pending.pop(kind, None)
+    _keep_what_meeting_did(seeing, guide, meeting, store)
     _read_the_place(guide, seeing, hers, at, ask, tell)
     for kind, since in sorted(seeing.pending.items()):
         what = guide.seen.as_seen(kind)
         cast = guide.seen.cast.get(guide.seen.who.get(kind, ""), {})
         seen_as = guide.seen.by_kind.get(kind, "")
         known = store.of(seen_as)
-        # Her model is waited for a while, where it is being asked: a first guess has no thought to say.
-        if not cast and (known is None or known.source != "her model") and seen_as in store.asking \
-                and at - since < WAIT_FOR_HER_MODEL_S:
+        # What it is, while it is being read, is waited for a while: a first guess says how it bears, not what it is.
+        if not cast and seen_as in store.asking and at - since < WAIT_FOR_WHAT_IT_IS_S:
             continue
         del seeing.pending[kind]
         seeing.done.add(kind)
         _make_of(run, seeing, guide, moves, hers, meeting, kind, what, known, cast, at, tell)
+
+
+def _keep_what_meeting_did(seeing: SeeingInPlay, guide: Any, meeting: Any, store: Any) -> None:
+    """What meeting each kind seen as something did since it was last kept, added to what meeting things by that name
+    did in every place (core/cognition/what_things_are.py): the next place's zombies are known by this one's."""
+    changed = False
+    for kind, kept in list(getattr(meeting, "evidence", {}).items()):
+        name = guide.seen.by_kind.get(kind, "")
+        if not name or names_only_a_shape(name):
+            continue
+        now = (kept.touch_sum, kept.touches_settled, kept.pass_sum, kept.passes_settled, kept.shoot, kept.shot)
+        was = seeing.met_kept.get(kind, (0.0, 0, 0.0, 0, 0.0, 0))
+        if now == was:
+            continue
+        seeing.met_kept[kind] = now
+        grew = [a - b for a, b in zip(now, was, strict=True)]
+        store.met(name, touched=grew[0], touches=int(grew[1]), passed=grew[2], passes=int(grew[3]), shot=grew[4],
+                  shots=int(grew[5]))
+        changed = True
+    if changed:
+        store.keep_soon()
 
 
 #: Words that name only a shape, not what a thing is.
@@ -388,7 +404,8 @@ def _make_of(run: Any, seeing: SeeingInPlay, guide: Any, moves: Any, hers: Any, 
     # 2026-10-12 "That looks like a square. Maybe it's a platform I can walk on or a tile to avoid" in fourteen games.
     if names_only_a_shape(what):
         return
-    thought = (cast.get("what") and f"{what}: {cast['what']}") or (known.thought if known else "") or _THOUGHT_OF[bears]
+    # What is said of it is what a source said, her library's or what she thinks on her model's word: no set line.
+    thought = (cast.get("what") and f"{what}: {cast['what']}") or (known.thought if known else "")
     line = f"That looks like {_a(what)}." + (f" {thought[:1].upper()}{thought[1:].rstrip('.')}." if thought else "")
     seeing.said += 1
     seeing.said_at = at

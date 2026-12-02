@@ -41,6 +41,10 @@ STANCES = (MEET, AVOID, SHOOT, IGNORE, CLICK)
 OVERRULES = 0.6
 #: How many settled meetings with a kind it takes for what they showed to outrank what she supposed from its look.
 SUPPOSED_UNTIL = 2
+#: How many settled meetings and passes with a kind it takes for what they showed to overrule what she was told of it,
+#: and, kept for every place by the name a kind was seen as, to say what things by that name do anywhere
+#: (core/cognition/what_things_are.py).
+SETTLED_ENOUGH = 3
 
 #: How long after a touch or a pass its verdict may still arrive: a reading of
 #: the counters every half second, a second reading to confirm a change, and
@@ -602,7 +606,7 @@ class WhatMeetingDoes:
         told = self.told.get(kind)
         if told is not None:
             measured = kept.meet if kept is not None else 0.0
-            enough = kept is not None and kept.settled() >= 3
+            enough = kept is not None and kept.settled() >= SETTLED_ENOUGH
             against = enough and ((told in (MEET, CLICK) and measured <= -OVERRULES) or (told == AVOID and measured >= OVERRULES))
             if not against and not (kept is not None and kept.shoot >= 0.5 and told != AVOID):
                 return SHOOT if told == SHOOT else told

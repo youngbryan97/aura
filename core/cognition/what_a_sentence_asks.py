@@ -36,7 +36,7 @@ from core.runtime.lockdep import LockRank, checked_lock
 
 logger = logging.getLogger("Aura.WhatASentenceAsks")
 
-__all__ = ["AStep", "CLAUSES", "ENDS", "OBJECTS", "ROLES", "WAYS_ASKED", "steps_asked"]
+__all__ = ["AStep", "CLAUSES", "ENDS", "OBJECTS", "ROLES", "WAYS_ASKED", "nearness_to", "steps_asked"]
 
 #: How each of her ways of acting is asked for, in sentences of the kind places show: a step is the way whose examples,
 #: taken together, are nearest it in meaning. Examples, not words looked for: what decides is what the step means beside
@@ -334,7 +334,7 @@ def _centres(choices: Mapping[str, Sequence[str]], probe: Any) -> Any | None:
     return centres
 
 
-def _nearness(texts: Sequence[str], choices: Mapping[str, Sequence[str]]) -> Any | None:
+def nearness_to(texts: Sequence[str], choices: Mapping[str, Sequence[str]]) -> Any | None:
     """How near each of ``texts`` is in meaning to each choice's examples taken together, by her encoder: a row for
     each text, a column for each choice. None where it cannot weigh them."""
     import numpy as np
@@ -358,7 +358,7 @@ def _nearness(texts: Sequence[str], choices: Mapping[str, Sequence[str]]) -> Any
 def _nearest(texts: Sequence[str], choices: Mapping[str, Sequence[str]]) -> list[str]:
     """For each of ``texts``, the choice whose examples, taken together, are nearest it in meaning, by her encoder; []
     where it cannot weigh them."""
-    near = _nearness(texts, choices)
+    near = nearness_to(texts, choices)
     if near is None:
         return []
     names = [name for name, said in choices.items() if said]
@@ -430,7 +430,7 @@ def _ways_of(texts: Sequence[str], ways: Mapping[str, Sequence[str]]) -> list[st
     """The way each of ``texts`` asks, weighed three times against the ways' examples read the same way: whole, without
     the things it names, and as its core. The three nearnesses are added, none weighted over another (MEASURED_WAYS).
     Whole alone where the parse is not to hand."""
-    whole = _nearness(texts, ways)
+    whole = nearness_to(texts, ways)
     if whole is None:
         return []
     key = tuple((name, tuple(said)) for name, said in ways.items())
@@ -445,7 +445,7 @@ def _ways_of(texts: Sequence[str], ways: Mapping[str, Sequence[str]]) -> list[st
             _REWEIGHED[key] = reweighed
     near = whole
     for reading, examples in ((_without_its_things, reweighed[0]), (_its_core, reweighed[1])):
-        other = _nearness([reading(t) for t in texts], examples)
+        other = nearness_to([reading(t) for t in texts], examples)
         if other is not None and other.shape == whole.shape:
             near = near + other
     names = [name for name, said in ways.items() if said]

@@ -145,11 +145,14 @@ async def test_late_counsel_cannot_publish_or_launch_another_question(monkeypatc
 
 @pytest.mark.asyncio
 async def test_scoped_name_queues_release_only_the_retired_owners_names(monkeypatch):
-    from core.cognition.what_things_are import WhatThingsAre
+    import core.cognition.what_things_are as things
+    from core.cognition.what_things_are import MODEL_SAID, WhatThingsAre
 
     started = asyncio.Event()
     store = WhatThingsAre()
     monkeypatch.setattr(store, "keep", lambda: None)
+    # Her own readings told nothing of these: her model is asked of them, last.
+    monkeypatch.setattr(things, "read_by_meaning", lambda names: [])
     retired_names = [f"old name {i}" for i in range(9)]
     callbacks = []
 
@@ -158,7 +161,7 @@ async def test_scoped_name_queues_release_only_the_retired_owners_names(monkeypa
         await asyncio.Event().wait()
 
     async def sibling_ask(_prompt, schema, _most):
-        return schema(things=[{"name": "a different object", "bears": "to use"}])
+        return schema(things=[{"name": "a different object", "usually": "Something held and used."}])
 
     async with guidance_work() as old:
         assert store.ask_about(retired_names, old_ask, then=lambda _learned: callbacks.append("old"))
@@ -170,7 +173,7 @@ async def test_scoped_name_queues_release_only_the_retired_owners_names(monkeypa
             await old.close()
             assert not sibling.closed
             await asyncio.wait_for(sibling_task, 1)
-            assert store.of("a different object").bears == "to use"
+            assert store.of("a different object").source == MODEL_SAID
     assert not store.asking and not store._owned_queues and callbacks == ["sibling"]
 
 
