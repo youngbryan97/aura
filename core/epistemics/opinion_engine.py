@@ -301,17 +301,17 @@ Sound like yourself. Be direct. You can note if your thinking has evolved."""
                         if not existing or existing.confidence < 0.5:
                             return topic
 
-        # Fallback: extract candidate topic from context via simple NLP
-        if context and len(context) > 20:
-            import re
-            # Extract capitalized phrases or quoted terms as likely topics
-            candidates = re.findall(r'"([^"]+)"|\'([^\']+)\'|(?<!\. )([A-Z][a-z]{2,}(?:\s+[A-Z][a-z]+)*)', context[:200])
-            flat = [c for group in candidates for c in group if c]
-            if flat:
-                return flat[0]
-            # Last resort: longest word in first sentence
-            words = [w for w in context.split(".")[ 0].split() if len(w) > 3 and w[0].isalpha()]
-            return max(words, key=len) if words else None
+        # Else what the context speaks of: its noun phrases, by the grammar of English, the first she believes something
+        # of. A capitalised phrase or the longest word stood here; a topic she believes nothing of forms nothing.
+        if context:
+            from core.language.english_grammar import parse
+
+            doc = await asyncio.to_thread(parse, " ".join(str(context).split())[:400])
+            phrases = [" ".join(t.text for t in chunk if t.dep_ not in ("det", "poss"))
+                       for chunk in getattr(doc, "noun_chunks", ()) if chunk.root.pos_ in ("NOUN", "PROPN")]
+            for phrase in dict.fromkeys(p for p in phrases if p):
+                if await asyncio.to_thread(self._what_she_believes_of, phrase):
+                    return phrase
 
         return None
 

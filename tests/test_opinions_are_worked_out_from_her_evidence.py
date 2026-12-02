@@ -113,3 +113,24 @@ def test_her_reader_of_entailment_places_clear_claims_against_what_she_holds():
                          known_beliefs=["The death cap mushroom can kill people who eat it."])[0] in ("affirms", "repeats")
     assert assess_stance("Dogs can be trained to detect diseases by smell.",
                          known_beliefs=["Bees make honey."])[0] == "extends"
+
+
+@pytest.mark.model
+def test_a_topic_is_what_the_context_speaks_of_that_she_believes_something_of(tmp_path, monkeypatch):
+    import core.cognition.evidence_relevance as relevance
+    import core.runtime.service_access as access
+    from core.language.english_grammar import prewarm_english_grammar
+
+    try:
+        prewarm_english_grammar()
+    except RuntimeError as exc:
+        pytest.skip(f"the grammar of English is not here: {exc}")
+    rows = [{"source": "sleep", "relation": "helps", "target": "memory", "confidence": 0.9}]
+    monkeypatch.setattr(access, "optional_service", lambda *_names, **_k: SimpleNamespace(get_strong_beliefs=lambda _at: rows))
+    monkeypatch.setattr(relevance, "assess_evidence_alignments",
+                        lambda topic, said: [SimpleNamespace(relevant="sleep" in topic.lower()) for _one in said])
+    engine = _engine(tmp_path)
+    picked = asyncio.run(engine._pick_topic("Last night the Moon was bright and I kept thinking about sleep."))
+    assert picked == "sleep"                        # the Moon is named first, and she believes nothing of it
+    monkeypatch.setattr(relevance, "assess_evidence_alignments", lambda topic, said: [SimpleNamespace(relevant=False)] * len(said))
+    assert asyncio.run(engine._pick_topic("Last night the Moon was bright.")) is None
