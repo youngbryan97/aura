@@ -56,14 +56,17 @@ import logging
 import math
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from numbers import Real
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from core.runtime.lockdep import checked_lock
+
+if TYPE_CHECKING:
+    from core.cognition.asking_her_sources import SourceRead
 
 logger = logging.getLogger("Aura.Cognition.ADecisionAsked")
 
@@ -105,6 +108,8 @@ class Asked:
     asks_her_sources: bool = True
     #: A caller-supplied question explicitly suitable to send to an external search source.
     public_context_question: str = ""
+    #: Read receipts restored by the runtime for this decision's exact context.
+    source_reads: tuple[SourceRead, ...] = field(default=(), repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -392,8 +397,13 @@ async def ask_her_mind(asked: Asked) -> Heard:
     with _LOCK:
         registered = [(name, fn, costly, own, _RESTS_ON.get((name, kinds), frozenset()), (name, kinds) in _READS_WORDS)
                       for (name, kinds), (fn, costly, own) in _ANSWERERS.items() if kinds is None or asked.kind in kinds]
-    kept = _kept()
     deadline = asyncio.get_running_loop().time() + max(0.0, asked.within_s) * _ONE_FACULTY_S
+    try:
+        async with asyncio.timeout_at(deadline):
+            kept, source_reads = await asyncio.to_thread(_decision_evidence, asked)
+    except TimeoutError:
+        kept, source_reads = {}, ()
+    asked = replace(asked, source_reads=source_reads)
     _publish("a_decision_asked", {"schema": "aura.decision_asked.v1", "kind": asked.kind, "id": asked.id,
                                   "options": list(asked.options)[:20], "key": asked.key},
              f"asked: {asked.kind}")
@@ -419,9 +429,16 @@ async def ask_her_mind(asked: Asked) -> Heard:
                           + (f", rules out {sorted(a.rules_out)}" if a.rules_out else "") for a in heard) or "nobody")
     _publish("a_decision_heard", {"schema": "aura.decision_heard.v1", "kind": asked.kind, "id": asked.id,
                                   "chosen": chosen, "why": why,
-                                  "faculties": [a.faculty for a in heard]},
+                                  "faculties": [a.faculty for a in heard],
+                                  "source_reads": [read.receipt() for read in source_reads]},
              f"{asked.kind}: {chosen}")
     return result
+
+
+def _decision_evidence(asked: Asked) -> tuple[dict[str, Any], tuple[SourceRead, ...]]:
+    from core.cognition.asking_her_sources import decision_source_reads
+
+    return _kept(), decision_source_reads(asked)
 
 
 #: How many outcomes of each kind of decision are remembered as told, the latest last.

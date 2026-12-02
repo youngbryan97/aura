@@ -182,9 +182,11 @@ def test_an_open_decision_gets_local_context_without_a_model_vote(her_sources, m
     assert [item["status"] for item in payload["attempts"]] == ["complete", "complete"]
     second = asyncio.run(ask_her_mind(decision))
     assert second.chosen is None and not second.answers and not pending
+    assert [read.source for read in second.asked.source_reads] == [LIBRARY, MEMORY]
 
     @mind.answers("observed control effects", kinds=(kind,))
-    def observed(_asked):
+    def observed(asked):
+        assert [read.source for read in asked.source_reads if read.told] == [LIBRARY, MEMORY]
         return mind.Answer("observed control effects", {"Continue": 0.4})
 
     assert asyncio.run(ask_her_mind(decision)).chosen == "Continue"
@@ -219,6 +221,21 @@ def test_decision_context_retry_keeps_completed_reads_and_their_original_scope(h
     assert second["complete"]
     assert second["found"][1:] == first["found"]
     assert her_sources == [(LIBRARY, "private reference X"), (MEMORY, "private reference X"), (WEB, public)]
+
+
+def test_reconsidering_a_decision_does_not_inherit_other_queries_or_caller_receipts(her_sources):
+    from dataclasses import replace
+
+    decision = Asked("which procedure fits", ("A", "B"), key="same work",
+                     situation={"private": "reference X"})
+    asyncio.run(sources._collect_choice_context(decision, *sources._choice_questions(decision)))
+    retained = asyncio.run(ask_her_mind(decision)).asked.source_reads
+    assert [read.source for read in retained] == [LIBRARY, MEMORY]
+
+    changed = replace(decision, situation={"private": "reference Y"}, source_reads=retained)
+    assert asyncio.run(ask_her_mind(changed)).asked.source_reads == ()
+    unscoped = replace(decision, asks_her_sources=False, source_reads=retained)
+    assert asyncio.run(ask_her_mind(unscoped)).asked.source_reads == ()
 
 
 def test_an_empty_source_lookup_retries_after_the_cooldown(her_sources, monkeypatch) -> None:

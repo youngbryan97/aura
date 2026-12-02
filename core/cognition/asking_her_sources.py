@@ -36,8 +36,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("Aura.Cognition.AskingHerSources")
 
-__all__ = ["CHECKED", "KEPT", "SOURCES", "THROWN_OUT", "UNCHECKED", "Told", "asked", "consulted", "told_about", "wonder",
-           "wonder_about_a_choice"]
+__all__ = ["CHECKED", "KEPT", "SOURCES", "THROWN_OUT", "UNCHECKED", "SourceRead", "Told", "asked", "consulted",
+           "decision_source_reads", "told_about", "wonder", "wonder_about_a_choice"]
 
 #: The retained source evidence for ordinary questions and unresolved decisions.
 KEPT = "what-she-was-told"
@@ -280,13 +280,16 @@ def _prior_readings(question: str, scope: str, selected: tuple[str, ...]) -> dic
 
 
 def _completed_readings(row: dict[str, Any], evidence_key: str) -> dict[str, SourceRead]:
+    return {read.source: read for read in _retained_readings(row, evidence_key) if read.completed}
+
+
+def _retained_readings(row: dict[str, Any], evidence_key: str) -> tuple[SourceRead, ...]:
     try:
         pieces = [Told(**item) for item in row.get(evidence_key) or ()]
-        readings = [SourceRead(**read, told=tuple(piece for piece in pieces if piece.source == read["source"]))
-                    for read in row.get("readings", row.get("attempts")) or ()]
+        return tuple(SourceRead(**read, told=tuple(piece for piece in pieces if piece.source == read["source"]))
+                     for read in row.get("readings", row.get("attempts")) or ())
     except (TypeError, KeyError, ValueError):
-        return {}
-    return {read.source: read for read in readings if read.completed}
+        return ()
 
 
 _LOOKUPS = SharedRead(retention_s=0)
@@ -363,6 +366,21 @@ _EMPTY_RETRY_S = 300.0
 def _choice_questions(decision: Asked) -> tuple[str, str]:
     local = " ".join(f"{key} {value}" for key, value in sorted(decision.situation.items()) if str(value).strip())
     return local, decision.public_context_question.strip()
+
+
+def decision_source_reads(decision: Asked) -> tuple[SourceRead, ...]:
+    """Return context retained for the current decision's exact source scope."""
+    if not decision.asks_her_sources:
+        return ()
+    local, public = _choice_questions(decision)
+    if not (local or public):
+        return ()
+    row = _decision_context(_identity(decision), local, public)
+    expected = {LIBRARY: local or public, MEMORY: local or public}
+    if public:
+        expected[WEB] = public
+    return tuple(read for read in _retained_readings(row, "found")
+                 if read.source in expected and all(piece.question == expected[read.source] for piece in read.told))
 
 
 async def _collect_choice_context(
