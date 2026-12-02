@@ -2058,38 +2058,44 @@ The plan is a JSON array of steps:
                     return str(value)
         return ""
 
-    def _resolve_step_args(self, value: Any, plan: TaskPlan, step: TaskStep) -> Any:
-        if isinstance(value, dict):
-            return {key: self._resolve_step_args(item, plan, step) for key, item in value.items()}
-        if isinstance(value, list):
-            return [self._resolve_step_args(item, plan, step) for item in value]
-        if isinstance(value, tuple):
-            return tuple(self._resolve_step_args(item, plan, step) for item in value)
-        if not isinstance(value, str):
-            return value
+    def _resolve_step_args(self, args: dict[str, Any], plan: TaskPlan, step: TaskStep) -> dict[str, Any]:
+        """Bind results from verified dependencies to declared data inputs."""
+        references = re.compile(r"\{\{\s*(?:step_result:(?P<step_id>[A-Za-z0-9_.:-]+)|previous_result)\s*\}\}")
+        dependencies = {
+            candidate.step_id: candidate for candidate in plan.steps
+            if candidate.step_id in step.depends_on and candidate.step_id != step.step_id
+        }
 
-        by_id = {candidate.step_id: candidate for candidate in plan.steps}
+        def resolve(value: Any, field: str) -> Any:
+            if isinstance(value, dict):
+                return {key: resolve(item, field) for key, item in value.items()}
+            if isinstance(value, list):
+                return [resolve(item, field) for item in value]
+            if isinstance(value, tuple):
+                return tuple(resolve(item, field) for item in value)
+            if not isinstance(value, str):
+                return value
 
-        def _replace(match: re.Match[str]) -> str:
-            requested_id = (match.group("step_id") or "").strip()
-            if requested_id:
-                return self._step_result_text(by_id.get(requested_id))
-            for dependency in reversed(step.depends_on):
-                text = self._step_result_text(by_id.get(dependency))
-                if text:
-                    return text
-            prior_steps = plan.steps[: plan.steps.index(step)] if step in plan.steps else []
-            for prior in reversed(prior_steps):
-                text = self._step_result_text(prior)
-                if text:
-                    return text
-            return ""
+            def bind(match: re.Match[str]) -> str:
+                tool = getattr(self, "_tool_registry", {}).get(step.tool)
+                if field not in getattr(tool, "step_output_fields", ()):
+                    raise ValueError(f"Step input {field!r} cannot receive another step's output")
+                source_id = match.group("step_id")
+                if source_id is None and len(dependencies) == 1:
+                    source_id = next(iter(dependencies))
+                source = dependencies.get(source_id)
+                if source is None or source.status != StepStatus.SUCCEEDED or not source.verified:
+                    raise ValueError(f"Step input {field!r} needs a verified dependency")
+                if source.tool in self.NON_EXECUTING_TOOLS:
+                    raise ValueError(f"Step input {field!r} needs an observed result")
+                observed = self._step_result_text(source)
+                if not observed or observed.startswith(_NOT_AN_ANSWER):
+                    raise ValueError(f"Step input {field!r} needs a result from its dependency")
+                return observed
 
-        return re.sub(
-            r"\{\{\s*(?:step_result:(?P<step_id>[A-Za-z0-9_.:-]+)|previous_result)\s*\}\}",
-            _replace,
-            value,
-        )
+            return references.sub(bind, value)
+
+        return {key: resolve(value, key) for key, value in args.items()}
 
     async def _execute_step_with_retry(self, step: TaskStep, plan: TaskPlan) -> None:
         """Execute a single step with up to MAX_RETRIES retries."""
@@ -2134,7 +2140,11 @@ The plan is a JSON array of steps:
 
             try:
                 # Issue ATE-001: asyncio.timeout() is 3.11+, use wait_for for compatibility
-                resolved_args = self._resolve_step_args(step.args, plan, step)
+                try:
+                    resolved_args = self._resolve_step_args(step.args, plan, step)
+                except ValueError as exc:
+                    step.error = str(exc)
+                    break
                 raw_result = await asyncio.wait_for(
                     self._invoke_tool(
                         step.tool,
@@ -2751,6 +2761,8 @@ The plan is a JSON array of steps:
 
         _web_search.effect_scope = "read_only"
         _read_file.effect_scope = "read_only"
+        _write_file.step_output_fields = frozenset({"content"})
+        _remember.step_output_fields = frozenset({"content"})
         self._tool_registry["think"] = _think
         self._tool_registry["web_search"] = _web_search
         self._tool_registry["run_python"] = _run_python

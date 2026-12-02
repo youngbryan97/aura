@@ -382,7 +382,7 @@ def test_task_engine_does_not_treat_write_topic_as_file_output():
 
 @pytest.mark.asyncio
 async def test_task_engine_resolves_prior_tool_results_into_later_step_args():
-    engine = AutonomousTaskEngine.__new__(AutonomousTaskEngine)
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
     engine._invoke_tool = AsyncCallRecorder(return_value="Written to aura_health.md")
     engine._verify_step = AsyncCallRecorder(return_value=True)
     engine._persist_plan_state = lambda plan: None
@@ -435,6 +435,35 @@ async def test_task_engine_resolves_prior_tool_results_into_later_step_args():
         payload_context={"origin": "user"},
     )
     assert write_step.status == StepStatus.SUCCEEDED
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("field", "dependencies", "verified", "producer"), [
+    ("path", ["observe"], True, "read_file"),
+    ("content", [], True, "read_file"),
+    ("content", ["observe"], False, "read_file"),
+    ("content", ["observe"], True, "think"),
+])
+async def test_task_engine_rejects_unproven_step_input_bindings(field, dependencies, verified, producer):
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._invoke_tool = AsyncCallRecorder(return_value={"ok": True, "verified": True})
+    engine._persist_plan_state = lambda _plan: None
+    source = TaskStep(
+        step_id="observe", description="Observe the input", tool=producer, args={},
+        success_criterion="the input was found", status=StepStatus.SUCCEEDED,
+        verified=verified, raw_result="a value from the preceding result",
+    )
+    step = TaskStep(
+        step_id="store", description="Store the result", tool="write_file",
+        args={field: "{{step_result:observe}}"}, depends_on=dependencies, success_criterion="the result was saved",
+    )
+    plan = TaskPlan(plan_id="run", goal="Store the observation", steps=[source, step], trace_id="trace")
+
+    await engine._execute_step_with_retry(step, plan)
+
+    assert step.status == StepStatus.FAILED
+    assert step.attempts == 1
+    engine._invoke_tool.assert_not_awaited()
 
 
 @pytest.mark.asyncio
