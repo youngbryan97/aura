@@ -494,8 +494,19 @@ def test_public_health_route_applies_shutdown_truth_to_cached_success(monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_snapshot_collector_observes_without_constructing_services(monkeypatch):
+@pytest.mark.parametrize("lane_reader", ["its own", "the server's"])
+async def test_snapshot_collector_observes_without_constructing_services(monkeypatch, lane_reader):
+    """Also where the server has put its own reader of the conversation lane in, as it does once it is imported. Its
+    reader asked for each service with get, which builds one that is not there, so a health read could build one."""
     from interface.routes import system as system_routes
+
+    if lane_reader == "the server's":
+        from interface import server
+
+        reader = server._collect_conversation_lane_status
+    else:
+        reader = system_routes._NATIVE_CONVERSATION_LANE_STATUS_WRAPPER
+    monkeypatch.setattr(system_routes, "_collect_conversation_lane_status", reader)
 
     def forbidden_get(*_args, **_kwargs):
         raise AssertionError("health snapshot collection must not construct a service")

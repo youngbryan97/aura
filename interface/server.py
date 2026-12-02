@@ -1286,9 +1286,11 @@ _system_collect_liquid_state_payload = system_routes._collect_liquid_state_paylo
 
 
 def _collect_conversation_lane_status() -> dict[str, Any]:
+    """The system routes' reader of the conversation lane (``_sync_legacy_system_exports``). Those only look, so it
+    looks for each service and builds none: a health read must not start what it reports on."""
     from interface.routes import chat_preflight
 
-    return chat_preflight._collect_conversation_lane_status()
+    return chat_preflight._collect_conversation_lane_status(observe_only=True)
 
 
 def _conversation_lane_is_standby(lane: dict[str, Any] | None) -> bool:
