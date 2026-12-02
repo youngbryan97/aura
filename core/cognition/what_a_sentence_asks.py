@@ -28,10 +28,11 @@ Nothing here knows a place, a game or a word.
 from __future__ import annotations
 
 import logging
-import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
+
+from core.runtime.lockdep import LockRank, checked_lock
 
 logger = logging.getLogger("Aura.WhatASentenceAsks")
 
@@ -296,7 +297,8 @@ def _readings(text: str) -> list[tuple[_Reading, list[tuple[list[Any], bool]]]]:
 #: Her encoder's vectors of each set of examples, kept while it gives the same vector for a sentence it was asked
 #: before: a different encoder (her app's, or the shared one) is a different space, and is asked afresh.
 _KEPT: dict[tuple[Any, ...], tuple[Any, Any]] = {}
-_KEPT_LOCK = threading.Lock()
+# Held only over a dictionary: the encoder is asked outside it.
+_KEPT_LOCK = checked_lock("cognition.what_a_sentence_asks.kept", rank=LockRank.LEAF)
 _PROBE = "a sentence to tell one encoder from another"
 
 

@@ -30,8 +30,10 @@ class _GateInitializationMixin:
         if init_lock is None:
             # checked_async_lock, not asyncio.Lock: lockdep only sees the locks
             # it wraps, and boot is exactly where an ABBA deadlock costs a
-            # whole runtime rather than a turn.
-            init_lock = checked_async_lock("inference_gate.initialize", rank=LockRank.LEAF)
+            # whole runtime rather than a turn. RESOURCE, not LEAF: it is held
+            # over the whole of the gate coming up, which records what it could
+            # not do, and that takes the leaf lock of degradation_habituation.
+            init_lock = checked_async_lock("inference_gate.initialize", rank=LockRank.RESOURCE)
             self._init_lock = init_lock
         async with init_lock:
             if self._initialized:
