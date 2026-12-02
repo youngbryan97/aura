@@ -95,18 +95,70 @@ def her_encoder():
     assert embed_sentences(["Drag the photo onto the canvas."]), "her encoder is there, and reads nothing"
 
 
+#: More, written before the reader weighed a step without the things it names, each naming a thing that belongs to
+#: another way ("asteroids" with steering, "bullets" with carrying): the thing a step is done to cannot decide its way.
+WAYS_NAMING_ANOTHER_WAYS_THINGS = [
+    ('Steer your ship through the asteroids.', 'steer'),
+    ('Drive the tank around the targets.', 'steer'),
+    ('Run past the cannons without getting hit.', 'steer'),
+    ('Swim the fish between the hooks.', 'steer'),
+    ('Walk the knight to the castle gate.', 'steer'),
+    ('Fly the dragon over the mountains.', 'steer'),
+    ('Blast the rocks before they hit your ship.', 'shoot'),
+    ('Fire your water gun at the flames.', 'shoot'),
+    ('Shoot the cars on the road.', 'shoot'),
+    ('Hit the zombie with your shovel.', 'strike'),
+    ('Kick the robot to knock it down.', 'strike'),
+    ('Smash the vases with your hammer.', 'strike'),
+    ('Hold the mouse down to build up your kick.', 'charge'),
+    ('Click on the asteroid to destroy it.', 'click things'),
+    ('Tap the ghosts to scare them away.', 'click things'),
+    ('Choose a car from the garage.', 'click things'),
+    ('Throw the ball at the stack of cans.', 'send'),
+    ('Sling the frog across the pond.', 'send'),
+    ('Type the name of the monster you see.', 'type'),
+    ('Enter the code shown on the door.', 'type'),
+    ('Jump on the enemies to defeat them.', 'jump'),
+    ('Hop across the floating logs.', 'jump'),
+    ('Press the button when the ball is over the hoop.', 'time a press'),
+    ('Use the key on the treasure chest.', 'use things'),
+    ('Drag the keys to the right locks.', 'carry'),
+    ('Drop the bullets into the box.', 'carry'),
+    ('Put each sword back on the rack.', 'carry'),
+    ('Find the two ships that look the same.', 'remember what was shown'),
+    ('Switch to the pilot with the space bar.', 'switch'),
+    ('Press each arrow as it scrolls up the screen.', 'keys shown'),
+    ('Repeat the drum beats in the order you heard them.', 'copy a sequence'),
+    ("Move your knight to take the other player's pieces.", 'a board in turns'),
+    ('Build a rocket that can reach the moon.', 'make'),
+    ('Stack the presents as high as the chimney.', 'stack'),
+    ('Connect each light to the power station.', 'a chain'),
+    ('Bring every diner the meal they ordered.', 'serve'),
+]
+
+
 def test_no_held_out_sentence_is_among_the_examples_it_reads_by():
     examples = {e.lower() for said in (*WAYS_ASKED.values(), *ROLES.values(), *CLAUSES.values(), *OBJECTS.values())
                 for e in said}
-    assert not examples & {s.lower() for s, _ in (*WAYS_HELD_OUT, *PARTS_HELD_OUT)}
+    assert not examples & {s.lower() for s, _ in (*WAYS_HELD_OUT, *WAYS_NAMING_ANOTHER_WAYS_THINGS, *PARTS_HELD_OUT)}
 
 
 @pytest.mark.model
 def test_most_sentences_it_never_saw_are_read_as_the_way_a_person_takes_them(her_encoder):
     read = [(sentence, steps_asked(sentence)) for sentence, _way in WAYS_HELD_OUT]
     right = sum(bool(steps) and steps[0].act == way for (_s, steps), (_s2, way) in zip(read, WAYS_HELD_OUT, strict=True))
-    # 32 of 38 on 1 December 2026; by each way's account of itself, 10 of 20; her model's own reading is not measured.
-    assert right >= 32, [(s, steps[0].act if steps else None) for s, steps in read]
+    # 32 of 38 on 1 December 2026, and 34 weighed three ways (MEASURED_WAYS); by each way's account of itself,
+    # 10 of 20; her model's own reading is not measured.
+    assert right >= 34, [(s, steps[0].act if steps else None) for s, steps in read]
+
+
+@pytest.mark.model
+def test_a_thing_named_that_belongs_to_another_way_does_not_decide_the_way(her_encoder):
+    cases = WAYS_NAMING_ANOTHER_WAYS_THINGS
+    read = [(sentence, steps_asked(sentence)) for sentence, _way in cases]
+    right = sum(bool(steps) and steps[0].act == way for (_s, steps), (_s2, way) in zip(read, cases, strict=True))
+    # Weighed whole, 25 of 36 (1 December 2026); weighed three ways (MEASURED_WAYS), 29.
+    assert right >= 29, [(s, steps[0].act if steps else None) for s, steps in read]
 
 
 @pytest.mark.model

@@ -41,7 +41,8 @@ __all__ = ["AStep", "CLAUSES", "ENDS", "OBJECTS", "ROLES", "WAYS_ASKED", "steps_
 #: How each of her ways of acting is asked for, in sentences of the kind places show: a step is the way whose examples,
 #: taken together, are nearest it in meaning. Examples, not words looked for: what decides is what the step means beside
 #: them. Measured on 38 sentences written apart from these (30 November 2026), 30 were read as the way a person would
-#: take them; by each way's account of itself, 10 of 20.
+#: take them; by each way's account of itself, 10 of 20. Weighed as well without the things it names and as its core
+#: (``_ways_of``), MEASURED_WAYS below.
 WAYS_ASKED = {
     "steer": ("Use the arrow keys to move.", "Walk to the door.", "Drive the car along the road.",
               "Fly the ship between the rocks.", "Dodge the cars.", "Reach the exit.", "Get to the top of the hill."),
@@ -333,26 +334,122 @@ def _centres(choices: Mapping[str, Sequence[str]], probe: Any) -> Any | None:
     return centres
 
 
-def _nearest(texts: Sequence[str], choices: Mapping[str, Sequence[str]]) -> list[str]:
-    """For each of ``texts``, the choice whose examples, taken together, are nearest it in meaning, by her encoder; []
-    where it cannot weigh them."""
+def _nearness(texts: Sequence[str], choices: Mapping[str, Sequence[str]]) -> Any | None:
+    """How near each of ``texts`` is in meaning to each choice's examples taken together, by her encoder: a row for
+    each text, a column for each choice. None where it cannot weigh them."""
     import numpy as np
 
     from core.language.learned_matcher import embed_sentences
 
     choices = {name: tuple(said) for name, said in choices.items() if said}
     if not texts or not choices:
-        return []
+        return None
     vectors = embed_sentences([*texts, _PROBE])
     if len(vectors) != len(texts) + 1:
-        return []
+        return None
     matrix = np.asarray(vectors, dtype=np.float64)
     matrix /= np.linalg.norm(matrix, axis=1, keepdims=True) + 1e-12
     centres = _centres(choices, matrix[-1])
     if centres is None or centres.shape[1] != matrix.shape[1]:
+        return None
+    return matrix[:-1] @ centres.T
+
+
+def _nearest(texts: Sequence[str], choices: Mapping[str, Sequence[str]]) -> list[str]:
+    """For each of ``texts``, the choice whose examples, taken together, are nearest it in meaning, by her encoder; []
+    where it cannot weigh them."""
+    near = _nearness(texts, choices)
+    if near is None:
         return []
-    names = list(choices)
-    return [names[int(i)] for i in (matrix[:-1] @ centres.T).argmax(axis=1)]
+    names = [name for name, said in choices.items() if said]
+    return [names[int(i)] for i in near.argmax(axis=1)]
+
+
+#: What each thing a step names is put as when its way is weighed without them. The way a step asks is what is done,
+#: and how; a thing named can belong to another way, and outweighed the verb: "Steer your ship through the asteroids"
+#: was read as shooting, beside "Shoot the asteroids".
+_A_THING = "something"
+#: What hangs on a step's verb and is not what is done to what: its phrases, clauses and adverbs.
+_HUNG_ON_IT = frozenset({"prep", "advcl", "xcomp", "ccomp", "relcl", "acl", "mark", "npadvmod", "advmod", "punct",
+                         "conj", "cc", "dative", "agent"})
+#: How the ways were read by each weighing, 1 December 2026: of 38 sentences written apart from the examples, of 36
+#: written to name things that belong to another way, and of the seven sentences of a lesson she met live (2026-10-10).
+#: Whole: 32, 25, 5. Whole and without its things: 34, 32, 3. All three: 34, 29, 6, the only weighing no worse than
+#: the whole on any of them, and the one used. It does no better on "Tap the fish before they swim away", "Take the
+#: lantern and use it on the dark cave" or "Design a car that can climb the hill".
+MEASURED_WAYS = {"whole": (32, 25, 5), "without its things": (34, 32, 3), "all three": (34, 29, 6)}
+
+
+def _without_its_things(words: str) -> str:
+    """``words`` with each noun phrase in them put as ``_A_THING``, by the parse: "steer something through something".
+    A pronoun stays, as it names no thing. The words as they are where there is no parse."""
+    from core.language.english_grammar import parse
+
+    doc = parse(words)
+    if doc is None:
+        return words
+    put: dict[int, str] = {}
+    left_out: set[int] = set()
+    for chunk in doc.noun_chunks:
+        if chunk.root.pos_ == "PRON":
+            continue
+        put[chunk.start] = _A_THING
+        left_out |= set(range(chunk.start + 1, chunk.end))
+    return " ".join(put.get(t.i, t.text) for t in doc if t.i not in left_out)
+
+
+def _its_core(words: str) -> str:
+    """A step's verb with what it is done to, and nothing hung on it: "Steer your ship" of "Steer your ship through the
+    asteroids"; verbs joined to it with theirs. The words as they are where there is no parse. Taking the things out
+    takes out what some of them mean ("at the right moment" is a time): this keeps them, and drops the phrases instead."""
+    from core.language.english_grammar import parse
+
+    doc = parse(words)
+    if doc is None:
+        return words
+    kept: set[int] = set()
+
+    def take(token: Any, a_verb: bool) -> None:
+        kept.add(token.i)
+        for child in token.children:
+            if a_verb and child.dep_ == "conj" and child.pos_ == "VERB":
+                take(child, True)
+            elif not (a_verb and child.dep_ in _HUNG_ON_IT):
+                take(child, False)
+
+    for root in (t for t in doc if t.dep_ == "ROOT"):
+        take(root, True)
+    return " ".join(t.text for t in doc if t.i in kept) or words
+
+
+#: Each set of ways' examples as each weighing reads them, kept by the examples.
+_REWEIGHED: dict[tuple[Any, ...], tuple[dict[str, tuple[str, ...]], dict[str, tuple[str, ...]]]] = {}
+
+
+def _ways_of(texts: Sequence[str], ways: Mapping[str, Sequence[str]]) -> list[str]:
+    """The way each of ``texts`` asks, weighed three times against the ways' examples read the same way: whole, without
+    the things it names, and as its core. The three nearnesses are added, none weighted over another (MEASURED_WAYS).
+    Whole alone where the parse is not to hand."""
+    whole = _nearness(texts, ways)
+    if whole is None:
+        return []
+    key = tuple((name, tuple(said)) for name, said in ways.items())
+    with _KEPT_LOCK:
+        reweighed = _REWEIGHED.get(key)
+    if reweighed is None:
+        reweighed = ({name: tuple(_without_its_things(e) for e in said) for name, said in ways.items()},
+                     {name: tuple(_its_core(e) for e in said) for name, said in ways.items()})
+        with _KEPT_LOCK:
+            if len(_REWEIGHED) > 8:
+                _REWEIGHED.clear()
+            _REWEIGHED[key] = reweighed
+    near = whole
+    for reading, examples in ((_without_its_things, reweighed[0]), (_its_core, reweighed[1])):
+        other = _nearness([reading(t) for t in texts], examples)
+        if other is not None and other.shape == whole.shape:
+            near = near + other
+    names = [name for name, said in ways.items() if said]
+    return [names[int(i)] for i in near.argmax(axis=1)]
 
 
 def _clause_of_time(verbs: Sequence[Any], leave_out: set[int]) -> Any | None:
@@ -465,7 +562,7 @@ def steps_asked(text: str, ways: Mapping[str, Sequence[str]] | None = None) -> l
         if kind == "what for":
             out_steps[at]["for_what"] = out_steps[at]["for_what"] or out_steps[at].pop("when", "")
             out_steps[at]["when"] = ""
-    acts = _nearest([s["words"] for s in out_steps], ways) if ways else []
+    acts = _ways_of([s["words"] for s in out_steps], ways) if ways else []
     # A step asked may itself be what the place is for: weighed whole, "not" and what it is for with it. One done through
     # a control is a means by its grammar, and is an end only where what it is done for is one as well: "Use the arrow
     # keys to guide the lander onto the pad" is for landing it, "Click Next to continue" for going on.
