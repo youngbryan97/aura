@@ -27,6 +27,7 @@ from core.runtime.skill_task_bridge import (
     looks_like_multi_step_skill_request,
     normalize_matched_skills,
 )
+from core.runtime.what_runs_before_what import AStep, TheOrder
 from core.skills.action_scope import within_scope
 from core.utils.file_utils import atomic_write_json
 
@@ -1938,6 +1939,24 @@ The plan is a JSON array of steps:
         on_progress: Callable | None,
     ) -> None:
         """Execute all steps, respecting dependencies and handling failures."""
+        ordering = TheOrder(plan.plan_id)
+        try:
+            for step in plan.steps:
+                if not step.step_id:
+                    raise ValueError("A step has no identifier")
+                ordering.add(AStep(step.step_id, requires=tuple(step.depends_on)))
+            ordering.sequence()
+            prerequisites = ordering.edges()
+        except ValueError as exc:
+            plan.status = "failed"
+            for step in plan.steps:
+                if step.status == StepStatus.PENDING:
+                    step.status = StepStatus.SKIPPED
+                    step.error = f"Invalid step dependencies: {exc}"
+                    await self._emit_step_progress(step, on_progress, plan)
+            self._persist_plan_state(plan)
+            return
+
         # Final safety check before execution — the FULL goal, so a
         # disallowed suffix cannot survive to execution time (same bypass as
         # the admission check).
@@ -1963,7 +1982,7 @@ The plan is a JSON array of steps:
             ready_steps = [
                 step
                 for step in pending_steps
-                if all(dep in completed_ids for dep in step.depends_on)
+                if prerequisites[step.step_id] <= completed_ids
             ]
             if not ready_steps:
                 for step in pending_steps:

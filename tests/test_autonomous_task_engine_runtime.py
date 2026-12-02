@@ -467,6 +467,29 @@ async def test_task_engine_rejects_unproven_step_input_bindings(field, dependenc
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("step_id", "dependencies"), [
+    ("unreachable", ["unknown"]),
+    ("unreachable", ["unreachable"]),
+    ("first", []),
+])
+async def test_task_engine_validates_the_dependency_graph_before_any_step(step_id, dependencies):
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._execute_step_with_retry = AsyncCallRecorder(return_value=None)
+    engine._persist_plan_state = lambda _plan: None
+    steps = [
+        TaskStep("first", "Independent action", "example", {}, "observed"),
+        TaskStep(step_id, "Another action", "example", {}, "observed", depends_on=dependencies),
+    ]
+    plan = TaskPlan(plan_id="run", goal="Carry out the actions", steps=steps, trace_id="trace")
+
+    await engine._execute_plan(plan, on_progress=None)
+
+    assert plan.status == "failed"
+    assert all(step.status == StepStatus.SKIPPED for step in steps)
+    engine._execute_step_with_retry.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_task_engine_reports_the_recorded_completion():
     llm = SimpleNamespace(think=AsyncCallRecorder(return_value="No work was done."))
     engine = AutonomousTaskEngine.__new__(AutonomousTaskEngine)
