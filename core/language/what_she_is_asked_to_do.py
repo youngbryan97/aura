@@ -31,7 +31,7 @@ __all__ = ["the_acts_asked_of_her", "the_parts_that_ask_her", "the_sentences_tha
 
 
 def _person(token: Any) -> str:
-    person = token.morph.get("Person")
+    person = token.morph.get("Person") if token is not None else ()
     return person[0] if person else ""
 
 

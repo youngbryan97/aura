@@ -40,6 +40,8 @@ def _grammar():
     ("Could you paint the fence and not the gate?", ["paint"]),
     ("I don't want you to delete the letter.", []),
     ("I want you to copy the letter.", ["copy"]),
+    ("Try to read the note.", ["try"]),
+    ("Start to draw the map.", ["start"]),
     ("Don't copy the letter, but move it.", ["move"]),
     ("Open the box and empty it.", ["open", "empty"]),
 ])

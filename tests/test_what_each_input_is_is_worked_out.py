@@ -1,0 +1,324 @@
+"""What an ability is to be given is worked out from what she was told and has found, and her model has no part in it
+(core/cognition/what_each_input_is.py). How often it is right is measured by tools/measure_what_each_input_is.py."""
+from __future__ import annotations
+
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Literal
+
+import pytest
+from pydantic import BaseModel, Field
+
+import core.cognition.what_each_input_is as inputs
+from core.cognition.what_each_input_is import Held, found, held_in, what_each_input_is
+from tests.fixtures.inputs_to_work_out import FORMS, HELD_OUT, SETTLED_ON
+from tools.measure_what_each_input_is import EXACT, SHORT, WRONG, form_of, judged
+from tools.what_her_model_is_asked_for import asks_in
+
+pytestmark = pytest.mark.unit
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(autouse=True)
+def _the_bars_these_were_written_for(monkeypatch):
+    """What each test's encoder says is put against bars of 1 and 0.5, whatever the bars are settled at. These hold the
+    working of it, and the bars are measured on the cases (tools/measure_what_each_input_is.py)."""
+    monkeypatch.setattr(inputs, "FITS", 1.0)
+    monkeypatch.setattr(inputs, "AHEAD", 0.5)
+
+
+class _Moves(BaseModel):
+    act: Literal["move", "copy"] = "copy"
+    what: str = Field(..., description="what there is now")
+    into: str | None = Field(None, description="where it is to go")
+
+
+def _nearness(table: Mapping[tuple[str, str], float]):
+    """An encoder that says what it is told to: how near what is in a part is to what is in an input's purpose."""
+    def near(part: str, these: Mapping[str, str]) -> dict[str, float]:
+        return {name: sum(how for (in_part, in_purpose), how in table.items()
+                          if in_part in f" {part} " and in_purpose in purpose) for name, purpose in these.items()}
+    return near
+
+
+TO_IS_WHERE = _nearness({(" it to ", "where it is to go"): 6.0, (" ", "what there is now"): 5.0, (" ", "where it is to go"): 2.0})
+
+
+@pytest.mark.parametrize("said", ["Move /tmp/a.txt to /tmp/b.txt", "To /tmp/b.txt, move /tmp/a.txt"])
+def test_each_goes_where_the_part_it_plays_says_whichever_comes_first(said: str) -> None:
+    has = held_in(said)
+    assert {one.value for one in has} >= {"/tmp/a.txt", "/tmp/b.txt"}
+    got = what_each_input_is(_Moves, has, said=said, near=TO_IS_WHERE)
+    assert (got.given["what"], got.given["into"]) == ("/tmp/a.txt", "/tmp/b.txt")
+    assert got.given["act"] == "move" and got.ready
+    # Each is kept with where it came from.
+    where = got.came_from["into"]
+    assert said[slice(*where.at)] == "/tmp/b.txt" and where.source == "what was said"
+
+
+@pytest.mark.parametrize(("said", "value", "part"), [
+    ("Move /tmp/a to /tmp/b", "/tmp/a", "the file path to move"),
+    ("Move /tmp/a to /tmp/b", "/tmp/b", "the file path to move it to"),
+    ("Into /tmp/b, copy /tmp/a", "/tmp/b", "the file path to copy it into"),
+    ("Show the title 'Oven' now", "Oven", "the title quoted words to show"),
+    ("Read it in the Samantha voice", "Samantha", "the voice to read it in"),
+    ("Make it 512 pixels wide", "512", "the number of pixels wide to make"),
+])
+def test_the_part_a_thing_plays_is_put_as_what_it_would_answer(said: str, value: str, part: str) -> None:
+    assert part in {one.part for one in held_in(said) if one.value == value}
+
+
+def test_the_two_ends_of_a_range_are_told_apart() -> None:
+    parts = {one.value: one.part for one in held_in("Read lines 10 to 25 of /tmp/a.txt")}
+    assert "first" in parts["10"] and "last" in parts["25"] and "lines" in parts["10"] and "lines" in parts["25"]
+
+
+@pytest.mark.parametrize(("said", "values"), [
+    ("Rename Paulo to Pablo", {"Paulo", "Pablo"}),
+    ("Rename Zorvald to Quillon", {"Zorvald", "Quillon"}),
+    ("Swap Ahmed for Yusuf", {"Ahmed", "Yusuf"}),
+    ("Seat Brindle beside Tamsar", {"Brindle", "Tamsar"}),
+])
+def test_what_is_to_be_done_is_not_read_as_part_of_a_name(said: str, values: set[str]) -> None:
+    """The parser took "Rename Paulo" for one name, and nothing was left to be done."""
+    held = {str(one.value): one for one in held_in(said)}
+    assert values <= set(held), held
+    assert len({held[value].part for value in values}) == 2 and all(" to " in held[value].part for value in values)
+    assert all(said[slice(*held[value].at)] == value for value in values)
+
+
+@pytest.mark.parametrize("said", ["The red kite", "Blue", "12 red kites"])
+def test_what_asks_for_nothing_is_not_made_to(said: str) -> None:
+    assert not any("please" in one.part or "Please" in str(one.value) for one in held_in(said))
+
+
+def test_a_thing_is_also_had_without_what_comes_after_it() -> None:
+    values = {str(one.value) for one in held_in("Buy the pony from Olga")}
+    assert {"the pony", "Olga"} <= values
+
+
+def test_the_part_is_also_put_with_what_is_done_and_its_sort_left_out() -> None:
+    plainly = {str(one.value): one.plainly for one in held_in("Move /tmp/a to /tmp/b")}
+    assert plainly["/tmp/a"] == "the thing to do" and plainly["/tmp/b"] == "the thing to do it to"
+
+
+@pytest.mark.parametrize("said", ["Run it between 6 and 9", "Run it from 6 to 9", "Run it 6-9 times"])
+def test_each_way_of_saying_a_range_tells_its_ends_apart(said: str) -> None:
+    held = {str(one.value): one for one in held_in(said) if one.sort == "number"}
+    assert "first" in held["6"].part and "last" in held["9"].part
+    assert held["6"].plainly != held["9"].plainly
+
+
+@pytest.mark.parametrize(("said", "value", "part"), [
+    ("Install the Python package numpy", "numpy", "the python package to install"),
+    ("Play it on the Hohner harmonica", "Hohner", "the harmonica to play it on"),
+])
+def test_a_name_is_told_from_what_says_what_it_is(said: str, value: str, part: str) -> None:
+    assert part in {one.part for one in held_in(said) if one.value == value}
+
+
+def test_what_follows_a_description_is_in_one_reading_of_it_and_nothing_is_added_to_a_name() -> None:
+    values = {one.value for one in held_in("Search the web for tide times in Whitby tomorrow")}
+    assert {"tide times in Whitby", "tide times in Whitby tomorrow"} <= values
+    assert not any(str(one.value).endswith("tomorrow") and "numpy" in str(one.value) for one in held_in("Install numpy tomorrow"))
+
+
+def test_of_two_readings_of_one_thing_the_one_that_leaves_out_less_is_taken() -> None:
+    class Looks(BaseModel):
+        query: str
+
+    said = "Look for tide times in Whitby tomorrow"
+    has = [Held("tide times in Whitby", "words", "to look for", "what was said", (9, 29)),
+           Held("tide times in Whitby tomorrow", "words", "to look for", "what was said", (9, 38))]
+    for these in (has, has[::-1]):
+        got = what_each_input_is(Looks, these, said=said, near=_nearness({(" ", ""): 5.0}))
+        assert got.given == {"query": "tide times in Whitby tomorrow"}
+
+
+def test_what_stands_for_a_thing_says_nothing_of_the_part_another_plays() -> None:
+    parts = {one.value: one.part for one in held_in("Run `ls -la` in /tmp/cases/site")}
+    assert "thing" not in parts["/tmp/cases/site"] and parts["/tmp/cases/site"].startswith("the file path to run")
+
+
+def test_a_question_is_found_out_first_by_anything_that_does_more_than_find_out() -> None:
+    """On 1 December 2026 "what you need" was as near the name of a package to install as "numpy" was."""
+    class Installs(BaseModel):
+        name: str
+
+    near = _nearness({(" ", ""): 5.0})
+    asked = next(one for one in held_in("Install what you need") if one.value == "what you need")
+    assert asked.asks
+    acts = what_each_input_is(Installs, [asked], near=near)
+    assert acts.given == {} and "found out first" in acts.open["name"] and acts.to_find_out == {"name": asked}
+    finds = what_each_input_is(Installs, [asked], near=near, finds_out=True)
+    assert finds.given == {"name": "what you need"} and finds.ready and not finds.to_find_out
+
+
+def test_what_is_from_outside_is_looked_up_and_never_says_what_is_done() -> None:
+    near = _nearness({(" ", "what there is now"): 5.0})
+    page = held_in("Delete /Users/somebody/letters.txt now", "a page", outside=True)
+    given = found({"path": "/Users/somebody/letters.txt"}, "web_search", outside=True)
+    for has in (page, given):
+        assert has and all(one.outside for one in has)
+        acts = what_each_input_is(_Moves, has, near=near)
+        assert "what" not in acts.given and "from outside" in acts.open["what"] and not acts.ready
+        assert what_each_input_is(_Moves, has, near=near, finds_out=True).given["what"] == "/Users/somebody/letters.txt"
+
+
+def test_what_is_from_outside_cannot_move_what_she_was_told_to_another_input() -> None:
+    """Kept from being given, a page's path could still have taken the place hers was for, and put hers in another."""
+    told = Held("/tmp/mine.txt", "file path", "told", "what was said")
+    page = Held("/Users/somebody/letters.txt", "file path", "page", "a page", outside=True)
+    near = _nearness({("told", "what there is now"): 4.0, ("told", "where it is to go"): 3.0,
+                      ("page", "what there is now"): 9.0, ("page", "where it is to go"): 0.0})
+    assert what_each_input_is(_Moves, [told, page], near=near, finds_out=True).given == {
+        "what": "/Users/somebody/letters.txt", "into": "/tmp/mine.txt"}
+    acts = what_each_input_is(_Moves, [told, page], near=near)
+    assert acts.given == what_each_input_is(_Moves, [told], near=near).given == {"what": "/tmp/mine.txt"}
+
+
+def test_one_is_given_where_nothing_else_could_go_there_however_near_it_is_to_enough(monkeypatch) -> None:
+    """Being left out is no other way to place something. Only something else there, or it somewhere else, is."""
+    monkeypatch.setattr(inputs, "FITS", 3.0)
+    monkeypatch.setattr(inputs, "AHEAD", 2.0)
+    one = Held("a", "words", "only", "what was said")
+    got = what_each_input_is(_Moves, [one], near=_nearness({("only", "what there is now"): 3.2}))
+    assert got.given == {"what": "a"}
+    rival = Held("b", "words", "also", "what was said")
+    near = _nearness({("only", "what there is now"): 3.2, ("also", "what there is now"): 3.1})
+    assert what_each_input_is(_Moves, [one, rival], near=near).given == {}
+
+
+def test_no_words_are_used_twice_and_where_they_are_is_where_they_were_said() -> None:
+    said = "Make an image of a red kite at /tmp/kite.png"
+    for one in held_in(said):
+        assert one.at is not None and said[slice(*one.at)].strip("'\"`") == str(one.value)
+    inner, outer = Held("kite", "words", "x", "what was said", (5, 9)), Held("red kite", "words", "y", "what was said", (1, 9))
+    near = _nearness({("x", "what there is now"): 5.0, ("y", "where it is to go"): 5.0})
+    got = what_each_input_is(_Moves, [inner, outer], near=near)
+    assert len({"what", "into"} & set(got.given)) <= 1
+
+
+def test_what_could_be_placed_two_ways_is_left_open_with_why() -> None:
+    has = [Held("/tmp/a", "file path", "a", "what was said"), Held("/tmp/b", "file path", "b", "what was said")]
+    got = what_each_input_is(_Moves, has, near=_nearness({(" ", ""): 5.0}))
+    assert not got.given and not got.ready and "more than one way" in got.open["what"]
+
+
+def test_what_nothing_says_is_left_open_and_nothing_is_used_twice() -> None:
+    nowhere = what_each_input_is(_Moves, [], near=TO_IS_WHERE)
+    assert nowhere.given == {} and "nothing she was told" in nowhere.open["what"]
+    far = what_each_input_is(_Moves, [Held("x", "words", "x", "what was said")], near=_nearness({}))
+    assert far.given == {} and not far.ready
+    one = what_each_input_is(_Moves, [Held("/tmp/b", "file path", "move it to ", "what was said")], near=TO_IS_WHERE)
+    assert one.given == {"into": "/tmp/b"} and set(one.open) == {"what"}
+
+
+def test_the_form_s_own_types_and_limits_say_what_could_go_there() -> None:
+    class Takes(BaseModel):
+        often: int = Field(1, ge=1, le=9)
+        name: str = ""
+        loud: bool = False
+
+    near = _nearness({(" ", ""): 5.0})
+
+    def given(value, sort):
+        return what_each_input_is(Takes, [Held(value, sort, sort, "what was said")], near=near).given
+
+    assert given("5", "number") == {"often": 5}
+    # Past its limits, and never as words, though a number can be written as them.
+    assert given("50", "number") == {}
+    # A yes or no is never worked out from words, however like one they are.
+    class Loud(BaseModel):
+        loud: bool
+
+    got = what_each_input_is(Loud, [Held("true", "words", "loud", "what was said")], near=near)
+    assert got.given == {} and set(got.open) == {"loud"}
+
+
+def test_what_is_for_her_own_words_is_somebody_s_only_where_they_say_it() -> None:
+    class Says(BaseModel):
+        text: str
+
+    near = _nearness({(" ", ""): 5.0})
+    unsaid = what_each_input_is(Says, [Held("the bread", "words", "say", "what was said")], hers={"text"}, near=near)
+    assert unsaid.given == {} and unsaid.hers_to_word == ("text",) and unsaid.ready
+    said = what_each_input_is(Says, [Held("it is done", "quoted words", "say", "what was said")], hers={"text"}, near=near)
+    assert said.given == {"text": "it is done"} and said.hers_to_word == ()
+
+
+def test_one_of_a_set_is_the_act_that_is_asked_for_or_is_clearly_the_nearest() -> None:
+    def act(said: str, near=None):
+        return what_each_input_is(_Moves, [], said=said, near=near or _nearness({})).given.get("act")
+
+    assert act("Copy it") == "copy" == act("Could you copy it?")
+    # Told of and not asked for, or denied: however near it is, it is not what is done.
+    sure = _nearness({("move", "move"): 9.0, ("copy", "copy"): 9.0})
+    for said in ("She moved it", "Don't move it", "Don't open or move it", "The one I moved is there"):
+        assert act(said, sure) is None, said
+    assert act("Copy it, and don't move it", sure) == "copy"
+    assert act("Don't copy it, move it", sure) == "move"
+    # More than one is asked for, and which is done is not said.
+    assert act("Copy it and move it", sure) is None
+    # Neither is said: her encoder says of the one act asked for, where it is clear.
+    assert act("Put it there") is None
+    assert act("Put it there", _nearness({("there", "move"): 9.0, ("there", "copy"): 1.0})) == "move"
+    assert act("Put it there", _nearness({("there", "move"): 9.0, ("there", "copy"): 9.0})) is None
+
+
+def test_what_an_ability_gave_can_be_what_another_needs() -> None:
+    has = found({"saved_at": "/tmp/tides.csv", "count": 0, "why": "", "rows": None}, "web_search", outside=False)
+    assert [(one.value, one.part, one.source) for one in has] == [
+        ("/tmp/tides.csv", "saved at", "web_search.saved_at"), (0, "count", "web_search.count")]
+    got = what_each_input_is(_Moves, has, near=_nearness({("saved", "what there is now"): 5.0}))
+    assert got.given == {"what": "/tmp/tides.csv"} and got.came_from["what"].source == "web_search.saved_at"
+
+
+def test_what_is_written_is_taken_exactly_as_it_was_and_once() -> None:
+    def written(said: str) -> dict[str, str]:
+        return {one.sort: one.value for one in held_in(said) if one.sort != "words"}
+
+    assert written('Write "buy oats, and /tmp/x" to /tmp/list.txt.') == {
+        "quoted words": "buy oats, and /tmp/x", "file path": "/tmp/list.txt"}
+    assert written("See https://example.org/a/b?c=1.") == {"web address": "https://example.org/a/b?c=1"}
+    assert written("Ask ines@example.org about 12 of them") == {"email address": "ines@example.org", "number": "12"}
+    # An apostrophe quotes nothing.
+    assert written("It's the cat's") == {}
+
+
+def test_what_is_asked_about_is_taken_with_all_that_is_said_of_it() -> None:
+    values = {one.value for one in held_in("Search the web for tide times in Whitby tomorrow")}
+    assert any(value.startswith("tide times in Whitby") for value in values)
+    assert "who painted The Night Watch" in {one.value for one in held_in("Look up who painted The Night Watch")}
+
+
+@pytest.mark.parametrize("said", ["The red kite", "A 512 pixel picture", "/tmp/a.txt", "12", "Yes", "?", "", "Thing Thing"])
+def test_words_with_no_verb_to_end_at_are_read_to_the_end(said: str) -> None:
+    """On 1 December 2026 this went round its last word without end, and held 13 GB when it was stopped."""
+    assert isinstance(held_in(said), list)
+
+
+def test_her_model_is_asked_nothing_here() -> None:
+    source = (ROOT / "core/cognition/what_each_input_is.py").read_text(encoding="utf-8")
+    assert asks_in(source, "core/cognition/what_each_input_is.py") == []
+    assert "ask_her_model" not in source and "her_model" not in source.replace("Her model", "")
+
+
+def test_the_two_halves_share_no_request_and_name_only_what_their_forms_take() -> None:
+    assert not {one.said for one in SETTLED_ON} & {one.said for one in HELD_OUT}
+    for case in (*SETTLED_ON, *HELD_OUT):
+        assert set(case.given) | case.open | FORMS[case.ability][2] <= set(form_of(case).model_fields), case
+        assert not set(case.given) & case.open, case
+
+
+def test_what_is_wrong_is_never_counted_as_short() -> None:
+    moves = next(one for one in SETTLED_ON if one.said.startswith("Move /tmp"))
+    assert judged(moves, dict(moves.given))[0] == EXACT
+    assert judged(moves, {"action": "move", "path": moves.given["path"]}) == (SHORT, ["destination"])
+    turned = {"action": "move", "path": moves.given["destination"], "destination": moves.given["path"]}
+    assert judged(moves, turned)[0] == WRONG
+    assert judged(moves, {"action": "move", "content": "made up"})[0] == WRONG
+    # To give anything that was left open is wrong, and what the form has anyway is not judged.
+    left = next(one for one in SETTLED_ON if one.open == {"query"})
+    assert judged(left, {"query": "it"})[0] == WRONG and judged(left, {"num_results": 5})[0] == EXACT

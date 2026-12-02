@@ -1,0 +1,134 @@
+"""How often what an ability is to be given is worked out rightly, wrongly or not at all
+(core/cognition/what_each_input_is.py), on requests that were made up (tests/fixtures/inputs_to_work_out.py).
+
+    python tools/measure_what_each_input_is.py --settle     # the bars, by the half they are settled on and nothing else
+    python tools/measure_what_each_input_is.py --held-out   # the other half, with the bars as the code has them
+
+A request is exact where every input its words settle is given, and nothing else. It is wrong where anything is given
+that they do not say, or in the wrong place. Otherwise it is short: something was left out, and nothing that was given
+is wrong. What is wrong counts first, since an ability is run on it. What is short is asked about or found out.
+"""
+from __future__ import annotations
+
+import argparse
+import importlib
+import sys
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from core.cognition import what_each_input_is as inputs  # noqa: E402
+from tests.fixtures.inputs_to_work_out import (  # noqa: E402
+    FORMS,
+    HELD_OUT,
+    NOT_JUDGED,
+    SETTLED_ON,
+    Case,
+)
+
+EXACT, SHORT, WRONG = "exact", "short", "wrong"
+
+#: The skill each ability is, for what that skill says of itself that it does.
+ITS_SKILL = {"file": "file_operation", "http": "http_request", "package": "install_package", "search": "web_search",
+             "library": "local_reference_search", "notify": "notify_user", "speak": "speak", "email": "email_adapter",
+             "image": "image_gen", "terminal": "sovereign_terminal"}
+
+
+def finds_out(case: Case) -> bool:
+    """Whether all an ability does is find things out, by the most it says it does."""
+    from core.skills.action_scope import within_scope
+    from core.skills.catalog_policy import effect_scope_of
+
+    return within_scope(effect_scope_of(ITS_SKILL[case.ability]) or "unknown", "read_only")
+
+
+def form_of(case: Case) -> Any:
+    module, name, _own = FORMS[case.ability]
+    return getattr(importlib.import_module(module), name)
+
+
+def _same(given: Any, meant: Any) -> bool:
+    def plain(value: Any) -> Any:
+        value = getattr(value, "value", value)
+        return " ".join(value.split()).casefold() if isinstance(value, str) else value
+
+    return any(plain(given) == plain(one) for one in (meant if isinstance(meant, list) else [meant]))
+
+
+def judged(case: Case, given: Mapping[str, Any]) -> tuple[str, list[str]]:
+    """How what was given came out, and why where it is not exact. What is as the form has it anyway is not judged."""
+    fields = form_of(case).model_fields
+    aside = NOT_JUDGED.get(case.ability, frozenset())
+    said = {name: value for name, value in given.items() if name not in aside and (
+        name in case.given or fields[name].is_required() or value != fields[name].get_default(call_default_factory=True))}
+    wrong = [f"{name}={value!r}" for name, value in said.items() if name not in case.given or not _same(value, case.given[name])]
+    if wrong:
+        return WRONG, wrong
+    left = [name for name in case.given if name not in said]
+    return (SHORT, left) if left else (EXACT, [])
+
+
+def worked_out(cases: Iterable[Case], near: Any = None) -> list[tuple[Case, str, list[str]]]:
+    out = []
+    for case in cases:
+        got = inputs.what_each_input_is(form_of(case), inputs.held_in(case.said), hers=FORMS[case.ability][2], said=case.said,
+                                        finds_out=finds_out(case), near=near)
+        out.append((case, *judged(case, got.given)))
+    return out
+
+
+def counts(results: Iterable[tuple[Case, str, list[str]]]) -> dict[str, int]:
+    out = dict.fromkeys((EXACT, SHORT, WRONG), 0)
+    for _case, how, _why in results:
+        out[how] += 1
+    return out
+
+
+def main() -> int:
+    ask = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    half = ask.add_mutually_exclusive_group(required=True)
+    half.add_argument("--settle", action="store_true", help="the half the bars are settled on")
+    half.add_argument("--held-out", action="store_true", help="the other half, only measured on")
+    told = ask.parse_args()
+
+    from core.cognition.evidence_relevance import prewarm_evidence_relevance, semantic_routing_ready
+    from core.cognition.what_fits import how_each_fits
+    from core.language.english_grammar import prewarm_english_grammar
+
+    prewarm_evidence_relevance()
+    if not prewarm_english_grammar() or not semantic_routing_ready():
+        print("her encoder or her grammar is not there, so nothing was measured")
+        return 2
+
+    kept: dict[tuple[str, tuple[tuple[str, str], ...]], Mapping[str, float]] = {}
+
+    def near(part: str, these: Mapping[str, str]) -> Mapping[str, float]:
+        key = (part, tuple(sorted(these.items())))
+        if key not in kept:
+            kept[key] = how_each_fits(part, these)
+        return kept[key]
+
+    cases = SETTLED_ON if told.settle else HELD_OUT
+    if told.settle:
+        tried = []
+        for fits in [x / 4 for x in range(0, 25)]:
+            for ahead in [x / 4 for x in range(0, 13)]:
+                inputs.FITS, inputs.AHEAD = fits, ahead
+                came = counts(worked_out(cases, near))
+                tried.append((came[WRONG], -came[EXACT], -fits, -ahead, came))
+        best = min(tried, key=lambda one: one[:4])
+        inputs.FITS, inputs.AHEAD = -best[2], -best[3]
+        print(f"fewest wrong, then most exact, then the highest bars: FITS {inputs.FITS}, AHEAD {inputs.AHEAD}")
+    results = worked_out(cases, near)
+    for case, how, why in results:
+        if how != EXACT:
+            print(f"  {how}: {case.ability} | {case.said} | {', '.join(why)}")
+    print(f"{'settled on' if told.settle else 'held out'}: {counts(results)} of {len(cases)} (FITS {inputs.FITS}, AHEAD {inputs.AHEAD})")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

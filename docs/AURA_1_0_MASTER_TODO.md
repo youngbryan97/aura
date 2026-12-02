@@ -9462,6 +9462,12 @@ needs her 27B free (her app down, or her app's own influence trials).
     and joins them by two fixed relations at most. The second may not be drawn, which is still to be looked into.
   - It serves strategy, reasoning, what she makes, taste and choosing tools. How her making asks its sources is other
     work.
+  - The task engine verifies effects against recorded execution receipts. It accepts upstream output only into a
+    declared data input from a verified dependency. A retry requires proof that the first request did not dispatch.
+  - The natural-language input binder remains an offline experiment. The 32 requests first held out from development
+    yielded 11 exact bindings, 18 incomplete and 3 wrong. A rerun after integration changes yielded 9 exact,
+    20 incomplete and 3 wrong. A copy request still reversed its paths. The next comparison needs a fresh set and
+    the previous dispatch path as a baseline.
 - [ ] F26 Her imagination is at work when nobody has asked anything, and some of what it makes becomes what she does.
   Added 30 November. The same core as F25 lets her combine what different faculties hold, appraise what she imagines
   and try an idea in the world. Closed when an idea she had on her own led to an act
