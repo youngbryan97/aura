@@ -4,8 +4,10 @@ Two parts of her speak unprompted. Her remark on a fault she sees on the screen 
 gave her cortex the screen as a reading beside her conversation, and the sentence was hers. Her host monitor
 (core/fictional/jarvis.py) wrote its sentences in code and sent them as hers, with a label in front: LIVE 15 November
 2026, 16:11, "[Proactive/JARVIS] CPU usage is at 100% — something is running hot. Want me to check what's consuming
-resources?" in her conversation (F06, canned answers out). Both now come here. What was noticed is a reading; what she
-says of it, and whether it is worth saying, is her model's, and her Will decides after.
+resources?" in her conversation (F06, canned answers out). Both now come here. What was noticed is a reading, and her
+model puts what she says of it into words. When to speak is decided before this: of the screen, by her own record and by
+whether her remarks are taken up (core/together/remarks.py); by her host monitor, by fixed conditions of its own, which
+are to go. Her Will decides after.
 """
 
 from __future__ import annotations

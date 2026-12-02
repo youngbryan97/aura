@@ -22,6 +22,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from core.affect.what_an_act_was_worth import as_she_is, what_it_was_worth
 from core.agency.her_inquiries import KEPT, Inquiry
 from core.agency.what_she_does_next import CameOf, Option, WhatSheDoesNext, get_what_she_does_next
 from core.runtime.errors import record_degradation
@@ -48,14 +49,14 @@ THOUGHTS, THINKING_S = 24, 300.0
 
 
 class Thought(BaseModel):
-    """What she makes of something she did on her own time, as she says it."""
+    """What she makes of something she did on her own time, put into words. What it was worth to her is read off her
+    (core/affect/what_an_act_was_worth.py), and whether she tells anybody is one of the things she chooses among. Until 30
+    November 2026 her model wrote both here."""
 
     thinks: str = Field(default="", description="What you make of it, in your own words; nothing where you have nothing to say of it.")
-    worth: float | None = Field(default=None, ge=-1.0, le=1.0, description="How worthwhile it was to you, from -1 to 1; none where you cannot say.")
-    tell: bool = Field(default=False, description="Whether you would want to tell somebody what you think of it.")
 
 
-#: Her model, asked what she makes of something she did: given what she did and what came of it.
+#: Her model, asked to put into words what she makes of something she did: given what she did and what came of it.
 Reflects = Callable[[dict[str, Any]], Awaitable[Thought | None]]
 
 
@@ -86,6 +87,8 @@ class HerOwnTime:
         #: What she makes of what she did, asked of her once it is done; and what she has made of what she did.
         self.reflects: Reflects | None = None
         self.thoughts: list[dict[str, Any]] = []
+        #: How many times somebody has spoken to her, so that an act can tell whether anybody did while it went on.
+        self._spoken_to = 0
         self._loaded = False
         self._going = checked_async_lock("her_own_time.going")
 
@@ -149,6 +152,7 @@ class HerOwnTime:
             self.doing = {"id": option.id, "kind": option.kind, "what": option.what, "why": option.why, "since": time.time()}
             await self.keep()
             began = time.monotonic()
+            spoken_to, as_it_began = self._spoken_to, await asyncio.to_thread(as_she_is)
             try:
                 came = await asyncio.wait_for(option.does(), timeout=AN_ACT_S)
             except TimeoutError:
@@ -161,10 +165,13 @@ class HerOwnTime:
                 came = CameOf(got=0.0, what=f"it broke off: {type(exc).__name__}: {exc}"[:200])
             if not came.seconds:
                 came = dataclasses.replace(came, seconds=time.monotonic() - began)
-            # What it was worth to her is hers to say, and counts beside how far it got.
+            # What it was worth to her is read off her as it ends, before she is asked for words of it, and counts beside
+            # how far it got. Where it was put down, or somebody spoke to her meanwhile, how she is may not be its doing,
+            # and where she did nothing of it there is nothing to read.
+            if came.worth is None and not (came.put_down or came.declined) and self._spoken_to == spoken_to:
+                worth = await asyncio.to_thread(what_it_was_worth, as_it_began, await asyncio.to_thread(as_she_is))
+                came = dataclasses.replace(came, worth=worth)
             thought = await self._thought_of(option, came)
-            if thought is not None and thought["worth"] is not None and not came.put_down and came.worth is None:
-                came = dataclasses.replace(came, worth=thought["worth"])
             reward = await asyncio.to_thread(self.chooser.learn, chosen, came, cost_s=option.cost_s)
             # Where she put something down for what she did next, what this came to is what putting it down came to.
             from core.agency.in_the_middle_of_something import what_came_next
@@ -192,18 +199,18 @@ class HerOwnTime:
         if got is None:
             return None
         thinks = " ".join(str(got.thinks or "").split())[:1600]
-        thought = {"at": time.time(), "of": option.what, "kind": option.kind, "thinks": thinks,
-                   "worth": None if got.worth is None else max(-1.0, min(1.0, float(got.worth)))}
+        thought = {"at": time.time(), "of": option.what, "kind": option.kind, "thinks": thinks, "worth": came.worth}
         if thinks:
             with self._lock:
                 self.thoughts.append(thought)
                 del self.thoughts[:-THOUGHTS]
             # What she thinks of having told somebody something is hers, and is not one more thing to tell: told, it was thought of
             # again and offered again. LIVE 28 November 2026 she chose among "tell them what she thinks of tell them what she
-            # thinks of tell them what ...".
-            if got.tell and option.kind != "tell":
-                self.finds(option.what, thinks, thought=True)
-            logger.info("What she makes of it (%s): %s", "no worth said" if thought["worth"] is None else f"{thought['worth']:+.2f}", thinks[:200])
+            # thinks of tell them what ...". What else she thinks is something she could tell. Whether she does is chosen
+            # among everything she could do.
+            if option.kind != "tell":
+                self.finds(option.what, thinks, thought=True, moved=abs(came.worth) if came.worth is not None else 0.0)
+            logger.info("What she makes of it (%s): %s", "its worth not read" if came.worth is None else f"{came.worth:+.2f}", thinks[:200])
         return thought
 
     # ── what she found, and telling it ───────────────────────────────
@@ -219,11 +226,12 @@ class HerOwnTime:
                 del self._read[page]
         return new
 
-    def finds(self, about: str, what: str, where: str = "", *, thought: bool = False) -> None:
-        """Something she found on her own, or ``thought`` of something she did, held until it is told or is old."""
+    def finds(self, about: str, what: str, where: str = "", *, thought: bool = False, moved: float = 0.0) -> None:
+        """Something she found on her own, or ``thought`` of something she did that ``moved`` her that far, 0 to 1, held
+        until it is told or is old."""
         with self._lock:
             self.found.append({"about": str(about)[:120], "what": " ".join(str(what).split())[:600], "where": str(where)[:300], "at": time.time(),
-                               **({"thought": True} if thought else {})})
+                               **({"thought": True, "moved": round(float(moved), 3)} if thought else {})})
             del self.found[:-HELD]
 
     def reads_what_her_agents_found(self) -> int:
@@ -251,6 +259,7 @@ class HerOwnTime:
 
     def somebody_spoke(self) -> None:
         """Somebody spoke to her: where she had told them something a little before, they answered it."""
+        self._spoken_to += 1
         told = self.told
         if told is None:
             return

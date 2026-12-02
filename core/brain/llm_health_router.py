@@ -508,6 +508,25 @@ def _a_turn_of_hers(kwargs: dict) -> bool:
 
     return bool((kwargs or {}).get("her_own_turn")) or is_her_own_turn()
 
+#: What a person who asked is told where nothing came back. It is for them, and is never what her model answered.
+UNANSWERED = "I lost the reply lane for a moment. Ask that again and I'll answer cleanly."
+
+
+def _is_a_reply_to_somebody(kwargs: Mapping[str, Any] | None) -> bool:
+    """Whether what is asked for is the reply to a person, as against something her code asks her model for.
+
+    Until 30 November 2026 anything asked for in the foreground could come back as that sentence, or as "ROUTER_ERROR:
+    ..." from ``generate``. Code that reads an answer for a word, a number or data read that as her model's answer. One
+    such sentence was the body of a document."""
+    held = kwargs or {}
+    if _a_turn_of_hers(dict(held)) or any(
+        held.get(one) for one in ("internal_inference", "_non_chat_inference", "schema", "output_shape", "choose_from")
+    ):
+        return False
+    return bool(HealthAwareLLMRouter._is_user_facing_origin(str(held.get("origin") or ""))
+                or str(held.get("purpose") or "").strip().lower() in _USER_FACING_PURPOSES)
+
+
 class _DeepLaneUnavailable(RuntimeError):
     """This host cannot admit the deep solver, so no lane is built for it."""
 
@@ -1744,7 +1763,9 @@ class HealthAwareLLMRouter(_CallsTheEndpoint, _DefersBackgroundWork):
         """
         Try each endpoint in order. Return first valid response as a string.
         Falls back to local if all remote endpoints fail.
-        GUARANTEE: Never returns empty string — provides diagnostic fallback.
+
+        Where nothing answered it is "", with how it ended carried on it (core/brain/generation_provenance.py). Only a
+        person waiting for a reply is told so in words (``UNANSWERED``).
         """
         if (not prompt) and "messages" in kwargs:
             prompt, inferred_system_prompt = self._coerce_prompt_from_messages(kwargs.get("messages", []))
@@ -1786,7 +1807,7 @@ class HealthAwareLLMRouter(_CallsTheEndpoint, _DefersBackgroundWork):
         if benchmark_request and (not text or not text.strip()):
             return ""
         
-        # RESPONSE GUARANTEE: Never return empty
+        # No answer is no answer, and never words that could be taken for one.
         if not text or not text.strip():
             if is_background:
                 return ""
@@ -1800,13 +1821,11 @@ class HealthAwareLLMRouter(_CallsTheEndpoint, _DefersBackgroundWork):
             # not model output — get_last_generation_metadata() carries the flag.
             res["string_surface_fallback"] = True
             self._publish_generation_metadata(res)
-            if _a_turn_of_hers(kwargs):
-                return ""  # nothing is said for her: no sentence about the lane (_a_turn_of_hers)
-            if str(error or "").strip() == "client_returned_no_text":
-                return "I lost the reply lane for a moment. Ask that again and I'll answer cleanly."
-            # v10.5 HARDENING: Return a diagnostic label so StructuredLLM can report it accurately
-            # instead of a silent empty string.
-            return f"ROUTER_ERROR: {error} (at {endpoint})"
+            if str(error or "").strip() == "client_returned_no_text" and _is_a_reply_to_somebody(
+                {**kwargs, "schema": schema}
+            ):
+                return UNANSWERED
+            return attributed_text("", res)
         
         return text
 
@@ -2377,9 +2396,11 @@ class HealthAwareLLMRouter(_CallsTheEndpoint, _DefersBackgroundWork):
                         or bool(kwargs.get("health_probe", False)),
                     )
                 ):
-                    if strict_answer_request or caller_non_chat or _a_turn_of_hers(kwargs):
+                    if strict_answer_request or caller_non_chat or not _is_a_reply_to_somebody(
+                        {**kwargs, "schema": schema}
+                    ):
                         return None
-                    return "I lost the reply lane for a moment. Ask that again and I'll answer cleanly."
+                    return UNANSWERED
                 return None
             stripped = text.strip()
             if stripped:
@@ -2400,9 +2421,11 @@ class HealthAwareLLMRouter(_CallsTheEndpoint, _DefersBackgroundWork):
                     or bool(kwargs.get("health_probe", False)),
                 )
             ):
-                if strict_answer_request or caller_non_chat or _a_turn_of_hers(kwargs):
+                if strict_answer_request or caller_non_chat or not _is_a_reply_to_somebody(
+                    {**kwargs, "schema": schema}
+                ):
                     return None
-                return "I lost the reply lane for a moment. Ask that again and I'll answer cleanly."
+                return UNANSWERED
             # [STABILITY v55] Don't mask failures with robot responses.
             # Return None so the caller can retry or fallback properly.
             return None

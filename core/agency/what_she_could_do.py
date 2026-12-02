@@ -241,7 +241,8 @@ def things_to_tell(hers: HerOwnTime, tell: Callable[[dict[str, Any]], Awaitable[
         age = time.time() - float(find.get("at") or 0.0)
         said = f"tell them what she thinks of {_short(find['about'], 90)}" if find.get("thought") else f"tell them what she found about {find['about']}"
         out.append(Option(f"tell:{find['about']}", "tell", said, _short(find["what"], 160),
-                          known={"here": here(), "fresh": math.exp(-age / 21600.0)}, drives={"social": _asking("social")}, cost_s=30.0, does=does))
+                          known={"here": here(), "fresh": math.exp(-age / 21600.0), "moved": float(find.get("moved") or 0.0)},
+                          drives={"social": _asking("social")}, cost_s=30.0, does=does))
     return out
 
 

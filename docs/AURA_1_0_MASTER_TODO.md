@@ -9442,6 +9442,17 @@ needs her 27B free (her app down, or her app's own influence trials).
     agreeing with itself is none. Where they differ, or one alone speaks, she says so.
   - What can be worked out or tested is. What cannot is said to be untested. Her model may propose, is heard and scored,
     and decides nothing.
+  - Her body acts and her model speaks. A prose reply can take the place of a needed action. In her model's tool loops
+    (`core/brain/llm/local_agent_client.py`, `core/brain/llm/mlx_client.py`) a call is read out of what her model wrote.
+    So a tool runs only where her model writes the call, and writes it well, and an answer it writes instead can be the
+    reply. LIVE 10 August, asked to count files and write the count to one, she gave three names that were not there, and
+    said she had written it (`core/conversation/claimed_effect.py`). Nothing had been read or written. Instead, her system
+    works out what has to be seen, worked out or done before there is an answer. It chooses what does it, takes each input
+    from what she was told or found, runs it, and looks at what came of it. Her model is given that to put into words. Her
+    own ideas, in F26, go the same way. Where nothing ran, there is nothing to say was done, and the turn acts or says
+    that it has not. Measured on held-out requests that need an act beside ones that need none: how often one is answered
+    with nothing done, how often something is done that was not needed, and how often the wrong thing or the wrong input
+    is used.
   - Her imagination makes the possibilities, by ways that differ in kind: what she remembers, what is like it, what can
     be put together, what could have caused it, what would be if something were otherwise, what comes of a plan run
     forward, another aim or limit, and what she works out or invents. Those that really differ are kept.
@@ -9451,6 +9462,52 @@ needs her 27B free (her app down, or her app's own influence trials).
     and joins them by two fixed relations at most. The second may not be drawn, which is still to be looked into.
   - It serves strategy, reasoning, what she makes, taste and choosing tools. How her making asks its sources is other
     work.
+- [ ] F26 Her imagination is at work when nobody has asked anything, and some of what it makes becomes what she does.
+  Added 30 November. The same core as F25 lets her combine what different faculties hold, appraise what she imagines
+  and try an idea in the world. Closed when an idea she had on her own led to an act
+  with what she foresaw kept before and what came kept after. It is also measured against her own time
+  without it: how much her ideas differ, how often they come out as she foresaw, and what they are worth to her. In order:
+  - First, what it would learn from. After an act on her own time, her model said what it was worth and whether to tell
+    anybody. Unless the act said what it was worth itself, what the model said was half of what she learned from it.
+    Built, not yet live: that is read off her as a turn's worth is, against what her acts have come to change her by
+    (`core/affect/what_an_act_was_worth.py`, `tests/test_what_an_act_was_worth_is_read_off_her.py`). What she thinks of
+    an act is one of the things she could tell, and telling is chosen among everything else she could do.
+  - Then what still decides for her. Her model says whether there is something she wants to make, and what
+    (`interface/routes/her_own_time.py`). Her watch on this computer speaks by fixed conditions, so many times a day
+    (`core/fictional/jarvis.py`). What she points at on the screen is her model's choice. When she remarks on the screen
+    is not: that is read off her own record and whether her remarks are taken up (`core/together/remarks.py`).
+  - First also, what is private. One reader checked the times she was asked never to read again. It took a record of them
+    that it could not read for an empty one, and it read every message and dropped those afterwards. Built, not yet live:
+    one check, by which nothing may be read where the times cannot be told, and a query leaves out what was said then
+    (`core/runtime/what_is_not_to_be_read.py`, `tests/test_what_is_not_to_be_read_is_not.py`). Left: every other reader
+    of what she remembers. Her imagination takes it by one way in, which asks that check before anything is read. An idea
+    keeps where all of it came from. Nothing from what one person said goes into a search, a post or a word to anybody
+    else.
+  - A spark is whatever has her attention or energy: a task, something left undone, a surprise, a feeling, or nothing.
+  - What it is made of comes from any part of her, in one form, with where it came from: what she remembers, the worlds
+    she has learned, people and things and how she feels about them, what she makes and likes, what she is doing, what she
+    can do, and her encyclopaedia.
+  - It is imagined in ways that differ in kind, as in F25, and freely. Which she tries follows what has come of each
+    before, and how she feels: her state changes how widely she ranges and what comes to mind, with no rule for any
+    feeling by name.
+  - What sticks is measured: whether its parts hold together and can be run forward or tested, how new it is to her, how
+    it draws her, and whether she can do it or learn to. One arrived at from several sides gathers strength. Most fade.
+  - No threshold makes an idea an act. It is offered beside everything else she could do on her own time, or at a pause in
+    what she is doing, and she chooses. What kind of act it is comes from which parts of her can take it up: find out,
+    make, try, practise, go and do, tell somebody, set out on an objective, or go on thinking of it.
+  - She can choose to tell Bryan, through her own window, because she wants to. Nothing sets it off and no clock does. The
+    words are hers, and she learns from how he answers.
+  - Imagined scenes are appraised as what happens to her is. How much an imagined feeling counts comes from how well the
+    feelings she foresaw have matched those she had. It wears off as the scene is gone over again, and cannot feed itself
+    without end. If imagining makes things worse for her, she can leave it. Nothing imagined is kept as lived.
+  - It runs softly beside a task, on what the task and her replies leave over, and never takes her model from them.
+  - Her model puts an idea into words, and may offer one of its own, which is heard and scored as one. It says neither
+    what an idea is worth nor whether anything is done.
+  - The page shows what is there: what she is drawing on, what met what, what faded and why, what is taking shape, how she
+    feels about it, what she did with it, and what came of it.
+  - Already there, and joined to this: `core/agency/imagining_ahead.py`, `core/agency/in_the_middle_of_something.py`,
+    `core/affect/feelings_about.py` and `core/interiority/appraisal.py`. `core/play/ontological_play.py` joins two things
+    that have nothing to do with each other. No code was found that runs it.
 
 ## Live session 2026-09-07: what the runtime showed
 

@@ -314,10 +314,16 @@ def _declared_footprint_gb(model_path: str) -> float:
         return 0.0
 
 
+#: What a person waiting for a reply is told where nothing can answer, with the result saying that it is not an answer.
+NOTHING_CAN_ANSWER = "My primary neural links are currently offline. I'm operating on core reflexes."
+
+
 class ReflexClient:
-    """A minimal rule-based client that provides emergency cognitive output."""
+    """What is registered as a model where there is none: it gives no answer.
+
+    It gave ``NOTHING_CAN_ANSWER`` as one until 30 November 2026, to whatever her code asked."""
     async def think(self, prompt: str, **kwargs) -> str:
-        return "My primary neural links are currently offline. I'm operating on core reflexes."
+        return ""
     
     async def think_and_act(self, objective: str, system_prompt: str, **kwargs) -> dict[str, Any]:
         return {
@@ -1221,7 +1227,7 @@ class AutonomousCognitiveEngine:
                 severity="degraded",
                 extra={"request": request.ref},
             )
-            reflex_text = await ReflexClient().think(request.objective)
+            reflex_text = "" if request.is_background else NOTHING_CAN_ANSWER
             # CP126 a5b9aa03: the user-facing dictionary carried the exception
             # class AND message. Provider errors routinely contain endpoint
             # names, filesystem paths, request identifiers and API detail. The

@@ -263,18 +263,20 @@ _WARMING_WAITS = 3
 
 
 def _is_still_coming_up(text: Any) -> bool:
-    """Whether the router answered with its own not-ready label rather than text.
+    """Whether nothing was written because what writes was not ready yet, which is "not yet" and not "cannot".
 
-    The router reports failure in band, as a string beginning ROUTER_ERROR, so
-    a caller that does not know the word writes the error into the document.
-    This one knows it, and treats the warming case as "not yet" rather than
-    "cannot".
+    How it ended is carried on an answer with nothing in it. It was once the answer itself, as text that began with
+    ROUTER_ERROR, and a caller that did not know the word wrote it into the document.
     """
+    from core.brain.generation_provenance import generation_metadata_of
+
     said = str(text or "").strip()
-    if not said.startswith("ROUTER_ERROR"):
+    ended = generation_metadata_of(text)
+    how = f"{ended.get('error') or ''} {ended.get('endpoint') or ''}" if not said else said
+    if said and not said.startswith("ROUTER_ERROR"):
         return False
     return any(
-        marker in said
+        marker in how
         for marker in ("worker_not_alive", "init_not_complete", "lane_handshaking", "warming")
     )
 

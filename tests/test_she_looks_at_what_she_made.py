@@ -166,22 +166,26 @@ def _hers(tmp_path) -> HerOwnTime:
     return HerOwnTime(WhatSheDoesNext(tmp_path / "c.json", seed=3), tmp_path / "t.json")
 
 
-def test_what_she_makes_of_what_she_did_is_hers_kept_counted_and_hers_to_tell(tmp_path):
+def test_what_she_makes_of_what_she_did_is_hers_kept_and_hers_to_tell(tmp_path, monkeypatch):
+    from core.agency import her_own_time
+
     hers, asked = _hers(tmp_path), []
+    monkeypatch.setattr(her_own_time, "as_she_is", lambda: {})
+    monkeypatch.setattr(her_own_time, "what_it_was_worth", lambda _before, _after: 0.9)
 
     async def does():
         return CameOf(got=0.5, what="asked “Why two tides a day?”, and it is answered in part; 3 pages read")
 
     async def reflects(facts):
         asked.append(facts)
-        return Thought(thinks="The moon half of it made sense; the sun's part I still don't follow.", worth=0.9, tell=True)
+        return Thought(thinks="The moon half of it made sense; the sun's part I still don't follow.")
 
     hers.reflects = reflects
     hers.offers("wants", lambda: [Option("find_out:tides", "find_out", "find out more about tides", "she wondered", does=does)])
     done = asyncio.run(hers.once())
     assert asked[0]["what_you_did"] == "find out more about tides" and asked[0]["how_far_it_got"] == 0.5
     assert done["thinks"].startswith("The moon half") and hers.thoughts[-1]["worth"] == 0.9
-    assert done["reward"] == pytest.approx(CameOf(0.5, 0.9).reward(60.0), abs=0.02), "what it was worth to her counts beside how far it got"
+    assert done["reward"] == pytest.approx(CameOf(0.5, 0.9).reward(60.0), abs=0.02), "what was read of her counts beside how far it got"
     assert hers.found[-1]["thought"] and "what you made of it: The moon half" in hers.where_she_is()
     from core.agency import what_she_could_do
 
@@ -329,7 +333,7 @@ def test_what_she_thinks_of_having_told_something_is_kept_and_not_one_more_thing
         return CameOf(got=0.5, what="told them about tides")
 
     async def reflects(_facts):
-        return Thought(thinks="I am glad I said it.", worth=0.4, tell=True)
+        return Thought(thinks="I am glad I said it.")
 
     hers.reflects = reflects
     hers.offers("finds", lambda: [Option("tell:tides", "tell", "tell them what she found about tides", does=told)])

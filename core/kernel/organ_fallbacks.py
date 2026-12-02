@@ -5,18 +5,20 @@ yet — because the model is still loading, hardware isn't present, or a
 dependency failed — the kernel uses these minimal fallbacks so the
 cognitive tick can still complete.
 
-These are NOT stubs. They're the offline tier of a graceful degradation
-system. Once the real subsystem comes online, it replaces the fallback.
+Once the real subsystem comes online, it replaces the fallback. A fallback
+gives nothing where it has nothing. Until 30 November 2026 the one for her
+model answered "I'm Aura." to whatever her code asked it, and code that read
+an answer for what it said read that.
 """
 
 from typing import Any
 
 
 class FallbackLLM:
-    """Returns a minimal response until the real model finishes loading."""
+    """What there is until her model has loaded: no answer to anything."""
 
     async def think(self, prompt: str, **kwargs: Any) -> str:
-        return "I'm Aura."
+        return ""
 
     async def classify(self, prompt: str) -> str:
         return "CHAT"

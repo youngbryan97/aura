@@ -214,38 +214,29 @@ def said_of_how_she_has_held(asked: str, *, path: Path | None = None) -> list[st
 
 
 
-def _not_to_be_read() -> list[tuple[float, float]]:
-    """Spans of her history she has been asked not to have read, kept in her state (self/not_to_be_read.json), each
-    as from and until; [] where none are kept."""
-    from core.runtime.state_ownership import state_root
-
-    try:
-        rows = json.loads((state_root() / "self" / "not_to_be_read.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
-    return [(float(row["from"]), float(row["until"])) for row in rows
-            if isinstance(row, dict) and "from" in row and "until" in row]
-
-
 def _her_exchanges() -> list[tuple[str, str, str, float]]:
     """Each message a person sent her, with her next reply in the same sitting, the oldest first: what was asked, what
-    she answered, who asked, and when. Nothing in a span she was asked not to have read is taken up."""
+    she answered, who asked, and when. What was said at a time she was asked never to read again is not read: that it
+    was there is all that comes back, so that nothing said before it is taken for answered after it."""
     import sqlite3
 
     from core.conversation.persistence import ConversationPersistence
     from core.runtime.sqlite_support import connecting
+    from core.runtime.what_is_not_to_be_read import in_a_time_not_to_be_read
 
-    unread = _not_to_be_read()
+    unread, times = in_a_time_not_to_be_read("t.created_at")
     store = ConversationPersistence()
     with connecting(store._connect()) as con:
-        rows = con.execute("SELECT t.session_id, t.role, t.content, t.created_at, s.metadata AS session_metadata "
+        rows = con.execute(f"SELECT t.session_id, t.role, t.created_at, {unread} AS unread, "
+                           f"CASE WHEN {unread} THEN NULL ELSE t.content END AS content, "
+                           f"CASE WHEN {unread} THEN NULL ELSE s.metadata END AS session_metadata "
                            "FROM turns t JOIN sessions s ON s.id = t.session_id "
-                           "WHERE t.role IN ('user', 'aura') ORDER BY t.session_id, t.created_at, t.rowid").fetchall()
+                           "WHERE t.role IN ('user', 'aura') ORDER BY t.session_id, t.created_at, t.rowid",
+                           times * 3).fetchall()
     out: list[tuple[str, str, str, float]] = []
     asked: sqlite3.Row | None = None
     for row in rows:
-        at = float(row["created_at"] or 0.0)
-        if any(start <= at < until for start, until in unread):
+        if row["unread"]:
             asked = None
             continue
         if row["role"] == "user":

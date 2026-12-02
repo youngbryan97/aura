@@ -23,12 +23,13 @@ _COGNITIVE_PROVIDER_RECOVERABLE_ERRORS = (
 
 
 class ProxyLLMRouter:
-    """Lightweight router for GUI proxy mode when the model stack lives elsewhere."""
+    """Lightweight router for GUI proxy mode when the model stack lives elsewhere. Nothing here answers, and what it
+    is says so in its status. It said so as her model's answer until 30 November 2026."""
 
     status = "proxy"
 
     async def think(self, *args, **kwargs) -> str:
-        return "LLM unavailable in GUI Proxy Mode"
+        return ""
 
     async def generate(self, *args, **kwargs) -> str:
         return await self.think(*args, **kwargs)
