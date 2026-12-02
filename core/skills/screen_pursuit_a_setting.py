@@ -1,9 +1,9 @@
 """A setting the goal names, set to the number it gives, on a window of labelled controls.
 
 A goal may say how something is to be set as well as what to do: "play a game with the other player's strength set to
-8". Where the window shows numbers beside labels, the label nearest in meaning to the setting the goal names is the one,
-as a person reading the form would take it; where none stands out, her own model is asked which, the labels the only
-answers. A number alone beside its label may be a field: it is pressed, and only where the press put the typing in a
+8". Where the window shows numbers beside labels, which label is the setting the goal names is asked of her whole mind:
+what she remembers set it there before, and the label nearest in meaning, as a person reading the form would take it.
+Her model is not asked: which control to press is not its to say. A number alone beside its label may be a field: it is pressed, and only where the press put the typing in a
 text field, as a person sees a caret come, is everything in it chosen, the goal's number typed over it, and the window
 read again to see the number there. A label whose number is not a field is not taken for the setting again. Several
 numbers beside one label are choices: the one that
