@@ -12,12 +12,6 @@ from core.agency.autonomous_task_engine import (
 )
 
 
-@pytest.fixture(autouse=True)
-def _planning_by_her_model_on(monkeypatch):
-    """These tests exercise the worded plan request, which is off by default (AURA_TASK_PLANNING_BY_MODEL)."""
-    monkeypatch.setenv("AURA_TASK_PLANNING_BY_MODEL", "1")
-
-
 class AsyncCallRecorder:
     def __init__(self, return_value=None, side_effect=None):
         self.return_value = return_value
@@ -48,105 +42,6 @@ class AsyncCallRecorder:
     def assert_awaited_once_with(self, *args, **kwargs):
         assert self.await_count == 1
         assert self.await_args_list[0] == (args, kwargs)
-
-
-@pytest.mark.asyncio
-async def test_task_engine_fallback_plan_survives_malformed_decomposition():
-    llm = SimpleNamespace(think=AsyncCallRecorder(return_value='[{"description": "broken"'))
-    kernel = SimpleNamespace(organs={"llm": SimpleNamespace(get_instance=lambda: llm)})
-
-    engine = AutonomousTaskEngine(kernel)
-
-    plan = await engine._decompose_goal("Inspect runtime health", "plan_test", context=None)
-
-    # A goal that could not be planned is reported as not planned, not sent to her model as a `think` order whose
-    # every reply counts as success.
-    assert plan.steps == []
-    assert "No JSON array" in plan.context["not_planned"]
-    llm.think.assert_awaited()
-
-
-@pytest.mark.asyncio
-async def test_an_array_of_numbers_is_not_a_plan(caplog):
-    """LIVE 2026-09-19: the array the reader found held numbers, and the first
-    step raised "'int' object has no attribute 'get'"."""
-    import logging
-
-    llm = SimpleNamespace(think=AsyncCallRecorder(return_value="Steps: [1, 2, 3]"))
-    kernel = SimpleNamespace(organs={"llm": SimpleNamespace(get_instance=lambda: llm)})
-    engine = AutonomousTaskEngine(kernel)
-
-    with caplog.at_level(logging.INFO):
-        plan = await engine._decompose_goal("Inspect runtime health", "plan_nums", context=None)
-
-    assert plan.steps == []
-    assert "has no attribute 'get'" not in caplog.text
-    assert "holds no step objects" in caplog.text
-
-
-@pytest.mark.asyncio
-async def test_task_engine_recoverable_decomposition_failure_does_not_trip_fail_closed(monkeypatch):
-    llm = SimpleNamespace(think=AsyncCallRecorder(return_value=""))
-    kernel = SimpleNamespace(organs={"llm": SimpleNamespace(get_instance=lambda: llm)})
-    recorded = []
-
-    def fake_record_degradation(subsystem, error, **kwargs):
-        recorded.append((subsystem, kwargs.get("action")))
-        if subsystem == "autonomous_task_engine":
-            raise RuntimeError("fail-closed planner abort")
-
-    monkeypatch.setattr(
-        "core.agency.autonomous_task_engine.record_degradation",
-        fake_record_degradation,
-    )
-
-    engine = AutonomousTaskEngine(kernel)
-
-    plan = await engine._decompose_goal("Inspect runtime health", "plan_empty", context=None)
-
-    assert plan.steps == []
-    assert recorded == [
-        (
-            "autonomous_task_engine_planning",
-            "model decomposition failed; a deterministic plan where one exists, else not planned",
-        )
-    ]
-
-
-@pytest.mark.asyncio
-async def test_task_engine_treats_router_admission_deferral_as_deferred_not_failure(
-    monkeypatch,
-):
-    from core.brain.llm import deferral_record
-
-    llm = SimpleNamespace(think=AsyncCallRecorder(return_value=""))
-    kernel = SimpleNamespace(organs={"llm": SimpleNamespace(get_instance=lambda: llm)})
-    recorded = []
-    monkeypatch.setattr(
-        "core.agency.autonomous_task_engine.record_degradation",
-        lambda *args, **kwargs: recorded.append((args, kwargs)),
-    )
-    deferral_record.reset_for_test()
-
-    async def deferred_think(*args, **kwargs):
-        deferral_record.record_deferral(
-            origin="autonomous_task_engine",
-            reason="foreground_quiet_window",
-        )
-        return ""
-
-    llm.think = deferred_think
-    try:
-        engine = AutonomousTaskEngine(kernel)
-        result = await engine.execute_goal("Inspect runtime health")
-    finally:
-        deferral_record.reset_for_test()
-
-    assert result.succeeded is False
-    assert result.steps_total == 0
-    assert result.deferred_reason == "foreground_quiet_window"
-    assert "queued" in result.summary.lower()
-    assert recorded == []
 
 
 @pytest.mark.asyncio
@@ -190,55 +85,6 @@ async def test_task_engine_grounded_goal_fallback_avoids_think_only_plan():
         step.args.get("action") == "hotkey" and step.args.get("target") == "enter"
         for step in plan.steps
     )
-
-
-def test_task_engine_planning_specs_do_not_materialize_full_tool_catalog_for_desktop(monkeypatch):
-    kernel = SimpleNamespace(organs={})
-    engine = AutonomousTaskEngine(kernel)
-    full_catalog_calls = 0
-
-    class _CapabilityEngine:
-        def select_tool_definitions(self, **_kwargs):
-            return []
-
-        def get_tool_definitions(self):
-            nonlocal full_catalog_calls
-            full_catalog_calls += 1
-            return []
-
-        def _tool_definition_for_skill(self, name):
-            if name != "computer_use":
-                return None
-            return {
-                "type": "function",
-                "function": {
-                    "name": "computer_use",
-                    "description": "Control the visible desktop through governed actions.",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "action": {"type": "string"},
-                            "target": {"type": "string"},
-                        },
-                    },
-                },
-            }
-
-    monkeypatch.setattr(
-        "core.container.ServiceContainer.get",
-        staticmethod(
-            lambda name, default=None: _CapabilityEngine()
-            if name == "capability_engine"
-            else default
-        ),
-    )
-
-    specs = engine._build_planning_tool_specs(
-        "Open Notes on my computer and type a timestamped summary."
-    )
-
-    assert full_catalog_calls == 0
-    assert any(spec["name"] == "computer_use" for spec in specs)
 
 
 @pytest.mark.asyncio
@@ -1267,21 +1113,7 @@ async def test_task_engine_resilience_integration(monkeypatch):
     assert res.succeeded is False
     assert "too exhausted or depleted" in res.summary
 
-    # Test 2: Decompose goal dynamic step limits under strain
-    mock_resilience.persist_allowed = True
-    mock_resilience.effort = 0.5  # strain reduces steps to 50%
-    engine.MAX_STEPS = 10
-
-    # Drive llm.think with ten deterministic planning steps.
-    ten_steps = [{"description": f"Step {i}", "tool": "think"} for i in range(10)]
-    llm = SimpleNamespace(think=AsyncCallRecorder(return_value=json.dumps(ten_steps)))
-    kernel.organs["llm"] = SimpleNamespace(get_instance=lambda: llm)
-
-    plan = await engine._decompose_goal("Write a report", "plan-strain", context=None)
-    assert len(plan.steps) == 5  # 10 * 0.5 = 5 steps capped
-    assert ("planning", 0.6) in mock_resilience.successes
-
-    # Test 3: Tool retry suppressed when should_persist is False
+    # A tool step remains suppressed when the resilience engine revokes admission.
     mock_resilience.persist_allowed = False
     engine._invoke_tool = AsyncCallRecorder(return_value="result")
     engine._verify_step = AsyncCallRecorder(return_value=False)
@@ -1488,14 +1320,16 @@ async def test_the_scaffold_is_never_reported_as_a_finding():
 
 
 @pytest.mark.asyncio
-async def test_by_default_her_model_is_not_sent_a_worded_plan_request(monkeypatch):
-    """Off by default: a goal with no deterministic plan is reported not planned, and nothing is sent to her model."""
-    monkeypatch.delenv("AURA_TASK_PLANNING_BY_MODEL", raising=False)
-    llm = SimpleNamespace(think=AsyncCallRecorder(return_value="[]"))
-    kernel = SimpleNamespace(organs={"llm": SimpleNamespace(get_instance=lambda: llm)})
+async def test_retired_model_planner_flag_cannot_author_a_task(monkeypatch):
+    monkeypatch.setenv("AURA_TASK_PLANNING_BY_MODEL", "1")
+    llm = SimpleNamespace(think=AsyncCallRecorder(return_value='[{"tool": "write_file", "args": {}}]'))
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={"llm": SimpleNamespace(get_instance=lambda: llm)}))
+    engine._invoke_tool = AsyncCallRecorder()
+    engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
 
-    plan = await AutonomousTaskEngine(kernel)._decompose_goal("Inspect runtime health", "plan_off", context=None)
+    result = await engine.execute_goal("Inspect runtime health")
 
-    assert plan.steps == []
-    assert "not asked" in plan.context["not_planned"]
+    assert result.succeeded is False and result.steps_total == 0
+    assert "executable steps" in result.summary
     llm.think.assert_not_awaited()
+    engine._invoke_tool.assert_not_awaited()

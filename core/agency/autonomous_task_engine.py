@@ -15,10 +15,8 @@ from typing import Any
 
 from core.agency.capability_system import get_capability_manager
 from core.agency.safety_registry import get_safety_registry
-from core.brain.llm.deferral_record import take_deferral
 from core.config import config
 from core.conversation.word_markers import names_any
-from core.knowledge.mycelial_graph import get_mycelial
 from core.runtime.errors import record_degradation
 from core.runtime.flags import FlagKind, declare
 from core.runtime.service_access import resolve_orchestrator
@@ -43,16 +41,11 @@ _NOT_AN_ANSWER = "No answer came back; the method for:"
 
 
 
-#: Off: her model is not sent the worded plan request below, which Bryan's rule against prompt engineering forbids; in
-#: her log of 16 to 19 October 2026 it made no plan in 205 tries ("No JSON array in response" 200 times).
 #: A goal she set herself with no deterministic plan is worked by her, a pass at a time, through tool calls offered
 #: to her model as data (core/agency/her_goal_at_work.py) rather than left unplanned.
 HER_GOALS_WORKED_BY_HER = declare("AURA_HER_GOALS_WORKED_BY_HER", kind=FlagKind.BOOL, default=True,
                                   description="Work a goal she set herself through her own tool calls when it has no deterministic plan",
                                   owner="core.agency.autonomous_task_engine")
-PLANNING_BY_MODEL = declare("AURA_TASK_PLANNING_BY_MODEL", kind=FlagKind.BOOL, default=False,
-                            description="Send her model the task engine's worded plan request for goals without a deterministic plan",
-                            owner="core.agency.autonomous_task_engine")
 
 class StepStatus(Enum):
     PENDING = "pending"
@@ -351,9 +344,9 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
     Reliable multi-step autonomous task execution.
 
     Handles:
-      - LLM-based goal decomposition with tool selection
+      - Grounded plan construction and dependency validation
       - Step-level verification (not just "did it run" but "did it succeed")
-      - Retry with alternative approach on failure
+      - Receipt-gated retries after a confirmed pre-dispatch failure
       - Rollback of completed steps on irrecoverable failure
       - Progress reporting via state.cognition.active_goals
       - Parallel execution of independent steps
@@ -426,7 +419,6 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         self._tool_registry: dict[str, Callable] = {}
         self._capability_manager = get_capability_manager()
         self._safety_registry = get_safety_registry()
-        self._mycelial = get_mycelial()
         self._approval_events: dict[str, asyncio.Event] = {}
         self._register_default_tools()
         self._load_persisted_active_plans()
@@ -1248,17 +1240,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         plan_id: str,
         context: dict | None,
     ) -> TaskPlan:
-        """Use LLM to decompose goal into concrete, verifiable steps."""
-        # Dynamically scale plan complexity based on ResilienceEngine fatigue
-        max_steps = self.MAX_STEPS
-        try:
-            from core.container import ServiceContainer
-            resilience = ServiceContainer.get("resilience_engine", default=None)
-            if resilience:
-                effort = resilience.get_effort_modifier()
-                max_steps = max(1, int(self.MAX_STEPS * effort))
-        except (ImportError, AttributeError, KeyError, RuntimeError) as e:
-            logger.debug("Failed to scale MAX_STEPS in _decompose_goal: %s", e)
+        """Use the runtime's plan builders and report where they leave an objective unresolved."""
 
         if self._looks_like_learning_resource_bundle(goal):
             bundle_plan = self._build_learning_resource_plan(goal, plan_id, context)
@@ -1284,233 +1266,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             )
             return cognitive_plan
 
-        if not PLANNING_BY_MODEL.value():
-            return _not_planned(self, goal, plan_id, context, "no deterministic plan, and her model is not asked for one")
-        tool_specs = self._build_planning_tool_specs(goal)
-        tool_catalog = "\n".join(
-            f"- {spec['name']}: {spec['description']}"
-            + (f" Args: {spec['args']}" if spec.get("args") else "")
-            for spec in tool_specs
-        )
-
-        prompt = f"""Decompose this goal into a sequence of concrete steps.
-
-Goal: {goal}
-
-Available tools:
-{tool_catalog}
-
-For each step, provide:
-1. description: What to do (clear, specific)
-2. tool: Which tool to use (must be from the available list)
-3. args: Tool arguments as a JSON object
-4. success_criterion: How to verify this step succeeded
-5. rollback_action: How to undo this step if needed (or null)
-6. depends_on: Array of prior step numbers this step depends on (or [])
-7. parallel_safe: true only for read-only steps that can safely run concurrently
-
-Rules:
-- Maximum {max_steps} steps
-- Each step must be atomic and verifiable
-- Steps should be ordered by dependency
-- Prefer parallel-safe steps when possible
-- Only mark parallel_safe=true for read-only tools such as think, web_search, or read_file
-- For technical remember steps, only set args.verified=true after a live inspection step and list that dependency
-- Reuse the same real tool across multiple steps when needed
-- Use a real executable tool instead of `think` whenever the action can actually be performed
-- For desktop or app goals, break the work into grounded actions such as open, inspect/look, click/focus, type, verify, then summarize
-- Never invent parameter keys; stay inside the listed arguments for the chosen tool
-
-The plan is a JSON array of steps:
-[
-  {{
-    "description": "...",
-    "tool": "...",
-    "args": {{}},
-    "success_criterion": "...",
-    "rollback_action": null,
-    "rollback_args": {{}},
-    "depends_on": [],
-    "parallel_safe": false
-  }}
-]"""
-
-        try:
-            llm = self.kernel.organs["llm"].get_instance()
-            planning_started_at = time.time()
-            raw = await asyncio.wait_for(
-                llm.think(
-                    prompt,
-                    origin="autonomous_task_engine",
-                    is_background=True,
-                    prefer_tier="tertiary",
-                    allow_cloud_fallback=False,
-                    output_shape="json_array",
-                ),
-                timeout=30.0,
-            )
-
-            if not raw:
-                deferral = take_deferral(
-                    origin="autonomous_task_engine",
-                    not_before=planning_started_at,
-                )
-                if deferral is not None:
-                    return TaskPlan(
-                        plan_id=plan_id,
-                        goal=goal,
-                        steps=[],
-                        trace_id="",
-                        context={
-                            **dict(context or {}),
-                            "planning_deferred_reason": str(deferral.reason or "")[:200],
-                            "planning_deferred_at": float(deferral.at),
-                        },
-                    )
-                raise ValueError("LLM returned empty or None response")
-
-            # The plan the model meant to write.
-            #
-            # This took the first "[" and the last "]" and hoped. A thinking
-            # block that mentions a bracket, prose around the JSON, a fenced
-            # block with a comment above it, a trailing comma — each one made
-            # the span wrong rather than absent, so the failure arrived as
-            # "Expecting ',' delimiter" at a column nobody could act on.
-            #
-            # From this planner's own log: 24 empty responses, 15 "No JSON
-            # array in response", and a run of delimiter errors at the same
-            # column. Every one fell through to a single generic step, and 102
-            # of 106 completed plans then read "Success=True (1/1 steps)"
-            # whatever the goal was.
-            #
-            # The runtime's own JSON reader, which already strips markdown,
-            # scans balanced spans and repairs smart quotes and trailing
-            # commas. A third parser here would drift from the two that exist.
-            from core.utils.json_utils import extract_json_list
-
-            steps_data = extract_json_list(raw)
-            if not steps_data:
-                raise ValueError("No JSON array in response")
-            # A step is an object. LIVE 2026-09-19 the array the reader found
-            # held numbers, and the first `s.get` raised "'int' object has no
-            # attribute 'get'", which named neither the plan nor the model.
-            steps_data = [s for s in steps_data if isinstance(s, dict)]
-            if not steps_data:
-                raise ValueError("The JSON array in the response holds no step objects")
-            steps = []
-            for i, s in enumerate(steps_data[: max_steps]):
-                tool_name = s.get("tool", "think")
-                steps.append(
-                    TaskStep(
-                        step_id=f"{plan_id}_s{i}",
-                        description=s.get("description", ""),
-                        tool=tool_name,
-                        args=s.get("args", {}),
-                        success_criterion=s.get(
-                            "success_criterion", "step completes without error"
-                        ),
-                        rollback_action=s.get("rollback_action"),
-                        rollback_args=s.get("rollback_args", {}),
-                        depends_on=self._normalize_depends_on(s.get("depends_on", []), plan_id, i),
-                        parallel_safe=self._coerce_parallel_safe(
-                            tool_name, s.get("parallel_safe", False)
-                        ),
-                    )
-                )
-
-            logger.info("TaskEngine: decomposed into %d steps", len(steps))
-
-            # Audit Fix 4.1: Register Mycelial Edges (Memory -> Skill/Decomposition)
-            if context and context.get("source_memory"):
-                await self._mycelial.add_edge(context["source_memory"], goal[:40])
-
-            # Record planning success to ResilienceEngine
-            try:
-                from core.container import ServiceContainer
-                resilience = ServiceContainer.get("resilience_engine", default=None)
-                if resilience:
-                    resilience.record_success("planning", stakes=0.6)
-            except (ImportError, AttributeError, KeyError, RuntimeError) as res_err:
-                logger.debug("Failed to record planning success: %s", res_err)
-
-            return TaskPlan(
-                plan_id=plan_id, goal=goal, steps=steps, trace_id="", context=dict(context or {})
-            )
-
-        except (
-            json.JSONDecodeError,
-            AttributeError,
-            OSError,
-            ConnectionError,
-            RuntimeError,
-            TimeoutError,
-            TypeError,
-            ValueError,
-        ) as e:
-            # A background call that ran out of time is the model being busy
-            # with something that matters more, which is what a background
-            # call is for. Recorded as a planning failure it fed frustration
-            # from every one: from one boot's log on 2026-09-23, 54 timeouts,
-            # each a warning, a logged error and a failure against her
-            # resilience, for a plan the deterministic fallback then made
-            # anyway. An empty reply is not the same: a deferral is recorded
-            # as one and handled above, so an empty reply without one is the
-            # model answering nothing.
-            busy = isinstance(e, TimeoutError)
-            if busy:
-                logger.info("TaskEngine: planner model busy (%s); planning without it", type(e).__name__)
-            else:
-                self._record_recoverable_decomposition_failure(e)
-                logger.info("TaskEngine: decomposition failed: %s", e)
-
-            # Record planning failure to ResilienceEngine
-            try:
-                from core.container import ServiceContainer
-                resilience = ServiceContainer.get("resilience_engine", default=None)
-                if resilience and not busy:
-                    resilience.record_failure("planning", severity=0.5, stakes=0.6)
-            except (ImportError, AttributeError, KeyError, RuntimeError) as res_err:
-                logger.debug("Failed to record planning failure: %s", res_err)
-
-            return _not_planned(self, goal, plan_id, context, f"{type(e).__name__}: {e}")
-
-
-    @staticmethod
-    def _record_recoverable_decomposition_failure(error: BaseException) -> None:
-        """Record planner model trouble without aborting deterministic fallback planning."""
-
-        try:
-            record_degradation(
-                "autonomous_task_engine_planning",
-                error,
-                # Info: a grounded goal still gets its deterministic plan; any other goal is reported not planned.
-                severity="info",
-                action="model decomposition failed; a deterministic plan where one exists, else not planned",
-            )
-        # not a failure: no service here, so the caller falls back to its own default.
-        except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
-            logger.debug("TaskEngine: recoverable planning degradation record skipped: %s", exc)
-
-    @staticmethod
-    def _summarize_parameter_schema(schema: dict[str, Any]) -> str:
-        if not isinstance(schema, dict):
-            return ""
-        props = schema.get("properties") or {}
-        if not isinstance(props, dict) or not props:
-            return ""
-
-        parts: list[str] = []
-        for name, spec in list(props.items())[:6]:
-            if not isinstance(spec, dict):
-                parts.append(str(name))
-                continue
-            type_name = str(spec.get("type", "any") or "any")
-            desc = str(spec.get("description", "") or "").strip()
-            label = f"{name}:{type_name}"
-            if desc:
-                label += f" ({desc[:80]})"
-            parts.append(label)
-        return "; ".join(parts)
+        return _not_planned(self, goal, plan_id, context, "no grounded executable plan was found")
 
     @staticmethod
     def _looks_like_desktop_goal(goal: str) -> bool:
@@ -1535,137 +1291,6 @@ The plan is a JSON array of steps:
                 "on my screen",
             )
         )
-
-    def _build_planning_tool_specs(self, goal: str) -> list[dict[str, str]]:
-        specs: list[dict[str, str]] = []
-        seen: set[str] = set()
-
-        def _push(name: str, description: str, args: str = "") -> None:
-            tool_name = str(name or "").strip()
-            if not tool_name or tool_name in seen:
-                return
-            seen.add(tool_name)
-            specs.append(
-                {
-                    "name": tool_name,
-                    "description": str(description or "").strip() or "No description provided.",
-                    "args": str(args or "").strip(),
-                }
-            )
-
-        _push(
-            "think", "Reason about the next step or synthesize a grounded summary.", "prompt:string"
-        )
-        _push("web_search", "Search the web for grounded information.", "query:string")
-        _push("run_python", "Execute sandboxed Python code.", "code:string")
-        _push("write_file", "Write content to a file.", "path:string; content:string")
-        _push("read_file", "Read content from a file.", "path:string")
-        _push(
-            "remember",
-            "Store grounded information after verification.",
-            "content:string; verified:boolean; type:string; metadata:object",
-        )
-
-        try:
-            from core.container import ServiceContainer
-
-            cap = ServiceContainer.get("capability_engine", default=None)
-        # not a failure: no service here, so the caller falls back to its own default.
-        except (ImportError, AttributeError, RuntimeError):
-            cap = None
-
-        if cap and hasattr(cap, "get_tool_definitions"):
-            selected_defs = []
-            try:
-                if hasattr(cap, "select_tool_definitions"):
-                    # The capabilities this goal asks for, named.
-                    #
-                    # LIVE, 2026-08-20: "[COST] build_app (cost 3)
-                    # withheld: this turn allows 2." The chat lane already
-                    # exempts a capability the person asked for from the
-                    # metabolic throttle; the engine planning that same
-                    # request did not, so the tool built for the job was
-                    # withheld from the plan that needed it.
-                    requested_for_goal: list[str] = []
-                    try:
-                        from core.phases.response_contract import derive_capability_set
-
-                        requested_for_goal = list(derive_capability_set(goal) or [])
-                    except (ImportError, AttributeError, RuntimeError, TypeError, ValueError):
-                        requested_for_goal = []
-                    selected_defs = list(
-                        cap.select_tool_definitions(
-                            objective=goal,
-                            max_tools=10,
-                            requested=requested_for_goal,
-                        )
-                        or []
-                    )
-                else:
-                    selected_defs = list(cap.get_tool_definitions() or [])
-            except (RuntimeError, AttributeError, TypeError) as exc:
-                record_degradation("autonomous_task_engine", exc)
-                logger.debug("TaskEngine: planning tool selection skipped: %s", exc)
-                selected_defs = []
-
-            if self._looks_like_desktop_goal(goal):
-                for preferred in self.DESKTOP_TOOL_PREFERENCES:
-                    entry = None
-                    if hasattr(cap, "_tool_definition_for_skill"):
-                        try:
-                            entry = cap._tool_definition_for_skill(preferred)
-                        except (RuntimeError, AttributeError, TypeError) as exc:
-                            record_degradation("autonomous_task_engine", exc)
-                            logger.debug(
-                                "TaskEngine: desktop tool definition lookup skipped for %s: %s",
-                                preferred,
-                                exc,
-                            )
-                    if entry and entry not in selected_defs:
-                        selected_defs.append(entry)
-
-            for entry in selected_defs:
-                if not isinstance(entry, dict):
-                    continue
-                fn = entry.get("function", {}) or {}
-                name = str(fn.get("name", "") or "").strip()
-                if not name:
-                    continue
-                _push(
-                    name,
-                    str(fn.get("description", "") or ""),
-                    self._summarize_parameter_schema(fn.get("parameters") or {}),
-                )
-
-        return specs
-
-    def _normalize_depends_on(
-        self, raw_depends_on: Any, plan_id: str, step_index: int
-    ) -> list[str]:
-        dependencies = raw_depends_on if isinstance(raw_depends_on, list) else [raw_depends_on]
-        normalized: list[str] = []
-        for dependency in dependencies:
-            dep_index: int | None = None
-            if isinstance(dependency, int):
-                dep_index = dependency
-            elif isinstance(dependency, str):
-                token = dependency.strip()
-                if token.startswith(f"{plan_id}_s"):
-                    normalized.append(token)
-                    continue
-                if token.isdigit():
-                    dep_index = int(token)
-                elif token.startswith("s") and token[1:].isdigit():
-                    dep_index = int(token[1:])
-            if dep_index is None or dep_index < 0 or dep_index >= step_index:
-                continue
-            dep_id = f"{plan_id}_s{dep_index}"
-            if dep_id not in normalized:
-                normalized.append(dep_id)
-        return normalized
-
-    def _coerce_parallel_safe(self, tool: str, value: Any) -> bool:
-        return bool(value) and str(tool or "") in self.SAFE_PARALLEL_TOOLS
 
     def _can_run_in_parallel(self, step: TaskStep) -> bool:
         return step.parallel_safe and step.tool in self.SAFE_PARALLEL_TOOLS

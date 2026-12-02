@@ -6,7 +6,6 @@ from types import SimpleNamespace
 import pytest
 from pydantic import BaseModel
 
-from core.agency.autonomous_task_engine import AutonomousTaskEngine
 from core.brain.llm.function_calling_adapter import FunctionCallingAdapter
 from core.capability_engine import CapabilityEngine
 from core.kernel.upgrades_10x import GodModeToolPhase
@@ -392,62 +391,6 @@ async def test_godmode_keeps_desktop_objective_out_of_generic_task_verifier(monk
     assert new_state.response_modifiers["desktop_execution_contract"] is True
     assert "matched_skills" not in new_state.response_modifiers
     assert dispatch_attempts == []
-
-
-def test_task_engine_planning_tool_specs_include_relevant_skill_defs(monkeypatch):
-    engine = AutonomousTaskEngine.__new__(AutonomousTaskEngine)
-
-    tool_defs = [
-        {
-            "type": "function",
-            "function": {
-                "name": "computer_use",
-                "description": "Directly control the computer.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "action": {"type": "string", "description": "The computer action"},
-                        "target": {"type": "string", "description": "App name or text"},
-                    },
-                },
-            },
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "sovereign_vision",
-                "description": "Find and click visual UI targets.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "action": {"type": "string"},
-                        "target_desc": {"type": "string"},
-                    },
-                },
-            },
-        },
-    ]
-    cap = SimpleNamespace(
-        select_tool_definitions=lambda objective="", max_tools=10: [tool_defs[0]],
-        get_tool_definitions=lambda: tool_defs,
-        _tool_definition_for_skill=lambda name: next(
-            (d for d in tool_defs if d["function"]["name"] == name), None
-        ),
-    )
-
-    monkeypatch.setattr(
-        "core.container.ServiceContainer.get",
-        staticmethod(lambda name, default=None: cap if name == "capability_engine" else default),
-    )
-
-    specs = engine._build_planning_tool_specs("Open the Notes app on my computer and type a note.")
-    names = [spec["name"] for spec in specs]
-
-    assert "think" in names
-    assert "computer_use" in names
-    assert "sovereign_vision" in names
-    computer_use_spec = next(spec for spec in specs if spec["name"] == "computer_use")
-    assert "action:string" in computer_use_spec["args"]
 
 
 def test_function_calling_adapter_uses_input_model_for_validation():
