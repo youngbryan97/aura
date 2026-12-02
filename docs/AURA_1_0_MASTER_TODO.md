@@ -9463,8 +9463,12 @@ needs her 27B free (her app down, or her app's own influence trials).
     and joins them by two fixed relations at most. The second may not be drawn, which is still to be looked into.
   - It serves strategy, reasoning, what she makes, taste and choosing tools. How her making asks its sources is other
     work.
-  - The task engine verifies effects against recorded execution receipts. It accepts upstream output only into a
-    declared data input from a verified dependency. A retry requires proof that the first request did not dispatch.
+  - The task engine compiles dependencies and declared result bindings before dispatch. It verifies effects against
+    recorded execution receipts. A retry requires evidence the first request did not dispatch. After a restart, a step
+    with an unconfirmed effect stays open for reconciliation. The legacy model-authored planner has been retired.
+  - Kernel dispatch uses the capability registry and native argument paths. An unresolved capability or input stops
+    before dispatch and feeds a turn-bound response. Skills without supported argument binding still need a general
+    native path from an ordinary request. Exact reasoning engines accept typed problems and their supported notation.
   - The natural-language input binder remains an offline experiment. The 32 requests first held out from development
     yielded 11 exact bindings, 18 incomplete and 3 wrong. A rerun after integration changes yielded 9 exact,
     20 incomplete and 3 wrong. A copy request still reversed its paths. The next comparison needs a fresh set and
