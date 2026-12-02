@@ -254,11 +254,18 @@ class WhereThingsLead:
             back = sum(c.get("back", 0) for c in elsewhere)
             return 1.0 + 0.75 * on / (on + back + 1) if on > back else 1.0
         on, back, nothing, moved = (counts.get(k, 0) for k in ("on", "back", "nothing", "moved"))
-        if on > back:
+        if on > back and self._leads_to_play(self.to.get(f"{self._here}|{act}")):
             return 1.0 + 1.5 * on / (on + back + nothing + 1)
         if toward:
             # Everything here has been tried: the way to where something has not been is worth taking.
             return toward
+        if on > back:
+            # It led on, but not to where she has played: below what has not been tried, here or nearest. "What led on
+            # first" is how she goes straight through a game's menus to its play; where nothing leads to play it held
+            # her to one way. On 1 December 2026, in worlds of menus, she took "Help" to a page with only "Back" on it
+            # and took it again for all forty acts she had; and went home, "Library", "Projects", "Export project",
+            # "OK" and home again for three hundred, the rest never tried.
+            return 0.95
         if back > on:
             # What took her back the way she came is not the way on: LIVE 2026-10-07 a level select's corner
             # icon took her to the title three times, and the level beside it was never clicked.
@@ -285,6 +292,22 @@ class WhereThingsLead:
     def untried_on(self, screen: int) -> set[str]:
         """What a screen offered that has not been done there."""
         return {act for act in self.offered.get(screen, ()) if f"{screen}|{act}" not in self.went}
+
+    def _leads_to_play(self, screen: int | None) -> bool:
+        """Whether ``screen`` is where she has played, or leads there by the screens she knows (not back through this
+        one)."""
+        here = self._here
+        if screen is None:
+            return False
+        seen, frontier = {here, screen}, [screen]
+        for _ in range(FURTHEST):
+            if any(one in self.played for one in frontier):
+                return True
+            frontier = [nxt for one in frontier for key, nxt in self.to.items()
+                        if key.split("|", 1)[0] == str(one) and nxt not in seen and not seen.add(nxt)]
+            if not frontier:
+                return False
+        return False
 
     def _toward_the_untried(self, act: str) -> float:
         """Where nothing on this screen is left untried, how much ``act`` leads toward a screen with something untried
@@ -342,6 +365,29 @@ class WhereThingsLead:
             steps += 1
             frontier = [nxt for screen in frontier for key, nxt in self.to.items()
                         if key.split("|", 1)[0] == str(screen) and nxt not in seen and not seen.add(nxt)]
+        return None
+
+    def way_to(self, ends: set[str]) -> list[str] | None:
+        """The acts, in order, from the screen she is on to one of ``ends`` ("screen|act": an act on a screen), by the
+        shortest way the screens she knows allow, that act last; None where none is reached within FURTHEST acts."""
+        here = self._here
+        if here is None:
+            return None
+        paths: dict[int, list[str]] = {here: []}
+        frontier = [here]
+        for _ in range(FURTHEST + 1):
+            for screen in frontier:
+                done = sorted(key for key in ends if key.split("|", 1)[0] == str(screen))
+                if done:
+                    return [*paths[screen], done[0].split("|", 1)[1]]
+            following = []
+            for screen in frontier:
+                for key, nxt in self.to.items():
+                    on, act = key.split("|", 1)
+                    if on == str(screen) and nxt not in paths:
+                        paths[nxt] = [*paths[screen], act]
+                        following.append(nxt)
+            frontier = following
         return None
 
     def what_things_do(self, most: int = 12) -> list[str]:

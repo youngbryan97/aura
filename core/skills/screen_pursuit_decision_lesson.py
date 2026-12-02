@@ -146,10 +146,13 @@ def _the_lesson_first(valued: dict[str, float], leads: Any = None, can_do: Any =
 
 
 def _reaching_what_the_next_step_needs(procedures: list[Any], valued: dict[str, float], leads: Any,
-                                       locks: Any = None) -> dict[str, float]:
+                                       locks: Any = None, end: str = "") -> dict[str, float]:
     """For each procedure whose next step nothing offered does: the acts that get what that step uses, as she has found
-    them, scaled so the surest is one. And for each way that would not open whose want has turned up
-    (core/cognition/locks_she_met.py): the act on it, where it is here, else the acts that lead toward it."""
+    them, scaled so the surest is one. For each way that would not open whose want has turned up
+    (core/cognition/locks_she_met.py): the act on it, where it is here, else the acts that lead toward it. And where
+    her map knows where what she was asked for was seen done (core/agency/a_way_to_an_end.py): the first act of the way
+    there, as surely as a way that opens."""
+    from core.agency.a_way_to_an_end import a_way_to
     from core.agency.what_i_can_do_here import what_is_clicked
 
     toward = getattr(leads, "toward", None)
@@ -164,6 +167,9 @@ def _reaching_what_the_next_step_needs(procedures: list[Any], valued: dict[str, 
         for act, worth in ({move: 2.0 for move in here} if here else toward(lock.at)).items():
             if act in valued:
                 reach[act] = max(reach.get(act, 0.0), worth)
+    way = a_way_to(end, leads) if end and leads is not None else None
+    if way and way[0] in valued:
+        reach[way[0]] = max(reach.get(way[0], 0.0), 2.0)
     for procedure in procedures:
         nxt = procedure.next_step()
         if nxt is None or any(procedure.step_of(move) is nxt for move in valued):

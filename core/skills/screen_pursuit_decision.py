@@ -1405,7 +1405,7 @@ async def decide_the_next_move(
         guide = THE_GUIDE.get()
         procedures = [p for p in (getattr(guide, "rules", None), getattr(guide, "plan", None)) if p is not None]
         reach = _reaching_what_the_next_step_needs(procedures, {option.name: 1.0 for option in available},
-                                                can_do.leads, getattr(guide, "locks", None))
+                                                can_do.leads, getattr(guide, "locks", None), end=goal)
         pending["reaching_moves"] = tuple(reach)
         available = [option for option in available if admissible_step(option.name, reaching=reach, can_do=can_do)]
         ahead = {name: forecast for name, forecast in (ahead or {}).items()
