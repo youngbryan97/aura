@@ -268,24 +268,17 @@ def test_thinking_it_over_makes_her_plan_held_to_her_ways_and_it_is_judged_by_wh
 
     monkeypatch.setattr(ServiceContainer, "get", classmethod(lambda cls, name, default=None: default))
     learned = _forced(monkeypatch, THINK_OVER)
-    read: list[str] = []
+    async def unexpected_model(*args, **kwargs):
+        pytest.fail("Planning already has a grounded offer")
 
-    async def ask_her_model(prompt, schema, max_tokens, *, router=None):
-        read.append(prompt)
-        return schema(after="a won game", steps=["look longer where it is unsteady", "trade when ahead"],
-                      needs=["looking longer"], watch_for=["her judgement falls far"])
-
-    monkeypatch.setattr("core.rebuilding.her_model.ask_her_model", ask_her_model)
-    way = AWay("looking longer", "search deeper", lambda _c: None)
+    monkeypatch.setattr("core.rebuilding.her_model.ask_her_model", unexpected_model)
+    way = AWay("looking longer", "search deeper", lambda _c: None, exact_input=True)
     said: list[str] = []
     paused = asyncio.run(middle.at_a_pause(_pause(offered=(way,)), say=said.append))
     plan = planning.plan_of(TASK)
-    assert paused.plan is plan and plan.needs == ("looking longer",) and plan.steps[0].startswith("look longer")
+    assert paused.plan is plan and plan.needs == ("looking longer",) and plan.steps == ("search deeper",)
     assert said == [plan.says()] and "I expect to turn to looking longer" in said[0]
-    assert "Her ways, and what each is for" in read[0] and "looking longer" in read[0]
-    # Its form is held to her ways: a way she does not have cannot be named.
-    with pytest.raises(ValueError):
-        planning._form(["looking longer"])(needs=["a way she does not have"])
+    assert plan.decision_id and plan.considered == ("looking longer",)
     # Her plan is in what is known of what she could do at the next pause.
     nxt = {o.kind: o for o in middle._options(_pause(offered=(way,)), {}, unlike=False)}
     assert nxt[TURN_TO].known["planned"] == 1.0 and nxt[THINK_OVER].known["has a plan"] == 1.0
@@ -294,7 +287,7 @@ def test_thinking_it_over_makes_her_plan_held_to_her_ways_and_it_is_judged_by_wh
     assert learned[0][0].kind == THINK_OVER and learned[0][1].worth == 1.0 and learned[0][1].got == 1.0
 
 
-def test_what_she_planned_is_heard_by_her_whole_mind_and_her_record_of_what_helped_counts(fresh, monkeypatch) -> None:
+def test_her_plan_does_not_cast_a_second_vote_and_verified_outcomes_count(fresh, monkeypatch) -> None:
     import core.cognition.a_decision_asked_of_her_mind as mind
     import core.cognition.invoking_herself as herself
     from core.cognition.a_decision_asked_of_her_mind import Asked, ask_her_mind
@@ -305,10 +298,10 @@ def test_what_she_planned_is_heard_by_her_whole_mind_and_her_record_of_what_help
     heard = asyncio.run(ask_her_mind(Asked(kind=KIND, options=("way 1", "way 2", "way 3"), key=f"{TASK}|a test",
                                            situation={"task": TASK, "what": "x", "ways": {}}, within_s=1.0,
                                            asks_her_sources=False)))
-    # What her model planned with her and what came of it before are two things, and the second is not hers alone.
+    # The plan records the decision. The task outcome supplies independent feedback.
     said = {a.faculty: a for a in heard.answers}
-    assert said["what she planned"].favours == {"way 1": 0.5} and said["what helped before"].favours == {"way 2": 0.5}
-    assert said["what she planned"].rests_on == {mind.HER_MODEL} and said["what helped before"].rests_on == {mind.WHAT_CAME_OF_IT}
+    assert "what she planned" not in said and said["what helped before"].favours == {"way 2": 0.5}
+    assert said["what helped before"].rests_on == {mind.WHAT_CAME_OF_IT}
     assert planning.helped_before(TASK, ["way 1", "way 2"]) == ["way 2"]
 
 

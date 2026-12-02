@@ -120,8 +120,7 @@ def test_everything_that_answers_by_asking_her_model_says_so():
     # there is one fewer. This asked for at least 16 until two were taken out on 30 November and 1 December 2026.
     assert seen == written > 0
     assert [name for name, (asks, says) in found.items() if asks and not says] == []
-    # This faculty carries the provenance of an earlier reading.
-    assert found["how_she_goes_about_it.planned"] == (False, True)
+    assert "how_she_goes_about_it.planned" not in found
     assert not any(name.startswith("asking_her_sources.") for name in found)
 
 

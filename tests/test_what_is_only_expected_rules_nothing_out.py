@@ -204,13 +204,15 @@ def fresh(tmp_path):
 
 
 def test_her_plan_of_one_project_is_not_her_plan_of_another(fresh, monkeypatch):
-    from core.rebuilding import her_model
+    async def used(_concern):
+        return "done"
 
-    async def reads(facts, form, _tokens):
-        return form(after="the bridge" if "the bridge" in facts else "the clock")
+    async def considered(concern, _offered):
+        way = invoking.AWay("a way", "for it", used)
+        asked = mind.Asked(invoking.KIND, (way.name,))
+        return way, mind.Heard(asked, [], way.name, "")
 
-    monkeypatch.setattr(her_model, "ask_her_model", reads)
-    monkeypatch.setattr(planning, "her_ways", lambda *_: [invoking.AWay("a way", "for it", reads)])
+    monkeypatch.setattr(planning, "considered", considered)
     monkeypatch.setattr(planning, "_publish", lambda plan: None)
     for which in ("the bridge", "the clock"):
         asyncio.run(planning.think_over(Concern(which, "how it stands", "a project", instance=which)))

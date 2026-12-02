@@ -195,7 +195,7 @@ def _options(pause: Pause, state: Mapping[str, float], *, unlike: bool) -> list[
 async def at_a_pause(pause: Pause, *, say: Callable[[str], Any] | None = None) -> Paused:
     """What she does at ``pause``, done within the seconds she can spare there; what came back of it, for the task to
     take up and to say at its next pause what it came to (``came_of_it``)."""
-    from core.agency.as_she_is_now import as_she_is_now, unlike_herself, what_stands_out
+    from core.agency.as_she_is_now import as_she_is_now, unlike_herself
     from core.agency.holding_her_place import (
         HerPlace,
         set_aside_for_later,
@@ -246,7 +246,7 @@ async def at_a_pause(pause: Pause, *, say: Callable[[str], Any] | None = None) -
                 paused.invoked = await _turned_to_herself(pause, left, say)
                 paused.found = getattr(paused.invoked, "found", None)
             elif option.kind == THINK_OVER:
-                paused.plan = await _thought_over(pause, left, what_stands_out(), say)
+                paused.plan = await _thought_over(pause, left, say)
                 _UNTIL_THE_END.setdefault(this, []).append((chosen, option.cost_s, paused.plan is not None))
                 if paused.plan is not None:
                     _PLANNED_AT[this] = _PAUSES[this]
@@ -276,18 +276,17 @@ async def _turned_to_herself(pause: Pause, left: float, say: Callable[[str], Any
                          offered=tuple(pause.offered), say=say)
 
 
-async def _thought_over(pause: Pause, left: float, stands_out: list[tuple[str, float]],
-                        say: Callable[[str], Any] | None) -> Any:
+async def _thought_over(pause: Pause, left: float, say: Callable[[str], Any] | None) -> Any:
     from core.cognition.how_she_goes_about_it import think_over
 
     concern = _thinking_of(pause)
     try:
         return await asyncio.wait_for(think_over(dataclasses.replace(concern, has_s=left), tuple(pause.offered),
-                                                 situation=pause.situation, state=stands_out, say=say), timeout=left)
+                                                 situation=pause.situation, say=say), timeout=left)
     except TimeoutError:
         logger.info("her plan of %s was not made in the %.0f s she could spare", pause.task, left)
         return None
-    # not a failure: her model unable to read it now leaves her plan as it was, and the choice is judged by that.
+    # If the decision cannot be computed now, leave the previous record in place.
     except _RECOVERABLE as exc:
         logger.info("her plan of %s was not made: %s", pause.task, str(exc)[:200])
         return None
