@@ -953,7 +953,7 @@ def test_task_engine_interruption_normalization_is_idempotent_and_bounded():
     assert step.error.count("Interrupted before completion") == 1
 
 
-def test_task_engine_repairs_unary_semantic_tool_contract_from_step_objective():
+def test_task_engine_requires_explicit_query_even_when_step_has_a_description():
     engine = AutonomousTaskEngine.__new__(AutonomousTaskEngine)
 
     async def search(query: str):
@@ -974,8 +974,12 @@ def test_task_engine_repairs_unary_semantic_tool_contract_from_step_objective():
         trace_id="trace",
     )
 
-    assert engine._repair_plan_argument_contracts(plan) == []
-    assert step.args == {"query": step.description}
+    assert engine._plan_argument_errors(plan) == ["research_s0:web_search:query"]
+    assert step.args == {}
+
+    step.args["query"] = "distributed consensus"
+    assert engine._plan_argument_errors(plan) == []
+    assert step.args == {"query": "distributed consensus"}
 
 
 def test_task_engine_does_not_guess_multi_field_effect_contracts():
@@ -994,7 +998,7 @@ def test_task_engine_does_not_guess_multi_field_effect_contracts():
     )
     plan = TaskPlan(plan_id="write", goal="Write a report", steps=[step], trace_id="trace")
 
-    assert engine._repair_plan_argument_contracts(plan) == [
+    assert engine._plan_argument_errors(plan) == [
         "write_s0:write_file:path,content"
     ]
     assert step.args == {}

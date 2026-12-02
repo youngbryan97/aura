@@ -363,9 +363,6 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
     MAX_PARALLEL_STEPS = 4
     MAX_RESULT_CHARS = 1200
     MAX_PERSISTED_ERROR_CHARS = 1200
-    SEMANTIC_OBJECTIVE_PARAMETERS = frozenset(
-        {"query", "prompt", "goal", "objective", "question", "text"}
-    )
     SAFE_PARALLEL_TOOLS = frozenset({"think", "web_search", "read_file"})
     TERMINAL_PLAN_STATUSES = frozenset({"succeeded", "failed", "partial", "rejected"})
     NON_EXECUTING_TOOLS = frozenset({"think"})
@@ -491,33 +488,17 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         ]
 
 
-    def _repair_step_argument_contract(self, step: TaskStep, plan: TaskPlan) -> list[str]:
-        """Bind a missing unary semantic payload or report unsafe omissions.
-
-        The callable signature is the contract. A single missing semantic field
-        can be recovered from the step's explicit objective. Paths,
-        destinations, and multi-field effects are never guessed.
-        """
-        tool_fn = self._tool_registry.get(step.tool)
-        if tool_fn is None:
-            return []
-        required = self._required_callable_parameters(tool_fn)
-        missing = [
-            parameter
-            for parameter in required
-            if not _argument_is_supplied(step.args, parameter.name)
-        ]
-        if len(missing) == 1 and missing[0].name in self.SEMANTIC_OBJECTIVE_PARAMETERS:
-            semantic_payload = str(step.description or plan.goal or "").strip()
-            if semantic_payload:
-                step.args[missing[0].name] = semantic_payload
-                missing = []
-        return [parameter.name for parameter in missing]
-
-    def _repair_plan_argument_contracts(self, plan: TaskPlan) -> list[str]:
+    def _plan_argument_errors(self, plan: TaskPlan) -> list[str]:
+        """Check required inputs of pending steps against registered adapters."""
         errors: list[str] = []
         for step in plan.steps:
-            missing = self._repair_step_argument_contract(step, plan)
+            tool = self._tool_registry.get(step.tool)
+            if tool is None or step.status != StepStatus.PENDING:
+                continue
+            missing = [
+                parameter.name for parameter in self._required_callable_parameters(tool)
+                if not _argument_is_supplied(step.args, parameter.name)
+            ]
             if missing:
                 errors.append(f"{step.step_id or step.tool}:{step.tool}:{','.join(missing)}")
         return errors
@@ -980,7 +961,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 trace_id=trace_id,
             )
 
-        contract_errors = self._repair_plan_argument_contracts(plan)
+        contract_errors = self._plan_argument_errors(plan)
         if contract_errors:
             plan.status = "failed"
             plan.final_result = "invalid_tool_argument_contract"
