@@ -15,9 +15,8 @@ Her model decides none of it. Bryan, 30 November 2026: "it shouldn't be the auth
 consultant, yes. But the entire purpose is for the model to be used as a semantic and vocal organ. Not as the mind."
 What rests on its judgement is heard, put in the stream, and scored by what comes of the decision. What the decision
 comes to is what it would be without any of that (``Answer.decides``): it chooses nothing, rules nothing out, and
-breaks no tie. Until then it was asked wherever the others left a decision open, and what it named was chosen, at the
-most any view can count, since it had no record there. Only what it reads words to mean is weighed, where the options
-are those words (``reads_words``). Nothing of hers is registered so now.
+breaks no tie. That also applies when a faculty labels its model output
+as a reading of language.
 
 The rest is summed, and what is summed is evidence:
 
@@ -59,6 +58,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from functools import lru_cache
+from numbers import Real
 from typing import Any
 
 import numpy as np
@@ -131,7 +131,7 @@ class Answer:
     @property
     def decides(self) -> bool:
         """Whether what it says has a part in what the decision comes to: not where it is her model's judgement."""
-        return HER_MODEL not in self.rests_on or self.reads_words
+        return HER_MODEL not in self.rests_on
 
 
 @dataclass
@@ -160,10 +160,10 @@ def answers(faculty: str, *, kinds: tuple[str, ...] | None = None, costly: bool 
             within_s: float | None = None, rests_on: tuple[str, ...] = (),
             reads_words: bool = False) -> Callable[[Answerer], Answerer]:
     """Register ``faculty`` as one that answers decisions of ``kinds`` (all, where None). ``within_s`` is how long it
-    takes to answer where that is its own, as her model's reading is, and not the asker's to set. ``rests_on`` is what
+    may take within the caller's overall deadline. ``rests_on`` is what
     its view comes from that another faculty's may come from too, and everything that asks her model says so. What says
-    so has no part in what is decided, unless it ``reads_words``: the options are words, and it says what they mean.
-    Each that does is named, with how it is found out, in tests/test_her_model_decides_nothing.py."""
+    so has no part in what is decided. ``reads_words`` records the purpose of
+    a reading in its evidence metadata."""
 
     def register(answerer: Answerer) -> Answerer:
         this = (faculty, frozenset(kinds) if kinds is not None else None)
@@ -293,9 +293,13 @@ async def _one(faculty: str, answerer: Answerer, asked: Asked, within_s: float,
     from core.runtime.errors import record_degradation
 
     try:
-        said = answerer(asked)
-        if inspect.isawaitable(said):
-            said = await asyncio.wait_for(said, timeout=within_s)
+        async with asyncio.timeout(within_s):
+            if inspect.iscoroutinefunction(answerer):
+                said = await answerer(asked)
+            else:
+                said = await asyncio.to_thread(answerer, asked)
+                if inspect.isawaitable(said):
+                    said = await said
     except TimeoutError:
         logger.info("%s gave no answer to %r within %.1f s", faculty, asked.kind, within_s)
         return None
@@ -307,7 +311,10 @@ async def _one(faculty: str, answerer: Answerer, asked: Asked, within_s: float,
         return None
     options = set(asked.options)
     return Answer(faculty=faculty,
-                  favours={o: max(-1.0, min(1.0, float(v))) for o, v in said.favours.items() if o in options},
+                  favours={
+                      o: max(-1.0, min(1.0, float(v))) for o, v in said.favours.items()
+                      if o in options and isinstance(v, Real) and not isinstance(v, bool) and math.isfinite(v)
+                  },
                   rules_out=frozenset(o for o in said.rules_out if o in options), because=said.because,
                   rests_on=rests_on, record=_record_of(faculty, rests_on), reads_words=reads_words)
 
@@ -362,6 +369,18 @@ def _publish(source: str, payload: dict[str, Any], reason: str) -> None:
         return
 
 
+async def _gather_faculties(registered: list, asked: Asked, *, costly: bool, deadline: float) -> list[Answer]:
+    left = deadline - asyncio.get_running_loop().time()
+    if left <= 0:
+        return []
+    return [
+        answer for answer in await asyncio.gather(*(
+            _one(name, answerer, asked, min(left, own) if own is not None else left, rests_on, reads)
+            for name, answerer, is_costly, own, rests_on, reads in registered if is_costly == costly
+        )) if answer is not None
+    ]
+
+
 async def ask_her_mind(asked: Asked) -> Heard:
     """``asked`` put to every faculty that answers its kind: the cheap ones at once, the costly only where they leave it
     open; what they said, weighed by what each has been worth on this kind, and the option it comes to."""
@@ -369,18 +388,14 @@ async def ask_her_mind(asked: Asked) -> Heard:
         registered = [(name, fn, costly, own, _RESTS_ON.get((name, kinds), frozenset()), (name, kinds) in _READS_WORDS)
                       for (name, kinds), (fn, costly, own) in _ANSWERERS.items() if kinds is None or asked.kind in kinds]
     kept = _kept()
-    bound = asked.within_s * _ONE_FACULTY_S
+    deadline = asyncio.get_running_loop().time() + max(0.0, asked.within_s) * _ONE_FACULTY_S
     _publish("a_decision_asked", {"schema": "aura.decision_asked.v1", "kind": asked.kind, "id": asked.id,
                                   "options": list(asked.options)[:20], "key": asked.key},
              f"asked: {asked.kind}")
-    heard = [a for a in await asyncio.gather(*(_one(n, f, asked, own or bound, on, reads)
-                                               for n, f, costly, own, on, reads in registered if not costly)) if a is not None]
+    heard = await _gather_faculties(registered, asked, costly=False, deadline=deadline)
     chosen, why, standing = _weighed(asked, heard, kept)
-    # A costly faculty is asked where the others leave it open, and not where they have ruled every option out:
-    # nothing it says brings back what is ruled out.
     if chosen is None and standing:
-        more = [a for a in await asyncio.gather(*(_one(n, f, asked, own or bound, on, reads)
-                                                  for n, f, costly, own, on, reads in registered if costly)) if a is not None]
+        more = await _gather_faculties(registered, asked, costly=True, deadline=deadline)
         if more:
             heard += more
             chosen, why, standing = _weighed(asked, heard, kept)

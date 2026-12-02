@@ -229,7 +229,8 @@ def test_they_are_among_her_ways_whatever_she_is_doing(monkeypatch):
         offered = {way.name: way.what_for for way in invoking.her_ways(Concern("anything", "a thought", task))}
         assert {"working out mathematics exactly", "checking whether it follows", "solving a game of moves",
                 "counting the ways to make a total", "working out a far term of a sequence", "counting the numbers that fit a rule",
-                "reasoning it through and checking it", "deliberating on it"} <= set(offered)
+                "converting a quantity"} <= set(offered)
+        assert {"reasoning it through and checking it", "deliberating on it"}.isdisjoint(offered)
         assert all(offered.values())
 
 
@@ -362,3 +363,18 @@ def test_what_her_reasoning_says_is_her_models_advice_and_not_something_worked_o
     assert str(came) == "advice from her model: an answer"
     assert made == {"time_budget_s": 9.0, "origin": "invoking_herself", "question": "a question",
                     "context": ["What she is doing: a game"]}
+
+
+@pytest.mark.parametrize(("problem", "engine", "way"), [
+    ({"value": 90, "unit": "km/h", "to": "m/s"}, "quantity", "converting a quantity"),
+    ({"letters": RAIN, "premises": ["r -> w", "r"], "goal": "w"}, "logic", "checking whether it follows"),
+    ({"first_terms": [1, 1], "times_those_before": [1, 1], "wanted": 9}, "sequence", "working out a far term of a sequence"),
+])
+def test_a_native_solver_can_offer_itself_without_a_semantic_router(monkeypatch, problem, engine, way):
+    monkeypatch.setattr(invoking, "_engine", lambda: None)
+    monkeypatch.setattr("core.cognition.evidence_relevance.vectors_if_ready", lambda _texts: [])
+    concern = Concern("Here is the problem", "exact reasoning", problems={engine: problem})
+    chosen, heard = asyncio.run(invoking.considered(concern))
+    assert heard.asked.options == (way,)
+    assert chosen.name == way
+    assert any(a.faculty == "a native solver has the problem" for a in heard.answers)

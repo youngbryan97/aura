@@ -132,14 +132,14 @@ def test_a_costly_faculty_is_not_asked_where_every_option_is_ruled_out(faculties
     assert heard.chosen is None and faculties == []
 
 
-def test_a_faculty_s_own_time_is_kept(faculties) -> None:
+def test_a_facultys_own_budget_cannot_extend_a_decisions_deadline(faculties) -> None:
     @mind.answers("a slow one", kinds=(KIND,), within_s=2.0)
     async def slow(asked):
         await asyncio.sleep(0.3)
         return Answer("a slow one", {"a": 1.0})
 
     heard = asyncio.run(ask_her_mind(Asked(kind=KIND, options=("a", "b"), within_s=0.1)))
-    assert "a slow one" in {a.faculty for a in heard.answers}
+    assert "a slow one" not in {a.faculty for a in heard.answers}
 
 
 def test_a_way_on_that_led_nowhere_is_given_up_across_pursuits(monkeypatch) -> None:
@@ -185,3 +185,43 @@ def test_one_faculty_answers_several_kinds_of_decision_each_its_own_way() -> Non
 
     assert "her sense of what the words mean" in mind.faculties_for(setting.WHICH_CONTROL)
     assert "her sense of what the words mean" in mind.faculties_for(way_on.WAY_ON)
+
+
+def test_malformed_measurements_do_not_count_as_support(faculties):
+    import math
+
+    kind = "malformed measurement fixture"
+
+    @mind.answers("invalid measurements", kinds=(kind,))
+    def invalid(_asked):
+        return Answer("invalid measurements", {"a": math.nan, "b": math.inf, "c": True})
+
+    heard = asyncio.run(ask_her_mind(Asked(kind=kind, options=("a", "b", "c"), asks_her_sources=False)))
+    assert heard.chosen is None and heard.standing == {"a": 0.0, "b": 0.0, "c": 0.0}
+
+
+def test_a_sync_faculty_cannot_stall_other_faculties(faculties):
+    import threading
+
+    released = threading.Event()
+    kind = "independent decision deadline fixture"
+
+    @mind.answers("busy synchronous faculty", kinds=(kind,))
+    def busy(_asked):
+        released.wait(2.0)
+        return Answer("busy synchronous faculty", {"b": 1.0})
+
+    @mind.answers("responsive faculty", kinds=(kind,))
+    async def responsive(_asked):
+        return Answer("responsive faculty", {"a": 1.0})
+
+    async def run():
+        try:
+            return await asyncio.wait_for(
+                ask_her_mind(Asked(kind=kind, options=("a", "b"), within_s=0.05, asks_her_sources=False)),
+                timeout=0.5,
+            )
+        finally:
+            released.set()
+
+    assert asyncio.run(run()).chosen == "a"

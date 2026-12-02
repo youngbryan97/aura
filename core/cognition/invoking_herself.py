@@ -112,6 +112,7 @@ class AWay:
     invoke: Callable[[Concern], Awaitable[Any]]
     in_tasks: frozenset[str] | None = None
     available: Callable[[Concern], bool] | None = None
+    exact_input: bool = False
 
 
 @dataclass
@@ -131,12 +132,12 @@ _WAYS: dict[str, AWay] = {}
 
 
 def a_way_she_can(name: str, what_for: str, *, in_tasks: tuple[str, ...] | None = None,
-                  available: Callable[[Concern], bool] | None = None
+                  available: Callable[[Concern], bool] | None = None, exact_input: bool = False
                   ) -> Callable[[Callable[[Concern], Awaitable[Any]]], Callable[[Concern], Awaitable[Any]]]:
     """Register a way a part of her has of addressing a concern."""
 
     def register(invoke: Callable[[Concern], Awaitable[Any]]) -> Callable[[Concern], Awaitable[Any]]:
-        _WAYS[name] = AWay(name, what_for, invoke, frozenset(in_tasks) if in_tasks is not None else None, available)
+        _WAYS[name] = AWay(name, what_for, invoke, frozenset(in_tasks) if in_tasks is not None else None, available, exact_input)
         return invoke
 
     return register
@@ -492,7 +493,8 @@ def _asked_of(concern: Concern, ways: list[AWay], purposes: Mapping[str, str] | 
                  situation={"task": concern.task, "instance": concern.instance, "concern": concern.kind, "what": concern.what,
                             "to_do": concern.to_do or concern.what,
                             "has_s": concern.has_s, "ways": dict(purposes) if purposes is not None else {w.name: w.what_for for w in ways},
-                            "bound_calls": tuple(w.name for w in ways if w.name in concern.skill_arguments)},
+                            "bound_calls": tuple(w.name for w in ways if w.name in concern.skill_arguments),
+                            "exact_problems": tuple(w.name for w in ways if w.exact_input)},
                  within_s=max(1.0, concern.has_s), asks_her_sources=False)
 
 
@@ -640,6 +642,12 @@ def _register() -> None:
         bound = asked.situation.get("bound_calls") or ()
         return Answer("a call bound by the caller", dict.fromkeys(bound, 1.0),
                       because="validated typed inputs on this step") if bound else None
+
+    @answers("a native solver has the problem", kinds=(KIND,))
+    def native_problem(asked: Any) -> Answer | None:
+        names = asked.situation.get("exact_problems") or ()
+        return Answer("a native solver has the problem", dict.fromkeys(names, 1.0),
+                      because="the request is in this solver's input contract") if names else None
 
     @answers("the time she has", kinds=(KIND,))
     def in_time(asked: Any) -> Answer | None:

@@ -89,13 +89,13 @@ def test_it_is_not_what_breaks_a_tie_or_stops_what_the_rest_came_to(alone):
     assert asyncio.run(mind.ask_her_mind(Asked(KIND, ("a", "b"), asks_her_sources=False))).chosen == "a"
 
 
-def test_what_it_reads_words_to_mean_is_weighed_and_only_while_it_is_registered_as_that(alone):
+def test_a_semantic_label_does_not_allow_a_model_vote(alone):
     def reads(**how):
         answers("her model", kinds=(KIND,), rests_on=(HER_MODEL,), **how)(lambda asked: Answer("her model", {"a": 1.0}, reads_words=True))
         return asyncio.run(mind.ask_her_mind(Asked(KIND, ("a", "b"), asks_her_sources=False))).chosen
 
     assert reads() is None, "an answer cannot say it of itself"
-    assert reads(reads_words=True) == "a"
+    assert reads(reads_words=True) is None
     assert reads() is None
 
 

@@ -5,16 +5,15 @@ registered at all, so nothing she was doing could turn to her exact reasoning, o
 hard questions, unless a skill happened to use it. Bryan: "any intellectual thinking and pursuits should also be able
 to invoke anything".
 
-Each way says what it is for, and which she turns to is a decision of her whole mind. There are two sorts:
+Each way reports when it can read the problem. The whole mind weighs the available ways.
 
 - Exact ones. An engine works the problem out, in a process of its own (core/cognition/worked_apart.py), and says what
   it was asked, so a problem put to it wrongly can be seen to be. What theory settles is not counted case by case,
   except to check that the two agree (core/reasoning/counting.py, core/reasoning/pile_games.py). Engines take structured
   problems supplied by the caller. Mathematics and grids can also read inputs in their own notation. All numeric
   bounds, premises, variables, and operations come from those inputs.
-- Her model as a consultant, taken further than one answer: several lines checked against each other, or the question
-  sharpened first. What it says comes back as advice (``Advised``), never as something worked out. Bryan: "the model
-  should be a consultant ... but if something can be exact and general and reliable, we should build that".
+The explicit consultation APIs return ``Advised``. They are kept outside
+the registry of executable reasoning methods.
 
 Left out:
 
@@ -30,7 +29,7 @@ Running code and designing physical things are skills she has, and are turned to
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -159,70 +158,85 @@ def _written_as_mathematics(text: str) -> dict[str, Any] | None:
     return None
 
 
-async def _put_to(engine: str, form: type[Form], concern: Concern) -> Worked | None:
-    """Check the caller's typed problem, or read the engine's native notation."""
+def _problem(engine: str, form: type[Form], concern: Concern) -> dict[str, Any] | None:
     given: Mapping[str, Any] | None = concern.problems.get(engine)
     if given is None and engine == "mathematics":
-        given = await asyncio.to_thread(_written_as_mathematics, concern.what.strip())
+        given = _written_as_mathematics(concern.what.strip())
     if given is None:
         return None
     try:
-        problem = form.model_validate(given)
+        return form.model_validate(given).model_dump()
     except ValidationError:
         return None
-    return await worked_apart(engine, problem.model_dump(), within_s=concern.has_s)
 
 
-async def _as_it_is(engine: str, concern: Concern) -> Worked | None:
-    """What she is thinking about, given to an engine that reads it as it is."""
-    return await worked_apart(engine, {"text": concern.what}, within_s=concern.has_s)
+async def _put_to(engine: str, form: type[Form], concern: Concern) -> Worked | None:
+    given = await asyncio.to_thread(_problem, engine, form, concern)
+    if given is None:
+        return None
+    return await worked_apart(engine, given, within_s=concern.has_s)
 
 
-@a_way_she_can("working out mathematics exactly",
+def _exact_way(engine: str, form: type[Form], name: str, purpose: str) -> Callable:
+    return a_way_she_can(name, purpose, exact_input=True,
+                         available=lambda concern: _problem(engine, form, concern) is not None)
+
+
+def _grid_available(concern: Concern) -> bool:
+    from core.reasoning.grid_puzzles import parse_grid_puzzle
+
+    return parse_grid_puzzle(concern.what) is not None
+
+
+@_exact_way("mathematics", _Mathematics, "working out mathematics exactly",
                "works out an expression exactly, solves an equation, simplifies, differentiates, integrates, or finds what a long sum comes to by a formula")
 async def mathematics(concern: Concern) -> Worked | None:
     return await _put_to("mathematics", _Mathematics, concern)
 
 
-@a_way_she_can("proving an inequality", "proves whether a limit or bound on quantities follows from other limits on them")
+@_exact_way("inequalities", _Inequalities, "proving an inequality", "proves whether a limit or bound on quantities follows from other limits on them")
 async def inequalities(concern: Concern) -> Worked | None:
     return await _put_to("inequalities", _Inequalities, concern)
 
 
-@a_way_she_can("checking whether it follows",
+@_exact_way("logic", _Logic, "checking whether it follows",
                "checks whether the conclusion of an argument follows from its reasons, and where it does not, finds a case that shows it")
 async def logic(concern: Concern) -> Worked | None:
     return await _put_to("logic", _Logic, concern)
 
 
-@a_way_she_can("checking that claims hold together", "finds whether several claims or beliefs contradict one another")
+@_exact_way("together", _Together, "checking that claims hold together", "finds whether several claims or beliefs contradict one another")
 async def together(concern: Concern) -> Worked | None:
     return await _put_to("together", _Together, concern)
 
 
-@a_way_she_can("working out what fits every rule",
+@_exact_way("arrangement", _Arrangement, "working out what fits every rule",
                "works out an arrangement, schedule, seating or assignment that keeps a set of rules, and says whether it is the only one or none does")
 async def arrangement(concern: Concern) -> Worked | None:
     return await _put_to("arrangement", _Arrangement, concern)
 
 
-@a_way_she_can("filling in a grid puzzle", "solves a number grid with blanks, such as a Sudoku, and says whether its answer is the only one")
+@a_way_she_can("filling in a grid puzzle", "solves a number grid with blanks, such as a Sudoku, and says whether its answer is the only one",
+               available=_grid_available, exact_input=True)
 async def grid(concern: Concern) -> Worked | None:
-    return await _as_it_is("grid", concern)
+    if not await asyncio.to_thread(_grid_available, concern):
+        return None
+    return await worked_apart("grid", {"text": concern.what}, within_s=concern.has_s)
 
 
-@a_way_she_can("working out how sure a result is", "works out how uncertain a result is from how uncertain each measurement in it is, and which matters most")
+@_exact_way("how sure", _HowSure, "working out how sure a result is", "works out how uncertain a result is from how uncertain each measurement in it is, and which matters most")
 async def how_sure(concern: Concern) -> Worked | None:
     return await _put_to("how sure", _HowSure, concern)
 
 
-@a_way_she_can("converting a quantity", "converts a physical quantity from one unit to another, and says where the two measure different things")
+@_exact_way("quantity", _Quantity, "converting a quantity", "converts a physical quantity from one unit to another, and says where the two measure different things")
 async def quantity(concern: Concern) -> Worked | None:
     return await _put_to("quantity", _Quantity, concern)
 
 
 @a_way_she_can("solving a game of moves",
-               "works out who wins a game two players take turns at, from its rules, and how, or that neither can force a win")
+               "works out who wins a game two players take turns at, from its rules, and how, or that neither can force a win",
+               available=lambda concern: "game" in concern.problems, exact_input=True)
 async def game(concern: Concern) -> Worked | None:
     """A game given in the engine's form, worked out; nothing where none is given. Its rules are never written by her
     model: a game she is playing holds its own rules, as she learned them, and its own exact solver for what is small
@@ -234,19 +248,19 @@ async def game(concern: Concern) -> Worked | None:
     return await worked_apart("game", given, within_s=concern.has_s)
 
 
-@a_way_she_can("counting the ways to make a total",
+@_exact_way("total", _Total, "counting the ways to make a total",
                "counts the ways to make a total from pieces of given sizes, however large it is, without going through them")
 async def total(concern: Concern) -> Worked | None:
     return await _put_to("total", _Total, concern)
 
 
-@a_way_she_can("working out a far term of a sequence",
+@_exact_way("sequence", _Sequence, "working out a far term of a sequence",
                "works out any term, however far on, or its last digits, where each term follows from the few before it")
 async def sequence(concern: Concern) -> Worked | None:
     return await _put_to("sequence", _Sequence, concern)
 
 
-@a_way_she_can("counting the numbers that fit a rule",
+@_exact_way("how many", _HowMany, "counting the numbers that fit a rule",
                "counts the whole numbers in a range, however long, that fit a rule, such as being divisible by one number and not by another")
 async def how_many(concern: Concern) -> Worked | None:
     return await _put_to("how many", _HowMany, concern)
@@ -262,7 +276,6 @@ class Advised:
         return f"advice from her model: {self.says}"
 
 
-@a_way_she_can("reasoning it through and checking it", "thinks a hard question through several ways and keeps the answer that stands up to checking")
 async def reasoned_through(concern: Concern) -> Advised:
     from core.agency.her_reasoning import her_reasoning
 
@@ -270,7 +283,6 @@ async def reasoned_through(concern: Concern) -> Advised:
     return Advised(await think(concern.what, [f"What she is doing: {concern.task}"]))
 
 
-@a_way_she_can("deliberating on it", "works out what a deep or unclear question is really asking, then thinks it through slowly")
 async def deliberated(concern: Concern) -> Advised | None:
     from core.brain.deep_deliberation import get_deep_deliberation
 
