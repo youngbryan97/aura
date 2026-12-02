@@ -124,7 +124,9 @@ def _engine(monkeypatch, **skills):
 
     engine = Engine()
     engine.skills = {name: SimpleNamespace(description=f"what {name} is for", enabled=True, effect_scope=scope, input_model=None,
-                                           instance=None, skill_class=target, module_path="", class_name="")
+                                          instance=None, skill_class=target, module_path="", class_name="",
+                                          declares_its_arguments=True,
+                                          schema_def={"type": "object", "properties": {}, "additionalProperties": False})
                      for name, (scope, target) in skills.items()}
     monkeypatch.setattr(invoking, "_engine", lambda: engine)
     return engine, used
