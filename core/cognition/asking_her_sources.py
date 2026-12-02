@@ -46,6 +46,7 @@ SOURCES = (WEB, LIBRARY, MEMORY)
 WITHIN_S = {MEMORY: 10.0, LIBRARY: 10.0, WEB: 90.0}
 #: Answers of a source kept for a question, and how much of each is read.
 OF_EACH, AN_ANSWER = 2, 600
+_SOURCE_SCHEMA = "aura.source_lookup.v2"
 
 
 @dataclass(frozen=True)
@@ -102,9 +103,14 @@ def told_about(
     for row in _recalled().get("questions") or []:
         if not isinstance(row, dict):
             continue
+        scoped_memory = row.get("schema") == _SOURCE_SCHEMA
         evidence = [told for told in row.get("told") or [] if isinstance(told, dict)
-                    and told.get("source") in requested and told.get("words")]
-        if not evidence or (require_coverage and not requested.issubset(row.get("sources") or ())):
+                    and told.get("source") in requested and told.get("words")
+                    and (told["source"] != MEMORY or scoped_memory)]
+        coverage = set(row.get("sources") or ())
+        if not scoped_memory:
+            coverage.discard(MEMORY)
+        if not evidence or (require_coverage and not requested.issubset(coverage)):
             continue
         kept.append({"question": row.get("question"), "told": evidence})
     if not kept:
@@ -157,7 +163,7 @@ CHECKED, THROWN_OUT, UNCHECKED = "checked", "thrown out", "unchecked"
 async def consulted(question: str, *, knowing: str = "", told: Sequence[Told] = ()) -> tuple[str, str]:
     """Her own model, asked last and as a consultant: after her sources, and after what can be worked out or answered by
     her whole mind, which the caller has asked first. One small question, with what she knows and what her sources
-    said, for one sentence. What it says is held against each source by an inference model
+    said, for one sentence. What it says is compared with web and library evidence by an inference model
     (core/epistemics/what_her_record_refutes.py reading_of): a source that contradicts it throws it out; one that entails
     it checks it; else it stays unchecked, something she thinks may be so and has not checked. Never the deciding word:
     (what it said, which of the three), ("", THROWN_OUT) where it said nothing or was thrown out.
@@ -167,14 +173,14 @@ async def consulted(question: str, *, knowing: str = "", told: Sequence[Told] = 
     from core.epistemics.what_her_record_refutes import reading_of
     from core.rebuilding.her_model import ask_her_model
 
-    sources = [t for t in told if t.source != MODEL and str(t.words).strip()]
+    sources = [t for t in told if t.source in SOURCES and str(t.words).strip()]
     context = "\n".join(f"{t.source} says: {_short(t.words, 300)}" for t in sources)
     prompt = "\n".join(p for p in (knowing.strip(), context, f"Question: {question}") if p)
     said = await ask_her_model(prompt, _OneAnswer, 120)
     answer = " ".join(str(getattr(said, "answer", "") or "").split()) if said is not None else ""
     if not answer:
         return "", THROWN_OUT
-    readings = [await asyncio.to_thread(reading_of, t.words, answer) for t in sources]
+    readings = [await asyncio.to_thread(reading_of, t.words, answer) for t in sources if t.source in (WEB, LIBRARY)]
     if "contradiction" in readings:
         logger.info("her model's answer to %r was thrown out: a source says otherwise", question[:120])
         return "", THROWN_OUT
@@ -185,11 +191,11 @@ async def _her_memories(question: str, about: str) -> list[Told]:
     from core.container import ServiceContainer
 
     facade = ServiceContainer.get("memory_facade", default=None)
-    find = getattr(facade, "search_by_entity_mention", None)
+    find = getattr(facade, "search", None)
     if not callable(find):
         return []
-    found = await find(question, limit=OF_EACH)
-    return [Told(question, MEMORY, "what she remembers", _short(str(one.get("content") or "")), time.time())
+    found = await find(question, limit=OF_EACH, shared_only=True)
+    return [Told(question, MEMORY, str(one.get("id") or "shared recall"), _short(str(one.get("content") or "")), time.time())
             for one in found or () if isinstance(one, dict) and str(one.get("content") or "").strip()]
 
 
@@ -238,7 +244,7 @@ async def asked(question: str, *, about: str = "", sources: Sequence[str] = SOUR
         questions = [row for row in record.get("questions") or []
                      if isinstance(row, dict) and (row.get("question"), row.get("sources")) != (question, list(selected))]
         return {**record, "questions": [*questions, {
-            "question": question, "sources": list(selected), "told": [asdict(t) for t in told],
+            "schema": _SOURCE_SCHEMA, "question": question, "sources": list(selected), "told": [asdict(t) for t in told],
         }]}
 
     _kept(keep)
@@ -256,7 +262,7 @@ def _identity(asked: Asked) -> str:
     return f"{asked.kind}|{where}"
 
 
-_CONTEXT_SCHEMA = "aura.decision_context.v1"
+_CONTEXT_SCHEMA = "aura.decision_context.v2"
 # Retry empty lookups later so an unavailable source cannot monopolize the background lane.
 _EMPTY_RETRY_S = 300.0
 

@@ -82,6 +82,30 @@ def test_historical_model_words_are_excluded_from_retrieval(her_sources) -> None
     assert [t.source for t in asyncio.run(asked(question))] == [WEB, LIBRARY, MEMORY]
 
 
+def test_unscoped_historical_memory_is_refreshed_through_shared_recall(her_sources, monkeypatch) -> None:
+    from core.container import ServiceContainer
+    from types import SimpleNamespace
+
+    question = "What grows in a salt marsh?"
+    sources._kept(lambda record: {**record, "questions": [{
+        "question": question, "sources": [MEMORY],
+        "told": [{"question": question, "source": MEMORY, "where": "memory", "words": "Private", "at": 0.0}],
+    }]})
+    assert told_about(question, sources=(MEMORY,)) == []
+
+    async def search(query, *, limit, shared_only):
+        assert query == question and limit == sources.OF_EACH and shared_only is True
+        return [{"id": "marsh", "content": "Salt marshes can support cordgrass."}]
+
+    monkeypatch.delitem(sources._ASKS, MEMORY)
+    monkeypatch.setattr(ServiceContainer, "get", classmethod(
+        lambda cls, name, default=None: SimpleNamespace(search=search) if name == "memory_facade" else default,
+    ))
+    evidence = asyncio.run(asked(question, sources=(MEMORY,)))
+    assert [row.where for row in evidence] == ["marsh"]
+    assert told_about(question, sources=(MEMORY,)) == evidence
+
+
 def test_a_question_asked_in_other_words_is_found_by_meaning_or_not_at_all(monkeypatch) -> None:
     """Found again by her encoder's nearest kept question where it stands out from the rest, never by shared words."""
     import numpy as np

@@ -330,12 +330,13 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         *,
         principal_id: str,
         principal_surface: str,
+        shared_only: bool = False,
     ) -> bool:
         """Keep personal recall inside its authenticated relational boundary."""
 
         principal = " ".join(str(principal_id or "").strip().split())[:160]
         surface = str(principal_surface or "").strip().casefold()[:32]
-        if not principal or not surface:
+        if not shared_only and (not principal or not surface):
             return True
 
         record_principal = " ".join(
@@ -360,6 +361,8 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         )
         if not personal:
             return True
+        if shared_only:
+            return False
 
         record_surface = str(
             metadata.get("principal_surface") or ""
@@ -1184,11 +1187,12 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         top_k: int | None = None,
         principal_id: str = "",
         principal_surface: str = "",
+        shared_only: bool = False,
         **_: Any,
     ) -> list[Any]:
-        """Search across all memory systems for relevance."""
+        """Search memory systems with the caller's personal-recall boundary."""
         limit = self._normalize_search_limit(limit, top_k=top_k)
-        scoped = bool(principal_id and principal_surface)
+        scoped = shared_only or bool(principal_id and principal_surface)
         # Backends rank before the principal boundary can discard foreign
         # personal records. Overfetch within a fixed cap so another principal's
         # high-scoring history cannot starve the caller's own lower-ranked
@@ -1214,6 +1218,7 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
                 self._safe_metadata(normalized.get("metadata")),
                 principal_id=principal_id,
                 principal_surface=principal_surface,
+                shared_only=shared_only,
             ):
                 return
             key = f"{normalized.get('id', '')}::{normalized['content']}".lower()

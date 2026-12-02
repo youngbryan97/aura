@@ -47,6 +47,15 @@ def test_what_her_sources_make_of_its_answer_is_what_it_comes_to(monkeypatch, re
     assert said == came_to and (answer == "") == (came_to == sources.THROWN_OUT)
 
 
+def test_a_memory_echo_can_inform_consultation_without_corroborating_it(monkeypatch):
+    answer = "You land the craft on the pad."
+    _model_says(monkeypatch, answer)
+    _reads(monkeypatch, "entailment")
+    echo = sources.Told("Lander", sources.MEMORY, "previous answer", answer, 0.0)
+
+    assert asyncio.run(sources.consulted("What is it for?", told=[echo])) == (answer, sources.UNCHECKED)
+
+
 def test_with_nothing_to_check_it_by_its_answer_is_unchecked_and_a_blank_one_is_nothing(monkeypatch):
     _model_says(monkeypatch, "You land the craft on the pad.")
     _reads(monkeypatch, "contradiction")                                # there is no source for it to contradict

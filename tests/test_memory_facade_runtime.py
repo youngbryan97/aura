@@ -209,6 +209,9 @@ async def test_memory_facade_scopes_personal_recall_but_keeps_general_knowledge(
         principal_surface="owner",
     )
     assert {item["id"] for item in owner} == {"general", "owner", "legacy"}
+    shared = await facade.search("conversation", limit=10, shared_only=True)
+    assert {item["id"] for item in shared} == {"general"}
+
 
 
 @pytest.mark.asyncio
