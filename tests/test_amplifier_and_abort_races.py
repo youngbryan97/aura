@@ -47,15 +47,29 @@ class TestTheCriticIsInternal:
         src = inspect.getsource(reasoning_strategies)
         assert 'critique_kwargs["bypass_critique"] = True' in src
 
-    def test_a_confirming_critique_still_returns_the_original(self):
-        """The live text — the critic confirming — must keep the draft."""
-        from core.brain import reasoning_strategies
+    def test_a_confirming_critique_still_returns_the_original(self, monkeypatch):
+        """The live text, the critic confirming, keeps the draft: a confirmation is no correction her truth engines can
+        check, so her revision gate keeps the answer in hand (core/brain/reasoning_revision_gate.py). A list of phrases
+        of confirmation decided it until 2 December 2026."""
+        import asyncio
+        from types import SimpleNamespace
 
-        src = inspect.getsource(reasoning_strategies)
-        assert '"100% correct"' in src and '"is correct"' in src, (
-            "confirmation phrases are how a clean critique returns the draft"
-        )
+        import core.brain.verifiers.registry as registry
+        from core.brain.reasoning_strategies import ReasoningStrategies
+        from core.brain.verifiers.base import VerificationResult
 
+        async def verify(candidate, *, task_type=None, context=None):
+            return VerificationResult(domain="math", ok=True, checked=False, engine="math")
+
+        monkeypatch.setattr(registry, "get_verifier_registry", lambda: SimpleNamespace(
+            select=lambda kind: [SimpleNamespace(name="math"), SimpleNamespace(name="logic")], verify=verify))
+
+        async def generate(_prompt, **_kwargs):
+            return "The proposed answer is 100% correct."
+
+        strategies = ReasoningStrategies(generate)
+        strategies._is_logical_check = lambda query: True
+        assert asyncio.run(strategies._self_critique("What is 6 times 7?", "42")) == "42"
 
 class TestALostAbortRaceIsNotDamage:
     @pytest.fixture()

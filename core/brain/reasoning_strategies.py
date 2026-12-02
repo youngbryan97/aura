@@ -670,28 +670,32 @@ class ReasoningStrategies:
         )
 
     async def _self_critique(self, query: str, response: str, **kwargs) -> str:
-        """Self-critique layer to ensure logical correctness."""
+        """A second reading of a logical answer: her model writes a critique, and a corrected answer where it finds a
+        mistake. Whether the correction replaces the answer is her revision gate's (core/brain/reasoning_revision_gate.py),
+        on what her truth engines for the question's kind check of each (core/brain/verifiers): a correction no engine of
+        that kind can check does not replace an answer, since the always-on logic engine finding no non-sequitur is no
+        evidence the correction is right. Her model's critique replaced the answer itself until 2 December 2026, whenever
+        it did not say a phrase of confirmation, and its prompt carried the answers to particular trick questions."""
         if not self._is_logical_check(query):
             return response
-            
+        from core.brain.reasoning_task_kinds import classify_task_type
+        from core.brain.verifiers.registry import get_verifier_registry
+
+        kind = classify_task_type(query)
+        registry = get_verifier_registry()
+        if all(getattr(v, "name", "") == "logic" for v in registry.select(kind)):
+            return response
+
         critique_prompt = (
-            f"You are Aura's internal reasoning critic. Analyze the following question and proposed answer "
-            f"for any hidden trick questions, logical fallacies, math mistakes, programming reference/mutability bugs, or physical impossibilities.\n\n"
-            f"Pay special attention to:\n"
-            f"- Python list slicing (e.g., `y = x[1:4]` creates a NEW copy list in Python; modifying `y[0]` does NOT affect `x`!)\n"
-            f"- Python dictionary key collision (e.g., `1 == 1.0` and `hash(1) == hash(1.0)`, so keys `1` and `1.0` are identical and overwrite each other!)\n"
-            f"- Late binding closures in loops (e.g., `funcs = [lambda: i for i in range(3)]` will all return `2` when called after the loop finishes!)\n"
-            f"- Shared list references (e.g., `a = [[]] * 3` creates three references to the SAME list, so appending to one affects all!)\n"
-            f"- Electric trains do not produce smoke.\n"
-            f"- Balance scale weighings w must satisfy 3^w >= N to guarantee finding a counterfeit coin among N coins.\n"
-            f"- Combining haystacks merges them into a single haystack.\n\n"
+            f"Read the question and the proposed answer below for mistakes of reasoning, of arithmetic, of how code "
+            f"behaves, or of what is physically possible.\n\n"
             f"Question: {query}\n"
             f"Proposed Answer:\n{response}\n\n"
-            f"If the proposed answer is 100% correct, reply with ONLY the proposed answer text. "
+            f"If the proposed answer is right, reply with ONLY the proposed answer text. "
             f"If there is a mistake, explain the correction step-by-step and place your corrected final answer "
             f"strictly inside <answer>...</answer> tags."
         )
-        
+
         # Prevent infinite recursion by passing bypass_critique=True
         # Use the highly capable and already resident PRIMARY (Cortex 32B) tier to prevent OOM/timeouts on local 72B loading.
         # Set reasoning_timeout_s = 90.0 to guarantee critique finishes or falls back fast without timing out the outer AGI task.
@@ -718,20 +722,20 @@ class ReasoningStrategies:
         critique_kwargs["reasoning_timeout_s"] = 90.0
         
         critique_result = await self._generate_text(critique_prompt, **critique_kwargs)
-        if critique_result and len(critique_result.strip()) > 0:
-            # If the critic just confirms correctness or doesn't provide a corrected tag when the original had one, keep the original
-            lower_critique = critique_result.lower()
-            confirm_phrases = (
-                "100% correct", "is correct", "proposed answer is correct",
-                "no corrections", "no correction", "looks correct",
-                "answer is correct", "answer looks correct", "is accurate",
-                "correct.", "correct:", "proposed answer is accurate"
-            )
-            if any(phrase in lower_critique for phrase in confirm_phrases):
-                return response
-            if "<answer>" in response.lower() and "<answer>" not in critique_result.lower():
-                return response
-            return self._deliverable_critique_text(response, critique_result)
+        if not critique_result or not critique_result.strip():
+            return response
+        challenger = self._deliverable_critique_text(response, critique_result)
+        if not challenger.strip() or challenger.strip() == response.strip():
+            return response
+        from core.brain.reasoning_revision_gate import RevisionVerdict, decide_revision
+
+        context = {"question": query, "read_only_evaluation": True}
+        incumbent = await registry.verify(response, task_type=kind, context=context)
+        proposed = await registry.verify(challenger, task_type=kind, context=context)
+        decision = decide_revision(incumbent, proposed)
+        if decision.verdict is RevisionVerdict.ACCEPT_CHALLENGER:
+            return challenger
+        logger.info("a critique's correction was not taken: %s", decision.reason)
         return response
 
     @staticmethod
