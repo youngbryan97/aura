@@ -8779,6 +8779,99 @@ async def test_api_chat_desktop_surface_outer_timeout_refuses_direct_gate_fallba
 
 
 @pytest.mark.asyncio
+async def test_desktop_reply_recovery_reuses_the_admitted_turn_evidence(monkeypatch):
+    from interface import server as server_module
+    from interface.routes import chat as chat_routes
+
+    question = "What did your sources support about the schedule?"
+    prepared_question = f"{question}\nThe source text is bound to this turn."
+    prior_answer = {"turn_id": "earlier-delivered-turn"}
+    completed_search = {"ok": True, "result": {"results": [{"url": "https://example.test/schedule"}]}}
+    calls = []
+    searches = []
+    recovered_exchanges = []
+    one_use_handle = "1" * 32
+
+    async def _prepared_world_read(*_args, **_kwargs):
+        searches.append(True)
+        return completed_search, prepared_question
+
+    async def _previous_answer(*_args, **_kwargs):
+        return prior_answer
+
+    async def _think(objective, **kwargs):
+        calls.append((objective, kwargs))
+        if len(calls) == 1:
+            return None
+        kwargs["turn_trace"].update({
+            "engine_think_invoked": True,
+            "cognitive_engine_reply_accepted": True,
+            "live_mind_context_present": True,
+            "live_mind_snapshot_present": True,
+            "live_mind_snapshot_ready": True,
+            "live_mind_required_subsystems_ok": True,
+            "response_path": "cognitive_engine",
+            **_bound_live_mind_controls_trace(),
+        })
+        return "The published schedule gives Tuesday as the next date."
+
+    async def _record(*_args, **_kwargs):
+        return None
+
+    async def _log_recovered(*_args, **kwargs):
+        recovered_exchanges.append(kwargs["exchange_metadata"])
+
+    async def _unexpected_fallback(*_args, **_kwargs):
+        pytest.fail("the admitted recovery should deliver through the cognitive engine")
+
+    patch_chat_lane(monkeypatch, "_restore_owner_session_from_request", lambda *_args, **_kwargs: None)
+    patch_chat_lane(monkeypatch, "_notify_user_spoke", lambda *_args, **_kwargs: None)
+    patch_chat_lane(monkeypatch, "_run_cognitive_engine_chat_turn", _think)
+    patch_chat_lane(monkeypatch, "_what_the_world_says_for_the_turn", _prepared_world_read)
+    patch_chat_lane(monkeypatch, "_resolve_prior_answer_provenance", _previous_answer)
+    patch_chat_lane(monkeypatch, "_take_conversation_resume_handle", lambda: one_use_handle)
+    patch_chat_lane(monkeypatch, "_desktop_required_cognitive_budget",
+                    lambda **_kwargs: chat_routes._DESKTOP_COGNITIVE_MIN_REQUIRED_BUDGET_S + 1)
+    patch_chat_lane(monkeypatch, "_required_foreground_memory_snapshot",
+                    lambda: SimpleNamespace(critical=False, refuse_heavy_local_generation=False))
+    patch_chat_lane(monkeypatch, "_anything_better_than_giving_up", _unexpected_fallback)
+    patch_chat_lane(monkeypatch, "_emit_chat_output_receipt", _record)
+    patch_chat_lane(monkeypatch, "_collect_conversation_lane_status",
+                    lambda: {"conversation_ready": True, "state": "ready"})
+    monkeypatch.setattr(_chat_preflight, "_begin_logged_exchange", _record)
+    monkeypatch.setattr(_chat_preflight, "_log_exchange", _log_recovered)
+    monkeypatch.setattr(chat_routes.ServiceContainer, "get", staticmethod(lambda _name, default=None: default))
+    _force_full_mind_runtime(monkeypatch, chat_routes)
+
+    response = await server_module.api_chat(
+        server_module.ChatRequest(message=question),
+        SimpleNamespace(
+            headers={"X-Aura-Surface": "desktop-ui", "X-Aura-Require-CognitiveEngine": "true"},
+            client=SimpleNamespace(host="test"),
+        ),
+        None,
+        None,
+    )
+
+    assert searches == [True]
+    assert [item[0] for item in calls] == [prepared_question, prepared_question]
+    first, recovered = (item[1] for item in calls)
+    assert (first["source"], recovered["source"]) == ("desktop_ui", "desktop_ui_recovery")
+    for key in ("raw_user_message", "visible_user_message", "declared_interlocutor",
+                "session_id", "principal_id", "evidence_profile"):
+        assert recovered[key] == first[key]
+    assert recovered["prior_answer_provenance"] == first["prior_answer_provenance"] == prior_answer
+    assert recovered["completed_capability_evidence"] is first["completed_capability_evidence"] is completed_search
+    assert first["conversation_resume_handle"] == one_use_handle
+    assert recovered["conversation_resume_handle"] == ""
+    payload = json.loads(response.body)
+    assert payload["status"] == "cognitive_engine_recovered"
+    assert "The published schedule gives Tuesday" in payload["response"]
+    assert "https://example.test/schedule" in payload["response"]
+    assert recovered_exchanges[0]["answer_provenance"]["response_path"] == "cognitive_engine_recovered"
+
+
+@pytest.mark.asyncio
 async def test_api_chat_desktop_surface_blocks_thin_cognitive_engine_recovery_reply(monkeypatch):
     from interface import server as server_module
     from interface.routes import chat as chat_routes

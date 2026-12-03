@@ -76,6 +76,8 @@ def test_the_terminal_gate_preserves_a_checked_partial_reply():
     contract = hers(
         authored_answer_completion_proven=False,
         full_mind_missing_proofs=("authored_answer_incomplete:semantically_short",),
+        semantic_completion_receipt_present=True,
+        foreground_model_generation_consumed=True,
     )
     trace = {"authored_answer_unfinished": True, "semantic_completion_incomplete": True}
     final_text = "I kept a question about what makes an experiment worth continuing."
@@ -84,7 +86,10 @@ def test_the_terminal_gate_preserves_a_checked_partial_reply():
 
 
 @pytest.mark.parametrize(("trace", "contract", "text", "benchmark"), [
-    ({}, {}, "Useful.", False),
+    ({"authored_answer_unfinished": False}, {}, "Useful.", False),
+    ({"semantic_completion_incomplete": False}, {}, "Unchecked.", False),
+    ({}, {"semantic_completion_receipt_present": False}, "Unchecked.", False),
+    ({}, {"foreground_model_generation_consumed": False}, "Unowned.", False),
     ({"reply_generation_incomplete": True}, {}, "There was a", False),
     ({"authored_answer_unfinished": True}, {"authorship_replacement_applied": True}, "Replaced.", False),
     ({"authored_answer_unfinished": True}, {"final_requested_output_contract_proven": False}, "Wrong shape.", False),
@@ -93,7 +98,9 @@ def test_the_terminal_gate_preserves_a_checked_partial_reply():
     ({"authored_answer_unfinished": True}, {}, "Useful.", True),
 ])
 def test_terminal_draft_admission_rechecks_the_delivery_boundary(trace, contract, text, benchmark):
-    assert not _admitted_draft_can_reach_delivery(trace, hers(**contract), text, is_benchmark=benchmark)
+    admission = {"authored_answer_unfinished": True, "semantic_completion_incomplete": True, **trace}
+    proof = hers(**{"semantic_completion_receipt_present": True, "foreground_model_generation_consumed": True, **contract})
+    assert not _admitted_draft_can_reach_delivery(admission, proof, text, is_benchmark=benchmark)
 
 
 # ── and every exit consults it ───────────────────────────────────────────

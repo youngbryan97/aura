@@ -8137,6 +8137,62 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
         _desktop_exec_state = {"attempted": False, "result": None, "answer_clock": _her_answer_clock}
         action_episode_evidence = ""
         action_episode_projection = ""
+        prior_answer_provenance = None
+        desktop_required_search_evidence = None
+
+        async def _think_for_this_turn(
+            *,
+            source: str,
+            budget_s: float,
+            trace: dict[str, Any],
+            continuation_partial: str = "",
+            continuation_reasons: tuple[str, ...] | None = None,
+            continuation_evidence: dict[str, Any] | None = None,
+        ) -> str | None:
+            nonlocal _conversation_resume_handle_for_turn
+            resume_handle, _conversation_resume_handle_for_turn = _conversation_resume_handle_for_turn, ""
+            return await _run_cognitive_engine_chat_turn(
+                effective_user_message,
+                visible_user_message=_semantic_user_message,
+                raw_user_message=_original_user_message,
+                declared_interlocutor=_declared_interlocutor,
+                preflight_context_message=preflight_context_message,
+                turn_sensory_evidence=_turn_sensory_evidence,
+                session_id=_chat_session_id,
+                origin=chat_origin,
+                timeout_s=budget_s,
+                lane=dict(lane or {}),
+                source=source,
+                require_engine=True,
+                conversation_only_surface=conversation_only_surface,
+                principal_id=_profile_user_id,
+                turn_trace=trace,
+                referential_anchor=str(referential_anchor or ""),
+                action_episode_evidence=action_episode_evidence,
+                prior_answer_provenance=prior_answer_provenance,
+                conversation_resume_handle=resume_handle if not continuation_partial else "",
+                completed_capability_evidence=desktop_required_search_evidence,
+                evidence_profile=_preflight.evidence_profile,
+                continuation_partial=continuation_partial,
+                continuation_reasons=continuation_reasons,
+                continuation_evidence=continuation_evidence,
+            )
+
+        def _retain_resume_after_delivery(trace: dict[str, Any]) -> None:
+            resume_session = str(_CHAT_REQUEST_SESSION.get() or _chat_session_id or "")
+            resume_principal = str(_CHAT_REQUEST_PRINCIPAL.get() or "")
+            resume_surface = str(_CHAT_REQUEST_SURFACE.get() or "")
+            _chat_delivery.register_chat_delivery_commit_hook(
+                request,
+                lambda payload: _store_conversation_resume_handle(
+                    trace,
+                    str(payload.get("response") or ""),
+                    session_id=resume_session,
+                    principal_id=resume_principal,
+                    principal_surface=resume_surface,
+                ),
+            )
+            _live_turn_trace["conversation_resume_commit_registered"] = True
 
         def _current_exchange_metadata(
             answer_text: str,
@@ -8313,23 +8369,12 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 )
                 return None
 
-            recovery_message = _semantic_user_message
             recovery_trace: dict[str, Any] = {}
             try:
-                recovered = await _run_cognitive_engine_chat_turn(
-                    recovery_message,
-                    visible_user_message=_semantic_user_message,
-                    preflight_context_message=preflight_context_message,
-                    turn_sensory_evidence=_turn_sensory_evidence,
-                    session_id=_chat_session_id,
-                    origin=chat_origin,
-                    timeout_s=recovery_budget,
-                    lane=dict(lane or {}),
+                recovered = await _think_for_this_turn(
                     source="desktop_ui_recovery",
-                    require_engine=True,
-                    conversation_only_surface=conversation_only_surface,
-                    principal_id=_profile_user_id,
-                    turn_trace=recovery_trace,
+                    budget_s=recovery_budget,
+                    trace=recovery_trace,
                     continuation_partial=(rejected_reply if completion_recovery else ""),
                     continuation_reasons=(
                         tuple(
@@ -8412,6 +8457,9 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                     ",".join(getattr(recovered_assessment, "reasons", ()) or ()),
                 )
 
+            # The reliability assessment reads the authored reply. Bind any
+            # runtime source citation before proving the final visible text.
+            recovered = _repair_required_search_reply_provenance(recovered, desktop_required_search_evidence)
             recovered = _enforce_or_bind_terminal_output_contract(
                 recovery_trace,
                 user_message=_semantic_user_message,
@@ -8458,9 +8506,12 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             )
             _live_turn_trace.update(recovery_trace)
             _live_turn_trace["cognitive_engine_grounded_recovery"] = True
+            _retain_resume_after_delivery(recovery_trace)
+            exchange_metadata = _current_exchange_metadata(recovered, response_path="cognitive_engine_recovered")
             if pending_exchange_id:
                 await _chat_preflight._complete_logged_exchange(
-                    pending_exchange_id, _semantic_user_message, recovered, record_experience=True
+                    pending_exchange_id, _semantic_user_message, recovered, record_experience=True,
+                    exchange_metadata=exchange_metadata,
                 )
                 pending_exchange_id = None
             else:
@@ -8469,6 +8520,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                     recovered,
                     record_experience=True,
                     session_id=_chat_session_id,
+                    exchange_metadata=exchange_metadata,
                 )
             _record_recent_response(recovered, _semantic_user_message)
             await _emit_chat_output_receipt(
@@ -9111,9 +9163,6 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 )
             except _CHAT_RECOVERABLE_ERRORS as provenance_context_exc:
                 record_degradation("chat.answer_provenance_context", provenance_context_exc)
-                prior_answer_provenance = None
-        else:
-            prior_answer_provenance = None
 
         taken_up = (
             not is_benchmark
@@ -9548,7 +9597,6 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
 
         effective_user_message, referential_anchor = await _api_chat_turn_crash_safe_persistence(_chat_session_id, _qualified_state_serialization_owner, _semantic_user_message, action_episode_evidence, allow_chat_fastpaths, conversation_only_surface, desktop_memory_state_evidence)
 
-        desktop_required_search_evidence = None
         if (
             not is_benchmark
             and desktop_requires_cognitive_engine
@@ -9708,28 +9756,10 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                     _DESKTOP_MEMORY_STATE_TURN_TIMEOUT_S,
                 )
             if cognitive_budget >= _DESKTOP_COGNITIVE_MIN_REQUIRED_BUDGET_S:
-                reply_text = await _run_cognitive_engine_chat_turn(
-                    effective_user_message,
-                    visible_user_message=_semantic_user_message,
-                    raw_user_message=_original_user_message,
-                    declared_interlocutor=_declared_interlocutor,
-                    preflight_context_message=preflight_context_message,
-                    turn_sensory_evidence=_turn_sensory_evidence,
-                    session_id=_chat_session_id,
-                    origin=chat_origin,
-                    timeout_s=cognitive_budget,
-                    lane=dict(lane or {}),
+                reply_text = await _think_for_this_turn(
                     source=("paired_device_ui" if conversation_only_surface else "desktop_ui"),
-                    require_engine=True,
-                    conversation_only_surface=conversation_only_surface,
-                    principal_id=_profile_user_id,
-                    turn_trace=_live_turn_trace,
-                    referential_anchor=str(referential_anchor or ""),
-                    action_episode_evidence=action_episode_evidence,
-                    prior_answer_provenance=prior_answer_provenance,
-                    conversation_resume_handle=_conversation_resume_handle_for_turn,
-                    completed_capability_evidence=desktop_required_search_evidence,
-                    evidence_profile=_preflight.evidence_profile,
+                    budget_s=cognitive_budget,
+                    trace=_live_turn_trace,
                 )
                 _cognitive_reply_returned_at = time.monotonic()
                 if reply_text:
@@ -11104,20 +11134,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             return _seam_early_response
 
         _resume_trace, response_data = _api_chat_turn_response_data(_affordance_results, _desktop_exec_state, _final_reply, _final_status, _live_turn_trace, final_live_turn_contract, lane_status, response_confidence)
-        _resume_session = str(_CHAT_REQUEST_SESSION.get() or _chat_session_id or "")
-        _resume_principal = str(_CHAT_REQUEST_PRINCIPAL.get() or "")
-        _resume_surface = str(_CHAT_REQUEST_SURFACE.get() or "")
-        _chat_delivery.register_chat_delivery_commit_hook(
-            request,
-            lambda payload: _store_conversation_resume_handle(
-                _resume_trace,
-                str(payload.get("response") or ""),
-                session_id=_resume_session,
-                principal_id=_resume_principal,
-                principal_surface=_resume_surface,
-            ),
-        )
-        _live_turn_trace["conversation_resume_commit_registered"] = True
+        _retain_resume_after_delivery(_resume_trace)
         _record_recent_response(_final_reply or "…", _semantic_user_message)
         _persistence_started_at = time.monotonic()
         if pending_exchange_id:

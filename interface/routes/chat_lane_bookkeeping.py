@@ -668,6 +668,9 @@ def _admitted_draft_can_reach_delivery(
     return bool(
         not is_benchmark
         and trace.get("authored_answer_unfinished") is True
+        and trace.get("semantic_completion_incomplete") is True
+        and contract.get("semantic_completion_receipt_present") is True
+        and contract.get("foreground_model_generation_consumed") is True
         and trace.get("reply_generation_incomplete") is not True
         and final_reply.strip()
         and _authored_answer_can_serve_unfinished(contract)
