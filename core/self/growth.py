@@ -27,7 +27,11 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
+from math import isfinite
+from numbers import Real
 from typing import Any
+
+from core.runtime.lockdep import checked_lock
 
 __all__ = ["ORDINARY_STEP", "Growth", "GrowthLedger", "get_growth_ledger", "reset_for_test"]
 
@@ -68,28 +72,35 @@ class GrowthLedger:
 
     def __init__(self, window: int = WINDOW) -> None:
         self._steps: deque[float] = deque(maxlen=max(MIN_STEPS, int(window)))
+        self._lock = checked_lock("self.growth")
 
-    def note(self, relative_displacement: float) -> None:
+    def note(self, relative_displacement: object) -> None:
+        if isinstance(relative_displacement, bool) or not isinstance(relative_displacement, Real):
+            return
         try:
             value = float(relative_displacement)
         # not a failure: a value that is not a number is not one this can read.
-        except (TypeError, ValueError):
+        except (OverflowError, TypeError, ValueError):
             return
-        if value != value:
+        if not isfinite(value):
             return
-        self._steps.append(max(0.0, min(1.0, value)))
+        with self._lock:
+            self._steps.append(max(0.0, min(1.0, value)))
 
     def steps(self) -> int:
-        return len(self._steps)
+        with self._lock:
+            return len(self._steps)
 
     def read(self) -> Growth:
-        n = len(self._steps)
+        with self._lock:
+            samples = tuple(self._steps)
+        n = len(samples)
         if n < MIN_STEPS:
             return Growth(
                 steps=n,
                 why=f"{n} of {MIN_STEPS} developmental steps needed before a score means anything",
             )
-        score = sum(self._steps) / n
+        score = sum(samples) / n
         return Growth(
             score=score,
             steps=n,

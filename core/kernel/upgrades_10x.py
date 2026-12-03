@@ -388,8 +388,14 @@ class TrueEvolutionPhase(Phase):
             get_task_tracker().create_task(_background_explore())
 
         # 3. Governed self-modification proposal path.
+        from core.self.growth import get_growth_ledger
+
+        growth = get_growth_ledger().read()
+        threshold = 0.70
         if (
-            getattr(state.identity, "evolution_score", 0.0) > 0.70
+            growth.measured
+            and growth.score > threshold
+            and getattr(state.identity, "evolution_score", 0.0) > threshold
             and background_activity_allowed(
                 getattr(self.kernel, "orchestrator", None),
                 min_idle_seconds=1800.0,
@@ -1544,104 +1550,15 @@ class GodModeToolPhase(Phase):
 # FINAL UPGRADES: EternalGrowthEngine & NativeMultimodalBridge
 # ──────────────────────────────────────────────────────────────
 class EternalGrowthEngine(Phase):
-    """Maintains a bounded long-term trajectory proposal loop."""
+    """Publish the developmental reservoir's measured growth."""
 
     def __init__(self, kernel: AuraKernel):
         self.kernel = kernel
-        self.last_growth = 0.0
-        self.growth_interval = 3600  # 1 hour
-        self._growth_task: asyncio.Task | None = None
-
-    @staticmethod
-    def _parse_growth_result(raw: object) -> dict[str, object]:
-        text = str(raw or "").strip()
-        if not text:
-            return {"upgrade": False}
-        try:
-            payload = json.loads(text)
-        except (json.JSONDecodeError, TypeError, ValueError):
-            match = re.search(r"\{.*\}", text, re.DOTALL)
-            if match is None:
-                return {"upgrade": text.upper() == "UPGRADE"}
-            try:
-                payload = json.loads(match.group(0))
-            except (json.JSONDecodeError, TypeError, ValueError):
-                return {"upgrade": False}
-        if not isinstance(payload, dict):
-            return {"upgrade": False}
-        return {"upgrade": bool(payload.get("upgrade", False))}
-
-    async def _compute_growth_proposal(self, *, evolution_score: float) -> dict[str, object]:
-        llm = self.kernel.organs["llm"].get_instance()
-        raw = await llm.think(
-            (
-                "Perform one bounded long-term trajectory audit. The result is a JSON object "
-                'with schema {"upgrade": boolean}. '
-                f"Current evolution score: {evolution_score:.3f}. "
-                "Set upgrade true only when the current narrative supports a concrete "
-                "evolutionary change, not merely reflection."
-            ),
-            origin="eternal_growth",
-            is_background=True,
-            prefer_tier="tertiary",
-            output_shape="json_object",
-            allow_cloud_fallback=False,
-            max_tokens=240,
-        )
-        return self._parse_growth_result(raw)
-
-    async def _apply_growth_result(
-        self,
-        state: AuraState,
-        result: dict[str, object],
-    ) -> AuraState:
-        # What she sets herself to is what she has learned her own acts are worth (core/agency/what_she_does_next.py). A
-        # milestone used to be asked of the smallest model here, as words: its answer of August 2026, "verified internal task
-        # completion", was an objective for 95 days, searched for on the web, and held every initiative of hers behind it.
-        #
-        # Her language organ's reading of whether she has grown, on the
-        # growth ledger's own scale: an ordinary step is its calibrated half
-        # and an upgrade is a step at the top. It used to add 0.05 to the score
-        # directly, and the affect update rewrites the score from the ledger
-        # every turn, so the step was gone by the next one. Entered as
-        # evidence, it stays in the window like every other step she took.
-        # See core/self/growth.py.
-        from core.self.growth import ORDINARY_STEP, get_growth_ledger
-
-        get_growth_ledger().note(1.0 if bool(result.get("upgrade", False)) else ORDINARY_STEP)
-        return state
 
     async def execute(self, state: AuraState, objective: str | None = None, **kwargs) -> AuraState:
-        pending = self._growth_task
-        if pending is not None:
-            if not pending.done():
-                return state
-            self._growth_task = None
-            try:
-                state = await self._apply_growth_result(state, pending.result())
-            except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as e:
-                _record_upgrades_degradation(
-                    e,
-                    action="left growth objective and evolution score unchanged after result application failed",
-                )
-                logger.warning("EternalGrowth: completed proposal could not be applied: %s", e)
+        from core.self.growth import get_growth_ledger
 
-        if time.time() - self.last_growth < self.growth_interval:
-            return state
-
-        logger.info("Eternal Growth Engine: scheduling bounded trajectory audit.")
-        try:
-            self._growth_task = get_task_tracker().create_task(
-                self._compute_growth_proposal(evolution_score=float(state.identity.evolution_score)),
-                name="EternalGrowthEngine.audit",
-            )
-            self.last_growth = time.time()
-        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as e:
-            _record_upgrades_degradation(
-                e,
-                action="left growth objective and evolution score unchanged after audit scheduling failed",
-            )
-            logger.warning("EternalGrowth: audit scheduling failed: %s", e)
+        state.response_modifiers["developmental_growth"] = get_growth_ledger().read().as_dict()
         return state
 
 

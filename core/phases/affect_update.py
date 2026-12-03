@@ -748,7 +748,7 @@ class AffectUpdatePhase(Phase):
                 from core.self.growth import get_growth_ledger
 
                 book = get_growth_ledger()
-                book.note(weight)
+                book.note(getattr(reading, "relative_displacement", None))
                 growth = book.read()
                 if growth.measured:
                     # Damped by how much her worth is being read off her use.

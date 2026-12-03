@@ -65,7 +65,10 @@ def test_an_unreadable_step_is_not_a_step() -> None:
     led = GrowthLedger()
     before = led.steps()
     led.note(float("nan"))
-    led.note("far")  # type: ignore[arg-type]
+    led.note(float("inf"))
+    led.note(True)
+    led.note("0.9")
+    led.note(None)
     assert led.steps() == before
 
 
