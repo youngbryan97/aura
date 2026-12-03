@@ -76,7 +76,7 @@ def _answer(gate: Any, client: Any, prompt: str) -> str | None:
     )
 
 
-def _call_the_one(monkeypatch, *, refusal=None, executed=None) -> dict[str, Any]:
+def _call_the_one(monkeypatch, *, refusal=None, executed=None, served=lambda *args: None) -> dict[str, Any]:
     from core.brain import inference_gate_living_context as living
 
     class _Engine:
@@ -85,8 +85,9 @@ def _call_the_one(monkeypatch, *, refusal=None, executed=None) -> dict[str, Any]
 
     monkeypatch.setattr("core.brain.llm.mlx_client._refuse_action_beyond_authority", lambda *a: refusal)
     monkeypatch.setattr("core.container.ServiceContainer.get", lambda *a, **k: _Engine())
-    monkeypatch.setattr("core.brain.requests_by_meaning.served", lambda *a: None)
-    return asyncio.run(living._call_the_one("file_operation", "Write today's plan into notes.txt.", {}))
+    monkeypatch.setattr("core.brain.requests_by_meaning.served", served)
+    return asyncio.run(living._call_the_one("file_operation", "Write today's plan into notes.txt.", {},
+                                           arguments={"path": "notes.txt"}))
 
 
 def test_the_live_refusal_is_not_her_answer(monkeypatch):
@@ -120,6 +121,19 @@ def test_what_a_capability_produced_reaches_her_as_her_call_not_as_her_words(mon
 def test_the_native_receipt_preserves_the_adapter_verification(monkeypatch, payload, observed):
     result = _call_the_one(monkeypatch, executed=payload)
     assert result["tool_calls"][0]["effect_observed"] is observed
+
+
+def test_unresolved_effect_does_not_reinforce_a_capability_match(monkeypatch):
+    taught = []
+    result = _call_the_one(
+        monkeypatch,
+        executed={"ok": True, "effect_verified": True, "manual_reconciliation_required": True},
+        served=lambda *args: taught.append(args),
+    )
+
+    assert result["tool_calls"][0]["ok"] is False
+    assert result["tool_calls"][0]["effect_observed"] is False
+    assert taught == []
 
 
 def _one_capability(monkeypatch, name: str, definition: dict[str, Any], called: list[str]) -> None:
@@ -169,12 +183,37 @@ def test_a_semantically_selected_capability_stays_open_when_its_inputs_do_not_bi
 
 
 def test_a_capability_that_needs_none_is_still_called_on_the_request(gate, monkeypatch):
+    from types import SimpleNamespace
+
     called: list[str] = []
-    _one_capability(monkeypatch, "repair_a_program", _REPAIR, called)
+    schema = {"type": "object", "properties": {}, "additionalProperties": False}
+    _one_capability(monkeypatch, "repair_a_program", {"name": "repair_a_program", "parameters": schema}, called)
+    meta = SimpleNamespace(declares_its_arguments=True, schema_def=schema)
+    monkeypatch.setattr("core.container.ServiceContainer.get",
+                        lambda *args, **kwargs: SimpleNamespace(skills={"repair_a_program": meta}))
     client = _Client({"content": "unused", "tool_calls": []})
     assert _answer(gate, client, "The game at /tmp/pong.html is broken. Fix it.") is None
     assert called == ["repair_a_program"]
     assert client.calls == []
+
+
+def test_an_optional_schema_does_not_turn_unresolved_inputs_into_a_dispatch(gate, monkeypatch):
+    from types import SimpleNamespace
+
+    from pydantic import BaseModel
+
+    class Repair(BaseModel):
+        path: str = ""
+
+    called: list[str] = []
+    _one_capability(monkeypatch, "repair_a_program", _REPAIR, called)
+    meta = SimpleNamespace(input_model=Repair)
+    monkeypatch.setattr("core.container.ServiceContainer.get",
+                        lambda *args, **kwargs: SimpleNamespace(skills={"repair_a_program": meta}))
+    client = _Client({"content": "unused"})
+    notice = _answer(gate, client, "The game at /tmp/pong.html is broken. Fix it.")
+    assert "No bound inputs were established" in notice
+    assert called == [] and client.calls == []
 
 
 def test_the_loop_writes_no_answer_of_its_own_when_it_runs_out(monkeypatch):

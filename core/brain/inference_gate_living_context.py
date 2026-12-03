@@ -34,7 +34,7 @@ class ForegroundDispatch:
 
 
 async def _call_the_one(
-    name: str, text: str, loop_context: dict[str, Any], *, arguments: dict[str, Any] | None = None,
+    name: str, text: str, loop_context: dict[str, Any], *, arguments: dict[str, Any],
 ) -> dict[str, Any]:
     """Dispatch one capability through the authority check using its bound inputs."""
     import uuid
@@ -52,7 +52,7 @@ async def _call_the_one(
 
     engine = ServiceContainer.get("capability_engine", default=None)
     call_id = f"call_{uuid.uuid4().hex[:12]}"
-    args = dict(arguments or {})
+    args = dict(arguments)
     raw: Any = {"ok": False, "error": f"{name} is unavailable"}
     refusal = _refuse_action_beyond_authority(engine, name, args, loop_context)
     if refusal:
@@ -70,7 +70,7 @@ async def _call_the_one(
     # LIVE 17 November at 07:34, the summary of system_proprioception was her "draft", the reply check read it as cut
     # off, two retries without the reading degraded, and the person got "I couldn't get to an answer I'd stand behind".
     # Her model reads the call and its result after the person's message (surface_disposition.her_calls_this_turn).
-    if isinstance(raw, dict) and raw.get("ok"):
+    if ok and isinstance(raw, dict) and raw.get("ok") is True:
         # A request this capability served is one of its meanings from now on (core/intent/capability_by_meaning.py).
         from core.brain.requests_by_meaning import served
 
@@ -203,12 +203,12 @@ class _BuildsTheLivingContext:
         engine = ServiceContainer.get("capability_engine", default=None)
         meta = (getattr(engine, "skills", None) or {}).get(one)
         arguments = bind_skill_arguments(meta, inquiry=text) if meta is not None else None
-        arguments = arguments if arguments is not None else {}
-        needs = _tool_arguments_schema_error(tools.get(one), arguments)
-        if needs:
+        needs = _tool_arguments_schema_error(tools.get(one), arguments if arguments is not None else {})
+        if arguments is None or needs:
+            detail = needs or "No bound inputs were established for this request"
             return {"unbound_capability": {
                 "tool": one, "reason": "unresolved_capability_inputs",
-                "detail": f"The runtime left {one} open. {needs}.",
+                "detail": f"The runtime left {one} open. {detail}.",
             }}
 
         context = {

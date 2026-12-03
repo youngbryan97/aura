@@ -88,6 +88,10 @@ def test_cancelled_tool_answer_cannot_start_ordinary_fallback(gate, monkeypatch)
 
     monkeypatch.setattr("core.brain.inference_gate_living_context.the_one_asked_for", lambda *a: "code_repl")
     monkeypatch.setattr("core.brain.inference_gate_living_context._call_the_one", cancelled)
+    meta = SimpleNamespace(declares_its_arguments=True,
+                           schema_def={"type": "object", "additionalProperties": False})
+    monkeypatch.setattr("core.container.ServiceContainer.get",
+                        lambda *a, **k: SimpleNamespace(skills={"code_repl": meta}))
     with pytest.raises(asyncio.CancelledError, match="user_requested_stop"):
         _answer(gate, _Client({}), "Run Python to compute 2 + 2")
 
@@ -352,7 +356,13 @@ def test_a_capability_called_on_the_request_leaves_the_reply_to_her(gate, monkey
     receipts: list[dict[str, Any]] = []
 
     class _Engine:
+        skills = {"system_proprioception": SimpleNamespace(
+            declares_its_arguments=True,
+            schema_def={"type": "object", "additionalProperties": False},
+        )}
+
         async def execute(self, name, args, context):
+            assert args == {}
             return {"ok": True, "summary": "Processor 9.7%, memory 60.0%, thermal pressure low."}
 
     monkeypatch.setattr("core.phases.response_contract.derive_capability_set", lambda _text, **_k: ["system_proprioception"])

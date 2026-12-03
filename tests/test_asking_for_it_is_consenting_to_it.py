@@ -22,6 +22,7 @@ from pathlib import Path
 def _handed_off(ceiling: str) -> dict:
     """Capture the authority context passed to native dispatch."""
     import asyncio
+    from types import SimpleNamespace
     from unittest.mock import patch
 
     from core.brain.inference_gate import InferenceGate
@@ -33,9 +34,12 @@ def _handed_off(ceiling: str) -> dict:
         return {"tool_calls": []}
 
     namespace = "core.brain.inference_gate_living_context"
+    meta = SimpleNamespace(declares_its_arguments=True,
+                           schema_def={"type": "object", "additionalProperties": False})
     with (
         patch(f"{namespace}.the_one_asked_for", return_value="build_app"),
         patch(f"{namespace}._call_the_one", dispatch),
+        patch("core.container.ServiceContainer.get", return_value=SimpleNamespace(skills={"build_app": meta})),
     ):
         asyncio.run(InferenceGate._tool_grounded_answer_part_1(
             ceiling,
