@@ -16,7 +16,8 @@ import argparse
 import enum
 import importlib
 import sys
-from collections.abc import Iterable, Mapping
+from collections import Counter
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -77,7 +78,46 @@ def judged(case: Case, given: Mapping[str, Any]) -> tuple[str, list[str]]:
     return (SHORT, left) if left else (EXACT, [])
 
 
-def worked_out(cases: Iterable[Case], near: Any = None, ordered: dict[tuple[Any, ...], Any] | None = None) -> list[tuple[Case, str, list[str]]]:
+def binding_stages(case: Case, form: Any, candidates: Iterable[inputs.Held], result: inputs.Inputs,
+                   *, read_only: bool) -> Counter[str]:
+    """Locate losses before and after typed candidate admission without selecting any values."""
+    report: Counter[str] = Counter(cases=1)
+    own_words = FORMS[case.ability][2]
+    held = [part for part in candidates if read_only or not part.outside]
+    for name, expected in case.given.items():
+        info = form.model_fields[name]
+        if inputs._set_of(info.annotation):
+            report["expected_enum_fields"] += 1
+            if name in result.given and _same(result.given[name], expected):
+                report["exact_enum_fields"] += 1
+            continue
+
+        report["expected_argument_fields"] += 1
+        kind = inputs._semantic_type(info)
+        for part in held:
+            if name in own_words and part.sort != "quoted words":
+                continue
+            admitted, value = inputs._could_be(part, info, kind)
+            if admitted and _same(value, expected):
+                report["exact_typed_candidate_available"] += 1
+                break
+        if name in result.given and _same(result.given[name], expected):
+            report["exact_argument_fields"] += 1
+
+    report["open_fields_expected"] += len(case.open)
+    report["open_fields_reported"] += len(case.open & result.open.keys())
+    report["open_fields_filled"] += len(case.open & result.given.keys())
+    if not result.open and not result.to_find_out and not result.hers_to_word:
+        report["no_questions_or_missing_words"] += 1
+        if judged(case, result.given)[0] != EXACT or case.open:
+            report["inexact_without_reported_gap"] += 1
+    return report
+
+
+def worked_out(
+    cases: Iterable[Case], near: Any = None, ordered: dict[tuple[Any, ...], Any] | None = None,
+    *, observe: Callable[[Counter[str]], None] | None = None,
+) -> list[tuple[Case, str, list[str]]]:
     """How each case came out. ``ordered`` keeps which of two went where, by the case, the two and their inputs, so it is
     read once however often the bars are tried."""
     out = []
@@ -91,8 +131,11 @@ def worked_out(cases: Iterable[Case], near: Any = None, ordered: dict[tuple[Any,
                 if key not in ordered:
                     ordered[key] = either(one, other, one_is_for, other_is_for)
                 return ordered[key]
-        got = inputs.what_each_input_is(form_of(case), inputs.held_in(case.said), hers=FORMS[case.ability][2], said=case.said,
-                                        finds_out=finds_out(case), near=near, order=order)
+        form, held, read_only = form_of(case), inputs.held_in(case.said), finds_out(case)
+        got = inputs.what_each_input_is(form, held, hers=FORMS[case.ability][2], said=case.said,
+                                        finds_out=read_only, near=near, order=order)
+        if observe is not None:
+            observe(binding_stages(case, form, held, got, read_only=read_only))
         out.append((case, *judged(case, got.given)))
     return out
 
@@ -111,6 +154,7 @@ def main() -> int:
     half.add_argument("--held-out", action="store_true", help="the other half, only measured on")
     half.add_argument("--blind", action="store_true", help="the blind set: how many came out each way")
     ask.add_argument("--which", action="store_true", help="with --blind, which came out how")
+    ask.add_argument("--stages", action="store_true", help="also count candidate coverage and unresolved fields")
     told = ask.parse_args()
 
     from core.cognition.evidence_relevance import prewarm_evidence_relevance, semantic_routing_ready
@@ -144,12 +188,15 @@ def main() -> int:
         inputs.FITS, inputs.AHEAD, inputs.FITS_HER_WORDS = -best[2], -best[3], -best[4]
         print(f"fewest wrong, then most exact, then the highest bars: FITS {inputs.FITS}, AHEAD {inputs.AHEAD}, "
               f"FITS_HER_WORDS {inputs.FITS_HER_WORDS}")
-    results = worked_out(cases, near, ordered)
+    stages: Counter[str] = Counter()
+    results = worked_out(cases, near, ordered, observe=stages.update if told.stages else None)
     for case, how, why in results if not told.blind or told.which else ():
         if how != EXACT:
             print(f"  {how}: {case.ability} | {case.said} | {', '.join(why)}")
     which = "settled on" if told.settle else "blind" if told.blind else "held out"
     print(f"{which}: {counts(results)} of {len(cases)} (FITS {inputs.FITS}, AHEAD {inputs.AHEAD}, FITS_HER_WORDS {inputs.FITS_HER_WORDS})")
+    if told.stages:
+        print(f"binding stages: {dict(stages)}")
     return 0
 
 

@@ -14,17 +14,14 @@ import core.cognition.what_each_input_is as inputs
 from core.cognition.what_each_input_is import Held, found, held_in, what_each_input_is
 from core.runtime.argument_types import ArgumentType, PythonDistribution
 from core.runtime.evidence_ancestry import MODEL_ROOT
-from tests.fixtures.inputs_to_work_out import BLIND, FORMS, HELD_OUT, SETTLED_ON
-from tools.measure_what_each_input_is import EXACT, SHORT, WRONG, form_of, judged
+from tests.fixtures.inputs_to_work_out import BLIND, FORMS, HELD_OUT, SETTLED_ON, Case
+from tools.measure_what_each_input_is import EXACT, SHORT, WRONG, binding_stages, form_of, judged
 from tools.what_her_model_is_asked_for import asks_in
 
 pytestmark = pytest.mark.unit
 
 
 def test_exact_binding_measure_does_not_fold_paths_quotes_or_value_types():
-    from tests.fixtures.inputs_to_work_out import Case
-    from tools.measure_what_each_input_is import EXACT, WRONG, judged
-
     file = Case("file", "Write to the observed path", {"action": "write", "path": "/tmp/Report", "content": "A  B"})
     assert judged(file, dict(file.given))[0] == EXACT
     assert judged(file, {**file.given, "path": "/tmp/report"})[0] == WRONG
@@ -33,6 +30,25 @@ def test_exact_binding_measure_does_not_fold_paths_quotes_or_value_types():
     assert judged(search, {"num_results": True})[0] == WRONG
     unresolved = Case("file", "Put it there", open=frozenset({"destination"}))
     assert judged(unresolved, {"destination": None})[0] == WRONG
+
+
+def test_binder_stage_measure_distinguishes_missing_candidates_from_missed_bindings():
+    case = Case("file", "Move the source elsewhere", {"action": "move", "path": "/tmp/a"},
+                frozenset({"destination"}))
+    form = form_of(case)
+    source = Held("/tmp/a", "file path", "source", "the request")
+    result = inputs.Inputs(given={"action": "move"})
+    report = binding_stages(case, form, (source,), result, read_only=False)
+    assert report["exact_typed_candidate_available"] == 1
+    assert report["exact_argument_fields"] == 0
+    assert report["exact_enum_fields"] == 1
+    assert report["open_fields_expected"] == 1 and report["open_fields_reported"] == 0
+    assert report["inexact_without_reported_gap"] == 1
+
+    without = binding_stages(case, form, (), inputs.Inputs(open={"destination": "not named"}), read_only=False)
+    assert without["exact_typed_candidate_available"] == 0
+    assert without["open_fields_reported"] == 1 and without["inexact_without_reported_gap"] == 0
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
