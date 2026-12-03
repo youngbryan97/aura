@@ -334,7 +334,7 @@ def loop_can_end(node: ast.While) -> bool:
             for name in ("body", "orelse", "finalbody", "handlers", "cases"):
                 block = getattr(child, name, None)
                 if isinstance(block, list):
-                    search(list(block), own_loop=inner_own_loop)
+                    search(list(block), own_loop=own_loop if name == "orelse" else inner_own_loop)
             for name in ("value", "test", "iter", "func"):
                 sub = getattr(child, name, None)
                 if isinstance(sub, ast.AST):
@@ -455,13 +455,25 @@ def handler_always_reraises(handler: ast.ExceptHandler) -> bool:
 
     Ninety of this rule's one hundred and fifty-four findings re-raise.
 
-    The check is deliberately conservative: the last top-level statement must
-    be a ``raise``, so a handler that re-raises on one branch and falls through
-    on another still counts as a decision and is still reported.
+    Prove a trailing raise is reached on every path that leaves normally.
+    A return anywhere in this function bypasses it. A break or continue
+    escapes only if it targets a loop enclosing the handler.
     """
-    if not handler.body:
+    if not handler.body or not isinstance(handler.body[-1], ast.Raise):
         return False
-    return isinstance(handler.body[-1], ast.Raise)
+    pending: list[tuple[ast.AST, bool]] = [(node, False) for node in handler.body[:-1]]
+    while pending:
+        node, inner_loop = pending.pop()
+        if isinstance(node, _NESTED_SCOPES):
+            continue
+        if isinstance(node, ast.Return) or (not inner_loop and isinstance(node, (ast.Break, ast.Continue))):
+            return False
+        if isinstance(node, _LOOP_STATEMENTS):
+            pending.extend((child, True) for child in node.body)
+            pending.extend((child, inner_loop) for child in node.orelse)
+        else:
+            pending.extend((child, inner_loop) for child in ast.iter_child_nodes(node))
+    return True
 
 
 class AstGate(ast.NodeVisitor):

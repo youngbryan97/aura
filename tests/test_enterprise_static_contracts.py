@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import ast
 import importlib.util
 import json
 import os
 import sys
 from pathlib import Path
+
+import pytest
 
 from core.runtime.subprocess_gateway import get_subprocess_gateway
 
@@ -66,6 +69,47 @@ def test_enterprise_gate_facade_preserves_scanner_identity():
     assert gate.FileTextContext is aura_enterprise_text_scan.FileTextContext
     assert gate.file_text_context is aura_enterprise_text_scan.file_text_context
     assert gate.docstring_line_numbers is aura_enterprise_text_scan.docstring_line_numbers
+
+
+@pytest.mark.parametrize(("body", "reraises"), [
+    ("if condition:\n    return None\nraise", False),
+    ("if condition:\n    continue\nraise", False),
+    ("for item in items:\n    return None\nraise", False),
+    ("for item in items:\n    break\nraise", True),
+    ("for item in items:\n    pass\nelse:\n    break\nraise", False),
+    ("def locally():\n    return None\nlocally()\nraise", True),
+])
+def test_the_trailing_raise_only_exempts_handlers_that_cannot_bypass_it(body, reraises):
+    from textwrap import indent
+
+    from tools.aura_enterprise_ast_scan import handler_always_reraises
+
+    source = "def f():\n    for _ in items:\n        try:\n            work()\n        except Exception:\n"
+    handler = next(node for node in ast.walk(ast.parse(source + indent(body, " " * 12))) if isinstance(node, ast.ExceptHandler))
+    assert handler_always_reraises(handler) is reraises
+
+
+def test_the_loop_audit_uses_the_actual_exit_target(tmp_path):
+    from tools.audit_while_true import check_file
+
+    source = tmp_path / "loops.py"
+    source.write_text(
+        "while True:\n"
+        "    # break is a comment\n"
+        "    for item in items:\n"
+        "        break\n"
+        "while True:\n"
+        "    for item in items:\n"
+        "        work(item)\n"
+        "    else:\n"
+        "        break\n"
+        "while True:\n"
+        + "    work()\n" * 31
+        + "    if done:\n"
+        "        break\n",
+        encoding="utf-8",
+    )
+    assert [(row["line"], row["guarded"]) for row in check_file(source)] == [(1, False), (5, True), (10, True)]
 
 
 def test_enterprise_gate_baseline_blocks_static_regressions(tmp_path: Path):

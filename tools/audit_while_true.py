@@ -1,39 +1,15 @@
 #!/usr/bin/env python3
-"""Audit and harden 'while True' loops for shutdown awareness.
+"""Report unconditional loops with no exit or cancellation point in their syntax tree."""
 
-Scans Python files for 'while True:' loops and checks if they have any
-shutdown/cancellation guard. Reports which ones are unguarded.
-
-A loop is considered "guarded" if within 20 lines of the 'while True:' it
-contains any of:
-  - self._shutdown / self._shutting_down / self._running / self._alive
-  - asyncio.CancelledError
-  - break (conditional)
-  - sentinel / stop / cancel / shutdown keywords
-"""
-
-import re
-import sys
+import ast
 from pathlib import Path
 
-SKIP_DIRS = {"__pycache__", ".git", "node_modules", ".venv", "venv"}
+if __package__:
+    from tools.aura_enterprise_ast_scan import loop_can_end
+else:
+    from aura_enterprise_ast_scan import loop_can_end
 
-GUARD_PATTERNS = [
-    r"_shutdown",
-    r"_shutting_down",
-    r"_running",
-    r"_alive",
-    r"_stop",
-    r"_cancelled",
-    r"CancelledError",
-    r"break\b",
-    r"sentinel",
-    r"\.cancel\b",
-    r"shutdown",
-    r"\.is_set\(",
-    r"Event\(\)",
-    r"\.wait\(",
-]
+SKIP_DIRS = {"__pycache__", ".git", "node_modules", ".venv", "venv"}
 
 
 def find_python_files(root: Path) -> list[Path]:
@@ -47,29 +23,21 @@ def find_python_files(root: Path) -> list[Path]:
     return sorted(files)
 
 
-def check_file(filepath: Path) -> list[dict]:
+def check_file(filepath: Path) -> list[dict[str, object]]:
     try:
-        lines = filepath.read_text(encoding="utf-8").split("\n")
-    except (OSError, UnicodeDecodeError):
+        source = filepath.read_text(encoding="utf-8")
+        tree = ast.parse(source, filename=str(filepath))
+    except (OSError, UnicodeDecodeError, SyntaxError):
         return []
 
-    findings = []
-    for i, line in enumerate(lines):
-        stripped = line.lstrip()
-        if not stripped.startswith("while True:"):
-            continue
-
-        # Check next 30 lines for guard patterns
-        lookahead = "\n".join(lines[i:min(i + 30, len(lines))])
-        guarded = any(re.search(pat, lookahead) for pat in GUARD_PATTERNS)
-
-        findings.append({
-            "line": i + 1,
-            "guarded": guarded,
-            "context": stripped,
-        })
-
-    return findings
+    lines = source.splitlines()
+    loops = sorted(
+        (node for node in ast.walk(tree) if isinstance(node, ast.While)
+         and isinstance(node.test, ast.Constant) and node.test.value is True),
+        key=lambda node: node.lineno,
+    )
+    return [{"line": loop.lineno, "guarded": loop_can_end(loop), "context": lines[loop.lineno - 1].lstrip()}
+            for loop in loops]
 
 
 def main():
