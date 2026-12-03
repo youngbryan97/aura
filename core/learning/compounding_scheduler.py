@@ -30,12 +30,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
 import time
 from pathlib import Path
 from typing import Any
 
 from core.runtime.atomic_writer import atomic_write_text
+from core.runtime.component_health import ComponentHealth, observe_scheduled_check
 from core.runtime.errors import FallbackClassification, record_degradation
 from core.utils.concurrency import cancel_and_join
 
@@ -69,6 +71,7 @@ class CompoundingScheduler:
         self._active = False
         self._running_cycle = False
         self._last_receipt: dict[str, Any] | None = None
+        self._check_health = ComponentHealth(None, "the scheduler has yet to make its first admission check")
         self.check_interval_s = float(_env_int("AURA_COMPOUND_CHECK_INTERVAL_S", 900))
         self.cooldown_s = float(_env_int("AURA_COMPOUND_COOLDOWN_S", 6 * 3600))
         self.autonomous_max_gb = _env_int("AURA_COMPOUND_AUTONOMOUS_MAX_GB", 24)
@@ -76,9 +79,12 @@ class CompoundingScheduler:
     # ── lifecycle ────────────────────────────────────────────────────────────
 
     async def start(self) -> None:
+        if self._active:
+            return
         if not _env_flag("AURA_WEIGHT_COMPOUNDING", True):
             logger.info("Weight compounding disabled by AURA_WEIGHT_COMPOUNDING=0.")
             return
+        self._check_health = ComponentHealth(None, "the scheduler has yet to make its first admission check")
         self._active = True
         from core.utils.task_tracker import get_task_tracker
 
@@ -110,6 +116,7 @@ class CompoundingScheduler:
             except asyncio.CancelledError:
                 raise
             except _RECOVERABLE as exc:
+                self._check_health = ComponentHealth(0.0, f"the admission check failed: {type(exc).__name__}").at_sample()
                 record_degradation(
                     "weight_compounding_scheduler",
                     exc,
@@ -124,9 +131,13 @@ class CompoundingScheduler:
         if not _env_flag("AURA_WEIGHT_COMPOUNDING", True):
             return
 
-        state = self._load_state()
-        since_last = time.time() - float(state.get("last_attempt_at", 0.0))
+        state = await asyncio.to_thread(self._load_state)
+        if state is None:
+            self._check_health = ComponentHealth(0.0, "the admission checkpoint could not be read").at_sample()
+            return
+        since_last = time.time() - state.get("last_attempt_at", 0.0)
         if since_last < self.cooldown_s:
+            self._check_health = ComponentHealth(1.0, "the persisted cooldown is still in effect").at_sample()
             return
 
         from core.runtime.background_policy import (
@@ -137,9 +148,20 @@ class CompoundingScheduler:
         if not background_activity_allowed(
             self._orchestrator, profile=MAINTENANCE_BACKGROUND_POLICY
         ):
+            self._check_health = ComponentHealth(1.0, "the maintenance window refused admission").at_sample()
             return
 
-        await self._execute_cycle(reason="scheduled_idle")
+        result = await self._execute_cycle(reason="scheduled_idle")
+        if result.get("state_available") is False:
+            self._check_health = ComponentHealth(0.0, "the admission checkpoint could not be read").at_sample()
+            return
+        if result.get("state_persisted") is False:
+            self._check_health = ComponentHealth(0.0, "the scheduler could not persist the decision").at_sample()
+            return
+        if result.get("status") == "failed":
+            self._check_health = ComponentHealth(0.0, "the admitted compounding cycle failed").at_sample()
+            return
+        self._check_health = ComponentHealth(1.0, "the scheduler resolved the admission check").at_sample()
         await self._maybe_train_specialist()
 
     async def run_cycle_now(self, *, reason: str = "manual") -> dict[str, Any]:
@@ -159,7 +181,11 @@ class CompoundingScheduler:
 
     async def _execute_cycle(self, *, reason: str) -> dict[str, Any]:
         """The one governed execution core behind both triggers."""
+        if self._running_cycle:
+            return {"status": "blocked", "reasons": ["cycle_already_running"]}
         state = self._load_state()
+        if state is None:
+            return {"status": "blocked", "reasons": ["scheduler_state_unavailable"], "state_available": False}
         loop = self._build_loop()
         readiness = loop.data_readiness()
         if not readiness.get("ready"):
@@ -171,10 +197,10 @@ class CompoundingScheduler:
         )
         if not approved:
             logger.info("Will declined compounding cycle (%s): %s", reason, will_reason)
-            self._save_state(
+            kept = self._save_state(
                 {"last_attempt_at": time.time(), "last_status": f"will_denied:{will_reason}"}
             )
-            return {"status": "blocked", "reasons": [f"approval_denied:{will_reason}"]}
+            return {"status": "blocked", "reasons": [f"approval_denied:{will_reason}"], "state_persisted": kept}
 
         self._running_cycle = True
         try:
@@ -191,7 +217,7 @@ class CompoundingScheduler:
             ):
                 receipt = await asyncio.to_thread(loop.run_cycle)
             self._last_receipt = receipt.to_dict()
-            self._save_state(
+            kept = self._save_state(
                 {
                     "last_attempt_at": time.time(),
                     "last_status": receipt.status,
@@ -207,7 +233,7 @@ class CompoundingScheduler:
                 "Compounding cycle %s: %s %s",
                 receipt.generation_id, receipt.status, receipt.reasons or "",
             )
-            return self._last_receipt
+            return {**self._last_receipt, "state_persisted": kept}
         finally:
             self._running_cycle = False
 
@@ -241,6 +267,8 @@ class CompoundingScheduler:
             if not eligible:
                 return
             state = self._load_state()
+            if state is None:
+                return
             trained: dict[str, float] = dict(state.get("specialist_trained_at", {}) or {})
             # The Practice Director picks the highest-NEED eligible domain
             # (failure-directed, receipts-ranked); least-recently-trained is
@@ -347,45 +375,59 @@ class CompoundingScheduler:
     def _state_path(self) -> Path:
         from core.config import get_config
 
-        root = Path(get_config().paths.data_dir) / "learning" / "compounding"
-        root.mkdir(parents=True, exist_ok=True)
-        return root / "scheduler_state.json"
+        return Path(get_config().paths.data_dir) / "learning" / "compounding" / "scheduler_state.json"
 
-    def _load_state(self) -> dict[str, Any]:
+    def _load_state(self) -> dict[str, Any] | None:
         try:
-            path = self._state_path()
-            if path.exists():
-                data = json.loads(path.read_text(encoding="utf-8"))
-                if isinstance(data, dict):
-                    return data
+            data = json.loads(self._state_path().read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("the scheduler state must be an object")
+            last_attempt = data.get("last_attempt_at", 0.0)
+            if type(last_attempt) not in (int, float) or not math.isfinite(last_attempt) or last_attempt < 0:
+                raise ValueError("the persisted scheduler attempt time is invalid")
+            return data
+        except FileNotFoundError:
+            return {}
         except _RECOVERABLE as exc:
             record_degradation(
                 "weight_compounding_scheduler",
                 exc,
-                action="treated scheduler state as empty after read failure",
+                action="blocked scheduler admission after its state could not be read",
                 classification=FallbackClassification.SAFE_FALLBACK,
             )
-        return {}
+            return None
 
-    def _save_state(self, updates: dict[str, Any]) -> None:
+    def _save_state(self, updates: dict[str, Any]) -> bool:
         try:
             state = self._load_state()
+            if state is None:
+                return False
             state.update(updates)
             atomic_write_text(
                 self._state_path(),
                 json.dumps(state, indent=2, sort_keys=True),
                 encoding="utf-8",
             )
+            return True
         except _RECOVERABLE as exc:
             record_degradation(
                 "weight_compounding_scheduler",
                 exc,
-                action="continued with unpersisted scheduler state",
+                action="reported that scheduler state could not be persisted",
                 classification=FallbackClassification.SAFE_FALLBACK,
             )
+            return False
+
+    def observe_health(self) -> ComponentHealth:
+        """Report the scheduler's admission check and its own task lifecycle."""
+        return observe_scheduled_check(
+            self._task, expected_to_run=self._active, enabled=_env_flag("AURA_WEIGHT_COMPOUNDING", True),
+            observation=self._check_health,
+        )
 
     def get_status(self) -> dict[str, Any]:
         state = self._load_state()
+        persisted = state if state is not None else {}
         status: dict[str, Any] = {
             "service": SERVICE_NAME,
             "active": self._active,
@@ -393,9 +435,10 @@ class CompoundingScheduler:
             "check_interval_s": self.check_interval_s,
             "cooldown_s": self.cooldown_s,
             "autonomous_cap_gb": self.autonomous_max_gb,
-            "last_attempt_at": state.get("last_attempt_at", 0.0),
-            "last_status": state.get("last_status", "never_attempted"),
-            "last_generation_id": state.get("last_generation_id", ""),
+            "state_available": state is not None,
+            "last_attempt_at": None if state is None else persisted.get("last_attempt_at", 0.0),
+            "last_status": "state_unavailable" if state is None else persisted.get("last_status", "never_attempted"),
+            "last_generation_id": persisted.get("last_generation_id", ""),
             "last_receipt": self._last_receipt,
         }
         try:

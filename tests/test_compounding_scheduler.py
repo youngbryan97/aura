@@ -135,6 +135,34 @@ class TestGates:
             assert reason
 
 
+async def test_corrupt_schedule_checkpoint_blocks_training_and_reports_failed_health(scheduler, monkeypatch):
+    loop = FakeLoop(FakeReceipt())
+    monkeypatch.setattr(CompoundingScheduler, "_build_loop", lambda _self: loop)
+    allow_maintenance(monkeypatch, True)
+    will_calls = approve_will(monkeypatch, scheduler)
+    path = scheduler._state_path()
+    unreadable = '{"last_attempt_at": "invalid"}'
+    path.write_text(unreadable)
+    await scheduler.start()
+    try:
+        assert scheduler.observe_health().score is None
+        await scheduler._maybe_cycle()
+        report = scheduler.observe_health()
+        assert report.score == 0.0 and report.sampled_at is not None
+        assert (await scheduler.run_cycle_now())["state_available"] is False
+        assert path.read_text() == unreadable
+        assert loop.cycles_run == 0 and will_calls == []
+        assert scheduler.get_status()["last_status"] == "state_unavailable"
+
+        path.write_text(json.dumps({"last_attempt_at": time.time()}))
+        await scheduler._maybe_cycle()
+        assert scheduler.observe_health().score == 1.0
+        assert "cooldown" in scheduler.observe_health().reason
+    finally:
+        await scheduler.stop()
+    assert scheduler.observe_health().score is None
+
+
 class TestCycleExecution:
     async def test_candidate_cycle_records_state_without_activation(self, scheduler, monkeypatch):
         loop = FakeLoop(FakeReceipt(candidate_model_path="fake-fused-g0"))
