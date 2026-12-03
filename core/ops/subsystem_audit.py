@@ -382,9 +382,11 @@ class SubsystemAudit:
         if runtime == "BOOTING":
             return "Health check: she is still starting up." + load
         if not trouble and runtime in {"HEALTHY", "OK", "READY", "WORKING"}:
+            if said("Required probes") != "PASS":
+                return "Health check: required checks are unconfirmed." + load
             ready = "busy in a conversation" if runtime == "WORKING" or talk == "WORKING" else (
                 "ready to talk" if talk == "PASS" else "not yet ready to talk")
-            return f"Health check: all her systems are running, and she is {ready}." + load
+            return f"Health check: required checks passed. She is {ready}." + load
         needs = f" Needs attention: {', '.join(trouble[:4])}." if trouble else ""
         return f"Health check: something is wrong ({runtime.lower().replace('_', ' ') or 'unknown'}).{needs}" + load
 

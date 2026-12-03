@@ -56,7 +56,7 @@ def test_every_sentence_is_for_a_line_still_in_her_code():
 
 def test_a_call_that_gives_its_own_sentence_is_shown_by_it():
     record = logging.LogRecord("Aura.Core.Orchestrator", logging.INFO, __file__, 1, "%s", ("═══ PULSE ═══",), None)
-    record.plain = "Health check: all her systems are running, and she is ready to talk."
+    record.plain = "Health check: required checks passed. She is ready to talk."
     assert plain_feed.plain_face_of(record) == record.plain
 
 
@@ -68,9 +68,11 @@ def test_the_health_pulse_reads_as_a_sentence():
     unwell = well.replace("Runtime: HEALTHY", "Runtime: DEGRADED").replace(
         "Uptime: 3533s\n", "Uptime: 3533s\n  warning mind_tick: STALE (40s)\n")
     assert SubsystemAudit.plain_pulse(well) == (
-        "Health check: all her systems are running, and she is ready to talk. "
+        "Health check: required checks passed. She is ready to talk. "
         "The computer is at 20% processor and 60% memory.")
     assert "Needs attention: mind tick." in SubsystemAudit.plain_pulse(unwell)
+    without_required_evidence = well.replace("Required probes: PASS | ", "")
+    assert "required checks are unconfirmed" in SubsystemAudit.plain_pulse(without_required_evidence)
 
 
 def test_her_server_puts_the_sentence_on_the_feed_event():

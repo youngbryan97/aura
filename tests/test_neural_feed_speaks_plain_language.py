@@ -190,6 +190,6 @@ def test_a_heartbeat_that_reports_a_problem_is_not_rewritten_as_everything_respo
     )
     blocked = "[health_poll] health=not ready; probes blocked; conversation not ready | blockers: probe:kernel"
     plain = _plain_english([healthy, degraded, blocked])
-    assert plain[0] == "Health check — everything responding."
+    assert plain[0] == "Required health checks passed."
     assert plain[1] == degraded, "a degraded heartbeat keeps its exact line"
     assert plain[2] == blocked

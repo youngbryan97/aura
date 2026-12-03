@@ -72,7 +72,11 @@ def _report_uninstrumented(instance: Any, reason: str) -> ComponentHealth:
     name = type(instance).__name__
     if name not in _reported_uninstrumented:
         _reported_uninstrumented[name] = reason
-        logger.info("Health of %s is unobserved (%s).", name, reason)
+        logger.info(
+            "Health of %s cannot be read (%s); scored as unknown rather than as healthy.",
+            name,
+            reason,
+        )
     return ComponentHealth(None, reason)
 
 

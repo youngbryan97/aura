@@ -4931,14 +4931,11 @@ const PLAIN_ENGLISH_RULES = [
      (m) => `${m[1].replace(/_/g, ' ')} won her attention — ${m[2]}`],
     [/^WS:\s*Client connected\.\s*Total:\s*(\d+).*/i,
      (m) => `A window connected (${m[1]} open).`],
-    // Only the healthy shape reads as "everything responding". A heartbeat
-    // carrying "probes blocked", "not ready" or "degraded" keeps its exact
-    // line, because a plain sentence that contradicts it is worse than a
-    // technical one that does not.
+    // State only what the connection and required probe groups observed.
     [/^\[?websocket_heartbeat\]?\s*health=(?:healthy|ok|ready);\s*probes pass;\s*conversation (?:ready|working)\s*$/i,
-     () => `Connection heartbeat — everything responding.`],
+     () => `Connection active. Required checks passed.`],
     [/^\[?health_poll\]?\s*health=(?:healthy|ok|ready);\s*probes pass;\s*conversation (?:ready|working)\s*$/i,
-     () => `Health check — everything responding.`],
+     () => `Required health checks passed.`],
     [/^UNIFIED HEALTH PULSE$/i,
      () => `Routine health pulse across her systems.`],
 ];

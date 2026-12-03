@@ -23,7 +23,7 @@
   {
    "logger": "Aura.AutonomousResilience",
    "says": "Health of %s cannot be read (%s); scored as unknown rather than as healthy.",
-   "plain": "Could not read how {0} is doing, so it counts as unknown, not as healthy."
+   "plain": "Health of {0} is unknown. {1}."
   },
   {
    "logger": "Aura.SubjectiveChoice",
@@ -349,11 +349,6 @@
    "logger": "Skills.Email",
    "says": "Detected auto-reply UID %s from %s",
    "plain": "An email from {1} is an automatic reply, so she leaves it."
-  },
-  {
-   "logger": "core.mind_tick",
-   "says": "MindTick: Predicted: %s...",
-   "plain": "She expects: {0}…"
   },
   {
    "logger": "Aura.Memory.Defrag",
