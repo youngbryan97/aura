@@ -24,6 +24,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.background import BackgroundTask
 
+from core.conversation.runtime_notice import NO_REPLY_FORMED, RUNTIME, is_no_reply, no_reply_fields
 from core.conversation.session_scope import (
     conversation_turn_var as _CHAT_DELIVERY_TURN_ID,  # noqa: N812
 )
@@ -169,7 +170,9 @@ def _paired_chat_response_payload(value: Any) -> dict[str, Any]:
         projected["conversation_lane"] = _chat_preflight._paired_conversation_lane_payload(
             payload.get("conversation_lane")
         )
-    if not str(projected.get("response") or "").strip():
+    if isinstance(payload.get("notice"), str) and is_no_reply(payload):
+        projected.update(response="", notice=payload["notice"], said_by=RUNTIME, response_confidence="failed")
+    elif not str(projected.get("response") or "").strip():
         message = str(projected.get("message") or "").strip()
         projected["response"] = message or "The paired conversation request could not be completed."
     return projected
@@ -290,8 +293,6 @@ def _chat_delivery_state_for_response(
     payload: dict[str, Any],
     status_code: int,
 ) -> DeliveryState:
-    from core.conversation.runtime_notice import is_no_reply
-
     status = str(payload.get("status") or "").strip().casefold()
     confidence = str(payload.get("response_confidence") or "").strip().casefold()
     if status in {"approval_required", "require_fresh_user_auth"}:
@@ -362,7 +363,6 @@ def _note_chat_surface_delivery_response(
             DeliveryState.COMPLETED, DeliveryState.FAILED, DeliveryState.AMBIGUOUS, DeliveryState.AWAITING_APPROVAL,
         ):
             return
-        from core.conversation.runtime_notice import is_no_reply
         from core.conversation.surface_delivery import note_route_delivered, note_route_unanswered
 
         delivered = str(decoded.get("response") or decoded.get("message") or "").strip()
@@ -519,7 +519,6 @@ async def _finalize_chat_delivery(
         )
         try:
             from core.container import ServiceContainer
-            from core.conversation.runtime_notice import is_no_reply
 
             guardian = ServiceContainer.peek("session_guardian", default=None)
             if guardian is not None:
@@ -916,7 +915,7 @@ def _report_an_empty_answer_as_one(response: Any, payload: Any) -> Any:
 
     if not isinstance(payload, dict) or "response" not in payload:
         return response
-    from core.conversation.runtime_notice import RUNTIME, is_the_runtimes_notice
+    from core.conversation.runtime_notice import is_the_runtimes_notice
 
     said = str(payload.get("response") or "").strip()
     if is_the_runtimes_notice(said):
@@ -937,8 +936,6 @@ def _report_an_empty_answer_as_one(response: Any, payload: Any) -> Any:
         "that produced no answer instead.",
         status,
     )
-    from core.conversation.runtime_notice import NO_REPLY_FORMED, no_reply_fields
-
     payload.update(no_reply_fields(NO_REPLY_FORMED))
     payload["status"] = f"empty_answer_withheld:{status}" if status else "empty_answer_withheld"
     payload["empty_answer_original_status"] = status
@@ -1185,12 +1182,9 @@ def _paired_chat_response_boundary(handler: Callable[..., Any]) -> Callable[...,
                 logger.error("Chat delivery boundary caught an uncaught failure", exc_info=True)
                 response = JSONResponse(
                     {
-                        "response": (
-                            "The chat execution failed before an authoritative answer formed."
-                        ),
+                        **no_reply_fields("The chat execution failed before an answer formed."),
                         "status": "chat_delivery_execution_failed",
                         "error_type": type(exc).__name__,
-                        "response_confidence": "failed",
                     },
                     status_code=500,
                 )
@@ -1234,9 +1228,8 @@ def _paired_chat_response_boundary(handler: Callable[..., Any]) -> Callable[...,
                 else:
                     response = JSONResponse(
                         {
-                            "response": "The chat route returned an unsupported response format.",
+                            **no_reply_fields("The chat route returned an unsupported response format."),
                             "status": "chat_response_format_rejected",
-                            "response_confidence": "failed",
                         },
                         # Real chat failures are delivered in-band so the UI
                         # can render the authoritative status without a retry
@@ -1256,9 +1249,8 @@ def _paired_chat_response_boundary(handler: Callable[..., Any]) -> Callable[...,
             except (TypeError, ValueError, json.JSONDecodeError) as exc:
                 record_degradation("chat.paired_response_projection", exc)
                 payload = {
-                    "response": "The chat response could not be projected safely.",
+                    **no_reply_fields("The chat response could not be projected safely."),
                     "status": "chat_response_projection_failed",
-                    "response_confidence": "failed",
                 }
                 response.status_code = 500 if strict_output_status else 200
 
@@ -1286,8 +1278,6 @@ def _paired_chat_response_boundary(handler: Callable[..., Any]) -> Callable[...,
                     )
                     payload["response"] = affordance_sanitization.text
                     if not affordance_sanitization.text:
-                        from core.conversation.runtime_notice import no_reply_fields
-
                         payload.update(no_reply_fields("Her reply held only an action control, which is never shown."))
                     if str(payload.get("response_confidence") or "").casefold() not in {
                         "failed",
@@ -1318,8 +1308,6 @@ def _paired_chat_response_boundary(handler: Callable[..., Any]) -> Callable[...,
                 )
                 if unsafe_control_visible:
                     pre_sanitization_text = str(payload.get("response") or "")
-                    from core.conversation.runtime_notice import no_reply_fields
-
                     payload.update(no_reply_fields(
                         "Her draft was not sent: it could not be checked for a private action control."
                     ))

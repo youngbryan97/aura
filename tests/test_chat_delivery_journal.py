@@ -1069,6 +1069,36 @@ async def test_session_health_counts_sealed_replies_and_no_replies_without_count
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("raises", [False, True])
+async def test_paired_chat_keeps_terminal_notices_out_of_auras_voice(monkeypatch, journal, raises):
+    from core.conversation.runtime_notice import no_reply_fields
+    from interface.routes import chat as chat_mod
+
+    _patch_route_identity(monkeypatch, journal)
+    patch_chat_lane(monkeypatch, "request_access_profile",
+                    lambda _request: {"surface": "paired_device", "conversation_only": True})
+    notice = no_reply_fields("A draft was held back.", held="A result is available.")
+
+    @chat_mod._paired_chat_response_boundary
+    async def handler(*, body, request):
+        if raises:
+            raise RuntimeError("private exception detail")
+        return JSONResponse({"status": "stopped", "internal_evidence": "private", **notice})
+
+    body = chat_mod.ChatRequest(message="hello", session_id="session-1")
+    first = _payload(await handler(body=body, request=_request("paired-health")))
+    replay = _payload(await handler(body=body, request=_request("paired-health")))
+    for payload in (first, replay):
+        assert payload["response"] == ""
+        assert payload["said_by"] == "runtime"
+        assert payload["delivery_state"] == DeliveryState.FAILED.value
+        assert payload["notice"] == (
+            "The chat execution failed before an answer formed." if raises else notice["notice"]
+        )
+        assert "internal_evidence" not in payload and "error_type" not in payload
+
+
+@pytest.mark.asyncio
 async def test_route_settles_surface_after_terminal_receipt_substitution(
     monkeypatch: pytest.MonkeyPatch,
     journal: ChatDeliveryJournal,
