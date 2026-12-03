@@ -74,7 +74,7 @@ def test_it_says_it_is_a_record_rather_than_an_answer(
         raising=False,
     )
     told = _what_the_tools_found()
-    assert "what I ran and what came back" in told
+    assert told.startswith("Tool results from this turn")
     assert "125.0" in told
 
 

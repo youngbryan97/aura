@@ -19,6 +19,8 @@ withholding is kept for the case where the text itself is unfinished.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from interface.routes.chat import _a_proof_that_says_the_answer_is_unfinished
@@ -89,3 +91,35 @@ def test_the_route_consults_it_before_replacing_the_reply() -> None:
         chat_refusals, "def _fail_closed_on_an_unproven_full_mind_contract("
     )
     in_order(body, "_a_proof_that_says_the_answer_is_unfinished", "failing ")
+
+
+@pytest.mark.parametrize("gate", ["full_mind", "output_form"])
+def test_a_withheld_draft_keeps_current_turn_evidence_in_the_runtime_notice(monkeypatch, gate):
+    from interface.routes import chat_no_reply, chat_refusals
+
+    def held(message, *, session_id):
+        assert (message, session_id) == ("the message", "this session")
+        return "Tool results from this turn\n\nThe file has 17 entries."
+
+    monkeypatch.setattr(chat_no_reply, "what_the_runtime_held", held)
+    args = {
+        "_final_reply": "An unproven draft.",
+        "_live_turn_contract": lambda **fields: fields,
+        "_live_turn_trace": {},
+        "lane_status": "ready",
+        "semantic_message": "the message",
+        "session_id": "this session",
+    }
+    if gate == "full_mind":
+        response, _ = chat_refusals._fail_closed_on_an_unproven_full_mind_contract(
+            **args, _full_mind_unproven=True, is_benchmark=False,
+            final_live_turn_contract={"full_mind_missing_proofs": ["engine_reply_failed"]},
+        )
+    else:
+        response = chat_refusals._fail_closed_on_an_unproven_output_contract(
+            **args, final_live_turn_contract={"final_requested_output_contract_proven": False},
+        )
+    payload = json.loads(response.body)
+    assert payload["response"] == "" and payload["said_by"] == "runtime"
+    assert "The file has 17 entries." in payload["notice"]
+    assert "An unproven draft." not in payload["notice"]

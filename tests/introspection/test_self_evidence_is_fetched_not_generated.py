@@ -731,26 +731,24 @@ def test_the_recorded_answer_is_applied_around_the_whole_turn() -> None:
     # a real regression could hide behind a reflow.
     tree = ast.parse(textwrap.dedent(inspect.getsource(chat.api_chat)))
 
-    def _wraps_the_whole_turn(node: ast.AST) -> bool:
-        if not isinstance(node, ast.Call):
-            return False
-        if getattr(node.func, "id", None) != "_apply_recorded_answer":
-            return False
-        # The turn must be INSIDE the call — that is what "around the whole
-        # turn" means. Passing an already-awaited result computed earlier
-        # would satisfy a substring check and not this one.
-        return any(
-            isinstance(inner, ast.Call)
-            and getattr(inner.func, "id", None) == "_api_chat_turn"
-            for arg in node.args
-            for inner in ast.walk(arg)
-        )
+    def awaits(node: ast.AST, name: str) -> ast.Call | None:
+        if isinstance(node, ast.Await) and isinstance(node.value, ast.Call):
+            if getattr(node.value.func, "id", None) == name:
+                return node.value
+        return None
 
-    assert any(_wraps_the_whole_turn(node) for node in ast.walk(tree)), (
-        "api_chat no longer applies the recorded answer around the whole "
-        "_api_chat_turn call, so the failure branches that return hundreds "
-        "of lines before _final_reply are unwrapped again"
+    # Generation owns a narrower lifetime than delivery. Follow the awaited
+    # result from the route through the wrapper, then through the return.
+    assignments = [node for node in ast.walk(tree) if isinstance(node, ast.Assign)]
+    (raw,) = [node for node in assignments if awaits(node.value, "_api_chat_turn")]
+    (sealed,) = [node for node in assignments if awaits(node.value, "_apply_recorded_answer")]
+    wrapper = awaits(sealed.value, "_apply_recorded_answer")
+    assert isinstance(raw.targets[0], ast.Name) and isinstance(sealed.targets[0], ast.Name)
+    assert raw.lineno < sealed.lineno and any(
+        isinstance(arg, ast.Name) and arg.id == raw.targets[0].id for arg in wrapper.args
     )
+    assert any(isinstance(node, ast.Return) and isinstance(node.value, ast.Name)
+               and node.value.id == sealed.targets[0].id for node in ast.walk(tree))
 
 
 @pytest.mark.asyncio

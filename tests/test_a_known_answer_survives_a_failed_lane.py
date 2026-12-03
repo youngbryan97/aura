@@ -38,6 +38,47 @@ def test_outside_a_turn_there_is_no_question():
     assert current_user_question() == ""
 
 
+@pytest.mark.asyncio
+async def test_overlapping_turns_keep_their_own_computed_answers_and_reject_late_writes():
+    import asyncio
+
+    from core.conversation.session_scope import record_solved_answer, solved_answers
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+
+    first_recorded = asyncio.Event()
+    second_recorded = asyncio.Event()
+    first_closed = asyncio.Event()
+
+    async def write_after_close():
+        await first_closed.wait()
+        record_solved_answer("arithmetic", "stale result")
+        assert solved_answers() == {}
+
+    async def first():
+        with bind_turn_evidence_custody(session_id="first", turn_id="first-turn"):
+            set_user_question("compute the first value")
+            record_solved_answer("arithmetic", "395")
+            late = asyncio.create_task(write_after_close())
+            first_recorded.set()
+            await second_recorded.wait()
+            assert solved_answers() == {"arithmetic": "395"}
+        first_closed.set()
+        await late
+
+    async def second():
+        await first_recorded.wait()
+        with bind_turn_evidence_custody(session_id="second", turn_id="second-turn"):
+            assert current_user_question() == "" and solved_answers() == {}
+            set_user_question("compute the second value")
+            await asyncio.to_thread(record_solved_answer, "arithmetic", "17")
+            second_recorded.set()
+            await first_closed.wait()
+            assert solved_answers() == {"arithmetic": "17"}
+
+    await asyncio.wait_for(asyncio.gather(first(), second()), timeout=3)
+    assert solved_answers() == {}
+
+
 async def test_a_computable_question_is_answered_despite_the_lane(monkeypatch):
     """The exact answer reaches the person, in the runtime's notice and not as her words.
 

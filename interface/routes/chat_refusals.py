@@ -387,6 +387,8 @@ def _fail_closed_on_an_unproven_full_mind_contract(
     final_live_turn_contract: Any,
     is_benchmark: Any,
     lane_status: Any,
+    semantic_message: str,
+    session_id: str,
 ) -> tuple[Any, Any]:
     """Refuse the turn when the required full-mind contract went unproven.
 
@@ -492,6 +494,7 @@ def _fail_closed_on_an_unproven_full_mind_contract(
             )
             return _chat_no_reply.no_reply_payload(
                 why="Her draft for this message was held back: it could not be shown to come from her whole turn.",
+                held=_chat_no_reply.what_the_runtime_held(semantic_message, session_id=session_id),
                 status="desktop_full_mind_contract_not_proven",
                 reason="desktop_full_mind_contract_not_proven",
                 conversation_lane=lane_status,
@@ -590,6 +593,8 @@ def _fail_closed_on_an_unproven_output_contract(
     _live_turn_trace: Any,
     final_live_turn_contract: Any,
     lane_status: Any,
+    semantic_message: str,
+    session_id: str,
 ) -> Any:
     """Refuse the turn when the requested-output contract went unproven.
 
@@ -639,6 +644,7 @@ def _fail_closed_on_an_unproven_output_contract(
             )
             return _chat_no_reply.no_reply_payload(
                 why="Her draft for this message was held back: it could not be confirmed to be in the form asked for.",
+                held=_chat_no_reply.what_the_runtime_held(semantic_message, session_id=session_id),
                 status="requested_output_contract_not_proven",
                 reason="requested_output_contract_not_proven",
                 conversation_lane=lane_status,

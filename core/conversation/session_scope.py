@@ -146,81 +146,48 @@ def set_user_question(text: object) -> None:
     # A fresh container per turn, so evidence from the previous one cannot be
     # mistaken for evidence in hand now.
     _TURN_EVIDENCE.set(set())
-    _TURN_SOLVED.clear()
-    global _TURN_SOLVED_FOR
-    _TURN_SOLVED_FOR = conversation_turn_var.get() or ""
+    _STANDALONE_SOLVED.set({})
 
 
-#: An exact answer worked out before the model was asked. A dict for the same
-#: reason the evidence set is one: children get a copy of the context, so the
-#: container is shared and the child mutates it.
-#: Held outside the context tree, and cleared per turn.
-#:
-#: A ContextVar written inside a child task is invisible to the parent, and a
-#: skill runs beneath the turn that reads its answer. That trap has cost three
-#: separate mechanisms today — the deferral registry, the gathered search
-#: pages, and this. The turn boundary below is what scopes it.
-_TURN_SOLVED: dict[str, str] = {}
-
-#: Which turn the answers above belong to.
-#:
-#: Clearing on `set_user_question` is right and is not enough: a turn that
-#: never sets one inherits whatever the last turn worked out. In a live runtime
-#: that means a stale exact answer can be served on a later question, and
-#: across the test suite it means one file's recording is served in another
-#: file's turn — `test_a_record_outranks_a_proven_reply` passes alone and fails
-#: in a batch, because `test_a_repository_is_diagnosed_by_running_it` records
-#: "I ran pytest: 1 failed" and nothing between them clears it.
-#:
-#: Stamping the turn makes the reader answer the question it is actually being
-#: asked: are these THIS turn's answers. Nobody has to remember to clear.
-_TURN_SOLVED_FOR: str = ""
+# Some standalone skill callers set a question without a chat delivery
+# boundary. Their answers are still held only in that local context tree.
+_STANDALONE_SOLVED: contextvars.ContextVar[dict[str, str] | None] = contextvars.ContextVar(
+    "aura_standalone_solved_answers", default=None,
+)
 
 
 def reset_for_test() -> None:
-    """Forget the answers worked out, for a test that runs outside any turn.
-
-    The turn stamp keeps one turn's answers from another's, and outside a turn every test reads under the same
-    empty stamp: test_a_record_outranks_a_proven_reply was served "Built a 6-section deck ... document.html" from an
-    earlier file's document test, in a batch, on 11 November 2026.
-    """
-    global _TURN_SOLVED_FOR
-    _TURN_SOLVED.clear()
-    _TURN_SOLVED_FOR = ""
+    """Clear the standalone answer scope in the calling context."""
+    _STANDALONE_SOLVED.set(None)
 
 
 def record_solved_answer(name: object, answer: object) -> None:
-    """Keep an answer the runtime worked out before generation.
+    """Keep an answer in the exact turn that computed it."""
+    from core.conversation.turn_evidence_custody import current_turn_evidence_custody
 
-    LIVE, 2026-08-22: the finite-game solver ran after the reply was written,
-    by which time the turn was over for lane admission, so its translation
-    call was refused as background work — twice, on a turn whose own generation
-    had already timed out at 180 seconds. An exact answer is not an improvement
-    on a generated one; it is a reason not to generate.
-    """
     label = str(name or "").strip()
     body = str(answer or "").strip()
     if not label or not body:
         return
-    global _TURN_SOLVED_FOR
-    here = conversation_turn_var.get() or ""
-    if here != _TURN_SOLVED_FOR:
-        # A different turn from the one these answers were for. Nobody cleared,
-        # so clear here rather than pile this turn's answer on the last one's.
-        _TURN_SOLVED.clear()
-        _TURN_SOLVED_FOR = here
-    _TURN_SOLVED[label] = body
+    custody = current_turn_evidence_custody()
+    if custody is not None:
+        custody.record_solved_answer(label, body)
+    elif not current_conversation_turn():
+        holder = _STANDALONE_SOLVED.get()
+        if holder is not None:
+            holder[label] = body
 
 
 def solved_answers() -> dict[str, str]:
-    """Everything worked out exactly THIS turn, newest last.
+    """Everything worked out exactly in this turn, newest last."""
+    from core.conversation.turn_evidence_custody import current_turn_evidence_custody
 
-    Empty when the answers on hand belong to another turn, which is what
-    "this turn" has to mean for the caller that serves them.
-    """
-    if (conversation_turn_var.get() or "") != _TURN_SOLVED_FOR:
+    custody = current_turn_evidence_custody()
+    if custody is not None:
+        return custody.solved_answers()
+    if current_conversation_turn():
         return {}
-    return dict(_TURN_SOLVED)
+    return dict(_STANDALONE_SOLVED.get() or {})
 
 
 def record_evidence_delivered(name: object) -> None:

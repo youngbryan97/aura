@@ -11026,6 +11026,8 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             _live_turn_trace=_live_turn_trace,
             final_live_turn_contract=final_live_turn_contract,
             lane_status=lane_status,
+            semantic_message=_semantic_user_message,
+            session_id=_chat_session_id,
         )
         if _seam_early_response is not _SEAM_FELL_THROUGH:
             return _seam_early_response
@@ -11095,6 +11097,8 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             final_live_turn_contract=final_live_turn_contract,
             is_benchmark=is_benchmark,
             lane_status=lane_status,
+            semantic_message=_semantic_user_message,
+            session_id=_chat_session_id,
         )
         if _seam_early_response is not _SEAM_FELL_THROUGH:
             return _seam_early_response

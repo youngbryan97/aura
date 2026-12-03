@@ -1030,10 +1030,6 @@ def _what_the_tools_found() -> str:
         min(len(said), _RECEIPTS_WORTH_READING),
         len(said),
     )
-    lead = (
-        "I did not get a written answer together, so here is what I ran and "
-        "what came back:"
-    )
     # The end of the work, not the beginning of it.
     #
     # Tools run in order and each one consumes what the last returned, so the
@@ -1046,7 +1042,7 @@ def _what_the_tools_found() -> str:
     # first page of the reference. The trial balance she had computed was the
     # receipt that got cut. Still in execution order, because a record of what
     # happened should read as one.
-    return lead + "\n\n" + "\n\n".join(said[-_RECEIPTS_WORTH_READING:])
+    return "Tool results from this turn\n\n" + "\n\n".join(said[-_RECEIPTS_WORTH_READING:])
 
 
 def _correct_unsourced_self_metrics(reply_text: object) -> object:

@@ -40,6 +40,7 @@ from core.conversation.session_scope import (
     current_conversation_turn,
     normalize_conversation_id,
     normalize_conversation_turn_id,
+    user_question_var,
 )
 from core.runtime.lockdep import checked_lock
 
@@ -100,6 +101,7 @@ class TurnEvidenceCustody:
         self.started_at = time.time()
         self._lock = checked_lock("core.conversation.turn_evidence_custody", reentrant=True)
         self._receipts: list[dict[str, Any]] = []
+        self._solved_answers: dict[str, str] = {}
         self._grounding: list[str] = []
         self._world_evidence: list[str] = []
         self._world_sources: list[dict[str, str]] = []
@@ -188,6 +190,18 @@ class TurnEvidenceCustody:
             return ()
         with self._lock:
             return tuple(dict(item) for item in self._receipts)
+
+    def record_solved_answer(self, label: str, body: str) -> None:
+        with self._lock:
+            if not self._closed and self._identity_matches():
+                self._solved_answers.pop(label, None)
+                self._solved_answers[label] = body
+
+    def solved_answers(self) -> dict[str, str]:
+        with self._lock:
+            if self._closed or not self._identity_matches():
+                return {}
+            return dict(self._solved_answers)
 
     def append_generation(self, generation: dict[str, Any]) -> bool:
         """Record that a model generated text for this turn."""
@@ -435,6 +449,7 @@ class TurnEvidenceCustody:
     def close(self) -> None:
         with self._lock:
             self._closed = True
+            self._solved_answers.clear()
 
 
 _ACTIVE_CUSTODY: contextvars.ContextVar[TurnEvidenceCustody | None] = contextvars.ContextVar(
@@ -653,6 +668,7 @@ def _bound_custody(*, session_id: str, turn_id: str) -> Iterator[TurnEvidenceCus
     custody = TurnEvidenceCustody(session_id=session_id, turn_id=turn_id)
     session_token = conversation_session_var.set(custody.session_id)
     turn_token = conversation_turn_var.set(custody.turn_id)
+    question_token = user_question_var.set("")
     custody_token = _ACTIVE_CUSTODY.set(custody)
     # One turn owns the runtime for the length of this scope. `take_over`
     # rather than `begin`: a new user message legitimately supersedes whatever
@@ -667,6 +683,7 @@ def _bound_custody(*, session_id: str, turn_id: str) -> Iterator[TurnEvidenceCus
         _gave_the_turn_back(lease)
         custody.close()
         _ACTIVE_CUSTODY.reset(custody_token)
+        user_question_var.reset(question_token)
         conversation_turn_var.reset(turn_token)
         conversation_session_var.reset(session_token)
 
