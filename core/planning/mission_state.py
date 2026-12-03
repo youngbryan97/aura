@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from core.container import ServiceContainer
+from core.interiority.event import EventKind, GoalOpportunity, InteriorEvent
 from core.planning.task_graph import TaskGraph, TaskNode, TaskStatus
 from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import record_degradation
@@ -319,8 +320,10 @@ class MissionState:
                      if item.status == TaskStatus.AWAITING_VERIFICATION), None)
         if node is not None:
             self._persist_mission(mission)
-            await self._finish_executed_node(mission, node)
+            opportunity = await self._finish_executed_node(mission, node)
             self._persist_mission(mission)
+            if opportunity is not None:
+                await self._appraise_opportunity(opportunity)
             if graph.is_complete:
                 await self._complete_mission(mission)
             return node
@@ -356,6 +359,7 @@ class MissionState:
             self._persist_mission(mission)
             return node
 
+        opportunity = None
         if not isinstance(result, dict):
             self._hold_unresolved_effect(mission, node, "Execution did not return a structured outcome")
         elif (
@@ -371,7 +375,7 @@ class MissionState:
             node.status = TaskStatus.AWAITING_VERIFICATION
             # Persist the effect receipt before awaiting an independent observer.
             self._persist_mission(mission)
-            await self._finish_executed_node(mission, node)
+            opportunity = await self._finish_executed_node(mission, node)
         else:
             error = str(result.get("error") or "The action was not dispatched")
             if not await self._try_recovery(mission, node, error):
@@ -380,6 +384,8 @@ class MissionState:
 
         # Persist updated state
         self._persist_mission(mission)
+        if opportunity is not None:
+            await self._appraise_opportunity(opportunity)
 
         # Check if mission is complete
         if graph.is_complete:
@@ -395,27 +401,63 @@ class MissionState:
         mission.error_summary = reason
         mission.narration_log.append(reason)
 
-    async def _finish_executed_node(self, mission: Mission, node: TaskNode) -> None:
+    async def _finish_executed_node(self, mission: Mission, node: TaskNode) -> GoalOpportunity | None:
         graph = mission.graph
         result = node.result or {}
         if await self._verify_node(node):
+            verified = bool(node.receipt_id) and (
+                node.verification_result or {}
+            ).get("conclusive_success") is True
+            before = frozenset(step.task_id for step in graph.get_ready_nodes()) if verified else frozenset()
             node.error = ""
             graph.mark_succeeded(node.task_id, result=result, receipt_id=node.receipt_id,
                                  artifacts=result.get("artifacts", []))
             mission.narration_log.append(f"Completed: {node.description or node.action}")
-            return
+            if verified:
+                after = frozenset(step.task_id for step in graph.get_ready_nodes())
+                if after - before:
+                    return GoalOpportunity(
+                        prerequisite=f"{mission.mission_id}:{node.task_id}",
+                        execution_receipt=node.receipt_id,
+                        before=frozenset(f"{mission.mission_id}:{task}" for task in before),
+                        after=frozenset(f"{mission.mission_id}:{task}" for task in after),
+                    )
+            return None
         observation = node.verification_result or {}
         if not observation.get("checked") or observation.get("infrastructure_failed"):
             node.status = TaskStatus.AWAITING_VERIFICATION
             node.error = "Action executed; verification observation unavailable"
             logger.info("Mission %s step %s awaits observation; effect will not be repeated",
                         mission.mission_id, node.task_id)
-            return
+            return None
         # A postcondition mismatch says what did not hold after dispatch. It
         # cannot establish that repeating the operation is safe.
         self._hold_unresolved_effect(
             mission, node, "Verification measured a mismatch after the action was dispatched",
         )
+        return None
+
+    @staticmethod
+    async def _appraise_opportunity(opportunity: GoalOpportunity) -> None:
+        """Deliver the internal readiness change after its checkpoint commits."""
+        try:
+            from core.interiority.service import get_interiority
+
+            def appraised():
+                service = get_interiority()
+                state = service.tick(InteriorEvent(
+                    EventKind.GOAL, object=opportunity.prerequisite,
+                    source="mission_verification", goal_opportunity=opportunity,
+                ))
+                return service, state
+
+            service, state = await asyncio.to_thread(appraised)
+            service.apply_soon(state)
+        except (ImportError, AttributeError, RuntimeError, OSError, TypeError, ValueError) as exc:
+            record_degradation(
+                "mission_state.goal_opportunity", exc,
+                action="the verified mission step remained committed without an affect update",
+            )
 
     #: Floors for actions whose real work cannot finish inside TaskNode's 30s
     #: default. The default was never enforced at all, so nothing noticed that

@@ -23,6 +23,8 @@ include_rules = [
     "+core.container",
     "+core.conversation",
     "+core.data",
+    "+core.interiority.event",
+    "+core.interiority.service",
     "+core.runtime",
     "+core.synthesis",
     "+core.utils",

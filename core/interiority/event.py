@@ -73,6 +73,26 @@ CHANNELS: tuple[str, ...] = (
 
 
 @dataclass(frozen=True)
+class GoalOpportunity:
+    """A prerequisite observation that made a previously blocked goal feasible."""
+
+    prerequisite: str
+    execution_receipt: str
+    before: frozenset[str]
+    after: frozenset[str]
+
+    def __post_init__(self) -> None:
+        if (not self.prerequisite or not self.execution_receipt
+                or not self.after - self.before
+                or self.prerequisite in self.after):
+            raise ValueError("a goal opportunity needs a newly available continuation and its receipt")
+
+    @property
+    def opened(self) -> tuple[str, ...]:
+        return tuple(sorted(self.after - self.before))
+
+
+@dataclass(frozen=True)
 class InteriorEvent:
     """One structured occurrence, with provenance on every observation."""
 
@@ -90,8 +110,11 @@ class InteriorEvent:
     source: str = ""
     at: float = field(default_factory=lambda: time.time())
     event_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    goal_opportunity: GoalOpportunity | None = None
 
     def __post_init__(self) -> None:
+        if self.goal_opportunity is not None and self.kind is not EventKind.GOAL:
+            raise ValueError("a goal opportunity belongs to a goal event")
         unknown = set(self.observations) - set(CHANNELS)
         if unknown:
             raise ValueError(
@@ -110,7 +133,7 @@ class InteriorEvent:
         return tuple(c for c in CHANNELS if self.channel(c).present)
 
     def to_dict(self) -> dict[str, object]:
-        return {
+        record = {
             "event_id": self.event_id,
             "kind": str(self.kind),
             "summary": self.summary[:200],
@@ -121,6 +144,14 @@ class InteriorEvent:
             "at": self.at,
             "channels": {k: v.to_dict() for k, v in self.observations.items()},
         }
+        if self.goal_opportunity is not None:
+            opportunity = self.goal_opportunity
+            record["goal_opportunity"] = {
+                "prerequisite": opportunity.prerequisite,
+                "execution_receipt": opportunity.execution_receipt,
+                "newly_feasible": opportunity.opened,
+            }
+        return record
 
 
 __all__ = ["CHANNELS", "EventKind", "InteriorEvent"]

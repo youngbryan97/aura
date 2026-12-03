@@ -247,6 +247,44 @@ def test_dispatched_effects_with_unresolved_outcomes_cannot_enter_recovery(neste
     assert invoked == ["action"]
 
 
+@pytest.mark.parametrize("verified", [True, False])
+def test_only_a_committed_verified_prerequisite_reports_the_opportunity_it_opened(verified):
+    state = MissionState.__new__(MissionState)
+    graph = TaskGraph("m", "g")
+    graph.add_node(TaskNode(task_id="action", action="read"))
+    graph.add_node(TaskNode(task_id="already-ready", action="read"))
+    graph.add_node(TaskNode(task_id="following", action="read", preconditions=["action"]))
+    mission = Mission("m", "g", status=MissionStatus.ACTIVE, graph=graph)
+    state._active_missions = {"m": mission}
+    state._advancing = set()
+    persisted = []
+    reported = []
+    state._persist_mission = lambda mission: persisted.append(graph.nodes["action"].status)
+
+    async def execute(node, graph):
+        return {"success": True, "receipt_id": "execution"}
+
+    async def verify(node):
+        node.verification_result = {"conclusive_success": verified}
+        return True
+
+    async def appraise(opportunity):
+        assert persisted[-1] is TaskStatus.SUCCEEDED
+        reported.append(opportunity)
+
+    state._execute_node = execute
+    state._verify_node = verify
+    state._appraise_opportunity = appraise
+    asyncio.run(state.advance_mission("m"))
+
+    if verified:
+        (opportunity,) = reported
+        assert opportunity.opened == ("m:following",)
+        assert opportunity.execution_receipt == "execution"
+    else:
+        assert not reported
+
+
 def test_the_orca_demo_mission_runs_end_to_end(tmp_path, monkeypatch):
     """The exact shape of the demo: folder, read 3 articles, synthesise, PDF.
 

@@ -55,6 +55,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 from core.interiority.appraisal import ALL_CHECKS, AppraisalFrame
 from core.interiority.effects import Effects
 from core.interiority.evidence import Reading, absent, ceiling_for, weakest
+from core.interiority.event import InteriorEvent
 from core.interiority.ledger import RelationalLedger
 from core.interiority.other_minds import OtherEstimate
 from core.interiority.params import Param, registry as param_registry
@@ -242,6 +243,8 @@ class Faculty(ABC):
     #: Interior readings the harness must supply for it to reach its own
     #: mechanism. Merged over the defaults.
     activation_interior: Mapping[str, Any] = MappingProxyType({})
+    #: A typed event needed by the proof world in addition to appraisal readings.
+    activation_event: InteriorEvent | None = None
     #: What the ledger must contain. Empty means everything the harness
     #: builds; naming subsets keeps worlds that contradict each other apart,
     #: such as a live bond and a registered loss for the same person.

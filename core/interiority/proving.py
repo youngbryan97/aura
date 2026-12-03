@@ -122,14 +122,15 @@ _ACTIVATING_INTERIOR: Mapping[str, Any] = {
 
 
 def _frame(values: Mapping[str, float], *, kind: EventKind = EventKind.WORLD,
-           subject: str | None = "subject", object_: str | None = "object") -> AppraisalFrame:
+           subject: str | None = "subject", object_: str | None = "object",
+           event: InteriorEvent | None = None) -> AppraisalFrame:
     checks: dict[str, Reading] = {}
     for name in ALL_CHECKS:
         if name in values:
             checks[name] = measured(float(values[name]), source=f"proving:{name}")
         else:
             checks[name] = absent(source=f"proving:{name}")
-    event = InteriorEvent(
+    event = event or InteriorEvent(
         kind=kind, summary="proving", subject=subject, object=object_, source="proving"
     )
     return AppraisalFrame(event=event, checks=checks)
@@ -146,7 +147,7 @@ def activating_frame(faculty: Faculty) -> AppraisalFrame:
     wanted = set(faculty.requires) | set(faculty.optional) | set(faculty.activation)
     values = {k: v for k, v in _ACTIVATING.items() if k in wanted}
     values.update(faculty.activation)
-    return _frame(values)
+    return _frame(values, event=faculty.activation_event)
 
 
 def null_frame(faculty: Faculty) -> AppraisalFrame:

@@ -262,6 +262,8 @@ class AppraisalEngine:
     # ── implication group ─────────────────────────────────────────────
     def _congruence(self, event: InteriorEvent) -> Reading:
         """Does this advance or block what the agent is holding? [-1, 1]."""
+        if event.goal_opportunity is not None:
+            return measured(1.0, source=event.goal_opportunity.execution_receipt)
         delta = self._ledger.notes.goal_delta(event.object)
         if delta is None:
             if event.kind is EventKind.LOSS:
