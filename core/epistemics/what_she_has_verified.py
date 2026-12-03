@@ -21,6 +21,7 @@ answers; only a new check needs a source.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import operator
@@ -28,6 +29,7 @@ import re
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from unicodedata import normalize
 from urllib.parse import urlparse
 
 from core.runtime.lockdep import checked_lock
@@ -86,6 +88,12 @@ def publisher(url: str) -> str:
 def counts(tier: str) -> bool:
     """Whether a source of this tier counts toward the two that verify a claim."""
     return tier in _COUNTED
+
+
+def source_text_digest(text: str) -> str:
+    """Identify identical retrieved material despite display whitespace or Unicode normalization."""
+    normalized = " ".join(normalize("NFC", text).split())
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest() if normalized else ""
 
 
 def tier_of(url: str) -> str:
@@ -181,6 +189,7 @@ class Attestation:
     verdict: str
     quote: str = ""
     read_at: str = field(default_factory=lambda: time.strftime("%Y-%m-%d"))
+    source_digest: str = ""
 
     @property
     def tier(self) -> str:
@@ -224,10 +233,29 @@ def _keep_once(fact: Fact, reading: Attestation) -> None:
     """
     for index, earlier in enumerate(fact.attestations):
         if (earlier.url, earlier.verdict, earlier.read_at) == (reading.url, reading.verdict, reading.read_at):
-            if reading.quote:
+            if reading.quote or reading.source_digest:
+                reading.quote = reading.quote or earlier.quote
+                reading.source_digest = reading.source_digest or earlier.source_digest
                 fact.attestations[index] = reading
             return
     fact.attestations.append(reading)
+
+
+def _independent_count(readings: list[Attestation]) -> int:
+    """Count up to two readings with distinct publishers and distinct source material."""
+    materials: dict[str, set[str]] = {}
+    for reading in readings:
+        owner = reading.publisher
+        if owner:
+            known = materials.setdefault(owner, set())
+            if reading.source_digest:
+                known.add(reading.source_digest)
+    if len(materials) < 2:
+        return len(materials)
+    # Old readings have no digest. Use the publisher as their identity until
+    # a digested reading from the same publisher is available.
+    distinct = {item for owner, known in materials.items() for item in known or {f"legacy:{owner}"}}
+    return min(2, len(distinct))
 
 
 def standing(attestations: list[Attestation]) -> str:
@@ -236,21 +264,21 @@ def standing(attestations: list[Attestation]) -> str:
         return VERIFIED if next(a for a in attestations if a.tier == "computed").verdict == SUPPORTED else REFUTED
     counted = [a for a in attestations if a.tier in _COUNTED]
 
-    def side(verdict: str) -> tuple[set[str], int]:
+    def side(verdict: str) -> tuple[int, int]:
         held = [a for a in counted if a.verdict == verdict]
-        return {a.publisher for a in held}, max((_STANDING[a.tier] for a in held), default=0)
+        return _independent_count(held), max((_STANDING[a.tier] for a in held), default=0)
 
     for_it, best_for = side(SUPPORTED)
     against, best_against = side(CONTRADICTED)
     strong = _STANDING["reference"]
     if for_it and against and best_against >= best_for:
         return DISPUTED
-    if len(for_it) >= 2 and best_for >= strong:
+    if for_it >= 2 and best_for >= strong:
         return VERIFIED
-    if len(against) >= 2 and best_against >= strong and not for_it:
+    if against >= 2 and best_against >= strong and not for_it:
         return REFUTED
     if for_it or against:
-        return SINGLE_SOURCE if len(for_it | against) == 1 else UNSETTLED
+        return SINGLE_SOURCE if _independent_count(counted) == 1 else UNSETTLED
     return UNSETTLED
 
 
@@ -299,13 +327,14 @@ class VerifiedFacts:
 
         atomic_write_text_behind(self.path, text)
 
-    def attest(self, claim: str, url: str, verdict: str, quote: str = "") -> Fact | None:
+    def attest(self, claim: str, url: str, verdict: str, quote: str = "", *, source_digest: str = "") -> Fact | None:
         """Keep what a source said of a checkable claim; a program's own reading is attested with it where it can."""
         if verdict not in (SUPPORTED, CONTRADICTED) or not checkable(claim):
             return None
         with self._lock:
             fact = self._facts.setdefault(key_of(claim), Fact(claim=" ".join(claim.split())))
-            _keep_once(fact, Attestation(url=url, verdict=verdict, quote=" ".join(str(quote).split())[:300]))
+            _keep_once(fact, Attestation(url=url, verdict=verdict, quote=" ".join(str(quote).split())[:300],
+                                         source_digest=source_digest))
             reckoned = computed(claim)
             if reckoned and not any(a.tier == "computed" for a in fact.attestations):
                 fact.attestations.append(Attestation(url="program:arithmetic", verdict=reckoned))

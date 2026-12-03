@@ -75,6 +75,45 @@ def test_a_claim_she_is_asked_to_check_is_read_kept_and_not_fetched_again(monkey
     assert len(again) == 1 and "verified before" in again[0].reason and [s.asked for s in sources] == [1, 1]
 
 
+def test_copied_material_is_one_source_and_stays_one_after_reopening(monkeypatch, tmp_path):
+    from core.epistemics.epistemic_reach import check_asked
+    from core.epistemics import what_she_has_verified as verified
+    from core.runtime.atomic_writer import flush_writes_behind
+
+    path = tmp_path / "facts.json"
+    store = verified.VerifiedFacts(path)
+    monkeypatch.setattr(verified, "her_verified_facts", lambda: store)
+    text = "The Eiffel Tower in Paris opened in 1889."
+    readings = [_Source("https://en.wikipedia.org/wiki/Eiffel_Tower", text),
+                _Source("https://www.culture.gouv.fr/eiffel", text.replace(" in ", "\n in ", 1))]
+    engine = _engine(readings, monkeypatch)
+    assert len(check_asked(CLAIM, timeout_s=5, reach=engine)) == 2
+    fact = store.get(CLAIM)
+    assert fact.status == verified.SINGLE_SOURCE
+    assert len({read.source_digest for read in fact.attestations}) == 1
+    assert fact.attestations[0].source_digest
+    flush_writes_behind()
+    assert verified.VerifiedFacts(path).get(CLAIM).status == verified.SINGLE_SOURCE
+
+
+def test_a_later_independent_contradiction_reaches_the_reply_after_agreement(monkeypatch):
+    from core.conversation import what_the_world_says
+    from core.epistemics import epistemic_reach
+    from core.epistemics.what_she_has_verified import DISPUTED, her_verified_facts
+
+    readings = [
+        _Source("https://en.wikipedia.org/wiki/Eiffel_Tower", "The Eiffel Tower in Paris opened in 1889."),
+        _Source("https://www.culture.gouv.fr/eiffel", "In Paris the Eiffel Tower opened to the public in 1889."),
+        _Source("https://www.britannica.com/topic/Eiffel-Tower", "The Eiffel Tower opened in 1890 in Paris."),
+    ]
+    engine = _engine(readings, monkeypatch)
+    monkeypatch.setattr(epistemic_reach, "get_epistemic_reach", lambda: engine)
+    found = asyncio.run(what_the_world_says.her_check_reads(f"Is it true that {CLAIM}? Can you check that?"))
+    assert [source.location for source in found] == [source.url for source in readings]
+    assert her_verified_facts().get(CLAIM).status == DISPUTED
+    assert all("Claim standing: disputed" in source.origin for source in found)
+
+
 def test_what_contradicts_a_claim_somebody_else_made_is_no_correction_of_hers(monkeypatch):
     from core.epistemics.epistemic_reach import check_asked
 

@@ -148,14 +148,16 @@ def test_a_search_is_read_until_what_was_read_settles_the_claim():
     found = ["https://www.britannica.com/topic/Eiffel-Tower", "https://www.culture.gouv.fr/eiffel",
              "https://www.nationalgeographic.com/eiffel", "https://www.reuters.com/eiffel"]
     page = "<html><body><p>The Eiffel Tower, in Paris, was opened in 1889 for the fair.</p></body></html>"
+    independent = "<html><body><p>In 1889, the Eiffel Tower opened to the public in Paris.</p></body></html>"
     pages = {"html.duckduckgo.com": "".join(f'<a class="result__a" href="{u}">Eiffel</a>' for u in found),
-             "britannica.com/": page, "culture.gouv.fr/": page, "nationalgeographic.com/": page, "reuters.com/": page}
+             "britannica.com/": page, "culture.gouv.fr/": page, "nationalgeographic.com/": independent, "reuters.com/": page}
     gateway = _AllowlistGateway({"html.duckduckgo.com", "www.britannica.com", "www.culture.gouv.fr",
                                  "www.nationalgeographic.com", "www.reuters.com"}, pages)
     engine = EpistemicReachEngine(gateway=gateway)
     verdict = asyncio.run(engine._verify_async(CLAIM, SimpleNamespace(fingerprint="f1", spikes=[])))
     assert verdict.verdict == VERDICT_SUPPORTED and her_verified_facts().get(CLAIM).status == VERIFIED
-    assert not any("nationalgeographic" in u or "reuters" in u for u in gateway.asked), "settled after two"
+    assert any("nationalgeographic" in u for u in gateway.asked), "the second page was a copy"
+    assert not any("reuters" in u for u in gateway.asked), "settled after two independent readings"
 
 
 def test_a_passage_with_every_word_of_a_claim_that_does_not_state_it_does_not_support_it():

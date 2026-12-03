@@ -350,12 +350,13 @@ class WikipediaSource:
         return "", ""
 
 
-def _keep_what_a_source_said(verdict: ReachVerdict) -> None:
+def _keep_what_a_source_said(verdict: ReachVerdict, material: str) -> None:
     """A source's verdict on a checkable claim, kept in her store of what she has verified (L10)."""
     try:
-        from core.epistemics.what_she_has_verified import her_verified_facts
+        from core.epistemics.what_she_has_verified import her_verified_facts, source_text_digest
 
-        her_verified_facts().attest(verdict.claim, verdict.source_url, verdict.verdict, verdict.evidence_excerpt)
+        her_verified_facts().attest(verdict.claim, verdict.source_url, verdict.verdict, verdict.evidence_excerpt,
+                                    source_digest=source_text_digest(material))
     except (ImportError, OSError, RuntimeError, TypeError, ValueError) as exc:
         record_degradation("epistemic_reach", exc, severity="info", action="a source's verdict was not kept")
 
@@ -848,7 +849,7 @@ class EpistemicReachEngine:
         # Every permitted source is read and kept, not only the first: a claim is held as verified only when
         # independent sources agree (core/epistemics/what_she_has_verified.py, L10).
         verdict = self.judge(claim, evidence, url, fingerprint=fingerprint)
-        _keep_what_a_source_said(verdict)
+        _keep_what_a_source_said(verdict, evidence)
         return verdict
 
     @staticmethod
@@ -1217,8 +1218,8 @@ async def _readings(reach: EpistemicReachEngine, gateway: Any, claim: str, felt:
 def check_asked(claim: str, *, timeout_s: float, reach: EpistemicReachEngine | None = None) -> list[ReachVerdict]:
     """A claim a person asked her to check, checked now: the reason to look is theirs, not her felt doubt.
 
-    What each source said, as it was read and kept, until the claim is settled or ``timeout_s`` has passed; a claim
-    she has settled before is answered from what she kept. Blocking: call it off the event loop.
+    What each permitted source said within ``timeout_s``. Read past the first agreement so a later source can dispute
+    it. A claim she has settled before is answered from what she kept. Blocking: call it off the event loop.
     """
     from types import SimpleNamespace
 
@@ -1241,8 +1242,6 @@ def check_asked(claim: str, *, timeout_s: float, reach: EpistemicReachEngine | N
     async def reading() -> None:
         async for verdict in _readings(reach, gateway, claim, SimpleNamespace(spikes=()), ""):
             read.append(verdict)
-            if _settled(claim):
-                return
 
     try:
         asyncio.run(asyncio.wait_for(reading(), timeout=timeout_s))
