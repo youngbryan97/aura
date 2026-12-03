@@ -63,6 +63,15 @@ logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
+class AffectBasis:
+    """The readings carried by one contribution to this event's affect."""
+
+    source: str
+    provenance: str
+    checks_read: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Arbitrated:
     """One coherent interior state from many active faculties."""
 
@@ -92,6 +101,7 @@ class Arbitrated:
     event_id: str = ""
     #: Per-faculty intensity before transmission: what tried to cross.
     intended: Mapping[str, float] = field(default_factory=dict)
+    affect_basis: tuple[AffectBasis, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -216,6 +226,7 @@ def arbitrate(
     intended: dict[str, float] = {}
     failed: list[str] = []
     declines: dict[str, str] = {}
+    affect_basis: list[AffectBasis] = []
 
     for activation in activations:
         if activation.declined:
@@ -239,6 +250,12 @@ def arbitrate(
         graded = effects.scaled(scale)
 
         affect = affect + graded.affect
+        if not graded.affect.empty:
+            affect_basis.append(AffectBasis(
+                activation.faculty,
+                str(activation.receipt.get("provenance", "assumed")),
+                tuple(activation.receipt.get("checks_read", ())),
+            ))
         somatic.extend(graded.somatic)
         attention.extend(graded.attention)
         goals.extend(graded.goals)
@@ -294,6 +311,7 @@ def arbitrate(
         declines=declines,
         event_id=event_id,
         intended=intended,
+        affect_basis=tuple(affect_basis),
     )
 
 

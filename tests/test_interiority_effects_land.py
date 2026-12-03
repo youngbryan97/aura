@@ -26,19 +26,23 @@ because the report said `moved: True` throughout.
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 
 from core.container import ServiceContainer
-from core.interiority.arbitration import Arbitrated
+from core.interiority.arbitration import Arbitrated, arbitrate
 from core.interiority.effects import (
     AffectDelta,
     AttentionBias,
     BudgetDelta,
+    Effects,
     GoalDelta,
     RetentionClaim,
     SomaticMarker,
 )
+from core.interiority.event import EventKind, InteriorEvent
+from core.interiority.faculty import Activation
 from core.interiority.ledger import RelationalLedger
 from core.interiority.service import InteriorityService
 from core.interiority.stakes import StakeFeed
@@ -186,6 +190,35 @@ def test_affect_carries_evidence_only_when_provenance_earns_it(wired):
         "an appraisal with no activations behind it claimed to be evidence-bearing"
     )
     assert context["appraisal"]["v"] == pytest.approx(-0.4)
+
+
+def test_deferred_affect_push_keeps_the_evidence_of_its_own_event(wired):
+    _gate, _drives, _curiosity, affect = wired
+    service = InteriorityService()
+    cleft = SimpleNamespace(release=lambda faculty, intensity, dt: SimpleNamespace(
+        postsynaptic=intensity if faculty == "contributing" else 0.0,
+        quanta_attempted=1,
+        quanta_released=int(faculty == "contributing"),
+    ))
+    activated = (
+        Activation("contributing", 0.4, effects=Effects(affect=AffectDelta(valence=0.3)),
+                   receipt={"provenance": "measured", "checks_read": ("certainty",)}),
+        Activation("blocked", 0.8, effects=Effects(affect=AffectDelta(valence=0.8)),
+                   receipt={"provenance": "assumed", "checks_read": ("control",)}),
+    )
+    original = arbitrate(activated, cleft=cleft, event_id="original")
+    service.tick(InteriorEvent(EventKind.WORLD, event_id="later"))
+    asyncio.run(service.apply(original))
+
+    _trigger, payload = affect.calls[0]
+    assert payload["appraisal"]["v"] == pytest.approx(0.3)
+    assert payload["evidence"] == {
+        "kind": "interior_appraisal",
+        "event_id": "original",
+        "faculties": ["contributing"],
+        "provenance": ["measured"],
+        "checks_read": ["certainty"],
+    }
 
 
 def test_named_goal_deltas_are_recorded_rather_than_dropped(wired):

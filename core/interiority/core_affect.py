@@ -41,6 +41,7 @@ and did not.
 from __future__ import annotations
 
 from core.interiority.appraisal import AppraisalFrame
+from core.interiority.evidence import Reading, weakest
 from core.interiority.effects import AffectDelta
 from core.interiority.params import Param, ParamKind, declare
 from typing import Any
@@ -97,11 +98,24 @@ _AROUSAL_URGENCY = _p(
 
 def core_affect(frame: AppraisalFrame) -> AffectDelta:
     """Valence, arousal and engagement implied by the frame alone."""
-    relevance = frame["relevance"].value if frame["relevance"].present else 0.0
-    congruence = frame["congruence"].value if frame["congruence"].present else 0.0
-    certainty = frame["certainty"].value if frame["certainty"].present else 1.0
-    novelty = frame["novelty"].value if frame["novelty"].present else 0.0
-    urgency = frame["urgency"].value if frame["urgency"].present else 0.0
+    return core_affect_with_basis(frame)[0]
+
+
+def core_affect_with_basis(frame: AppraisalFrame) -> tuple[AffectDelta, str, tuple[str, ...]]:
+    """Calculate the delta and keep the actual inputs together."""
+    basis: dict[str, Reading] = {}
+
+    def value(name: str, default: float = 0.0) -> float:
+        reading = frame[name]
+        if reading.present or name == "certainty":
+            basis[name] = reading
+        return reading.value if reading.present else default
+
+    relevance = value("relevance")
+    congruence = value("congruence")
+    certainty = value("certainty", 1.0)
+    novelty = value("novelty")
+    urgency = value("urgency")
 
     # Control is the only check with an assumed default in the frame, and
     # arousal must not be manufactured from an assumption. When nothing is
@@ -109,7 +123,7 @@ def core_affect(frame: AppraisalFrame) -> AffectDelta:
     # which is the difference between "cannot be steered" and "unknown".
     control_reading = frame["control"]
     uncontrollability = (
-        max(0.0, 1.0 - control_reading.value)
+        max(0.0, 1.0 - value("control"))
         if control_reading.present and control_reading.provenance.name != "ASSUMED"
         else 0.0
     )
@@ -117,7 +131,7 @@ def core_affect(frame: AppraisalFrame) -> AffectDelta:
     # What the thing is to her in itself, apart from what it does to anything
     # she is pursuing. Pleasantness and conduciveness are separate sources of
     # valence in the sequence this frame follows, so they add.
-    pleasantness = frame["pleasantness"].value if frame["pleasantness"].present else 0.0
+    pleasantness = value("pleasantness")
 
     implication = max(abs(congruence) * relevance, abs(pleasantness))
 
@@ -132,11 +146,12 @@ def core_affect(frame: AppraisalFrame) -> AffectDelta:
     unresolved = max(novelty, 1.0 - certainty, urgency)
     engagement = certainty * (0.6 * relevance * unresolved + 0.4 * implication)
 
-    return AffectDelta(
+    delta = AffectDelta(
         valence=max(-1.0, min(1.0, valence)),
         arousal=max(0.0, min(1.0, arousal)),
         engagement=max(0.0, min(1.0, engagement)),
     )
+    return delta, weakest(basis.values()).label, tuple(basis)
 
 
 __all__ = ["core_affect"]

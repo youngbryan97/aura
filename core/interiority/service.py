@@ -44,12 +44,12 @@ from dataclasses import replace
 from typing import Any
 
 from core.interiority.appraisal import AppraisalEngine, AppraisalFrame
-from core.interiority.arbitration import Arbitrated, arbitrate
+from core.interiority.arbitration import AffectBasis, Arbitrated, arbitrate
 from core.interiority.arbitration import permitted as _permitted
 from core.interiority.attribution import get_attribution
 from core.interiority.census import get_census
 from core.interiority.cleft import get_cleft
-from core.interiority.core_affect import core_affect
+from core.interiority.core_affect import core_affect, core_affect_with_basis
 from core.interiority.effects import AffectDelta, BudgetDelta, GoalDelta, RetentionClaim
 from core.interiority.event import EventKind, InteriorEvent
 from core.interiority.evidence import Reading, measured, reported
@@ -389,8 +389,13 @@ class InteriorityService:
         # Core affect first, faculties on top. Without the general term an
         # event no faculty is about produces nothing, and a blocked
         # commitment with nobody to be angry at reads as neutral.
-        base = core_affect(frame)
-        state = replace(state, affect=base + state.affect)
+        base, provenance, checks = core_affect_with_basis(frame)
+        if not base.empty:
+            state = replace(
+                state,
+                affect=base + state.affect,
+                affect_basis=(AffectBasis("appraisal", provenance, checks), *state.affect_basis),
+            )
         self._absorb_ledger_writes(state)
         self._hold_retention(state)
 
@@ -529,7 +534,7 @@ class InteriorityService:
             modify = getattr(engine, "modify", None)
             if modify is None and not hasattr(engine, "react"):
                 return {"moved": False, "reason": "affect engine exposes no update path"}
-            evidence = self._affect_evidence()
+            evidence = self._affect_evidence(state)
             react = getattr(engine, "react", None)
             if react is not None:
                 # `react` is the only path that can carry evidence, and the
@@ -573,7 +578,8 @@ class InteriorityService:
             record_degradation("interiority.service", exc, action="affect delta not applied")
             return {"moved": False, "error": type(exc).__name__}
 
-    def _affect_evidence(self) -> dict[str, Any] | None:
+    @staticmethod
+    def _affect_evidence(state: Arbitrated) -> dict[str, Any] | None:
         """What this appraisal rests on, or None when it rests on assumption.
 
         The affect engine caps — and for valence, zeroes — anything from a
@@ -581,21 +587,19 @@ class InteriorityService:
         default, so this returns None rather than dressing an assumed reading
         as a measured one, and the cap then applies exactly as it should.
         """
-        activations = self.last_activations()
-        fired = [a for a in activations if a.fired]
-        if not fired:
+        if not state.event_id or not state.affect_basis:
             return None
-        provenances = {
-            str(a.receipt.get("provenance", "assumed")) for a in fired
-        }
+        provenances = {item.provenance for item in state.affect_basis}
         if not provenances <= _EVIDENCE_BEARING_PROVENANCE:
             return None
         return {
             "kind": "interior_appraisal",
-            "faculties": sorted(a.faculty for a in fired)[:12],
+            "event_id": state.event_id,
+            "faculties": sorted(item.source for item in state.affect_basis
+                                if item.source != "appraisal")[:12],
             "provenance": sorted(provenances),
             "checks_read": sorted(
-                {c for a in fired for c in a.receipt.get("checks_read", ())}
+                {check for item in state.affect_basis for check in item.checks_read}
             )[:24],
         }
 
