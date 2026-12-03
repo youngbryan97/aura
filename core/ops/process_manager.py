@@ -14,6 +14,7 @@ Features:
 import asyncio
 import atexit
 import logging
+import math
 import multiprocessing as mp
 import os
 import random
@@ -27,6 +28,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any
 
+from core.runtime.component_health import ComponentHealth, observe_scheduled_check
 from core.runtime.errors import FallbackClassification, Severity, record_degradation
 from core.runtime.process_privilege import Privilege, ProcessRole
 from core.runtime.resource_observation import get_resource_observer
@@ -169,6 +171,8 @@ class ProcessConfig:
 
         if self.restart_window <= 0:
             raise ValueError("restart_window must be positive")
+        if self.health_check_interval <= 0:
+            raise ValueError("health_check_interval must be positive")
 
         if self.cpu_limit is not None and (self.cpu_limit < 0 or self.cpu_limit > 100):
             raise ValueError("cpu_limit must be between 0 and 100")
@@ -216,10 +220,10 @@ class ManagedProcess:
         self.stats = ProcessStats(start_time=time.time())
         self.last_restart_attempt: float | None = None
         self._lock = threading.RLock()
-        self._health_check_thread: threading.Thread | None = None
         self._health_check_task: asyncio.Task[Any] | None = None
         self._health_check_loop: asyncio.AbstractEventLoop | None = None
         self._stop_health_check = threading.Event()
+        self._health_observation = ComponentHealth(None, "waiting for a child resource sample")
 
     async def start(self) -> bool:
         """Start the process."""
@@ -266,6 +270,10 @@ class ManagedProcess:
             )
             with self._lock:
                 self.process = process
+                self._health_observation = ComponentHealth(None, "waiting for the new child to be sampled")
+                self.stats.last_health_check = None
+                self.stats.observation_source = "unavailable"
+                self.stats.observation_scenario_id = ""
 
             if is_shutdown_requested():
                 record_shutdown_admission_event(
@@ -638,19 +646,10 @@ class ManagedProcess:
 
     async def _stop_health_monitoring(self) -> None:
         """Stop health monitoring task."""
-        self._stop_health_check.set()
+        self._request_health_monitor_stop()
         task = self._health_check_task
-        if task and task is not asyncio.current_task() and not task.done():
-            try:
-                await asyncio.wait_for(task, timeout=5)
-            except TimeoutError:
-                logger.warning(
-                    "Health monitoring task for %s did not stop gracefully, cancelling.",
-                    self.config.name,
-                )
-                await cancel_and_join(task, owner="core.ops.process_manager")
-            except asyncio.CancelledError:
-                logger.debug("Exception caught during execution", exc_info=True)
+        if task is not None and task is not asyncio.current_task():
+            await cancel_and_join(task, owner="core.ops.process_manager")
         self._health_check_task = None
         self._health_check_loop = None
 
@@ -668,69 +667,75 @@ class ManagedProcess:
                 )
                 logger.error("Health check failed for %s: %s", self.config.name, e, exc_info=True)
 
-            # Wait for next check or stop signal
-            try:
-                await asyncio.to_thread(
-                    self._stop_health_check.wait,
-                    self.config.health_check_interval,
-                )
-            except asyncio.CancelledError:
-                break  # Task was cancelled, exit loop
+            if self._stop_health_check.is_set():
+                return
+            await asyncio.sleep(self.config.health_check_interval)
 
     def _check_health(self) -> None:
-        """Perform health check."""
-        if not self.process or not self.process.is_alive():
-            logger.warning("Process %s is not alive", self.config.name)
-            return
-
-        try:
-            observer = get_resource_observer()
-            observed = observer.process(self.process.pid)
-            if observed is None:
-                logger.warning("Process %s PID %s not found", self.config.name, self.process.pid)
+        """Sample one child and commit only while it still owns the handle."""
+        with self._lock:
+            process = self.process
+            if process is None or self.state is not ProcessState.RUNNING:
                 return
-            self.stats.observation_source = observed.provenance.source.value
-            self.stats.observation_scenario_id = observed.provenance.scenario_id
-
-            # Check CPU usage
-            cpu_percent = observed.cpu_percent
-            self.stats.cpu_usage.append(cpu_percent)
-            if len(self.stats.cpu_usage) > 100:  # Keep last 100 samples
-                self.stats.cpu_usage.pop(0)
-
-            # Check memory usage
-            memory_rss = observed.rss_bytes
-            self.stats.memory_usage.append(memory_rss)
-            if len(self.stats.memory_usage) > 100:
-                self.stats.memory_usage.pop(0)
-
-            # Check against limits
-            if self.config.cpu_limit and cpu_percent > self.config.cpu_limit:
-                logger.warning(
-                    "Process %s CPU usage %.1f%% exceeds limit %.1f%%",
-                    self.config.name,
-                    cpu_percent,
-                    self.config.cpu_limit,
-                )
-
-            if self.config.memory_limit and memory_rss > self.config.memory_limit:
-                logger.warning(
-                    "Process %s memory usage %d exceeds limit %d",
-                    self.config.name,
-                    memory_rss,
-                    self.config.memory_limit,
-                )
-
-            self.stats.last_health_check = time.time()
-
-        except _PROCESS_RECOVERABLE_ERRORS as e:
+            pid = process.pid
+        try:
+            observed = get_resource_observer().process(pid) if process.is_alive() else None
+        except _PROCESS_RECOVERABLE_ERRORS as exc:
             _record_process_degradation(
-                e,
-                action="kept last health sample after psutil health check failed",
+                exc,
+                action="marked the current child resource sample unavailable",
                 stage="managed_process.check_health",
                 process_name=self.config.name,
             )
-            logger.error("Health check error for %s: %s", self.config.name, e)
+            observed = None
+        with self._lock:
+            if self.process is not process or self.state is not ProcessState.RUNNING:
+                return
+            if observed is None or observed.pid != pid or not process.is_alive():
+                self._health_observation = ComponentHealth(None, "the current child process could not be sampled")
+                return
+            self.stats.observation_source = observed.provenance.source.value
+            self.stats.observation_scenario_id = observed.provenance.scenario_id
+            cpu_percent, memory_rss = observed.cpu_percent, observed.rss_bytes
+            if not math.isfinite(cpu_percent) or cpu_percent < 0 or memory_rss < 0:
+                self._health_observation = ComponentHealth(None, "child resource counters are invalid")
+                return
+            self.stats.cpu_usage.append(cpu_percent)
+            del self.stats.cpu_usage[:-100]
+            self.stats.memory_usage.append(memory_rss)
+            del self.stats.memory_usage[:-100]
+            self.stats.last_health_check = time.time()
+
+            if not observed.provenance.host_observed:
+                self._health_observation = ComponentHealth(None, "child resource reading is not from the host")
+            elif self.config.cpu_limit is not None and cpu_percent > self.config.cpu_limit:
+                logger.warning("Process %s CPU usage %.1f%% exceeds limit %.1f%%",
+                               self.config.name, cpu_percent, self.config.cpu_limit)
+                self._health_observation = ComponentHealth(0.0, "the child exceeds its CPU limit").at_sample()
+            elif self.config.memory_limit is not None and memory_rss > self.config.memory_limit:
+                logger.warning("Process %s memory usage %d exceeds limit %d",
+                               self.config.name, memory_rss, self.config.memory_limit)
+                self._health_observation = ComponentHealth(0.0, "the child exceeds its memory limit").at_sample()
+            else:
+                self._health_observation = ComponentHealth(1.0, "the child is alive and within its resource limits").at_sample()
+
+    def observe_health(self) -> ComponentHealth | None:
+        with self._lock:
+            if self.state in {ProcessState.FAILED, ProcessState.PERMANENTLY_FAILED}:
+                return ComponentHealth(0.0, "the managed child failed").at_sample()
+            if self.state in {ProcessState.STARTING, ProcessState.RESTARTING}:
+                return ComponentHealth(None, "the managed child is starting")
+            if self.state is not ProcessState.RUNNING:
+                return None
+            if self.process is None or not self.process.is_alive():
+                return ComponentHealth(0.0, "the managed child exited while expected to run").at_sample()
+            return observe_scheduled_check(
+                self._health_check_task,
+                expected_to_run=True,
+                enabled=not self._stop_health_check.is_set(),
+                interval_s=float(self.config.health_check_interval),
+                observation=self._health_observation,
+            )
 
     def get_status(self) -> dict[str, Any]:
         """Get process status."""
@@ -1124,6 +1129,23 @@ class ProcessManager:
             self._cleanup_owner_thread_id = None
             self._cleanup_complete.set()
             self._cleanup_lock.release()
+
+    def observe_health(self) -> ComponentHealth:
+        """Report the actual children this manager owns and expects to run."""
+        if self._shutdown_started_now():
+            return ComponentHealth(None, "the process manager is shutting down")
+        with self._lock:
+            processes = tuple(self.processes.values())
+        readings = [reading for process in processes if (reading := process.observe_health()) is not None]
+        for reading in readings:
+            if reading.score == 0.0:
+                return reading
+        for reading in readings:
+            if reading.score is None:
+                return reading
+        if readings:
+            return min(readings, key=lambda reading: reading.valid_until or float("inf"))
+        return ComponentHealth(None, "the process manager has no active child to observe")
 
     def get_status(self) -> dict[str, Any]:
         """Get status of all processes."""

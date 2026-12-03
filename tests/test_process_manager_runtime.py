@@ -124,3 +124,55 @@ def test_check_all_processes_continues_after_status_probe_failure():
     manager.processes.clear()
     manager.shutdown_event.set()
     tracker.reset()
+
+
+def test_manager_health_follows_the_sample_for_the_current_process(monkeypatch):
+    from core.runtime.resource_observation import ObservationProvenance, ObservationSource, ProcessObservation
+
+    manager = ProcessManager()
+    child = ManagedProcess(ProcessConfig(name="name", target=_target, memory_limit=100))
+    manager.processes[child.config.name] = child
+    assert manager.observe_health().reason == "the process manager has no active child to observe"
+
+    original = SimpleNamespace(pid=81, is_alive=lambda: True)
+    replacement = SimpleNamespace(pid=82, is_alive=lambda: True)
+    child.process = original
+    child.state = ProcessState.RUNNING
+    child._health_check_task = SimpleNamespace(done=lambda: False)
+    assert manager.observe_health().score is None
+
+    def sample(pid, rss=60, source=ObservationSource.HOST):
+        return ProcessObservation(
+            ObservationProvenance(source, "child-health"), pid, 10, 1.0, "running",
+            "name", (), rss,
+        )
+
+    def sample_retired_child(pid):
+        child.process = replacement
+        return sample(pid, rss=120)
+
+    observer = SimpleNamespace(process=sample_retired_child)
+    monkeypatch.setattr(process_module, "get_resource_observer", lambda: observer)
+    child._check_health()
+    assert manager.observe_health().score is None
+    assert child.stats.last_health_check is None
+
+    observer.process = lambda pid: sample(pid, source=ObservationSource.SIMULATED)
+    child._check_health()
+    assert manager.observe_health().score is None
+
+    observer.process = sample
+    child._check_health()
+    assert manager.observe_health().score == 1.0
+    assert manager.observe_health().valid_until is not None
+
+    observer.process = lambda pid: sample(pid, rss=120)
+    child._check_health()
+    assert manager.observe_health().score == 0.0
+    assert "memory limit" in manager.observe_health().reason
+
+    observer.process = lambda _pid: None
+    child._check_health()
+    assert manager.observe_health().score is None
+    replacement.is_alive = lambda: False
+    assert manager.observe_health().score == 0.0
