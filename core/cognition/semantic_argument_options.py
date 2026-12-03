@@ -8,6 +8,8 @@ same operation. This offline seam grants no dispatch authority.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -18,11 +20,20 @@ from core.learning.semantic_context_binding import (
     BindingContext,
     BindingRelation,
     BindingRole,
+    ContextReferent,
     GroundedBinding,
     SourceKey,
     bind_context_roles,
     candidate_cost,
 )
+from core.learning.semantic_program_floor import (
+    DEFAULT_SEMANTIC_FLOOR_FUEL,
+    compile_semantic_program_to_floor,
+    execute_semantic_floor_program,
+    semantic_primitive_type_signature,
+)
+from core.learning.semantic_program_ir import SemanticProgramIR, SemanticValue
+from core.learning.semantic_public_inputs import semantic_public_token_inputs
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +53,70 @@ class OptionArguments:
 class ArgumentInterpretation:
     binding: GroundedBinding
     inactive_roles: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True, slots=True)
+class ComputedArgument:
+    referent: ContextReferent
+    value: SemanticValue
+    floor_execution_digest: str
+
+
+def evaluate_argument_expression(
+    request: str,
+    *,
+    source_id: str,
+    character_span: tuple[int, int],
+    source_token_ids: Sequence[int],
+    offset_mapping: Sequence[Sequence[int]],
+    program: SemanticProgramIR,
+    scope: tuple[str, ...],
+    tick: int,
+    fuel: int = DEFAULT_SEMANTIC_FLOOR_FUEL,
+) -> ComputedArgument:
+    """Offer the exact result of an independently grounded expression as a candidate.
+
+    The caller supplies the request, its measured expression span and a semantic
+    program. The floor validates and computes over the operands from that span.
+    Which expression the request means, which argument needs the result and
+    whether the capability may run are decided outside this function.
+    """
+    start, end = character_span
+    if (not isinstance(source_id, str) or not source_id or not scope
+            or any(not isinstance(part, str) or not part for part in scope)
+            or type(tick) is not int or tick < 0
+            or type(start) is not int or type(end) is not int or not 0 <= start < end <= len(request)):
+        raise ValueError("computed argument requires an addressed request span")
+    if not isinstance(program, SemanticProgramIR):
+        raise TypeError("computed argument requires a validated semantic program")
+    tokens = tuple(source_token_ids)
+    if (any(type(token) is not int for token in tokens)
+            or tokens != program.source_token_ids or len(offset_mapping) != len(tokens)):
+        raise ValueError("computed argument token observation differs from the program")
+
+    observed = semantic_public_token_inputs(request[start:end], offset_mapping)
+    if observed.source_text_sha256 != program.source_text_sha256:
+        raise ValueError("computed argument source text differs from the program")
+    by_span = dict(zip(observed.token_spans, observed.values, strict=True))
+    if by_span.keys() != set(program.input_spans):
+        raise ValueError("computed argument operands differ from their observed spans")
+
+    inputs = tuple(by_span[span] for span in program.input_spans)
+    compiled = compile_semantic_program_to_floor(program, inputs)
+    execution = execute_semantic_floor_program(compiled, fuel=fuel)
+    execution_digest = execution.receipt["receipt_sha256"]
+    signature = semantic_primitive_type_signature(program.instructions[-1].op)
+    assert signature is not None  # the floor compiler admitted every instruction
+
+    identity = hashlib.sha256(json.dumps([
+        source_id, scope, tick, hashlib.sha256(request.encode("utf-8")).hexdigest(), [start, end],
+        [list(offset) for offset in offset_mapping], observed.receipt()["receipt_sha256"], execution_digest,
+    ], ensure_ascii=True, separators=(",", ":")).encode("ascii")).hexdigest()
+    referent = ContextReferent(
+        "semantic_floor", identity, signature[1], source_id, scope=scope, available_from=tick,
+        attributes={"floor_execution_digest": execution_digest},
+    )
+    return ComputedArgument(referent, execution.result, execution_digest)
 
 
 type BoundRoles = tuple[tuple[str, SourceKey | None], ...]

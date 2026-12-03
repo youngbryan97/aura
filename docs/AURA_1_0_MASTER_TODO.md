@@ -9619,9 +9619,10 @@ needs her 27B free (her app down, or her app's own influence trials).
     The repeated 52-case CPU replay found exact typed candidates for 66 of 72 scored argument fields. The binder placed
     45 of the 72 exactly and selected 7 of 17 enumerated fields exactly. Seven inexact requests reported no gap.
     This replay used the existing case set and preceded a diagnostic exclusion for unanswered effect arguments.
-    The existing semantic programme and its metered floor execute typed integer and integer-sequence computations.
-    Ordinary requests still need source-grounded entities, relations and expected effects before a computation or
-    capability can be selected for them.
+    The offline binder can admit an integer or integer-sequence candidate computed by the semantic programme on its
+    metered floor. The caller supplies the specific request span and a grounded IR. Operands are recovered by original
+    token identity and the result carries its own request scope and floor receipt. Tests cover a reading range and
+    an instrument calibration sequence. An ordinary request still needs grounding of its expressions, roles and effects.
 - [ ] F26 Her imagination is at work when nobody has asked anything, and some of what it makes becomes what she does.
   Added 30 November. The same core as F25 lets her combine what different faculties hold, appraise what she imagines
   and try an idea in the world. Closed when an idea she had on her own led to an act
