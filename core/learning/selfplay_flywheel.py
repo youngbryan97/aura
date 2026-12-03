@@ -177,14 +177,7 @@ class SelfPlayFlywheel:
     def _burst_allowed(self) -> bool:
         if time.time() - self._last_burst_at < self.burst_interval_s:
             return False
-        from core.runtime.background_policy import (
-            THOUGHT_BACKGROUND_POLICY,
-            background_activity_allowed,
-        )
-
-        return background_activity_allowed(
-            self._orchestrator, profile=THOUGHT_BACKGROUND_POLICY
-        )
+        return self._still_allowed()
 
     # ── the burst ────────────────────────────────────────────────────────────
 
@@ -320,7 +313,12 @@ class SelfPlayFlywheel:
             background_activity_allowed,
         )
 
+        from core.runtime.service_access import optional_service
+
         try:
+            compute = optional_service("compute_orchestrator", default=None)
+            if compute is not None and not compute.can_run_background_task():
+                return False
             return background_activity_allowed(
                 self._orchestrator, profile=THOUGHT_BACKGROUND_POLICY
             )

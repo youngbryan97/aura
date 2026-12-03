@@ -288,8 +288,10 @@ RUNTIME_CONTRACT: list[ServiceRequirement] = [
         "Compute Orchestrator",
         "compute_orchestrator",
         ServiceTier.IMPORTANT,
-        "Resource allocation and thermal pressure control. Without it, long-run survival degrades.",
+        "Tracks observed hardware headroom and computes allocation under thermal pressure.",
         liveness_check="is_alive",
+        liveness_reason_check="health_reason",
+        participation_check="last_sample_at",
     ),
     ServiceRequirement(
         "Database Coordinator",

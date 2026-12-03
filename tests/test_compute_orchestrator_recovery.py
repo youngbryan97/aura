@@ -134,3 +134,72 @@ def test_missing_affect_path_is_reported_without_crashing_compute(monkeypatch):
     assert recorded[0][1]["action"] == (
         "kept compute throttles active without affect feedback because affect stimulus path is unavailable"
     )
+
+
+@pytest.mark.asyncio
+async def test_the_scheduled_hardware_reading_reaches_idle_practice(monkeypatch):
+    from dataclasses import replace
+
+    from core.learning.selfplay_flywheel import SelfPlayFlywheel
+    from core.runtime import background_policy, service_access
+    from core.runtime.resource_observation import HostResourceObserver, SimulatedResourceObserver
+
+    simulated = SimulatedResourceObserver(scenario_id="allocation", memory_percent=45)
+    simulated.configure_compute(cpu_percent=30)
+    host = HostResourceObserver()
+    monkeypatch.setattr(host, "compute", lambda: replace(simulated.compute(), provenance=host.provenance))
+    monkeypatch.setattr(host, "memory", lambda: replace(simulated.memory(), provenance=host.provenance))
+    thermal = simulated.thermal()
+    level = 0
+    monkeypatch.setattr(host, "thermal", lambda: replace(
+        thermal, level=level, available=True, provenance=host.provenance,
+    ))
+    monkeypatch.setattr(co, "get_resource_observer", lambda: host)
+    monkeypatch.setattr(co, "UPDATE_INTERVAL", 0.15)
+    monkeypatch.setattr(background_policy, "background_activity_allowed", lambda *_args, **_kwargs: True)
+    orchestrator = co.ComputeOrchestrator()
+    monkeypatch.setattr(service_access, "optional_service", lambda _name, default=None: orchestrator)
+    practice = SelfPlayFlywheel()
+
+    assert orchestrator.observe_health().score is None
+    assert not practice._still_allowed()
+    await orchestrator.start()
+    try:
+        for _ in range(80):
+            if orchestrator.last_sample_at() > 0:
+                break
+            await asyncio.sleep(0.01)
+        assert orchestrator.observe_health().score == 1.0
+        assert practice._still_allowed()
+        allocated = orchestrator.current_state
+        assert allocated.thermal_level == 0 and allocated.temp_c is None
+
+        level = 3
+        for _ in range(80):
+            if orchestrator.current_state is not allocated:
+                break
+            await asyncio.sleep(0.01)
+        assert orchestrator.current_state.thermal_ok is False
+        assert not practice._still_allowed()
+    finally:
+        await orchestrator.stop()
+    assert orchestrator.observe_health().score is None
+
+
+@pytest.mark.asyncio
+async def test_unavailable_sensors_cannot_activate_a_resource_mood(monkeypatch):
+    from core.runtime.resource_observation import SimulatedResourceObserver
+
+    simulated = SimulatedResourceObserver(scenario_id="allocation", memory_percent=99)
+    monkeypatch.setattr(co, "get_resource_observer", lambda: simulated)
+    orchestrator = co.ComputeOrchestrator()
+    orchestrator._anxiety_ema = 0.8
+    damages = []
+    monkeypatch.setattr(orchestrator, "_push_anxiety_to_affect", damages.append)
+
+    state = await orchestrator.update()
+
+    assert state.is_critical
+    assert orchestrator.observe_health().score is None
+    assert not orchestrator.can_run_background_task()
+    assert damages == []

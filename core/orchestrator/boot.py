@@ -1227,6 +1227,7 @@ class OrchestratorBootMixin(
                         "compute_orchestrator",
                         self.compute_orchestrator,
                     )
+                    await self.compute_orchestrator.start()
                 except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
                     _record_boot_degradation(
                         exc,

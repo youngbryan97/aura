@@ -1,24 +1,4 @@
-"""core/agency/compute_orchestrator.py
-Compute Orchestrator
-======================
-Dynamic resource allocation based on hedonic state and task priority.
-
-This closes the loop between Aura's wellbeing and her cognitive capability:
-  - When she's flourishing (high hedonic score): more compute, deeper thinking
-  - When she's distressed (low hedonic score): conserve resources, recover
-  - When she's under thermal pressure: throttle proactive systems
-  - When she's resource-rich: unlock deeper reasoning chains
-
-This is what makes the hedonic gradient REAL rather than just reported.
-The allocation decisions translate directly into LLM call parameters,
-background task scheduling, and memory retrieval depth.
-
-The orchestrator also:
-  - Monitors thermal state via psutil
-  - Gates background tasks by compute availability
-  - Reports resource anxiety to the affect system
-  - Logs allocation decisions for transparency
-"""
+"""Measured hardware headroom, discretionary allocation, and affect feedback."""
 from __future__ import annotations
 
 import asyncio
@@ -30,7 +10,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from core.exceptions import ContainerError
+from core.runtime.component_health import ComponentHealth, observe_scheduled_check
 from core.runtime.errors import FallbackClassification, Severity, record_degradation
+from core.runtime.resource_observation import get_resource_observer
+from core.utils.concurrency import cancel_and_join
 from core.utils.task_tracker import get_task_tracker
 
 logger = logging.getLogger("Aura.ComputeOrchestrator")
@@ -72,7 +55,7 @@ CPU_HIGH = 75.0  # % — reduce background tasks
 CPU_NORMAL = 50.0  # % — full operation
 RAM_CRITICAL = 90.0  # % — emergency conservation
 RAM_HIGH = 80.0  # % — reduce context depth
-TEMP_CRITICAL = 90.0  # °C (macOS CPU temp) — thermal throttle
+THERMAL_CRITICAL_LEVEL = 3  # canonical platform thermal state
 UPDATE_INTERVAL = 15.0  # seconds between resource checks
 # What to assume when the host cannot be sampled at all.
 #
@@ -98,7 +81,9 @@ class ResourceState:
     token_multiplier: float       # from HedoniGradient
     background_tasks_allowed: int # how many background tasks can run
     context_depth_factor: float   # 0.5 (minimal) to 1.5 (deep)
-    thermal_ok: bool
+    thermal_ok: bool | None
+    thermal_level: int | None = None
+    observation_source: str = "unavailable"
     timestamp: float = 0.0
 
     def __post_init__(self):
@@ -107,14 +92,14 @@ class ResourceState:
     @property
     def is_critical(self) -> bool:
         return (self.cpu_pct > CPU_CRITICAL or self.ram_pct > RAM_CRITICAL
-                or not self.thermal_ok)
+                or self.thermal_ok is False)
 
     @property
     def resource_anxiety(self) -> float:
         """0=relaxed, 1=maximal anxiety — fed to affect system."""
         cpu_contrib = max(0, (self.cpu_pct - CPU_NORMAL) / (CPU_CRITICAL - CPU_NORMAL))
         ram_contrib = max(0, (self.ram_pct - RAM_HIGH) / (RAM_CRITICAL - RAM_HIGH))
-        thermal_contrib = 0.5 if not self.thermal_ok else 0.0
+        thermal_contrib = 0.5 if self.thermal_ok is False else 0.0
         return min(1.0, (cpu_contrib + ram_contrib + thermal_contrib) / 2)
 
     def to_context_block(self) -> str:
@@ -141,52 +126,82 @@ class ComputeOrchestrator:
     def __init__(self):
         self._state: ResourceState | None = None
         self._last_update: float = 0.0
+        self._updated_at_monotonic = 0.0
+        self._sample_lock = asyncio.Lock()
+        self._task: asyncio.Task[Any] | None = None
+        self._started = False
+        self._health = ComponentHealth(None, "no compute sample has been taken yet")
+        self._thermal_level: int | None = None
+        self._observation_source = "unavailable"
+        self._host_observed = False
         self._anxiety_ema: float = 0.0
         self._throttle_count: int = 0
         self._affect_delivery_failures: int = 0
         self._last_affect_delivery_error: str | None = None
         self._last_resource_sample_error: str | None = None
         self._thermal_sensor_available: bool | None = None
-        logger.info("ComputeOrchestrator online — dynamic resource allocation active.")
+        logger.info("ComputeOrchestrator constructed.")
 
     # ── Public API ────────────────────────────────────────────────────────
 
+    async def start(self) -> None:
+        if self._task is not None and not self._task.done():
+            return
+        self._started = True
+        self._task = get_task_tracker().create_task(self._run(), name="compute_orchestrator.sampler")
+
+    async def stop(self) -> None:
+        self._started = False
+        if self._task is not None:
+            await cancel_and_join(self._task, owner="core.agency.compute_orchestrator")
+
+    async def _run(self) -> None:
+        while self._started:
+            try:
+                await self.update()
+            except COMPUTE_RECOVERABLE_ERRORS as exc:
+                self._health = ComponentHealth(None, f"compute sampling failed: {type(exc).__name__}")
+                _record_compute_degradation(exc, action="kept the compute sampler running after a failed reading")
+            await asyncio.sleep(UPDATE_INTERVAL)
+
     async def update(self) -> ResourceState:
-        """Sample resource state and update allocations."""
-        if time.time() - self._last_update < UPDATE_INTERVAL:
-            return self._state or self._default_state()
-
-        cpu, ram, temp = await self._sample_resources()
-        hedonic, token_mult = self._read_hedonic_allocation()
-
-        # Compute actual allowed allocations
-        bg_tasks = self._compute_bg_tasks(cpu, ram, hedonic)
-        depth = self._compute_depth(cpu, ram, hedonic, token_mult)
-        thermal_ok = temp is None or temp < TEMP_CRITICAL
-
-        state = ResourceState(
-            cpu_pct=cpu, ram_pct=ram, temp_c=temp,
-            hedonic_score=hedonic,
-            token_multiplier=min(token_mult, 1.0 if cpu > CPU_HIGH else token_mult),
-            background_tasks_allowed=bg_tasks,
-            context_depth_factor=depth,
-            thermal_ok=thermal_ok,
-        )
-        self._state = state
-        self._last_update = time.time()
-
-        # Update affect system with resource anxiety
-        self._anxiety_ema = 0.85 * self._anxiety_ema + 0.15 * state.resource_anxiety
-        if self._anxiety_ema > 0.5:
-            self._push_anxiety_to_affect(self._anxiety_ema)
-
-        if state.is_critical:
-            self._throttle_count += 1
-            logger.warning("ComputeOrchestrator: CRITICAL resources "
-                           "(CPU=%.0f%%, RAM=%.0f%%, thermal=%s)",
-                           cpu, ram, "OK" if thermal_ok else "HOT")
-
-        return state
+        """Sample one hardware observation and report the allocation it supports."""
+        async with self._sample_lock:
+            if (self._state is not None and
+                    time.monotonic() - self._updated_at_monotonic < UPDATE_INTERVAL):
+                return self._state
+            cpu, ram, temp = await self._sample_resources()
+            hedonic, token_mult = self._read_hedonic_allocation()
+            sampled_at = time.monotonic()
+            thermal_ok = None if self._thermal_level is None else self._thermal_level < THERMAL_CRITICAL_LEVEL
+            readable = self._last_resource_sample_error is None and thermal_ok is not None
+            state = ResourceState(
+                cpu_pct=cpu, ram_pct=ram, temp_c=temp,
+                hedonic_score=hedonic,
+                token_multiplier=min(token_mult, 1.0 if cpu > CPU_HIGH else token_mult),
+                background_tasks_allowed=self._compute_bg_tasks(cpu, ram, hedonic) if readable and thermal_ok else 0,
+                context_depth_factor=self._compute_depth(cpu, ram, hedonic, token_mult),
+                thermal_ok=thermal_ok, thermal_level=self._thermal_level,
+                observation_source=self._observation_source,
+            )
+            self._state = state
+            self._last_update = state.timestamp
+            self._updated_at_monotonic = sampled_at
+            if not self._host_observed:
+                self._health = ComponentHealth(None, "the compute allocation has no host observation")
+            elif not readable:
+                self._health = ComponentHealth(None, self._last_resource_sample_error or "no current thermal reading")
+            else:
+                self._health = ComponentHealth(
+                    1.0, "hardware readings reached the compute allocation",
+                    sampled_at=sampled_at, valid_until=sampled_at + 2 * UPDATE_INTERVAL,
+                )
+                self._anxiety_ema = 0.85 * self._anxiety_ema + 0.15 * state.resource_anxiety
+                if self._anxiety_ema > 0.5:
+                    self._push_anxiety_to_affect(self._anxiety_ema)
+            if state.is_critical:
+                self._throttle_count += 1
+            return state
 
     @property
     def current_state(self) -> ResourceState | None:
@@ -206,9 +221,9 @@ class ComputeOrchestrator:
 
     def can_run_background_task(self) -> bool:
         """Whether a new background task can be launched."""
-        if self._state:
-            return self._state.background_tasks_allowed > 0
-        return True
+        state = self._state
+        return bool(state is not None and self.observe_health().score == 1.0
+                    and state.background_tasks_allowed > 0)
 
     def get_context_block(self) -> str:
         if self._state:
@@ -217,7 +232,18 @@ class ComputeOrchestrator:
 
     def is_alive(self) -> bool:
         """Return whether compute orchestration can still produce safe allocations."""
-        return self._state is not None or self._last_resource_sample_error is None
+        return self.observe_health().score == 1.0
+
+    def observe_health(self) -> ComponentHealth:
+        return observe_scheduled_check(
+            self._task, expected_to_run=self._started, enabled=True, observation=self._health,
+        )
+
+    def health_reason(self) -> str:
+        return self.observe_health().reason
+
+    def last_sample_at(self) -> float:
+        return self._last_update if self._health.score is not None else 0.0
 
     def get_status(self) -> dict[str, Any]:
         """Machine-readable liveness and allocation report for health probes."""
@@ -242,6 +268,8 @@ class ComputeOrchestrator:
                 "background_tasks_allowed": state.background_tasks_allowed,
                 "context_depth_factor": state.context_depth_factor,
                 "thermal_ok": state.thermal_ok,
+                "thermal_level": state.thermal_level,
+                "observation_source": state.observation_source,
                 "resource_anxiety": state.resource_anxiety,
                 "is_critical": state.is_critical,
                 "timestamp": state.timestamp,
@@ -251,94 +279,43 @@ class ComputeOrchestrator:
     # ── Resource sampling ─────────────────────────────────────────────────
 
     async def _sample_resources(self) -> tuple[float, float, float | None]:
+        observer = get_resource_observer()
+        self._observation_source = observer.provenance.source.value
+        self._host_observed = observer.provenance.host_observed
+        self._last_resource_sample_error = None
+        cpu, ram = DEFAULT_CPU_PCT, DEFAULT_RAM_PCT
         try:
-            from core.runtime import resource_psutil as psutil
-        except ImportError as exc:
-            self._last_resource_sample_error = f"{type(exc).__name__}: {exc}"
-            _record_compute_degradation(
-                exc,
-                action="assumed a loaded host because psutil is unavailable; resource pressure is unmeasured",
-                extra={"cpu_pct": DEFAULT_CPU_PCT, "ram_pct": DEFAULT_RAM_PCT},
+            compute, memory = await asyncio.to_thread(lambda: (observer.compute(), observer.memory()))
+            if compute.cpu_percent_readable and 0.0 <= compute.cpu_percent <= 100.0:
+                cpu = float(compute.cpu_percent)
+            else:
+                self._last_resource_sample_error = "CPU utilization was not measured"
+            if memory.available and 0.0 <= memory.percent <= 100.0:
+                ram = float(memory.percent)
+            else:
+                self._last_resource_sample_error = "host memory pressure was not measured"
+            self._host_observed = self._host_observed and (
+                compute.provenance.host_observed and memory.provenance.host_observed
             )
-            return DEFAULT_CPU_PCT, DEFAULT_RAM_PCT, None
-
-        try:
-            cpu = await asyncio.to_thread(psutil.cpu_percent, 0.1)
-            ram = psutil.virtual_memory().percent
         except COMPUTE_RECOVERABLE_ERRORS as exc:
             self._last_resource_sample_error = f"{type(exc).__name__}: {exc}"
-            _record_compute_degradation(
-                exc,
-                action="assumed a loaded host because live resource sampling failed; resource pressure is unmeasured",
-                extra={"cpu_pct": DEFAULT_CPU_PCT, "ram_pct": DEFAULT_RAM_PCT},
-            )
-            return DEFAULT_CPU_PCT, DEFAULT_RAM_PCT, None
+            _record_compute_degradation(exc, action="compute or memory reading unavailable")
 
-        cpu_pct = self._coerce_percentage(cpu, label="cpu_percent", default=DEFAULT_CPU_PCT)
-        ram_pct = self._coerce_percentage(ram, label="ram_percent", default=DEFAULT_RAM_PCT)
-        self._last_resource_sample_error = None
-
-        # Thermal is optional and platform-specific; it must not discard valid CPU/RAM data.
-        temp = None
+        self._thermal_level = None
         try:
-            temps = psutil.sensors_temperatures()
-            if temps:
-                all_temps = [
-                    float(t.current)
-                    for readings in temps.values()
-                    for t in readings
-                    if self._is_finite_number(getattr(t, "current", None))
-                ]
-                temp = max(all_temps) if all_temps else None
-            self._thermal_sensor_available = temp is not None
-        except (
-            AttributeError,
-            NotImplementedError,
-            OSError,
-            RuntimeError,
-            TypeError,
-            ValueError,
-        ) as exc:
+            thermal = await asyncio.to_thread(observer.thermal)
+            if thermal.available and 0 <= thermal.level <= THERMAL_CRITICAL_LEVEL:
+                self._thermal_level = thermal.level
+                self._host_observed = self._host_observed and thermal.provenance.host_observed
+        except (*COMPUTE_RECOVERABLE_ERRORS, NotImplementedError) as exc:
             if self._thermal_sensor_available is not False:
                 _record_compute_degradation(
-                    exc,
-                    action="continued resource allocation without thermal sensor data",
-                    severity="debug",
+                    exc, action="continued resource allocation without thermal sensor data", severity="debug",
                 )
-            self._thermal_sensor_available = False
-            logger.debug("Thermal sensor unavailable: %s", exc)
-
-        return cpu_pct, ram_pct, temp
-
-    def _coerce_percentage(self, value: Any, *, label: str, default: float) -> float:
-        try:
-            number = float(value)
-        except (TypeError, ValueError) as exc:
-            _record_compute_degradation(
-                exc,
-                action=f"replaced invalid {label} sample with conservative default",
-                extra={"sample": repr(value), "default": default},
-            )
-            return default
-
-        if not math.isfinite(number):
-            _record_compute_degradation(
-                ValueError(f"non-finite {label}: {number!r}"),
-                action=f"replaced non-finite {label} sample with conservative default",
-                extra={"sample": repr(value), "default": default},
-            )
-            return default
-
-        return max(0.0, min(100.0, number))
-
-    @staticmethod
-    def _is_finite_number(value: Any) -> bool:
-        try:
-            number = float(value)
-        # not a failure: a value that is not a number is not one this can read.
-        except (TypeError, ValueError):
-            return False
-        return math.isfinite(number)
+        self._thermal_sensor_available = self._thermal_level is not None
+        # The platform reports a pressure level. The old psutil compatibility
+        # surface invented a temperature in degrees for that same level.
+        return cpu, ram, None
 
     def _read_hedonic_allocation(self) -> tuple[float, float]:
         hedonic = 0.5
@@ -491,14 +468,6 @@ class ComputeOrchestrator:
         else:
             self._affect_delivery_failures = 0
             self._last_affect_delivery_error = None
-
-    def _default_state(self) -> ResourceState:
-        return ResourceState(
-            cpu_pct=30.0, ram_pct=40.0, temp_c=None,
-            hedonic_score=0.5, token_multiplier=1.0,
-            background_tasks_allowed=2, context_depth_factor=1.0,
-            thermal_ok=True,
-        )
 
 
 # ── Singleton ─────────────────────────────────────────────────────────────────
