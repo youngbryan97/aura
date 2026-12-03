@@ -152,6 +152,28 @@ def test_the_binder_keeps_a_missing_effect_open_without_binding_an_operation():
     assert proven.binding.executable and not proven.unobserved_effects
 
 
+@pytest.mark.parametrize(("unresolved_cost", "expected"), [(0.0, "partial"), (1.1, "ambiguous"), (3.0, "bound")])
+def test_an_unobserved_plausible_effect_remains_an_interpretation_rival(unresolved_cost, expected):
+    unresolved = ContextReferent("operation", "adjust-in-place", "Action", "procedure:adjust")
+    settled = ContextReferent("operation", "replace", "Action", "procedure:replace")
+    context = BindingContext((unresolved, settled), {"Action": None})
+    request = RequestedEffects(required=(Precondition("configuration", "integer", 2),))
+
+    def forecast(bindings):
+        value = None if dict(bindings)["operation"] == unresolved.key else 2
+        return EffectForecast(Signature(effects=(Effect("configuration", "integer", value),)))
+
+    interpretation = bind_argument_options(
+        context, BindingRole("operation", "wanted effect", "Action"), (),
+        {unresolved.key: OptionArguments(), settled.key: OptionArguments()},
+        costs={("operation", unresolved.key): unresolved_cost, ("operation", settled.key): 1.0},
+        effects=request, before={}, forecast=forecast, minimum_margin=0.2,
+    )
+    assert interpretation.binding.status == expected
+    assert interpretation.binding.executable is (expected == "bound")
+    assert interpretation.unobserved_effects == (set() if expected == "bound" else {"configuration"})
+
+
 def test_an_effect_can_establish_absence_as_a_grounded_result():
     removed, destination = "attachment:source", "attachment:destination"
     before = {removed: "receipt", destination: None}

@@ -236,21 +236,26 @@ def bind_argument_options(
         raise ValueError("invalid binding options budget, margin or acceptance check")
     if effects is not None and (before is None or not callable(forecast)):
         raise ValueError("grounded effects require observed state and a forecast")
-    unobserved_effects: set[str] = set()
+    observations: dict[BoundRoles, EffectAssessment] = {}
     if effects is not None:
         observed = deepcopy(dict(before))
 
         def admissible(bindings: BoundRoles) -> bool:
-            if accepts is not None and not accepts(bindings):
-                return False
+            if accepts is not None:
+                accepted = accepts(bindings)
+                if type(accepted) is not bool:
+                    raise ValueError("whole-assignment admission must return an explicit bool")
+                if not accepted:
+                    return False
             predicted = forecast(bindings)
-            if predicted is None:
-                unobserved_effects.update(effects.keys)
+            assessment = (predicted.assess(effects, observed) if predicted is not None
+                          else EffectAssessment(effects.keys, frozenset()))
+            if assessment.contradicted:
                 return False
-            assessment = predicted.assess(effects, observed)
-            if not assessment.contradicted:
-                unobserved_effects.update(assessment.unobserved)
-            return assessment.satisfied
+            # A plausible interpretation with a missing observation still
+            # competes. Removing it lets the observer choose the user's intent.
+            observations[bindings] = assessment
+            return True
     else:
         admissible = accepts
     argument_names = {role.identity for role in arguments}
@@ -296,11 +301,8 @@ def bind_argument_options(
             solutions.append((found, option))
 
     if not solutions:
-        status = "partial" if unobserved_effects else "infeasible" if considered else "unsupported"
-        return ArgumentInterpretation(
-            GroundedBinding((), None, (), None, status, ()),
-            unobserved_effects=frozenset(unobserved_effects),
-        )
+        status = "infeasible" if considered else "unsupported"
+        return ArgumentInterpretation(GroundedBinding((), None, (), None, status, ()))
 
     solutions.sort(key=lambda row: row[0].energy)
     best, option = solutions[0]
@@ -312,10 +314,20 @@ def bind_argument_options(
             rival, gap = across.bindings, across_gap
 
     tolerance = 1e-7 * (1.0 + abs(best.energy))
+    missing = frozenset()
+    selected_effects = observations.get(best.bindings)
+    if selected_effects is not None and selected_effects.unobserved:
+        return ArgumentInterpretation(
+            GroundedBinding((), best.energy, best.bindings, gap, "partial", best.candidate_counts),
+            option.inactive, selected_effects.unobserved,
+        )
     if best.status == "ambiguous" or (gap is not None and gap <= minimum_margin + tolerance):
         status = "ambiguous"
+        rival_effects = observations.get(rival)
+        if rival_effects is not None:
+            missing = rival_effects.unobserved
     elif any(source is None and role not in (option.inactive | option.optional) for role, source in best.bindings):
         status = "partial"
     else:
         status = "bound"
-    return ArgumentInterpretation(replace(best, alternatives=rival, margin=gap, status=status), option.inactive)
+    return ArgumentInterpretation(replace(best, alternatives=rival, margin=gap, status=status), option.inactive, missing)
