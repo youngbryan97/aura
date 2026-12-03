@@ -86,7 +86,7 @@ def carriers() -> dict[str, Carrier]:
 
 _UNDER_WAY: dict[str, asyncio.Task[Any]] = {}
 #: The requests whose turn has not given its reply yet, and how long that reply is waited for, in seconds: longer than the
-#: slowest typed turn measured, 109 s on 25 November 2026. Her word on a request is said in that reply, and its work holds to it.
+#: slowest typed turn measured, 109 s on 25 November 2026. This orders work after the foreground answer.
 _REPLY: dict[str, asyncio.Event] = {}
 REPLY_S = 180.0
 
@@ -94,6 +94,10 @@ REPLY_S = 180.0
 def a_reply_comes(request_id: str) -> None:
     """The turn that began a request has yet to give its reply: its work waits for it."""
     _REPLY.setdefault(request_id, asyncio.Event())
+
+
+def awaiting_reply(request_id: str) -> bool:
+    return request_id in _REPLY
 
 
 def the_reply_came(request_id: str) -> None:
@@ -280,7 +284,7 @@ def begin(request: Request, *, tell: Tell, told: Callable[[Request], Awaitable[N
     from core.utils.task_tracker import get_task_tracker
 
     carrier = carrier or carriers().get(request.effect)
-    if carrier is None or request.removed_at or is_under_way(request):
+    if carrier is None or request.removed_at or request.legacy_model_offer or is_under_way(request):
         return False
 
     bench = get_workbench().begin(request.id, _title(request), request.effect)
@@ -292,8 +296,7 @@ def begin(request: Request, *, tell: Tell, told: Callable[[Request], Awaitable[N
             work_somebody_asked_for.begun(request.id)
         keeper = get_task_tracker().create_task(_keeps_the_bench(), name=f"request.bench.{request.id}")
         try:
-            # The turn that asked is answered first, and what she said of it there is what it holds to. LIVE 28 November 2026
-            # a work began in the second her reply was still being finished, before her word on it was kept.
+            # Give the foreground conversation its turn before consuming the model and compute lanes.
             bench.waits("the conversation, which comes first")
             await nobody_waiting()
             await _the_reply(request.id)

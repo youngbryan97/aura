@@ -173,10 +173,8 @@ async def steps_of(request: Request) -> list[Step]:
     """The steps of what she said she would do: several where it takes several, and otherwise one, which is all of it."""
     # Begun before its steps were kept: what was turned to for it is what is left out.
     tried = [one.how.removeprefix("she turned to ") for one in request.tries if one.how.startswith("she turned to ")]
-    if not tried:
-        # Of her own, it is what she set herself, and nobody said it.
-        hers = request.conversation == HERSELF
-        several = await asyncio.to_thread(the_steps_in, request.whole if hers else request.told, hers=hers)
+    if not tried and request.conversation == HERSELF:
+        several = await asyncio.to_thread(the_steps_in, request.whole, hers=True)
         if several:
             logger.info("Request %s is taken in %d steps.", request.id, len(several))
             return several

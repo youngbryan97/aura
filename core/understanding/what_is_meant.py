@@ -34,8 +34,7 @@ class Meant:
 
     #: What is to be done, in order.
     acts: tuple[str, ...]
-    #: What of it is theirs, in their words: what is to be done, where they asked for it and she did not offer it, and
-    #: the addresses they named, the latest first.
+    #: The requested acts and any addresses the person named, latest first.
     theirs: tuple[str, ...]
 
 
@@ -84,8 +83,16 @@ def what_it_goes_on_from(said: str, before: Sequence[Turn]) -> Meant | None:
         return None
     for turn in reversed(before):
         # Before it is parsed: what shows that something is a password can be a mark an act leaves out.
-        hers, words = turn.role == "assistant", redact_text(turn.said)
-        acts = tuple(what_she_offers(words, put=True) if hers else the_acts_asked_of_her(words) or ())
+        words = redact_text(turn.said)
+        if turn.role == "assistant":
+            # An offer can make an earlier referent ambiguous. Only an admitted
+            # request record can make the offer itself executable.
+            if what_she_offers(words, put=True):
+                return None
+            continue
+        if turn.role != "user":
+            continue
+        acts = tuple(the_acts_asked_of_her(words) or ())
         if any(names_something(act) for act in acts):
-            return Meant(acts, (*(() if hers else acts), *_addresses(before)))
+            return Meant(acts, (*acts, *_addresses(before)))
     return None

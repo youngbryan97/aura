@@ -11,30 +11,25 @@ import asyncio
 import dataclasses
 import json
 import logging
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from core.runtime.errors import record_degradation
-from core.runtime.what_this_turn_asks import Asked, held_for, held_with_requests, hold, this_turn
+from core.runtime.what_this_turn_asks import Asked, hold, this_turn
 from core.understanding.effects import BY_NAME
 from core.understanding.examples import Turn
 from core.understanding.her_model_between_turns import ORIGIN, nobody_waiting
-from core.understanding.requests_of_her import ASKED, SET_ASIDE, Ask, Request, get_requests_of_her, line_of
+from core.understanding.requests_of_her import ASKED, OFFERED, SET_ASIDE, Ask, Request, get_requests_of_her, line_of
 from core.understanding.what_is_meant import Meant
-from core.understanding.what_she_says_she_does import HERS
 from core.understanding.workbench import get_workbench
 from interface.routes.chat_common import _CHAT_RECOVERABLE_ERRORS
 
 logger = logging.getLogger("Aura.Chat")
 
-__all__ = ["ORIGIN", "ask_them", "her_question_is_asked", "her_word_is_kept", "her_word_on_the_request", "said_to_work", "take_up_what_is_asked", "tell_what_it_came_to", "the_message"]
+__all__ = ["ORIGIN", "ask_them", "record_work_reply", "said_to_work", "take_up_what_is_asked", "tell_what_it_came_to", "the_message"]
 
 #: The least time her words on what a request came to may take to form.
 LEAST_S = 60.0
-#: What an ask of hers is about where it is an offer.
-OFFERED = "offered"
-
-
 def _recorded(said: str, returned: dict[str, Any], *, ok: bool = True, request: Request | None = None) -> None:
     """Her call, and what it came back with, where her turn reads its calls; with ``request``, each part of it that is not
     so yet, so that what she says of the work is held to it. LIVE 28 November 2026 she told somebody the one thing broken in
@@ -71,14 +66,20 @@ async def _the_turns_before(session_id: str, said: str) -> list[Turn]:
             if (words := str(exchange.get(key) or "").strip())]
 
 
-async def take_up_what_is_asked(said: str, *, session_id: str, attachments: Sequence[str] = (), typed: str = "") -> bool:
+async def take_up_what_is_asked(
+    said: str, *, session_id: str, attachments: Sequence[str] = (), typed: str = "",
+    on_admitted: Callable[[str], None] | None = None,
+) -> bool:
     """Take up what this turn was read as asking for; whether her turn is now about work of hers. ``typed`` is what was typed
     of it (``typed_by_them``)."""
     asked = this_turn()
     if asked is None:
         return False
     try:
-        return await _take_up(asked, said, session_id=session_id, attachments=[str(a) for a in attachments], his=_his(typed))
+        return await _take_up(
+            asked, said, session_id=session_id, attachments=[str(a) for a in attachments],
+            his=_his(typed), on_admitted=on_admitted,
+        )
     except _CHAT_RECOVERABLE_ERRORS as exc:
         record_degradation("carrying_out", exc, severity="warning", action="what this turn asked for was not begun")
         return False
@@ -92,7 +93,10 @@ def _his(typed: str) -> bool:
     return bool(typed.strip()) and the_owner_is_speaking()
 
 
-async def _take_up(asked: Asked, said: str, *, session_id: str, attachments: list[str], his: bool) -> bool:
+async def _take_up(
+    asked: Asked, said: str, *, session_id: str, attachments: list[str], his: bool,
+    on_admitted: Callable[[str], None] | None = None,
+) -> bool:
     from core.understanding import carrying_out
     from core.understanding.taking_up import settle
     from core.understanding.what_is_meant import what_it_goes_on_from
@@ -118,6 +122,8 @@ async def _take_up(asked: Asked, said: str, *, session_id: str, attachments: lis
         ask = request.ask(f"Should I go ahead with that: {_short(request.what)}?", about="wanted")
         hold(dataclasses.replace(asked, request_id=request.id))
         await ledger.keep()
+        if on_admitted is not None:
+            on_admitted(request.id)
         _recorded(said, {"begun": False, "held_open_until_they_answer": ask.words, "could_be_asked_for": BY_NAME[asked.effect].met,
                          "sure_it_was_asked_for": round(asked.asking, 2)})
         return True
@@ -156,6 +162,8 @@ async def _take_up(asked: Asked, said: str, *, session_id: str, attachments: lis
     begun = carrying_out.begin(request, tell=_tell, told=tell_what_it_came_to, asks=ask_them)
     if begun:  # before its work has run at all: it runs once this turn next waits on anything
         carrying_out.a_reply_comes(request.id)
+        if on_admitted is not None:
+            on_admitted(request.id)
     _recorded(said, {"status": "started" if begun else "not_started", "working_on": _what_is_met(request),
                      "for": request.what, "where": "in the background, after this reply",
                      "when_done": "what it came to is said here, in the conversation",
@@ -211,63 +219,40 @@ def _answered(request: Request, asked: Asked, said: str) -> None:
         ask.answer, request.stands = said, SET_ASIDE
 
 
-def her_question_is_asked(reply: str, said: str, *, session_id: str) -> None:
-    """After a reply is given: where she was to ask first, the question, sent after it where the reply does not ask one."""
+def record_work_reply(request_id: str, payload: Mapping[str, Any]) -> None:
+    """Release the exact admitted request when the turn has a sealed delivery."""
+    from core.understanding import carrying_out
     from core.utils.task_tracker import get_task_tracker
 
-    asked = this_turn()
-    request = get_requests_of_her().get(asked.request_id) if asked is not None and asked.request_id else None
-    ask = request.waits_on() if request is not None else None
-    if request is None or ask is None or ask.about != "wanted" or request.stands != ASKED:
+    request = get_requests_of_her().get(request_id)
+    if request is None or request.removed_at:
         return
-    question = _the_question_in(reply)
-    if question:
-        ask.words = question
-        return
-    get_task_tracker().create_task(ask_them(request, ask), name=f"request.asks.{request.id}")
+    cancelled = payload.get("status") == "cancelled_by_user"
+    reply = "" if cancelled else str(payload.get("response") or "").strip()
+    if carrying_out.awaiting_reply(request_id):
+        if reply and not request.tries and not request.told:
+            request.told = reply[:1600]
+        carrying_out.the_reply_came(request_id)
 
-
-def _the_question_in(reply: str) -> str:
-    """The last question a reply asks, or none."""
-    import re
-
-    found = re.findall(r"[^.!?\n]*\?", str(reply or ""))
-    return " ".join(found[-1].split()) if found else ""
+    ask = request.waits_on()
+    if (not cancelled and request.stands == ASKED
+            and ask is not None and ask.about == "wanted" and ask.words not in reply):
+        get_task_tracker().create_task(ask_them(request, ask), name=f"request.asks.{request.id}")
 
 
 async def ask_them(request: Request, ask: Ask) -> None:
-    """Ask them something of a request in the conversation, as a message of hers of its own: in her words where they ask it,
-    and as it stands where they do not."""
-    words = await _her_words(request, {"asking_them": ask.words, **({"going_on_until_they_say_with": ask.goes_with} if ask.goes_with else {})})
-    if not _the_question_in(words):
-        plain = ask.words if ask.words.rstrip().endswith("?") else f"{ask.words.rstrip('.')}?"
-        words = plain + (f" Until you say, I'm going on with {ask.goes_with.rstrip('.')}." if ask.goes_with else "")
-    ask.words = _the_question_in(words) or ask.words
-    _shown(words, request)
+    """Deliver the work owner's pending clarification without changing its terms."""
     from core.conversation.said_unasked import she_said_unasked
 
+    if request.removed_at or request.waits_on() is not ask:
+        return
+    words = ask.words if ask.words.endswith("?") else f"{ask.words.rstrip('.')}?"
+    if ask.goes_with:
+        words += f" Until you say, I'm going on with {ask.goes_with.rstrip('.')}."
+    _shown(words, request)
     await she_said_unasked(words, origin=ORIGIN)
     await get_requests_of_her().keep()
     logger.info("She asked of request %s: %s", request.id, ask.words[:160])
-
-
-def her_word_on_the_request(reply: str, said: str, *, session_id: str) -> str:
-    """Her reply, kept on the request this turn began as what she told them of it, which its work holds to; and the work let
-    go on. Every reply passes here (interface/routes/chat_delivery.py), whichever way it came. The request's id, or ""."""
-    from core.understanding import carrying_out
-
-    asked = this_turn()
-    if asked is None or not asked.request_id:
-        asked = _the_request_this_turn_began(said, session_id) or asked
-    begun = get_requests_of_her().get(asked.request_id) if asked is not None and asked.request_id else None
-    if begun is None:
-        return ""
-    if not begun.tries and not begun.told and str(reply or "").strip():
-        # What she says of work as she begins it is said before the work is thought out, so the work holds to it.
-        begun.told = str(reply).strip()[:1600]
-        logger.info("What she told them of request %s is what its work holds to.", begun.id)
-    carrying_out.the_reply_came(begun.id)
-    return begun.id
 
 
 def typed_by_them(body: Any) -> str:
@@ -293,145 +278,6 @@ def _given_more(request: Request, said: str, materials: Sequence[str]) -> None:
     request.added.append(said)
     request.his = request.his and the_owner_is_speaking()
     request.materials = list(dict.fromkeys([*request.materials, *materials]))
-
-
-#: The most a call of a turn can have done where what her reply says she will do is still to do: it looked something up,
-#: or worked something out. Until 30 November 2026 any call at all was taken for her having done it, and most turns in
-#: which she says she will look into something have one.
-LOOKED = "sandboxed_compute"
-
-
-def _only_looked(receipts: Iterable[Mapping[str, Any]]) -> bool:
-    """Whether no call of a turn can have done anything she says she will do, by what each did with what it was given.
-    "I'll remind you" is said of a reminder she has just set. A call that cannot be told can have done anything."""
-    from core.cognition.invoking_herself import what_a_use_does
-    from core.skills.action_scope import within_scope
-
-    return all(within_scope(what_a_use_does(str(receipt.get("tool") or ""), (receipt.get("as_made") or {}).get("arguments")), LOOKED)
-               for receipt in receipts)
-
-
-def her_word_is_kept(reply: str, said: str, *, session_id: str, typed: str = "") -> None:
-    """After a reply is given: what it says she is doing is begun, where nothing she did this turn can be that. Off the
-    turn, so no reply waits for it. ``typed`` is what was typed of the turn's words: with nothing typed, and all of it pasted
-    or quoted, it is somebody else's to ask."""
-    from core.conversation.surface_disposition import turn_tool_receipts
-    from core.utils.task_tracker import get_task_tracker
-
-    # What the turn was read as asking for, and the request it began: held for the turn, and by its words where the turn's
-    # own hold did not come this far. LIVE 28 November 2026 she said she would build a web app to open in a browser, nothing
-    # she said reached the work, and it was designed as a command-line tool.
-    if her_word_on_the_request(reply, said, session_id=session_id):
-        return
-    asked = this_turn()
-    if not str(reply or "").strip() or asked is None:
-        return
-    if asked.request_id or not _only_looked(turn_tool_receipts()):
-        return
-    # Whose words they are is known while the turn is going.
-    his = _his(typed)
-    get_task_tracker().create_task(_keep_her_word(reply, said, asked, session_id=session_id, his=his), name="her_word_is_kept")
-
-
-def _the_request_this_turn_began(said: str, session_id: str) -> Asked | None:
-    """The reading of this turn that began a request, where the turn's own hold of it is not where her reply is given: by the
-    turn's words, or as the request of this conversation begun lately that has neither been tried nor told anything."""
-    ledger, line = get_requests_of_her(), line_of(session_id)
-
-    def unbegun(one: Asked | None) -> bool:
-        request = ledger.get(one.request_id) if one is not None and one.request_id else None
-        # One held open until they say whether they want it is not begun: what she says meanwhile is not her word on it.
-        return request is not None and request.conversation == line and request.stands != ASKED and not request.tries and not request.told
-
-    by_words = held_for(said)
-    found = next((one for one in (by_words, *held_with_requests()) if unbegun(one)), None)
-    if found is not None:  # most turns begin nothing, and are not told of
-        logger.info("This turn's request in %s, found %s: %s.", session_id, "by its words" if found is by_words else "among those begun lately", found.request_id)
-    return found
-
-
-async def _keep_her_word(reply: str, said: str, asked: Asked, *, session_id: str, his: bool = False) -> None:
-    """Begin what her reply undertakes, as the likeliest thing this turn could have asked for that she can carry out.
-    ``his`` is whether it is the owner she undertakes it for."""
-    from core.understanding import carrying_out
-    from core.understanding.what_she_says_she_does import (
-        OFFERS,
-        UNDERTAKES,
-        get_what_she_says_she_does,
-        get_what_she_undertakes,
-    )
-    from interface.routes.chat_what_is_asked import her_client
-
-    try:
-        await nobody_waiting()
-        says = await get_what_she_says_she_does().read(reply, said, client=her_client())
-        likeliest = max(says, key=lambda kind: says[kind]) if says else ""
-        if likeliest == OFFERS:
-            await _keep_her_offer(reply, said, session_id=session_id, his=his)
-        if likeliest != UNDERTAKES:
-            return
-        # What she is doing is in what she said of it; where that is not read, in what they asked.
-        hers = await get_what_she_undertakes().read(reply, said, client=her_client())
-        kinds = hers if hers is not None else {kind: p for kind, p in asked.by_effect.items() if kind != "talk"}
-        kind = max(kinds, key=lambda name: kinds[name], default="")
-        sure = says[UNDERTAKES] * (kinds[kind] / (sum(kinds.values()) or 1.0)) if kind else 0.0
-        # Begun where failing to keep her word would cost more than doing what she did not mean she was doing.
-        likelier = sure > (1.0 - sure) * (BY_NAME[kind].unasked if kind in BY_NAME else 1.0)
-        if kind not in carrying_out.carriers() or not likelier:
-            logger.info("Her reply undertakes something (%.2f) that is not hers to begin from here (%s).", says[UNDERTAKES], kind)
-            return
-        ledger = get_requests_of_her()
-        if kind == "document_read" and not ledger.given(session_id):
-            return
-        if kind == "program_changed" and not any(request.made.get("page") for request in ledger.of(session_id)):
-            kind = "program"  # there is none of hers here to change
-        request = ledger.asked(said, effect=kind, conversation=session_id,
-                               materials=ledger.given(session_id, with_words=None if kind == "document_read" else [said]))
-        # What she said she would do is what the work is.
-        request.told = str(reply).strip()[:1600]
-        request.his = his
-        await ledger.keep()
-        from core.skills.screen_pursuit import _tell
-
-        begun = carrying_out.begin(request, tell=_tell, told=tell_what_it_came_to, asks=ask_them)
-        logger.info("Her reply said she was doing it (%.2f), so request %s (%s) is %s.", says[UNDERTAKES], request.id, kind,
-                    "begun" if begun else "not begun")
-    except _CHAT_RECOVERABLE_ERRORS as exc:
-        record_degradation("carrying_out", exc, severity="warning", action="what a reply undertook was not begun")
-
-
-async def _keep_her_offer(reply: str, said: str, *, session_id: str, his: bool) -> None:
-    """Hold what her reply offers, as a request that waits for their yes, so that a yes is to it. LIVE 30 November 2026 an
-    offer of hers was held nowhere, and a turn read at 0.26 as going on with something took up a program she had left
-    unfinished in another. It takes the place of one that was waiting: their yes is to the last thing she offered."""
-    from core.understanding import carrying_out
-    from core.understanding.requests_of_her import Step
-    from core.understanding.steps_of_a_promise import what_she_offers
-    from core.understanding.what_she_says_she_does import get_what_she_undertakes
-    from interface.routes.chat_what_is_asked import her_client
-
-    offered = await asyncio.to_thread(what_she_offers, reply)
-    kinds = await get_what_she_undertakes().read(reply, said, client=her_client()) if offered else None
-    kind = max(kinds, key=lambda name: kinds[name]) if kinds else ""
-    ledger = get_requests_of_her()
-    # Offered to be done in words, as telling them something is, it is not work, and a program of hers is changed only
-    # where there is one here.
-    if kind not in carrying_out.carriers() or kind == "document_read" and not ledger.given(session_id) \
-            or kind == "program_changed" and not any(request.made.get("page") for request in ledger.of(session_id)):
-        return
-    for before in ledger.of(session_id):
-        ask = before.waits_on()
-        if before.stands == ASKED and ask is not None and ask.about == OFFERED:
-            ask.answer, before.stands = "something else was offered after it", SET_ASIDE
-    request = ledger.asked(said, effect=kind, conversation=session_id,
-                           materials=ledger.given(session_id, with_words=None if kind == "document_read" else [said]))
-    request.stands, request.told, request.his = ASKED, str(reply).strip()[:1600], his
-    # What carries out the rest works out its own steps.
-    if carrying_out.carriers()[kind] is carrying_out.carriers()[HERS]:
-        request.steps = [Step(act, [at - 1] if at else []) for at, act in enumerate(offered)]
-    request.ask(_the_question_in(reply) or f"Should I {offered[-1][:1].lower()}{offered[-1][1:]}?", about=OFFERED)
-    await ledger.keep()
-    logger.info("Her reply offered something, held as request %s (%s) until they say.", request.id, kind)
 
 
 async def _is_long(materials: Sequence[str], said: str) -> bool:

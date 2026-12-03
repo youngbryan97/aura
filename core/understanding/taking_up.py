@@ -11,7 +11,7 @@ from dataclasses import dataclass, replace
 
 from core.runtime.what_this_turn_asks import Asked
 from core.understanding.effects import ABOUT_WORK_ASKED_FOR, TALK
-from core.understanding.requests_of_her import MET, WORKING, Request, RequestsOfHer
+from core.understanding.requests_of_her import MET, UNFINISHED, WORKING, Request, RequestsOfHer
 from core.understanding.what_is_asked import decide
 
 __all__ = ["Settled", "settle"]
@@ -40,9 +40,9 @@ def _without(asked: Asked, *kinds: str) -> Asked:
 def settle(asked: Asked, ledger: RequestsOfHer, *, conversation: str, before: Sequence[str] = ()) -> Settled:
     """The turn's reading, settled against what she has been asked in this conversation. ``before`` is the words of the
     person's turns just before it, which is how a turn that adds to what was just asked is told from a new request."""
-    held = ledger.of(conversation)
+    held = [request for request in ledger.of(conversation) if not request.legacy_model_offer]
     latest = held[-1] if held else None
-    unfinished = ledger.unfinished(conversation)
+    unfinished = next((request for request in reversed(held) if request.stands in UNFINISHED), None)
     if not held:
         asked = _without(asked, "resume", "status")
     if (asked.decision == "ask_first" and asked.effect == "resume" and unfinished is not None

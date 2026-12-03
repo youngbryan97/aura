@@ -189,7 +189,7 @@ async def build(request: Request, tell: Tell) -> CameTo:
         with scope:
             if folder is None:
                 made = await maker.make(request.whole, ask=_ask, write=_write, work=_this(request), where=experiment or _builds(), browser=browser,
-                                        told=request.told, when_kept=_keeps(request), paints=paints, eyes=eyes, thinking=_room_to_think())
+                                        when_kept=_keeps(request), paints=paints, eyes=eyes, thinking=_room_to_think())
             elif request.added and not await asyncio.to_thread(_taken_in, folder, request.added[-1]):
                 made = await maker.change(folder, "\n".join(request.added), ask=_ask, write=_write, work=_this(request), browser=browser, paints=paints, eyes=eyes, thinking=_room_to_think())
             else:

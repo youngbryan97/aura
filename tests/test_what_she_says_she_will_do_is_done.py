@@ -8,10 +8,8 @@ from __future__ import annotations
 import asyncio
 import logging
 from types import SimpleNamespace
-from typing import Literal
 
 import pytest
-from pydantic import BaseModel
 
 import core.executive.her_own_passes as passes
 from core.cognition import invoking_herself as invoking
@@ -75,12 +73,13 @@ def test_what_she_said_she_would_do_is_done_by_the_part_of_her_she_turns_to(monk
     assert request.stands == MET and request.made["what came back"] == "It was painted in 1904."
     assert came == [("something of hers", True)]
     concern, leaving_out = asked[0]
-    assert SAID in concern.what and TOLD in concern.what and not leaving_out
+    assert SAID in concern.what and TOLD not in concern.what and not leaving_out
     assert any("It was painted in 1904." in line for line in request.account()), "it is what she tells them of it from"
 
 
 def test_one_that_does_not_come_back_done_is_left_out_of_the_next_try(monkeypatch, tmp_path):
-    asked, came = _turns_to(monkeypatch, ("the first", {"ok": False, "error": "no"}), ("the second", "a figure: 12"))
+    asked, came = _turns_to(monkeypatch, ("the first", {"ok": False, "error": "no"}),
+                            ("the second", {"ok": True, "summary": "a figure: 12"}))
     request = _carried_out(monkeypatch, tmp_path, _request())
     assert request.stands == MET and [leaving for _concern, leaving in asked] == [frozenset(), frozenset({"the first"})]
     assert came == [("the first", False), ("the second", True)]
@@ -198,61 +197,15 @@ def test_what_she_does_is_for_her_or_for_him_unless_it_is_for_somebody_else(monk
     ("", "", "Open the garden plan.", False),
 ])
 def test_who_it_is_for_is_the_turns_own_to_say(monkeypatch, surface, person, typed, his):
-    from core.conversation import surface_disposition
     from core.memory.what_she_was_asked_to_keep import THE_PERSON, THEIR_SURFACE
-    from core.utils import task_tracker
     from interface.routes import chat_carrying_out as chat
 
-    kept = []
-    monkeypatch.setattr(chat, "_keep_her_word", lambda *_args, **how: kept.append(how["his"]))
-    monkeypatch.setattr(chat, "her_word_on_the_request", lambda *_args, **_how: "")
-    monkeypatch.setattr(chat, "this_turn", lambda: SimpleNamespace(request_id=""))
-    monkeypatch.setattr(surface_disposition, "turn_tool_receipts", lambda: [])
-    monkeypatch.setattr(task_tracker, "get_task_tracker", lambda: SimpleNamespace(create_task=lambda *_args, **_how: None))
     on, who = THEIR_SURFACE.set(surface), THE_PERSON.set(person)
     try:
-        chat.her_word_is_kept(TOLD, SAID, session_id="c", typed=typed)
+        assert chat._his(typed) is his
     finally:
         THEIR_SURFACE.reset(on)
         THE_PERSON.reset(who)
-    assert kept == [his]
-
-
-class _AskForm(BaseModel):
-    action: Literal["get", "post"] = "get"
-
-
-class _Asks:
-    ACTION_EFFECT_SCOPES = {"get": "read_only", "post": "external_io"}
-    input_model = _AskForm
-
-
-@pytest.mark.parametrize(("calls", "kept"), [
-    ([], True), ([("looks", {"q": "tides"})], True), ([("looks", None)], True), ([("looks", {}), ("sums", {"of": 2}), ("looks", None)], True),
-    ([("asks", {"action": "get"})], True),
-    ([("asks", {"action": "post"})], False),
-    ([("asks", None)], False),                          # what it was given is not known, so it can have been either
-    ([("reminds", {"at": "five"})], False), ([("looks", {}), ("reminds", {})], False), ([("sends", {})], False),
-    ([("none of hers", {})], False), ([("", None)], False), ([("unsaid", {})], False),
-])
-def test_what_she_says_is_begun_unless_a_call_this_turn_can_have_done_it(monkeypatch, calls, kept):
-    """LIVE 29 November 2026 a turn that had looked something up and worked something out could begin nothing she said."""
-    from core.conversation import surface_disposition
-    from core.utils import task_tracker
-    from interface.routes import chat_carrying_out as chat
-
-    engine, _used = _engine(monkeypatch, looks=("read_only", None), sums=("sandboxed_compute", None), asks=("external_io", _Asks),
-                            reminds=("read_write_artifacts", None), sends=("external_io", None), unsaid=("", None))
-    assert invoking.what_a_use_does("asks", {}) == "read_only", "what it does where nothing is said"
-    begun = []
-    receipts = [{"tool": tool, "ok": True, **({} if given is None else {"as_made": {"id": "1", "arguments": given}})} for tool, given in calls]
-    monkeypatch.setattr(chat, "_keep_her_word", lambda *_args, **_how: begun.append(1))
-    monkeypatch.setattr(chat, "her_word_on_the_request", lambda *_args, **_how: "")
-    monkeypatch.setattr(chat, "this_turn", lambda: SimpleNamespace(request_id=""))
-    monkeypatch.setattr(surface_disposition, "turn_tool_receipts", lambda: receipts)
-    monkeypatch.setattr(task_tracker, "get_task_tracker", lambda: SimpleNamespace(create_task=lambda *_args, **_how: None))
-    chat.her_word_is_kept(TOLD, SAID, session_id="c", typed=SAID)
-    assert bool(begun) is kept
 
 
 @pytest.mark.parametrize(("surface", "still"), [("owner", True), ("paired_device", False)])

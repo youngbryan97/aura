@@ -80,7 +80,7 @@ def _came_back(found: Any) -> tuple[bool, str]:
 def _of(request: Request, step: Step) -> str:
     """One step of it as she thinks of it: what it is, what those it goes on from came back with, and what was said."""
     # Of her own, it is what she was thinking about, and nobody said it.
-    said = request.whole if request.conversation == HERSELF else f"They said: {request.whole}\nShe said: {request.told}"
+    said = request.whole if request.conversation == HERSELF else f"They said: {request.whole}"
     if request.theirs:
         said = f"Before it, they had said: {'; '.join(request.theirs)}\n{said}"
     if not step.do:
@@ -91,11 +91,11 @@ def _of(request: Request, step: Step) -> str:
 
 
 def _to_be_done(request: Request, step: Step) -> str:
-    """What a step is, in its own words: where there is one step, what she undertook, and where that cannot be read, all
-    she said."""
-    hers = request.conversation == HERSELF
-    said = request.whole if hers else request.told
-    return step.do or " and ".join(what_she_undertakes(said, hers=hers)) or said
+    """Read the step or its admitted request, with self-directed work kept distinct."""
+    said = request.whole
+    if step.do or request.conversation != HERSELF:
+        return step.do or said
+    return " and ".join(what_she_undertakes(said, hers=True)) or said
 
 
 async def _take(request: Request, step: Step) -> None:

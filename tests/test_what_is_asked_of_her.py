@@ -32,9 +32,6 @@ from core.understanding.requests_of_her import (
 from core.understanding.taking_up import settle
 from core.understanding.what_is_asked import WhatIsAsked, decide
 from core.understanding.what_she_says_she_does import (
-    UNDERTAKES,
-    WhatSheSaysSheDoes,
-    WhatSheUndertakes,
     reply_transcript,
     she_says,
     she_undertakes,
@@ -666,68 +663,6 @@ def test_a_reply_is_read_to_the_end_of_her_turn():
         "<|im_start|>user\nMake a clock.<|im_end|>\n<|im_start|>assistant\nOn it.<|im_end|>")
 
 
-def _kept(monkeypatch, tmp_path, says: dict, asked: Asked, reply: str = "On it.", hers: dict | None = None):
-    from interface.routes import chat_carrying_out as chat
-    from interface.routes import chat_what_is_asked
-
-    ledger = RequestsOfHer(tmp_path / "r.json")
-    monkeypatch.setattr(chat, "get_requests_of_her", lambda: ledger)
-    monkeypatch.setattr(chat_what_is_asked, "her_client", lambda: object())
-
-    async def nobody():
-        return None
-
-    async def read(self, reply, said, *, client):
-        return says
-
-    monkeypatch.setattr(chat, "nobody_waiting", nobody)
-    async def undertaken(self, reply, said, *, client):
-        return hers
-
-    monkeypatch.setattr(WhatSheSaysSheDoes, "read", read)
-    monkeypatch.setattr(WhatSheUndertakes, "read", undertaken)
-    begun: list[Request] = []
-    monkeypatch.setattr(carrying_out, "begin", lambda request, **kw: begun.append(request) or True)
-    asyncio.run(chat._keep_her_word(reply, asked.said, asked, session_id="c"))
-    return begun
-
-
-MAYBE = _p(talk=0.55, program=0.40, known=0.05)
-
-
-def test_what_her_reply_says_she_is_doing_is_begun(monkeypatch, tmp_path):
-    asked = Asked(said="A tide clock would be lovely.", effect="talk", decision="talk", by_effect=MAYBE)
-    begun = _kept(monkeypatch, tmp_path, {UNDERTAKES: 0.9, "none": 0.1}, asked)
-    assert [r.effect for r in begun] == ["program"] and begun[0].said == asked.said
-
-
-@pytest.mark.parametrize("says", [{UNDERTAKES: 0.2, "offers": 0.8}, {UNDERTAKES: 0.1, "reports": 0.1, "none": 0.8},
-                                  {UNDERTAKES: 0.45, "none": 0.4, "offers": 0.15}, None])
-def test_an_offer_a_report_or_a_remark_begins_nothing(monkeypatch, tmp_path, says):
-    asked = Asked(said="A tide clock would be lovely.", effect="talk", decision="talk", by_effect=MAYBE)
-    assert _kept(monkeypatch, tmp_path, says, asked) == []
-
-
-def test_what_she_undertakes_is_in_her_words_and_not_in_theirs(monkeypatch, tmp_path):
-    misread = Asked(said="Make an app that tells us who owes what.", effect="computed", decision="act", by_effect=_p(computed=0.87, program=0.12, talk=0.01))
-    says = {UNDERTAKES: 0.95, "none": 0.05}
-    assert [r.effect for r in _kept(monkeypatch, tmp_path, says, misread, hers={"program": 0.93, "found": 0.02, "other": 0.05})] == ["program"]
-    assert _kept(monkeypatch, tmp_path, says, misread) == [], "where her words are not read, theirs say it is a sum"
-    assert _kept(monkeypatch, tmp_path, says, misread, hers={"other": 0.8, "program": 0.2}) == []
-    assert _kept(monkeypatch, tmp_path, says, misread, hers={"program": 0.45, "other": 0.4, "found": 0.15}) == [], "not sure enough"
-    assert _kept(monkeypatch, tmp_path, {UNDERTAKES: 0.3, "offers": 0.7}, misread, hers={"program": 0.99, "other": 0.01}) == [], "only offered"
-    assert [r.effect for r in _kept(monkeypatch, tmp_path, says, misread, hers={"program_changed": 0.9, "other": 0.1})] == ["program"], "none to change"
-
-
-def test_what_she_has_still_to_do_is_begun_with_her_words_and_what_needs_nothing_done_is_not(monkeypatch, tmp_path):
-    asked = Asked(said="I never did understand the tides there.", effect="talk", decision="talk", by_effect=_p(talk=0.97, known=0.03))
-    says, reply = {UNDERTAKES: 0.95, "none": 0.05}, "I'm going to look into that."
-    begun = _kept(monkeypatch, tmp_path, says, asked, reply=reply, hers={"hers": 0.9, "other": 0.1})
-    assert [(r.effect, r.said, r.told) for r in begun] == [("hers", asked.said, reply)]
-    assert _kept(monkeypatch, tmp_path, says, asked, reply="I'll be here.", hers={"other": 0.9, "hers": 0.1}) == []
-    assert _kept(monkeypatch, tmp_path, says, asked, reply=reply, hers={"hers": 0.5, "other": 0.5}) == [], "not sure enough"
-
-
 def test_there_are_enough_undertakings_of_each_kind_and_none_is_a_persons():
     kinds = [kind for kind, _reply, _said in she_undertakes()]
     assert {kind: kinds.count(kind) >= 10 for kind in set(kinds)} == dict.fromkeys(("program", "program_changed", "found", "document_read", "hers", "other"), True)
@@ -735,70 +670,16 @@ def test_there_are_enough_undertakings_of_each_kind_and_none_is_a_persons():
     assert not re.search(r"[\w.]+@[\w.]+\.\w+|\b\d{3}[-.\s]\d{3}[-.\s]\d{4}\b", text)
 
 
-def test_what_she_cannot_begin_from_here_is_not_begun(monkeypatch, tmp_path):
-    asked = Asked(said="Good night.", effect="talk", decision="talk", by_effect=_p(talk=0.97, kept=0.02, program=0.01))
-    assert _kept(monkeypatch, tmp_path, {UNDERTAKES: 0.9, "none": 0.1}, asked) == []
-
-
-def test_nothing_is_begun_beside_work_the_turn_already_did(monkeypatch, tmp_path):
-    from core.conversation import surface_disposition
+def test_an_unbound_reply_cannot_begin_or_release_work(monkeypatch, tmp_path):
     from interface.routes import chat_carrying_out as chat
 
-    started: list[str] = []
-    monkeypatch.setattr(chat, "_keep_her_word", lambda *a, **k: started.append("x"))
-
-    class Tracker:
-        def create_task(self, *a, **k):
-            started.append("task")
-
-    from core.utils import task_tracker
-
-    monkeypatch.setattr(task_tracker, "get_task_tracker", lambda: Tracker())
-    monkeypatch.setattr(surface_disposition, "turn_tool_receipts", lambda: ())
-    hold(dataclasses.replace(_read("Make it.", "program"), request_id="a1"))
-    chat.her_word_is_kept("On it.", "Make it.", session_id="c")
-    assert started == [], "the turn's request is the work"
     ledger = RequestsOfHer(tmp_path / "told.json")
     monkeypatch.setattr(chat, "get_requests_of_her", lambda: ledger)
-    begun = ledger.asked("Make it.", effect="program", conversation="c")
-    hold(dataclasses.replace(_read("Make it.", "program"), request_id=begun.id))
-    chat.her_word_is_kept("On it. It will have a green door.", "Make it.", session_id="c")
-    assert started == [] and begun.told == "On it. It will have a green door."
-    chat.her_word_is_kept("It is going well.", "How is it?", session_id="c")
-    assert begun.told == "On it. It will have a green door.", "what she told them as she began it"
-    hold(_read("Make it.", "program"))
-    monkeypatch.setattr(surface_disposition, "turn_tool_receipts", lambda: ({"tool": "x"},))
-    chat.her_word_is_kept("On it.", "Make it.", session_id="c")
-    assert started == [], "she called something this turn"
-    monkeypatch.setattr(surface_disposition, "turn_tool_receipts", lambda: ())
-    chat.her_word_is_kept("On it.", "Make it.", session_id="c")
-    assert "task" in started
-
-
-def test_what_she_told_them_reaches_the_work_where_the_turn_s_own_hold_did_not_come_back(monkeypatch, tmp_path):
-    """LIVE 28 November 2026 she said she would build a web app to open in a browser, nothing she said reached the work, and it
-    was designed as a command-line tool."""
-    import asyncio
-
-    from core.conversation import surface_disposition
-    from core.runtime.what_this_turn_asks import clear
-    from interface.routes import chat_carrying_out as chat
-
-    monkeypatch.setattr(surface_disposition, "turn_tool_receipts", lambda: ())
-    ledger = RequestsOfHer(tmp_path / "told.json")
-    monkeypatch.setattr(chat, "get_requests_of_her", lambda: ledger)
-    said = "Could you make me a little app for keeping track of the books I am reading?"
-    begun = ledger.asked(said, effect="program", conversation="c")
-    clear()
-    hold(_read(said, "program"))  # the turn, as it was read
-
-    async def taken_up() -> None:  # the request it began, held where the turn's caller does not see it
-        hold(dataclasses.replace(_read(said, "program"), request_id=begun.id))
-
-    asyncio.run(taken_up())
-    assert this_turn().request_id == ""
-    chat.her_word_is_kept("I'll build a single-file web app you can open in your browser.", said, session_id="c")
-    assert begun.told == "I'll build a single-file web app you can open in your browser."
+    request = ledger.asked("Make the tide clock.", effect="program", conversation="c")
+    chat.record_work_reply("", {"response": "I'll build a tide clock now."})
+    chat.record_work_reply(request.id, {"response": "I'll add new features."})
+    assert ledger.of("c") == [request]
+    assert not request.told and not carrying_out.is_under_way(request)
 
 
 def test_a_reply_to_a_turn_that_work_carries_out_is_not_held_to_being_the_work():
@@ -900,8 +781,10 @@ def _turns(tmp_path, monkeypatch):
             held.clear()
             hold(Asked(said=said, effect=effect, decision=decision, asking=0.6, by_effect=_p(program=0.6, talk=0.4)) if decision == "ask_first"
                  else _read(said, effect, decision))
-            taken = await chat.take_up_what_is_asked(said, session_id="c")
-            chat.her_question_is_asked(reply, said, session_id="c")
+            admitted = []
+            taken = await chat.take_up_what_is_asked(said, session_id="c", on_admitted=admitted.append)
+            for request_id in admitted:
+                chat.record_work_reply(request_id, {"response": reply})
             for _ in range(20):
                 await asyncio.sleep(0)
             return taken
@@ -923,13 +806,13 @@ def test_what_she_is_unsure_was_asked_is_asked_about_and_a_yes_begins_it(tmp_pat
     assert begun == [request] and request.asks[0].answer == "Yes, please." and request.waits_on() is None and len(sent) == 1
 
 
-def test_a_question_her_reply_asks_is_not_asked_again_and_talk_of_something_else_sets_it_aside(tmp_path, monkeypatch):
+def test_a_different_question_in_prose_cannot_change_the_pending_clarification(tmp_path, monkeypatch):
     ledger, begun, _recorded, sent, turn = _turns(tmp_path, monkeypatch)
     turn("A tide clock on the wall would be nice.", "program", "ask_first", reply="Want me to make you one? I could start now.")
     (request,) = ledger.of("c")
-    assert not sent and request.asks[0].words == "Want me to make you one?"
+    assert sent == [request.asks[0].words] == ["Should I go ahead with that: A tide clock on the wall would be nice?"]
     turn("Nah, just thinking aloud.", "talk", "talk", reply="Fair enough.")
-    assert request.stands == SET_ASIDE and not begun and not sent
+    assert request.stands == SET_ASIDE and not begun and len(sent) == 1
 
 
 def test_what_work_asks_is_kept_with_the_request_and_taken_to_them(tmp_path, monkeypatch):
@@ -1016,51 +899,7 @@ def test_work_her_model_went_from_for_a_while_is_gone_on_with_when_it_is_back(tm
     assert gone.stands == CUT_SHORT and len(tries) == carrying_out.AWAY_TRIES + 1 and ledger.left_off() == []
 
 
-def test_what_she_told_them_reaches_the_work_where_neither_the_turn_nor_its_words_hold_the_request(monkeypatch, tmp_path):
-    """28 November 2026, live again: her words did not reach the work with the turn's words to find it by either. The request
-    of this conversation begun lately, tried and told nothing, is the one."""
-    import asyncio
-
-    from core.conversation import surface_disposition
-    from core.runtime.what_this_turn_asks import clear
-    from interface.routes import chat_carrying_out as chat
-
-    monkeypatch.setattr(surface_disposition, "turn_tool_receipts", lambda: ())
-    ledger = RequestsOfHer(tmp_path / "told.json")
-    monkeypatch.setattr(chat, "get_requests_of_her", lambda: ledger)
-    said = "Could you make me a little app for keeping track of the books I am reading?"
-    elsewhere = ledger.asked("Make me a clock.", effect="program", conversation="d")
-    begun = ledger.asked(said, effect="program", conversation="c")
-    clear()
-
-    async def taken_up() -> None:
-        hold(dataclasses.replace(_read("Make me a clock.", "program"), request_id=elsewhere.id))
-        hold(dataclasses.replace(_read(said, "program"), request_id=begun.id))
-
-    asyncio.run(taken_up())
-    hold(_read("a draft of hers, read as the turn goes on", "talk"))
-    chat.her_word_is_kept("A web app, to open in your browser.", "the words as the turn was given them, cleaned", session_id="c")
-    assert begun.told == "A web app, to open in your browser." and elsewhere.told == "", "only this conversation's request"
-    from core.utils import task_tracker
-
-    class Tracker:
-        def create_task(self, coroutine, **_how):
-            coroutine.close()
-
-    monkeypatch.setattr(task_tracker, "get_task_tracker", lambda: Tracker())
-    held_open = ledger.asked("Shall I make you a map?", effect="program", conversation="c")
-    held_open.stands = ASKED
-
-    async def asked_first() -> None:
-        hold(dataclasses.replace(_read("Shall I make you a map?", "program"), request_id=held_open.id))
-
-    asyncio.run(asked_first())
-    hold(_read("Lovely weather.", "talk"))
-    chat.her_word_is_kept("It is.", "Lovely weather.", session_id="c")
-    assert held_open.told == "", "what she says while it waits on their yes is not her word on it"
-
-
-def test_a_work_a_turn_began_waits_for_the_turn_s_reply_and_holds_to_what_she_said_in_it(monkeypatch, tmp_path):
+def test_a_work_a_turn_admitted_waits_for_its_exact_sealed_reply(monkeypatch, tmp_path):
     """LIVE 28 November 2026 the work began in the second her reply was still being finished, before her word on it was kept,
     and was designed against what she had told them."""
     import asyncio
@@ -1097,7 +936,7 @@ def test_a_work_a_turn_began_waits_for_the_turn_s_reply_and_holds_to_what_she_sa
         for _ in range(5):
             await asyncio.sleep(0)
         assert held_to == [], "it waits for the reply"
-        assert chat.her_word_on_the_request("A web app, to open in your browser.", said, session_id="c") == request.id
+        chat.record_work_reply(request.id, {"response": "A web app, to open in your browser."})
         await carrying_out._UNDER_WAY[request.id]
 
     asyncio.run(turn())

@@ -528,7 +528,7 @@ from interface.routes.chat_runtime_proof import (  # noqa: E402
     _write_live_proof_file,  # noqa: F401
 )
 from interface.routes import chat_carrying_out as _chat_carrying_out  # noqa: E402
-from interface.routes.chat_carrying_out import her_question_is_asked, her_word_is_kept, take_up_what_is_asked  # noqa: E402
+from interface.routes.chat_carrying_out import take_up_what_is_asked  # noqa: E402
 from interface.routes.chat_reply_as_it_forms import reply_as_it_forms  # noqa: E402
 from interface.routes.chat_reading_ahead import read_ahead_of_the_next_turn, stop_waiting_to_read  # noqa: E402
 from interface.routes.chat_what_is_asked import (  # noqa: E402
@@ -8247,7 +8247,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             )
 
         async def _apply_desktop_objective_chokepoint(final_text: str, status: str) -> tuple[str, str]:
-            """Forwards to the lifted _lifted_apply_desktop_objective_chokepoint; what the reply says she is doing is begun."""
+            """Run the existing desktop objective gate for this request."""
             final_text, status = await _lifted_apply_desktop_objective_chokepoint(
                 final_text=final_text,
                 status=status,
@@ -8257,9 +8257,6 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 is_benchmark=is_benchmark,
                 _run_desktop_objective_tracked=_run_desktop_objective_tracked,
             )
-            if not is_benchmark and not conversation_only_surface and not _desktop_exec_state["attempted"]:
-                her_word_is_kept(final_text, _semantic_user_message, session_id=str(_chat_session_id), typed=_chat_carrying_out.typed_by_them(body))
-                her_question_is_asked(final_text, _semantic_user_message, session_id=str(_chat_session_id))
             return final_text, status
 
         async def _try_serve_grounded_recovery(
@@ -9175,6 +9172,11 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             except _CHAT_RECOVERABLE_ERRORS as provenance_context_exc:
                 record_degradation("chat.answer_provenance_context", provenance_context_exc)
 
+        def watch_work_delivery(request_id: str) -> None:
+            _chat_delivery.register_chat_delivery_commit_hook(
+                request, lambda payload: _chat_carrying_out.record_work_reply(request_id, payload),
+            )
+
         taken_up = (
             not is_benchmark
             and not conversation_only_surface
@@ -9182,6 +9184,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             and await take_up_what_is_asked(
                 _semantic_user_message, session_id=str(_chat_session_id),
                 attachments=[str(item) for item in (body.attachments or [])], typed=_chat_carrying_out.typed_by_them(body),
+                on_admitted=watch_work_delivery,
             )
         )
         if not _qualified_state_serialization_owner and not taken_up:

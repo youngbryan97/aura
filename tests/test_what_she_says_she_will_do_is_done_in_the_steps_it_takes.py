@@ -172,6 +172,8 @@ def her(monkeypatch, tmp_path):
 
 
 def _request(her, **how) -> Request:
+    if len(her.steps or []) > 1 and "steps" not in how and "tries" not in how:
+        how["steps"] = [Step(step.do, list(step.goes_on_from)) for step in her.steps]
     request = Request(id="r1", conversation="c", said=SAID, effect=HERS, told=TOLD, **how)
     her.ledger._held["r1"], her.ledger._loaded = request, True
     return request
@@ -196,7 +198,7 @@ def test_each_step_is_given_what_those_before_it_came_to_and_it_is_done_when_all
     second, third = her.asked[1][0].what, her.asked[2][0].what
     assert "low tide is at 14:10" in second and "leave at 13:40" in third and "low tide is at 14:10" not in third
     assert request.tries[-1].how == "she turned to search, then sums, then reminder"
-    assert "it is set" in request.made["what came back"] and her.read == 1
+    assert "it is set" in request.made["what came back"] and her.read == 0
 
 
 def test_one_step_done_is_not_all_of_it_done(her):
@@ -232,7 +234,7 @@ def test_after_a_restart_what_was_done_is_not_done_again_and_the_rest_is(her):
     assert [step.stands for step in request.steps] == [DONE, OPEN, OPEN] and request.steps[1].goes_on_from == [0]
     her.ledger, her.asked = again, []
     her.does = {"Work out when to leave": [("sums", WHEN_TO_LEAVE)], "Remind them": [("reminder", OK)]}
-    assert _carry(her, request).stands == MET and her.read == 1, "the steps are read once"
+    assert _carry(her, request).stands == MET and her.read == 0, "the admitted steps survive the restart"
     assert [concern.what.split("\n")[0] for concern, _out in her.asked] == ["Work out when to leave", "Remind them"]
 
 
@@ -272,7 +274,7 @@ def test_where_it_is_one_step_it_is_as_it_was(her):
     request = _carry(her, _request(her))
     assert request.stands == MET and [part.what for part in request.parts] == [stepping.ALL_OF_IT] == [word.TASK]
     assert [left for _concern, left in her.asked] == [frozenset(), frozenset({"first"})]
-    assert her.asked[0][0].what == f"They said: {SAID}\nShe said: {TOLD}"
+    assert her.asked[0][0].what == f"They said: {SAID}"
 
 
 def test_one_begun_before_its_steps_were_kept_goes_on_as_one_step_leaving_out_what_was_tried(her):
@@ -385,9 +387,9 @@ def test_each_step_is_held_beside_what_each_way_is_for_by_its_own_words(her):
     _carry(her, _request(her))
     assert [concern.to_do for concern, _out in her.asked] == ["Find the next low tide", "Work out when to leave", "Remind them"]
     one = Request(id="r2", conversation="c", said=SAID, effect=HERS, told="I'll look into it for you. It is a nice day.")
-    assert word._to_be_done(one, Step("")) == "Look into it for you"
+    assert word._to_be_done(one, Step("")) == SAID
     one.told = "Leave it with me."
-    assert word._to_be_done(one, Step("")) == "Leave it with me.", "where it cannot be read, all she said"
+    assert word._to_be_done(one, Step("")) == SAID
 
 
 def test_unbound_promised_step_stays_open_without_waiting_on_generation(her, monkeypatch):

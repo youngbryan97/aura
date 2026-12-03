@@ -37,6 +37,7 @@ OPEN, WORKING, MET, PARTLY, UNMET, CUT_SHORT, SET_ASIDE = (
 #: Ways of standing that leave something to do.
 #: Asked about first, and waiting for an answer.
 ASKED = "asked"
+OFFERED = "offered"
 UNFINISHED = frozenset({OPEN, WORKING, PARTLY, UNMET, CUT_SHORT, ASKED})
 #: How many requests are kept, and how many gifts of files a conversation.
 KEPT, KEPT_GIVEN = 400, 20
@@ -116,7 +117,7 @@ class Request:
     asks: list[Ask] = field(default_factory=list)
     #: The steps it is taken in, where it is something she said she would do.
     steps: list[Step] = field(default_factory=list)
-    #: What she told them as she began it, which the work holds to where it can.
+    #: The sealed reply accompanying admission, retained as conversation history.
     told: str = ""
     #: Whether it is for the owner, or for her own ends, and not for somebody else who asked.
     his: bool = False
@@ -145,6 +146,10 @@ class Request:
     def waits_on(self) -> Ask | None:
         """What she asked of it that has not been answered, the latest first."""
         return next((ask for ask in reversed(self.asks) if not ask.answer), None)
+
+    @property
+    def legacy_model_offer(self) -> bool:
+        return any(ask.about == OFFERED for ask in self.asks)
 
     def ask(self, words: str, *, about: str = "which", goes_with: str = "") -> Ask:
         """Something to ask them, held until it is answered."""

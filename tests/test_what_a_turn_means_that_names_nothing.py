@@ -91,9 +91,9 @@ def test_a_turn_that_names_something_is_taken_as_it_is(said):
     assert what_it_goes_on_from(said, [they("Water the fern."), she("Shall I book the kiln?")]) is None
 
 
-def test_the_latest_that_says_what_to_do_is_meant_whoever_said_it():
+def test_an_unbound_offer_cannot_select_or_retarget_a_prior_user_action():
     asked, offered = they("Water the fern."), she("Shall I book the kiln for Thursday?")
-    assert what_it_goes_on_from("Do it", [asked, offered]).acts == ("Book the kiln for Thursday",)
+    assert what_it_goes_on_from("Do it", [asked, offered]) is None
     assert what_it_goes_on_from("Do it", [offered, asked]).acts == ("Water the fern",)
     assert what_it_goes_on_from("Do it", [asked, they("And do that soon.")]).acts == ("Water the fern",)
     assert what_it_goes_on_from("Do it", [they("I had soup."), she("Was it good?")]) is None
@@ -102,8 +102,7 @@ def test_the_latest_that_says_what_to_do_is_meant_whoever_said_it():
 
 def test_what_she_offered_is_not_what_they_said():
     meant = what_it_goes_on_from("Yes please", [they("It's hot. The board's at board.example.org"), she("Shall I write to kiln@example.org?")])
-    assert meant.acts == ("Write to kiln@example.org",)
-    assert meant.theirs == ("https://board.example.org",)
+    assert meant is None
 
 
 def test_of_an_address_only_where_it_is_is_taken():

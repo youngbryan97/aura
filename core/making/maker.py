@@ -221,7 +221,6 @@ class _Maker:
         self.design: Design | None = None
         self.parts = Parts()
         self.trial = Trial()
-        self.told = ""
         #: The rules built so far, a layer at a time, and what is told where the program stands each time it is kept.
         self.has: list[str] = []
         self._looked_at: set[str] = set()
@@ -302,15 +301,12 @@ class _Maker:
                 + f"\nFor a tool in Python, these:\n{catalogue('python')}\n"
                 + (f"Nearest what they asked: {', '.join(near_by)}\n" if near_by else "")
                 + f"\nTools can be written in: {', '.join(languages())}.\n")
-        if self.told:
-            told += f"\nYou have told them of it, and what you told them is kept to where it goes with what they asked:\n{self.told}\n"
         if before is None:
-            # Her sources are asked about what was asked for and what she told them of it, and not about the pieces and
+            # Her sources are asked about what was asked for, and not about the pieces and
             # languages she makes things from. LIVE 28 November 2026, asked for a little app to keep track of the books
             # somebody reads, given those she asked how to structure a Python command line, twelve pages about argparse came
             # back, and it was designed as a command-line tool twice.
-            told += await self._what_her_sources_say(f"Somebody asked for a program:\n{self.asked}"
-                                                     + (f"\n\nYou have told them of it:\n{self.told}" if self.told else ""))
+            told += await self._what_her_sources_say(f"Somebody asked for a program:\n{self.asked}")
         if before is not None:
             told += f"\nIt was designed as:\n{before.model_dump_json()}\n\n" + (
                 f"It was made as that design, and played to see what playing it does: {played}. Everything they asked for stays a rule. "
@@ -2479,14 +2475,13 @@ def maker_again(maker: _Maker) -> Callable[[], Awaitable[None]]:
     return again
 
 
-async def make(asked: str, *, ask: Asks, write: Writes, work: Work, where: Path, browser: Any, told: str = "",
+async def make(asked: str, *, ask: Asks, write: Writes, work: Work, where: Path, browser: Any,
                when_kept: Callable[[Path], None] | None = None, paints: Any = None, eyes: Any = None, thinking: dict[str, Any] | None = None) -> Made | None:
-    """Make what was asked for, in a folder of its own under ``where``; None where no design of it could be had. ``told`` is
-    what she said to whoever asked as she began, which the design holds to; ``when_kept`` is told where it stands each time
-    it is kept, so that what cuts it short leaves something to go on with. ``eyes`` are hers, to look at what she made with
+    """Make what was asked for, in a folder of its own under ``where``; None where no design of it could be had.
+    ``when_kept`` receives the path after each retained checkpoint. ``eyes`` are hers, to look at what she made with
     (core/making/her_view.py); without them she does not."""
     maker = _Maker(asked, ask=ask, write=write, work=work, folder=where, browser=browser)
-    maker.told, maker.when_kept, maker.paints, maker.eyes, maker.thinking = told, when_kept, paints, eyes, thinking or {}
+    maker.when_kept, maker.paints, maker.eyes, maker.thinking = when_kept, paints, eyes, thinking or {}
 
     async def first() -> None:
         if await maker.designed() is None:
