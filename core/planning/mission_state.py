@@ -304,6 +304,27 @@ class MissionState:
         finally:
             self._advancing.discard(mission_id)
 
+    @staticmethod
+    def next_mission_step(mission: Mission) -> TaskNode | None:
+        """Rank eligible continuations while preserving open observation barriers."""
+        graph = mission.graph
+        if graph is None or mission.status is not MissionStatus.ACTIVE:
+            return None
+        if any(node.status is TaskStatus.AWAITING_RECONCILIATION for node in graph.nodes.values()):
+            return None
+        observing = next((node for node in graph.nodes.values()
+                          if node.status is TaskStatus.AWAITING_VERIFICATION), None)
+        if observing is not None:
+            return observing
+
+        ready = graph.get_ready_nodes()
+        if len(ready) <= 1:
+            return ready[0] if ready else None
+        from core.interiority.service import current_goal_priority_bias
+
+        bias = current_goal_priority_bias()
+        return max(ready, key=lambda node: bias.get(f"{mission.mission_id}:{node.task_id}", 0.0))
+
     async def _advance_mission(self, mission_id: str) -> TaskNode | None:
         """Execute the next ready node in a mission's graph.
 
@@ -318,11 +339,8 @@ class MissionState:
             return None
 
         graph = mission.graph
-        if any(node.status == TaskStatus.AWAITING_RECONCILIATION for node in graph.nodes.values()):
-            return None
-        node = next((item for item in graph.nodes.values()
-                     if item.status == TaskStatus.AWAITING_VERIFICATION), None)
-        if node is not None:
+        node = self.next_mission_step(mission)
+        if node is not None and node.status is TaskStatus.AWAITING_VERIFICATION:
             self._persist_mission(mission)
             opportunity = await self._finish_executed_node(mission, node)
             self._persist_mission(mission)
@@ -331,7 +349,6 @@ class MissionState:
             if graph.is_complete:
                 await self._complete_mission(mission)
             return node
-        node = graph.get_next_node()
         if node is None:
             if graph.is_complete:
                 await self._complete_mission(mission)

@@ -495,7 +495,7 @@ class InitiativeSynthesizer:
                 active_missions = mission_state.list_active_missions()
                 for m in active_missions:
                     if m.graph and m.status == MissionStatus.ACTIVE:
-                        next_node = m.graph.get_next_node()
+                        next_node = mission_state.next_mission_step(m)
                         if next_node:
                             self.submit(
                                 content=f"Advance mission '{m.objective[:60]}' step: {next_node.description or next_node.action}",

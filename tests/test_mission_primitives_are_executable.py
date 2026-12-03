@@ -304,6 +304,34 @@ def test_only_a_committed_verified_prerequisite_reports_the_opportunity_it_opene
         assert not reported
 
 
+def test_goal_opportunity_bias_reaches_dispatch_only_among_ready_steps(monkeypatch):
+    state = MissionState.__new__(MissionState)
+    graph = TaskGraph("m", "g")
+    graph.add_node(TaskNode(task_id="first", action="read"))
+    graph.add_node(TaskNode(task_id="newly-ready", action="read"))
+    graph.add_node(TaskNode(task_id="blocked", action="read", preconditions=["first"]))
+    mission = Mission("m", "g", status=MissionStatus.ACTIVE, graph=graph)
+    state._active_missions = {"m": mission}
+    state._advancing = set()
+    state._persist_mission = lambda mission: None
+    state._verify_node = _true_async
+    choices = []
+
+    async def execute(node, graph):
+        choices.append(node.task_id)
+        return {"success": True}
+
+    state._execute_node = execute
+    monkeypatch.setattr("core.interiority.service.current_goal_priority_bias", lambda: {
+        "m:newly-ready": 0.1, "m:blocked": 0.2, "another-mission:first": 0.2,
+    })
+    assert state.next_mission_step(mission).task_id == "newly-ready"
+    asyncio.run(state.advance_mission("m"))
+    assert choices == ["newly-ready"]
+    assert state.next_mission_step(mission).task_id == "first"
+    assert graph.nodes["blocked"].status is TaskStatus.PENDING
+
+
 def test_the_orca_demo_mission_runs_end_to_end(tmp_path, monkeypatch):
     """The exact shape of the demo: folder, read 3 articles, synthesise, PDF.
 
