@@ -422,3 +422,39 @@ def test_words_for_her_own_are_placed_on_less_only_where_they_are_the_only_ones_
     assert what_each_input_is(Two, [quoted], hers={"title", "text"}, near=near).given == {}
     other = Held("all aboard", "quoted words", "shout", "what was said")
     assert what_each_input_is(One, [quoted, other], hers={"text"}, near=near).given == {}
+
+
+@pytest.mark.parametrize(("ability", "field", "valid", "wrong_shape"), [
+    ("speak", "voice", "Samantha", "an alert saying that the bread is done"),
+    ("package", "package_name", "numpy", "the one it needs right now"),
+    ("http", "url", "https://example.org/tides", "/tmp/tides"),
+    ("email", "to", "kim@example.org", "Kim from the office"),
+    ("file", "path", "/tmp/notes.txt", "the latest notes from the meeting"),
+    ("file", "destination", "/tmp/backup", "somewhere it will be safe"),
+])
+def test_semantic_field_types_constrain_candidates_before_scoring(ability, field, valid, wrong_shape):
+    from types import SimpleNamespace
+
+    form = form_of(SimpleNamespace(ability=ability))
+    offered_for_scoring = []
+
+    def near(part, fields):
+        if field in fields:
+            offered_for_scoring.append(part)
+            return {field: 50.0 if part == "confident wrong" else 6.0}
+        return {}
+
+    has = [Held(valid, "words", "the valid candidate", "user"),
+           Held(wrong_shape, "words", "confident wrong", "user")]
+    bound = what_each_input_is(form, has, near=near)
+    assert bound.given[field] == valid
+    assert offered_for_scoring == ["the valid candidate"]
+    assert bound.came_from[field] == has[0]
+
+
+def test_a_reference_quest_cannot_be_bound_to_a_name_as_literal_words():
+    from core.skills.speak import SpeakInput
+
+    got = what_each_input_is(SpeakInput, [Held("Samantha", "words", "voice name", "user", asks=True)],
+                             near=lambda _part, fields: {key: 20.0 for key in fields if key == "voice"})
+    assert "voice" not in got.given

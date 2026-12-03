@@ -36,13 +36,14 @@ import logging
 import re
 import smtplib
 import time
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import BaseModel, Field
 
 from core.being.body_state_service import BodyStateService
 from core.being.welfare_state import WelfareState
 from core.being.welfare_transaction import WelfareTransaction
+from core.runtime.argument_types import ArgumentType
 from core.runtime.errors import FallbackClassification, record_degradation
 from core.skills.base_skill import BaseSkill
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
@@ -178,7 +179,7 @@ def _record_send():
 
 class EmailInput(BaseModel):
     mode: str = Field("check", description="Mode: 'send', 'check', 'read', 'reply', 'search'")
-    to: str | None = Field(None, description="Recipient email address (for 'send' mode)")
+    to: Annotated[str | None, ArgumentType.MAILBOX_ADDRESS] = Field(None, description="Recipient email address (for 'send' mode)")
     subject: str | None = Field(None, description="Email subject (for 'send' mode)")
     body: str | None = Field(None, description="Email body (for 'send' / 'reply' mode)")
     uid: str | None = Field(None, description="Email IMAP UID (for 'read' / 'reply' mode)")

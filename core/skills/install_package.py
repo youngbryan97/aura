@@ -2,8 +2,6 @@
 Allows Aura to install Python packages into the Sovereign Sandbox.
 Essential for upgrading the "Body" (Perception libraries).
 """
-from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
-from core.runtime.errors import record_degradation
 import inspect
 import logging
 import sys
@@ -11,14 +9,17 @@ from typing import Any, Dict
 
 from pydantic import BaseModel, Field
 
+from core.runtime.argument_types import PythonDistribution
+from core.runtime.errors import record_degradation
 from core.skills.base_skill import BaseSkill
+from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
 
 from .active_coding import get_sandbox
 
 logger = logging.getLogger("Skills.InstallPackage")
 
 class InstallPackageParams(BaseModel):
-    package_name: str = Field(..., description="The name of the Python package to install via pip.")
+    package_name: PythonDistribution = Field(..., description="The name of the Python package to install via pip.")
 
 class InstallPackageSkill(BaseSkill):
     #: What a caller gets back. The shared part only: every skill

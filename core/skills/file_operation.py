@@ -4,12 +4,13 @@ import logging
 import os
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, Literal, Optional
+from typing import Annotated, Any, Dict, Literal, Optional
 
 from pydantic import BaseModel, Field
 
 from core.governance.action_domain import ActionDomain
 from core.runtime.action_executor import ActionExecutor
+from core.runtime.argument_types import ArgumentType, FilesystemPath
 from core.runtime.errors import record_degradation
 from core.skills.base_skill import BaseSkill
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
@@ -42,9 +43,9 @@ class FileOpInput(BaseModel):
         "Makes another file like it somewhere else, and leaves the first where it is.",
         "Removes a file or folder.",
     ]})
-    path: str = Field(..., description="Target file or directory path.")
+    path: FilesystemPath = Field(..., description="Target file or directory path.")
     content: Optional[str] = Field(None, description="Content for write, append, or patch actions.")
-    destination: Optional[str] = Field(None, description="Destination path for move or copy actions.")
+    destination: Annotated[str | None, ArgumentType.FILESYSTEM_PATH] = Field(None, description="Destination path for move or copy actions.")
     start_line: Optional[int] = Field(None, description="Starting line number for 'read' and 'patch' actions (inclusive, 1-indexed). For 'read', bounds the lines returned.")
     end_line: Optional[int] = Field(None, description="Ending line number for 'read' and 'patch' actions (inclusive, 1-indexed). For 'read', bounds the lines returned.")
 

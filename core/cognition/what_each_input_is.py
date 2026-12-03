@@ -62,6 +62,7 @@ from core.language.what_she_is_asked_to_do import (
     the_verbs_asked_of_her,
 )
 from core.language.words_of_the_language import is_a_word
+from core.runtime.argument_types import ArgumentType
 
 __all__ = ["AHEAD", "FITS", "FITS_HER_WORDS", "Held", "Inputs", "found", "held_in", "what_each_input_is"]
 
@@ -422,7 +423,64 @@ def _set_of(takes: Any) -> list[Any]:
     return _set_of(parts[0]) if get_origin(takes) is not Literal and len(parts) == 1 and len(get_args(takes)) == 2 else []
 
 
-def _could_be(one: Held, info: Any) -> tuple[bool, Any]:
+def _semantic_type(info: Any) -> ArgumentType | None:
+    return next((item for item in info.metadata if isinstance(item, ArgumentType)), None)
+
+
+def _nominal(value: str) -> bool:
+    doc = parse(value)
+    if doc is None:
+        return False
+    sentences = tuple(doc.sents)
+    return (
+        len(sentences) == 1
+        and sentences[0].root.pos_ in {"NOUN", "PROPN"}
+        and all(token.pos_ not in {"VERB", "AUX"} for token in doc)
+    )
+
+
+def _has_the_semantic_type(one: Held, kind: ArgumentType | None) -> bool:
+    """Check the argument's shape without resolving a reference or performing an effect."""
+    if kind is None:
+        return True
+    if one.asks or not isinstance(one.value, str) or not one.value.strip():
+        return False
+    value = one.value
+    if kind is ArgumentType.FILESYSTEM_PATH:
+        from pathlib import PurePath
+
+        # Preserve the literal text. Resolve it against the caller's granted
+        # scope only at the capability boundary, where the base is known.
+        return '\x00' not in value and (PurePath(value).is_absolute() or one.sort == "file path")
+    if kind is ArgumentType.WEB_ADDRESS:
+        from urllib.parse import urlsplit
+
+        try:
+            parsed = urlsplit(value)
+            return parsed.scheme in {"http", "https"} and bool(parsed.hostname) and not any(map(str.isspace, value))
+        except ValueError:
+            return False
+    if kind is ArgumentType.MAILBOX_ADDRESS:
+        from email.errors import HeaderParseError
+        from email.headerregistry import Address
+
+        try:
+            address = Address(addr_spec=value)
+            return bool(address.username and address.domain)
+        except (ValueError, HeaderParseError):
+            return False
+    if kind is ArgumentType.PYTHON_DISTRIBUTION:
+        from packaging.utils import InvalidName, canonicalize_name
+
+        try:
+            canonicalize_name(value, validate=True)
+            return True
+        except InvalidName:
+            return False
+    return kind is ArgumentType.ENTITY_NAME and _nominal(value)
+
+
+def _could_be(one: Held, info: Any, kind: ArgumentType | None = None) -> tuple[bool, Any]:
     """Whether what she has could be an input, by the input's own type and limits, and what it is as that type."""
     from pydantic import TypeAdapter, ValidationError
 
@@ -431,6 +489,8 @@ def _could_be(one: Held, info: Any) -> tuple[bool, Any]:
     if bool in kinds:
         return False, None
     if one.sort == "number" and not kinds & {int, float}:
+        return False, None
+    if not _has_the_semantic_type(one, kind):
         return False, None
     try:
         return True, TypeAdapter(takes).validate_python(one.value)
@@ -567,6 +627,7 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
     to_find_out: dict[str, Held] = {}
 
     names = [name for name, info in fields.items() if not _set_of(info.annotation)]
+    types = {name: _semantic_type(fields[name]) for name in names}
     for_what = {name: ". ".join(filter(None, (name.replace("_", " "), str(fields[name].description or "")))) for name in names}
     worth = np.full((len(has), len(names)), _NEVER)
     as_taken: dict[tuple[int, int], Any] = {}
@@ -575,7 +636,7 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
     quoted = [one for one in has if one.sort == "quoted words"]
     only_quoted = len(quoted) == 1 and len([name for name in names if name in hers]) == 1
     for row, one in enumerate(has):
-        could = {name: value for name in names for could_be, value in [_could_be(one, fields[name])] if could_be}
+        could = {name: value for name in names for could_be, value in [_could_be(one, fields[name], types[name])] if could_be}
         # What is for her own words is somebody's only where they say it in so many words.
         could = {name: value for name, value in could.items() if name not in hers or one.sort == "quoted words"}
         fits = near(one.part, {name: for_what[name] for name in could}) if could else {}
@@ -584,7 +645,7 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
             as_taken[row, column] = value
             if name in fits:
                 worth[row, column] = fits[name] - (FITS_HER_WORDS if name in hers and only_quoted else FITS)
-                if worth[row, column] > 0 and one.sort == "words":
+                if worth[row, column] > 0 and one.sort == "words" and types[name] is None:
                     worth[row, column] += _A_WORD * len(str(one.value).split())
 
     if len(has) and len(names):
@@ -611,7 +672,7 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
 
     for one in everything if len(has) < len(everything) else ():
         for name in names if one.outside else ():
-            if name not in given and name not in why and name not in hers and _could_be(one, fields[name])[0] \
+            if name not in given and name not in why and name not in hers and _could_be(one, fields[name], types[name])[0] \
                     and near(one.part, {name: for_what[name]}).get(name, -np.inf) > FITS:
                 why[name] = "only something from outside says it, and that never says what is done"
 
