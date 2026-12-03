@@ -95,7 +95,7 @@ def binding_stages(case: Case, form: Any, candidates: Iterable[inputs.Held], res
         report["expected_argument_fields"] += 1
         kind = inputs._semantic_type(info)
         for part in held:
-            if name in own_words and part.sort != "quoted words":
+            if (not read_only and part.asks) or (name in own_words and part.sort != "quoted words"):
                 continue
             admitted, value = inputs._could_be(part, info, kind)
             if admitted and _same(value, expected):

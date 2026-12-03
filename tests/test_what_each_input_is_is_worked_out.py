@@ -50,6 +50,17 @@ def test_binder_stage_measure_distinguishes_missing_candidates_from_missed_bindi
     assert without["open_fields_reported"] == 1 and without["inexact_without_reported_gap"] == 0
 
 
+def test_candidate_coverage_counts_questions_only_for_reading_abilities():
+    words = "where the Rosetta Stone was found"
+    case = Case("search", "Find out " + words, {"query": words})
+    question = Held(words, "words", "search query", "the request", asks=True)
+    form = form_of(case)
+    result = inputs.Inputs()
+
+    assert binding_stages(case, form, (question,), result, read_only=False)["exact_typed_candidate_available"] == 0
+    assert binding_stages(case, form, (question,), result, read_only=True)["exact_typed_candidate_available"] == 1
+
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
