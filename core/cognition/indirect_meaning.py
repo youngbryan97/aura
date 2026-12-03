@@ -34,12 +34,26 @@ from core.language.pragmatic_evidence import compare_echoed_claims, compare_prag
 
 
 @dataclass(frozen=True, slots=True)
+class AudienceExposure:
+    """A caller's sourced record that a passage reached this audience.
+
+    The observation of a passage and its delivery to someone can have
+    distinct sources and times. This record does not establish their reading.
+    """
+
+    source_id: str
+    received_at: float
+    evidence_source_id: str
+
+
+@dataclass(frozen=True, slots=True)
 class Audience:
     identity: str
     access: Literal["addressed", "overheard", "unknown"]
     source_id: str
     known_source_ids: tuple[str, ...] = ()
     access_excerpt: str = ""
+    exposures: tuple[AudienceExposure, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,7 +123,8 @@ class PragmaticEpisode:
 
     def __post_init__(self) -> None:
         events = (self.utterance, *self.context)
-        sources = {event.source_id for event in events}
+        event_by_source = {event.source_id: event for event in events}
+        sources = set(event_by_source)
         passages = {row.source_id: row.text for row in self.passages}
         audience_ids = [audience.identity for audience in self.audiences]
         if (_case_id(self.literal_case) == _case_id(self.situation_case)
@@ -134,6 +149,15 @@ class PragmaticEpisode:
                            self.utterance.source_id not in audience.known_source_ids)
                        for audience in self.audiences)):
             raise ValueError("pragmatic episode needs distinct sourced cases and audiences")
+        for audience in self.audiences:
+            if (len({row.source_id for row in audience.exposures}) != len(audience.exposures)
+                    or any(row.source_id not in sources
+                           or row.evidence_source_id not in sources
+                           or not math.isfinite(row.received_at)
+                           or row.received_at < event_by_source[row.source_id].observed_at
+                           or row.received_at > event_by_source[row.evidence_source_id].observed_at
+                           for row in audience.exposures)):
+                raise ValueError("audience exposure needs a distinct, sourced receipt time")
         cases = {_case_id(self.literal_case): self.literal_case,
                  _case_id(self.situation_case): self.situation_case}
         if (len({(row.case_id, row.relation, row.source_id)
@@ -445,21 +469,32 @@ def assess_indirect_meaning(
             name: value for name, value in stable_observed.items()
             if name not in {item for row in results for item in row["disputed_observations"]}
         }) if len(readings) > 1 else ()
+    audience_echo_contrasts = []
+    for audience in episode.audiences:
+        if audience.access == "unknown" or audience.source_id not in available_sources:
+            continue
+        receipt_times = {row.source_id: row.received_at for row in audience.exposures
+                         if row.evidence_source_id in available_sources}
+        heard_at = receipt_times.get(episode.utterance.source_id)
+        contrasts = ()
+        if heard_at is not None:
+            contrasts = compare_echoed_claims(
+                episode.utterance,
+                tuple((events[source], received) for source, received in receipt_times.items()),
+                as_of=heard_at,
+            )
+        audience_echo_contrasts.append({
+            "audience": audience.identity,
+            "utterance_received_at": heard_at,
+            "contrasts": contrasts,
+        })
     return {
         "schema": "aura.indirect_meaning_assessment.v1",
         "utterance_source_id": episode.utterance.source_id,
         "literal_case_id": _case_id(episode.literal_case),
         "situation_case_id": _case_id(episode.situation_case),
         "direct_context_fit": direct_fit,
-        "audience_echo_contrasts": tuple({
-            "audience": audience.identity,
-            "contrasts": compare_echoed_claims(
-                episode.utterance,
-                tuple(events[source] for source in audience.known_source_ids
-                      if source in available_sources),
-                as_of=as_of),
-        } for audience in episode.audiences
-          if audience.access != "unknown" and audience.source_id in available_sources),
+        "audience_echo_contrasts": tuple(audience_echo_contrasts),
         "entity_kinds": episode.entity_kinds,
         "delivery_cues": tuple((event.source_id, cue.name, cue.value,
                                  cue.channel, cue.source_id)
@@ -475,6 +510,6 @@ def assess_indirect_meaning(
     }
 
 
-__all__ = ["Audience", "AudienceFunction", "IndirectReading", "RelationAnchor",
+__all__ = ["Audience", "AudienceExposure", "AudienceFunction", "IndirectReading", "RelationAnchor",
            "PragmaticEpisode", "PragmaticEvidence", "SourcePassage",
            "assess_indirect_meaning", "propose_role_bridges"]

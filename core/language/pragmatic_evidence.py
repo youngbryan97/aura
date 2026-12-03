@@ -85,7 +85,7 @@ def compare_pragmatic_context(
 
 
 def compare_echoed_claims(
-    focal: UsageEvent, accessible_context: Sequence[UsageEvent], *, as_of: float,
+    focal: UsageEvent, received_context: Sequence[tuple[UsageEvent, float]], *, as_of: float,
 ) -> tuple[dict[str, Any], ...]:
     """Find a repeated claim in tension with an audience's accessible evidence.
 
@@ -96,14 +96,21 @@ def compare_echoed_claims(
     """
     if not math.isfinite(as_of) or as_of < focal.observed_at:
         raise ValueError("echo comparison cannot precede the focal event")
+    if not focal.source_text_sha256:
+        return ()
     prior_claims = []
     observations = []
-    for event in accessible_context:
+    content_digests = {}
+    for event, received_at in received_context:
         if (event.source_id == focal.source_id or event.context_id != focal.context_id
-                or event.observed_at > as_of):
+                or not event.source_text_sha256
+                or event.source_text_sha256 == focal.source_text_sha256
+                or not math.isfinite(received_at)
+                or not event.observed_at <= received_at <= as_of):
             continue
+        content_digests[event.source_id] = event.source_text_sha256
         for relation in event.relations:
-            if relation.source_id != event.source_id or relation.observed_at > as_of:
+            if relation.source_id != event.source_id or relation.observed_at > received_at:
                 continue
             if (relation.kind == "claim" and event.observed_at < focal.observed_at
                     and relation.observed_at < focal.observed_at):
@@ -122,10 +129,11 @@ def compare_echoed_claims(
         if not echo_sources:
             continue
 
+        echo_digests = {content_digests[source] for source in echo_sources}
         opposed = set()
         aligned = set()
         for observed in observations:
-            if observed.source_id in echo_sources:
+            if content_digests[observed.source_id] in echo_digests:
                 continue
             fit = _relation_fit(claim, observed)
             if fit == "incongruent":

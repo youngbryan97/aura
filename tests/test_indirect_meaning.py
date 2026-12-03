@@ -8,6 +8,7 @@ from core.cognition import semantic_runtime
 from core.cognition.concept_handle import ConceptRegistry
 from core.cognition.indirect_meaning import (
     Audience,
+    AudienceExposure,
     AudienceFunction,
     IndirectReading,
     PragmaticEpisode,
@@ -149,32 +150,87 @@ def test_echo_conflict_depends_on_what_an_audience_can_read(
     utterance = with_relation(utterance, "claim", predicted)
     prior = with_relation(prior, "claim", predicted)
     record = with_relation(record, "observation", observed)
-    episode = replace(scene, utterance=utterance, context=(prior, outside, record))
+    custody = UsageEvent.from_text(
+        "delivery", "scene", "The retained delivery record for the pilot.",
+        observed_at=12,
+    )
+    addressed, overheard = scene.audiences
+    episode = replace(scene, utterance=utterance, context=(prior, outside, record, custody),
+                      passages=scene.passages + (SourcePassage(
+                          custody.source_id, "The retained delivery record for the pilot."
+                      ),))
 
-    before = assess_indirect_meaning(episode, readings, (), as_of=10)
-    assert all(not row["contrasts"] for row in before["audience_echo_contrasts"])
+    proposed = assess_indirect_meaning(episode, readings, (), as_of=12)
+    assert all(not row["contrasts"] for row in proposed["audience_echo_contrasts"])
 
-    result = assess_indirect_meaning(episode, readings, (), as_of=11)
-    addressed, overheard = result["audience_echo_contrasts"]
-    (contrast,) = addressed["contrasts"]
+    def with_exposures(episode, heard_at):
+        def receipt(source, at):
+            return AudienceExposure(source.source_id, at, custody.source_id)
+
+        return replace(episode, audiences=(
+            replace(addressed, exposures=(receipt(utterance, heard_at), receipt(prior, 9),
+                                         receipt(outside, 8), receipt(record, 11))),
+            replace(overheard, exposures=(receipt(utterance, 10), receipt(prior, 9))),
+        ))
+
+    heard_live = with_exposures(episode, 10)
+    later = assess_indirect_meaning(heard_live, readings, (), as_of=12)
+    assert later["direct_context_fit"]["incongruent"]
+    assert all(not row["contrasts"] for row in later["audience_echo_contrasts"])
+
+    heard_after_record = with_exposures(episode, 11.5)
+    before_receipt = assess_indirect_meaning(heard_after_record, readings, (), as_of=11.5)
+    assert all(row["utterance_received_at"] is None
+               for row in before_receipt["audience_echo_contrasts"])
+    result = assess_indirect_meaning(heard_after_record, readings, (), as_of=12)
+    pilot_view, council_view = result["audience_echo_contrasts"]
+    assert pilot_view["utterance_received_at"] == 11.5
+    (contrast,) = pilot_view["contrasts"]
     assert contrast["claim"] == utterance.relations[0].to_dict()
     assert contrast["echo_source_ids"] == (prior.source_id,)
     assert contrast["contradicting_observations"] == (record.source_id,)
     assert contrast["status"] == "observed_echo_contrast"
-    assert not overheard["contrasts"]
+    assert not council_view["contrasts"]
     assert result["speaker_intent"] == "unmeasured"
     assert result["serving_authority"] is False
 
-    contested = replace(episode, context=(
-        prior, with_relation(outside, "observation", predicted), record,
+    contested = replace(heard_after_record, context=(
+        prior, with_relation(outside, "observation", predicted), record, custody,
     ))
-    row = assess_indirect_meaning(contested, readings, (), as_of=11)
+    row = assess_indirect_meaning(contested, readings, (), as_of=12)
     assert row["audience_echo_contrasts"][0]["contrasts"][0]["status"] == "disputed"
 
-    hearsay = replace(episode, context=(
-        prior, outside, with_relation(record, "claim", observed),
+    hearsay = replace(heard_after_record, context=(
+        prior, outside, with_relation(record, "claim", observed), custody,
     ))
-    row = assess_indirect_meaning(hearsay, readings, (), as_of=11)
+    row = assess_indirect_meaning(hearsay, readings, (), as_of=12)
+    assert not row["audience_echo_contrasts"][0]["contrasts"]
+
+    # A later interpretation of an old passage was absent from its delivery.
+    recorded_after_delivery = replace(heard_after_record, context=(
+        prior, outside, replace(record, relations=(
+            replace(record.relations[0], observed_at=11.25),
+        )), custody,
+    ))
+    row = assess_indirect_meaning(recorded_after_delivery, readings, (), as_of=12)
+    assert not row["audience_echo_contrasts"][0]["contrasts"]
+
+    # Two labels for the same document do not make independent sources.
+    prior_text = next(passage.text for passage in episode.passages
+                      if passage.source_id == prior.source_id)
+    relabelled = UsageEvent.from_text(
+        record.source_id, record.context_id, prior_text,
+        observed_at=record.observed_at, relations=record.relations,
+    )
+    duplicate = replace(heard_after_record, context=(prior, outside, relabelled, custody),
+                        passages=tuple(
+                            SourcePassage(passage.source_id, prior_text)
+                            if passage.source_id == record.source_id else passage
+                            for passage in episode.passages),
+                        relation_anchors=tuple(
+                            anchor for anchor in episode.relation_anchors
+                            if anchor.source_id != record.source_id))
+    row = assess_indirect_meaning(duplicate, readings, (), as_of=12)
     assert not row["audience_echo_contrasts"][0]["contrasts"]
 
 
