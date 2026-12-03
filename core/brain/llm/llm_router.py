@@ -2301,6 +2301,8 @@ class IntelligentLLMRouter:
         ``think_and_act`` natively, falls back to the standard ``think()``
         path (no tool use, but still returns the right dict shape).
         """
+        from core.runtime.tool_result_contracts import tool_route_execution_unknown
+
         kwargs.pop("_contract_tool_handoff", False)
         # Admission bounds: a negative/absurd max_turns must never reach an
         # endpoint client, and caller tool maps are filtered against the
@@ -2394,27 +2396,35 @@ class IntelligentLLMRouter:
                         raise TypeError(f"{name}.think_and_act returned {type(result).__name__}, expected dict")
                     content = str(result.get("content", "") or "").strip()
                     tool_calls = result.get("tool_calls") or []
+                    if result.get("manual_reconciliation_required") is True and not result.get("error"):
+                        return result
                     if result.get("error"):
                         # A result carrying an error field is a failure even
                         # when content rode along — accepting it marked
                         # failing clients healthy and served their error
                         # prose as an agentic answer.
-                        raise ValueError(
-                            f"{name}.think_and_act returned error: {str(result.get('error'))[:200]}"
-                        )
+                        self.health_monitor.record_failure(name, str(result["error"]))
+                        if tool_calls or result.get("manual_reconciliation_required") is True:
+                            return {**result, "content": ""}
+                        if tools:
+                            return tool_route_execution_unknown()
+                        continue
                     if not content and not tool_calls:
-                        raise ValueError(f"{name}.think_and_act returned no content or tool calls")
+                        self.health_monitor.record_failure(name, f"{name}.think_and_act returned no content or tool calls")
+                        continue
                     self.health_monitor.record_success(name)
                     return result
                 except (TimeoutError, *ROUTER_RECOVERABLE_ERRORS) as e:
                     _record_router_degradation(
                         e,
-                        action="recorded agentic endpoint failure and continued tool-capable route fallback",
+                        action="recorded a failed tool-route endpoint",
                         severity="degraded",
                         extra={"endpoint": name, "tool_count": len(tools or {})},
                     )
                     logger.warning("think_and_act on %s failed: %s", name, e)
                     self.health_monitor.record_failure(name, str(e))
+                    if tools:
+                        return tool_route_execution_unknown()
                     continue
 
         if tools:

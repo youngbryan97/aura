@@ -137,6 +137,61 @@ async def test_tool_required_route_blocks_plain_llm_fallback_without_agentic_end
     assert non_agentic.calls == 0
 
 
+@pytest.mark.parametrize("router_kind", ["health_aware", "legacy"])
+@pytest.mark.parametrize("outcome", ["receipt", "receipt_with_error", "timeout", "reconciliation"])
+@pytest.mark.asyncio
+async def test_tool_endpoint_is_never_replayed_to_recover_missing_prose(monkeypatch, router_kind, outcome):
+    from unittest.mock import AsyncMock
+
+    from core.brain.llm_health_router import EndpointHealth, HealthAwareLLMRouter
+
+    calls = [{"id": "runtime-call-1", "tool": "update_record", "ok": True, "result": "recorded"}]
+    response = {"content": "", "tool_calls": calls}
+    if outcome == "receipt_with_error":
+        response.update(content="unreliable text", error="draft_failed")
+    elif outcome == "reconciliation":
+        response.update(tool_calls=[], manual_reconciliation_required=True)
+
+    class Agent:
+        def __init__(self, result, *, timeout=False):
+            self.think_and_act = AsyncMock(side_effect=TimeoutError() if timeout else None,
+                                           return_value=result)
+
+    primary = Agent(response, timeout=outcome == "timeout")
+    backup = Agent({"content": "replayed"})
+    if router_kind == "health_aware":
+        router = HealthAwareLLMRouter()
+        router.endpoints = {
+            "Cortex": EndpointHealth(name="Cortex", url="internal", model="test", is_local=True,
+                                     tier="primary", client=primary),
+            "Backup": EndpointHealth(name="Backup", url="internal", model="test", is_local=True,
+                                     tier="secondary", client=backup),
+        }
+        extras = {"_contract_tool_handoff": True}
+    else:
+        router = IntelligentLLMRouter()
+        for name, tier, client in (("Cortex", LLMTier.PRIMARY, primary), ("Backup", LLMTier.SECONDARY, backup)):
+            router.register_endpoint(LLMEndpoint(name=name, tier=tier, model_name="test", client=client))
+        monkeypatch.setattr(router, "_authorized_tool_map", lambda tools: tools)
+        extras = {"prefer_endpoint": "Cortex", "deep_handoff": True}
+    ordinary = AsyncMock(return_value="unsubstantiated fallback")
+    monkeypatch.setattr(router, "think", ordinary)
+
+    result = await router.think_and_act("Update my record.", tools={"update_record": {}},
+                                        origin="user", foreground_request=True, **extras)
+
+    assert result["content"] == ""
+    primary.think_and_act.assert_awaited_once()
+    backup.think_and_act.assert_not_awaited()
+    ordinary.assert_not_awaited()
+    if outcome == "timeout":
+        assert result["manual_reconciliation_required"] is True and result["retryable"] is False
+    elif outcome == "reconciliation":
+        assert result["manual_reconciliation_required"] is True
+    else:
+        assert result["tool_calls"] == calls
+
+
 @pytest.mark.asyncio
 async def test_structured_system_messages_reach_client_once_and_nothing_is_written_before_them():
     router = IntelligentLLMRouter()

@@ -57,6 +57,18 @@ def tool_execution_outcome(raw_result: object) -> str:
 
 
 
+def tool_route_execution_unknown() -> dict[str, Any]:
+    """A tool-capable endpoint terminated without reporting where execution stopped."""
+    return {
+        "content": "",
+        "turns": 0,
+        "tool_calls": [],
+        "error": "tool_route_execution_unknown",
+        "manual_reconciliation_required": True,
+        "retryable": False,
+    }
+
+
 def tool_result_is_deferred(result: object) -> bool:
     """Recognize admission deferrals without treating them as executions."""
     if isinstance(result, dict):

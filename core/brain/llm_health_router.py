@@ -2488,6 +2488,8 @@ class HealthAwareLLMRouter(_CallsTheEndpoint, _DefersBackgroundWork):
         # generation-gate lease: we must not try to re-acquire the same
         # process-wide gate (self-deadlock), and our fallback think() call
         # must dispatch inside the caller's lease for the same reason.
+        from core.runtime.tool_result_contracts import tool_route_execution_unknown
+
         called_from_gated = bool(kwargs.pop("_contract_tool_handoff", False))
         origin = str(kwargs.get("origin", "") or "").lower()
         purpose = str(kwargs.get("purpose", "") or "").lower()
@@ -2624,8 +2626,20 @@ class HealthAwareLLMRouter(_CallsTheEndpoint, _DefersBackgroundWork):
                         ),
                         timeout=remaining_s,
                     )
-                    text = str((result or {}).get("content", "") or "").strip()
-                    if text:
+                    if not isinstance(result, dict):
+                        raise TypeError("the tool endpoint returned an unstructured response")
+                    text = str(result.get("content") or "").strip()
+                    calls = result.get("tool_calls")
+                    if result.get("manual_reconciliation_required") is True and not result.get("error"):
+                        return result
+                    if result.get("error"):
+                        ep.record_failure(str(result["error"]))
+                        if calls or result.get("manual_reconciliation_required") is True:
+                            return {**result, "content": ""}
+                        if tools:
+                            return tool_route_execution_unknown()
+                        continue
+                    if text or calls:
                         ep.record_success(
                             len(text.split()),
                             (time.monotonic() - call_started) * 1000,
@@ -2647,7 +2661,7 @@ class HealthAwareLLMRouter(_CallsTheEndpoint, _DefersBackgroundWork):
                 except TimeoutError as exc:
                     _record_router_degradation(
                         exc,
-                        action="recorded tool-route endpoint timeout and continued fallback",
+                        action="recorded that the tool-route endpoint exceeded its deadline",
                         severity="error",
                     )
                     logger.warning(
@@ -2656,15 +2670,21 @@ class HealthAwareLLMRouter(_CallsTheEndpoint, _DefersBackgroundWork):
                         time.monotonic() - call_started,
                     )
                     ep.record_failure(f"think_and_act_timeout:{ep.name}")
+                    if tools:
+                        return tool_route_execution_unknown()
                 except _ROUTER_CLIENT_ERRORS as exc:
                     _record_router_degradation(
                         exc,
-                        action="recorded endpoint failure and continued tool-capable route fallback",
+                        action="recorded a failed tool-route endpoint",
                         severity="degraded",
                     )
                     logger.warning("think_and_act on %s failed: %s", ep.name, exc)
                     ep.record_failure(str(exc))
+                    if tools:
+                        return tool_route_execution_unknown()
 
+            if tools:
+                return {"content": "", "turns": 0, "tool_calls": [], "error": "no_agentic_endpoint"}
             kwargs_clean = dict(kwargs)
             kwargs_clean.pop("_contract_tool_handoff", None)
             # Either we hold a lease (public path) or our caller does (gated
