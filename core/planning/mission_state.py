@@ -30,6 +30,7 @@ from typing import Any
 
 from core.container import ServiceContainer
 from core.planning.task_graph import TaskGraph, TaskNode, TaskStatus
+from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import record_degradation
 from core.runtime.file_write_gateway import get_file_write_gateway
 from core.runtime.state_ownership import state_root
@@ -109,14 +110,23 @@ class MissionState:
         self._db_path = self._data_dir / self.DB_NAME
         self._active_missions: dict[str, Mission] = {}
         self._conn: sqlite3.Connection | None = None
+        self._storage_health = ComponentHealth(None, "mission persistence has not been read")
         self._started = False
         self._advancing: set[str] = set()
 
     async def start(self) -> None:
         if self._started:
             return
-        self._init_db()
-        self._load_active_missions()
+        try:
+            self._init_db()
+            self._load_active_missions()
+        except (OSError, RuntimeError, sqlite3.Error) as exc:
+            connection, self._conn = self._conn, None
+            if connection is not None:
+                connection.close()
+            if self._storage_health.score is None:
+                self._storage_health = ComponentHealth(0.0, f"mission storage failed: {type(exc).__name__}").at_sample()
+            raise
         ServiceContainer.register_instance("mission_state", self, required=False)
         self._started = True
         active_count = len(self._active_missions)
@@ -131,6 +141,7 @@ class MissionState:
         connection = self._conn
         self._conn = None
         self._started = False
+        self._storage_health = ComponentHealth(None, "mission persistence is closed")
         if connection is None:
             return
         try:
@@ -181,6 +192,7 @@ class MissionState:
         """Load active missions from SQLite on startup."""
         if not self._conn:
             return
+        restored = {}
         try:
             cursor = self._conn.execute(
                 "SELECT mission_id, objective, status, source, priority, graph_json, "
@@ -204,21 +216,26 @@ class MissionState:
                 )
 
                 # Restore narration log
-                try:
-                    mission.narration_log = json.loads(narration_json or "[]")
-                except (json.JSONDecodeError, TypeError):
-                    mission.narration_log = []
+                mission.narration_log = json.loads(narration_json or "[]")
+                if not isinstance(mission.narration_log, list):
+                    raise ValueError("invalid mission narration record")
 
                 # Restore task graph
                 if graph_json:
-                    try:
-                        mission.graph = TaskGraph.from_json(graph_json)
-                    except (json.JSONDecodeError, KeyError, TypeError) as e:
-                        logger.warning("Failed to restore graph for %s: %s", mission_id, e)
+                    mission.graph = TaskGraph.from_json(graph_json)
+                    if mission.graph.mission_id != mission_id:
+                        raise ValueError("saved mission graph identity differs from its row")
+                    for node in mission.graph.nodes.values():
+                        if node.status in {TaskStatus.RUNNING, TaskStatus.RETRYING}:
+                            self._hold_unresolved_effect(mission, node, "Execution was interrupted before its outcome was recorded")
 
-                self._active_missions[mission_id] = mission
-        except (sqlite3.Error, ValueError) as e:
+                restored[mission_id] = mission
+        except (sqlite3.Error, ValueError, TypeError, KeyError, AttributeError) as e:
+            self._storage_health = ComponentHealth(0.0, f"mission checkpoint read failed: {type(e).__name__}").at_sample()
             record_degradation("mission_state.load", e)
+            raise RuntimeError("the active mission checkpoint could not be restored") from e
+        self._active_missions = restored
+        self._storage_health = ComponentHealth(1.0, "active mission checkpoints read").at_sample()
 
     # ------------------------------------------------------------------
     # Mission lifecycle
@@ -255,8 +272,8 @@ class MissionState:
             f"Mission created: {objective[:100]} ({graph.total_steps} steps)"
         )
 
-        self._active_missions[mission.mission_id] = mission
         self._persist_mission(mission)
+        self._active_missions[mission.mission_id] = mission
 
         # Log to LifeTrace
         self._log_to_life_trace("initiative_proposed", mission.mission_id, {
@@ -295,6 +312,8 @@ class MissionState:
             return None
 
         graph = mission.graph
+        if any(node.status == TaskStatus.AWAITING_RECONCILIATION for node in graph.nodes.values()):
+            return None
         node = next((item for item in graph.nodes.values()
                      if item.status == TaskStatus.AWAITING_VERIFICATION), None)
         if node is not None:
@@ -320,46 +339,43 @@ class MissionState:
             node.status = TaskStatus.PENDING
             raise
 
-        # Execute the action
         try:
             result = await asyncio.wait_for(
                 self._execute_node(node, graph), timeout=self._node_timeout_s(node)
             )
-
-            if result.get("success", False):
-                node.result = result
-                node.receipt_id = result.get("receipt_id", "")
-                node.status = TaskStatus.AWAITING_VERIFICATION
-                # Persist the effect receipt before awaiting an independent observer.
+        except asyncio.CancelledError:
+            self._hold_unresolved_effect(mission, node, "Execution was cancelled before its outcome was recorded")
+            try:
                 self._persist_mission(mission)
-                await self._finish_executed_node(mission, node)
-            else:
-                # Execution failed — try recovery
-                error = result.get("error", "Unknown error")
-                recovered = await self._try_recovery(mission, node, error)
-                if not recovered:
-                    graph.mark_failed(node.task_id, error)
-                    mission.narration_log.append(f"✗ {node.description}: {error[:100]}")
+            except (sqlite3.Error, RuntimeError, OSError, TypeError, ValueError) as exc:
+                record_degradation("mission_state.reconciliation", exc)
+            raise
+        except (TimeoutError, RuntimeError, OSError, TypeError, ValueError) as exc:
+            self._hold_unresolved_effect(mission, node, f"Execution ended with {type(exc).__name__} before an outcome was recorded")
+            self._persist_mission(mission)
+            return node
 
-        except TimeoutError:
-            if node.status == TaskStatus.AWAITING_VERIFICATION:
-                raise
-            error_msg = (
-                f"Step exceeded its {self._node_timeout_s(node):.0f}s budget"
-            )
-            recovered = await self._try_recovery(mission, node, error_msg)
-            if not recovered:
-                graph.mark_failed(node.task_id, error_msg)
-                mission.narration_log.append(f"✗ {node.description}: {error_msg}")
-
-        except (RuntimeError, OSError, TypeError, ValueError) as e:
-            if node.status == TaskStatus.AWAITING_VERIFICATION:
-                raise
-            error_msg = str(e)
-            recovered = await self._try_recovery(mission, node, error_msg)
-            if not recovered:
-                graph.mark_failed(node.task_id, error_msg)
-                mission.narration_log.append(f"✗ {node.description}: {error_msg[:100]}")
+        if not isinstance(result, dict):
+            self._hold_unresolved_effect(mission, node, "Execution did not return a structured outcome")
+        elif (
+            result.get("manual_reconciliation_required") is True
+            or (result.get("success") is not True and result.get("input_dispatched") is not False)
+        ):
+            node.result = result
+            node.receipt_id = str(result.get("receipt_id") or "")
+            self._hold_unresolved_effect(mission, node, "The adapter did not establish whether its effect occurred")
+        elif result.get("success") is True:
+            node.result = result
+            node.receipt_id = result.get("receipt_id", "")
+            node.status = TaskStatus.AWAITING_VERIFICATION
+            # Persist the effect receipt before awaiting an independent observer.
+            self._persist_mission(mission)
+            await self._finish_executed_node(mission, node)
+        else:
+            error = str(result.get("error") or "The action was not dispatched")
+            if not await self._try_recovery(mission, node, error):
+                graph.mark_failed(node.task_id, error)
+                mission.narration_log.append(f"✗ {node.description}: {error[:100]}")
 
         # Persist updated state
         self._persist_mission(mission)
@@ -369,6 +385,14 @@ class MissionState:
             await self._complete_mission(mission)
 
         return node
+
+    @staticmethod
+    def _hold_unresolved_effect(mission: Mission, node: TaskNode, reason: str) -> None:
+        node.status = TaskStatus.AWAITING_RECONCILIATION
+        node.error = reason
+        mission.status = MissionStatus.PAUSED
+        mission.error_summary = reason
+        mission.narration_log.append(reason)
 
     async def _finish_executed_node(self, mission: Mission, node: TaskNode) -> None:
         graph = mission.graph
@@ -561,25 +585,16 @@ class MissionState:
                 decision = perm_model.check_permission(action, str(params))
                 if not decision.approved:
                     if decision.requires_confirmation:
-                        return {"success": False, "error": f"Needs user approval: {decision.reason}"}
-                    return {"success": False, "error": f"Permission denied: {decision.reason}"}
+                        return {"success": False, "input_dispatched": False, "error": f"Needs user approval: {decision.reason}"}
+                    return {"success": False, "input_dispatched": False, "error": f"Permission denied: {decision.reason}"}
         except (ImportError, AttributeError, RuntimeError) as exc:
-            # A permission model that is ABSENT means proceed. One that is
-            # present and raises meant the same thing here, so an action ran
-            # unchecked and the reason for that went nowhere. Fail closed and
-            # say which it was.
-            if perm_model is not None:
-                record_degradation(
-                    "mission_state.permission_model",
-                    exc,
-                    severity="warning",
-                    action="refused the step rather than running it unchecked",
-                )
-                return {
-                    "success": False,
-                    "error": f"Permission model could not decide: {exc}",
-                }
-            logger.debug("No permission model; the step proceeds: %s", exc)
+            record_degradation(
+                "mission_state.permission_model",
+                exc,
+                severity="warning",
+                action="refused the step rather than running it unchecked",
+            )
+            return {"success": False, "input_dispatched": False, "error": f"Permission model could not decide: {exc}"}
 
         try:
             host = ServiceContainer.get("host_automation", default=None)
@@ -653,7 +668,7 @@ class MissionState:
                 body = params.get("body", "")
                 if not str(body).strip():
                     # Refuse rather than write an empty PDF and report success.
-                    return {"success": False, "error": "No body content to render"}
+                    return {"success": False, "input_dispatched": False, "error": "No body content to render"}
                 sources = params.get("sources") or None
                 if isinstance(sources, dict):
                     sources = [sources]
@@ -814,7 +829,7 @@ class MissionState:
                 source = _user_path(params.get("source", ""))
                 destination = _user_path(params.get("destination", ""))
                 if not await asyncio.to_thread(source.exists):
-                    return {"success": False, "error": f"Source not found: {source}"}
+                    return {"success": False, "input_dispatched": False, "error": f"Source not found: {source}"}
                 gateway = get_file_write_gateway()
                 await gateway.ensure_directory_async(
                     destination.parent, source="mission_state.move_file"
@@ -868,7 +883,7 @@ class MissionState:
                 }
 
             else:
-                return {"success": False, "error": f"Unknown action: {action}"}
+                return {"success": False, "input_dispatched": False, "error": f"Unknown action: {action}"}
 
         except (RuntimeError, OSError, TypeError, ValueError) as e:
             return {"success": False, "error": str(e)}
@@ -1098,9 +1113,14 @@ class MissionState:
             )
             self._conn.commit()
         except sqlite3.Error as e:
+            self._storage_health = ComponentHealth(0.0, f"mission checkpoint write failed: {type(e).__name__}").at_sample()
             self._conn.rollback()
             record_degradation("mission_state.persist", e)
             raise
+        self._storage_health = ComponentHealth(1.0, "mission checkpoint write committed").at_sample()
+
+    def observe_health(self) -> ComponentHealth:
+        return self._storage_health
 
     def _log_to_life_trace(self, event_type: str, mission_id: str, data: dict[str, Any]) -> None:
         try:

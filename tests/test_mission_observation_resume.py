@@ -212,6 +212,61 @@ def test_real_database_error_is_not_hidden(state):
     state._conn.execute("DROP TABLE missions")
     with pytest.raises(sqlite3.OperationalError):
         state._persist_mission(mission)
+    assert state.observe_health().score == 0.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("termination", ["timeout", "cancelled", "receipt", "crash"])
+async def test_uncertain_dispatch_survives_restart_without_recovery_or_follow_on_actions(state, termination):
+    node = TaskNode("effect", "test")
+    mission = install(state, node)
+    mission.graph.add_node(TaskNode("unrelated", "test"))
+    state._try_recovery = AsyncMock(return_value=True)
+    state._verify_node = AsyncMock(return_value=True)
+    if termination == "crash":
+        mission.graph.mark_running(node.task_id)
+        state._persist_mission(mission)
+    elif termination == "cancelled":
+        entered = asyncio.Event()
+
+        async def wait(*_args):
+            entered.set()
+            await asyncio.Event().wait()
+
+        state._execute_node = wait
+        running = asyncio.create_task(state.advance_mission(mission.mission_id))
+        await asyncio.wait_for(entered.wait(), 1.0)
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+    else:
+        if termination == "timeout":
+            state._execute_node = AsyncMock(side_effect=TimeoutError)
+        else:
+            state._execute_node = AsyncMock(return_value={
+                "success": False, "receipt_id": "possibly-dispatched", "manual_reconciliation_required": True,
+            })
+        assert await state.advance_mission(mission.mission_id) is node
+    state._try_recovery.assert_not_awaited()
+    state._verify_node.assert_not_awaited()
+    state.close()
+
+    restored = MissionState(str(state._data_dir))
+    restored._init_db()
+    try:
+        restored._load_active_missions()
+        restored._execute_node = AsyncMock(side_effect=AssertionError("no effect may run"))
+        active = restored.get_mission(mission.mission_id)
+        pending = active.graph.nodes["effect"]
+        assert active.status == MissionStatus.PAUSED
+        assert pending.status == TaskStatus.AWAITING_RECONCILIATION
+        assert pending.receipt_id == ("possibly-dispatched" if termination == "receipt" else "")
+        assert active.graph.get_progress()["awaiting_reconciliation"] == 1
+        assert restored.observe_health().score == 1.0  # checkpoint is readable, the effect is still open
+        assert await restored.advance_mission(mission.mission_id) is None
+        restored._execute_node.assert_not_awaited()
+    finally:
+        restored.close()
 
 
 def test_registered_observation_and_record_invariants():

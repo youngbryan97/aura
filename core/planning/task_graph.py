@@ -34,6 +34,7 @@ class TaskStatus(StrEnum):
     READY = "ready"
     RUNNING = "running"
     AWAITING_VERIFICATION = "awaiting_verification"
+    AWAITING_RECONCILIATION = "awaiting_reconciliation"
     SUCCEEDED = "succeeded"
     FAILED = "failed"
     SKIPPED = "skipped"
@@ -302,6 +303,9 @@ class TaskGraph:
             "failed": self.failed_steps,
             "awaiting_verification": sum(
                 node.status == TaskStatus.AWAITING_VERIFICATION for node in self.nodes.values()
+            ),
+            "awaiting_reconciliation": sum(
+                node.status == TaskStatus.AWAITING_RECONCILIATION for node in self.nodes.values()
             ),
             "progress_pct": round(completed / max(1, total) * 100, 1),
             "is_complete": self.is_complete,

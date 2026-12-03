@@ -164,7 +164,7 @@ def test_node_timeout_is_enforced_and_floored_per_action():
     assert state._node_timeout_s(TaskNode(task_id="z", action="wait", timeout_s=0.0)) >= 5.0
 
 
-def test_a_hung_step_fails_the_node_instead_of_stalling_the_mission():
+def test_a_hung_step_pauses_the_mission_with_its_effect_unresolved():
     """Before this, node.timeout_s was declared, serialised, and ignored."""
     from core.planning.mission_state import MissionStatus
 
@@ -193,8 +193,9 @@ def test_a_hung_step_fails_the_node_instead_of_stalling_the_mission():
     node = asyncio.run(state.advance_mission("m1"))
 
     assert node is not None
-    assert graph.nodes["hang"].status.value in ("failed", "FAILED")
-    assert any("budget" in line for line in mission.narration_log)
+    assert graph.nodes["hang"].status.value == "awaiting_reconciliation"
+    assert mission.status == MissionStatus.PAUSED
+    assert any("TimeoutError" in line for line in mission.narration_log)
 
 
 def test_the_orca_demo_mission_runs_end_to_end(tmp_path, monkeypatch):
