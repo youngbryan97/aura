@@ -9577,6 +9577,8 @@ needs her 27B free (her app down, or her app's own influence trials).
     sources answered and which remain open.
     Open choices require positive support for the selected option. An answer that uses the model as a fallback
     retains that provenance and has no vote, including when the same faculty can answer independently in other turns.
+    Retained evidence without recorded ancestry enters a faculty's reading as unknown. Caching and rewriting the
+    value preserve that standing. Feedback on a faculty's unknown reading does not count toward its grounded record.
     Foreground capability selection uses the request's grammatical acts and the capability index. The effect scope
     comes from the caller's turn contract. A local inquiry uses the same declared input projection as a mid-task inquiry.
     The foreground inference gate and the inference routers dispatch one bound capability and carry its receipt to

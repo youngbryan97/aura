@@ -89,7 +89,9 @@ def retained_roots(payload: Mapping[str, Any] | bytes, ancestry: Any, *, record:
         return frozenset()
     root = f"retained:{record}"
     if ancestry is None:
-        return frozenset({root})
+        # Legacy records and writes made outside an observation scope carry
+        # identity but no evidence of what produced the value.
+        return frozenset({root, UNKNOWN_ROOT})
     if not isinstance(ancestry, dict):
         return frozenset({root, UNKNOWN_ROOT})
     roots = ancestry.get("roots")

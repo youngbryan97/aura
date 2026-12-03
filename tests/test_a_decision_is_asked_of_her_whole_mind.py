@@ -195,9 +195,12 @@ def test_kept_and_restored_state_cannot_drop_observed_roots(faculties, monkeypat
 
 def test_separate_faculties_agreeing_via_one_shared_record_count_once(faculties, monkeypatch, tmp_path):
     from core.runtime import what_she_learned as learned
+    from core.runtime.evidence_ancestry import note_evidence, observe_evidence
 
     monkeypatch.setattr(learned, "_KEPT_IN", tmp_path)
-    assert learned.remember("independent-observation", {"option": "a"})
+    with observe_evidence():
+        note_evidence(frozenset({"observation:control-read-01"}))
+        assert learned.remember("independent-observation", {"option": "a"})
     monkeypatch.setattr(mind, "_ANSWERERS", {
         key: value for key, value in mind._ANSWERERS.items() if key[0] != "a costly one"
     })
@@ -211,6 +214,36 @@ def test_separate_faculties_agreeing_via_one_shared_record_count_once(faculties,
     heard = asyncio.run(ask_her_mind(Asked(kind=KIND, options=("a", "b"), asks_her_sources=False)))
     assert heard.standing["a"] == pytest.approx(heard.standing["b"])
     assert not heard.chosen
+
+
+def test_unattested_legacy_data_cannot_gain_authority_through_caching_or_rewriting(
+    faculties, monkeypatch, tmp_path,
+):
+    from core.runtime import what_she_learned as learned
+    from core.runtime.evidence_ancestry import UNKNOWN_ROOT
+
+    monkeypatch.setattr(learned, "_KEPT_IN", tmp_path)
+    assert learned.remember("unattested", {"option": "a"})
+    assert learned.remember_beside("unattested", "capture", b"b")
+    assert learned.recall("unattested") == {"option": "a"}
+    learned.change("unattested", lambda state: {**state, "derived": state["option"].upper()})
+
+    @mind.answers("unattested observation", kinds=(KIND,))
+    def read(asked):
+        data = learned.recall("unattested")
+        binary = learned.recall_beside("unattested", "capture")
+        return Answer("unattested observation", {data["derived"].lower(): 1.0},
+                      rules_out=frozenset({binary.decode()}))
+
+    for _ in range(2):
+        heard = asyncio.run(ask_her_mind(Asked(kind=KIND, options=("a", "b"), asks_her_sources=False)))
+        answer = next(answer for answer in heard.answers if answer.faculty == "unattested observation")
+        assert {UNKNOWN_ROOT, "retained:unattested", "retained:unattested.capture"} <= answer.rests_on
+        assert not answer.decides and heard.chosen == "b"
+    mind.came_of_it(heard, "a", True)
+    counts = mind._kept()[KIND]["faculties"]
+    assert counts["unattested observation, with unverified ancestry"] == [1, 1]
+    assert mind.worth_of(KIND, "unattested observation") == 0.5
 
 
 def test_a_malformed_faculty_response_does_not_exclude_a_valid_option(faculties) -> None:

@@ -244,7 +244,11 @@ def _which_model() -> str:
 
 def _record_of(faculty: str, rests_on: frozenset[str]) -> str:
     """What a faculty's record is kept by now."""
-    return f"{faculty}, by {_which_model() or 'a model not known'}" if HER_MODEL in rests_on else faculty
+    if HER_MODEL in rests_on:
+        return f"{faculty}, by {_which_model() or 'a model not known'}"
+    if UNKNOWN_ROOT in rests_on:
+        return f"{faculty}, with unverified ancestry"
+    return faculty
 
 
 def _rests_on(kind: str, faculty: str) -> frozenset[str]:
@@ -262,7 +266,10 @@ def _borne_out(kind: str, record: str, kept: Mapping[str, Any]) -> tuple[int, in
 def _kept_by(kind: str, answer: Answer) -> str:
     """What the record of one answer is kept by: where it rests on her model, the one that gave it, whichever is hers by
     now."""
-    return answer.record or _record_of(answer.faculty, answer.rests_on | _rests_on(kind, answer.faculty))
+    roots = answer.rests_on | _rests_on(kind, answer.faculty)
+    if UNKNOWN_ROOT in roots and HER_MODEL not in roots:
+        return _record_of(answer.faculty, roots)
+    return answer.record or _record_of(answer.faculty, roots)
 
 
 def worth_of(kind: str, faculty: str, kept: Mapping[str, Any] | None = None) -> float:
