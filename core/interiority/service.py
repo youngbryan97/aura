@@ -39,7 +39,7 @@ import inspect
 import logging
 import threading
 import time
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from typing import Any
 
@@ -50,7 +50,7 @@ from core.interiority.attribution import get_attribution
 from core.interiority.census import get_census
 from core.interiority.cleft import get_cleft
 from core.interiority.core_affect import core_affect, core_affect_with_basis
-from core.interiority.effects import AffectDelta, BudgetDelta, GoalDelta, RetentionClaim
+from core.interiority.effects import AffectDelta, BudgetDelta, RetentionClaim
 from core.interiority.event import EventKind, InteriorEvent
 from core.interiority.evidence import Reading, measured, reported
 from core.interiority.faculty import Activation, FacultyContext, registry
@@ -159,47 +159,6 @@ def _push_somatic(state: Arbitrated) -> dict[str, Any]:
     except (ImportError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
         record_degradation("interiority.service", exc, action="somatic bias not applied")
         return {"moved": False, "error": type(exc).__name__}
-
-
-def _shift_goal_priorities(goals: Sequence[GoalDelta]) -> int:
-    """Move the runtime's own goal weights, when it keeps any.
-
-    Recording a delta in the interior ledger changes the next appraisal.
-    Changing the priority in the goal store changes what she does next,
-    which is the difference between an interior state that is consistent
-    and one that is load-bearing.
-    """
-    try:
-
-        store = optional_service("goal_hierarchy", default=None) or (
-            optional_service("motivation_engine", default=None)
-        )
-    # not a failure: no service here, so the caller falls back to its own default.
-    except (ImportError, RuntimeError, AttributeError, TypeError, ValueError, KeyError):
-        return 0
-    table = getattr(store, "goals", None)
-    if not isinstance(table, Mapping):
-        return 0
-    wanted = {g.goal.split(":")[0].strip().casefold(): g.delta for g in goals}
-    wanted.update({g.goal.strip().casefold(): g.delta for g in goals})
-    shifted = 0
-    try:
-        for record in list(table.values()):
-            name = str(getattr(record, "description", "") or "").strip().casefold()
-            delta = wanted.get(name)
-            if delta is None or not hasattr(record, "priority"):
-                continue
-            before = float(getattr(record, "priority", 0.0) or 0.0)
-            after = max(0.0, min(1.0, before + delta * _GOAL_PRIORITY_GAIN))
-            if after != before:
-                record.priority = after
-                shifted += 1
-    except (AttributeError, TypeError, ValueError) as exc:
-        record_degradation(
-            "interiority.service", exc, action="goal priority not shifted"
-        )
-        return shifted
-    return shifted
 
 
 async def _push_workspace(state: Arbitrated) -> dict[str, Any]:
@@ -489,7 +448,10 @@ class InteriorityService:
         landed["affect"] = await self._push_affect(target)
         landed["somatic"] = _push_somatic(target)
         landed["drives"] = await self._push_drives(target)
-        landed["goals"] = self._push_goals(target)
+        landed["goals"] = {
+            "moved": False,
+            "available_for_ranking": len(self.goal_priority_bias()),
+        }
         landed["curiosity"] = _push_curiosity(target)
         landed["workspace"] = await _push_workspace(target)
         with self._lock:
@@ -655,35 +617,19 @@ class InteriorityService:
             record_degradation("interiority.service", exc, action="drive delta not applied")
             return {"moved": False, "error": type(exc).__name__}
 
-    def _push_goals(self, state: Arbitrated) -> dict[str, Any]:
-        """Goal deltas that name a goal rather than a drive.
+    @staticmethod
+    def _goal_bias(state: Arbitrated) -> dict[str, float]:
+        totals: dict[str, float] = {}
+        for goal in state.goals:
+            if goal.goal and goal.goal.split(":")[0] not in _DRIVE_FOR_GOAL:
+                totals[goal.goal] = totals.get(goal.goal, 0.0) + goal.delta
+        return {goal: max(-1.0, min(1.0, total)) * _GOAL_PRIORITY_GAIN
+                for goal, total in totals.items() if total}
 
-        Two faculties key their delta by the event's own object — fun raises
-        whatever she is doing, shielding raises the focal goal — so the name
-        is arbitrary text and can never appear in a fixed tendency map. Those
-        deltas were read by `_push_drives`, found no budget, and were dropped.
-
-        They belong somewhere else anyway. A drive budget is a resource level;
-        this is a statement about one goal's weight, and its consumer is the
-        appraisal engine's congruence check, which asks the ledger for exactly
-        this number and got None for every object nobody had written. Writing
-        it closes the loop: what a faculty concluded this turn is what the
-        next appraisal reads.
-        """
-        named = [
-            g for g in state.goals
-            if _DRIVE_FOR_GOAL.get(g.goal.split(":")[0]) is None and g.goal
-        ]
-        if not named:
-            return {"moved": False}
-        for goal in named:
-            self.ledger.notes.note_goal_delta(goal.goal, goal.delta)
-        shifted = _shift_goal_priorities(named)
-        return {
-            "moved": True,
-            "deltas_recorded": len(named),
-            "priorities_shifted": shifted,
-        }
+    def goal_priority_bias(self) -> dict[str, float]:
+        """Offer the current appraisal's preference for existing goal identities."""
+        state = self.last()
+        return self._goal_bias(state) if state is not None else {}
 
     @staticmethod
     def _drive_budgets(drives: Any) -> frozenset[str]:
@@ -952,9 +898,7 @@ _GOAL_TO_BUDGET_UNITS = 10.0
 #: engine's cap then applies to it.
 _EVIDENCE_BEARING_PROVENANCE = frozenset({"measured", "inferred"})
 
-#: How much of a goal delta reaches the runtime's own goal priority. A full
-#: pass-through would let one appraisal rewrite a plan; a fifth moves the
-#: ordering over a few turns of the same state, which is what a mood does.
+#: Affective readiness contributes a bounded bias to the current ranking.
 _GOAL_PRIORITY_GAIN = 0.2
 
 #: What an interiority estimate is worth to the canonical state. An appraisal
@@ -998,6 +942,13 @@ _KIND_FOR_SOURCE: Mapping[str, EventKind] = {
 
 _SERVICE: InteriorityService | None = None
 _SERVICE_LOCK = checked_lock("core.interiority.service.singleton")
+
+
+def current_goal_priority_bias() -> dict[str, float]:
+    """Read an existing appraisal without starting interiority while ranking."""
+    with _SERVICE_LOCK:
+        service = _SERVICE
+    return service.goal_priority_bias() if service is not None else {}
 
 
 def get_interiority() -> InteriorityService:

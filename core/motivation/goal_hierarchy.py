@@ -4,6 +4,7 @@ import logging
 import os
 import time
 import uuid
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, TYPE_CHECKING
@@ -29,11 +30,18 @@ class GoalHierarchy:
     """Manages the hierarchy of goals from Abstract Values to Concrete Tasks.
     """
     
-    def __init__(self, cognitive_engine: Optional['CognitiveEngine'] = None, persist_path: str = None):
+    def __init__(
+        self,
+        cognitive_engine: Optional['CognitiveEngine'] = None,
+        persist_path: str = None,
+        *,
+        appraisal_bias: Callable[[], Mapping[str, float]] | None = None,
+    ):
         self.brain: Optional['CognitiveEngine'] = cognitive_engine
 
         self.goals: Dict[str, Goal] = {}
         self._persist_path = persist_path or str(config.paths.home_dir / "goals.json")
+        self._appraisal_bias = appraisal_bias
         # Root Values (The "Why")
         self.root_values = [
             "Maintain System Stability",
@@ -243,8 +251,10 @@ class GoalHierarchy:
         if not pending:
             return None
             
-        # Sort by priority desc
-        pending.sort(key=lambda x: x.priority, reverse=True)
+        # Apply a transient preference by goal identity. Progress and the
+        # stored priority remain owned by the goal hierarchy.
+        bias = self._appraisal_bias() if self._appraisal_bias is not None else {}
+        pending.sort(key=lambda goal: goal.priority + bias.get(goal.id, 0.0), reverse=True)
         
         for goal in pending:
             # Check if it has pending subgoals

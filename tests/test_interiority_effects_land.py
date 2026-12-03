@@ -26,6 +26,7 @@ because the report said `moved: True` throughout.
 from __future__ import annotations
 
 import asyncio
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -221,17 +222,32 @@ def test_deferred_affect_push_keeps_the_evidence_of_its_own_event(wired):
     }
 
 
-def test_named_goal_deltas_are_recorded_rather_than_dropped(wired):
-    """Two faculties key the delta by the event object, which no map contains."""
+def test_affective_preferences_rank_exact_goals_without_recording_progress(wired):
+    from core.motivation.goal_hierarchy import Goal, GoalHierarchy
+
     service = InteriorityService()
-    result = asyncio.run(
-        service.apply(_state(goals=(GoalDelta("make the demo work", 0.6, "progress"),)))
-    )
-    assert result["landed"]["goals"]["deltas_recorded"] == 1
-    assert service.ledger.notes.goal_delta("make the demo work") == pytest.approx(0.6), (
-        "the delta never reached the ledger, so the congruence check that "
-        "asks for exactly this number still reads None"
-    )
+    hierarchy = GoalHierarchy.__new__(GoalHierarchy)
+    hierarchy._appraisal_bias = service.goal_priority_bias
+    now = time.time()
+    first = Goal("first", "make the demo work", None, "pending", 0.5, now, [])
+    second = Goal("second", first.description, None, "pending", 0.6, now, [])
+    hierarchy.goals = {first.id: first, second.id: second}
+    assert hierarchy.get_next_goal() is second
+
+    target = _state(goals=(GoalDelta(first.id, 0.6, "approach"),))
+    service._last = target
+    asyncio.run(service.apply(target))
+
+    assert hierarchy.get_next_goal() is first
+    assert first.priority == 0.5 and second.priority == 0.6
+    assert service.ledger.notes.goal_delta(first.id) is None
+    assert not service.appraisal.appraise(InteriorEvent(
+        EventKind.GOAL, object=first.id,
+    ))["congruence"].present
+
+    service._last = _state(goals=(GoalDelta(first.description, 0.6, "approach"),))
+    assert hierarchy.get_next_goal() is second
+    assert service.ledger.notes.goal_delta(first.description) is None
 
 
 def test_nothing_moves_when_no_consumer_is_registered():

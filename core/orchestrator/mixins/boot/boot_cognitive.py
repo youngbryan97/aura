@@ -512,13 +512,16 @@ class BootCognitiveMixin:
 
         # World Model & Motivation
         try:
+            from core.interiority.service import current_goal_priority_bias
             from core.motivation.aesthetic_critic import AestheticCritic
             from core.motivation.goal_hierarchy import GoalHierarchy
             from core.simulation.mental_simulator import MentalSimulator
 
             if self.cognitive_engine:
                 self.simulator = MentalSimulator(self.cognitive_engine)
-                self.goal_hierarchy = GoalHierarchy(self.cognitive_engine)
+                self.goal_hierarchy = GoalHierarchy(
+                    self.cognitive_engine, appraisal_bias=current_goal_priority_bias
+                )
                 self.aesthetic_critic = AestheticCritic(self.cognitive_engine)
                 ServiceContainer.register_instance(
                     "goal_hierarchy", self.goal_hierarchy, required=False
