@@ -374,6 +374,14 @@ class StaticFaultAuditor:
             return str(path)
 
 
+@dataclass
+class _WiredService:
+    source: str
+    instance: Any
+    probe: Callable[[], Any] | None = None
+    repairs: dict[Any, Callable[[], Any]] = field(default_factory=dict)
+
+
 class IntegrationAuditor:
     """Audits the service graph and auto-wires health + repair hooks when safe."""
 
@@ -391,7 +399,8 @@ class IntegrationAuditor:
     ):
         self._service_resolver = service_resolver
         self._container_cls = container_cls
-        self._auto_wired_repairs: set[tuple[str, str]] = set()
+        self._wire_owner: Any = None
+        self._wires: dict[tuple[str, str], _WiredService] = {}
 
     def audit_service_graph(self) -> dict[str, Any]:
         findings: list[ResilienceFinding] = []
@@ -426,6 +435,10 @@ class IntegrationAuditor:
 
     def auto_wire_autopoiesis(self) -> dict[str, Any]:
         autopoiesis = self._service_resolver("autopoiesis")
+        if autopoiesis is not self._wire_owner:
+            for key in tuple(self._wires):
+                self._remove_wire(key)
+            self._wire_owner = autopoiesis
         if autopoiesis is None:
             return {
                 "health_probes_added": [],
@@ -447,51 +460,40 @@ class IntegrationAuditor:
                 "notes": [f"repair strategy import failed: {exc}"],
             }
 
-        existing_health = set(getattr(autopoiesis, "_health_fns", {}).keys())
-
         # A copy: resolving a service can register others, and iterating the
         # live dict raised "dictionary changed size during iteration".
+        ready = {}
         for name in list(registry):
-            if name in self._IGNORED_SERVICES:
-                continue
-            # Only what is already built. Resolving builds a lazy service, and this runs every tick on her loop:
-            # lockdep caught the semantic runtime being constructed here (13 November 2026). A service built
-            # later is wired on the tick after.
-            peek = getattr(self._container_cls, "peek", None)
-            try:
-                instance = peek(name, default=None) if callable(peek) else self._service_resolver(name)
-            except (RuntimeError, AttributeError, TypeError, ValueError):
-                continue
-            if instance is None:
-                continue
-            if instance is autopoiesis:
-                # It does not watch itself as one of its own parts. Its health here is its vitality, the average of every
-                # part it watches, so any part's dip read as its own decline and it asked a person for a repair of
-                # itself nobody can register (LIVE 16 November 2026, 07:31 and 08:17 local: "HUMAN ESCALATION
-                # REQUIRED: component 'autopoiesis' has no automated repair registered for it").
-                continue
+            if name not in self._IGNORED_SERVICES:
+                instance = self._peek(name)
+                if instance is not None and instance is not autopoiesis:
+                    ready[name] = instance
 
-            if name not in existing_health:
+        for key, wire in tuple(self._wires.items()):
+            if ready.get(wire.source) is not wire.instance:
+                self._remove_wire(key)
+
+        for name, instance in ready.items():
+            wire = self._wires.setdefault((name, name), _WiredService(name, instance))
+            if autopoiesis.component_health_provider(name) is None:
                 probe = self._health_probe_for(instance)
                 if probe is not None:
                     try:
+                        probe = self._guarded_probe(autopoiesis, wire, probe)
                         autopoiesis.register_component(name, probe)
+                        wire.probe = probe
                         health_added.append(name)
                     except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
                         record_degradation('autonomous_resilience', exc)
                         logger.debug("Auto-wire health probe skipped for %s: %s", name, exc)
 
             for strategy_name, handler in self._repair_handlers_for(instance).items():
-                key = (name, strategy_name)
-                if key in self._auto_wired_repairs:
-                    continue
                 strategy = getattr(RepairStrategy, strategy_name, None)
                 if strategy is None:
                     continue
                 try:
-                    autopoiesis.register_repair_handler(strategy, name, handler)
-                    self._auto_wired_repairs.add(key)
-                    repair_added.append(f"{name}:{strategy.value}")
+                    if self._wire_repair(autopoiesis, name, wire, strategy, handler):
+                        repair_added.append(f"{name}:{strategy.value}")
                 except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
                     record_degradation('autonomous_resilience', exc)
                     logger.debug("Auto-wire repair handler skipped for %s/%s: %s", name, strategy_name, exc)
@@ -499,29 +501,69 @@ class IntegrationAuditor:
         # Load is the whole of her, not one part: her immune system asks for it on "global", and the part that sheds it
         # is her metabolism, under its own name. Nothing answered reduce_load/global, recorded as a gap at each of the
         # nineteen boots of 21 November 2026.
-        key = ("global", "REDUCE_LOAD")
-        if key not in self._auto_wired_repairs:
-            peek = getattr(self._container_cls, "peek", None)
+        metabolism = ready.get("metabolic_monitor")
+        shed = getattr(metabolism, "reduce_load", None)
+        if callable(shed):
+            wire = self._wires.setdefault(("metabolic_monitor", "global"), _WiredService("metabolic_monitor", metabolism))
             try:
-                metabolism = peek("metabolic_monitor", default=None) if callable(peek) else None
-            except (RuntimeError, AttributeError, TypeError, ValueError):
-                metabolism = None
-            if metabolism is not None and callable(getattr(metabolism, "reduce_load", None)):
-                try:
-                    # Judged by what it was asked to lower: the host's memory, the reading the resource governor's
-                    # eviction tiers are read from. With no measure it read 0.000 before and after every run.
-                    autopoiesis.register_repair_handler(RepairStrategy.REDUCE_LOAD, "global", metabolism.reduce_load,
-                                                        measure=host_memory_headroom)
-                    self._auto_wired_repairs.add(key)
+                if self._wire_repair(autopoiesis, "global", wire, RepairStrategy.REDUCE_LOAD, shed,
+                                     measure=host_memory_headroom):
                     repair_added.append("global:reduce_load")
-                except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
-                    record_degradation('autonomous_resilience', exc)
+            except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
+                record_degradation('autonomous_resilience', exc)
 
         return {
             "health_probes_added": sorted(health_added),
             "repair_handlers_added": sorted(repair_added),
             "notes": [],
         }
+
+    def _peek(self, name: str) -> Any:
+        # Never build a lazy service from the audit loop or a measurement worker.
+        peek = getattr(self._container_cls, "peek", None)
+        try:
+            return peek(name, default=None) if callable(peek) else self._service_resolver(name)
+        except (RuntimeError, AttributeError, TypeError, ValueError):
+            return None
+
+    def _remove_wire(self, key: tuple[str, str]) -> None:
+        _, name = key
+        wire = self._wires.pop(key)
+        if wire.probe is not None:
+            self._wire_owner.remove_health_provider(name, expected=wire.probe)
+        for strategy, handler in wire.repairs.items():
+            self._wire_owner.remove_repair_handler(strategy, name, expected=handler)
+
+    def _wire_is_current(self, owner: Any, wire: _WiredService) -> bool:
+        return self._peek("autopoiesis") is owner and self._peek(wire.source) is wire.instance
+
+    def _guarded_probe(self, owner: Any, wire: _WiredService, probe: Callable[[], Any]) -> Callable[[], Any]:
+        def read() -> Any:
+            if self._wire_is_current(owner, wire):
+                observed = probe()
+                if self._wire_is_current(owner, wire):
+                    return observed
+            return ComponentHealth(None, "service registration changed during observation")
+
+        return read
+
+    def _wire_repair(self, owner: Any, name: str, wire: _WiredService, strategy: Any, handler: Callable[[], Any],
+                     *, measure: Callable[[], float] | None = None) -> bool:
+        if owner.repair_handler(strategy, name) is not None:
+            return False
+
+        def start() -> Any:
+            if not self._wire_is_current(owner, wire):
+                raise RuntimeError(f"{wire.source} registration changed before repair")
+            return handler()
+
+        async def run_async() -> Any:
+            return await start()
+
+        guarded = run_async if inspect.iscoroutinefunction(handler) else start
+        owner.register_repair_handler(strategy, name, guarded, measure=measure)
+        wire.repairs[strategy] = guarded
+        return True
 
     @staticmethod
     def _health_probe_for(instance: Any) -> Callable[[], float | ComponentHealth] | None:

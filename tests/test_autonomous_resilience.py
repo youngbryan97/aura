@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
 from core.adaptation.autonomous_resilience import (
     IntegrationAuditor,
     RuntimeWatchdogAuditor,
@@ -19,10 +21,16 @@ class _AutopoiesisStub:
     def register_component(self, name, health_fn):
         self._health_fns[name] = health_fn
 
+    def component_health_provider(self, name):
+        return self._health_fns.get(name)
+
     def register_repair_handler(self, strategy, component, handler, *, measure=None):
         self.handlers[(strategy.value, component)] = handler
         if measure is not None:
             self.measures[component] = measure
+
+    def repair_handler(self, strategy, component):
+        return self.handlers.get((strategy.value, component))
 
 
 class _ServiceStub:
@@ -374,3 +382,82 @@ def test_her_metabolism_sheds_through_its_own_controls(monkeypatch):
 
     monkeypatch.setattr(monitor, "_apply_pressure_controls", controls, raising=False)
     assert monitor.reduce_load() is True and looked == ["now"]
+
+
+@pytest.mark.asyncio
+async def test_rewire_stops_reading_and_repairing_the_replaced_service():
+    from core.cognitive.autopoiesis import AutopoiesisEngine, RepairStrategy
+
+    engine = AutopoiesisEngine()
+    old = _ServiceStub()
+    new = _ServiceStub()
+    new.get_status = lambda: {"overall_healthy": False}
+    services = {"autopoiesis": engine, "part": old}
+
+    class Container:
+        _services = services
+
+        @staticmethod
+        def peek(name, default=None):
+            return services.get(name, default)
+
+    auditor = IntegrationAuditor(service_resolver=services.get, container_cls=Container)
+    auditor.auto_wire_autopoiesis()
+    probe = engine.component_health_provider("part")
+    repair = engine.repair_handler(RepairStrategy.CLEAR_CACHE, "part")
+    assert probe() == 1.0
+    engine._collect_snapshots()
+    assert engine.get_component_health("part") == 1.0
+
+    services["part"] = new
+    assert probe().score is None
+    with pytest.raises(RuntimeError, match="registration changed"):
+        await repair()
+    assert not old.cache_cleared
+
+    report = auditor.auto_wire_autopoiesis()
+    assert report["health_probes_added"] == ["part"]
+    assert engine.get_component_health("part") is None
+    engine._collect_snapshots()
+    assert engine.get_component_health("part") == 0.35
+    await engine.repair_handler(RepairStrategy.CLEAR_CACHE, "part")()
+    assert new.cache_cleared and not old.cache_cleared
+
+
+def test_rewire_only_removes_its_own_handlers_and_binds_a_new_monitor():
+    from core.cognitive.autopoiesis import AutopoiesisEngine, RepairStrategy
+
+    old_monitor = AutopoiesisEngine()
+    new_monitor = AutopoiesisEngine()
+    services = {"autopoiesis": old_monitor, "part": _ServiceStub()}
+
+    class Container:
+        _services = services
+
+        @staticmethod
+        def peek(name, default=None):
+            return services.get(name, default)
+
+    auditor = IntegrationAuditor(service_resolver=services.get, container_cls=Container)
+    auditor.auto_wire_autopoiesis()
+
+    def own_probe():
+        return 0.9
+
+    def own_repair():
+        return True
+
+    old_monitor.register_component("part", own_probe)
+    old_monitor.register_repair_handler(RepairStrategy.CLEAR_CACHE, "part", own_repair)
+    services["autopoiesis"] = new_monitor
+    auditor.auto_wire_autopoiesis()
+    assert old_monitor.component_health_provider("part") is own_probe
+    assert old_monitor.repair_handler(RepairStrategy.CLEAR_CACHE, "part") is own_repair
+    assert old_monitor.repair_handler(RepairStrategy.RESTART_COMPONENT, "part") is None
+    assert new_monitor.component_health_provider("part")() == 1.0
+    assert new_monitor.repair_handler(RepairStrategy.RESTART_COMPONENT, "part") is not None
+
+    del services["part"]
+    auditor.auto_wire_autopoiesis()
+    assert new_monitor.component_health_provider("part") is None
+    assert new_monitor.repair_handler(RepairStrategy.RESTART_COMPONENT, "part") is None

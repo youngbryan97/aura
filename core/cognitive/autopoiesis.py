@@ -371,19 +371,47 @@ class AutopoiesisEngine:
             "Repair handler registered: %s / %s", strategy.value, component
         )
 
+    def component_health_provider(self, name: str) -> Callable[[], float | ComponentHealth] | None:
+        return self._health_fns.get(name)
+
+    def remove_health_provider(self, name: str, *, expected: Callable[[], Any]) -> bool:
+        """Remove one observer without affecting separately registered repairs."""
+        if self._health_fns.get(name) is not expected:
+            return False
+        self._health_fns.pop(name)
+        self._component_health_gaps.pop(name, None)
+        self._component_snapshots.pop(name, None)
+        self._last_repair_time.pop(name, None)
+        self._repair_attempts.pop(name, None)
+        self._human_escalation_count.pop(name, None)
+        return True
+
+    def repair_handler(self, strategy: RepairStrategy, component: str) -> Callable[[], Any] | None:
+        return self._repair_handlers[strategy].get(component)
+
+    def remove_repair_handler(
+        self, strategy: RepairStrategy, component: str, *, expected: Callable[[], Any],
+    ) -> bool:
+        if self.repair_handler(strategy, component) is not expected:
+            return False
+        self._repair_handlers[strategy].pop(component)
+        self._repair_measures.pop((strategy, component), None)
+        return True
+
     def unregister_component(self, name: str) -> None:
         """Remove a component from monitoring.
 
         Safe to call even if the component was never registered.
         """
-        self._health_fns.pop(name, None)
-        self._component_health_gaps.pop(name, None)
-        self._component_snapshots.pop(name, None)
+        provider = self.component_health_provider(name)
+        if provider is not None:
+            self.remove_health_provider(name, expected=provider)
         self._last_repair_time.pop(name, None)
         self._repair_attempts.pop(name, 0)
-        for strategy, strategy_handlers in self._repair_handlers.items():
-            strategy_handlers.pop(name, None)
-            self._repair_measures.pop((strategy, name), None)
+        for strategy in RepairStrategy:
+            handler = self.repair_handler(strategy, name)
+            if handler is not None:
+                self.remove_repair_handler(strategy, name, expected=handler)
         logger.info("Unregistered component: %s", name)
 
     # ------------------------------------------------------------------
