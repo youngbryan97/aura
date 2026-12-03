@@ -280,8 +280,9 @@ class TestAutopoiesis:
     def test_register_component(self):
         engine = self._make_engine()
         engine.register_component("test_component", lambda: 0.8)
-        health = engine.get_component_health("test_component")
-        assert health >= 0.0
+        assert engine.get_component_health("test_component") is None
+        engine._collect_snapshots()
+        assert engine.get_component_health("test_component") == 0.8
 
     def test_vitality_reflects_components(self):
         engine = self._make_engine()

@@ -29,7 +29,7 @@ def test_a_service_with_no_health_of_its_own_is_kept_as_a_gap_and_not_recorded_a
 
     monkeypatch.setattr(resilience, "record_degradation", _recorded)
     probe = IntegrationAuditor._health_probe_for(_Opaque())
-    assert probe() == resilience._UNKNOWN_HEALTH_SCORE
+    assert probe().score is None
     assert resilience.uninstrumented_services() == {"_Opaque": "get_status exposes no recognised health field"}
 
 
@@ -44,6 +44,55 @@ def test_a_status_that_says_whether_it_is_healthy_is_read():
     assert IntegrationAuditor._health_probe_for(_Doctor(True))() == 1.0
     assert IntegrationAuditor._health_probe_for(_Doctor(False))() == 0.35
     assert resilience.uninstrumented_services() == {}
+
+
+def test_an_active_loop_does_not_count_as_component_health():
+    class _Scheduler:
+        def get_status(self):
+            return {"running": True}
+
+    assert IntegrationAuditor._health_probe_for(_Scheduler())().score is None
+
+
+def test_one_missing_observation_neither_scores_a_component_nor_extends_its_trend():
+    from core.cognitive.autopoiesis import AutopoiesisEngine
+    from core.runtime.component_health import ComponentHealth
+
+    engine = AutopoiesisEngine()
+    engine.register_component("first", lambda: 0.9)
+    engine.register_component("second", lambda: ComponentHealth(None, "status did not report health"))
+    engine._collect_snapshots({"first": 0.9, "second": 0.9})
+    engine._collect_snapshots({"first": 0.9, "second": 0.8})
+    measured = engine._collect_snapshots()
+    engine._recompute_vitality()
+    status = engine.get_status()
+    assert "second" not in measured
+    assert status["components"] == {"first": 0.9, "second": None}
+    assert status["component_health_coverage"] == {"observed": 1, "registered": 2}
+    assert status["component_health_gaps"] == {"second": "status did not report health"}
+    assert status["vitality"] == 0.94
+    resumed = engine._collect_snapshots({"first": 0.9, "second": 0.7})
+    assert engine._detect_degradation(resumed) == []
+    assert engine.get_status()["component_health_gaps"] == {}
+
+
+@pytest.mark.asyncio
+async def test_a_repair_without_a_followup_measurement_supplies_no_training_label(monkeypatch):
+    from core.cognitive.autopoiesis import AutopoiesisEngine, RepairStrategy
+    from core.runtime.component_health import ComponentHealth
+
+    engine = AutopoiesisEngine()
+    engine.register_component("part", lambda: ComponentHealth(None, "reading unavailable"))
+    engine._collect_snapshots({"part": 0.4})
+    monkeypatch.setattr(engine, "_request_governance_approval", lambda *_: True)
+    called = []
+    strategy = RepairStrategy.RESTART_COMPONENT
+    engine.register_repair_handler(strategy, "part", lambda: called.append("ran"))
+    result = await engine._execute_repair("part", strategy)
+    assert called == ["ran"]
+    assert result.health_before == 0.4 and result.health_after is None and result.health_delta is None
+    assert not engine._strategy_success[strategy]
+    assert "part" not in engine._repair_attempts
 
 
 def test_the_bicameral_advisory_reads_its_own_health_from_its_bookkeeping():

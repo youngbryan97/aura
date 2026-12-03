@@ -3146,7 +3146,10 @@ class AdaptiveImmuneSystem(ImmuneStatePersistence):
         matches = self._component_monitor_matches(subsystem)
         for component in matches:
             try:
-                raw = float(autopoiesis.get_component_health(component))
+                value = autopoiesis.get_component_health(component)
+                if value is None:
+                    continue
+                raw = float(value)
             except (RuntimeError, AttributeError, TypeError, ValueError):
                 continue
             # CP126 adbedaea. min/max propagate NaN silently — max(0.0, nan)
@@ -3520,15 +3523,8 @@ class AdaptiveImmuneSystem(ImmuneStatePersistence):
     ) -> float:
         if state_snapshot and "health_pressure" in state_snapshot:
             return float(max(0.0, min(1.0, state_snapshot["health_pressure"])))
-        autopoiesis = self._get_service("autopoiesis")
-        if autopoiesis and hasattr(autopoiesis, "get_component_health"):
-            try:
-                health = float(autopoiesis.get_component_health(subsystem))
-                if health > 0.0:
-                    return float(max(0.0, min(1.0, 1.0 - health)))
-            except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
-                logger.debug("Component health unreadable, reporting no health pressure: %s", exc)
-        return 0.0
+        health = self._read_component_health(subsystem)
+        return 1.0 - health if health is not None else 0.0
 
     def _ensure_graph_links(self, subsystem: str) -> None:
         node = self._tissue.ensure_node(subsystem)

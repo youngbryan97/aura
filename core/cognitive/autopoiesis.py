@@ -45,6 +45,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
+from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import FallbackClassification, record_degradation
 from core.utils.concurrency import cancel_and_join
 from core.utils.task_tracker import get_task_tracker
@@ -170,16 +171,18 @@ class RepairResult:
     component: str
     strategy: RepairStrategy
     success: bool
-    health_before: float
-    health_after: float
+    health_before: float | None
+    health_after: float | None
     timestamp: float = field(default_factory=lambda: time.time())
     governance_approved: bool = True
     error_message: str = ""
     duration_ms: float = 0.0
 
     @property
-    def health_delta(self) -> float:
+    def health_delta(self) -> float | None:
         """How much health changed.  Positive means improvement."""
+        if self.health_before is None or self.health_after is None:
+            return None
         return self.health_after - self.health_before
 
 
@@ -248,7 +251,8 @@ class AutopoiesisEngine:
 
     def __init__(self, *, tick_interval: float | None = None) -> None:
         # -- Component registry --
-        self._health_fns: dict[str, Callable[[], float]] = {}
+        self._health_fns: dict[str, Callable[[], float | ComponentHealth]] = {}
+        self._component_health_gaps: dict[str, str] = {}
         #: For a component nothing monitors, what a repair of it is judged by, read before and after the repair only.
         self._repair_measures: dict[str, Callable[[], float]] = {}
         self._component_snapshots: dict[str, deque[ComponentSnapshot]] = defaultdict(
@@ -311,16 +315,17 @@ class AutopoiesisEngine:
     def register_component(
         self,
         name: str,
-        health_fn: Callable[[], float],
+        health_fn: Callable[[], float | ComponentHealth],
     ) -> None:
         """Register a subsystem so the engine can monitor its health.
 
         Args:
             name:      A unique, human-readable identifier (e.g. "memory_engine").
-            health_fn: A callable that returns a float between 0.0 and 1.0.
-                       It will be called every tick, so it should be cheap.
+            health_fn: A cheap provider of a measured score or an unavailable observation.
         """
         self._health_fns[name] = health_fn
+        self._component_health_gaps[name] = "awaiting the first health observation"
+        self._component_snapshots.pop(name, None)
         logger.info("Registered component for health monitoring: %s", name)
 
     def register_repair_handler(
@@ -358,6 +363,7 @@ class AutopoiesisEngine:
         Safe to call even if the component was never registered.
         """
         self._health_fns.pop(name, None)
+        self._component_health_gaps.pop(name, None)
         self._component_snapshots.pop(name, None)
         self._last_repair_time.pop(name, None)
         self._repair_attempts.pop(name, 0)
@@ -415,14 +421,13 @@ class AutopoiesisEngine:
         """
         return self._vitality
 
-    def get_component_health(self, name: str) -> float:
-        """Return the most recent health score for a specific component.
-
-        Returns 0.0 if the component is not registered or has no readings yet.
-        """
+    def get_component_health(self, name: str) -> float | None:
+        """Return the latest observed health score, or None while it is unavailable."""
+        if name in self._component_health_gaps:
+            return None
         snapshots = self._component_snapshots.get(name)
         if not snapshots:
-            return 0.0
+            return None
         return snapshots[-1].health
 
     def get_energy(self) -> float:
@@ -549,13 +554,16 @@ class AutopoiesisEngine:
 
     def get_status(self) -> dict[str, Any]:
         """Return a comprehensive status snapshot for dashboards or logging."""
+        scores = {name: self.get_component_health(name) for name in tuple(self._health_fns)}
+        observed = sum(score is not None for score in scores.values())
         return {
-            "vitality": round(self._vitality, 3),
+            "vitality": round(self._vitality, 3) if observed else None,
             "energy": round(self._energy, 1),
             "components": {
-                name: round(self.get_component_health(name), 3)
-                for name in self._health_fns
+                name: round(score, 3) if score is not None else None for name, score in scores.items()
             },
+            "component_health_coverage": {"observed": observed, "registered": len(scores)},
+            "component_health_gaps": dict(self._component_health_gaps),
             "hibernated": sorted(self._hibernated_components),
             "immune_memory_size": len(self._immune_memory),
             "repair_history_size": len(self._repair_history),
@@ -644,26 +652,31 @@ class AutopoiesisEngine:
         if readings is None:
             readings = _read_health(self._health_fns)
 
-        for name in readings:  # a component registered since its reading waits for the next tick
+        for name in readings:
+            if name not in self._health_fns:
+                continue
             try:
                 raw = readings.get(name)
                 if isinstance(raw, Exception):
                     raise raw
-                health = max(0.0, min(1.0, float(raw)))
+                if inspect.iscoroutine(raw):
+                    raw.close()
+                    raw = ComponentHealth(None, "a synchronous health provider returned an awaitable")
+                observation = ComponentHealth.from_score(raw)
             except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
                 _record_autopoiesis_degradation(
                     exc,
-                    action="recorded zero health for component after health function failure",
+                    action="recorded an unavailable health observation",
                     severity="warning",
                     extra={"component": name},
                 )
-                # If the health function itself fails, the component is in
-                # bad shape.  Record a zero and log the error.
-                logger.warning(
-                    "Health function for %s raised %s: %s", name, type(exc).__name__, exc
-                )
-                health = 0.0
-                self.record_error(name, type(exc).__name__)
+                observation = ComponentHealth(None, f"health provider raised {type(exc).__name__}")
+            health = observation.score
+            if health is None:
+                self._component_health_gaps[name] = observation.reason
+                self._component_snapshots.pop(name, None)
+                continue
+            self._component_health_gaps.pop(name, None)
 
             # Count recent errors for this component.
             cutoff = now - self._tick_interval
@@ -700,7 +713,8 @@ class AutopoiesisEngine:
         """
         degraded: list[str] = []
 
-        for name, history in self._component_snapshots.items():
+        for name in current_snapshots:
+            history = self._component_snapshots[name]
             if len(history) < self._DEGRADATION_TICKS:
                 continue  # not enough data yet
 
@@ -974,23 +988,27 @@ class AutopoiesisEngine:
         # Give the subsystem a moment to stabilize.
         try:
             fn = self._health_fns.get(component)
-            measured_after = None if fn else self._measured(component)
-            health_after = (max(0.0, min(1.0, float(fn()))) if fn
-                            else measured_after if measured_after is not None else health_before)
+            raw_after = await asyncio.to_thread(fn) if fn else self._measured(component)
+            if inspect.iscoroutine(raw_after):
+                raw_after.close()
+                raw_after = None
+            health_after = ComponentHealth.from_score(raw_after).score
         except _AUTOPOIESIS_RECOVERABLE_ERRORS as exc:
             _record_autopoiesis_degradation(
                 exc,
-                action="kept pre-repair health because post-repair health check failed",
+                action="left post-repair health unobserved",
                 severity="warning",
                 extra={"component": component, "strategy": strategy.value},
             )
             self.record_error(component, type(exc).__name__)
-            health_after = health_before
+            health_after = None
 
         duration_ms = (time.time() - t0) * 1000
 
         # Did the repair actually help?
-        improved = health_after > health_before
+        delta = health_after - health_before if health_before is not None and health_after is not None else None
+        comparable = delta is not None
+        improved = delta is not None and delta > 0.0
         effective = success and improved
 
         result = RepairResult(
@@ -1000,11 +1018,15 @@ class AutopoiesisEngine:
             health_before=health_before,
             health_after=health_after,
             governance_approved=True,
-            error_message=error_msg,
+            error_message=error_msg or ("repair effect could not be measured" if not comparable else ""),
             duration_ms=duration_ms,
         )
         self._repair_history.append(result)
         self._last_repair_time[component] = time.time()
+
+        if success and not comparable:
+            logger.info("Repair %s on %s finished without comparable health observations", strategy.value, component)
+            return result
 
         # Update strategy success tracking.
         successes = self._strategy_success[strategy]
@@ -1030,7 +1052,7 @@ class AutopoiesisEngine:
             self._repair_attempts[component] = self._repair_attempts.get(component, 0) + 1
             # The first that did not help is news; the same again, waited longer for each time, is what she already knows.
             (logger.warning if self._repair_attempts[component] == 1 else logger.info)(
-                "Repair INEFFECTIVE: %s on %s (%.3f -> %.3f), attempt #%d",
+                "Repair INEFFECTIVE: %s on %s (%s -> %s), attempt #%d",
                 strategy.value,
                 component,
                 health_before,
@@ -1172,7 +1194,7 @@ class AutopoiesisEngine:
                 if name in self._hibernated_components:
                     continue
                 health = self.get_component_health(name)
-                if health > 0.8:
+                if health is not None and health > 0.8:
                     # Healthy component -- safe to sleep.
                     self._hibernated_components.add(name)
                     logger.info(
@@ -1220,8 +1242,10 @@ class AutopoiesisEngine:
             return
 
         # Average component health.
-        healths = [self.get_component_health(name) for name in self._health_fns]
-        avg_health = sum(healths) / len(healths) if healths else 1.0
+        healths = [score for name in self._health_fns if (score := self.get_component_health(name)) is not None]
+        if not healths:
+            return
+        avg_health = sum(healths) / len(healths)
 
         # Energy fraction.
         energy_fraction = self._energy / self._ENERGY_MAX

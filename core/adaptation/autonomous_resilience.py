@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import record_degradation
 
 logger = logging.getLogger("Aura.AutonomousResilience")
@@ -47,14 +48,6 @@ _FINDING_SCORES = {
 }
 
 
-#: Score for a service whose health cannot actually be READ. The old value
-#: (0.55) sat in the healthy band, so an uninstrumented or malformed service was
-#: indistinguishable from a working one and quietly never surfaced. This sits
-#: below "fine" without claiming the service is failing — unknown health is a
-#: gap in observation, not evidence of a fault, and must not trigger repairs of
-#: its own accord.
-_UNKNOWN_HEALTH_SCORE = 0.5
-
 #: Services whose health cannot be read, each with the reason, so a periodic
 #: probe reports the gap once instead of on every tick.
 _reported_uninstrumented: dict[str, str] = {}
@@ -65,8 +58,8 @@ def uninstrumented_services() -> dict[str, str]:
     return dict(sorted(_reported_uninstrumented.items()))
 
 
-def _report_uninstrumented(instance: Any, reason: str) -> float:
-    """Surface an unreadable health contract once, then score it as unknown.
+def _report_uninstrumented(instance: Any, reason: str) -> ComponentHealth:
+    """Surface an unreadable health contract as a gap in observation.
 
     A service that reports no health of its own is a gap in what can be
     observed, not a fault in the running process, so it is kept in the mesh's
@@ -79,8 +72,8 @@ def _report_uninstrumented(instance: Any, reason: str) -> float:
     name = type(instance).__name__
     if name not in _reported_uninstrumented:
         _reported_uninstrumented[name] = reason
-        logger.info("Health of %s cannot be read (%s); scored as unknown rather than as healthy.", name, reason)
-    return _UNKNOWN_HEALTH_SCORE
+        logger.info("Health of %s is unobserved (%s).", name, reason)
+    return ComponentHealth(None, reason)
 
 
 #: What a health probe reads, in the order it prefers them.
@@ -527,15 +520,25 @@ class IntegrationAuditor:
         }
 
     @staticmethod
-    def _health_probe_for(instance: Any) -> Callable[[], float] | None:
+    def _health_probe_for(instance: Any) -> Callable[[], float | ComponentHealth] | None:
+        if _readable(instance, "observe_health"):
+            return instance.observe_health
+
+        def _number(value: object) -> float | ComponentHealth:
+            observation = ComponentHealth.from_score(value)
+            if observation.score is None:
+                return _report_uninstrumented(instance, observation.reason)
+            _reported_uninstrumented.pop(type(instance).__name__, None)
+            return observation.score
+
         if _readable(instance, "health_score"):
-            return lambda instance=instance: _clamp01(float(instance.health_score()))
+            return lambda: _number(instance.health_score())
 
         if _readable(instance, "get_vitality"):
-            return lambda instance=instance: _clamp01(float(instance.get_vitality()))
+            return lambda: _number(instance.get_vitality())
 
         if _readable(instance, "get_status"):
-            def _status_probe(instance: Any = instance) -> float:
+            def _status_probe(instance: Any = instance) -> float | ComponentHealth:
                 status = instance.get_status()
                 if inspect.iscoroutine(status):
                     status.close()
@@ -543,19 +546,15 @@ class IntegrationAuditor:
                 if not isinstance(status, dict):
                     return _report_uninstrumented(instance, "get_status did not return a dict")
                 if "health_score" in status:
-                    return _clamp01(float(status["health_score"]))
-                if "health" in status and isinstance(status["health"], (int, float)):
-                    return _clamp01(float(status["health"]))
+                    return _number(status["health_score"])
+                if "health" in status:
+                    return _number(status["health"])
                 if isinstance(status.get("healthy"), bool):
-                    return 1.0 if status["healthy"] else 0.35
-                if "overall_healthy" in status:
-                    return 1.0 if status["overall_healthy"] else 0.35
-                if "integrity_ok" in status:
-                    return 1.0 if status["integrity_ok"] else 0.30
-                if "passed" in status:
-                    return 1.0 if status["passed"] else 0.30
-                if "running" in status:
-                    return 1.0 if status["running"] else 0.25
+                    return _number(1.0 if status["healthy"] else 0.35)
+                if isinstance(status.get("overall_healthy"), bool):
+                    return _number(1.0 if status["overall_healthy"] else 0.35)
+                if isinstance(status.get("integrity_ok"), bool):
+                    return _number(1.0 if status["integrity_ok"] else 0.30)
                 return _report_uninstrumented(
                     instance, "get_status exposes no recognised health field"
                 )
@@ -563,7 +562,13 @@ class IntegrationAuditor:
             return _status_probe
 
         if _readable(instance, "is_healthy"):
-            return lambda instance=instance: 1.0 if bool(instance.is_healthy()) else 0.30
+            def _boolean_probe() -> float | ComponentHealth:
+                result = instance.is_healthy()
+                if isinstance(result, bool):
+                    return _number(1.0 if result else 0.30)
+                return _report_uninstrumented(instance, "the health predicate returned no boolean observation")
+
+            return _boolean_probe
 
         if any(inspect.iscoroutinefunction(getattr(instance, name, None)) for name in _HEALTH_READINGS):
             return lambda instance=instance: _report_uninstrumented(instance, "its health is read only by a coroutine")

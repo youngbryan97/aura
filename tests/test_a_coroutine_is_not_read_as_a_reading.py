@@ -40,7 +40,7 @@ def test_a_health_probe_does_not_call_an_async_status():
     resilience._reported_uninstrumented.clear()
     probe = IntegrationAuditor._health_probe_for(_AsyncStatusDrives())
     assert probe is not None
-    assert _no_unawaited_coroutine(probe) == resilience._UNKNOWN_HEALTH_SCORE
+    assert _no_unawaited_coroutine(probe).score is None
     assert "coroutine" in resilience._reported_uninstrumented["_AsyncStatusDrives"]
 
 
@@ -60,7 +60,7 @@ def test_a_status_that_returns_a_coroutine_is_closed_not_dropped():
 
     resilience._reported_uninstrumented.clear()
     probe = IntegrationAuditor._health_probe_for(_Wrapped())
-    assert _no_unawaited_coroutine(probe) == resilience._UNKNOWN_HEALTH_SCORE
+    assert _no_unawaited_coroutine(probe).score is None
 
 
 def test_what_a_drive_wants_is_what_its_budget_lacks():

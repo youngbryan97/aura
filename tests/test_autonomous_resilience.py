@@ -274,8 +274,7 @@ def test_uninstrumented_service_is_not_scored_as_healthy():
     probe = IntegrationAuditor._health_probe_for(_Opaque())
 
     assert probe is not None
-    assert probe() == module._UNKNOWN_HEALTH_SCORE
-    assert module._UNKNOWN_HEALTH_SCORE < 0.55
+    assert probe().score is None
     # The gap was surfaced rather than silently absorbed.
     assert "_Opaque" in module._reported_uninstrumented
 

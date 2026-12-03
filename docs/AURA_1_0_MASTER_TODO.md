@@ -1130,8 +1130,9 @@ Inherited ledgers (every unresolved child item is included, not just headings):
 - [ ] R08 Resolve neural-feed warnings individually by cause; distinguish
   unrun evidence, missing telemetry, real failure, and historical observations.
   On 2 December at 16:23, the resilience probe found no usable health readings for dozens of registered services.
-  Its generic status reader guesses from field names and turns an unknown sample into a numeric score.
-  Add service-owned measurements and carry unknown availability through the snapshot, aggregate and repair decisions.
+  Its generic status reader treated an unknown sample as a numeric score and could treat a running flag as health.
+  Unknown samples now carry a reason and are excluded from score trends and repair verification. The status report
+  includes observation coverage. Service-owned measurements and live coverage for the reported services remain open.
   20 November: "WILL DEFERRED: subconscious_loop/tool_execution -- permission_model_requires_confirmation", 313
   times in her logs from 10 November, and her idle sandbox probe never ran once. Its checked-in script read
   `platform`, which can start a process, so it was rated high, and a high call from her subconscious waits for a
@@ -1740,6 +1741,9 @@ Inherited ledgers (every unresolved child item is included, not just headings):
   The final gate discarded it even after the unsupported user attributions were excised. The terminal gate now
   rechecks the admitted draft's final bytes and marks delivery as partial when the remaining output passes its contract.
   A source-matched desktop replay remains open.
+  A separate no-reply turn at 00:21 on the same day lost its Cortex worker at the 52 GB process-tree pressure ceiling.
+  The preceding reply carried over 395, the exact result of a 23:50 arithmetic reply recorded under a different session
+  identity. The carryover route and the memory admission failure are open.
   CLOSED 2026-09-12. The full acceptance matrix now passes: ordinary, tool,
   and latent Stop followed by successful turns; pending-window and reload
   recovery; distinct repeated answers; complete multipart delivery; contextual
