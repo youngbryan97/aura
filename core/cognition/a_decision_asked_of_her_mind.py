@@ -64,6 +64,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from core.runtime.evidence_ancestry import MODEL_ROOT, UNKNOWN_ROOT, observe_evidence
 from core.runtime.lockdep import checked_lock
 
 if TYPE_CHECKING:
@@ -75,7 +76,7 @@ __all__ = ["Answer", "Asked", "DecisionAdjudication", "HER_MODEL", "Heard", "WHA
            "declare_whole_mind_faculty", "faculties_for", "worth_of"]
 
 #: What more than one faculty rests on: her language model, and what came of what she chose before.
-HER_MODEL = "her model"
+HER_MODEL = MODEL_ROOT
 WHAT_CAME_OF_IT = "what came of what she chose"
 
 #: Where what she has learned of her decisions is kept: per kind, each faculty's views and how many the outcome bore
@@ -142,7 +143,7 @@ class Answer:
     @property
     def decides(self) -> bool:
         """Whether what it says has a part in what the decision comes to: not where it is her model's judgement."""
-        return HER_MODEL not in self.rests_on
+        return not self.rests_on.intersection({HER_MODEL, UNKNOWN_ROOT})
 
 
 @dataclass
@@ -315,19 +316,20 @@ async def _one(faculty: str, answerer: Answerer, asked: Asked, within_s: float,
     from core.runtime.errors import record_degradation
 
     try:
-        async with asyncio.timeout(within_s):
-            if inspect.iscoroutinefunction(answerer):
-                said = await answerer(asked)
-            else:
-                said = await asyncio.to_thread(answerer, asked)
-                if inspect.isawaitable(said):
-                    said = await said
+        with observe_evidence() as reads:
+            async with asyncio.timeout(within_s):
+                if inspect.iscoroutinefunction(answerer):
+                    said = await answerer(asked)
+                else:
+                    said = await asyncio.to_thread(answerer, asked)
+                    if inspect.isawaitable(said):
+                        said = await said
         if (
             not isinstance(said, Answer) or not isinstance(said.favours, Mapping)
             or not isinstance(said.rests_on, (set, frozenset)) or not isinstance(said.rules_out, (set, frozenset))
         ):
             return None
-        origins = rests_on | frozenset(said.rests_on)
+        origins = rests_on | frozenset(said.rests_on) | reads.snapshot()
         removed = frozenset(said.rules_out)
         favours = {}
         for option in asked.options:
@@ -482,6 +484,10 @@ async def ask_her_mind(asked: Asked) -> Heard:
     publish("a_decision_heard", {"schema": "aura.decision_heard.v1", "kind": asked.kind, "id": asked.id,
                                  "chosen": chosen, "why": why,
                                  "faculties": [a.faculty for a in heard],
+                                 "evidence_roots": [
+                                     {"faculty": a.faculty, "roots": sorted(a.rests_on), "decides": a.decides}
+                                     for a in heard
+                                 ],
                                  "retry_exhausted": sorted(retry_exhausted),
                                  "source_reads": [read.receipt() for read in source_reads]},
             f"{asked.kind}: {chosen}")

@@ -54,6 +54,9 @@ No percentage is meaningful until that inventory is reconciled.
   whether chains found in one domain transfer to unfamiliar tasks, with the prior dispatch path as a baseline.
 - [ ] Transitive provenance. Carry source and transform ancestry into memory, derivations and arbitration. Count
   shared roots once and admit a model-originated claim only through a separately witnessed, independent justification.
+  The arbiter now observes model consultations and whole-record memory reads in each faculty. Retained world records
+  written inside the observation scope carry content-bound roots through nested transformations and cached replay.
+  Exercise other memory stores, the problem and option inputs, and independently verified claims next.
 - [ ] Endogenous objectives. Form candidates from measured gaps, retained interests and counterfactual outcomes.
   Measure novelty, usefulness and cost of adopted objectives with operator-supplied candidates held out.
 - [ ] Argument binding. Qualify unresolved reference retrieval, temporal custody, negation and hard effect

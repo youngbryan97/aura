@@ -10167,6 +10167,10 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
                 )
                 if _span is not None:
                     _span.set_attribute("result_chars", len(result) if result else 0)
+                if result:
+                    from core.runtime.evidence_ancestry import note_model_evidence
+
+                    note_model_evidence()
                 return result
         finally:
             if isinstance(generation_result_sink, dict):

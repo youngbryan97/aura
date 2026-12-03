@@ -29,6 +29,7 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, TypeVar
 
+from core.runtime.evidence_ancestry import note_model_evidence
 from core.runtime.lockdep import checked_lock
 
 logger = logging.getLogger("Aura.WhoAsksHerModel")
@@ -157,7 +158,7 @@ def only_fell_back(counts: Mapping[str, int]) -> bool:
     return not counts.get(ANSWERED) and bool(counts.get(NOTHING) or counts.get(FAILED))
 
 
-def an_ask_of_her_model(asks: _F) -> _F:
+def an_ask_of_her_model(asks: _F) -> _F:  # noqa: UP047 - preserve the runtime Python 3.11 floor
     """Count each ask made through one of her model's ways in."""
 
     @functools.wraps(asks)
@@ -165,7 +166,10 @@ def an_ask_of_her_model(asks: _F) -> _F:
         task = asyncio.current_task()
         where = "" if task is not None and _IN.get() is task else _who_asked()
         if not where:
-            return await asks(*args, **how)
+            got = await asks(*args, **how)
+            if came_to(got) == ANSWERED:
+                note_model_evidence()
+            return got
         inside = _IN.set(task)
         try:
             got = await asks(*args, **how)
@@ -177,7 +181,10 @@ def an_ask_of_her_model(asks: _F) -> _F:
             raise
         finally:
             _IN.reset(inside)
-        _note(where, came_to(got))
+        outcome = came_to(got)
+        if outcome == ANSWERED:
+            note_model_evidence()
+        _note(where, outcome)
         return got
 
     return counted  # type: ignore[return-value]

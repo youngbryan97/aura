@@ -22,11 +22,18 @@ import json
 import logging
 import re
 from collections.abc import Callable, Mapping, Sequence
+from contextvars import copy_context
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from core.runtime.errors import record_degradation
+from core.runtime.evidence_ancestry import (
+    note_evidence,
+    observe_evidence,
+    retained_ancestry,
+    retained_roots,
+)
 from core.runtime.lockdep import checked_lock
 from core.verify import invariant
 
@@ -61,6 +68,7 @@ _MOST_KEPT = 60_000
 #: One change to what she keeps at a time (``change``), wherever it is made from.
 _CHANGING = checked_lock("what_she_learned.changing")
 _INDEXED_TABLES = "_indexed_tables"
+_EVIDENCE_ANCESTRY = "_retained_evidence_ancestry"
 _MISSING = object()
 
 
@@ -517,7 +525,7 @@ def change(world: str, how: Callable[[dict[str, Any]], dict[str, Any] | None],
     def apply() -> None:
         kept = False
         try:
-            with _CHANGING:
+            with _CHANGING, observe_evidence():
                 changed = how(dict(recall(world) or {}))
                 if changed is not None:
                     kept = remember(world, changed)
@@ -538,7 +546,7 @@ def change(world: str, how: Callable[[dict[str, Any]], dict[str, Any] | None],
     except RuntimeError:
         apply()
         return
-    loop.run_in_executor(None, apply)
+    loop.run_in_executor(None, copy_context().run, apply)
 
 
 def remember(world: str, what: dict[str, Any], *, indexed_tables: Sequence[Mapping[str, Any]] = ()) -> bool:
@@ -559,19 +567,28 @@ def remember(world: str, what: dict[str, Any], *, indexed_tables: Sequence[Mappi
         # Both happened: one world file on this machine has the model where
         # the name should be and another has the name where the model should
         # be. Whichever way a collision resolves, one of the two is lost.
-        what = validate_indexed_state(what, indexed_tables=indexed_tables)
-        if not what:
+        payload = validate_indexed_state(what, indexed_tables=indexed_tables)
+        payload.pop("_kept_for", None)
+        payload.pop(_EVIDENCE_ANCESTRY, None)
+        if not payload:
             return False
-        body = json.dumps({"_kept_for": key, **what})
+        header = {"_kept_for": key}
+        ancestry = retained_ancestry(payload)
+        if ancestry is not None:
+            header[_EVIDENCE_ANCESTRY] = ancestry
+        body = json.dumps({**header, **payload})
         if len(body) > _MOST_KEPT:
-            fitted, let_go = _fitted(what, _MOST_KEPT - len(json.dumps({"_kept_for": key})))
-            body = json.dumps({"_kept_for": key, **fitted})
+            original_size = len(body)
+            fitted, let_go = _fitted(payload, _MOST_KEPT - len(json.dumps(header)))
+            if ancestry is not None:
+                header[_EVIDENCE_ANCESTRY] = retained_ancestry(fitted)
+            body = json.dumps({**header, **fitted})
             if len(body) > _MOST_KEPT:
                 logger.info("what she learned about %r is too big to keep (%d)", key, len(body))
                 return False
             logger.info(
                 "what she learned about %r was %d over, so %s",
-                key, len(json.dumps({"_kept_for": key, **what})) - _MOST_KEPT, "; ".join(let_go),
+                key, original_size - _MOST_KEPT, "; ".join(let_go),
             )
         with local_internal_governed_scope(
             "what_she_learned.remember",
@@ -593,7 +610,7 @@ def remember(world: str, what: dict[str, Any], *, indexed_tables: Sequence[Mappi
 #: Records already read and checked, by where they are kept, when they were last written and how big, and the tables
 #: they were checked against: each one's checked state, as text to read afresh. Every decision looked across all she
 #: had kept and read and checked each again: offline 2026-10-12 a game's decisions spent a thirtieth of its play doing so.
-_RECALLED: dict[tuple[str, int, int, str], str] = {}
+_RECALLED: dict[tuple[str, int, int, str], tuple[str, frozenset[str]]] = {}
 _MOST_RECALLED = 256
 
 
@@ -608,8 +625,10 @@ def recall(world: str, *, indexed_tables: Sequence[Mapping[str, Any]] = ()) -> d
     except (OSError, ValueError, TypeError):
         return {}
     known = (str(path), stat.st_mtime_ns, stat.st_size, tables)
-    if known in _RECALLED:
-        return json.loads(_RECALLED[known])
+    if cached := _RECALLED.get(known):
+        encoded, roots = cached
+        note_evidence(roots)
+        return json.loads(encoded)
     try:
         held = json.loads(path.read_text())
     except (OSError, ValueError, TypeError):
@@ -621,14 +640,18 @@ def recall(world: str, *, indexed_tables: Sequence[Mapping[str, Any]] = ()) -> d
     # is not a model, and every reader of it already refuses a string, so it
     # is left alone rather than guessed at.
     held.pop("_kept_for", None)
+    ancestry = held.pop(_EVIDENCE_ANCESTRY, None)
+    roots = retained_roots(held, ancestry, record=key)
+    note_evidence(roots)
     checked = validate_indexed_state(held, indexed_tables=indexed_tables)
     try:
-        _RECALLED[known] = json.dumps(checked)
+        encoded = json.dumps(checked)
+        _RECALLED[known] = (encoded, roots)
     except (TypeError, ValueError):
         return checked
     while len(_RECALLED) > _MOST_RECALLED:
         del _RECALLED[next(iter(_RECALLED))]
-    return json.loads(_RECALLED[known])
+    return json.loads(encoded)
 
 
 def remember_beside(world: str, what: str, payload: bytes) -> bool:

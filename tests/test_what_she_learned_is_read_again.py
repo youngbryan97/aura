@@ -15,11 +15,13 @@ pytestmark = pytest.mark.unit
 
 @pytest.fixture
 def kept(tmp_path, monkeypatch):
+    from core.skills import screen_pursuit
+
     monkeypatch.setattr(what_she_learned, "_KEPT_IN", tmp_path)
     monkeypatch.setattr(still, "_REPLAYS", {})
     (tmp_path / "a-world.json").write_text('{"_kept_for": "a-world", "counts": {"left": 3}, "other": 1}')
     (tmp_path / "another-world.json").write_text('{"_kept_for": "another-world", "unread": 2}')
-    return tmp_path
+    return tmp_path, screen_pursuit._read_back
 
 
 def test_a_part_that_no_longer_holds_is_named_with_its_world(kept) -> None:
@@ -55,9 +57,8 @@ def test_a_world_no_reader_knows_is_not_counted_as_read(kept) -> None:
 
 
 def test_a_screen_world_part_is_read_again_by_the_reader_her_pursuit_uses(kept) -> None:
-    from core.skills.screen_pursuit import _read_back
-
-    _read_back("moves", "core.perception.how_it_moves:HowItMoves")
-    (kept / "a-screen.json").write_text('{"_kept_for": "a-screen", "moves": {}}')
+    path, read_back = kept
+    read_back("moves", "core.perception.how_it_moves:HowItMoves")
+    (path / "a-screen.json").write_text('{"_kept_for": "a-screen", "moves": {}}')
     assert still.readers() == ["moves"]
     assert still.what_no_longer_holds(["a-screen"]) == ({}, 1)

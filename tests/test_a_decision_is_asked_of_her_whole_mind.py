@@ -11,7 +11,13 @@ import asyncio
 import pytest
 
 import core.cognition.a_decision_asked_of_her_mind as mind
-from core.cognition.a_decision_asked_of_her_mind import Answer, Asked, ask_her_mind, came_of_it, worth_of
+from core.cognition.a_decision_asked_of_her_mind import (
+    Answer,
+    Asked,
+    ask_her_mind,
+    came_of_it,
+    worth_of,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -115,6 +121,62 @@ def test_a_faculty_that_fails_does_not_stop_the_others(faculties) -> None:
 
     heard = asyncio.run(ask_her_mind(Asked(kind=KIND, options=("a", "b"))))
     assert heard.chosen == "b"
+
+
+def test_model_ancestry_survives_a_memory_transform_and_concurrent_faculties(faculties, monkeypatch, tmp_path):
+    from core.runtime import what_she_learned as learned
+    from core.runtime.evidence_ancestry import MODEL_ROOT, observe_evidence
+    from core.runtime.who_asks_her_model import an_ask_of_her_model
+
+    monkeypatch.setattr(learned, "_KEPT_IN", tmp_path)
+
+    @an_ask_of_her_model
+    async def generate():
+        return {"text": "a", "ok": True}
+
+    async def store_claim():
+        with observe_evidence():
+            result = await asyncio.create_task(generate())
+            assert learned.remember("raw-claim", {"claim": result["text"]})
+
+    asyncio.run(store_claim())
+    with observe_evidence():
+        claim = learned.recall("raw-claim")["claim"]
+        assert learned.remember("derived-claim", {"hypothesis": claim.upper().lower()})
+
+    # A new decision observes the transitive source on both a cold and cached read.
+    @mind.answers("historical claim reader", kinds=(KIND,))
+    def remembers(asked):
+        option = learned.recall("derived-claim")["hypothesis"]
+        return Answer("historical claim reader", {option: 1.0}, frozenset({"b"}))
+
+    for _ in range(2):
+        heard = asyncio.run(ask_her_mind(Asked(kind=KIND, options=("a", "b"), asks_her_sources=False)))
+        by_faculty = {answer.faculty: answer for answer in heard.answers}
+        recalled = by_faculty["historical claim reader"]
+        assert {MODEL_ROOT, "retained:raw-claim", "retained:derived-claim"} <= recalled.rests_on
+        assert not recalled.decides and by_faculty["one that likes b"].decides
+        assert heard.chosen == "b"
+
+
+def test_separate_faculties_agreeing_via_one_shared_record_count_once(faculties, monkeypatch, tmp_path):
+    from core.runtime import what_she_learned as learned
+
+    monkeypatch.setattr(learned, "_KEPT_IN", tmp_path)
+    assert learned.remember("independent-observation", {"option": "a"})
+    monkeypatch.setattr(mind, "_ANSWERERS", {
+        key: value for key, value in mind._ANSWERERS.items() if key[0] != "a costly one"
+    })
+
+    def read(asked):
+        return Answer("observer", {learned.recall("independent-observation")["option"]: 1.0})
+
+    for name in ("first reader", "second reader"):
+        mind.answers(name, kinds=(KIND,))(read)
+
+    heard = asyncio.run(ask_her_mind(Asked(kind=KIND, options=("a", "b"), asks_her_sources=False)))
+    assert heard.standing["a"] == pytest.approx(heard.standing["b"])
+    assert not heard.chosen
 
 
 def test_a_malformed_faculty_response_does_not_exclude_a_valid_option(faculties) -> None:
