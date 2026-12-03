@@ -401,6 +401,12 @@ class _WaitsForTheResult:
             memory_snapshot = await asyncio.to_thread(get_memory_pressure_snapshot)
             if memory_snapshot.should_gc:
                 await asyncio.to_thread(gc.collect)
+            if memory_snapshot.refuse_heavy_local_generation and self._is_primary_or_deep_lane():
+                # The cached sample precedes collection and any concurrent
+                # shed. A destructive action needs the post-reclaim reading.
+                memory_snapshot = await asyncio.to_thread(
+                    get_memory_pressure_snapshot, force_refresh=True
+                )
         except (OSError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
             # Unobserved pressure is not observed headroom. Heavy lanes
             # are the allocation that pushes this host over, so a blind
@@ -452,7 +458,9 @@ class _WaitsForTheResult:
             foreground_request=foreground_request,
         )
         try:
-            self.force_abort_active_generation("memory_pressure_during_generation")
+            self.force_abort_active_generation(
+                "memory_pressure_during_generation", expected_request_id=req_id
+            )
             _cancel_shared_future(future)
         except (
             OSError,
@@ -823,6 +831,8 @@ class _WaitsForTheResult:
                     return future.result()
 
                 memory_snapshot = await self._wait_for_generation_result_part_2()
+                if future.done():
+                    return future.result()
 
                 if (
                     memory_snapshot is not None

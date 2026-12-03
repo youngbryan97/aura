@@ -1698,8 +1698,8 @@ class TestMLXClientResilience(unittest.IsolatedAsyncioTestCase):
         client._current_request_id = req_id
         abort_calls = []
 
-        def abort(reason):
-            abort_calls.append(reason)
+        def abort(reason, *, expected_request_id):
+            abort_calls.append((reason, expected_request_id))
             return True
 
         client.force_abort_active_generation = abort
@@ -1710,7 +1710,7 @@ class TestMLXClientResilience(unittest.IsolatedAsyncioTestCase):
         ):
             with replace_dotted(
                 "core.brain.llm.mlx_client.get_memory_pressure_snapshot",
-                lambda: Snapshot(),
+                lambda **_options: Snapshot(),
             ):
                 result = await client._wait_for_generation_result(
                     req_id,
@@ -1720,9 +1720,47 @@ class TestMLXClientResilience(unittest.IsolatedAsyncioTestCase):
                 )
 
         self.assertIsNone(result)
-        self.assertEqual(abort_calls, ["memory_pressure_during_generation"])
+        self.assertEqual(abort_calls, [("memory_pressure_during_generation", req_id)])
         self.assertTrue(future.cancelled())
         self.assertNotIn(req_id, client._pending_generations)
+
+    async def test_generation_waiter_keeps_reply_when_fresh_memory_read_clears(self):
+        client = MLXLocalClient(model_path=QWEN32_MODEL)
+        client._process = ProcessProbe(alive=True)
+        client._init_done = True
+        client._set_lane_state("ready")
+        req_id = "req-reclaimed-memory"
+        future = asyncio.get_running_loop().create_future()
+        client._pending_generations[req_id] = future
+        client._current_gen_future = future
+        client._current_request_id = req_id
+        sample_refreshes = []
+        expected = {"text": "The original turn finished."}
+        awaits = 0
+
+        def memory(*, force_refresh=False):
+            from types import SimpleNamespace
+
+            sample_refreshes.append(force_refresh)
+            return SimpleNamespace(should_gc=False, refuse_heavy_local_generation=not force_refresh)
+
+        async def wait(_future, **_kwargs):
+            nonlocal awaits
+            awaits += 1
+            if awaits == 1:
+                raise TimeoutError
+            future.set_result(expected)
+            return expected
+
+        with replace_dotted("core.brain.llm.mlx_client._await_shared_future", wait):
+            with replace_dotted("core.brain.llm.mlx_client.get_memory_pressure_snapshot", memory):
+                result = await client._wait_for_generation_result(
+                    req_id, future, get_deadline(30.0), foreground_request=True,
+                )
+
+        self.assertEqual(result, expected)
+        self.assertEqual(sample_refreshes, [False, True])
+        self.assertTrue(client.is_alive())
 
     async def test_long_prompt_extends_first_token_sla_for_heavy_lane(self):
         client = MLXLocalClient(model_path=QWEN32_MODEL)
