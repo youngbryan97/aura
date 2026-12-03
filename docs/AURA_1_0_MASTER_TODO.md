@@ -9598,6 +9598,11 @@ needs her 27B free (her app down, or her app's own influence trials).
     different slots. Repeated mentions of the same typed value do not count as conflicting values. Focused tests
     exercise both cases. The paired 52-case replay stayed at 25 exact, 22 incomplete and 5 wrong. Compare typed
     bindings and abstentions against the previous dispatch path on fresh blind cases before enabling live dispatch.
+    The offline binder now takes singular object references from the grammar. A reference needs a unique typed
+    observation with its own evidence roots in the admitted conversation. A reference selected for an optional field
+    leaves that field open when its referent is missing. The existing replay without added reference observations
+    stayed at 30/2/0 in development, 19/12/1 held out, and 25/22/5 blind. The reference cases have focused tests.
+    Connecting reference observations to the runtime requires separately testing their custody and their coverage.
 - [ ] F26 Her imagination is at work when nobody has asked anything, and some of what it makes becomes what she does.
   Added 30 November. The same core as F25 lets her combine what different faculties hold, appraise what she imagines
   and try an idea in the world. Closed when an idea she had on her own led to an act

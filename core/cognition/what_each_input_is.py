@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import enum
 import logging
+import math
 import re
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -57,14 +58,17 @@ import numpy as np
 from core.language.english_grammar import parse
 from core.language.named_paths import trim_sentence_punctuation
 from core.language.what_she_is_asked_to_do import (
+    requested_predicates,
     the_acts_asked_of_her,
     the_questions_put_to_her,
     the_verbs_asked_of_her,
 )
 from core.language.words_of_the_language import is_a_word
 from core.runtime.argument_types import ArgumentType
+from core.runtime.evidence_ancestry import MODEL_ROOT, UNKNOWN_ROOT
 
-__all__ = ["AHEAD", "FITS", "FITS_HER_WORDS", "Held", "Inputs", "found", "held_in", "what_each_input_is"]
+__all__ = ["AHEAD", "FITS", "FITS_HER_WORDS", "Held", "Inputs", "ReferenceFrame", "ReferenceObservation",
+           "found", "held_in", "what_each_input_is"]
 
 logger = logging.getLogger("Aura.Cognition.WhatEachInputIs")
 
@@ -88,6 +92,47 @@ _WRITTEN: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 
+@dataclass(frozen=True, slots=True)
+class ReferenceObservation:
+    """One recorded entity a turn can refer to again."""
+
+    identity: str
+    kind: ArgumentType
+    value: str
+    principal: str
+    session: str
+    observed_at: float
+    roots: frozenset[str]
+    valid_until: float | None = None
+    outside: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ReferenceFrame:
+    """The caller's authenticated scope and the observed entities available in it."""
+
+    principal: str
+    session: str
+    admitted_at: float
+    observations: tuple[ReferenceObservation, ...]
+
+    def resolve(self, kind: ArgumentType, *, finds_out: bool) -> ReferenceObservation | None:
+        if not self.principal or not self.session or not math.isfinite(self.admitted_at):
+            return None
+        matching: dict[tuple[str, str], ReferenceObservation] = {}
+        for item in self.observations:
+            if (item.kind is not kind or (item.principal, item.session) != (self.principal, self.session)
+                    or not item.identity or not item.roots or item.roots & {MODEL_ROOT, UNKNOWN_ROOT}
+                    or not 0 < item.observed_at <= self.admitted_at
+                    or (item.valid_until is not None and not self.admitted_at <= item.valid_until)
+                    or (item.outside and not finds_out)):
+                continue
+            key = (item.identity, item.value)
+            if key not in matching or item.observed_at > matching[key].observed_at:
+                matching[key] = item
+        return next(iter(matching.values())) if len(matching) == 1 else None
+
+
 @dataclass(frozen=True)
 class Held:
     """Something she has that an input could be: what it is, what sort of thing, the part it plays where it came from,
@@ -105,6 +150,9 @@ class Held:
     asks: bool = False
     #: Whether it came from outside, such as a page's words or a message: anybody's, and not hers or who asked her.
     outside: bool = False
+    #: The grammar supplied a singular reference. Its words are never a value.
+    reference: bool = False
+    antecedent: ReferenceObservation | None = None
 
 
 @dataclass(frozen=True)
@@ -118,6 +166,7 @@ class Inputs:
     open: dict[str, str] = field(default_factory=dict)
     #: Each question whose answer an input is, for what only finds things out to be given first.
     to_find_out: dict[str, Held] = field(default_factory=dict)
+    unresolved_references: dict[str, Held] = field(default_factory=dict)
 
     @property
     def ready(self) -> bool:
@@ -396,6 +445,20 @@ def _held_in(said: str, source: str) -> list[Held]:
         elif (token.pos_ in ("VERB", "AUX") and token.head.i != token.i and token.left_edge.tag_ in _ASKS_WITH
               and token.head.pos_ in ("VERB", "AUX", "ADP")):
             of(list(token.subtree), parts_of(token, "words"), asks=True)
+    predicates = requested_predicates(doc)
+    for token in doc:
+        morphology = token.morph
+        if (token.idx < ahead or token.pos_ != "PRON" or token.dep_ not in _ASKED_ABOUT
+                or "Sing" not in morphology.get("Number")
+                or ("3" not in morphology.get("Person") and "Dem" not in morphology.get("PronType"))):
+            continue
+        predicate = next((head for head in token.ancestors if head.pos_ in ("AUX", "VERB")), None)
+        if predicate is None or predicate.i not in predicates:
+            continue
+        start = _back(written, token.idx - ahead)
+        end = _back(written, token.idx - ahead + len(token.text))
+        parts = parts_of(token, "words")
+        out.append(Held(said[start:end], "reference", parts[0], source, (start, end), parts[1], reference=True))
     # A sentence that is itself a question begins with a word that asks: "what is this thing?". "Can you find out when
     # it was found?" asks something of her, and the question is the one inside it.
     for sentence in doc.sents:
@@ -424,7 +487,15 @@ def _set_of(takes: Any) -> list[Any]:
 
 
 def _semantic_type(info: Any) -> ArgumentType | None:
-    return next((item for item in info.metadata if isinstance(item, ArgumentType)), None)
+    metadata = tuple(info.metadata)
+    annotation = info.annotation
+    alternatives = get_args(annotation)
+    if type(None) in alternatives and len(alternatives) == 2:
+        annotation = next(part for part in alternatives if part is not type(None))
+    if get_origin(annotation) is Annotated:
+        metadata += get_args(annotation)[1:]
+    kinds = {item for item in metadata if isinstance(item, ArgumentType)}
+    return next(iter(kinds)) if len(kinds) == 1 else None
 
 
 def _nominal(value: str) -> bool:
@@ -486,7 +557,7 @@ def _could_be(one: Held, info: Any, kind: ArgumentType | None = None) -> tuple[b
 
     takes = Annotated[(info.annotation, *info.metadata)] if info.metadata else info.annotation
     kinds = set(get_args(info.annotation)) | {info.annotation}
-    if bool in kinds:
+    if bool in kinds or one.reference:
         return False, None
     if one.sort == "number" and not kinds & {int, float}:
         return False, None
@@ -607,7 +678,8 @@ def _the_right_way_round(worth: np.ndarray, apart: Collection[tuple[int, int]], 
     Two that are placed and could each go where the other does are asked too, whatever sort they are."""
     worth, asked = worth.copy(), set()
     for one, other in ((a, b) for a in range(len(has)) for b in range(a + 1, len(has))):
-        if has[one].sort != has[other].sort or has[one].sort == "words" or (one, other) in apart:
+        if (has[one].reference or has[other].reference or has[one].sort != has[other].sort
+                or has[one].sort == "words" or (one, other) in apart):
             continue
         for to, there in ((a, b) for a in range(worth.shape[1]) for b in range(a + 1, worth.shape[1])):
             if not {(one, to), (one, there), (other, to), (other, there)} <= set(could):
@@ -625,7 +697,8 @@ def _the_right_way_round(worth: np.ndarray, apart: Collection[tuple[int, int]], 
         turned = False
         for (one, to), (other, there) in ((a, b) for n, a in enumerate(placed) for b in placed[n + 1:]):
             this = (one, other, *sorted((to, there)))
-            if this in asked or worth[one, there] <= 0 or worth[other, to] <= 0:
+            if (has[one].reference or has[other].reference or this in asked
+                    or worth[one, there] <= 0 or worth[other, to] <= 0):
                 continue
             asked.add(this)
             right = order(has[one], has[other], purposes[to], purposes[there])
@@ -645,7 +718,8 @@ _A_WORD = 1e-4
 
 
 def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] = (), said: str = "",
-                       finds_out: bool = False, near: Near | None = None, order: Order | None = None) -> Inputs:
+                       finds_out: bool = False, near: Near | None = None, order: Order | None = None,
+                       references: ReferenceFrame | None = None) -> Inputs:
     """What an ability whose form is ``form`` is to be given, of what she ``has``. ``hers`` are the inputs for her own
     words. ``said`` is what was asked, which one of a set can be told from. ``finds_out`` is that all the ability does is
     find things out, so a question can be what it is given."""
@@ -657,18 +731,42 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
     came_from: dict[str, Held] = {}
     why: dict[str, str] = {}
     to_find_out: dict[str, Held] = {}
+    unresolved_references: dict[str, Held] = {}
 
     names = [name for name, info in fields.items() if not _set_of(info.annotation)]
     types = {name: _semantic_type(fields[name]) for name in names}
     for_what = {name: ". ".join(filter(None, (name.replace("_", " "), str(fields[name].description or "")))) for name in names}
     worth = np.full((len(has), len(names)), _NEVER)
     as_taken: dict[tuple[int, int], Any] = {}
+    reference_sources: dict[tuple[int, int], Held] = {}
+    unbound = object()
+    observations = {kind: references.resolve(kind, finds_out=finds_out)
+                    for kind in set(types.values()) if kind is not None} if references else {}
     # One thing quoted, and one input for her own words: what it could be is settled by both being the only ones of
     # their sort, so the part only has to bear it out. Where there are two of either, the part has to say which.
     quoted = [one for one in has if one.sort == "quoted words"]
     only_quoted = len(quoted) == 1 and len([name for name in names if name in hers]) == 1
     for row, one in enumerate(has):
-        could = {name: value for name in names for could_be, value in [_could_be(one, fields[name], types[name])] if could_be}
+        could: dict[str, Any] = {}
+        for column, name in enumerate(names):
+            kind = types[name]
+            if one.reference and kind is not None and name not in hers:
+                observation = observations.get(kind)
+                if observation is None:
+                    could[name] = unbound
+                    continue
+                resolved = replace(one, reference=False, value=observation.value,
+                                   antecedent=observation, outside=observation.outside)
+                compatible, value = _could_be(resolved, fields[name], kind)
+                if compatible:
+                    reference_sources[row, column] = resolved
+                    could[name] = value
+                else:
+                    could[name] = unbound
+            else:
+                compatible, value = _could_be(one, fields[name], kind)
+                if compatible:
+                    could[name] = value
         # What is for her own words is somebody's only where they say it in so many words.
         could = {name: value for name, value in could.items() if name not in hers or one.sort == "quoted words"}
         fits = near(one.part, {name: for_what[name] for name in could}) if could else {}
@@ -691,15 +789,21 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
             same = [
                 other for other, one in enumerate(has)
                 if (other, column) in as_taken and one.asks == selected.asks and one.outside == selected.outside
+                and (not selected.reference or other == row)
+                and one.reference == selected.reference
                 and (_same_value(value, as_taken[other, column])
                      or (one.part == selected.part and _share(one, selected)))
             ]
             if best - _otherwise(worth, apart, row, column, same) < AHEAD:
                 why[name] = "what she has could be put there in more than one way"
+            elif value is unbound:
+                why[name] = "the reference has no unique observed referent in this conversation"
+                unresolved_references[name] = selected
             elif has[row].asks and not finds_out:
                 why[name], to_find_out[name] = "the answer to a question, which has to be found out first", has[row]
             else:
-                given[name], came_from[name] = as_taken[row, column], has[row]
+                given[name] = value
+                came_from[name] = reference_sources.get((row, column), selected)
 
     for name, info in fields.items():
         if _set_of(info.annotation):
@@ -716,8 +820,9 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
 
     still_open = {name: why.get(name, "nothing she was told or has found is it")
                   for name, info in fields.items() if info.is_required() and name not in given and name not in hers}
+    still_open.update((name, why[name]) for name in unresolved_references)
     return Inputs(given, came_from, tuple(name for name in fields if name in hers and name not in given), still_open,
-                  to_find_out)
+                  to_find_out, unresolved_references)
 
 
 def _share(one: Held, other: Held) -> bool:

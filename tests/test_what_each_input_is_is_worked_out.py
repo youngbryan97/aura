@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Literal
 
@@ -11,6 +12,8 @@ from pydantic import BaseModel, Field
 
 import core.cognition.what_each_input_is as inputs
 from core.cognition.what_each_input_is import Held, found, held_in, what_each_input_is
+from core.runtime.argument_types import ArgumentType, PythonDistribution
+from core.runtime.evidence_ancestry import MODEL_ROOT
 from tests.fixtures.inputs_to_work_out import BLIND, FORMS, HELD_OUT, SETTLED_ON
 from tools.measure_what_each_input_is import EXACT, SHORT, WRONG, form_of, judged
 from tools.what_her_model_is_asked_for import asks_in
@@ -480,3 +483,44 @@ def test_a_reference_quest_cannot_be_bound_to_a_name_as_literal_words():
     got = what_each_input_is(SpeakInput, [Held("Samantha", "words", "voice name", "user", asks=True)],
                              near=lambda _part, fields: {key: 20.0 for key in fields if key == "voice"})
     assert "voice" not in got.given
+
+
+def test_a_reference_binds_only_to_a_unique_typed_observation_under_custody():
+    class Installs(BaseModel):
+        package: PythonDistribution | None = None
+
+    said = "Install it."
+    held = held_in(said)
+    assert [(said[slice(*one.at)], one.reference) for one in held] == [("it", True)]
+    near = _nearness({(" ", "package"): 5.0})
+    reference = inputs.ReferenceObservation(
+        "distribution/index:tomli", ArgumentType.PYTHON_DISTRIBUTION, "tomli",
+        "owner", "working-session", 10.0, frozenset({"record:one"}), valid_until=30.0,
+    )
+    frame = inputs.ReferenceFrame("owner", "working-session", 20.0, (reference,))
+    resolved = what_each_input_is(Installs, held, said=said, near=near, references=frame)
+    assert resolved.given == {"package": "tomli"}
+    assert resolved.came_from["package"].antecedent == reference
+    assert resolved.came_from["package"].at == held[0].at
+    assert not resolved.unresolved_references
+
+    cases = (
+        None,
+        replace(frame, observations=(*frame.observations, replace(reference, identity="other", value="rich"))),
+        replace(frame, observations=(replace(reference, roots=frozenset({MODEL_ROOT, "record:one"})),)),
+        replace(frame, observations=(replace(reference, outside=True),)),
+        replace(frame, session="other"),
+        replace(frame, principal="other"),
+        replace(frame, admitted_at=5.0),
+        replace(frame, admitted_at=45.0),
+    )
+    for case in cases:
+        unresolved = what_each_input_is(Installs, held, said=said, near=near, references=case)
+        assert unresolved.given == {}
+        assert unresolved.unresolved_references == {"package": held[0]}
+        assert not unresolved.ready  # an explicit but unresolved argument blocks even an optional slot
+
+
+def test_denied_and_unrequested_references_cannot_authorize_an_argument():
+    for said in ("Don't install it.", "I installed it yesterday.", 'Did she say "install it"?'):
+        assert all(not one.reference for one in held_in(said))
