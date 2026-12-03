@@ -17,6 +17,7 @@ class ComponentHealth:
     reason: str = ""
     sampled_at: float | None = None
     valid_until: float | None = None
+    measurement_source: str | None = None
 
     def __post_init__(self) -> None:
         if self.score is None:

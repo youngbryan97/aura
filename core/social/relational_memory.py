@@ -19,6 +19,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from core.governance_context import local_internal_governed_scope
+from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import record_degradation
 from core.runtime.state_ownership import state_root
 
@@ -46,6 +47,10 @@ _VALID_KINDS = {
 _VALID_OPERATIONS = {"persist", "recall", "prompt"}
 #: The source of a record that keeps a person's refusal.
 _REFUSAL = "refusal"
+
+
+def _file_version(stat: os.stat_result) -> tuple[int, int, int, int, int]:
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
 
 def _normalize_agent_id(value: Any) -> str:
@@ -239,6 +244,8 @@ class RelationalMemoryAuthority:
         self._revision = 0
         self._locked_reason = ""
         self._last_persistence_error = ""
+        self._health_source = uuid.uuid4().hex
+        self._verified_store_version: tuple[int, int, int, int, int] | None = None
         self._key = _decode_key(encryption_key)
         if self._key is None:
             # A new key is never minted over an existing store. LIVE 2026-10-06:
@@ -1049,6 +1056,29 @@ class RelationalMemoryAuthority:
         with self._lock:
             return self._save_locked()
 
+    def observe_health(self) -> ComponentHealth:
+        """Report the availability of the authority's authenticated durable store."""
+        with self._lock:
+            score, reason = self._observe_store_locked()
+            return ComponentHealth(score, reason, time.monotonic(), measurement_source=self._health_source)
+
+    def _observe_store_locked(self) -> tuple[float | None, str]:
+        if not self.persistence_available:
+            return 0.0, "encrypted relational storage is locked or its key is unavailable"
+        if self._last_persistence_error:
+            return 0.0, "the latest encrypted write and readback failed"
+        if self._verified_store_version is None:
+            return None, "no encrypted relational store has been verified yet"
+        try:
+            current = _file_version(self.storage_path.stat())
+        except FileNotFoundError:
+            return 0.0, "the last verified encrypted store is missing"
+        except OSError:
+            return None, "the current encrypted store version could not be read"
+        if current != self._verified_store_version:
+            return None, "the encrypted store changed since the last authenticated read"
+        return 1.0, "the authenticated encrypted store is still present"
+
     get_health = status
     get_status = status
 
@@ -1347,11 +1377,13 @@ class RelationalMemoryAuthority:
                     json.dumps(envelope, indent=2, sort_keys=True),
                     source="relational_memory.save",
                 )
-            verified = self._decrypt_envelope(
-                json.loads(self.storage_path.read_text(encoding="utf-8"))
-            )
-            if int(verified.get("revision") or -1) != self._revision:
-                raise RuntimeError("relational memory readback revision mismatch")
+            readback, version = self._read_envelope()
+            verified = self._decrypt_envelope(readback)
+            if verified != json.loads(raw):
+                raise RuntimeError("relational memory readback differed from the persisted snapshot")
+            if _file_version(self.storage_path.stat()) != version:
+                raise RuntimeError("relational memory path changed after readback")
+            self._verified_store_version = version
             self._last_persistence_error = ""
             return True
         except (InvalidTag, OSError, RuntimeError, TypeError, ValueError) as exc:
@@ -1362,6 +1394,16 @@ class RelationalMemoryAuthority:
                 action="kept in-memory relational state after encrypted persistence failed",
             )
             return False
+
+    def _read_envelope(self) -> tuple[dict[str, Any], tuple[int, int, int, int, int]]:
+        with self.storage_path.open("rb") as handle:
+            version = _file_version(os.fstat(handle.fileno()))
+            envelope = json.load(handle)
+            if _file_version(os.fstat(handle.fileno())) != version:
+                raise RuntimeError("encrypted store changed during read")
+        if not isinstance(envelope, dict):
+            raise ValueError("relational memory envelope must be an object")
+        return envelope, version
 
     def _decrypt_envelope(self, envelope: dict[str, Any]) -> dict[str, Any]:
         if self._key is None:
@@ -1384,7 +1426,7 @@ class RelationalMemoryAuthority:
             self._locked_reason = "encrypted_store_key_unavailable"
             return
         try:
-            envelope = json.loads(self.storage_path.read_text(encoding="utf-8"))
+            envelope, version = self._read_envelope()
             stored_key_id = str(envelope.get("key_id") or "")
             current_key_id = hashlib.sha256(self._key).hexdigest()[:16]
             if stored_key_id and stored_key_id != current_key_id:
@@ -1425,6 +1467,7 @@ class RelationalMemoryAuthority:
                 if record.record_id and record.durable
             }
             self._prune_locked(float(self._now()))
+            self._verified_store_version = version
         except (InvalidTag, OSError, RuntimeError, TypeError, ValueError) as exc:
             self._locked_reason = f"encrypted_store_unreadable:{type(exc).__name__}"
             record_degradation(

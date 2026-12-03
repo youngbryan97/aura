@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from core.runtime.base_module import AuraBaseModule
+from core.runtime.component_health import ComponentHealth
 from core.social.relational_memory import (
     RelationalMemoryAuthority,
     get_relational_memory_authority,
@@ -142,3 +143,6 @@ class SocialMemory(AuraBaseModule):  # type: ignore[misc]
         status["module"] = "SocialMemoryAdapter"
         status["canonical_owner"] = "relational_memory"
         return status
+
+    def observe_health(self) -> ComponentHealth:
+        return self.authority.observe_health()

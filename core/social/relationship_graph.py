@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import record_degradation
 from core.social.relational_memory import (
     RelationalMemoryAuthority,
@@ -561,3 +562,6 @@ class RelationshipGraph:
                 "snapshot_namespace": _SNAPSHOT_NAMESPACE,
                 "stores_sentiment_or_trust": False,
             }
+
+    def observe_health(self) -> ComponentHealth:
+        return self._authority.observe_health()

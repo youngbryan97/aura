@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import record_degradation
 from core.social.relational_memory import (
     RelationalMemoryAuthority,
@@ -166,6 +167,9 @@ class SharedGroundBuffer:
             }
         )
         return status
+
+    def observe_health(self) -> ComponentHealth:
+        return self.authority.observe_health()
 
     @staticmethod
     def _entry(record: RelationalMemoryRecord) -> SharedGroundEntry:

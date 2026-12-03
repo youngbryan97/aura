@@ -1363,7 +1363,13 @@ class AutopoiesisEngine:
         now = time.monotonic()
         healths = []
         expiries = []
-        for observation in self._component_observations.copy().values():
+        independent: dict[tuple[bool, str], ComponentHealth] = {}
+        for name, observation in self._component_observations.copy().items():
+            key = (True, observation.measurement_source) if observation.measurement_source else (False, name)
+            existing = independent.get(key)
+            if existing is None or (observation.sampled_at or 0.) > (existing.sampled_at or 0.):
+                independent[key] = observation
+        for observation in independent.values():
             score = observation.current(now=now).score
             if score is not None:
                 healths.append(score)

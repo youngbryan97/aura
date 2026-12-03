@@ -18,6 +18,7 @@ from core.social.relational_memory import (
     LEGACY_UNSCOPED_AGENT,
     RelationalMemoryAuthority,
 )
+from core.social.relationship_graph import RelationshipGraph
 
 
 def _authority(tmp_path, *, now=None, legacy_paths=()):
@@ -28,6 +29,41 @@ def _authority(tmp_path, *, now=None, legacy_paths=()):
         auto_provision_key=False,
         now_fn=now or (lambda: 100.0),
     )
+
+
+def test_health_is_shared_and_derived_from_authenticated_readback(tmp_path):
+    from core.adaptation.autonomous_resilience import IntegrationAuditor
+    from core.cognitive.autopoiesis import AutopoiesisEngine
+
+    authority = _authority(tmp_path)
+    engine = AutopoiesisEngine()
+    engine.register_component("other_owner", lambda: 0.5)
+    parts = {
+        "relational_memory": authority,
+        "social_memory": SocialMemory(authority=authority),
+        "shared_ground": SharedGroundBuffer(authority=authority),
+        "relationship_graph": RelationshipGraph(authority=authority),
+    }
+    for name, part in parts.items():
+        assert part.observe_health().score is None
+        engine.register_component(name, IntegrationAuditor._health_probe_for(part))
+
+    # An empty store at revision zero can be written and authenticated too.
+    assert authority.save()
+    engine._collect_snapshots()
+    engine._recompute_vitality()
+    status = engine.get_status()
+    assert all(status["components"][name] == 1.0 for name in parts)
+    assert status["vitality"] == 0.85
+    assert _authority(tmp_path).observe_health().score == 1.0
+
+    authority.storage_path.write_text("{}", encoding="utf-8")
+    assert authority.observe_health().score is None
+    assert _authority(tmp_path).observe_health().score == 0.0
+    assert authority.save()
+    assert authority.observe_health().score == 1.0
+    authority.storage_path.unlink()
+    assert authority.observe_health().score == 0.0
 
 
 def test_she_keeps_what_she_learns_of_a_person_without_being_given_leave(tmp_path):
