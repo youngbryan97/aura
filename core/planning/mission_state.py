@@ -748,11 +748,13 @@ class MissionState:
                     body,
                     sources=sources,
                 )
-                return {
-                    "success": success,
-                    "result": path,
-                    "artifacts": [path] if success else [],
-                }
+                if not success:
+                    return {
+                        "success": False,
+                        "error": "PDF publication could not be verified",
+                        "artifacts": [],
+                    }
+                return {"success": True, "result": path, "artifacts": [path]}
 
             elif action in ("search_web", "search_and_open"):
                 try:

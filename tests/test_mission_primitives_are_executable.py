@@ -509,3 +509,51 @@ def test_pdf_renders_the_sources_it_is_given(tmp_path):
     assert "Sources" in text
     assert "Orca culture" in text
     assert "https://example.org/b" in text
+
+
+@pytest.mark.asyncio
+async def test_failed_pdf_render_keeps_prior_artifact_out_of_mission_result(tmp_path, monkeypatch):
+    from core.capabilities.document_service import DocumentService
+    from core.container import ServiceContainer
+
+    output = tmp_path / "synthesis.pdf"
+    prior = b"%PDF-1.4\nprevious content\n%%EOF\n"
+    output.write_bytes(prior)
+    document = DocumentService()
+    monkeypatch.setattr(document, "_render_fpdf", lambda *args: b"%PDF-1.4\npartial")
+    monkeypatch.setattr(document, "_render_reportlab", lambda *args: b"plain text")
+    original_get = ServiceContainer.get
+
+    def get_service(name, *args, **kwargs):
+        if name == "document_service":
+            return document
+        return original_get(name, *args, **kwargs)
+
+    monkeypatch.setattr(ServiceContainer, "get", get_service)
+    node = TaskNode(task_id="render", action="create_pdf",
+                    params={"path": str(output), "body": "A revised synthesis."})
+    result = await MissionState.__new__(MissionState)._execute_node(node)
+
+    assert result["success"] is False
+    assert result["artifacts"] == []
+    assert "result" not in result
+    assert output.read_bytes() == prior
+    assert not output.with_suffix(".txt").exists()
+    assert document.observe_health().score is None
+
+
+@pytest.mark.asyncio
+async def test_document_health_requires_exact_published_bytes(tmp_path, monkeypatch):
+    from core.capabilities import document_service
+
+    class IncorrectWriteGateway:
+        async def write_bytes_async(self, path, payload, **kwargs):
+            path.write_bytes(b"x" * len(payload))
+
+    monkeypatch.setattr(document_service, "get_file_write_gateway", IncorrectWriteGateway)
+    document = document_service.DocumentService()
+    output = tmp_path / "record.txt"
+
+    assert await document.create_text(str(output), "expected content") is False
+    assert document.get_status()["created_count"] == 0
+    assert document.observe_health().score is None

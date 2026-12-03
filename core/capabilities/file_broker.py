@@ -19,11 +19,13 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from core.container import ServiceContainer
 from core.governance_context import local_internal_governed_scope
+from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import record_degradation
+from core.runtime.file_observation import FileObservation, observe_regular_file
 from core.runtime.file_write_gateway import get_file_write_gateway
 from core.runtime.subprocess_gateway import get_subprocess_gateway
 
@@ -75,6 +77,7 @@ class SandboxedFileBroker:
         self._max_operations = 200
         self._expanded_roots: List[Path] = []
         self._started = False
+        self._read_health = ComponentHealth(None, "no complete broker file read has been observed yet")
         # Serializes version selection + the rollback journal against
         # concurrent writers/rollbacks.
         self._lock = threading.RLock()
@@ -290,18 +293,18 @@ class SandboxedFileBroker:
             return {"success": False, "error": f"Path not in allowlist: {path}"}
 
         def _read() -> Dict[str, Any]:
-            if not p.exists():
-                return {"success": False, "error": f"File not found: {path}"}
-            size = p.stat().st_size
-            if size > _MAX_READ_BYTES:
-                return {"success": False, "error": f"File exceeds read limit ({size} > {_MAX_READ_BYTES} bytes)"}
-            data = p.read_bytes()[:_MAX_READ_BYTES]
+            data = bytearray()
+            self._observe_file(p, data.extend)
             content = data.decode("utf-8", errors="replace")
             return {"success": True, "content": content, "size": len(data)}
 
         try:
             return await asyncio.to_thread(_read)
+        except FileNotFoundError:
+            return {"success": False, "error": f"File not found: {path}"}
         except _FS_ERRORS as e:
+            if isinstance(e, OSError):
+                self._read_health = ComponentHealth(None, "the latest broker file read could not be verified").at_sample()
             return {"success": False, "error": str(e)}
 
     async def file_exists(self, path: str) -> bool:
@@ -316,19 +319,20 @@ class SandboxedFileBroker:
         if p is None:
             return ""
 
-        def _hash() -> str:
-            if not p.exists() or p.stat().st_size > _MAX_READ_BYTES:
-                return ""
-            h = hashlib.sha256()
-            with open(p, "rb") as fh:
-                while chunk := fh.read(1024 * 1024):
-                    h.update(chunk)
-            return h.hexdigest()
-
         try:
-            return await asyncio.to_thread(_hash)
-        except _FS_ERRORS:
+            observed = await asyncio.to_thread(self._observe_file, p)
+            return observed.sha256
+        except FileNotFoundError:
             return ""
+        except _FS_ERRORS as exc:
+            if isinstance(exc, OSError):
+                self._read_health = ComponentHealth(None, "the latest broker file hash could not be verified").at_sample()
+            return ""
+
+    def _observe_file(self, path: Path, consume: Callable[[bytes], None] | None = None) -> FileObservation:
+        observed = observe_regular_file(path, max_bytes=_MAX_READ_BYTES, consume=consume)
+        self._read_health = ComponentHealth(1.0, "the broker completed a bounded read of a stable file").at_sample()
+        return observed
 
     async def list_dir(self, path: str) -> Dict[str, Any]:
         """List directory contents — allowlist-enforced and entry-bounded."""
@@ -472,6 +476,10 @@ class SandboxedFileBroker:
             "operations": len(self._operations),
             "allowed_roots": [str(r) for r in self._expanded_roots],
         }
+
+    def observe_health(self) -> ComponentHealth:
+        """The last directly observed read of an allowed file, with its sample time."""
+        return self._read_health
 
 
 _instance: Optional[SandboxedFileBroker] = None
