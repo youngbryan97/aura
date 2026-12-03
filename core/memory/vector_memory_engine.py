@@ -1176,11 +1176,14 @@ class MemoryVault:
 
         if self._sqlite_vectors is not None:
             try:
-                rows = self._sqlite_vectors.query(query_vector, limit=n_results)
+                rows = self._sqlite_vectors.query(
+                    query_vector,
+                    limit=n_results,
+                    matches_metadata=lambda metadata: _metadata_matches_where(metadata, where),
+                )
                 return [
                     (row.id, row.content, row.metadata, row.distance)
                     for row in rows
-                    if _metadata_matches_where(row.metadata, where)
                 ]
             except _VECTOR_SQLITE_ERRORS as e:
                 record_degradation("vector_memory_engine", e)

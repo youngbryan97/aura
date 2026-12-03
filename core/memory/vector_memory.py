@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import math
 import queue
 import sqlite3
 import threading
@@ -120,6 +121,7 @@ class VectorMemory:
         from core.utils.core_db import get_core_db
         self.db = get_core_db()
         self._sqlite_vectors = None
+        self._store: list[dict[str, Any]] = []
 
         if _CHROMA_AVAILABLE:
             try:
@@ -156,34 +158,22 @@ class VectorMemory:
                 self.persist_directory / "vectors.sqlite3",
                 collection_name=self.collection_name,
             )
-            self._store = self._load_fallback()
-            logger.info("VectorMemory: Sovereign Fallback Active (records: %d)", len(self._store))
+            self._load_fallback()
 
-    def _load_fallback(self) -> list[dict[str, Any]]:
-        """Load memories from local SQLite BLOB store with legacy JSON migration."""
-        memories: list[dict[str, Any]] = []
-        if self._sqlite_vectors is not None:
-            try:
-                memories = self._sqlite_vectors.list_records()
-            except _SQLITE_FALLBACK_ERRORS as e:
-                record_degradation('vector_memory', e)
-                logger.error("Failed to load fallback vectors from SQLite: %s", e)
-
-        # Phase 8 Migration: Check if legacy JSON file exists
-        if not memories and self.fallback_file.exists():
-            try:
+    def _load_fallback(self) -> None:
+        """Activate the SQLite store and import legacy JSON if it is empty."""
+        try:
+            count = self._sqlite_vectors.count()
+            if not count and self.fallback_file.exists():
                 logger.info("Migrating '%s' memories from JSON to SQLite...", self.collection_name)
                 with open(self.fallback_file, encoding="utf-8") as f:
                     legacy_store = json.load(f)
-                
-                # Bulk insert into binary-vector SQLite storage.
                 self._upsert_fallback_batch(legacy_store)
-                return self._sqlite_vectors.list_records() if self._sqlite_vectors is not None else []
-            except (OSError, json.JSONDecodeError, sqlite3.Error, RuntimeError, TypeError, ValueError) as e:
-                record_degradation('vector_memory', e)
-                logger.error("Failed to migrate legacy memory file: %s", e)
-
-        return memories
+                count = self._sqlite_vectors.count()
+            logger.info("VectorMemory: Sovereign Fallback Active (records: %d)", count)
+        except _SQLITE_FALLBACK_ERRORS as e:
+            record_degradation('vector_memory', e)
+            logger.error("Failed to activate SQLite fallback vectors: %s", e)
 
     def _upsert_fallback_batch(self, memories: list[dict[str, Any]]) -> bool:
         """Persist a batch of entries to SQLite fallback efficiently."""
@@ -353,7 +343,6 @@ class VectorMemory:
             with self._mutation_lock:
                 if not self._upsert_fallback(doc_id, content, meta):
                     return False
-                self._store.append({"id": doc_id, "content": content, "metadata": meta})
             logger.debug("VectorMemory: Saved to fallback: %s...", content[:60])
             return True
         
@@ -381,39 +370,35 @@ class VectorMemory:
             return []
 
         if self._fallback_mode:
-            if self._sqlite_vectors is not None:
-                try:
-                    embedder = AuraEmbeddingFunction()
-                    query_vector = embedder._pseudo_embed(query)
-                    with self._mutation_lock:
-                        results = self._sqlite_vectors.query(query_vector, limit=limit)
-                        if results:
-                            now = time.time()
-                            out = []
-                            for record in results:
-                                metadata = dict(record.metadata)
-                                metadata["last_accessed"] = now
-                                self._sqlite_vectors.upsert(
-                                    record.id,
-                                    record.content,
-                                    embedder._pseudo_embed(record.content),
-                                    metadata=metadata,
-                                )
-                                out.append(
-                                    {
-                                        "id": record.id,
-                                        "content": record.content,
-                                        "metadata": metadata,
-                                        "score": record.score,
-                                        "distance": record.distance,
-                                    }
-                                )
-                            self._store = self._sqlite_vectors.list_records()
-                            return out
-                except _SQLITE_FALLBACK_ERRORS as e:
-                    record_degradation('vector_memory', e)
-                    logger.error("SQLite vector fallback search failed: %s", e)
-            return self._fallback_keyword_search(query, limit)
+            if self._sqlite_vectors is None:
+                return self._fallback_keyword_search(query, limit)
+            try:
+                query_vector = AuraEmbeddingFunction()._pseudo_embed(query)
+                with self._mutation_lock:
+                    results = self._sqlite_vectors.query(query_vector, limit=limit)
+                    now = time.time()
+                    touched = set()
+                    if results:
+                        try:
+                            touched = self._sqlite_vectors.touch_search_results(results, accessed_at=now)
+                        except _SQLITE_FALLBACK_ERRORS as e:
+                            record_degradation('vector_memory', e)
+                            logger.warning("SQLite vector access update failed: %s", e)
+                return [
+                    {
+                        "id": record.id,
+                        "content": record.content,
+                        "metadata": {**record.metadata, "last_accessed": now} if record.id in touched
+                        else record.metadata,
+                        "score": record.score,
+                        "distance": record.distance,
+                    }
+                    for record in results
+                ]
+            except _SQLITE_FALLBACK_ERRORS as e:
+                record_degradation('vector_memory', e)
+                logger.error("SQLite vector fallback search failed: %s", e)
+                return []
 
         try:
             # --- Pillar 4: Emotional Salience (Re-ranking) ---
@@ -478,7 +463,7 @@ class VectorMemory:
             
             # --- Update last_accessed for the top results ---
             top_ids = [r["id"] for r in scored_results[:limit]]
-            if not self._fallback_mode and top_ids:
+            if top_ids:
                 try:
                     # ChromaDB doesn't allow bulk metadata update by ID in the same way as SQL
                     # We have to fetch and update or use a loop for small sets
@@ -491,13 +476,6 @@ class VectorMemory:
                 except (RuntimeError, AttributeError, TypeError, ValueError) as e:
                     record_degradation('vector_memory', e)
                     logger.debug("Failed to update last_accessed: %s", e)
-            elif self._fallback_mode:
-                with self._mutation_lock:
-                    for tid in top_ids:
-                        for m in self._store:
-                            if m["id"] == tid:
-                                m["metadata"]["last_accessed"] = time.time()
-                                self._upsert_fallback(m["id"], m["content"], m["metadata"])
 
             return scored_results[:limit]
 
@@ -573,11 +551,16 @@ class VectorMemory:
             rule that drifts between them means memories that survive in one
             configuration and vanish in another.
             """
-            last_access = meta.get("last_accessed", meta.get("timestamp", 0)) or 0
-            valence = meta.get("valence", 0.0) or 0.0
-            age = now - float(last_access)
-            return (age > expiry_seconds and float(valence) < min_salience) or (
-                age > neutral_expiry_seconds and float(valence) <= 0.05
+            try:
+                last_access = float(meta.get("last_accessed", meta.get("timestamp", 0)) or 0)
+                valence = float(meta.get("valence", 0.0) or 0.0)
+            except (TypeError, ValueError, OverflowError):
+                return False
+            if not math.isfinite(last_access) or not math.isfinite(valence):
+                return False
+            age = now - last_access
+            return (age > expiry_seconds and valence < min_salience) or (
+                age > neutral_expiry_seconds and valence <= 0.05
             )
 
         if self._fallback_mode:
@@ -596,18 +579,7 @@ class VectorMemory:
                     return before - len(self._store)
             try:
                 with self._mutation_lock:
-                    rows = list(self._sqlite_vectors.iter_records())
-                    expected_revisions: dict[str, float] = {}
-                    for row in rows:
-                        if _is_stale(dict(row.get("metadata") or {})):
-                            expected_revisions[str(row["id"])] = float(row["updated_at"])
-                    if expected_revisions:
-                        self._sqlite_vectors.delete_records_atomic(
-                            record_ids=expected_revisions,
-                            expected_updated_at=expected_revisions,
-                        )
-                    self._store = self._sqlite_vectors.list_records()
-                return len(expected_revisions)
+                    return self._sqlite_vectors.prune_where(_is_stale)
             except _SQLITE_FALLBACK_ERRORS as e:
                 record_degradation('vector_memory', e)
                 logger.error("SQLite vector fallback prune failed: %s", e)
@@ -622,13 +594,7 @@ class VectorMemory:
                 metas = results.get("metadatas", [])
 
                 for _id, meta in zip(ids, metas, strict=False):
-                    last_access = meta.get("last_accessed", meta.get("timestamp", 0))
-                    valence = meta.get("valence", 0.0)
-
-                    if (
-                        ((now - last_access > expiry_seconds) and (valence < min_salience))
-                        or ((now - last_access > neutral_expiry_seconds) and (valence <= 0.05))
-                    ):
+                    if _is_stale(meta or {}):
                         ids_to_prune.append(_id)
 
                 if ids_to_prune:

@@ -752,19 +752,6 @@ class MemoryConsolidator:
         )
         if result.get("deleted") != len(losers):
             raise RuntimeError("sqlite_merge_postcondition_failed")
-        store = getattr(self.vector_memory, "_store", None)
-        if isinstance(store, list):
-            try:
-                self.vector_memory._store = self.vector_memory._sqlite_vectors.list_records(
-                    collection=self._collection_name()
-                )
-            except _STORAGE_ERRORS as exc:
-                record_degradation(
-                    "memory_management",
-                    exc,
-                    action="durable SQLite merge committed; in-memory cache refresh deferred",
-                )
-                logger.warning("SQLite memory cache refresh failed after commit: %s", exc)
 
     def _commit_chroma(
         self,

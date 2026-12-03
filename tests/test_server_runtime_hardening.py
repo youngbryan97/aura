@@ -3243,11 +3243,7 @@ def test_vector_memory_prunes_stale_neutral_entries_after_hard_expiry(monkeypatc
     memory.db = SimpleNamespace(get_connection=lambda: _FakeConn())
 
     now = time.time()
-    # Written through the store the implementation actually reads. This used
-    # to assign `memory._store` directly, which stopped being the store when
-    # the fallback became sqlite-backed — `_store` is now a cache the prune
-    # REBUILDS from sqlite, so the fixture was invisible to the code under
-    # test and the assertion was measuring an empty database.
+    # Exercise the same durable store used for lookup and pruning.
     for doc_id, age_days in (("stale-neutral", 46), ("recent-neutral", 5)):
         assert memory._upsert_fallback(
             doc_id,
@@ -3267,7 +3263,7 @@ def test_vector_memory_prunes_stale_neutral_entries_after_hard_expiry(monkeypatc
     pruned = memory.prune_low_salience(threshold_days=30, min_salience=-0.2)
 
     assert pruned == 1
-    assert [item["id"] for item in memory._store] == ["recent-neutral"]
+    assert [item["id"] for item in memory._sqlite_vectors.list_records()] == ["recent-neutral"]
 
 
 def test_health_check_requires_runtime_contract_for_async_server_mode_without_thread():

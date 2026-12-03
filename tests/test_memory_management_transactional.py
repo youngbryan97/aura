@@ -522,6 +522,44 @@ def test_fallback_add_does_not_expose_memory_when_persistence_fails(monkeypatch,
         memory.close()
 
 
+def test_sqlite_lookup_limits_matching_rows_and_does_not_rewrite_embeddings(tmp_path):
+    store = SQLiteVectorStore(tmp_path / "vectors.sqlite3")
+    store.upsert("other", "best overall", [1.0, 0.0], metadata={"scope": "other"})
+    store.upsert("mine", "best in scope", [0.7, 0.3], metadata={"scope": "mine"})
+    store.upsert("older", "older tie", [0.7, 0.3], metadata={"scope": "mine", "timestamp": 1.0})
+    matches = store.query(
+        [1.0, 0.0], limit=1, matches_metadata=lambda meta: meta["scope"] == "mine",
+    )
+    before = {record["id"]: record for record in store.iter_records()}
+
+    assert [match.id for match in matches] == ["mine"]
+    assert store.touch_search_results(matches, accessed_at=10.0) == {"mine"}
+    assert store.touch_search_results(matches, accessed_at=11.0) == set()
+    after = {record["id"]: record for record in store.iter_records()}
+    assert after["mine"]["metadata"]["last_accessed"] == 10.0
+    assert after["mine"]["embedding"] == before["mine"]["embedding"]
+    assert after["mine"]["timestamp"] == before["mine"]["timestamp"]
+    assert after["other"] == before["other"]
+
+
+def test_sqlite_metadata_prune_pages_and_rolls_back_across_a_collection(tmp_path):
+    store = SQLiteVectorStore(tmp_path / "vectors.sqlite3")
+    store.upsert_many((str(i), "", [1.0], {"prune": i % 2 == 0, "index": i}) for i in range(8))
+    store.upsert("outside", "", [1.0], metadata={"prune": True}, collection="other")
+
+    def interrupted(meta):
+        if meta["index"] == 4:
+            raise RuntimeError("predicate interrupted")
+        return meta["prune"]
+
+    with pytest.raises(RuntimeError, match="predicate interrupted"):
+        store.prune_where(interrupted, batch_size=2)
+    assert store.count() == 8
+    assert store.prune_where(lambda meta: meta["prune"], batch_size=2) == 4
+    assert {record["id"] for record in store.iter_records()} == {"1", "3", "5", "7"}
+    assert store.count(collection="other") == 1
+
+
 def test_chroma_prune_holds_mutation_lease_through_selection_and_delete():
     from core.memory.vector_memory import VectorMemory
 

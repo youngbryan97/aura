@@ -7,11 +7,12 @@ migration.
 """
 from __future__ import annotations
 
+import heapq
 import json
 import logging
 import sqlite3
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,7 @@ class VectorRecord:
     metadata: dict[str, Any]
     score: float
     distance: float
+    updated_at: float = 0.0
 
 
 class SQLiteVectorStore:
@@ -252,35 +254,104 @@ class SQLiteVectorStore:
         limit: int = 5,
         collection: str | None = None,
         min_score: float = -1.0,
+        matches_metadata: Callable[[dict[str, Any]], bool] | None = None,
     ) -> list[VectorRecord]:
+        limit = max(0, int(limit))
+        if not limit:
+            return []
         query = self._as_float32(embedding)
         q_norm = float(np.linalg.norm(query))
         if q_norm <= 1e-12:
             return []
 
-        scored: list[VectorRecord] = []
-        for row in self.iter_records(collection=collection):
-            if int(row["dim"]) != int(query.size):
-                continue
-            vector = np.frombuffer(row["embedding"], dtype=np.float32)
-            denom = q_norm * float(np.linalg.norm(vector))
-            if denom <= 1e-12:
-                continue
-            score = float(np.dot(query, vector) / denom)
-            if score < min_score:
-                continue
-            scored.append(
-                VectorRecord(
-                    id=str(row["id"]),
-                    content=str(row["content"]),
-                    metadata=dict(row["metadata"] or {}),
-                    score=score,
-                    distance=1.0 - score,
-                )
-            )
+        def scored_records() -> Iterator[VectorRecord]:
+            for row in self.iter_records(collection=collection):
+                metadata = row["metadata"]
+                if row["dim"] != query.size:
+                    continue
+                if matches_metadata is not None and not matches_metadata(metadata):
+                    continue
+                vector = np.frombuffer(row["embedding"], dtype=np.float32)
+                if vector.size != query.size:
+                    continue
+                denom = q_norm * float(np.linalg.norm(vector))
+                if denom <= 1e-12:
+                    continue
+                score = float(np.dot(query, vector) / denom)
+                if np.isfinite(score) and score >= min_score:
+                    yield VectorRecord(
+                        id=row["id"],
+                        content=row["content"],
+                        metadata=metadata,
+                        score=score,
+                        distance=1.0 - score,
+                        updated_at=row["updated_at"],
+                    )
 
-        scored.sort(key=lambda item: item.score, reverse=True)
-        return scored[: max(0, int(limit))]
+        return heapq.nlargest(limit, scored_records(), key=lambda item: item.score)
+
+    def touch_search_results(
+        self, records: Iterable[VectorRecord], *, accessed_at: float,
+    ) -> set[str]:
+        """Refresh access on the exact versions read by a search."""
+        conn = self._connect()
+        updated: set[str] = set()
+        try:
+            with conn:
+                for record in records:
+                    metadata = {**record.metadata, "last_accessed": accessed_at}
+                    if conn.execute(
+                        """
+                        UPDATE vector_records SET metadata = ?, updated_at = ?
+                        WHERE collection = ? AND id = ? AND updated_at = ?
+                        """,
+                        (self._metadata_json(metadata), accessed_at, self.collection_name,
+                         record.id, record.updated_at),
+                    ).rowcount == 1:
+                        updated.add(record.id)
+            return updated
+        finally:
+            conn.close()
+
+    def prune_where(
+        self, matches_metadata: Callable[[dict[str, Any]], bool], *, batch_size: int = 256,
+    ) -> int:
+        """Delete matching metadata rows in one transaction with bounded reads."""
+        if batch_size < 1:
+            raise ValueError("prune batch size must be positive")
+        conn = self._connect()
+        removed = 0
+        try:
+            with conn:
+                conn.execute("BEGIN IMMEDIATE")
+                # Use keyset pagination because deleting shifts offset-based pages.
+                last_rowid = None
+                while True:
+                    if last_rowid is None:
+                        rows = conn.execute(
+                            """
+                            SELECT rowid, metadata FROM vector_records
+                            WHERE collection = ? ORDER BY rowid LIMIT ?
+                            """,
+                            (self.collection_name, batch_size),
+                        ).fetchall()
+                    else:
+                        rows = conn.execute(
+                            """
+                            SELECT rowid, metadata FROM vector_records
+                            WHERE collection = ? AND rowid > ? ORDER BY rowid LIMIT ?
+                            """,
+                            (self.collection_name, last_rowid, batch_size),
+                        ).fetchall()
+                    if not rows:
+                        return removed
+                    last_rowid = rows[-1]["rowid"]
+                    removed += conn.executemany(
+                        "DELETE FROM vector_records WHERE rowid = ?",
+                        ((row["rowid"],) for row in rows if matches_metadata(_safe_json(row["metadata"]))),
+                    ).rowcount
+        finally:
+            conn.close()
 
     def clear(self, *, collection: str | None = None) -> None:
         coll = collection or self.collection_name
