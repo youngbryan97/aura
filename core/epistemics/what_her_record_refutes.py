@@ -51,7 +51,7 @@ from core.runtime.lockdep import checked_lock
 
 logger = logging.getLogger("Aura.WhatHerRecordRefutes")
 
-__all__ = ["READER", "RecordLine", "Refuted", "lines_of_the_turn", "sentences_her_record_refutes",
+__all__ = ["READER", "RecordLine", "Refuted", "entailment_logit_margins", "lines_of_the_turn", "sentences_her_record_refutes",
            "sentences_these_calls_refute", "what_her_record_refutes"]
 
 #: The inference model, by its Hugging Face name.
@@ -181,6 +181,22 @@ def _effect_in_words(action: str) -> str:
     return str(getattr(spec, "claim_description", "") or "")
 
 
+def _paired_logits(model: Any, tokenizer: Any, device: str, premise: str, hypotheses: list[str]) -> Any:
+    """Keep a Metal pair's reading independent of other pairs' padding."""
+    import torch
+
+    with torch.inference_mode():
+        if device == "mps":
+            return torch.cat([
+                model(**tokenizer(premise, hypothesis, return_tensors="pt",
+                                  truncation="only_first").to(device)).logits.float().cpu()
+                for hypothesis in hypotheses
+            ])
+        pairs = tokenizer([premise] * len(hypotheses), hypotheses, return_tensors="pt",
+                          padding=True, truncation="only_first").to(device)
+        return model(**pairs).logits.float().cpu()
+
+
 def _reader() -> Callable[[str, str], str] | None:
     """A reading of (premise, hypothesis) as "entailment", "neutral" or "contradiction"; None without the model."""
     with _LOCK:
@@ -212,13 +228,16 @@ def _reader() -> Callable[[str, str], str] | None:
                 yes, no = (next(at for at, name in labels.items() if name == one) for one in ("entailment", "contradiction"))
 
                 def bears(premise: str, hypotheses: list[str]) -> list[float]:
-                    pairs = tokenizer([premise] * len(hypotheses), hypotheses, return_tensors="pt", padding=True,
-                                      truncation="only_first").to(device)
-                    with torch.no_grad():
-                        chances = torch.softmax(model(**pairs).logits.float(), dim=-1).cpu()
+                    chances = torch.softmax(_paired_logits(model, tokenizer, device, premise, hypotheses), dim=-1)
                     return [float(row[yes] - row[no]) for row in chances]
 
+                def margins(premise: str, hypotheses: list[str]) -> list[float]:
+                    logits = _paired_logits(model, tokenizer, device, premise, hypotheses)
+                    competitors = [index for index in labels if index != yes]
+                    return (logits[:, yes] - logits[:, competitors].amax(dim=-1)).tolist()
+
                 _LOADED["bears"] = bears
+                _LOADED["margins"] = margins
             else:
                 logger.info("the record is not read: %s names no entailment (%s)", READER, sorted(labels.values()))
         except Exception as exc:  # noqa: BLE001 - an absent reader is a reading of nothing
@@ -247,6 +266,15 @@ def how_far_each_follows(premise: str, hypotheses: list[str]) -> list[float] | N
     with _LOCK:
         bears = _LOADED.get("bears")
     return bears(str(premise), [str(one) for one in hypotheses]) if bears is not None else None
+
+
+def entailment_logit_margins(premise: str, hypotheses: list[str]) -> list[float] | None:
+    """Return raw entailment minus the strongest competing label, for offline calibration."""
+    if not premise.strip() or not hypotheses or _reader() is None:
+        return None
+    with _LOCK:
+        margins = _LOADED.get("margins")
+    return margins(premise, hypotheses) if margins is not None else None
 
 
 def _admitted() -> bool:
@@ -294,6 +322,7 @@ def _give_back(reason: str) -> None:
         if reason != "no_reader":
             _LOADED.pop("read", None)
             _LOADED.pop("bears", None)
+            _LOADED.pop("margins", None)
         lease = _LOADED.pop("lease", None)
     release = getattr(lease, "release", None)
     if callable(release):

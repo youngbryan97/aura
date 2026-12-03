@@ -11,6 +11,8 @@ reads the turns measured on 19 November with the real reader, and owns the regis
 from __future__ import annotations
 
 import asyncio
+import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -26,6 +28,71 @@ NOTIFY = "Could you put up a desktop notification that says time to stretch?"
 SENT = "I've sent a desktop notification reminding you to stretch."
 TRIED = "I tried to push a desktop notification for you, but it didn't go through."
 STORY = "He made a hula hoop out of human skin and bones."
+_LOAD_READER = refutes._reader
+
+
+def test_metal_nli_pairs_do_not_share_a_padded_batch():
+    import torch
+
+    class Batch(dict):
+        def to(self, _device):
+            return self
+
+    seen = []
+
+    def tokenize(premise, hypothesis, **kwargs):
+        seen.append((premise, hypothesis, kwargs.get("padding", False)))
+        return Batch(logits=[[float(len(hypothesis)), 0.0]])
+
+    def model(logits):
+        return SimpleNamespace(logits=torch.tensor(logits))
+
+    result = refutes._paired_logits(model, tokenize, "mps", "One request", ["short", "longer hypothesis"])
+    assert seen == [("One request", "short", False), ("One request", "longer hypothesis", False)]
+    assert result.tolist() == [[5.0, 0.0], [17.0, 0.0]]
+
+
+def test_raw_entailment_reader_keeps_the_neutral_competitor_and_full_margin(monkeypatch):
+    import torch
+
+    class Model:
+        config = SimpleNamespace(id2label={0: "entailment", 1: "neutral", 2: "contradiction"})
+
+        def eval(self):
+            return self
+
+        def to(self, _device):
+            return self
+
+        def __call__(self, **_pairs):
+            return SimpleNamespace(logits=torch.tensor([[8.5, 1.0, 0.0], [4.7, 5.7, -4.0]]))
+
+    class Batch(dict):
+        def to(self, _device):
+            return self
+
+    class Tokenizer:
+        def __call__(self, *_args, **_kwargs):
+            return Batch()
+
+    model = Model()
+
+    def unexpected_degradation(_service, error, **_kwargs):
+        raise AssertionError("the stand-in inference reader should load") from error
+
+    monkeypatch.setattr(refutes, "_reader", _LOAD_READER)
+    monkeypatch.setattr(refutes, "record_degradation", unexpected_degradation)
+    monkeypatch.setattr(refutes, "_LOADED", {})
+    monkeypatch.setattr(refutes, "_admitted", lambda: True)
+    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: False)
+    monkeypatch.setitem(sys.modules, "transformers", SimpleNamespace(
+        AutoModelForSequenceClassification=SimpleNamespace(from_pretrained=lambda *_a, **_k: model),
+        AutoTokenizer=SimpleNamespace(from_pretrained=lambda *_a, **_k: Tokenizer()),
+    ))
+    raw = refutes.entailment_logit_margins("One request", ["supported", "ambiguous"])
+    assert raw == pytest.approx([7.5, -1.0])
+    legacy = refutes.how_far_each_follows("One request", ["supported", "ambiguous"])
+    assert legacy is not None and 0 < legacy[1] < legacy[0] <= 1
 
 
 class _Reader:
