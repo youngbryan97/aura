@@ -560,14 +560,19 @@ def _could_be(one: Held, info: Any, kind: ArgumentType | None = None) -> tuple[b
 
     takes = Annotated[(info.annotation, *info.metadata)] if info.metadata else info.annotation
     kinds = set(get_args(info.annotation)) | {info.annotation}
-    if bool in kinds or one.reference:
+    if one.reference:
         return False, None
     if one.sort == "number" and not kinds & {int, float}:
         return False, None
     if not _has_the_semantic_type(one, kind):
         return False, None
     try:
-        return True, TypeAdapter(takes).validate_python(one.value)
+        value = TypeAdapter(takes).validate_python(one.value)
+        # Boolean observations carry polarity in their native type. Neither
+        # the spelling of a phrase nor a numeric value supplies that fact.
+        if (type(value) is bool) != (type(one.value) is bool):
+            return False, None
+        return True, value
     # not a failure: it is not what this input takes.
     except (ValidationError, TypeError, ValueError):
         return False, None

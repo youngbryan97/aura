@@ -543,6 +543,44 @@ def test_what_an_ability_gave_can_be_what_another_needs() -> None:
     assert got.given == {"what": "/tmp/tides.csv"} and got.came_from["what"].source == "web_search.saved_at"
 
 
+@pytest.mark.parametrize("observed", [False, True])
+def test_native_boolean_observations_keep_their_type_and_provenance(observed) -> None:
+    class Monitoring(BaseModel):
+        enabled: bool
+
+    class Inventory(BaseModel):
+        count: int
+
+    class Reading(BaseModel):
+        value: bool | int
+
+    near = _nearness({(" ", ""): 5.0})
+    observed_state = found({"enabled": observed}, "read_instrument_state", outside=False)
+
+    for form, name in ((Monitoring, "enabled"), (Reading, "value")):
+        report = what_each_input_is(form, observed_state, near=near)
+        assert report.given[name] is observed
+        assert report.came_from[name] == observed_state[0]
+    assert what_each_input_is(Inventory, observed_state, near=near).open
+    assert what_each_input_is(Monitoring, [replace(observed_state[0], outside=True)], near=near).open
+
+
+def test_boolean_field_cannot_take_coerced_text_or_a_number_from_a_typed_union() -> None:
+    class Monitoring(BaseModel):
+        enabled: bool
+
+    class Reading(BaseModel):
+        value: bool | int
+
+    near = _nearness({(" ", ""): 5.0})
+    measured_number = found({"samples": 1}, "read_instrument_state", outside=False)
+    assert what_each_input_is(Monitoring, measured_number, near=near).open
+    binding = what_each_input_is(Reading, measured_number, near=near)
+    assert type(binding.given["value"]) is int and binding.given["value"] == 1
+    text = found({"setting": "false"}, "read_instrument_state", outside=False)
+    assert what_each_input_is(Reading, text, near=near).open
+
+
 def test_what_is_written_is_taken_exactly_as_it_was_and_once() -> None:
     def written(said: str) -> dict[str, str]:
         return {one.sort: one.value for one in held_in(said) if one.sort != "words"}
