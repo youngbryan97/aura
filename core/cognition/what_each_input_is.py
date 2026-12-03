@@ -53,10 +53,12 @@ import time
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 from typing import Annotated, Any, Literal, get_args, get_origin
 
 import numpy as np
 
+from core.engineering.units import QuantityInput, UnitMagnitude
 from core.language.english_grammar import parse
 from core.learning.semantic_argument_optimization import ArgumentOptimizationIncompleteError
 from core.language.named_paths import trim_sentence_punctuation
@@ -156,6 +158,7 @@ class Held:
     #: The grammar supplied a singular reference. Its words are never a value.
     reference: bool = False
     antecedent: ReferenceObservation | None = None
+    measure: UnitMagnitude | None = None
 
 
 @dataclass(frozen=True)
@@ -385,6 +388,22 @@ def _read_on(token: Any) -> list[Any]:
     return [*words, *more] if more else []
 
 
+def _written_measure(number: str, token: Any) -> tuple[UnitMagnitude | None, int]:
+    """Find a complete adjacent unit on the parsed magnitude's source span."""
+    if token.i + 1 >= len(token.doc):
+        return None, 0
+    unit = token.doc[token.i + 1]
+    if unit.pos_ not in {"NOUN", "PROPN", "ADJ", "SYM", "X"}:
+        return None, 0
+    value = Fraction(Decimal(number))
+    for symbol in dict.fromkeys((unit.text, unit.lemma_)):
+        try:
+            return UnitMagnitude(value, symbol), unit.idx + len(unit.text)
+        except (KeyError, ValueError, OverflowError):
+            continue
+    return None, 0
+
+
 def held_in(said: str, source: str = "what was said", *, outside: bool = False) -> list[Held]:
     """What is in ``said`` that an input could be. ``outside`` is that the words are from outside."""
     return [replace(one, outside=outside) for one in _held_in(said, source)]
@@ -429,7 +448,12 @@ def _held_in(said: str, source: str) -> list[Held]:
                           for part in parts_of(token, ""))
         else:
             parts = parts_of(token, sort, _named_by(token))
-        out.append(Held(value, sort, parts[0], source, (start, end), parts[1]))
+        measure = None
+        if sort == "number" and token.text == value:
+            measure, unit_end = _written_measure(value, token)
+            if measure is not None:
+                end = _back(written, unit_end - ahead)
+        out.append(Held(value, sort, parts[0], source, (start, end), parts[1], measure=measure))
 
     for token in doc:
         if token.idx in begins:
@@ -490,7 +514,7 @@ def _set_of(takes: Any) -> list[Any]:
     return _set_of(parts[0]) if get_origin(takes) is not Literal and len(parts) == 1 and len(get_args(takes)) == 2 else []
 
 
-def _semantic_type(info: Any) -> ArgumentType | None:
+def _argument_metadata(info: Any) -> tuple[Any, ...]:
     metadata = tuple(info.metadata)
     annotation = info.annotation
     alternatives = get_args(annotation)
@@ -498,7 +522,11 @@ def _semantic_type(info: Any) -> ArgumentType | None:
         annotation = next(part for part in alternatives if part is not type(None))
     if get_origin(annotation) is Annotated:
         metadata += get_args(annotation)[1:]
-    kinds = {item for item in metadata if isinstance(item, ArgumentType)}
+    return metadata
+
+
+def _semantic_type(info: Any) -> ArgumentType | None:
+    kinds = {item for item in _argument_metadata(info) if isinstance(item, ArgumentType)}
     return next(iter(kinds)) if len(kinds) == 1 else None
 
 
@@ -569,6 +597,19 @@ def _could_be(one: Held, info: Any, kind: ArgumentType | None = None) -> tuple[b
         return False, None
     observed = one.value
     try:
+        unit = next((item for item in _argument_metadata(info) if isinstance(item, QuantityInput)), None)
+        if one.measure is not None:
+            if unit is None:
+                return False, None
+            value = unit.value_of(one.measure)
+            if value.denominator == 1:
+                observed = value.numerator
+            elif float in kinds:
+                observed = float(value)
+                if observed == 0.0:
+                    return False, None
+            else:
+                return False, None
         if one.sort == "number" and isinstance(observed, str):
             if one.at is None:
                 return False, None
@@ -809,12 +850,15 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
 
     names = [name for name, info in fields.items() if not _set_of(info.annotation)]
     types = {name: _semantic_type(fields[name]) for name in names}
+    quantity_slots = {name for name in names if any(isinstance(entry, QuantityInput)
+                      for entry in _argument_metadata(fields[name]))}
     for_what = {name: ". ".join(filter(None, (name.replace("_", " "), str(fields[name].description or "")))) for name in names}
     worth = np.full((len(has), len(names)), _NEVER)
     as_taken: dict[tuple[int, int], Any] = {}
     reference_sources: dict[tuple[int, int], Held] = {}
     deferred: set[tuple[int, int]] = set()
     unbound = object()
+    incompatible_quantities: list[tuple[Held, str]] = []
     observations = {kind: references.resolve(kind, finds_out=finds_out)
                     for kind in set(types.values()) if kind is not None} if references else {}
     # One thing quoted, and one input for her own words: what it could be is settled by both being the only ones of
@@ -825,7 +869,7 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
         could: dict[str, Any] = {}
         for column, name in enumerate(names):
             kind = types[name]
-            if one.asks and (not finds_out or kind is not None) and name not in hers:
+            if one.asks and (not finds_out or kind is not None or name in quantity_slots) and name not in hers:
                 if isinstance(one.value, str) and one.value.strip():
                     could[name] = one.value
                     deferred.add((row, column))
@@ -846,6 +890,8 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
                 compatible, value = _could_be(one, fields[name], kind)
                 if compatible:
                     could[name] = value
+                elif one.measure is not None and name in quantity_slots:
+                    incompatible_quantities.append((one, name))
         # What is for her own words is somebody's only where they say it in so many words.
         could = {name: value for name, value in could.items() if name not in hers or one.sort == "quoted words"}
         fits = near(one.part, {name: for_what[name] for name in could}) if could else {}
@@ -921,6 +967,10 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
                     why.setdefault(name, "which argument the question would answer is unresolved")
                 given.pop(name, None)
                 came_from.pop(name, None)
+
+    for one, name in incompatible_quantities:
+        if name not in given and name not in why and near(one.part, {name: for_what[name]}).get(name, -np.inf) > FITS:
+            why[name] = ambiguous[name] = "the observed quantity does not fit the input's unit or limits"
 
     requested = (given.keys() | ambiguous.keys() | to_find_out.keys() | unresolved_references.keys()).intersection(names)
     selectors = {rule.selector for info in fields.values() for rule in info.metadata if isinstance(rule, OperationField)}

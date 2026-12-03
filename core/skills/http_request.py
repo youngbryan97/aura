@@ -30,6 +30,7 @@ from urllib.parse import urlencode, urlparse, urlsplit, urlunsplit
 
 from pydantic import Field, ValidationError, model_validator
 
+from core.engineering.units import QuantityInput
 from core.runtime.argument_types import OperationField, OperationInput, WebAddress
 from core.runtime.errors import record_degradation
 from core.runtime.public_http_transport import request_public_http
@@ -74,7 +75,7 @@ class HttpRequestInput(OperationInput):
     json_body: Annotated[dict[str, Any] | list[Any] | None, OperationField("method", frozenset(WRITE_METHODS))] = Field(
         None, description="JSON request body, for methods that take one."
     )
-    timeout_seconds: float | None = Field(
+    timeout_seconds: Annotated[float | None, QuantityInput("s")] = Field(
         None, description=f"Seconds to wait, up to {MAX_TIMEOUT_SECONDS}."
     )
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import pytest
 from pydantic import BaseModel, Field
@@ -19,6 +19,67 @@ from tools.measure_what_each_input_is import EXACT, SHORT, WRONG, binding_stages
 from tools.what_her_model_is_asked_for import asks_in
 
 pytestmark = pytest.mark.unit
+
+
+def test_a_measurement_binds_in_the_schema_unit_with_the_full_source_span():
+    from core.skills.http_request import HttpRequestInput
+
+    said = "Get https://example.org/report with a 1500 ms timeout"
+    held = held_in(said)
+    near = lambda _part, fields: {name: 6.0 for name in fields if name in {"url", "timeout_seconds"}}
+    bound = what_each_input_is(HttpRequestInput, held, said=said, near=near)
+
+    assert bound.ready
+    assert bound.given == {"url": "https://example.org/report", "method": "GET", "timeout_seconds": 1.5}
+    assert said[slice(*bound.came_from["timeout_seconds"].at)] == "1500 ms"
+
+
+def test_numeric_schema_units_constrain_roles_before_similarity():
+    from core.engineering.units import QuantityInput
+
+    class Exposure(BaseModel):
+        aperture: Annotated[float, QuantityInput("mm")]
+        duration: Annotated[float, QuantityInput("s")]
+        attempts: int | None = None
+
+    said = "Use 2 cm and wait 5 seconds"
+    held = held_in(said)
+    available = []
+
+    def read(part, fields):
+        available.append(tuple(fields))
+        return {name: 6.0 for name in fields if name in {"aperture", "duration"}}
+
+    bound = what_each_input_is(Exposure, held, said=said, near=read)
+
+    assert bound.given == {"aperture": 20.0, "duration": 5.0}
+    assert available.count(("aperture",)) == 1
+    assert available.count(("duration",)) == 1
+
+
+def test_unit_conversion_does_not_round_an_integer_through_a_float():
+    from core.engineering.units import QuantityInput
+
+    class Sampling(BaseModel):
+        cycle_milliseconds: Annotated[int, QuantityInput("ms")]
+
+    said = "Set the cycle to 9007199254740993 seconds"
+    result = what_each_input_is(Sampling, held_in(said), said=said,
+                               near=lambda _part, fields: dict.fromkeys(fields, 6.0))
+
+    assert result.given == {"cycle_milliseconds": 9007199254740993000}
+
+
+def test_wrong_dimension_cannot_disappear_into_a_timeout_default():
+    from core.skills.http_request import HttpRequestInput
+
+    said = "Get https://example.org/report with a 20 cm timeout"
+    near = lambda _part, fields: {name: 6.0 for name in fields if name in {"url", "timeout_seconds"}}
+    bound = what_each_input_is(HttpRequestInput, held_in(said), said=said, near=near)
+
+    assert "timeout_seconds" not in bound.given
+    assert bound.open["timeout_seconds"] == "the observed quantity does not fit the input's unit or limits"
+    assert not bound.ready
 
 
 def test_exact_binding_measure_does_not_fold_paths_quotes_or_value_types():

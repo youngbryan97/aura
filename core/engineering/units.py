@@ -31,6 +31,8 @@ __all__ = [
     "DimensionError",
     "Dimension",
     "Quantity",
+    "QuantityInput",
+    "UnitMagnitude",
     "Q",
     "parse_quantity",
     "dimension_of",
@@ -701,6 +703,39 @@ def parse_quantity(text: str) -> Quantity:
     unit = unit.replace("°C", "degC").replace("°F", "degF").replace("°", "deg")
     unit = unit.replace("Ω", "ohm").replace("Ω", "ohm")
     return Quantity.of(float(match.group("value")), unit)
+
+
+@dataclass(frozen=True, slots=True)
+class UnitMagnitude:
+    """An exact written magnitude with one complete unit symbol."""
+
+    value: Fraction
+    unit: str
+
+    def __post_init__(self) -> None:
+        if not self.unit:
+            raise ValueError("a written quantity needs a unit")
+        _resolve_symbol(self.unit)
+
+
+@dataclass(frozen=True, slots=True)
+class QuantityInput:
+    """The unit a numeric interface uses to receive a physical quantity."""
+
+    unit: str
+
+    def __post_init__(self) -> None:
+        _resolve_symbol(self.unit)
+
+    def value_of(self, quantity: UnitMagnitude) -> Fraction:
+        factor, dimension, offset = _resolve_symbol(quantity.unit)
+        to_factor, to_dimension, to_offset = _resolve_symbol(self.unit)
+        if dimension != to_dimension:
+            raise DimensionError("the observed unit measures a different dimension")
+        # Registry conversions already have finite precision. Preserve that
+        # precision and the exact input magnitude until the schema casts it.
+        return (quantity.value * Fraction(str(factor)) + Fraction(str(offset)) -
+                Fraction(str(to_offset))) / Fraction(str(to_factor))
 
 
 def Q(value: Any, unit: str = "") -> Quantity:  # noqa: N802 - a unit constructor
