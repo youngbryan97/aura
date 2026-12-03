@@ -69,6 +69,24 @@ def test_file_operation_reports_a_missing_conditional_argument():
     assert "start_line" not in result.open
 
 
+def test_the_operation_default_cannot_ignore_a_supplied_inactive_argument():
+    from core.skills.http_request import HttpRequestInput
+
+    address = Held("https://example.com/", "web address", "request URL", "user")
+    body = Held({"size": 4}, "object", "JSON request body", "user")
+    near = _nearness({("request URL", "Absolute http"): 6.0, ("JSON request body", "JSON request body"): 6.0})
+
+    unknown = what_each_input_is(HttpRequestInput, [address, body], said="Send the request", near=near)
+    assert unknown.given["json_body"] == {"size": 4}
+    assert not unknown.ready and "method" in unknown.open
+    incompatible = what_each_input_is(HttpRequestInput, [address, body], said="Send a HEAD request", near=near)
+    assert not incompatible.ready and "method" in incompatible.open
+    admitted = what_each_input_is(HttpRequestInput, [address, body], said="Send a POST request", near=near)
+    assert admitted.ready and admitted.given["method"] == "POST"
+    defaulted = what_each_input_is(HttpRequestInput, [address], said="Send the request", near=near)
+    assert defaulted.ready and HttpRequestInput.model_validate(defaulted.given).method == "GET"
+
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -428,7 +446,7 @@ def test_what_an_act_says_is_not_to_be_had_is_taken_out_and_ruled_out() -> None:
     assert inputs._denied_in("Make a picture, not a photo")[1] == ["a photo"]
     assert inputs._denied_in("Do not move it") == ("Do not move it", [])
     near = _nearness({("copy", "makes another"): 9.0, ("it", "away"): 8.0, ("it", "makes another"): 7.5})
-    assert inputs._one_of("Is it in the box, not a copy?", _Acts.model_fields["act"], near) == "move"
+    assert inputs._one_of("Is it in the box, not a copy?", _Acts.model_fields["act"], near)[0] == "move"
 
 
 def test_only_one_that_every_input_given_is_for_can_be_the_one() -> None:
@@ -436,8 +454,8 @@ def test_only_one_that_every_input_given_is_for_can_be_the_one() -> None:
     assert inputs._served_by(fields, fields["act"], ["into"]) == {"move", "copy"}
     assert inputs._served_by(fields, fields["act"], ["what"]) == {"move", "copy", "check"}
     # One that is named and that nothing given is for is not given, nor another in its place.
-    assert inputs._one_of("Check it", fields["act"], _nearness({}), {"move", "copy"}) is None
-    assert inputs._one_of("Move it", fields["act"], _nearness({}), {"move", "copy"}) == "move"
+    assert inputs._one_of("Check it", fields["act"], _nearness({}), {"move", "copy"}) == (None, False)
+    assert inputs._one_of("Move it", fields["act"], _nearness({}), {"move", "copy"}) == ("move", False)
 
 
 def test_a_question_put_to_her_is_told_from_talk_and_commands() -> None:

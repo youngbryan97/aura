@@ -64,7 +64,7 @@ from core.language.what_she_is_asked_to_do import (
     the_verbs_asked_of_her,
 )
 from core.language.words_of_the_language import is_a_word
-from core.runtime.argument_types import ArgumentType, OperationField
+from core.runtime.argument_types import ArgumentType, OperationField, operation_argument_contracts
 from core.runtime.evidence_ancestry import MODEL_ROOT, UNKNOWN_ROOT
 
 __all__ = ["AHEAD", "FITS", "FITS_HER_WORDS", "Held", "Inputs", "ReferenceFrame", "ReferenceObservation",
@@ -841,12 +841,25 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
                 came_from.pop(name, None)
 
     requested = (given.keys() | to_find_out.keys() | unresolved_references.keys()).intersection(names)
+    selectors = {rule.selector for info in fields.values() for rule in info.metadata if isinstance(rule, OperationField)}
+    operation_gaps: dict[str, str] = {}
+    required_arguments: set[str] = set()
     for name, info in fields.items():
-        if _set_of(info.annotation):
-            chosen = _one_of(said, info, near, _served_by(fields, info, requested))
-            if chosen is not None:
-                given[name] = chosen
-                came_from[name] = Held(chosen, "one of a set", said, "what was said")
+        if not _set_of(info.annotation):
+            continue
+        chosen, may_default = _one_of(said, info, near, _served_by(fields, info, requested))
+        if chosen is not None:
+            given[name] = chosen
+            came_from[name] = Held(chosen, "one of a set", said, "what was said")
+        if name not in selectors:
+            continue
+        operations = operation_argument_contracts(form, name)
+        default_name = info.default if may_default and not info.is_required() else None
+        effective = operations.get(chosen if chosen is not None else default_name)
+        if effective is not None and not (requested & effective.inactive):
+            required_arguments.update(effective.required)
+        elif chosen is None:
+            operation_gaps[name] = "the requested arguments need a compatible operation"
 
     for one in everything if len(has) < len(everything) else ():
         for name in names if one.outside else ():
@@ -856,11 +869,10 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
 
     still_open = {name: why.get(name, "nothing she was told or has found is it")
                   for name, info in fields.items() if info.is_required() and name not in given and name not in hers}
-    for name, info in fields.items():
-        if name in given or name in hers:
-            continue
-        if any(isinstance(rule, OperationField) and given.get(rule.selector) in rule.required for rule in info.metadata):
+    for name in fields:
+        if name in required_arguments and name not in given and name not in hers:
             still_open[name] = why.get(name, "the selected operation requires this input")
+    still_open.update(operation_gaps)
     still_open.update((name, why[name]) for name in unresolved_references)
     still_open.update((name, why[name]) for name in to_find_out)
     return Inputs(given, came_from, tuple(name for name in fields if name in hers and name not in given), still_open,
@@ -941,7 +953,7 @@ def _clearly_nearest(what: str, does: Mapping[str, str], near: Near) -> str | No
     return fits[0][0]
 
 
-def _one_of(said: str, info: Any, near: Near, served: Collection[str] | None = None) -> Any | None:
+def _one_of(said: str, info: Any, near: Near, served: Collection[str] | None = None) -> tuple[Any | None, bool]:
     """Which of a set what was asked says: the one that is an act asked of her, by its grammar, else the one her encoder
     finds clearly nearest what each act asked of her does. Where nothing is asked, a question put to her is read in its
     place: "is there a file at /tmp/lock?". None where none says, where they say different ones, or where more than one is
@@ -953,40 +965,45 @@ def _one_of(said: str, info: Any, near: Near, served: Collection[str] | None = N
     written in an act, other than as what is done, is named too: "send a DELETE request". Where the form has one it
     does unless told otherwise, only one that is named is given.
 
-    Only one of those the inputs given serve (``served``) can be the one: where something was put in what a move or a
-    copy is given, it is one of those two."""
+    Return the named or supported option and whether the request permits a schema default."""
     options = _set_of(info.annotation)
     written = {str(getattr(one, "value", one)).casefold().replace("_", " "): one for one in options}
     does = _what_each_does(info, options)
     plain = _in_plain_words(said, _written_in(said))[0]
     verbs, acts = the_verbs_asked_of_her(plain), the_acts_asked_of_her(plain)
     named = set(verbs or ()) & set(written)
+    if acts is None:
+        return None, False
+    read = [_denied_in(act) for act in acts or the_questions_put_to_her(plain) or ()]
+    # Read explicit names before filtering out incompatible options. An incompatible
+    # named operation cannot silently turn into the schema default.
+    if not named:
+        named = {name for act, _denied in read for name in written
+                 if re.search(rf"(?<!\w){re.escape(name)}(?!\w)", act.casefold().replace("_", " "))}
     if served is not None:
         # One that is named and that nothing given is for is not given, and nor is another in its place.
         written = {name: one for name, one in written.items() if name in served}
         does = {name: what for name, what in does.items() if name in served}
         if named - set(written):
-            return None
+            return None, False
     if len(named) == 1:
-        return written[named.pop()]
-    if named or acts is None:
-        return None
-    read = [_denied_in(act) for act in acts or the_questions_put_to_her(plain) or ()]
-    # Named in what is asked, other than as what is done: "send a DELETE request", "make a copy at /tmp/b".
-    named = {name for act, _denied in read for name in written
-             if re.search(rf"(?<!\w){re.escape(name)}(?!\w)", act.casefold().replace("_", " "))}
-    if len(named) == 1:
-        return written[named.pop()]
+        return written[named.pop()], False
+    if named:
+        return None, False
     # What a form does where nothing says otherwise is what it is given, and an act being like another of the set does
     # not say otherwise. An act asked in other words than any of their names is left to be asked about: read by how near
     # it is to what each does, it was the right one in 2 of 3 held out (1 December 2026), and a wrong one is run. A
     # question asks her only to find something out, and was read rightly in 2 of 2.
-    if named or not info.is_required() or acts:
-        return None
+    if not info.is_required() or acts:
+        denied_default = any(
+            str(info.default).casefold().replace("_", " ") == _clearly_nearest(thing, does, near)
+            for _act, denied in read for thing in denied
+        )
+        return None, not denied_default
     chosen: set[str] = set()
     for act, denied in read:
         ruled_out = {one for one in (_clearly_nearest(thing, does, near) for thing in denied) if one is not None}
         nearest = _clearly_nearest(act, {name: what for name, what in does.items() if name not in ruled_out}, near)
         if nearest is not None:
             chosen.add(nearest)
-    return written[chosen.pop()] if len(chosen) == 1 else None
+    return (written[chosen.pop()] if len(chosen) == 1 else None), False

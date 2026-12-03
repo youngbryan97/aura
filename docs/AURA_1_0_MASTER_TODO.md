@@ -9528,14 +9528,20 @@ needs her 27B free (her app down, or her app's own influence trials).
     retrieved text at different publishers counts once. A check reads past the first agreement within its time
     allowance and gives the reply the recorded standing. Ordinary source consultation now reads the search results'
     pages, keeps their final addresses and material digests, and suppresses identical material in the same lookup.
-    Ordinary answers still need independent corroboration across source types. Older excerpt digests and rewritten
-    copies also need further provenance.
+    The verification receipt carries the passages that supported its outcome. Timely claims require same-day
+    readings. Retained readings keep their original dates, and a single reading cannot drive a background
+    correction. Ordinary answers still need independent corroboration across source types. Older excerpt digests
+    and rewritten copies also need further provenance.
     Chat follow-ups take source passages from the latest delivered answer's verified receipt. A lookup from an
     interrupted turn or a different answer supplies no passages to that follow-up.
+    Prepared recall is bound to the authenticated conversation and the exact delivered reply revision. When a
+    fresh lookup comes back empty, a prepared memory needs a relevance observation for the new message before
+    it enters the prompt.
   - What can be worked out or tested is. What cannot is said to be untested. Model consultation provides contextual
     words after independent sources and computation. Unresolved decisions receive source receipts outside the option
     ledger. Standalone numeric equalities in explicit claim checks run locally with exact rational arithmetic before
-    any source is fetched. Their retained identity includes the operators and literal values.
+    any source is fetched. Their retained identity includes the operators and literal values. Desktop ingress
+    takes this path before generic retrieval and records the computed answer in the current turn.
   - Her body acts and her model speaks. A prose reply can take the place of a needed action. In her model's tool loops
     (`core/brain/llm/local_agent_client.py`, `core/brain/llm/mlx_client.py`) a call is read out of what her model wrote.
     So a tool runs only where her model writes the call, and writes it well, and an answer it writes instead can be the
@@ -9635,7 +9641,10 @@ needs her 27B free (her app down, or her app's own influence trials).
     from an unresolved field. File, calendar and instrument controls supplied grounded evidence to exercise it.
     File and HTTP input schemas declare which arguments each operation uses. The offline binder reads those
     declarations. The serving schemas check required inputs and reject arguments for a different operation before
-    opening a path or resolving a host.
+    opening a path or resolving a host. The offline binder reports a missing operation when a schema default is
+    incompatible with a bound argument. An unanswered question for a typed argument remains an explicit gap,
+    including for optional fields and competing assignments. The 52-case replay remains 25 exact, 22 incomplete
+    and 5 wrong.
     The option solver checks grounded requirements, prohibitions and preservation against the procedure forecast.
     It distinguishes an explicitly absent outcome from an unknown effect, so a transfer that removes the original
     and a copy that preserves it can satisfy different contracts.
