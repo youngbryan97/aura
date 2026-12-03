@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import enum
 import logging
+import hashlib
 import math
 import re
 import time
@@ -54,7 +55,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
-from typing import Annotated, Any, Literal, get_args, get_origin
+from typing import TYPE_CHECKING, Annotated, Any, Literal, get_args, get_origin
 
 import numpy as np
 
@@ -72,7 +73,12 @@ from core.language.words_of_the_language import is_a_word
 from core.runtime.argument_types import ArgumentType, OperationField, operation_argument_contracts
 from core.runtime.evidence_ancestry import MODEL_ROOT, UNKNOWN_ROOT
 
-__all__ = ["AHEAD", "FITS", "FITS_HER_WORDS", "Held", "Inputs", "ReferenceFrame", "ReferenceObservation",
+if TYPE_CHECKING:
+    from core.cognition.semantic_argument_options import ComputedArgument
+    from core.learning.semantic_program_ir import SemanticProgramIR
+
+__all__ = ["AHEAD", "FITS", "FITS_HER_WORDS", "ArgumentComputations", "ArgumentExpression", "Held", "Inputs",
+           "ReferenceFrame", "ReferenceObservation",
            "found", "held_in", "what_each_input_is"]
 
 logger = logging.getLogger("Aura.Cognition.WhatEachInputIs")
@@ -138,6 +144,26 @@ class ReferenceFrame:
         return next(iter(matching.values())) if len(matching) == 1 else None
 
 
+@dataclass(frozen=True, slots=True)
+class ArgumentExpression:
+    """One observed program over a span of a request."""
+
+    character_span: tuple[int, int]
+    source_token_ids: tuple[int, ...]
+    offset_mapping: tuple[tuple[int, int], ...]
+    program: SemanticProgramIR
+
+
+@dataclass(frozen=True, slots=True)
+class ArgumentComputations:
+    """Checked expressions from the request, within the caller's current custody."""
+
+    source: str
+    scope: tuple[str, ...]
+    tick: int
+    expressions: tuple[ArgumentExpression, ...]
+
+
 @dataclass(frozen=True)
 class Held:
     """Something she has that an input could be: what it is, what sort of thing, the part it plays where it came from,
@@ -159,6 +185,8 @@ class Held:
     reference: bool = False
     antecedent: ReferenceObservation | None = None
     measure: UnitMagnitude | None = None
+    computation: ComputedArgument | None = None
+    utterance_digest: str = ""
 
 
 @dataclass(frozen=True)
@@ -406,11 +434,13 @@ def _written_measure(number: str, token: Any) -> tuple[UnitMagnitude | None, int
 
 def held_in(said: str, source: str = "what was said", *, outside: bool = False) -> list[Held]:
     """What is in ``said`` that an input could be. ``outside`` is that the words are from outside."""
-    return [replace(one, outside=outside) for one in _held_in(said, source)]
+    digest = hashlib.sha256(said.encode("utf-8")).hexdigest()
+    return [replace(one, outside=outside, utterance_digest=digest) for one in _held_in(said, source)]
 
 
-def _held_in(said: str, source: str) -> list[Held]:
-    written = _written_in(said)
+def _held_in(said: str, source: str, *, written: list[tuple[str, str, int, int]] | None = None) -> list[Held]:
+    if written is None:
+        written = _written_in(said)
     plain, begins = _in_plain_words(said, written)
     doc, ahead = _read_as_asked(plain)
     if doc is None:
@@ -820,12 +850,75 @@ _NEVER = -1e6
 _A_WORD = 1e-4
 
 
+def _read_computations(said: str, has: Iterable[Held], custody: ArgumentComputations) -> list[Held]:
+    """Read the same utterance grammar around the result and retain its written span."""
+    from core.cognition.semantic_argument_options import evaluate_argument_expression
+    from core.cognition.the_floor_she_stands_on import OutOfFuel
+
+    written = _written_in(said)
+    computed = {}
+    for expression in custody.expressions:
+        try:
+            result = evaluate_argument_expression(
+                said, source_id=custody.source, character_span=expression.character_span,
+                source_token_ids=expression.source_token_ids, offset_mapping=expression.offset_mapping,
+                program=expression.program, scope=custody.scope, tick=custody.tick,
+            )
+        except OutOfFuel as exc:
+            raise ValueError("the expression could not be computed within its execution budget") from exc
+        if type(result.value) is not int or result.referent.type_name != "integer":
+            raise ValueError("the expression did not produce a scalar integer")
+        begin, end = result.character_span
+        if (not 0 <= begin < end <= len(said)
+                or any(begin < high and low < end for low, high in computed)
+                or any(begin < high and low < end and (kind != "number" or not begin <= low < high <= end)
+                       for kind, _, low, high in written)):
+            raise ValueError("a computed expression overlaps another argument or literal")
+        computed[begin, end] = result
+
+    def overlaps_computation(start: int, end: int) -> bool:
+        return any(start < right and left < end for left, right in computed)
+
+    literals = [value for value in written if not overlaps_computation(value[2], value[3])]
+    literals.extend(("number", str(result.value), start, end)
+                    for (start, end), result in computed.items())
+    observed = []
+    for candidate in _held_in(said, custody.source, written=sorted(literals, key=lambda item: item[2])):
+        if candidate.at is not None and overlaps_computation(*candidate.at):
+            start, end = candidate.at
+            matching = [result for (left, right), result in computed.items()
+                        if start == left and right <= end]
+            if candidate.sort == "number" and len(matching) == 1:
+                observed.append(replace(candidate, computation=matching[0]))
+        else:
+            observed.append(candidate)
+    if {item.computation.character_span for item in observed if item.computation is not None} != set(computed):
+        raise ValueError("the expression's place in the request could not be observed")
+    digest = hashlib.sha256(said.encode("utf-8")).hexdigest()
+    retained = [item for item in has if item.source != custody.source
+                and item.utterance_digest != digest and item.computation is None]
+    return [*(replace(candidate, utterance_digest=digest) for candidate in observed), *retained]
+
+
 def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] = (), said: str = "",
                        finds_out: bool = False, near: Near | None = None, order: Order | None = None,
-                       references: ReferenceFrame | None = None) -> Inputs:
+                       references: ReferenceFrame | None = None,
+                       computations: ArgumentComputations | None = None) -> Inputs:
     """What an ability whose form is ``form`` is to be given, of what she ``has``. ``hers`` are the inputs for her own
     words. ``said`` is what was asked, which one of a set can be told from. ``finds_out`` is that all the ability does is
     find things out, so a question can be what it is given."""
+    if computations is not None and computations.expressions:
+        try:
+            has = _read_computations(said, has, computations)
+        except ValueError as exc:
+            fields = getattr(form, "model_fields", None) or {}
+            return Inputs(open=dict.fromkeys(fields, str(exc)), assignment_complete=False)
+    else:
+        has = tuple(has)
+        if any(item.computation is not None for item in has):
+            fields = getattr(form, "model_fields", None) or {}
+            return Inputs(open=dict.fromkeys(fields, "the computed argument has no current request custody"),
+                          assignment_complete=False)
     try:
         return _bind_inputs(form, has, hers=hers, said=said, finds_out=finds_out, near=near, order=order,
                             references=references)
@@ -859,6 +952,7 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
     deferred: set[tuple[int, int]] = set()
     unbound = object()
     incompatible_quantities: list[tuple[Held, str]] = []
+    incompatible_computations: list[tuple[Held, str]] = []
     observations = {kind: references.resolve(kind, finds_out=finds_out)
                     for kind in set(types.values()) if kind is not None} if references else {}
     # One thing quoted, and one input for her own words: what it could be is settled by both being the only ones of
@@ -892,6 +986,10 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
                     could[name] = value
                 elif one.measure is not None and name in quantity_slots:
                     incompatible_quantities.append((one, name))
+                elif one.computation is not None and {int, float} & (
+                    {fields[name].annotation} | set(get_args(fields[name].annotation))
+                ):
+                    incompatible_computations.append((one, name))
         # What is for her own words is somebody's only where they say it in so many words.
         could = {name: value for name, value in could.items() if name not in hers or one.sort == "quoted words"}
         fits = near(one.part, {name: for_what[name] for name in could}) if could else {}
@@ -971,6 +1069,10 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
     for one, name in incompatible_quantities:
         if name not in given and name not in why and near(one.part, {name: for_what[name]}).get(name, -np.inf) > FITS:
             why[name] = ambiguous[name] = "the observed quantity does not fit the input's unit or limits"
+
+    for one, name in incompatible_computations:
+        if name not in given and name not in why and near(one.part, {name: for_what[name]}).get(name, -np.inf) > FITS:
+            why[name] = ambiguous[name] = "the computed value does not fit the input's type or limits"
 
     requested = (given.keys() | ambiguous.keys() | to_find_out.keys() | unresolved_references.keys()).intersection(names)
     selectors = {rule.selector for info in fields.values() for rule in info.metadata if isinstance(rule, OperationField)}

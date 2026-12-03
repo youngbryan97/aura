@@ -821,3 +821,59 @@ def test_ambiguous_explicit_reference_cannot_disappear_into_optional_defaults():
     result = what_each_input_is(Moves, [reference], said=said, near=near)
     assert result.given == {} and not result.ready
     assert result.unresolved_references == {"source": reference, "destination": reference}
+
+
+def test_floor_argument_is_replayed_and_keeps_all_its_operand_words(tmp_path):
+    import hashlib
+
+    from core.learning.semantic_program_ir import SemanticIRInstruction, SemanticProgramIR, TokenSpan
+
+    class Sampling(BaseModel):
+        sample_count: int
+        reserve: int | None = None
+
+    class SmallerSampling(BaseModel):
+        sample_count: Annotated[int, Field(le=10)] = 5
+
+    phrase = "15 less 4"
+    prefix = "Set the sample count to "
+    request = prefix + phrase
+    spans = (TokenSpan(2, 3), TokenSpan(0, 1))
+    program = SemanticProgramIR(
+        source_token_ids=(0, 1, 2), source_text_sha256=hashlib.sha256(phrase.encode()).hexdigest(),
+        input_spans=spans,
+        instructions=(SemanticIRInstruction("sub", (1, 0), TokenSpan(1, 2), spans[::-1], ()),),
+        report_value=2, model_basis_receipt_sha256="1" * 64, transducer_receipt_sha256="2" * 64,
+    )
+    observed = inputs.ArgumentExpression(
+        (len(prefix), len(request)), (0, 1, 2), ((0, 2), (3, 7), (8, 9)), program,
+    )
+    custody = inputs.ArgumentComputations("request:3", ("owner", "session"), 3, (observed,))
+    raw = held_in(request) + held_in(request, source="another label")
+
+    def near(_part, fields):
+        values = {"sample_count": 6.0, "reserve": 5.5}
+        return {name: values[name] for name in fields}
+
+    bound = what_each_input_is(Sampling, raw, said=request, near=near, computations=custody)
+    assert bound.ready and bound.given == {"sample_count": 11}
+    basis = bound.came_from["sample_count"]
+    assert request[slice(*basis.at)] == phrase
+    assert basis.computation.value == 11
+    assert basis.computation.referent.scope == custody.scope
+    assert len(basis.computation.floor_execution_digest) == 64
+    assert not what_each_input_is(Sampling, (basis,), said=request, near=near).ready
+
+    oversized = what_each_input_is(SmallerSampling, raw, said=request, near=near, computations=custody)
+    assert oversized.open == {"sample_count": "the computed value does not fit the input's type or limits"}
+    assert "sample_count" not in oversized.given
+
+    different = request.replace("4", "7")
+    mismatched = what_each_input_is(Sampling, held_in(different), said=different, near=near, computations=custody)
+    assert not mismatched.ready and not mismatched.given
+
+    quoted = prefix + '"' + phrase + '"'
+    quoted_observation = replace(observed, character_span=(len(prefix) + 1, len(quoted) - 1))
+    literal = what_each_input_is(Sampling, held_in(quoted), said=quoted, near=near,
+                                computations=replace(custody, expressions=(quoted_observation,)))
+    assert not literal.ready and not literal.given

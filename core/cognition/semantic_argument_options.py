@@ -58,6 +58,8 @@ class ComputedArgument:
     referent: ContextReferent
     value: SemanticValue
     floor_execution_digest: str
+    request_digest: str
+    character_span: tuple[int, int]
 
 
 def evaluate_argument_expression(
@@ -106,15 +108,16 @@ def evaluate_argument_expression(
     signature = semantic_primitive_type_signature(program.instructions[-1].op)
     assert signature is not None  # the floor compiler admitted every instruction
 
+    request_digest = hashlib.sha256(request.encode("utf-8")).hexdigest()
     identity = hashlib.sha256(json.dumps([
-        source_id, scope, tick, hashlib.sha256(request.encode("utf-8")).hexdigest(), [start, end],
+        source_id, scope, tick, request_digest, [start, end],
         [list(offset) for offset in offset_mapping], observed.receipt()["receipt_sha256"], execution_digest,
     ], ensure_ascii=True, separators=(",", ":")).encode("ascii")).hexdigest()
     referent = ContextReferent(
         "semantic_floor", identity, signature[1], source_id, scope=scope, available_from=tick,
         attributes={"floor_execution_digest": execution_digest},
     )
-    return ComputedArgument(referent, execution.result, execution_digest)
+    return ComputedArgument(referent, execution.result, execution_digest, request_digest, (start, end))
 
 
 type BoundRoles = tuple[tuple[str, SourceKey | None], ...]
