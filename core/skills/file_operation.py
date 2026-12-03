@@ -6,7 +6,8 @@ import tempfile
 from pathlib import Path
 from typing import Annotated, Any, Dict, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError, model_validator
+from pydantic_core import PydanticCustomError
 
 from core.governance.action_domain import ActionDomain
 from core.runtime.action_executor import ActionExecutor
@@ -57,6 +58,19 @@ class FileOpInput(BaseModel):
         None, description="Starting line number for 'read' and 'patch' actions (inclusive, 1-indexed). For 'read', bounds the lines returned.")
     end_line: Annotated[Optional[int], OperationField("action", _RANGE_ACTIONS, _PATCH)] = Field(
         None, description="Ending line number for 'read' and 'patch' actions (inclusive, 1-indexed). For 'read', bounds the lines returned.")
+
+    @model_validator(mode="after")
+    def _requirements_for_operation(self) -> "FileOpInput":
+        contract = operation_argument_contracts(type(self), "action").get(self.action)
+        if contract is None:
+            raise ValueError("Unknown file operation")
+        missing = sorted(name for name in contract.required if getattr(self, name) is None)
+        if missing:
+            raise PydanticCustomError(
+                "operation_arguments_missing", "Missing {names} for {action} action",
+                {"names": ", ".join(repr(name) for name in missing), "action": self.action},
+            )
+        return self
 
 #: Actions that observe and change nothing.
 _READING_ACTIONS = frozenset({"read", "list", "exists", "stat", "head", "tail"})
@@ -231,26 +245,18 @@ class FileOperationSkill(BaseSkill):
     async def execute(self, params: FileOpInput, context: Dict[str, Any] = None) -> Dict[str, Any]:
         """Standard execution entry point."""
         import asyncio
-        if isinstance(params, dict):
-            try:
-                params = FileOpInput(**params)
-            except (RuntimeError, AttributeError, TypeError, ValueError) as e:
-                record_degradation('file_operation', e)
-                return {"ok": False, "error": f"Invalid input: {e}"}
+        try:
+            params = FileOpInput.model_validate(params)
+        except ValidationError as exc:
+            errors = exc.errors(include_url=False, include_input=False)
+            if len(errors) == 1 and errors[0]["type"] == "operation_arguments_missing":
+                return {"ok": False, "error": errors[0]["msg"]}
+            record_degradation("file_operation", exc)
+            return {"ok": False, "error": f"Invalid input: {exc}"}
         
         action = params.action
         path = params.path
         content = params.content or ""
-
-        if not action:
-            return {"ok": False, "error": "Missing 'action' parameter (read, write, list, exists, delete, append, move, copy, patch)"}
-        contract = operation_argument_contracts(FileOpInput, "action").get(action)
-        if contract is None:
-            return {"ok": False, "error": "Unknown file operation"}
-        missing = sorted(name for name in contract.required if getattr(params, name) is None)
-        if missing:
-            names = ", ".join(repr(name) for name in missing)
-            return {"ok": False, "error": f"Missing {names} for {action} action"}
 
         # Only the actions that change nothing may reach outside the
         # workspace, and only for a path the person typed themselves.

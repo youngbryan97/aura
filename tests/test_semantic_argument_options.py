@@ -181,6 +181,20 @@ def test_real_input_schema_supplies_operation_argument_contracts(
     assert dict(constrained.binding.bindings)[explicit_name] == explicit.key
 
 
+def test_unfilled_operation_inputs_stay_out_of_the_native_capability_gate():
+    from types import SimpleNamespace
+
+    from core.cognition.invoking_herself import bind_skill_arguments
+    from core.skills.file_operation import FileOpInput
+
+    capability = SimpleNamespace(input_model=FileOpInput)
+    assert bind_skill_arguments(capability, given={"action": "copy", "path": "/source"}) is None
+    completed = bind_skill_arguments(
+        capability, given={"action": "copy", "path": "/source", "destination": "/destination"},
+    )
+    assert completed["destination"] == "/destination"
+
+
 @pytest.mark.asyncio
 async def test_file_executor_enforces_the_same_required_fields_before_touching_a_path(monkeypatch):
     from core.skills.file_operation import FileOperationSkill
