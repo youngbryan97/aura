@@ -924,153 +924,16 @@ class TestAffectBroadcastBackpressure(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0)
         await asyncio.sleep(0)
 
-    async def test_affect_appraisal_skips_llm_when_foreground_lane_is_protected(self):
+    async def test_affect_stimulus_reports_failure_without_applying_it(self):
+        from core.affect.damasio_v2 import AffectEngineV2
+
         with swap("core.affect.damasio_v2.PhysicalActuator", return_value=_CallRecorder()):
-            from core.affect.damasio_v2 import AffectEngineV2
-
             engine = AffectEngineV2()
-
-        guarded_gate = _CallRecorder(
-            _should_quiet_background_for_cortex_startup=_CallRecorder(return_value=True)
-        )
-        guarded_gate.get_conversation_status.return_value = {
-            "conversation_ready": False,
-            "state": "warming",
-            "warmup_in_flight": True,
-        }
-
-        with swap("core.container.ServiceContainer.get", return_value=guarded_gate):
-            result = await engine.react("I feel frustrated and need to reflect on recent interactions.")
-
-        self.assertIsNotNone(result)
-        self.assertEqual(engine._llm_failure_count, 0)
-
-    async def test_affect_appraisal_skips_llm_when_foreground_turn_is_active(self):
-        with swap("core.affect.damasio_v2.PhysicalActuator", return_value=_CallRecorder()):
-            from core.affect.damasio_v2 import AffectEngineV2
-
-            engine = AffectEngineV2()
-
-        guarded_gate = _CallRecorder(
-            _foreground_user_turn_active=_CallRecorder(return_value=True)
-        )
-        guarded_gate.get_conversation_status.return_value = {
-            "conversation_ready": True,
-            "state": "ready",
-            "warmup_in_flight": False,
-            "foreground_owned": False,
-            "active_generations": 0,
-            "request_age_s": 0.0,
-        }
-        guarded_gate.generate = _AsyncCallRecorder(side_effect=AssertionError("LLM appraisal should have been deferred"))
-
-        with swap("core.container.ServiceContainer.get", return_value=guarded_gate), \
-             swap("core.brain.llm.mlx_client._foreground_owner_active", return_value=False):
-            result = await engine.react("I feel frustrated and need to reflect on recent interactions.")
-
-        self.assertIsNotNone(result)
-        self.assertEqual(engine._llm_failure_count, 0)
-
-    async def test_affect_appraisal_defaults_to_heuristic_for_live_background(self):
-        with swap("core.affect.damasio_v2.PhysicalActuator", return_value=_CallRecorder()):
-            from core.affect.damasio_v2 import AffectEngineV2
-
-            engine = AffectEngineV2()
-
-        guarded_gate = _CallRecorder()
-        guarded_gate.get_conversation_status.return_value = {
-            "conversation_ready": True,
-            "state": "ready",
-            "warmup_in_flight": False,
-            "foreground_owned": False,
-            "active_generations": 0,
-            "request_age_s": 0.0,
-        }
-        guarded_gate.generate = _AsyncCallRecorder(side_effect=AssertionError("background affect appraisal must not call the LLM by default"))
-        engine._background_llm_should_defer = _CallRecorder(return_value=False)
-
-        with swap("core.container.ServiceContainer.get", return_value=guarded_gate), \
-             swap("core.brain.llm.mlx_client._foreground_owner_active", return_value=False):
-            result = await engine.react("I feel frustrated and need to reflect on recent interactions.")
-
-        self.assertIsNotNone(result)
-        guarded_gate.generate.assert_not_awaited()
-        self.assertEqual(engine._llm_failure_count, 0)
-
-    async def test_affect_opt_in_parse_failure_uses_heuristic_appraisal(self):
-        """A model that answers in prose must not cost the appraisal.
-
-        a7bc6b48f moved the fallback OUT of _appraise_with_llm and into its
-        caller, which is the better place for it: the inner call now reports
-        that the response could not be parsed instead of returning a number it
-        did not measure. The contract this test exists for — an unparseable
-        response still yields a heuristic appraisal — is asserted where it
-        now lives.
-        """
-        with swap("core.affect.damasio_v2.PhysicalActuator", return_value=_CallRecorder()):
-            from core.affect.damasio_v2 import AffectEngineV2
-
-            engine = AffectEngineV2()
-
-        gate = _CallRecorder()
-        gate.generate = _AsyncCallRecorder(return_value="I feel present.")
-        gate.get_conversation_status.return_value = {
-            "conversation_ready": True,
-            "state": "ready",
-        }
-
-        with swap("core.container.ServiceContainer.get", return_value=gate):
-            with self.assertRaises(ValueError) as caught:
-                await engine._appraise_with_llm("error and frustration", {"intensity": 0.6})
-        self.assertEqual(str(caught.exception), "parse_failure")
-
-        # And the caller still produces a real appraisal from that failure.
-        engine.react = _AsyncCallRecorder(side_effect=ValueError("parse_failure"))
-        result = await engine.apply_stimulus("error and frustration", 6.0)
-        self.assertEqual(result["status"], "heuristic_fallback")
-        appraisal = result["appraisal"]
-        # The contract is that a real appraisal is produced from the failure,
-        # not that the words "error and frustration" score negative. That
-        # second assertion was the word scan core.interiority replaced: with
-        # nothing at stake, a sentence containing the word error is not a bad
-        # event, and requiring it to be one is requiring the classifier back.
-        self.assertIn("v", appraisal)
-        self.assertIn("a", appraisal)
-        self.assertGreater(appraisal["a"], 0.0)
-        for axis in ("v", "a", "e"):
-            if axis in appraisal:
-                self.assertIsInstance(appraisal[axis], float)
-
-    async def test_apply_stimulus_suppresses_empty_response_failures(self):
-        with swap("core.affect.damasio_v2.PhysicalActuator", return_value=_CallRecorder()):
-            from core.affect.damasio_v2 import AffectEngineV2
-
-            engine = AffectEngineV2()
-
-        engine.react = _AsyncCallRecorder(side_effect=ValueError("empty_response"))
+        engine.react = _AsyncCallRecorder(side_effect=TimeoutError())
 
         result = await engine.apply_stimulus("resource_strain", 9.0)
 
-        self.assertEqual(result["status"], "heuristic_fallback")
-        self.assertIn("appraisal", result)
-
-    async def test_affect_background_timeout_falls_back_without_runtime_degradation(self):
-        with swap("core.affect.damasio_v2.PhysicalActuator", return_value=_CallRecorder()):
-            from core.affect.damasio_v2 import AffectEngineV2
-
-            engine = AffectEngineV2()
-
-        engine._background_llm_should_defer = _CallRecorder(return_value=False)
-        engine._appraise_with_llm = _AsyncCallRecorder(side_effect=TimeoutError())
-        engine.iot_bridge.broadcast_affect_state = _AsyncCallRecorder(return_value=None)
-
-        with swap("core.brain.llm.mlx_client._foreground_owner_active", return_value=False), \
-             swap("core.affect.damasio_v2.record_degradation") as record_degradation:
-            result = await engine.react("I feel frustrated and need to reflect on recent interactions.")
-
-        self.assertIsNotNone(result)
-        self.assertEqual(engine._llm_failure_count, 0)
-        record_degradation.assert_not_called()
+        self.assertEqual(result, {"applied": False, "reason": "TimeoutError"})
 
 
 class TestEternalMemoryCaching(unittest.IsolatedAsyncioTestCase):

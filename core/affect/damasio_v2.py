@@ -5,7 +5,6 @@ import hashlib
 import json
 import logging
 import math
-import os
 import time
 from collections import OrderedDict
 from collections.abc import Mapping
@@ -18,7 +17,6 @@ import numpy as np
 from core.affect import AffectState
 from core.autonomic.iot_bridge import PhysicalActuator
 from core.runtime.errors import record_degradation
-from core.runtime.service_access import resolve_inference_gate, resolve_orchestrator
 from core.utils.concurrency import RobustLock
 from core.utils.task_tracker import get_task_tracker
 
@@ -521,18 +519,6 @@ class AffectEngineV2(_AppraisesWhatHappened):
         self.iot_bridge = PhysicalActuator()
         self._lock = RobustLock("Affect.AffectEngine")
 
-        # Issue 98: LLM Fallback state
-        self._llm_available = True
-        self._last_llm_failure = 0.0
-        self._llm_cooldown = 60  # Reduced ceiling for faster emotional appraisal recovery.
-        self._llm_failure_count = 0
-        self._llm_backoff_until = 0.0
-        self._last_llm_failure_reason = ""
-        self._llm_appraisal_enabled = os.getenv(
-            "AURA_AFFECT_LLM_APPRAISAL",
-            "",
-        ).strip().lower() in {"1", "true", "yes", "on"}
-
         # Issue 109: Task tracking to prevent leaks
         self._background_tasks = set()
         self._max_background_tasks = 8
@@ -656,117 +642,26 @@ class AffectEngineV2(_AppraisesWhatHappened):
             wheel["stimulus_receipt"] = self._receipt_payload(self._last_stimulus_receipt)
             return wheel
 
-        # Do not hold the affect lock across LLM appraisal. Slow appraisals were
-        # starving pulse()/echo paths and causing avoidable lock watchdog trips.
-        if (not self._llm_available) and time.time() >= self._llm_backoff_until:
-            logger.info("LLM Affective appraisal reset (cooldown expired)")
-            self._llm_available = True
-
         supplied_appraisal = (context or {}).get("appraisal") if isinstance(context, dict) else None
-        appraisal = (
-            self._validate_appraisal(supplied_appraisal)
-            if isinstance(supplied_appraisal, Mapping)
-            else None
-        )
-        # Hard gate: if there's a live user-facing foreground request (Bryan
-        # is waiting for Aura to respond), do NOT burn 7B brainstem cycles on
-        # a 15KB affect appraisal.  The previous _background_llm_should_defer()
-        # only looked at Cortex lane state and still fired the LLM call during
-        # active chat, causing event-loop lag spikes and the "Aura is
-        # thinking..." stall the user saw.
-        foreground_active = self._background_llm_should_defer()
-
-        if appraisal is not None:
-            pass
-        elif (not self._llm_appraisal_enabled) and len(trigger) > 10:
-            appraisal = self._heuristic_appraisal(trigger, context)
-            intensity = (
-                abs(appraisal.get("v", 0.0)) + abs(appraisal.get("a", 0.0))
-            ) / 2.0 or intensity
-        elif self._llm_available and len(trigger) > 10:
-            if foreground_active:
-                logger.debug(
-                    "Affect appraisal skipped: foreground chat is in flight — "
-                    "using heuristic to keep the inference pipe clear."
+        if isinstance(supplied_appraisal, Mapping) and (
+            evidence_status == "observed" or source == "interiority"
+        ):
+            appraisal = self._validate_appraisal(supplied_appraisal)
+        else:
+            try:
+                appraisal = self._validate_appraisal(
+                    await asyncio.to_thread(self._heuristic_appraisal, trigger, context)
                 )
-                appraisal = self._heuristic_appraisal(trigger, context)
-                intensity = (
-                    abs(appraisal.get("v", 0.0)) + abs(appraisal.get("a", 0.0))
-                ) / 2.0 or intensity
-            else:
-                try:
-                    appraisal = await asyncio.wait_for(
-                        self._appraise_with_llm(trigger, context),
-                        timeout=6.0,
-                    )
-                    self._llm_failure_count = 0
-                    self._llm_backoff_until = 0.0
-                    self._last_llm_failure_reason = ""
-                    intensity = (
-                        abs(appraisal.get("v", 0.0)) + abs(appraisal.get("a", 0.0))
-                    ) / 2.0 or intensity
-                except (OSError, ConnectionError, TimeoutError, RuntimeError, ValueError) as e:
-                    failure_reason = self._classify_appraisal_failure(e)
-                    quiet_background_failure = failure_reason in {
-                        "lane_unavailable",
-                        "timeout",
-                        "empty_response",
-                    }
-                    if quiet_background_failure:
-                        logger.debug(
-                            "Affect appraisal skipped because the foreground lane is reserved or unavailable."
-                        )
-                        appraisal = self._heuristic_appraisal(trigger, context)
-                        intensity = (
-                            abs(appraisal.get("v", 0.0)) + abs(appraisal.get("a", 0.0))
-                        ) / 2.0 or intensity
-                    else:
-                        record_degradation("damasio_v2", e)
-                        self._llm_failure_count += 1
-                        self._last_llm_failure_reason = failure_reason
-                        self._llm_backoff_until = time.time() + min(
-                            float(self._llm_cooldown),
-                            float(2 ** min(self._llm_failure_count + 1, 6)),
-                        )
-                        log_level = (
-                            logging.DEBUG if failure_reason == "empty_response" else logging.WARNING
-                        )
-                        logger.log(
-                            log_level,
-                            "LLM Appraisal failed (%s:%s)",
-                            failure_reason,
-                            type(e).__name__,
-                        )
-                        try:
-                            from core.health.degraded_events import record_degraded_event
-
-                            record_degraded_event(
-                                "affect_appraisal",
-                                failure_reason,
-                                detail=str(e) or type(e).__name__,
-                                severity="warning",
-                                classification="background_degraded",
-                                context={"trigger": trigger[:120]},
-                                exc=e,
-                            )
-                        except (ImportError, AttributeError, RuntimeError) as degraded_exc:
-                            record_degradation("damasio_v2", degraded_exc)
-                            logger.debug("Affect degraded-event logging failed: %s", degraded_exc)
-                        self._llm_available = False
-                        self._last_llm_failure = time.time()
-                        appraisal = self._heuristic_appraisal(trigger, context)
-                        intensity = (
-                            abs(appraisal.get("v", 0.0)) + abs(appraisal.get("a", 0.0))
-                        ) / 2.0 or intensity
-
-        appraisal = appraisal or self._heuristic_appraisal(trigger, context)
-        appraisal = self._validate_appraisal(appraisal)
+            except (ImportError, RuntimeError, OSError, AttributeError, TypeError, ValueError) as exc:
+                record_degradation("damasio_v2.appraisal", exc, action="left affect unchanged after appraisal failed")
+                return {"applied": False, "reason": "relational_appraisal_unavailable"}
+            intensity = (abs(appraisal["v"]) + abs(appraisal["a"])) / 2.0 or intensity
         if evidence_status == "unverified_legacy":
             appraisal = {"v": 0.0, "a": min(appraisal["a"], 0.25), "e": min(appraisal["e"], 0.25)}
 
         if not await self._lock.acquire_robust(timeout=2.0):
             self._mark_lock_timeout("react")
-            return self.markers.get_wheel()
+            return {**self.markers.get_wheel(), "applied": False, "reason": "affect_lock_timeout"}
 
         try:
             if not self._remember_event_id(event_id):
@@ -942,17 +837,9 @@ class AffectEngineV2(_AppraisesWhatHappened):
                     "evidence": {"kind": "caller_observation", "stimulus_type": stimulus_type},
                 },
             )
-        except (OSError, ConnectionError, TimeoutError, RuntimeError, ValueError) as exc:
-            logger.debug(
-                "Affect stimulus %s fell back to heuristic after %s.",
-                stimulus_type,
-                type(exc).__name__,
-            )
-            try:
-                appraisal = self._heuristic_appraisal(stimulus_type, {"intensity": normalized})
-                return {"status": "heuristic_fallback", "appraisal": appraisal}
-            except (RuntimeError, ValueError, TypeError, AttributeError):
-                return {"status": "suppressed", "reason": type(exc).__name__}
+        except (OSError, RuntimeError, ValueError) as exc:
+            record_degradation("damasio_v2.stimulus", exc, action="reported the unapplied stimulus")
+            return {"applied": False, "reason": type(exc).__name__}
 
     async def decay_tick(self):
         """Alias for pulse() to support legacy Orchestrator heartbeats.
@@ -1408,43 +1295,6 @@ class AffectEngineV2(_AppraisesWhatHappened):
             f"Primary: {emotions_str} | Experiential: {exp_str} | Time feels: {feel} | "
             f"Activation: {status['energy']}% | Curiosity: {status['curiosity']}%"
         )
-
-    @staticmethod
-    def _background_llm_should_defer() -> bool:
-        try:
-            from core.runtime import background_policy
-
-            orch = resolve_orchestrator()
-            policy_reason = background_policy.background_activity_reason(
-                orch,
-                profile=background_policy.THOUGHT_BACKGROUND_POLICY,
-                require_conversation_ready=True,
-            )
-            if policy_reason:
-                return True
-
-            gate = resolve_inference_gate()
-            if not gate or not hasattr(gate, "get_conversation_status"):
-                return True
-            lane = gate.get_conversation_status() or {}
-            if bool(lane.get("foreground_owned")):
-                return True
-            if int(lane.get("active_generations", 0) or 0) > 0:
-                return True
-            if float(lane.get("request_age_s", 0.0) or 0.0) > 0.0:
-                return True
-            if lane.get("conversation_ready"):
-                return False
-            if lane.get("warmup_in_flight"):
-                return True
-            return True
-        except (ImportError, AttributeError, RuntimeError) as exc:
-            record_degradation("damasio_v2", exc, severity="debug")
-            return True
-
-
-
-
 
     # ------------------------------------------------------------------
     # Qualia ↔ Affect Bidirectional Bridge

@@ -211,17 +211,21 @@ def test_distress_detector_preserves_evidence() -> None:
 
 
 @pytest.mark.asyncio
-async def test_llm_appraisal_rejects_noncanonical_output(monkeypatch) -> None:
+async def test_affect_uses_native_appraisal_even_with_the_legacy_toggle(monkeypatch) -> None:
+    monkeypatch.setenv("AURA_AFFECT_LLM_APPRAISAL", "1")
     engine = AffectEngineV2()
+    appraisals = []
+    text = "A verified opportunity became available."
 
-    class Gate:
-        async def generate(self, *_args, **_kwargs):
-            return '```json\n{"v": 0.5, "a": 0.5, "e": 0.5}\n```'
+    def read(trigger, context):
+        appraisals.append((trigger, context))
+        return {"v": 0.6, "a": 0.3, "e": 0.7}
 
-    monkeypatch.setattr("core.container.ServiceContainer.get", lambda name, default=None: Gate())
-
-    with pytest.raises(ValueError, match="parse_failure"):
-        await engine._appraise_with_llm("event", {"evidence": {"kind": "test"}})
+    monkeypatch.setattr(engine, "_heuristic_appraisal", read)
+    context = {"source": "internal", "evidence": {"receipt": "observation"}}
+    result = await engine.react(text, context)
+    assert appraisals == [(text, context)]
+    assert result["stimulus_receipt"]["appraisal"]["v"] == 0.6
 
 
 @pytest.mark.parametrize(
@@ -237,12 +241,18 @@ def test_appraisal_schema_rejects_nonfinite_out_of_range_and_extra_fields(payloa
         AffectEngineV2._validate_appraisal(payload)
 
 
-def test_background_appraisal_admission_fails_closed(monkeypatch) -> None:
-    def unavailable(*_args, **_kwargs):
-        raise RuntimeError("control plane unavailable")
+@pytest.mark.asyncio
+async def test_unavailable_native_appraisal_leaves_affect_unchanged(monkeypatch) -> None:
+    engine = AffectEngineV2()
+    before = dict(engine.markers.emotions)
 
-    monkeypatch.setattr("core.container.ServiceContainer.get", unavailable)
-    assert AffectEngineV2._background_llm_should_defer() is True
+    def unavailable(*args, **kwargs):
+        raise RuntimeError("relational ledger unavailable")
+
+    monkeypatch.setattr(engine, "_heuristic_appraisal", unavailable)
+    result = await engine.react("error and panic", {"source": "internal"})
+    assert result == {"applied": False, "reason": "relational_appraisal_unavailable"}
+    assert engine.markers.emotions == before
 
 
 @pytest.mark.asyncio

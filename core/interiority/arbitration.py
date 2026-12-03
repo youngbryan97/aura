@@ -102,6 +102,7 @@ class Arbitrated:
     #: Per-faculty intensity before transmission: what tried to cross.
     intended: Mapping[str, float] = field(default_factory=dict)
     affect_basis: tuple[AffectBasis, ...] = ()
+    appraisal_affect: AffectDelta = field(default_factory=AffectDelta)
 
     def to_dict(self) -> dict[str, object]:
         return {

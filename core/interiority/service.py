@@ -49,7 +49,7 @@ from core.interiority.arbitration import permitted as _permitted
 from core.interiority.attribution import get_attribution
 from core.interiority.census import get_census
 from core.interiority.cleft import get_cleft
-from core.interiority.core_affect import core_affect, core_affect_with_basis
+from core.interiority.core_affect import core_affect_with_basis
 from core.interiority.effects import AffectDelta, BudgetDelta, RetentionClaim
 from core.interiority.event import EventKind, InteriorEvent
 from core.interiority.evidence import Reading, measured, reported
@@ -349,12 +349,18 @@ class InteriorityService:
         # event no faculty is about produces nothing, and a blocked
         # commitment with nobody to be angry at reads as neutral.
         base, provenance, checks = core_affect_with_basis(frame)
-        if not base.empty:
-            state = replace(
-                state,
-                affect=base + state.affect,
-                affect_basis=(AffectBasis("appraisal", provenance, checks), *state.affect_basis),
-            )
+        appraisal_affect = base
+        for activation in activations:
+            if activation.fired:
+                appraisal_affect = appraisal_affect + activation.effects.affect
+        state = replace(
+            state,
+            affect=base + state.affect,
+            affect_basis=state.affect_basis if base.empty else (
+                AffectBasis("appraisal", provenance, checks), *state.affect_basis,
+            ),
+            appraisal_affect=appraisal_affect,
+        )
         self._absorb_ledger_writes(state)
         self._hold_retention(state)
 
@@ -506,6 +512,7 @@ class InteriorityService:
                 # whatever its readings actually rested on.
                 payload: dict[str, Any] = {
                     "source": "interiority",
+                    "event_id": state.event_id,
                     "intensity": min(
                         1.0,
                         (
@@ -532,7 +539,13 @@ class InteriorityService:
                     source="interiority",
                 )
             if inspect.isawaitable(result):
-                await result
+                result = await result
+            if isinstance(result, Mapping):
+                receipt = result.get("stimulus_receipt")
+                if result.get("applied") is False:
+                    return {"moved": False, "reason": result.get("reason") or "affect not applied"}
+                if isinstance(receipt, Mapping) and receipt.get("applied") is False:
+                    return {"moved": False, "reason": "the affect engine did not apply this event"}
             self.interoception.note_affect(state.affect.valence)
             _estimate_canonical(state, evidence is not None)
             return {"moved": True, "delta": state.affect.to_dict()}
@@ -675,8 +688,7 @@ class InteriorityService:
             confidence=float(payload.get("confidence", 1.0) or 1.0),
             source=str(payload.get("source", "affect_engine")),
         )
-        self.tick(event)
-        reading = self.appraisal_of_the_last_event()
+        reading = self.tick(event).appraisal_affect
         return {
             "v": max(-1.0, min(1.0, reading.valence)),
             "a": max(0.0, min(1.0, abs(reading.arousal))),
@@ -699,17 +711,8 @@ class InteriorityService:
         What an event means does not depend on how busy the terminal has been.
         This is the frame and the faculties at the strengths they fired at.
         """
-        with self._lock:
-            frame = self._last_frame
-            activations = self._last_activations
-        if frame is None:
-            return AffectDelta()
-        reading = core_affect(frame)
-        for activation in activations:
-            if activation.declined or activation.intensity <= 0.0:
-                continue
-            reading = reading + activation.effects.affect
-        return reading
+        state = self.last()
+        return state.appraisal_affect if state is not None else AffectDelta()
 
     def attune(
         self, message: str, *, subject: str | None = None, species: str = "human",

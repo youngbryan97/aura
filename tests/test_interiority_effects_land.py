@@ -222,6 +222,23 @@ def test_deferred_affect_push_keeps_the_evidence_of_its_own_event(wired):
     }
 
 
+@pytest.mark.asyncio
+async def test_affect_delivery_replay_keeps_the_original_event_identity(wired):
+    from core.affect.damasio_v2 import AffectEngineV2
+
+    engine = AffectEngineV2()
+    ServiceContainer.register_instance("affect_engine", engine)
+    service = InteriorityService()
+    state = _state(event_id="repeatable")
+    first = await service.apply(state)
+    second = await service.apply(state)
+
+    assert first["landed"]["affect"]["moved"] is True
+    assert second["landed"]["affect"]["moved"] is False
+    assert engine.get_state_sync()["stimuli_appraised"] == 1
+    await engine.shutdown()
+
+
 def test_affective_preferences_rank_exact_goals_without_recording_progress(wired):
     from core.motivation.goal_hierarchy import Goal, GoalHierarchy
 

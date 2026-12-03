@@ -248,40 +248,11 @@ class TestExpandedAffectiveDrivers:
         assert affect_engine.markers.emotions == before
 
     def test_appraisal_reads_the_stakes_rather_than_the_words(self):
-        """This asserted the defect, in the words that caused it.
-
-        It required "I am confused and unclear about this failure" to score
-        negative, and it did — because the sentence contains confused, unclear
-        and failure. That is a classifier, not an appraisal: an event with
-        nothing at stake read as strongly negative for containing the word
-        fail, and an event that broke a promise read as neutral if it was
-        phrased calmly.
-
-        Appraisal comes from core.interiority now, so the same words score on
-        what they are about. That is the change, and it is what this test
-        measures — against the word scan itself rather than against zero.
-
-        Against zero it was a test of what she happened to be holding when it
-        ran. Her appraisal of a neutral sentence legitimately depends on what
-        is on the ledger, so anything earlier in the process that gave her a
-        blocked commitment moved the reading a few hundredths below the line
-        and the test failed on the appraisal working. The word scan is
-        available by name now, so the comparison is the one the claim is
-        about.
-        """
+        """The same event words acquire significance from an actual commitment."""
         from core.interiority.service import get_interiority
 
         words = "I am confused and unclear about this failure"
-        lexical = AffectEngineV2._lexical_appraisal(words, {"intensity": 0.8})
         indifferent = AffectEngineV2._heuristic_appraisal(words, {"intensity": 0.8})
-        assert lexical["v"] < -0.2, (
-            "the word scan no longer reads these words as strongly negative, "
-            "so this comparison has lost the thing it is measured against"
-        )
-        assert indifferent["v"] > lexical["v"] + 0.2, (
-            "the word scan is back: these words are read as negative for "
-            f"their vocabulary ({indifferent['v']:.4f} against {lexical['v']:.4f})"
-        )
 
         # The same words, about something she is holding.
         service = get_interiority()
