@@ -112,7 +112,9 @@ def _heard(**how) -> Heard:
     return Heard(Asked(kind="a test", options=("a", "b"), key="here", **how), [Answer("one", {"a": 1.0}), Answer("other", {"b": -1.0})], "a", "")
 
 
-def test_what_came_of_a_decision_is_counted_once_however_often_it_is_told(kept):
+def test_what_came_of_a_decision_is_counted_once_however_often_it_is_told(kept, monkeypatch):
+    published = []
+    monkeypatch.setattr(mind, "_publish", lambda _topic, outcome, _reason: published.append(outcome))
     heard = _heard()
     for good in (True, True, False):
         mind.came_of_it(heard, "a", good)
@@ -121,6 +123,7 @@ def test_what_came_of_a_decision_is_counted_once_however_often_it_is_told(kept):
     # After a restart it is the same decision by its id, and nothing more.
     mind.came_of_it(_heard(id=heard.asked.id), "a", True)
     assert kept.held["a test"]["faculties"] == {"one": [1, 1]}
+    assert [outcome["good"] for outcome in published] == [True]
 
 
 def test_another_decision_and_another_option_of_the_same_one_are_counted(kept):
@@ -157,14 +160,35 @@ def test_only_a_bound_adjudication_grades_alternatives(kept):
     }
 
 
-def test_what_was_not_kept_is_told_to_nothing_else_and_can_be_told_again(kept):
+def test_what_was_not_kept_is_told_to_nothing_else_and_can_be_told_again(kept, monkeypatch):
+    published = []
+    monkeypatch.setattr(mind, "_publish", lambda _topic, outcome, _reason: published.append(outcome))
     heard = _heard()
     kept.written = False
     mind.came_of_it(heard, "a", True)
-    assert kept.held == {} and kept.grounded == []
+    assert kept.held == {} and kept.grounded == [] and published == []
     kept.written = True
     mind.came_of_it(heard, "a", True)
     assert kept.held["a test"]["faculties"] == {"one": [1, 1]} and kept.grounded == [("a", True)]
+    assert [outcome["good"] for outcome in published] == [True]
+
+
+@pytest.mark.asyncio
+async def test_outcome_committed_off_loop_is_published_on_the_callers_loop(kept, monkeypatch):
+    delivered = asyncio.Event()
+    caller_loop = asyncio.get_running_loop()
+    observed = []
+
+    def receive(_topic, payload, _reason):
+        observed.append((asyncio.get_running_loop(), payload["good"], bool(kept.held)))
+        delivered.set()
+
+    monkeypatch.setattr(mind, "_publish", receive)
+    with pytest.raises(TypeError, match="boolean"):
+        mind.came_of_it(_heard(), "a", "true")
+    mind.came_of_it(_heard(), "a", True)
+    await asyncio.wait_for(delivered.wait(), timeout=1.0)
+    assert observed == [(caller_loop, True, True)]
 
 
 def test_what_follows_a_change_is_done_with_nothing_held_and_never_undoes_it(kept, monkeypatch):

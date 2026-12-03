@@ -519,14 +519,15 @@ def came_of_it(
     """What came of taking ``option`` in ``heard``'s decision: kept for that situation, and each faculty that had a view
     on it scored by whether the outcome bore that view out. The grounding faculty's affordances are told too.
 
-    It is counted once for each option of a decision. Told again, by a try made again or after a restart, nothing
-    changes, whatever is said the second time. That it was told is kept in the same write as what was learned of it, so
-    neither can be there without the other."""
+    The retained outcome window counts each decision and option once, including after restart. The same commit
+    records the outcome and its learning effects. Other consumers hear about it after that commit."""
     from core.runtime.what_she_learned import change
 
     asked = heard.asked
     if option not in asked.options:
         raise ValueError("an outcome must name an offered option")
+    if type(good) is not bool:
+        raise TypeError("an observed outcome must be a boolean")
     if adjudication is not None and (
         not asked.one_right or not good or adjudication.decision_id != asked.id
         or adjudication.correct_option != option or not adjudication.source.strip() or not adjudication.receipt.strip()
@@ -559,8 +560,9 @@ def came_of_it(
                 bore_out = False
             else:
                 continue
-            right, said = (faculties.get(_kept_by(asked.kind, answer)) or [0, 0])
-            faculties[_kept_by(asked.kind, answer)] = [int(right) + int(bore_out), int(said) + 1]
+            record = _kept_by(asked.kind, answer)
+            right, said = (faculties.get(record) or [0, 0])
+            faculties[record] = [int(right) + int(bore_out), int(said) + 1]
         kind["faculties"] = faculties
         if asked.key:
             situations = dict(kind.get("situations") or {})
@@ -574,11 +576,23 @@ def came_of_it(
         kept[asked.kind] = kind
         return kept
 
-    # Read and written as one, off her event loop where she is on it: what comes of a decision is told mid-game.
-    change(KEPT, counted, then=lambda: _told_to_her_grounding(asked, option, good))
-    publish = _publish if asked.in_the_stream else _not_published
-    publish("a_decision_came_to", {"schema": "aura.decision_came_to.v1", "kind": asked.kind, "id": asked.id,
-                                   "option": option, "good": good}, f"{asked.kind}: {option} {'held' if good else 'failed'}")
+    try:
+        owner_loop = asyncio.get_running_loop()
+    except RuntimeError:
+        owner_loop = None
+
+    def committed() -> None:
+        if asked.in_the_stream:
+            payload = {"schema": "aura.decision_came_to.v1", "kind": asked.kind, "id": asked.id,
+                       "option": option, "good": good}
+            reason = f"{asked.kind}: {option} {'held' if good else 'failed'}"
+            if owner_loop is None:
+                _publish("a_decision_came_to", payload, reason)
+            elif not owner_loop.is_closed():
+                owner_loop.call_soon_threadsafe(_publish, "a_decision_came_to", payload, reason)
+        _told_to_her_grounding(asked, option, good)
+
+    change(KEPT, counted, then=committed)
 
 
 def _told_to_her_grounding(asked: Asked, option: str, good: bool) -> None:
