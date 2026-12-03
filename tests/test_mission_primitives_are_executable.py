@@ -21,8 +21,8 @@ from pathlib import Path
 
 import pytest
 
-from core.planning.mission_state import MissionState
-from core.planning.task_graph import TaskGraph, TaskNode
+from core.planning.mission_state import Mission, MissionState, MissionStatus
+from core.planning.task_graph import TaskGraph, TaskNode, TaskStatus
 
 
 def _advertised_primitives() -> list[str]:
@@ -128,6 +128,19 @@ def test_an_unresolvable_placeholder_is_left_visible_not_blanked():
     assert resolved["body"] == "{{generated_content}}"
 
 
+def test_earlier_unresolved_output_cannot_supply_a_later_argument():
+    state = MissionState.__new__(MissionState)
+    graph = _graph_with("summarize_sources", {"result": {"text": "verified text"}})
+    graph.add_node(TaskNode(
+        task_id="unresolved", action="summarize_sources",
+        status=TaskStatus.AWAITING_RECONCILIATION,
+        completed_at=graph.nodes["t1"].completed_at + 1,
+        result={"result": {"text": "unresolved text"}},
+    ))
+    node = TaskNode(task_id="pdf", action="create_pdf", params={"body": "{{generated_content}}"})
+    assert state._resolve_params(node, graph)["body"] == "verified text"
+
+
 # ── The PDF step refuses to claim success over nothing ───────────────────
 
 
@@ -196,6 +209,42 @@ def test_a_hung_step_pauses_the_mission_with_its_effect_unresolved():
     assert graph.nodes["hang"].status.value == "awaiting_reconciliation"
     assert mission.status == MissionStatus.PAUSED
     assert any("TimeoutError" in line for line in mission.narration_log)
+
+
+@pytest.mark.parametrize("nested_uncertainty", [True, False])
+def test_dispatched_effects_with_unresolved_outcomes_cannot_enter_recovery(nested_uncertainty):
+    state = MissionState.__new__(MissionState)
+    graph = TaskGraph("m", "g")
+    graph.add_node(TaskNode(task_id="action", action="create_pdf"))
+    graph.add_node(TaskNode(task_id="following", action="wait", preconditions=["action"]))
+    mission = Mission("m", "g", status=MissionStatus.ACTIVE, graph=graph)
+    state._active_missions = {"m": mission}
+    state._advancing = set()
+    state._persist_mission = lambda mission: None
+    invoked = []
+
+    async def execute(node, graph):
+        invoked.append(node.task_id)
+        return {"success": True, "result": {"manual_reconciliation_required": True}
+                if nested_uncertainty else {"path": "expected.pdf"}}
+
+    async def verify(node):
+        assert not nested_uncertainty
+        node.verification_result = {"checked": True, "success": False}
+        return False
+
+    async def recover(*args):
+        pytest.fail("recovery can repeat a dispatched effect")
+
+    state._execute_node = execute
+    state._verify_node = verify
+    state._try_recovery = recover
+
+    asyncio.run(state.advance_mission("m"))
+    assert mission.status is MissionStatus.PAUSED
+    assert graph.nodes["action"].status is TaskStatus.AWAITING_RECONCILIATION
+    assert asyncio.run(state.advance_mission("m")) is None
+    assert invoked == ["action"]
 
 
 def test_the_orca_demo_mission_runs_end_to_end(tmp_path, monkeypatch):

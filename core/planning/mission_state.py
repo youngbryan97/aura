@@ -34,6 +34,7 @@ from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import record_degradation
 from core.runtime.file_write_gateway import get_file_write_gateway
 from core.runtime.state_ownership import state_root
+from core.runtime.tool_result_contracts import tool_requires_reconciliation
 
 logger = logging.getLogger("Aura.MissionState")
 
@@ -358,7 +359,7 @@ class MissionState:
         if not isinstance(result, dict):
             self._hold_unresolved_effect(mission, node, "Execution did not return a structured outcome")
         elif (
-            result.get("manual_reconciliation_required") is True
+            tool_requires_reconciliation(result)
             or (result.get("success") is not True and result.get("input_dispatched") is not False)
         ):
             node.result = result
@@ -410,10 +411,11 @@ class MissionState:
             logger.info("Mission %s step %s awaits observation; effect will not be repeated",
                         mission.mission_id, node.task_id)
             return
-        recovered = await self._try_recovery(mission, node, "verification_failed")
-        if not recovered:
-            graph.mark_failed(node.task_id, "Verification measured a mismatch", result=result)
-            mission.narration_log.append(f"Verification mismatch: {node.description or node.action}")
+        # A postcondition mismatch says what did not hold after dispatch. It
+        # cannot establish that repeating the operation is safe.
+        self._hold_unresolved_effect(
+            mission, node, "Verification measured a mismatch after the action was dispatched",
+        )
 
     #: Floors for actions whose real work cannot finish inside TaskNode's 30s
     #: default. The default was never enforced at all, so nothing noticed that
@@ -470,7 +472,9 @@ class MissionState:
         nodes = getattr(graph, "nodes", None)
         if not isinstance(nodes, dict):
             return []
-        done = [n for n in nodes.values() if getattr(n, "result", None) is not None]
+        done = [n for n in nodes.values()
+                if n.status == TaskStatus.SUCCEEDED and n.result is not None
+                and not tool_requires_reconciliation(n.result)]
         done.sort(key=lambda n: getattr(n, "completed_at", 0.0) or 0.0)
         return [(getattr(n, "action", ""), n.result) for n in done]
 
