@@ -39,6 +39,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FACULTY = (
     "core.cognition.who_judges_better",
     "core.cognition.learning_from_a_better_one",
+    "core.cognition.looking_more_than_once",
     "core.agency.learning_from_a_better_one_at_a_board",
     "core.skills.a_judge_her_world_keeps",
 )

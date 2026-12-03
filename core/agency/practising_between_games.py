@@ -198,8 +198,8 @@ def _one_round_of(name: str, written: tuple[int, int]) -> dict[str, Any] | None:
 
 def _learn_from_a_better_one(name: str, written: tuple[int, int]) -> dict[str, Any] | None:
     """A round of learning from a better one at the board kept as ``name``: her practice games judged by her own looks
-    and by every judge the world she played it in keeps, her record of which foretold them best, and what the best
-    teaches where it is not her own (core/agency/learning_from_a_better_one_at_a_board.py). What the round did; None
+    and by every judge the world she played it in keeps, her record of which foretold them best, and what each better
+    one teaches (core/agency/learning_from_a_better_one_at_a_board.py). What the round did; None
     where the world keeps no judge she can ask, for then her rehearsal learns from her longer look already. Blocks;
     run it in a thread."""
     from core.agency.learning_from_a_better_one_at_a_board import A_FORCED_END, ABetterOne, a_round

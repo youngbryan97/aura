@@ -1,6 +1,7 @@
-"""She learns from a better one: the teacher is the judge her record shows foretells her endings best, among those
-she can ask; what it says is put on her scale by the same record; she fits again as what she was told doubles; and
-what she learned is kept only where the teacher judges the choices it leads her to as better."""
+"""She learns from better ones: every judge her record shows foretells her endings better than her quick judgement,
+among those she can ask, teaches; what each says is put on her scale by the same record; she fits again as what she
+was told doubles; and what she learned from one of them is kept only where an examiner finds the choices it leads her
+to better than hers and better than what the others taught."""
 from __future__ import annotations
 
 import math
@@ -9,9 +10,10 @@ import random
 import pytest
 
 from core.cognition.learning_from_a_better_one import (
+    CHOICES_LOOKED_AT,
     ChoicesJudged,
     LearningFromABetterOne,
-    the_teacher,
+    the_teachers,
 )
 from core.cognition.who_judges_better import WhoJudgesBetter
 
@@ -34,21 +36,21 @@ def _record(seed: int = 2, undertakings: int = 300) -> WhoJudgesBetter:
     return record
 
 
-def test_the_teacher_is_the_best_on_her_record_of_those_she_can_ask():
+def test_every_judge_better_than_her_teaches_the_lowest_error_first():
     record = _record()
-    assert the_teacher(record, "quick", {"quick", "longer", "outside"})[0] == "outside"
-    # Where the world offers no other judge now, her own longer look is the better one.
-    assert the_teacher(record, "quick", {"quick", "longer"})[0] == "longer"
+    assert the_teachers(record, "quick", {"quick", "longer", "outside"}) == ["outside", "longer"]
+    # Where the world offers no other judge now, her own longer look teaches.
+    assert the_teachers(record, "quick", {"quick", "longer"}) == ["longer"]
     # And nothing teaches the best of them.
-    assert the_teacher(record, "outside", {"quick", "longer", "outside"}) is None
+    assert the_teachers(record, "outside", {"quick", "longer", "outside"}) == []
 
 
-def test_a_chosen_teachers_numbers_are_on_her_scale():
+def test_each_teachers_numbers_are_on_her_scale():
     learning = LearningFromABetterOne(record=_record())
-    assert learning.choose("quick", {"outside", "longer"}) == "outside"
+    assert learning.choose("quick", {"outside", "longer"}) == ["outside", "longer"]
     # The outside judge's scale is 40 to her 100, and its curve is steeper for it sees through less noise: one of its
-    # units is worth at least 100 / 40 of hers.
-    assert learning.units > 2.5
+    # units is worth at least 100 / 40 of hers. Her longer look's scale is hers, and steeper too.
+    assert learning.units["outside"] > 2.5 and learning.units["longer"] > 1.0
 
 
 def test_she_fits_again_as_what_she_was_told_doubles():
@@ -58,58 +60,94 @@ def test_she_fits_again_as_what_she_was_told_doubles():
     assert not learning.a_fit_is_due(1000)
     learning.told(600)
     assert learning.a_fit_is_due(1000)
-    learning.to_be_tested({"a": "judgement"})
+    learning.to_be_tested({"outside": {"a": "judgement"}})
     learning.told(1000)
     assert not learning.a_fit_is_due(1000)
     learning.told(1200)
     assert learning.a_fit_is_due(1000)
 
 
-def test_a_new_teacher_starts_the_count_again():
+def test_a_judge_no_longer_better_teaches_no_more_and_what_it_taught_leaves_the_test():
     learning = LearningFromABetterOne(record=_record())
-    learning.choose("quick", {"longer"})
+    learning.choose("quick", {"outside", "longer"})
     learning.told(5000)
-    learning.choose("quick", {"longer", "outside"})
-    assert learning.teacher == "outside" and learning.asked == 0
+    learning.to_be_tested({"outside": {"from": "outside"}, "longer": {"from": "longer"}})
+    assert learning.choose("quick", {"longer"}) == ["longer"]
+    assert set(learning.candidates) == set(learning.testing) == {"longer"} and set(learning.units) == {"longer"}
+    # What she was told counts on: every judge was asked of every situation kept.
+    assert learning.asked == 5000
 
 
-def _tested(shift: float, seed: int = 7) -> tuple[str | None, int, LearningFromABetterOne]:
+def _tested(shifts: dict[str, float | None], seed: int = 7) -> tuple[str | None, int, LearningFromABetterOne]:
+    """A test of a judgement learned from each judge in ``shifts``, whose choices the examiner finds better than hers
+    by that much on average; None for choices that are always hers."""
     rng = random.Random(seed)
     learning = LearningFromABetterOne(record=_record())
-    learning.choose("quick", {"outside"})
+    learning.choose("quick", set(shifts))
     learning.told(2000)
-    learning.to_be_tested({"a": "judgement"})
+    learning.to_be_tested({judge: {"learned from": judge} for judge in shifts})
     said, n = None, 0
     while said is None:
         hers = rng.gauss(0.0, 50.0)
-        said = learning.judged(hers if shift is None else hers + rng.gauss(shift, 20.0), hers)
+        said = learning.judged({judge: (hers if shift is None else hers + rng.gauss(shift, 20.0), hers)
+                                for judge, shift in shifts.items()})
         n += 1
     return said, n, learning
 
 
-def test_what_she_learned_is_kept_only_where_the_teacher_finds_her_choices_better():
-    said, n, learning = _tested(4.0)
-    assert said == "kept" and learning.kept() == {"a": "judgement"} and learning.kept() is None
-    said, n, learning = _tested(-4.0)
-    assert said == "not kept" and learning.candidate is None
-    said, n, learning = _tested(None)
+def test_what_she_learned_is_kept_only_where_the_examiner_finds_her_choices_better():
+    said, n, learning = _tested({"outside": 4.0})
+    assert said == "kept" and learning.kept() == ("outside", {"learned from": "outside"}) and learning.kept() is None
+    said, n, learning = _tested({"outside": -4.0})
+    assert said == "not kept" and learning.candidates == {} and learning.kept() is None
+    said, n, learning = _tested({"outside": None})
     assert said == "not kept" and n == 2000 and learning.tried[-1]["alike"] == 2000
 
 
+def test_of_several_on_test_the_one_whose_choices_were_judged_best_is_kept():
+    """Both pass at the first look; the one whose choices the examiner judged better is kept, whichever is first."""
+    said, n, learning = _tested({"longer": 5.0, "outside": 8.0})
+    assert said == "kept" and n == CHOICES_LOOKED_AT[0] and learning.kept()[0] == "outside"
+    assert all(entry["difference"] < 0 and -entry["difference"] / entry["error"] > entry["bound"]
+               for entry in learning.tried)
+    verdicts = {entry["teacher"]: entry["said"] for entry in learning.tried}
+    assert verdicts == {"longer": "not kept", "outside": "kept"}
+    assert all(entry["on_test"] == 2 for entry in learning.tried)
+
+
+def test_a_situation_that_leaves_one_on_test_out_is_not_counted():
+    learning = LearningFromABetterOne(record=_record())
+    learning.choose("quick", {"outside", "longer"})
+    learning.to_be_tested({"outside": 1, "longer": 2})
+    assert learning.judged({"outside": (1.0, 0.0)}) is None
+    assert all(choices.differences == [] for choices in learning.testing.values())
+
+
 def test_a_test_looked_at_four_times_keeps_what_is_no_better_seldom():
-    """Looked at four times against Pocock's bound, a judgement no better than hers is kept about one time in forty;
-    looked at after every situation against two standard errors, far more often."""
-    kept = sum(_tested(0.0, seed)[0] == "kept" for seed in range(200))
+    """Looked at four times against the bound for those looks, one judgement no better than hers is kept about one
+    time in forty, and so is one of two judgements no better; looked at after every situation against two standard
+    errors, one judgement is kept far more often."""
+    kept_one = sum(_tested({"outside": 0.0}, seed)[0] == "kept" for seed in range(200))
+    kept_of_two = sum(_tested({"outside": 0.0, "longer": 0.0}, seed)[0] == "kept" for seed in range(200))
     every_look = 0
     for seed in range(200):
         rng, choices = random.Random(seed), ChoicesJudged()
-        for n in range(2000):
+        for n in range(CHOICES_LOOKED_AT[-1]):
             hers = rng.gauss(0.0, 50.0)
             choices.judged(hers + rng.gauss(0.0, 20.0), hers)
             if n >= 10 and choices.compared().better:
                 every_look += 1
                 break
-    assert kept <= 12 and every_look > 4 * kept
+    assert kept_one <= 12 and kept_of_two <= 12 and every_look > 4 * max(1, kept_one)
+
+
+def test_the_bound_rises_with_the_judgements_on_test():
+    learning = LearningFromABetterOne(record=_record())
+    learning.choose("quick", {"outside", "longer"})
+    learning.to_be_tested({"outside": 1})
+    one = learning.bound()
+    learning.to_be_tested({"outside": 1, "longer": 2})
+    assert learning.bound() > one > 2.0
 
 
 def test_with_no_better_judge_on_her_record_she_learns_from_nobody():
@@ -120,7 +158,7 @@ def test_with_no_better_judge_on_her_record_she_learns_from_nobody():
         record.heard(u, {"quick": 100 * standing, "outside": 100 * (standing + rng.gauss(0.0, 2.0))})
         record.came_to(u, 1.0 if standing > 0 else 0.0)
     learning = LearningFromABetterOne(record=record)
-    assert learning.choose("quick", {"outside"}) is None
+    assert learning.choose("quick", {"outside"}) == []
     learning.told(10_000)
     assert not learning.a_fit_is_due(1)
 
@@ -130,29 +168,23 @@ def test_what_she_has_of_it_is_kept_and_read_back():
     learning.choose("quick", {"outside", "longer"})
     learning.told(30)
     again = LearningFromABetterOne.from_dict(learning.as_dict())
-    assert (again.teacher, again.units, again.asked) == (learning.teacher, learning.units, learning.asked)
-    learning.to_be_tested({"a": [1.0, 2.0]})
-    learning.judged(3.0, 1.0)
+    assert (again.teachers, again.units, again.asked) == (learning.teachers, learning.units, learning.asked)
+    learning.to_be_tested({"outside": {"a": [1.0, 2.0]}})
+    learning.testing["outside"].by = "an examiner"
+    learning.judged({"outside": (3.0, 1.0)})
     again = LearningFromABetterOne.from_dict(learning.as_dict())
-    assert again.candidate == {"a": [1.0, 2.0]} and again.testing.differences == [2.0]
-    assert LearningFromABetterOne.from_dict(None).teacher is None
+    assert again.candidates == {"outside": {"a": [1.0, 2.0]}}
+    assert again.testing["outside"].differences == [2.0] and again.testing["outside"].by == "an examiner"
+    learning.chosen = ("outside", {"a": 1})
+    assert LearningFromABetterOne.from_dict(learning.as_dict()).chosen == ("outside", {"a": 1})
+    assert LearningFromABetterOne.from_dict(None).teachers == []
 
 
-def test_a_teacher_stays_until_another_is_shown_better_than_it():
-    """Two judges about as good trade the lowest error back and forth; the teacher she has stays. One far better
-    takes its place."""
-    rng = random.Random(9)
-    record = WhoJudgesBetter()
-    for u in range(300):
-        standing = rng.gauss(0.0, 1.0)
-        outcome = 1.0 if rng.random() < 1.0 / (1.0 + math.exp(-2.0 * standing)) else 0.0
-        for _ in range(5):
-            record.heard(u, {"quick": 100.0 * (standing + rng.gauss(0.0, 1.2)),
-                             "one": 100.0 * (standing + rng.gauss(0.0, 0.40)),
-                             "another": 100.0 * (standing + rng.gauss(0.0, 0.38)),
-                             "far better": 100.0 * (standing + rng.gauss(0.0, 0.02))})
-        record.came_to(u, outcome)
-    learning = LearningFromABetterOne(record=record)
-    assert learning.choose("quick", {"one"}) == "one"
-    assert learning.choose("quick", {"one", "another"}) == "one"
-    assert learning.choose("quick", {"one", "another", "far better"}) == "far better"
+def test_what_was_kept_when_one_teacher_taught_at_a_time_is_read_as_that_teachers():
+    held = {"record": _record(undertakings=20).as_dict(), "teacher": "outside", "units": 2.5, "asked": 7,
+            "fitted_at": 5, "tried": [{"said": "not kept"}], "candidate": {"a": 1},
+            "testing": {"differences": [0.5, -0.25], "alike": 1}}
+    again = LearningFromABetterOne.from_dict(held)
+    assert again.teachers == ["outside"] and again.units == {"outside": 2.5} and again.asked == 7
+    assert again.candidates == {"outside": {"a": 1}} and again.testing["outside"].differences == [0.5, -0.25]
+    assert LearningFromABetterOne.from_dict({**held, "teacher": None, "candidate": None}).testing is None

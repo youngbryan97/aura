@@ -434,6 +434,7 @@ core/cognition/expressive_affordances.py
 core/cognition/impasse.py
 core/cognition/knowledge_enrichment.py
 core/cognition/learning_from_a_better_one.py
+core/cognition/looking_more_than_once.py
 core/cognition/pre_linguistic.py
 core/cognition/procedural_generalization.py
 core/cognition/who_judges_better.py
@@ -2845,6 +2846,7 @@ tests/test_logging_integrity.py
 tests/test_logical_parameter_accounting.py
 tests/test_long_run_model.py
 tests/test_long_term_memory_engine_hardening.py
+tests/test_looking_more_than_once.py
 tests/test_lora_trainer_crsm_provenance.py
 tests/test_macos_acoustic_reality.py
 tests/test_macos_permission_onboarding.py

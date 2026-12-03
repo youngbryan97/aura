@@ -635,8 +635,8 @@ def _what_no_longer_holds_of_the_positions_she_looked_at_longer(world: str, _rec
 
 
 def _what_no_longer_holds_of_what_a_better_one_taught(world: str) -> list[str]:
-    """Her record of judges and what a better one taught her, kept beside the record, as this code reads them back:
-    every undertaking judged has an ending, and the positions taught are as many as their first looks, the teacher's
+    """Her record of judges and what better ones taught her, kept beside the record, as this code reads them back:
+    every undertaking judged has an ending, and the positions taught are as many as their first looks, each judge's
     judgements and their games, each part a piece of a kind it names on a square of the board."""
     from core.agency.learning_from_a_better_one_at_a_board import ABetterOne
     from core.runtime.what_she_learned import recall_beside
@@ -653,6 +653,8 @@ def _what_no_longer_holds_of_what_a_better_one_taught(world: str) -> list[str]:
     if not (len(taught.parts) == len(taught.glance) == len(taught.slow) == len(taught.game)):
         wrong.append("the positions a better one judged, their first looks, its judgements and their games are not as "
                      "many as each other")
+    if any(len(labels) != len(taught.parts) for labels in better.said.values()):
+        wrong.append("what a judge said is kept for more or fewer positions than were taught")
     span = 2 * len(taught.kinds) * taught.squares
     if any(int(part.max(initial=0)) >= span or int(part.min(initial=0)) < 0 for part in taught.parts):
         wrong.append("a position a better one judged names a part outside its kinds and squares")
