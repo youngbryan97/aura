@@ -31,8 +31,9 @@ No percentage is meaningful until that inventory is reconciled.
 - Operational proofs. The legacy box watchdog delegates to the runtime's singleton child supervisor, which waits for
   child exit before restarting. The separate desktop keepalive still needs recovery verification. Release evidence now
   requires a trusted signature and a matching producer artifact digest, and keeps smoke evidence distinct from a
-  hermetic-shard proof. Derive the browser proof from the selected image source, pair canvases
-  by identity in the motion audit, and execute a restore check in the closeout rubric.
+  hermetic-shard proof. Browser evidence joins the applied image's full path to its fetch receipt and the observed
+  browser tab to that receipt's source page. The motion audit samples the same canvas nodes across DOM changes. The
+  closeout rubric runs the isolated damage-and-restore drill against a backup archive.
 - Cognitive authority. Track F25 and F26 across option formation, transitive provenance, the weight of observed
   outcomes, capability composition and imagination. Historical success and a proof of impossibility require distinct
   records. The shared arbiter uses historical outcomes as weighted evidence, records exhausted retry budgets separately,

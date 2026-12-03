@@ -34,6 +34,7 @@ import sys
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
@@ -61,6 +62,24 @@ _OPINION_TOKENS = (
 )
 
 
+def _same_file(one: str, other: str) -> bool:
+    if not one or not other:
+        return False
+    try:
+        return Path(one).expanduser().resolve() == Path(other).expanduser().resolve()
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+def _source_page(value: Any) -> str:
+    url = str(value or "").strip()
+    try:
+        parsed = urlsplit(url)
+        return url if parsed.scheme in {"https", "http"} and parsed.hostname else ""
+    except ValueError:
+        return ""
+
+
 def _receipt_evidence(lane_data: Any, pdf_name: str) -> dict[str, Any]:
     receipts = []
     if isinstance(lane_data, dict):
@@ -74,10 +93,14 @@ def _receipt_evidence(lane_data: Any, pdf_name: str) -> dict[str, Any]:
         "wallpaper_set": False,
         "wallpaper_path": "",
         "wallpaper_previous": "",
+        "wallpaper_source_url": "",
         "source_tab_opened": False,
         "receipt_matches_disk": False,
     }
-    for receipt in receipts:
+    fetched_images: list[tuple[int, str, str]] = []
+    opened_pages: list[tuple[int, str]] = []
+    selected_fetch: tuple[int, str, str] | None = None
+    for sequence, receipt in enumerate(receipts):
         if not isinstance(receipt, dict):
             continue
         action = str(receipt.get("action") or "").lower()
@@ -89,8 +112,15 @@ def _receipt_evidence(lane_data: Any, pdf_name: str) -> dict[str, Any]:
             evidence["google_search_in_chrome"] = True
         if action == "open_url" and ok and "docs.google.com" in url and browser == "Google Chrome":
             evidence["google_docs_in_chrome"] = True
-        if action == "open_url" and ok and "wikipedia.org" in url:
-            evidence["source_tab_opened"] = True
+        if action == "open_url" and ok and result.get("effect_verified") is True:
+            observed = _source_page(result.get("active_url"))
+            if observed:
+                opened_pages.append((sequence, observed))
+        if action == "fetch_topic_image" and ok and result.get("effect_verified") is True:
+            path = str(result.get("path") or "")
+            page = _source_page(result.get("page_url"))
+            if path and page:
+                fetched_images.append((sequence, path, page))
         if (
             action == "system_control"
             and str(result.get("domain") or "") == "wallpaper"
@@ -100,10 +130,20 @@ def _receipt_evidence(lane_data: Any, pdf_name: str) -> dict[str, Any]:
             evidence["wallpaper_set"] = True
             evidence["wallpaper_path"] = str(result.get("value") or "")
             evidence["wallpaper_previous"] = str(result.get("previous") or "")
+            selected_fetch = next(
+                (item for item in reversed(fetched_images) if _same_file(evidence["wallpaper_path"], item[1])),
+                None,
+            )
         if action == "render_text_pdf" and ok:
             render_path = str(result.get("path") or "")
             if pdf_name and render_path and Path(render_path).name == pdf_name:
                 evidence["receipt_matches_disk"] = True
+    if selected_fetch is not None:
+        fetched_at, _image, page = selected_fetch
+        evidence["wallpaper_source_url"] = page
+        evidence["source_tab_opened"] = any(
+            opened_at > fetched_at and opened == page for opened_at, opened in opened_pages
+        )
     return evidence
 
 
@@ -179,7 +219,7 @@ class BrowserResearchDemoProof(JournalDemoProof):
         wallpaper_restored = False
         if evidence["wallpaper_set"] and evidence["wallpaper_path"]:
             live = _current_wallpaper()
-            wallpaper_applied_live = live.endswith(Path(evidence["wallpaper_path"]).name)
+            wallpaper_applied_live = _same_file(live, evidence["wallpaper_path"])
             previous = evidence["wallpaper_previous"]
             if previous and not previous.startswith("["):
                 wallpaper_restored = _restore_wallpaper(previous)

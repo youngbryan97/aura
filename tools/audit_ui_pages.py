@@ -162,12 +162,17 @@ _MOVING = """() => {
 #: script draws, so a canvas is read twice and compared; a canvas that cannot
 #: be read (a WebGL one without a preserved buffer) reads the same both times
 #: and is not judged.
-_CANVASES = """() => [...document.querySelectorAll('canvas')].filter((c) => {
-    const b = c.getBoundingClientRect();
-    return b.width > 0 && b.height > 0 && getComputedStyle(c).visibility !== 'hidden'; })
-  .map((c) => { let data = ''; try { data = c.toDataURL(); } catch (e) { data = ''; }
-    let h = 2166136261; for (let i = 0; i < data.length; i++) { h = Math.imul(h ^ data.charCodeAt(i), 16777619); }
-    return [c.id || (c.className || '').toString().split(' ')[0] || 'canvas', h >>> 0]; })"""
+_CANVASES = """(canvases) => canvases.map((canvas) => {
+    if (!canvas.isConnected) return null;
+    const box = canvas.getBoundingClientRect();
+    if (box.width <= 0 || box.height <= 0 || getComputedStyle(canvas).visibility === 'hidden') return null;
+    let data;
+    try { data = canvas.toDataURL(); } catch { return null; }
+    if (!data || data === 'data:,') return null;
+    let hash = 2166136261;
+    for (let i = 0; i < data.length; i++) { hash = Math.imul(hash ^ data.charCodeAt(i), 16777619); }
+    return [canvas.id || (canvas.className || '').toString().split(' ')[0] || 'canvas', hash >>> 0];
+})"""
 
 #: Long enough to span forty frames at sixty a second.
 _STILL_FOR_MS = 700
@@ -198,12 +203,19 @@ def _keyboard(page, where: str) -> list[str]:
 
 def _motion(page, where: str) -> list[str]:
     found = [f"{where}: moves under reduced motion / {one}" for one in page.evaluate(_MOVING)]
-    before = page.evaluate(_CANVASES)
-    page.wait_for_timeout(_STILL_FOR_MS)
-    after = page.evaluate(_CANVASES)
-    for (name, one), (_, other) in zip(before, after, strict=False):
-        if one != other:
-            found.append(f"{where}: moves under reduced motion / canvas {name} redrawn")
+    canvases = page.query_selector_all("canvas")
+    try:
+        # Retain element handles across samples. A detached element keeps
+        # its slot and returns null, even if another node takes its DOM place.
+        before = page.evaluate(_CANVASES, canvases)
+        page.wait_for_timeout(_STILL_FOR_MS)
+        after = page.evaluate(_CANVASES, canvases)
+        for first, last in zip(before, after, strict=True):
+            if first is not None and last is not None and first[1] != last[1]:
+                found.append(f"{where}: moves under reduced motion / canvas {first[0]} redrawn")
+    finally:
+        for canvas in canvases:
+            canvas.dispose()
     return found
 
 

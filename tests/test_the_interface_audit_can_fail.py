@@ -124,3 +124,48 @@ def test_a_page_built_to_fail_fails(findings, kind):
 
 def test_a_page_built_to_pass_passes(findings):
     assert findings["good"] == []
+
+
+def test_canvas_readings_follow_nodes_across_insertion_and_removal():
+    _chromium_or_skip()
+    audit = _runner()
+    with playwright.sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        try:
+            page = browser.new_page(reduced_motion="reduce")
+            page.set_content("""
+                <canvas id="removed" width="8" height="8"></canvas>
+                <canvas id="stable" width="8" height="8"></canvas>
+                <canvas id="changed" width="8" height="8"></canvas>
+                <script>
+                    function fill(canvas, color) {
+                        const context = canvas.getContext('2d');
+                        context.fillStyle = color;
+                        context.fillRect(0, 0, 8, 8);
+                    }
+                    fill(removed, 'red');
+                    fill(stable, 'blue');
+                    fill(changed, 'black');
+                    window.changeCanvases = () => {
+                        removed.remove();
+                        const inserted = document.createElement('canvas');
+                        inserted.width = inserted.height = 8;
+                        fill(inserted, 'green');
+                        document.body.prepend(inserted);
+                        document.body.prepend(changed);
+                        fill(changed, 'white');
+                    };
+                </script>
+            """)
+
+            class DuringSampling:
+                evaluate = page.evaluate
+                query_selector_all = page.query_selector_all
+
+                @staticmethod
+                def wait_for_timeout(_milliseconds):
+                    page.evaluate("changeCanvases()")
+
+            assert audit._motion(DuringSampling(), "page") == ["page: moves under reduced motion / canvas changed redrawn"]
+        finally:
+            browser.close()
