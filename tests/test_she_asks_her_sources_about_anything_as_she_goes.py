@@ -334,9 +334,26 @@ def test_unavailable_browser_and_corpus_are_retried_through_their_adapters(tmp_p
     assert web.address == resolved
     assert "Plants capture energy" in web.words and "search page only" not in web.words
     assert web.material_digest == source_text_digest(material)
+    assert library.address.startswith("library:document/")
+    assert library.material_digest == source_text_digest("Plants capture energy through photosynthesis.")
     assert told_about(question, require_coverage=True, sources=(WEB, LIBRARY)) == [web, library]
     assert web_calls == [question, question, question]
     assert fetched[0] == address and sorted(fetched[1:]) == sorted([address, mirror])
+
+
+def test_a_corpus_hit_without_readable_material_is_retried(tmp_path, monkeypatch):
+    from core.knowledge.local_corpus import LocalCorpusStore
+
+    store = LocalCorpusStore(tmp_path / "library.db")
+    question = "When does common ragwort flower?"
+    store.add_documents([("Common ragwort", "Common ragwort flowers in summer.", "wikipedia")])
+    monkeypatch.setattr("core.knowledge.local_corpus.get_local_corpus_store", lambda: store)
+    read = store.body
+    monkeypatch.setattr(store, "body", lambda *_args, **_kwargs: "")
+    assert asyncio.run(asked(question, sources=(LIBRARY,))) == []
+    monkeypatch.setattr(store, "body", read)
+    result, = asyncio.run(asked(question, sources=(LIBRARY,)))
+    assert "ragwort flowers" in result.words and result.material_digest
 
 
 def test_historical_web_snippets_are_refetched_while_independent_local_reads_are_reused(her_sources):

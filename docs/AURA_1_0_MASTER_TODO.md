@@ -9527,7 +9527,9 @@ needs her 27B free (her app down, or her app's own influence trials).
     Explicit web and Wikipedia checks retain the digest of the retrieved text before selecting a passage. Identical
     retrieved text at different publishers counts once. A check reads past the first agreement within its time
     allowance and gives the reply the recorded standing. Ordinary source consultation now reads the search results'
-    pages, keeps their final addresses and material digests, and suppresses identical material in the same lookup.
+    pages, keeps their final addresses and material digests, and suppresses identical web material in the same
+    lookup. Ordinary library reads carry a document identifier and a digest of the material read. Unreadable
+    documents leave that source open for retry when no matched document could be read.
     The verification receipt carries the passages that supported its outcome. Timely claims require same-day
     readings. Retained readings keep their original dates, and a single reading cannot drive a background
     correction. Ordinary answers still need independent corroboration across source types. Older excerpt digests

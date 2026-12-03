@@ -182,11 +182,25 @@ def _nearest_by_meaning(question: str, kept: list[dict[str, Any]]) -> dict[str, 
 
 
 async def _her_library(question: str, about: str) -> list[Told]:
+    from core.epistemics.what_she_has_verified import source_text_digest
     from core.knowledge.local_corpus import get_local_corpus_store
 
-    hits = await asyncio.to_thread(get_local_corpus_store().search, question, OF_EACH, require_complete=True)
-    return [Told(question, LIBRARY, f"{hit.title} ({hit.source})", _short(hit.snippet), time.time())
-            for hit in hits if str(getattr(hit, "snippet", "") or "").strip()]
+    def read() -> list[Told]:
+        library = get_local_corpus_store()
+        hits = library.search(question, OF_EACH, require_complete=True)
+        observations = []
+        for hit in hits:
+            material = library.body(hit.doc_id)
+            if material:
+                observations.append(Told(
+                    question, LIBRARY, f"{hit.title} ({hit.source})", _short(hit.snippet or material),
+                    time.time(), address=f"library:document/{hit.doc_id}", material_digest=source_text_digest(material),
+                ))
+        if hits and not observations:
+            raise LookupError("the corpus matched documents but none of their material could be read")
+        return observations
+
+    return await asyncio.to_thread(read)
 
 
 class _OneAnswer(BaseModel):
