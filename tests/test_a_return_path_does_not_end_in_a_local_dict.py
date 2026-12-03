@@ -14,11 +14,8 @@ from __future__ import annotations
 import ast
 
 from tools.audit_return_paths_into_local_dicts import (
-    MIN_KEYS,
     SCANNED,
-    _dict_locals,
-    _read,
-    _written,
+    _ReturnPaths,
     findings,
 )
 
@@ -74,6 +71,47 @@ def merged_into_what_is_dropped():
     extra["spread"] = 0.5
     row = {"phi": 0.1, **extra}
     row["leak"] = 0.2
+
+
+def rebound():
+    row = {}
+    row["a"] = 1
+    row["b"] = 2
+    row = produce_new_value()
+    return row
+
+
+def ignored_pop():
+    row = {}
+    row["a"] = read()
+    row.pop("b", None)
+
+
+def returned_pop():
+    row = {}
+    row["a"] = read()
+    removed = row.pop("a", None)
+    return removed
+
+
+def annotated_forward():
+    extra = {}
+    alias = extra
+    alias["a"] = 1
+    extra["b"] = 2
+    row: dict = {**extra}
+    return row
+
+
+def early_return(stop):
+    if stop:
+        row = {}
+        row["a"] = 1
+        row["b"] = 2
+        return None
+    else:
+        row = another_value()
+    return row
 '''
 
 
@@ -89,36 +127,18 @@ def test_nothing_in_the_tree_drops_a_mapping_it_filled_in() -> None:
     )
 
 
+def _dropped(function):
+    return [(name, keys) for name, _, keys in _ReturnPaths(_functions()[function]).dropped()]
+
+
 def test_the_rule_can_fire() -> None:
-    """A rule with no worked example reports green whatever happens."""
-    dropped = _functions()["dropped"]
-    assert list(_dict_locals(dropped)) == ["results"]
-    assert _written(dropped, "results") == ["valence", "arousal"]
-    assert _read(dropped, "results") is False
+    assert _dropped("dropped") == [("results", ["valence", "arousal"])]
 
 
-def test_a_returned_mapping_is_wired() -> None:
-    returned = _functions()["returned"]
-    assert _read(returned, "results") is True
-
-
-def test_a_closure_read_is_a_read() -> None:
-    """`turn_once` builds `env` and `capture`, defined inside it, is what reads
-    it. A walk that stops at the nested function calls the one live mapping in
-    the driver dead."""
-    closure = _functions()["read_by_a_closure"]
-    assert "env" in _dict_locals(closure)
-    assert _read(closure, "env") is True
-
-
-def test_an_argument_is_a_read() -> None:
-    onward = _functions()["handed_onward"]
-    assert _read(onward, "row") is True
-
-
-def test_a_mapping_with_one_key_is_a_lookup_not_a_result() -> None:
-    lookup = _functions()["one_key_is_a_lookup"]
-    assert len(_written(lookup, "table")) < MIN_KEYS
+def test_consumption_and_single_key_accumulators() -> None:
+    for function in ("returned", "read_by_a_closure", "handed_onward", "one_key_is_a_lookup",
+                     "merged_into_what_is_returned"):
+        assert _dropped(function) == []
 
 
 def test_the_scan_covers_where_a_dropped_path_costs_something() -> None:
@@ -126,12 +146,22 @@ def test_the_scan_covers_where_a_dropped_path_costs_something() -> None:
     assert "core/subject/" in SCANNED
 
 
-def test_a_mapping_merged_into_a_returned_one_is_read() -> None:
-    """`null_row` spreads `extra` into the row it returns."""
-    assert _read(_functions()["merged_into_what_is_returned"], "extra") is True
-
-
 def test_a_mapping_merged_into_a_dropped_one_is_still_dropped() -> None:
-    dropped = _functions()["merged_into_what_is_dropped"]
-    assert _read(dropped, "extra") is False
-    assert _read(dropped, "row") is False
+    assert _dropped("merged_into_what_is_dropped") == [("extra", ["d_eff", "spread"])]
+
+
+def test_rebinding_cannot_launder_a_dead_allocation() -> None:
+    assert _dropped("rebound") == [("row", ["a", "b"])]
+
+
+def test_a_discarded_pop_is_an_update_but_cannot_discharge_a_return_path() -> None:
+    assert _dropped("ignored_pop") == [("row", ["a", "<pop>"])]
+    assert _dropped("returned_pop") == []
+
+
+def test_annotated_forwarding_preserves_the_reaching_value() -> None:
+    assert _dropped("annotated_forward") == []
+
+
+def test_an_early_return_cannot_forward_a_value_from_another_branch() -> None:
+    assert _dropped("early_return") == [("row", ["a", "b"])]

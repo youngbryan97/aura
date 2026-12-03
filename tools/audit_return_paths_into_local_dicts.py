@@ -10,17 +10,10 @@ the tests that cover the computation all pass.
     python tools/audit_return_paths_into_local_dicts.py            # list them
     python tools/audit_return_paths_into_local_dicts.py --check    # fail on new
 
-What counts: a local name bound to a dict display, `dict(...)`, or a dict
-comprehension, written afterwards by subscript assignment or `.update` /
-`.setdefault` / `.pop`, and then never mentioned in a read position — not
-returned, not yielded, not an argument, not subscripted for its value, not
-iterated, not in an f-string. A name that leaves the function by any of those
-routes is wired, whatever the caller then does with it.
-
-Deliberate accumulators are exempt by shape rather than by name: a dict written
-inside a loop whose only purpose is the loop's own bookkeeping still has to
-leave the function to count as wired, so nothing is exempt on the grounds that
-it looked busy.
+The audit follows each dictionary allocation through local aliases and
+assignments. A later binding of the same name is a different value. A
+discarded mutation result does not read the dictionary for its contents.
+Ambiguous control transfers and closures are handled conservatively.
 """
 
 from __future__ import annotations
@@ -29,6 +22,7 @@ import argparse
 import ast
 import json
 import sys
+from dataclasses import dataclass, field
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -64,123 +58,174 @@ def _functions(tree: ast.AST):
             yield node
 
 
-def _own_nodes(function: ast.AST):
-    """Every node in this function that does not belong to a nested one."""
-    nested = {
-        id(inner)
-        for node in ast.walk(function)
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda))
-        and node is not function
-        for inner in ast.walk(node)
-    }
-    for node in ast.walk(function):
-        if id(node) not in nested or node is function:
-            yield node
+@dataclass(frozen=True)
+class _Value:
+    direct: frozenset[ast.stmt] = frozenset()
+    upstream: frozenset[ast.stmt] = frozenset()
+
+    @property
+    def sources(self) -> frozenset[ast.stmt]:
+        return self.direct | self.upstream
+
+    def union(self, other: _Value) -> _Value:
+        return _Value(self.direct | other.direct, self.upstream | other.upstream)
 
 
-def _dict_locals(function: ast.AST) -> dict[str, int]:
-    """Local names bound once to a mapping, with the line they were bound."""
-    bound: dict[str, int] = {}
-    rebound: set[str] = set()
-    for node in _own_nodes(function):
-        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-            if node.value is not None and _is_dict_source(node.value):
-                bound.setdefault(node.target.id, node.lineno)
-            continue
-        if not isinstance(node, ast.Assign) or len(node.targets) != 1:
-            continue
-        target = node.targets[0]
-        if not isinstance(target, ast.Name):
-            continue
-        if _is_dict_source(node.value):
-            bound.setdefault(target.id, node.lineno)
+_ENV = dict[str, _Value]
+_EMPTY = _Value()
+_MUTATIONS = frozenset({"update", "setdefault", "pop", "popitem", "clear", "__setitem__", "__delitem__"})
+
+
+@dataclass
+class _MappingSite:
+    name: str
+    writes: dict[ast.AST, object] = field(default_factory=dict)
+
+
+def _merge(*environments: _ENV | None) -> _ENV:
+    merged: _ENV = {}
+    for env in environments:
+        for name, value in (env or {}).items():
+            merged[name] = merged.get(name, _EMPTY).union(value)
+    return merged
+
+
+class _ReturnPaths:
+    """Track each allocation through the local bindings that can reach a use."""
+
+    def __init__(self, function: ast.FunctionDef | ast.AsyncFunctionDef):
+        self.sites: dict[ast.stmt, _MappingSite] = {}
+        self.read: set[ast.stmt] = set()
+        self._external_bindings: set[str] = set()
+        pending = list(function.body)
+        while pending:
+            node = pending.pop()
+            if isinstance(node, (ast.Global, ast.Nonlocal)):
+                self._external_bindings.update(node.names)
+            elif not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+                pending.extend(ast.iter_child_nodes(node))
+        self._block(function.body, {})
+
+    def _write(self, value: _Value, node: ast.AST, key: object) -> None:
+        for site in value.direct:
+            self.sites[site].writes[node] = key
+
+    def _expr(self, expression: ast.AST | None, env: _ENV) -> _Value:
+        if expression is None:
+            return _EMPTY
+        if isinstance(expression, ast.Name) and isinstance(expression.ctx, ast.Load):
+            return env.get(expression.id, _EMPTY)
+        if isinstance(expression, ast.Call):
+            if _is_dict_source(expression):
+                return _Value(upstream=frozenset().union(*(
+                    self._expr(argument, env).sources for argument in (*expression.args, *expression.keywords)
+                )))
+            for argument in (*expression.args, *expression.keywords):
+                self.read.update(self._expr(argument, env).sources)
+            function = expression.func
+            if isinstance(function, ast.Attribute) and function.attr in _MUTATIONS:
+                receiver = self._expr(function.value, env)
+                self._write(receiver, expression, f"<{function.attr}>")
+                if function.attr in {"pop", "popitem", "setdefault"}:
+                    return _Value(upstream=receiver.sources)
+                return _EMPTY
+            self.read.update(self._expr(function, env).sources)
+            return _EMPTY
+        roots = frozenset().union(*(self._expr(child, env).sources for child in ast.iter_child_nodes(expression)))
+        if isinstance(expression, (ast.Subscript, ast.Compare, ast.FormattedValue, ast.Yield, ast.YieldFrom)):
+            self.read.update(roots)
+        return _Value(upstream=roots)
+
+    def _target(self, target: ast.AST, value: _Value, env: _ENV) -> None:
+        if isinstance(target, ast.Name):
+            if target.id in self._external_bindings:
+                self.read.update(value.sources)
+            env[target.id] = value
+        elif isinstance(target, (ast.Tuple, ast.List)):
+            for child in target.elts:
+                self._target(child, _Value(upstream=value.sources), env)
+        elif isinstance(target, ast.Starred):
+            self._target(target.value, _Value(upstream=value.sources), env)
+        elif isinstance(target, ast.Subscript):
+            slot = target.slice
+            self._write(self._expr(target.value, env), target, slot.value if isinstance(slot, ast.Constant) else "<computed>")
+            self.read.update(value.sources | self._expr(slot, env).sources)
         else:
-            rebound.add(target.id)
-    return {name: line for name, line in bound.items() if name not in rebound}
+            self.read.update(value.sources | self._expr(target, env).sources)
 
+    def _bind(self, node: ast.Assign | ast.AnnAssign, env: _ENV) -> None:
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        if node.value is None:
+            return
+        value = self._expr(node.value, env)
+        if _is_dict_source(node.value) and (name := next((t.id for t in targets if isinstance(t, ast.Name)), "")):
+            self.sites.setdefault(node, _MappingSite(name))
+            value = _Value(frozenset({node}), value.sources)
+        for target in targets:
+            self._target(target, value, env)
 
-def _written(function: ast.AST, name: str) -> list[str]:
-    """The keys written into `name`, in source order."""
-    keys: list[str] = []
-    for node in _own_nodes(function):
-        if isinstance(node, ast.Assign) and len(node.targets) == 1:
-            target = node.targets[0]
-            if (
-                isinstance(target, ast.Subscript)
-                and isinstance(target.value, ast.Name)
-                and target.value.id == name
-            ):
-                slot = target.slice
-                keys.append(
-                    slot.value if isinstance(slot, ast.Constant) else "<computed>"
-                )
-        if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and isinstance(node.func.value, ast.Name)
-            and node.func.value.id == name
-            and node.func.attr in {"update", "setdefault"}
-        ):
-            keys.append(f"<{node.func.attr}>")
-    return keys
+    def _loop(self, node: ast.For | ast.AsyncFor | ast.While, env: _ENV) -> _ENV:
+        if not isinstance(node, ast.While):
+            self.read.update(self._expr(node.iter, env).sources)
+        before = env
+        while True:
+            local = dict(before)
+            if isinstance(node, (ast.For, ast.AsyncFor)):
+                self._target(node.target, _EMPTY, local)
+            else:
+                self.read.update(self._expr(node.test, local).sources)
+            stops: list[_ENV] = []
+            continues: list[_ENV] = []
+            tail = self._block(node.body, local, jumps=(stops, continues))
+            after = _merge(before, tail, *continues)
+            if before == after:
+                break
+            before = after
+        return _merge(after, self._block(node.orelse, after), *stops)
 
+    def _block(
+        self, body: list[ast.stmt], env: _ENV, *, jumps: tuple[list[_ENV], list[_ENV]] | None = None,
+    ) -> _ENV | None:
+        env = dict(env)
+        for node in body:
+            if isinstance(node, (ast.Assign, ast.AnnAssign)):
+                self._bind(node, env)
+            elif isinstance(node, ast.Expr):
+                self._expr(node.value, env)
+            elif isinstance(node, (ast.Return, ast.Raise)):
+                self.read.update(self._expr(node, env).sources)
+                return None
+            elif isinstance(node, (ast.Break, ast.Continue)):
+                if jumps is not None:
+                    jumps[isinstance(node, ast.Continue)].append(env)
+                return None
+            elif isinstance(node, ast.If):
+                self.read.update(self._expr(node.test, env).sources)
+                yes, no = self._block(node.body, env, jumps=jumps), self._block(node.orelse, env, jumps=jumps)
+                if yes is None and no is None:
+                    return None
+                env = _merge(yes, no)
+            elif isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
+                env = self._loop(node, env)
+            elif isinstance(node, (ast.With, ast.AsyncWith)):
+                for item in node.items:
+                    self.read.update(self._expr(item.context_expr, env).sources)
+                    if item.optional_vars:
+                        self._target(item.optional_vars, _EMPTY, env)
+                env = _merge(env, self._block(node.body, env, jumps=jumps))
+            else:
+                # Complex control transfers and closures can observe a value
+                # through routes that a local assignment alone cannot prove.
+                for child in ast.walk(node):
+                    if isinstance(child, ast.Name):
+                        self.read.update(self._expr(child, env).sources)
+        return env
 
-def _read(function: ast.AST, name: str, _followed: frozenset[str] = frozenset()) -> bool:
-    """Whether the mapping is ever used for its contents or handed onward.
-
-    Over the whole subtree, nested functions included. A closure that reads the
-    name reads it: `turn_once` builds `env` and the `capture` defined inside it
-    passes it to every reading of the state, which is as wired as a return.
-    And a mapping merged into another local, `row = {..., **extra}`, is read
-    when that local is: `null_row` returns its `extra` that way.
-    """
-    followed = _followed | {name}
-    for node in ast.walk(function):
-        if isinstance(node, (ast.Return, ast.Yield, ast.YieldFrom)):
-            if node.value is not None and _mentions(node.value, name):
-                return True
-        if isinstance(node, ast.Call):
-            for argument in list(node.args) + [kw.value for kw in node.keywords]:
-                if _mentions(argument, name):
-                    return True
-            # `name.keys()`, `name.get(...)`, `len(name)` — any method but the
-            # three that only write.
-            func = node.func
-            if (
-                isinstance(func, ast.Attribute)
-                and isinstance(func.value, ast.Name)
-                and func.value.id == name
-                and func.attr not in {"update", "setdefault", "clear"}
-            ):
-                return True
-        if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name):
-            if node.value.id == name and isinstance(node.ctx, ast.Load):
-                return True
-        if isinstance(node, (ast.For, ast.comprehension)):
-            source = node.iter
-            if _mentions(source, name):
-                return True
-        if isinstance(node, ast.Compare) and _mentions(node, name):
-            return True
-        if isinstance(node, ast.FormattedValue) and _mentions(node.value, name):
-            return True
-        if isinstance(node, ast.Assign) and len(node.targets) == 1:
-            target = node.targets[0]
-            same_name = isinstance(target, ast.Name) and target.id == name
-            into_self = isinstance(target, (ast.Attribute, ast.Subscript))
-            if not same_name and into_self and _mentions(node.value, name):
-                return True
-            into_local = isinstance(target, ast.Name) and target.id not in followed
-            if into_local and _mentions(node.value, name) and _read(function, target.id, followed):
-                return True
-    return False
-
-
-def _mentions(node: ast.AST, name: str) -> bool:
-    for inner in ast.walk(node):
-        if isinstance(inner, ast.Name) and inner.id == name and isinstance(inner.ctx, ast.Load):
-            return True
-    return False
+    def dropped(self):
+        for allocation, site in self.sites.items():
+            if allocation not in self.read and len(site.writes) >= MIN_KEYS:
+                writes = sorted(site.writes, key=lambda node: (node.lineno, node.col_offset))
+                yield site.name, allocation.lineno, [site.writes[node] for node in writes]
 
 
 def findings() -> list[dict[str, object]]:
@@ -196,12 +241,7 @@ def findings() -> list[dict[str, object]]:
             except SyntaxError:
                 continue
             for function in _functions(tree):
-                for name, line in _dict_locals(function).items():
-                    keys = _written(function, name)
-                    if len(keys) < MIN_KEYS:
-                        continue
-                    if _read(function, name):
-                        continue
+                for name, line, keys in _ReturnPaths(function).dropped():
                     out.append(
                         {
                             "file": rel,
