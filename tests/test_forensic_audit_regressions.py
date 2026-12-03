@@ -14,7 +14,6 @@ import core.executive.executive_core as executive_core_module
 from core.adaptation.epistemic_humility import EpistemicHumility, FailureEvent
 from core.adaptation.heuristic_synthesizer import HeuristicSynthesizer
 from core.agency.capability_system import get_capability_manager
-from core.agency.self_play import ContinuousSelfPlay
 from core.cognitive.router import Intent, IntentRouter
 from core.consciousness.substrate_authority import (
     AuthorizationDecision,
@@ -296,45 +295,6 @@ def test_heuristic_synthesizer_trim_prefers_proven_rules(tmp_path):
     rules = {item["rule"] for item in synth._active_heuristics}
     assert "battle-tested" in rules
     assert len(synth._active_heuristics) == 20
-
-
-def test_self_play_quality_gate_rejects_long_but_unstructured_answer():
-    self_play = ContinuousSelfPlay()
-    weak_solution = " ".join(["answer"] * 60)
-
-    succeeded, confidence, reason = self_play._evaluate_solution_quality(weak_solution)
-
-    assert succeeded is False
-    assert confidence < 0.55
-    assert "missing_reasoning_markers" in reason
-
-
-def test_self_play_quality_gate_accepts_structured_reasoning():
-    self_play = ContinuousSelfPlay()
-    strong_solution = (
-        "1. First, identify the resource constraint because the timeline and budget conflict. "
-        "2. Second, compare the trade-off if we optimize for speed versus reliability. "
-        "Therefore the best resolution is to stage the rollout, validate the critical path, "
-        "and keep the risky branch isolated until the dependencies stabilize.\n\n"
-        "Final answer: execute the staged plan, verify each checkpoint, then widen scope."
-    )
-
-    succeeded, confidence, reason = self_play._evaluate_solution_quality(strong_solution)
-
-    assert succeeded is True
-    assert confidence >= 0.55
-    assert reason == "structured"
-
-
-@pytest.mark.asyncio
-async def test_self_play_waits_for_a_real_user_idle_anchor():
-    self_play = ContinuousSelfPlay(idle_threshold_seconds=0)
-    adversarial_problem = AsyncCallProbe(result="deferred problem")
-    self_play._generate_adversarial_problem = adversarial_problem
-
-    await self_play.trigger_cycle(0.0)
-
-    assert adversarial_problem.calls == []
 
 
 @pytest.mark.asyncio

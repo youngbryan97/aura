@@ -90,6 +90,7 @@ class SelfPlayFlywheel:
         self._orchestrator = orchestrator
         self._task: asyncio.Task | None = None
         self._active = False
+        self._practice_requested = asyncio.Event()
         self.burst_tasks = _env_int("AURA_SELFPLAY_BURST_TASKS", 4)
         self.attempts_per_task = _env_int("AURA_SELFPLAY_ATTEMPTS", 3)
         self.burst_interval_s = float(_env_int("AURA_SELFPLAY_INTERVAL_S", 600))
@@ -107,6 +108,7 @@ class SelfPlayFlywheel:
             return
         self._scheduled_health = ComponentHealth(None, "the first practice check has not run")
         self._active = True
+        self._practice_requested.clear()
         from core.utils.task_tracker import get_task_tracker
 
         self._task = get_task_tracker().create_task(
@@ -143,7 +145,21 @@ class SelfPlayFlywheel:
                     action="skipped this practice burst; flywheel loop continues",
                     classification=FallbackClassification.SAFE_FALLBACK,
                 )
-            await asyncio.sleep(_CHECK_INTERVAL_S)
+            try:
+                await asyncio.wait_for(self._practice_requested.wait(), timeout=_CHECK_INTERVAL_S)
+            except TimeoutError:
+                pass
+            self._practice_requested.clear()
+
+    def request_practice_check(self) -> bool:
+        """Coalesce idle signals in the existing scheduler without starting work."""
+        if (not self._active or self._task is None or self._task.done()
+                or not _env_flag("AURA_SELFPLAY_FLYWHEEL", True)
+                or self._practice_requested.is_set()
+                or time.time() - self._last_burst_at < self.burst_interval_s):
+            return False
+        self._practice_requested.set()
+        return True
 
     async def _check_scheduled_practice(self) -> ComponentHealth:
         if not self._burst_allowed():

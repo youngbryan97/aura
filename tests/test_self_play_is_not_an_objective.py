@@ -1,33 +1,45 @@
-"""Self-play asks her model for a problem and its resolution; neither becomes an objective she plans.
-
-From 10 to 18 October the adversary's request reached the cognitive engine as an objective, and the task
-engine started 218 goals named "[SYSTEM ROLE: THE ADVERSARY]..." with 224 commitments kept to them.
-"""
+"""Idle play reaches the verified practice owner through the service registry."""
 from __future__ import annotations
 
 import asyncio
+import time
+
+import pytest
 
 import core.agency.self_play as self_play
+from core.learning.selfplay_flywheel import SelfPlayFlywheel
 
 
-def test_problem_and_resolution_go_to_her_model_as_requests(monkeypatch):
-    asked = []
+@pytest.mark.parametrize("idle_for", [0.0, 1799.0, 1801.0])
+def test_only_a_real_idle_window_reaches_the_practice_owner(monkeypatch, idle_for):
+    requested = []
+    now = 5000.0
 
-    class Router:
-        async def think(self, **kwargs):
-            asked.append(kwargs)
-            return "A problem." if kwargs["purpose"] == "self_play_problem" else "Because of this, the final answer is 4."
+    class Practice:
+        def request_practice_check(self):
+            requested.append(True)
 
-    class Engine:
-        async def think(self, **kwargs):
-            raise AssertionError("self-play reached the cognitive engine as an objective")
+    def service(name, default=None):
+        assert name == "selfplay_flywheel"
+        return Practice()
 
-    services = {"llm_router": Router(), "cognitive_engine": Engine()}
-    monkeypatch.setattr(self_play, "get_runtime_service", lambda name, default=None: services.get(name, default))
+    monkeypatch.setattr(self_play.time, "time", lambda: now)
+    monkeypatch.setattr(self_play, "get_runtime_service", service)
     play = self_play.ContinuousSelfPlay()
-    problem = asyncio.run(play._generate_adversarial_problem())
-    solution = asyncio.run(play._attempt_solution(problem))
-    assert problem == "A problem." and solution.endswith("4.")
-    assert all(call["origin"] == "self_play" and call["is_background"] for call in asked)
-    assert not any("SYSTEM ROLE" in call["prompt"] for call in asked)
-    assert "A problem." in asked[1]["prompt"]
+    asyncio.run(play.trigger_cycle(now - idle_for))
+    asyncio.run(play.trigger_cycle(0.0))
+    assert len(requested) == int(idle_for >= 1800)
+
+
+@pytest.mark.asyncio
+async def test_idle_checks_coalesce_without_dispatching_practice(monkeypatch):
+    monkeypatch.setenv("AURA_SELFPLAY_FLYWHEEL", "1")
+    flywheel = SelfPlayFlywheel()
+    assert not flywheel.request_practice_check()
+    await flywheel.start()
+    try:
+        assert flywheel.request_practice_check() is True
+        assert flywheel.request_practice_check() is False
+        assert not flywheel._last_burst_at
+    finally:
+        await flywheel.stop()

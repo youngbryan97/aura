@@ -278,14 +278,11 @@ class BootCognitiveMixin:
             logger.error("Failed to init CRSM closure scheduler: %s", e)
 
         try:
-            from core.learning.selfplay_flywheel import (
-                SERVICE_NAME as SELFPLAY_SERVICE,
-            )
             from core.learning.selfplay_flywheel import get_selfplay_flywheel
 
             flywheel = get_selfplay_flywheel(self)
             await flywheel.start()
-            ServiceContainer.register_instance(SELFPLAY_SERVICE, flywheel)
+            ServiceContainer.register_instance("selfplay_flywheel", flywheel)
             logger.info("✓ Self-play flywheel online (idle practice → DPO pairs)")
         except (ImportError, AttributeError, RuntimeError) as e:
             _record_boot_cognitive_degradation(
