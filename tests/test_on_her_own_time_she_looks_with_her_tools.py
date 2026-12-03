@@ -11,7 +11,7 @@ from core.brain import her_unprompted_turn as turn
 from core.executive.standing_authority import OWN_TIME_TOOLS
 from core.skills import what_she_made
 from core.skills.what_she_made import WhatSheMadeSkill, made_by_her, read_of
-from interface.routes.her_own_time import ORIGIN, _tell
+from interface.routes.her_own_time import ORIGIN, _asks, _tell
 
 TRACKER = {
     "title": "Run tracker",
@@ -204,3 +204,26 @@ async def test_sharing_a_retained_finding_only_asks_the_voice(monkeypatch, findi
     assert json.loads(evidence["content"].split("\n", 1)[1]) == expected
     assert "tools" not in asked and "tool_calls" not in evidence
     assert delivered == [("I have something to share.", ORIGIN)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("decision", "expected"), [("act", "program_changed"), ("ask_first", "talk"), ("talk", "talk")])
+async def test_own_time_goal_preserves_the_effect_readers_abstention(monkeypatch, decision, expected):
+    from types import SimpleNamespace
+
+    from core.runtime.what_this_turn_asks import Asked
+    from interface.routes import her_own_time
+
+    goal = "Make the draft easier to change"
+    kept = {}
+
+    async def read(said, before, *, client):
+        return Asked(said, "program_changed", decision)
+
+    reader = SimpleNamespace(ready=lambda client: True, read=read)
+    monkeypatch.setattr(her_own_time, "_READ", kept)
+    monkeypatch.setattr("interface.routes.chat_what_is_asked.her_client", object)
+    monkeypatch.setattr("core.understanding.what_is_asked.get_what_is_asked", lambda: reader)
+
+    assert await _asks(goal) == expected
+    assert kept == {goal: expected}

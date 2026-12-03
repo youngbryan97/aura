@@ -175,7 +175,8 @@ async def _looks(inquiry: Any, seen: Any) -> Any:
 
 
 async def _asks(goal: str) -> str:
-    """What a goal of hers asks to be brought about, read as a person's words are; "" where her model is not there to read it."""
+    """Read the effect of a goal, preserving the reader's decision to abstain."""
+    from core.understanding.effects import TALK
     from core.understanding.what_is_asked import get_what_is_asked
     from interface.routes.chat_what_is_asked import her_client
 
@@ -186,8 +187,8 @@ async def _asks(goal: str) -> str:
         asked = await reads.read(goal, (), client=client)
         if asked is None:
             return ""
-        _READ[goal] = asked.effect
-        logger.info("Her goal asks for %s (%.2f): %s", asked.effect, asked.sure, goal[:120])
+        _READ[goal] = asked.effect if asked.acts else TALK
+        logger.info("Her goal read as %s (%.2f, decision=%s): %s", asked.effect, asked.sure, asked.decision, goal[:120])
     return _READ[goal]
 
 
