@@ -8,12 +8,10 @@ import time
 from collections import deque
 from typing import Any
 
-from core.memory.physics import hawking_decay
 from core.resilience.runaway_budget import RunawayPolicy, RunawayVerdict, get_runaway_budget
 from core.runtime import resource_psutil as psutil
 from core.runtime.errors import record_degradation
 from core.runtime.service_access import resolve_inference_gate
-from core.runtime.sqlite_support import connecting
 from core.utils.exceptions import capture_and_log
 from core.utils.memory_monitor import get_memory_pressure_snapshot, process_memory_bytes
 from core.utils.task_tracker import get_task_tracker
@@ -746,27 +744,20 @@ class MemoryGovernor:
             return result
 
         dm = getattr(mm, "dual_memory", None)
+        errors = (sqlite3.Error, OSError, RuntimeError, AttributeError, TypeError, ValueError)
+        failed_lanes = []
         if dm:
             try:
                 episodic = getattr(dm, "episodic", None)
-                vault_key = getattr(dm, "vault_key", None)
-                if episodic and vault_key:
-                    episodes = episodic.get_all_episodes()
-                    for ep in episodes:
-                        decay = hawking_decay(int(ep.timestamp * 1000), vault_key)
-                        if decay["fidelity"] < 0.1:
-                            with connecting(sqlite3.connect(episodic.db_path)) as conn:
-                                conn.execute("DELETE FROM episodes WHERE id=?", (ep.id,))
-                            result["episodes_evaporated"] += 1
-                        else:
-                            ep.decay_rate = 1.0 - decay["fidelity"]
-                            episodic.store(ep)
+                if episodic and getattr(dm, "vault_key", None):
+                    result["episodes_evaporated"] = await asyncio.to_thread(episodic.prune_expired)
                     if result["episodes_evaporated"] > 0:
                         logger.info(
                             "Hawking Decay: Evaporated %d forgotten episodes.",
                             result["episodes_evaporated"],
                         )
-            except (sqlite3.Error, OSError, RuntimeError, AttributeError, TypeError, ValueError) as e:
+            except errors as e:
+                failed_lanes.append("episodic")
                 self._record_degradation(
                     e,
                     action="continued vector pruning after dual-memory Hawking decay failed",
@@ -776,11 +767,12 @@ class MemoryGovernor:
         vector = getattr(mm, "vector", None)
         if vector:
             try:
-                pruned = vector.prune_low_salience(threshold_days=30, min_salience=-0.2) or 0
-                result["vectors_pruned"] = int(pruned)
+                pruned = await asyncio.to_thread(vector.prune_low_salience, threshold_days=30, min_salience=-0.2)
+                result["vectors_pruned"] = int(pruned or 0)
                 if result["vectors_pruned"] > 0:
                     logger.info("Pruned %d low-salience vectors.", result["vectors_pruned"])
-            except (RuntimeError, AttributeError, TypeError, ValueError, sqlite3.Error, OSError) as e:
+            except errors as e:
+                failed_lanes.append("vector")
                 self._record_degradation(
                     e,
                     action="completed memory prune pass after vector pruning failed",
@@ -789,8 +781,9 @@ class MemoryGovernor:
 
         self._remember_cleanup_event(
             "prune_memory",
-            "ok",
-            f"episodes={result['episodes_evaporated']} vectors={result['vectors_pruned']}",
+            "degraded" if failed_lanes else "ok",
+            f"episodes={result['episodes_evaporated']} vectors={result['vectors_pruned']}"
+            + (f" failed={','.join(failed_lanes)}" if failed_lanes else ""),
         )
         return result
 

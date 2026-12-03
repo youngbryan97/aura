@@ -3633,20 +3633,22 @@ def test_memory_governor_degradation_audit_is_clean():
 
 
 @pytest.mark.asyncio
-async def test_memory_governor_prune_failure_does_not_block_vector_prune(monkeypatch, tmp_path):
+async def test_memory_governor_prune_failure_does_not_block_vector_prune(tmp_path):
+    import threading
+
+    from core.memory.dual_memory import EpisodicMemoryStore
     from core.resilience.memory_governor import MemoryGovernor
 
-    class EpisodicStore:
-        db_path = str(tmp_path / "missing" / "episodes.db")
-
-        def get_all_episodes(self):
-            return [SimpleNamespace(timestamp=1.0, id="episode-1")]
+    episodic = EpisodicMemoryStore(str(tmp_path / "episodes.db"))
+    episodic.db_path = tmp_path / "missing" / "episodes.db"
+    event_loop_thread = threading.get_ident()
 
     class VectorStore:
         def __init__(self):
             self.pruned = False
 
         def prune_low_salience(self, *, threshold_days, min_salience):
+            assert threading.get_ident() != event_loop_thread
             self.pruned = True
             assert threshold_days == 30
             assert min_salience == -0.2
@@ -3656,16 +3658,11 @@ async def test_memory_governor_prune_failure_does_not_block_vector_prune(monkeyp
     governor = MemoryGovernor(
         SimpleNamespace(
             memory_manager=SimpleNamespace(
-                dual_memory=SimpleNamespace(episodic=EpisodicStore(), vault_key=b"vault"),
+                dual_memory=SimpleNamespace(episodic=episodic, vault_key=episodic.vault_key),
                 vector=vector,
             )
         )
     )
-    monkeypatch.setattr(
-        "core.resilience.memory_governor.hawking_decay",
-        lambda *_args, **_kwargs: {"fidelity": 0.0},
-    )
-
     result = await governor._prune_memory()
 
     assert result == {"episodes_evaporated": 0, "vectors_pruned": 1}
@@ -3674,6 +3671,43 @@ async def test_memory_governor_prune_failure_does_not_block_vector_prune(monkeyp
         "dual-memory Hawking decay failed" in event["action"]
         for event in governor.health_snapshot()["recent_cleanup_events"]
     )
+
+
+@pytest.mark.asyncio
+async def test_memory_governor_prunes_episodic_metadata_without_reading_payloads(tmp_path, monkeypatch):
+    import sqlite3
+
+    from core.memory.dual_memory import EpisodicMemoryStore
+    from core.memory.physics import hawking_decay
+    from core.resilience.memory_governor import MemoryGovernor
+    from core.runtime.sqlite_support import connecting
+
+    store = EpisodicMemoryStore(str(tmp_path / "episodes.db"))
+    now = 100_000.0
+    timestamp = now - 10
+    monkeypatch.setattr("core.memory.dual_memory.time.time", lambda: now)
+
+    def cannot_decode(_row):
+        pytest.fail("pruning metadata must never decode episode contents")
+
+    monkeypatch.setattr(store, "_row_to_episode", cannot_decode)
+    with connecting(sqlite3.connect(store.db_path)) as db:
+        db.executemany(
+            "INSERT INTO episodes(id, timestamp, description, decay_rate) VALUES (?, ?, ?, ?)",
+            [(f"recent-{n}", timestamp, "bh:v1:opaque", 0.5) for n in range(512)]
+            + [("old", 1.0, "legacy text", 0.5)],
+        )
+    governor = MemoryGovernor(
+        SimpleNamespace(memory_manager=SimpleNamespace(
+            dual_memory=SimpleNamespace(episodic=store, vault_key=store.vault_key),
+        ))
+    )
+    assert await governor._prune_memory() == {"episodes_evaporated": 1, "vectors_pruned": 0}
+    expected = 1.0 - hawking_decay(int(timestamp * 1000), store.vault_key, now_ms=int(now * 1000))["fidelity"]
+    with connecting(sqlite3.connect(store.db_path)) as db:
+        assert db.execute(
+            "SELECT description, decay_rate, COUNT(*) FROM episodes GROUP BY description, decay_rate"
+        ).fetchall() == [("bh:v1:opaque", expected, 512)]
 
 
 @pytest.mark.asyncio

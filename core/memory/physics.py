@@ -36,13 +36,13 @@ def hawking_temp(key_string: str) -> float:
     strength = max(1, len(key_string) * sum(ord(c) for c in key_string) % 100)
     return 1000.0 / strength
 
-def hawking_decay(stored_at_ms: int, key_string: str) -> dict[str, float]:
+def hawking_decay(stored_at_ms: int, key_string: str, *, now_ms: int | None = None) -> dict[str, float]:
     """
     Models memory evaporation over time based on the key's gravity (strength).
     Returns fidelity [0.0, 1.0]
     """
     temp = hawking_temp(key_string)
-    age_ms = int(time.time() * 1000) - stored_at_ms
+    age_ms = (int(time.time() * 1000) if now_ms is None else now_ms) - stored_at_ms
     # Shorter half-life for hot (weak key) black holes
     half_life_ms = max(60000.0, 3600000.0 / temp)
     fidelity = math.exp(-0.693 * age_ms / half_life_ms)

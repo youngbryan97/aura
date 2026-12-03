@@ -35,7 +35,7 @@ from typing import Any
 from core.memory.black_hole import decode_payload, encode_payload
 from core.memory.episodic_memory import Episode
 from core.memory.horcrux import HorcruxManager
-from core.memory.physics import PhysicsEngine
+from core.memory.physics import PhysicsEngine, hawking_decay
 from core.memory.rag import compute_term_freq, tokenize
 from core.runtime.errors import record_degradation
 from core.utils.concurrency import RobustLock
@@ -198,6 +198,44 @@ class EpisodicMemoryStore:
         with connecting(sqlite3.connect(self.db_path)) as conn:
             rows = conn.execute("SELECT * FROM episodes").fetchall()
         return [self._row_to_episode(row) for row in rows]
+
+    def prune_expired(self) -> int:
+        """Apply decay using only episode metadata, with one transaction per page."""
+        now_ms = int(time.time() * 1000)
+        vault_key = self.vault_key
+        evaporated = 0
+        with connecting(sqlite3.connect(self.db_path)) as conn:
+            first, last = conn.execute("SELECT MIN(rowid), MAX(rowid) FROM episodes").fetchone()
+            if first is None:
+                return 0
+            next_row = first
+            while next_row <= last:
+                with conn:
+                    # Read and write under one transaction so a replacement cannot
+                    # inherit a decay decision made for the old episode.
+                    conn.execute("BEGIN IMMEDIATE")
+                    rows = conn.execute(
+                        "SELECT rowid, timestamp FROM episodes WHERE rowid BETWEEN ? AND ? ORDER BY rowid LIMIT 256",
+                        (next_row, last),
+                    ).fetchall()
+                    if not rows:
+                        break
+                    expired = []
+                    surviving = []
+                    for rowid, timestamp in rows:
+                        fidelity = hawking_decay(int(timestamp * 1000), vault_key, now_ms=now_ms)["fidelity"]
+                        if fidelity < 0.1:
+                            expired.append((rowid,))
+                        else:
+                            surviving.append((1.0 - fidelity, rowid))
+                    removed = conn.executemany("DELETE FROM episodes WHERE rowid = ?", expired).rowcount
+                    conn.executemany(
+                        "UPDATE episodes SET decay_rate = ? WHERE rowid = ? AND decay_rate IS NOT ?",
+                        ((rate, rowid, rate) for rate, rowid in surviving),
+                    )
+                evaporated += removed
+                next_row = rows[-1][0] + 1
+        return evaporated
 
 
     def get_salient_memories(self, top_n: int = 5) -> list[Episode]:
