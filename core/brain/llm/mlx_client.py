@@ -11078,6 +11078,7 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
         # writes the arguments of the one call her steps hold next. Bryan, 24 November 2026: "the 27b is an organ.
         # not the central hub. aura should be driving things. not her model."
         from core.brain.llm.her_steps import HerSteps, came_back_done
+        from core.runtime.tool_result_contracts import tool_requires_reconciliation
 
         steps = HerSteps.for_loop(tools, str(objective or ""), order=kwargs.get("her_plan"),
                                   choose_by_meaning=kwargs.get("her_choice") == "by_meaning",
@@ -11119,8 +11120,9 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
         )
         write_by, longest_pass_s = float((context or {}).get("write_by") or 0.0), 0.0
         course = in_steps(objective, context)
+        reconciliation_required = False
         for turn in range(max_turns):
-            writes = this_pass_writes(turn, max_turns, write_by, longest_pass_s, time.monotonic())
+            writes = reconciliation_required or this_pass_writes(turn, max_turns, write_by, longest_pass_s, time.monotonic())
             step = None
             if steps is not None and not writes:
                 step = steps.next(last_result)
@@ -11355,6 +11357,8 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
                 tool_name,
                 raw_result,
             )
+            reconciliation_required = tool_requires_reconciliation(raw_result)
+            completed = came_back_done(raw_result)
 
             tool_calls_made.append(
                 {
@@ -11366,8 +11370,8 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
                 }
             )
             if steps is not None:
-                tool_calls_made[-1]["ok"] = came_back_done(raw_result)
-                steps.called(tool_name, tool_calls_made[-1]["ok"])
+                tool_calls_made[-1]["ok"] = completed
+                steps.called(tool_name, completed, may_retry=not reconciliation_required)
                 last_result = str(tool_result or "")[-600:]
             # The turn owns this the moment it exists.
             #
@@ -11434,8 +11438,8 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
                 }
             )
             # The moment after a step is hers (core/brain/llm/pausing_between_steps.py), where another can follow it.
-            aside = None if turn + 1 >= max_turns else await what_came_between(
-                course, tool_name, came_back_done(raw_result), tool_result, write_by=write_by,
+            aside = None if reconciliation_required or turn + 1 >= max_turns else await what_came_between(
+                course, tool_name, completed, tool_result, write_by=write_by,
                 longest_pass_s=longest_pass_s, serialize=_serialize_tool_result_for_model)
             if aside is not None:
                 messages.extend(aside.messages)
@@ -12387,13 +12391,17 @@ def _tool_arguments_schema_error(definition: Any, args: Any) -> str:
 
 
 def _tool_turn_outcome(raw_result: Any) -> str:
-    """Classify a tool result for telemetry: ok, denied, or error.
+    """Classify a tool result for telemetry, including an unresolved effect.
 
     Denial is kept DISTINCT from error on purpose. A capability refusing an
     action is the governance layer working, and folding it into "error" hides
     exactly the signal an operator needs to see when Aura is being stopped from
     acting — while folding it into "ok" claims an action happened that did not.
     """
+    from core.runtime.tool_result_contracts import tool_requires_reconciliation
+
+    if tool_requires_reconciliation(raw_result):
+        return "unknown:effect_requires_reconciliation"
     if not isinstance(raw_result, Mapping):
         # A bare value carries no outcome contract; say so rather than guess.
         return "ok" if raw_result else "unknown"

@@ -97,12 +97,14 @@ def _serialize_tool_result_for_model(
     )
 
 
-    model_result = raw_result
+    from core.runtime.tool_result_contracts import tool_result_for_expression
+
+    model_result = tool_result_for_expression(raw_result)
     if tool_name == "code_repl":
         from core.skills.code_repl import serialize_code_repl_model_result
 
-        if not isinstance(raw_result, Mapping):
-            raw_result = {
+        if not isinstance(model_result, Mapping):
+            model_result = {
                 "ok": False,
                 "status": "error",
                 "error": (
@@ -111,7 +113,7 @@ def _serialize_tool_result_for_model(
                 ),
                 "engine": "capability_engine",
             }
-        return serialize_code_repl_model_result(raw_result, limit=limit)
+        return serialize_code_repl_model_result(model_result, limit=limit)
     if isinstance(model_result, Mapping):
         # What the tool found, and whether it went: not the receipts of its going.
         model_result = {key: value for key, value in model_result.items() if key not in _RECEIPT_FIELDS}

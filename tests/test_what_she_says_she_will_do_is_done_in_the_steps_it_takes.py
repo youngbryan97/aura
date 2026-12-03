@@ -466,6 +466,7 @@ def test_one_cut_off_that_could_do_more_than_write_what_she_makes_is_never_done_
 
 @pytest.mark.parametrize(("does", "found", "stands"), [
     ("external_io", None, MAY_BE_DONE), ("state_mutation", None, MAY_BE_DONE), ("read_write_artifacts", None, OPEN),
+    ("external_io", {"ok": True, "manual_reconciliation_required": True}, MAY_BE_DONE),
     ("external_io", {"ok": False, "error": "refused"}, OPEN), ("", None, OPEN),
 ])
 def test_one_that_ran_out_of_time_may_have_been_done_and_no_other_way_is_tried(her, does, found, stands):
@@ -478,6 +479,8 @@ def test_one_that_ran_out_of_time_may_have_been_done_and_no_other_way_is_tried(h
     request = _request(her, his=True)
     came = asyncio.run(word.do_what_she_said(request, lambda _line: None))
     assert request.steps[0].stands == stands and request.steps[1].stands == DONE and came.again is (stands == OPEN)
+    if stands == MAY_BE_DONE:
+        assert her.came == [("other", True)], "an unobserved effect supplies no success or failure sample"
     her.does = {"Send it": [("another", OK)]}
     asyncio.run(word.do_what_she_said(request, lambda _line: None))
     assert request.steps[0].stands == (DONE if stands == OPEN else MAY_BE_DONE)

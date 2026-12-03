@@ -30,6 +30,7 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
+from core.runtime.tool_result_contracts import tool_requires_reconciliation
 from core.understanding.acts_held import HeldAct, get_acts_held
 from core.understanding.carrying_out import BY_THE_TURN, CameTo, Tell
 from core.understanding.requests_of_her import HERSELF, Request, Step, get_requests_of_her
@@ -125,17 +126,19 @@ async def _take(request: Request, step: Step) -> None:
     else:
         step.way = turned.way
         done, says = _came_back(turned.found)
-        came_of(turned, done)
-        if done:
-            step.stands, step.says = DONE, says[:SAYS]
-        elif turned.found is None and step.stands == BEGUN and step.reaches:
+        if tool_requires_reconciliation(turned.found) or (
+            turned.found is None and step.stands == BEGUN and step.reaches
+        ):
             # It ran out of time or broke off. What it was to do outside may have been done by then, and another way
             # would do it again.
             step.stands, step.says = MAY_BE_DONE, ""
         else:
-            step.stands, step.says = OPEN, ""
-        if not done:
-            step.tried.append(turned.way)
+            came_of(turned, done)
+            if done:
+                step.stands, step.says = DONE, says[:SAYS]
+            else:
+                step.stands, step.says = OPEN, ""
+                step.tried.append(turned.way)
         logger.info("Request %s: she turned to %s, and it %s.", request.id, turned.way,
                     "came back done" if done else "did not come back done")
     await ledger.changed(request)

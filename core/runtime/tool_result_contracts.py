@@ -1,6 +1,17 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
+
+
+def tool_requires_reconciliation(result: object) -> bool:
+    """Read the executor's explicit uncertainty about an already attempted effect."""
+    return isinstance(result, Mapping) and result.get("manual_reconciliation_required") is True
+
+
+def tool_result_for_expression(result: Any) -> Any:
+    """Preserve the recorded transport outcome while exposing unresolved effect status."""
+    return {**result, "ok": False} if tool_requires_reconciliation(result) else result
 
 
 def tool_result_is_deferred(result: object) -> bool:
@@ -76,6 +87,7 @@ def _mark_tool_provenance(result: object) -> None:
 def compact_result_payload(result: object) -> dict[str, object]:
     """Normalize tool/task outputs into a compact, prompt-safe payload."""
     _mark_tool_provenance(result)
+    result = tool_result_for_expression(result)
     if not isinstance(result, dict):
         text = _truncate_text(result)
         return {"result": text} if text else {}
@@ -97,6 +109,9 @@ def compact_result_payload(result: object) -> dict[str, object]:
         "deferred",
         "reason",
         "retryable",
+        "retry_safe",
+        "manual_reconciliation_required",
+        "effect_verified",
         "retry_after_s",
         "task_id",
         "commitment_id",

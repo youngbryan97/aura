@@ -70,8 +70,23 @@ def test_without_her_reading_a_choice_keeps_her_callers_order(monkeypatch) -> No
 
 
 def test_what_came_back_says_whether_it_was_done() -> None:
+    from core.runtime.skill_contract import SkillExecutionResult, SkillStatus
+
     assert came_back_done({"ok": True}) and not came_back_done({"ok": False})
     assert came_back_done({"status": "completed"}) and not came_back_done({"status": "error"})
+    assert not came_back_done({"ok": "false"})
+    assert not came_back_done({"ok": True, "status": "running"})
+    assert not came_back_done({"ok": True, "manual_reconciliation_required": True})
+    assert not came_back_done(SkillExecutionResult("test capability", SkillStatus.SUCCESS_UNVERIFIED))
+    assert came_back_done(SkillExecutionResult("test capability", SkillStatus.SUCCESS_VERIFIED))
+
+
+def test_a_call_with_an_unconfirmed_effect_cannot_be_repeated_or_unlock_dependents():
+    steps = HerSteps.for_loop(TOOLS, needs={"change": "find"})
+    assert steps.next() == "find"
+    steps.called("find", False, may_retry=False)
+    assert steps.next() == "check"
+    assert set(steps.let_go()) == {"find", "change"}
 
 
 def test_each_pass_offers_her_model_her_step_alone_and_a_call_to_another_is_not_run(monkeypatch) -> None:
@@ -115,6 +130,39 @@ def test_steps_let_go_in_this_piece_of_work_are_not_offered_again() -> None:
     assert steps.next() == "change"
     steps.not_filled("change")
     assert steps.let_go() == ["find", "change"]
+
+
+def test_an_unconfirmed_tool_effect_leaves_only_the_answer_pass(monkeypatch):
+    from core.brain.llm.mlx_client import MLXLocalClient, _tool_turn_outcome
+    from core.container import ServiceContainer
+
+    calls = []
+    result = {"ok": True, "manual_reconciliation_required": True, "summary": "Unable to verify the effect"}
+
+    class Engine:
+        async def execute(self, name, args, context=None, **kwargs):
+            calls.append(name)
+            return result
+
+    async def voice(*args, writes_no_call=False, messages=None, **kwargs):
+        assert writes_no_call
+        outcome = json.loads(next(turn["content"] for turn in messages if turn["role"] == "tool"))
+        assert outcome["ok"] is False and outcome["manual_reconciliation_required"] is True
+        return "I couldn't confirm the change."
+
+    monkeypatch.setattr(ServiceContainer, "get", staticmethod(
+        lambda name, default=None: Engine() if name == "capability_engine" else default))
+    client = MLXLocalClient.__new__(MLXLocalClient)
+    client.max_tokens, client.model_path, client.generate_text_async = 512, "her-cortex", voice
+    tools = {"update": TOOLS["check"], "another": TOOLS["check"]}
+    answer = asyncio.run(client.think_and_act("Update the record", "", tools=tools, max_turns=5,
+                                             her_plan=["update", "another"]))
+
+    assert calls == ["update"]
+    assert answer["content"] == "I couldn't confirm the change."
+    assert answer["tool_calls"][0]["ok"] is False
+    assert result["ok"] is True, "the raw executor receipt stays intact"
+    assert _tool_turn_outcome(result) == "unknown:effect_requires_reconciliation"
 
 
 def test_a_step_that_takes_nothing_is_called_by_her_steps_without_asking_her_model(monkeypatch) -> None:

@@ -24,6 +24,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from core.runtime.tool_result_contracts import tool_requires_reconciliation
+
 logger = logging.getLogger("Aura.HerSteps")
 
 __all__ = ["TRIES", "UNWRITTEN_TRIES", "HerSteps", "came_back_done"]
@@ -35,12 +37,33 @@ UNWRITTEN_TRIES = 1
 
 
 def came_back_done(result: Any) -> bool:
-    """Whether a call came back done: its own word for it where it gives one."""
+    """Use the tool's typed completion or its explicit outcome flag."""
+    from core.runtime.durable_workflow import WorkflowStatus
+    from core.runtime.skill_contract import SkillExecutionResult, SkillStatus
+
+    if isinstance(result, SkillExecutionResult):
+        return result.ok
     if isinstance(result, Mapping):
+        if tool_requires_reconciliation(result) or result.get("deferred") is True:
+            return False
+        status = result.get("status")
+        if isinstance(status, str):
+            status = status.strip().casefold()
+            try:
+                skill_status = SkillStatus(status)
+            except ValueError:
+                skill_status = None
+            if skill_status is not None:
+                return skill_status is SkillStatus.SUCCESS_VERIFIED and result.get("ok", True) is True
+            try:
+                workflow_status = WorkflowStatus(status)
+            except ValueError:
+                workflow_status = None
+            if workflow_status is not None:
+                return workflow_status is WorkflowStatus.COMPLETED and result.get("ok", True) is True
         if "ok" in result:
-            return bool(result.get("ok"))
-        status = str(result.get("status") or "").lower()
-        return bool(status) and status not in {"error", "failed", "refused", "denied", "blocked"}
+            return result["ok"] is True
+        return False
     return result is not None
 
 
@@ -129,13 +152,13 @@ class HerSteps:
         ranked = nearest_by_meaning(situation, {name: self.described.get(name, "") for name in open_steps})
         return ranked[0] if ranked else None
 
-    def called(self, name: str, ok: bool) -> None:
+    def called(self, name: str, ok: bool, *, may_retry: bool = True) -> None:
         """A call of ``name`` came back, done or not."""
         self.tries[name] = self.tries.get(name, 0) + 1
         if ok:
             self.done.add(name)
             self.finished.add(name)
-        elif self.tries[name] >= TRIES:
+        elif not may_retry or self.tries[name] >= TRIES:
             self.finished.add(name)
 
     def not_filled(self, name: str) -> None:
