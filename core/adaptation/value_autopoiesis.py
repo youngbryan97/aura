@@ -22,15 +22,14 @@ from __future__ import annotations
 import json
 import logging
 import math
-import os
-import tempfile
 import time
-from dataclasses import dataclass, field
-from pathlib import Path
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from core.container import ServiceContainer
 from core.memory.retention_policy import working_history_retention_policy
+from core.runtime.atomic_writer import atomic_write_text
+from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import record_degradation
 from core.runtime.file_write_gateway import get_file_write_gateway
 from core.runtime.lockdep import checked_async_lock, checked_lock
@@ -166,6 +165,7 @@ class ValueAutopoiesis:
         self._shift_history: list[ValueShift] = []
         self._cycle_count: int = 0
         self._origin_values: dict[str, float] = {}  # Snapshot at first load
+        self._cycle_health = ComponentHealth(None, "no value evolution cycle has been observed")
         self._started = False
         _DATA_DIR.mkdir(parents=True, exist_ok=True)
         self._load_state()
@@ -218,7 +218,14 @@ class ValueAutopoiesis:
 
     async def evolve_cycle(self) -> list[ValueShift]:
         async with self._cycle_lock:
-            return self._evolve_once()
+            try:
+                return self._evolve_once()
+            except (OSError, RuntimeError, TypeError, ValueError) as exc:
+                self._cycle_health = ComponentHealth(0.0, f"value evolution failed: {type(exc).__name__}").at_sample()
+                raise
+
+    def observe_health(self) -> ComponentHealth:
+        return self._cycle_health
 
     def _evolve_once(self) -> list[ValueShift]:
         """Run one value evolution cycle (called during dream/sleep).
@@ -242,7 +249,10 @@ class ValueAutopoiesis:
                 "Insufficient evidence (%d < %d) -- skipping evolution",
                 len(batch), _MIN_EVIDENCE,
             )
+            if self._cycle_health.sampled_at is None:
+                self._cycle_health = ComponentHealth(None, "no value evolution ran because new evidence is still insufficient")
             return []
+        self._cycle_health = ComponentHealth(None, "value evolution is in progress")
 
         # ── Try DynamicValueGraph first (V2 pipeline) ────────────────
         #
@@ -282,26 +292,38 @@ class ValueAutopoiesis:
             # Run graph evolution
             mutations = graph.evolve()
 
-            # Export updated values back to Heartstone
-            graph.export_to_heartstone()
+            projections = graph.export_to_heartstone(mutations)
+            mutations_by_name = {mutation.node_name: mutation for mutation in mutations}
 
-            # Convert mutations to ValueShift for compatibility
+            # The active values can move less than the graph's requested change.
             applied_shifts = []
-            for m in mutations:
+            for projection in projections:
+                before, after = projection.before, projection.observed
+                if before is None or after is None or before == after:
+                    continue
+                mutation = mutations_by_name.get(projection.name)
                 shift = ValueShift(
-                    value_name=m.node_name,
-                    old_weight=m.old_weight,
-                    new_weight=m.new_weight,
-                    delta=m.delta,
-                    reason=f"[V2-graph] {m.reason}",
-                    evidence_count=m.evidence_count,
+                    value_name=projection.name,
+                    old_weight=before,
+                    new_weight=after,
+                    delta=after - before,
+                    reason=mutation.reason if mutation is not None else "read back a projected value target",
+                    evidence_count=mutation.evidence_count if mutation is not None else 0,
                     cycle_id=cycle_id,
                 )
                 applied_shifts.append(shift)
                 self._shift_history.append(shift)
                 self._log_shift(shift)
 
-            self._save_state()
+            saved = self._save_state()
+            pending = sum(not projection.settled for projection in projections)
+            if not saved:
+                health = ComponentHealth(0.0, "value evolution could not save its checkpoint")
+            elif pending:
+                health = ComponentHealth(None, f"{pending} value targets have no matching active readback")
+            else:
+                health = ComponentHealth(1.0, "checkpoint written and active value targets confirmed")
+            self._cycle_health = health.at_sample()
 
             if applied_shifts:
                 logger.info(
@@ -320,6 +342,7 @@ class ValueAutopoiesis:
 
         except (ImportError, AttributeError, RuntimeError) as _graph_exc:
             if graph_engaged:
+                self._cycle_health = ComponentHealth(0.0, "the value graph cycle failed after taking its evidence").at_sample()
                 # The graph already received this evidence and may have applied
                 # part of an evolution. Running the legacy pipeline now would
                 # apply a SECOND change from the same evidence with no knowledge
@@ -352,6 +375,7 @@ class ValueAutopoiesis:
         # 2. Read current values
         current_values = self._read_current_values()
         if not current_values:
+            self._cycle_health = ComponentHealth(None, "the current active values could not be read")
             return []
 
         # 3. Compute proposed shifts
@@ -363,14 +387,17 @@ class ValueAutopoiesis:
         # Each batch has one opportunity to change values.
         self._retire_pending_evidence(batch)
         applied_shifts = []
+        unobserved = 0
         for shift in proposed_shifts:
             if abs(shift.delta) < 0.001:
                 continue  # Skip negligible shifts
-            success = self._apply_shift(shift)
-            if success:
-                applied_shifts.append(shift)
-                self._shift_history.append(shift)
-                self._log_shift(shift)
+            observed = self._apply_shift(shift)
+            if observed is None:
+                unobserved += 1
+            elif observed.delta:
+                applied_shifts.append(observed)
+                self._shift_history.append(observed)
+                self._log_shift(observed)
 
         # 7. Optional identity coherence check (NOT mandatory repair)
         drift_report = self._check_identity_drift(current_values)
@@ -378,7 +405,13 @@ class ValueAutopoiesis:
             logger.info("Identity drift report: %s", drift_report)
 
         # 8. Persist
-        self._save_state()
+        if not self._save_state():
+            health = ComponentHealth(0.0, "value evolution could not save its checkpoint")
+        elif unobserved:
+            health = ComponentHealth(None, f"{unobserved} value shifts did not return active readbacks")
+        else:
+            health = ComponentHealth(1.0, "checkpoint written and active value shifts observed")
+        self._cycle_health = health.at_sample()
 
         if applied_shifts:
             logger.info(
@@ -577,17 +610,20 @@ class ValueAutopoiesis:
 
     # ── Value Application ───────────────────────────────────────────────
 
-    def _apply_shift(self, shift: ValueShift) -> bool:
+    def _apply_shift(self, shift: ValueShift) -> ValueShift | None:
         """Apply a value shift to HeartstoneValues."""
         try:
             from core.affect.heartstone_values import get_heartstone_values
             hv = get_heartstone_values()
-            hv._adjust(shift.value_name, shift.delta)
-            return True
+            observation = hv._adjust(shift.value_name, shift.delta)
+            if observation is None:
+                return None
+            before, after = observation
+            return replace(shift, old_weight=before, new_weight=after, delta=after - before)
         except (ImportError, AttributeError, RuntimeError) as exc:
             record_degradation('value_autopoiesis', exc)
             logger.error("Failed to apply shift %s: %s", shift.value_name, exc)
-            return False
+            return None
 
     def _read_current_values(self) -> dict[str, float]:
         """Read current value weights from HeartstoneValues."""
@@ -599,7 +635,7 @@ class ValueAutopoiesis:
 
     # ── Persistence ─────────────────────────────────────────────────────
 
-    def _save_state(self) -> None:
+    def _save_state(self) -> bool:
         """Persist autopoiesis state to disk."""
         try:
             _DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -610,21 +646,12 @@ class ValueAutopoiesis:
                 "shift_count": len(self._shift_history),
                 "timestamp": time.time(),
             }
-            fd, tmp_path = tempfile.mkstemp(dir=str(_DATA_DIR), suffix=".tmp")
-            try:
-                with os.fdopen(fd, "w", encoding="utf-8") as f:
-                    f.write(json.dumps(data, indent=2, default=str))
-                os.replace(tmp_path, _STATE_PATH)
-            finally:
-                try:
-                    Path(tmp_path).unlink(missing_ok=True)
-                except OSError:
-                    # not a failure: os.replace above consumed it on the
-                    # ordinary path, and the save is reported either way.
-                    pass
-        except (json.JSONDecodeError, TypeError, ValueError) as exc:
+            atomic_write_text(_STATE_PATH, json.dumps(data, indent=2, default=str), durable=False)
+        except (OSError, TypeError, ValueError) as exc:
             record_degradation('value_autopoiesis', exc)
             logger.debug("Autopoiesis state save failed: %s", exc)
+            return False
+        return True
 
     def _load_state(self) -> None:
         """Load autopoiesis state from disk."""

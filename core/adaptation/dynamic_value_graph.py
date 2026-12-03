@@ -22,14 +22,13 @@ from __future__ import annotations
 import json
 import logging
 import math
-import os
-import tempfile
 import time
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import Enum
-from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from core.runtime.atomic_writer import atomic_write_text
 from core.runtime.state_ownership import state_root
 
 logger = logging.getLogger("Aura.DynamicValueGraph")
@@ -255,6 +254,18 @@ class ValueMutation:
         }
 
 
+@dataclass(frozen=True, slots=True)
+class ValueProjection:
+    name: str
+    target: float
+    before: float | None = None
+    observed: float | None = None
+
+    @property
+    def settled(self) -> bool:
+        return self.observed is not None and self.observed == self.target
+
+
 class DynamicValueGraph:
     """Evidence-gated value evolution graph.
 
@@ -393,7 +404,8 @@ class DynamicValueGraph:
         self._mutation_log.extend(mutations)
 
         # Persist
-        self._save()
+        if not self._save():
+            raise RuntimeError("value graph evolution could not be checkpointed")
 
         if mutations:
             logger.info(
@@ -638,24 +650,33 @@ class DynamicValueGraph:
         except (ImportError, AttributeError, RuntimeError) as exc:
             logger.debug("Heartstone import failed: %s", exc)
 
-    def export_to_heartstone(self) -> None:
-        """Export adopted value weights back to Heartstone."""
+    def export_to_heartstone(self, mutations: Sequence[ValueMutation]) -> tuple[ValueProjection, ...]:
+        """Project only this cycle's changed values and read each action back."""
+        targets = {
+            mutation.node_name: round(self._nodes[mutation.node_name].weight, 4)
+            for mutation in mutations
+            if mutation.old_weight != mutation.new_weight and (
+                mutation.mutation_type == "rollback"
+                or self._nodes[mutation.node_name].status in (ValueNodeStatus.ADOPTED, ValueNodeStatus.PROVISIONAL)
+            )
+        }
+        if not targets:
+            return ()
         try:
             from core.affect.heartstone_values import get_heartstone_values
             hv = get_heartstone_values()
-            for name, node in self._nodes.items():
-                if node.status in (ValueNodeStatus.ADOPTED, ValueNodeStatus.PROVISIONAL):
-                    current = hv.values.get(name)
-                    if current is not None:
-                        delta = node.weight - current
-                        if abs(delta) > 0.001:
-                            hv._adjust(name, delta)
         except (ImportError, AttributeError, RuntimeError) as exc:
             logger.debug("Heartstone export failed: %s", exc)
+            return tuple(ValueProjection(name, target) for name, target in targets.items())
+        projections = []
+        for name, target in targets.items():
+            change = hv.apply_value_target(name, target)
+            projections.append(ValueProjection(name, target, *change) if change else ValueProjection(name, target))
+        return tuple(projections)
 
     # ── Persistence ─────────────────────────────────────────────────────
 
-    def _save(self) -> None:
+    def _save(self) -> bool:
         """Persist the value graph to disk."""
         try:
             _DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -665,18 +686,11 @@ class DynamicValueGraph:
                 "nodes": {name: node.to_dict() for name, node in self._nodes.items()},
                 "mutation_count": len(self._mutation_log),
             }
-            fd, tmp_path = tempfile.mkstemp(dir=str(_DATA_DIR), suffix=".tmp")
-            try:
-                with os.fdopen(fd, "w", encoding="utf-8") as f:
-                    f.write(json.dumps(data, indent=2, default=str))
-                os.replace(tmp_path, str(_GRAPH_PATH))
-            finally:
-                try:
-                    Path(tmp_path).unlink(missing_ok=True)
-                except (OSError, IOError) as _exc:
-                    logger.debug("Suppressed %s in core.adaptation.dynamic_value_graph: %s", type(_exc).__name__, _exc)
-        except (json.JSONDecodeError, TypeError, ValueError) as exc:
+            atomic_write_text(_GRAPH_PATH, json.dumps(data, indent=2, default=str), durable=False)
+        except (OSError, TypeError, ValueError) as exc:
             logger.debug("Value graph save failed: %s", exc)
+            return False
+        return True
 
     def _load(self) -> None:
         """Load the value graph from disk."""

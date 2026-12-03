@@ -153,3 +153,43 @@ async def test_outcomes_already_transferred_are_never_replayed_after_evolution_f
     assert await engine.evolve_cycle() == []
     assert [item.timestamp for item in received] == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
     assert engine._evidence == []
+    assert engine.observe_health().score == 0.0
+
+
+@pytest.mark.asyncio
+async def test_value_cycle_reports_the_active_readback_and_leaves_unrelated_values_alone(monkeypatch, tmp_path):
+    from core.adaptation import dynamic_value_graph
+    from core.affect import heartstone_values
+
+    monkeypatch.setattr(va, "_DATA_DIR", tmp_path)
+    monkeypatch.setattr(va, "_STATE_PATH", tmp_path / "autopoiesis.json")
+    monkeypatch.setattr(va, "_EVOLUTION_LOG_PATH", tmp_path / "evolution.jsonl")
+    monkeypatch.setattr(dynamic_value_graph, "_DATA_DIR", tmp_path)
+    monkeypatch.setattr(dynamic_value_graph, "_GRAPH_PATH", tmp_path / "graph.json")
+    monkeypatch.setattr(heartstone_values, "_PERSIST_PATH", tmp_path / "active-values.json")
+    active = heartstone_values.HeartstoneValues()
+    monkeypatch.setattr(active, "_save", lambda: None)
+    monkeypatch.setattr(heartstone_values, "get_heartstone_values", lambda: active)
+    graph = dynamic_value_graph.DynamicValueGraph()
+    graph._nodes["Obedience"].weight = 0.9
+    monkeypatch.setattr(dynamic_value_graph, "get_dynamic_value_graph", lambda: graph)
+    engine = va.ValueAutopoiesis()
+    monkeypatch.setattr(engine, "_publish_event", lambda *_args: None)
+    assert engine.observe_health().score is None
+    for _ in range(20):
+        engine.record_evidence(OutcomeEvidence("Curiosity", 1.0, 1.0, 0.0, "verified outcome"))
+
+    shift, = await engine.evolve_cycle()
+    assert shift.value_name == "Curiosity"
+    assert shift.old_weight == 0.7
+    assert shift.new_weight == active.get("Curiosity") == 0.75
+    assert shift.delta == pytest.approx(0.05)
+    assert graph._nodes["Curiosity"].weight > shift.new_weight
+    assert active.get("Obedience") == 0.6
+    assert engine.observe_health().score is None
+    assert "no matching active readback" in engine.observe_health().reason
+    assert (tmp_path / "autopoiesis.json").is_file()
+
+    assert await engine.evolve_cycle() == []
+    assert active.get("Curiosity") == 0.75
+    assert "no matching active readback" in engine.observe_health().reason

@@ -26,6 +26,7 @@ actually reflect earned experience, not fixed constants.
 from core.runtime.errors import record_degradation
 import json
 import logging
+import math
 import os
 import tempfile
 import threading
@@ -33,6 +34,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Optional
+from core.runtime.lockdep import checked_lock
 from core.runtime.state_ownership import state_root
 
 logger = logging.getLogger("Aura.HeartstoneValues")
@@ -143,6 +145,7 @@ class HeartstoneValues:
 
     def __init__(self):
         self._values: Dict[str, float] = dict(_DEFAULTS)
+        self._values_lock = checked_lock("core.affect.heartstone_values.weights")
         self._last_saved: float = 0.0
         self._event_log: list = []    # Recent events for transparency
         self._save_lock = threading.Lock()
@@ -159,10 +162,16 @@ class HeartstoneValues:
 
     @property
     def values(self) -> Dict[str, float]:
-        return dict(self._values)
+        with self._values_lock:
+            return dict(self._values)
 
     def get(self, key: str, default: float = 0.5) -> float:
-        return self._values.get(key, default)
+        with self._values_lock:
+            return self._values.get(key, default)
+
+    def apply_value_target(self, key: str, target: float) -> tuple[float, float] | None:
+        """Apply the normal bounded step and report the before and after readings."""
+        return self._change_weight(key, target, absolute=True)
 
     # ─── Provisional value learning ───────────────────────────────────────
 
@@ -383,7 +392,7 @@ class HeartstoneValues:
 
     def describe(self) -> str:
         """One-paragraph narrative of current values for system prompt injection."""
-        v = self._values
+        v = self.values
         lines = []
         cur = sorted(v.items(), key=lambda x: x[1], reverse=True)
         dominant = cur[0][0].replace("_", " ")
@@ -406,7 +415,7 @@ class HeartstoneValues:
 
     def to_context_block(self) -> str:
         """Format for LLM system prompt injection."""
-        v = self._values
+        v = self.values
         lines = ["## HEARTSTONE VALUES (evolved)"]
         for k, val in sorted(v.items()):
             bar = "█" * int(val * 10) + "░" * (10 - int(val * 10))
@@ -434,7 +443,7 @@ class HeartstoneValues:
             fd, tmp_path = tempfile.mkstemp(dir=str(_PERSIST_PATH.parent), suffix=".tmp")
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                    handle.write(json.dumps(self._values, indent=2))
+                    handle.write(json.dumps(self.values, indent=2))
                 os.replace(tmp_path, _PERSIST_PATH)
             finally:
                 try:
@@ -472,15 +481,22 @@ class HeartstoneValues:
 
     # ─── Internal ─────────────────────────────────────────────────────────────
 
-    def _adjust(self, key: str, delta: float):
-        if key not in self._values:
-            return
-        delta = max(-_MAX_DELTA, min(_MAX_DELTA, delta))
-        old = self._values[key]
-        self._values[key] = round(max(_MIN, min(_MAX, old + delta)), 4)
-        if abs(delta) > 0.005:
-            logger.debug("♥ %s: %.3f → %.3f (Δ%.3f)", key, old, self._values[key], delta)
-        self._save()
+    def _adjust(self, key: str, delta: float) -> tuple[float, float] | None:
+        return self._change_weight(key, delta, absolute=False)
+
+    def _change_weight(self, key: str, amount: float, *, absolute: bool) -> tuple[float, float] | None:
+        with self._values_lock:
+            old = self._values.get(key)
+            if old is None or not math.isfinite(old) or not math.isfinite(amount):
+                return None
+            delta = amount - old if absolute else amount
+            delta = max(-_MAX_DELTA, min(_MAX_DELTA, delta))
+            new = round(max(_MIN, min(_MAX, old + delta)), 4)
+            self._values[key] = new
+        if old != new:
+            logger.debug("♥ %s: %.3f → %.3f (Δ%.3f)", key, old, new, new - old)
+            self._save()
+        return old, new
 
     def _log_event(self, event_type: str, detail: str = ""):
         entry = {"t": time.time(), "event": event_type, "detail": detail}

@@ -257,15 +257,17 @@ class DreamerV2:
             autopoiesis = get_value_autopoiesis()
             logger.info("Running value autopoiesis cycle...")
             shifts = await autopoiesis.evolve_cycle()
+            health = autopoiesis.observe_health()
             results["value_autopoiesis"] = {
-                "ok": True,
+                "ok": health.score == 1.0,
+                "health_reason": health.reason,
                 "shifts": len(shifts),
                 "drift_report": autopoiesis.get_drift_report(),
             }
             if emitter and shifts:
                 shift_desc = ", ".join(f"{s.value_name}:{s.delta:+.3f}" for s in shifts[:4])
                 emitter.emit("Value Evolution", f"{len(shifts)} value(s) evolved: {shift_desc}", level="info")
-        except (ImportError, AttributeError, RuntimeError) as e:
+        except (ImportError, AttributeError, OSError, RuntimeError) as e:
             record_degradation('dreamer_v2', e)
             logger.warning("Value autopoiesis step failed: %s", e)
             results["value_autopoiesis"] = {"error": str(e)}

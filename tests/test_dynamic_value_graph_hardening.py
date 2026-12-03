@@ -133,7 +133,7 @@ def _graph_with_nodes(monkeypatch, *nodes):
     graph._nodes = {node.name: node for node in nodes}
     graph._mutation_log = []
     graph._cycle_count = 0
-    monkeypatch.setattr(graph, "_save", lambda: None)
+    monkeypatch.setattr(graph, "_save", lambda: True)
     monkeypatch.setattr(graph, "_publish_event", lambda *_args: None)
     return graph
 
