@@ -185,8 +185,8 @@ async def test_document_service_create_text_uses_file_gateway(monkeypatch, tmp_p
     ok = await DocumentService().create_text(str(tmp_path / "doc.txt"), "body")
 
     assert ok is True
-    assert writer.text_writes[0]["source"] == "document_service.create_text"
-    assert writer.text_writes[0]["text"] == "body"
+    assert writer.byte_writes[0]["source"] == "document_service.create_text"
+    assert writer.byte_writes[0]["payload"] == b"body"
 
 
 @pytest.mark.asyncio

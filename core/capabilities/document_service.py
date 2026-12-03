@@ -58,7 +58,7 @@ class DocumentService:
 
     async def create_text(self, path: str, content: str) -> bool:
         """Create a plain text file atomically."""
-        return await self._publish(Path(path), content.encode("utf-8"), source="text")
+        return await self._publish(Path(path), content.encode("utf-8"), source="create_text")
 
     async def _publish(self, path: Path, payload: bytes, *, source: str) -> bool:
         def verify_payload() -> int:
@@ -119,7 +119,7 @@ class DocumentService:
             except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
                 record_degradation("document_service.pdf_render", exc)
                 continue
-            return await self._publish(Path(path), payload, source="pdf")
+            return await self._publish(Path(path), payload, source="create_pdf")
 
         self._health = ComponentHealth(None, "no PDF renderer produced a verified envelope").at_sample()
         return False
