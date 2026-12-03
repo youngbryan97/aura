@@ -21,6 +21,7 @@ import time
 from typing import Any
 
 from core.runtime.errors import record_degradation
+from core.runtime.tool_result_contracts import tool_execution_outcome
 from core.runtime.governance_policy import allow_direct_user_shortcut
 from core.runtime.turn_analysis import analyze_turn
 from core.utils.task_tracker import get_task_tracker
@@ -512,8 +513,13 @@ class CognitiveCoordinator:
         try:
             result = await orch.execute_tool(tool_name, params)
             await orch.hooks.trigger("post_action", tool_name=tool_name, params=params, result=result)
-            await orch._record_reliability(tool_name, True)
-            successful_tools.append(tool_name)
+            outcome = tool_execution_outcome(result)
+            effect_observed = outcome == "ok"
+            if effect_observed:
+                await orch._record_reliability(tool_name, True)
+                successful_tools.append(tool_name)
+            elif not outcome.startswith("unknown"):
+                await orch._record_reliability(tool_name, False, outcome)
         except _COGNITIVE_BOUNDARY_ERRORS as e:
             _record_cognitive_degradation(e, action=f"tool action {tool_name} failed")
             try:
@@ -528,7 +534,9 @@ class CognitiveCoordinator:
         if await self.check_surprise_and_learn(thought, result, tool_name):
             return {"continue": True}
         reason = action.get("reason", "") if isinstance(action, dict) else ""
-        if tool_name == "notify_user" or (isinstance(reason, str) and "final" in reason.lower()):
+        if tool_execution_outcome(result) == "ok" and (
+            tool_name == "notify_user" or (isinstance(reason, str) and "final" in reason.lower())
+        ):
             response_content = thought.content if hasattr(thought, 'content') else str(thought)
             return {"break": True, "response": response_content}
         return {}

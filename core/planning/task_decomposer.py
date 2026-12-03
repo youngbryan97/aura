@@ -628,16 +628,7 @@ class TaskDecomposer:
                 "risk": "low",
                 "critical": False,
             })
-            steps.append({
-                "id": _next_id(),
-                "action": "notify_user",
-                "params": {"message": f"I need more detail to plan: {objective[:100]}"},
-                "depends_on": [f"t{step_id}"],
-                "verify": "true",
-                "description": "Ask for clarification",
-                "risk": "low",
-                "critical": False,
-            })
+
 
         return steps
 

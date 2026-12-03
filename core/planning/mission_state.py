@@ -853,8 +853,29 @@ class MissionState:
                 return {"success": receipt.success, "result": receipt.result, "receipt_id": receipt.receipt_id}
 
             elif action == "notify_user":
-                logger.info("NARRATION: %s", params.get("message", ""))
-                return {"success": True, "result": params.get("message", "")}
+                engine = ServiceContainer.get("capability_engine", default=None)
+                if not callable(getattr(engine, "execute", None)):
+                    return {
+                        "success": False, "input_dispatched": False, "retryable": False,
+                        "error": "Notification capability is unavailable",
+                    }
+                outcome = await engine.execute(
+                    action, params, {"origin": "mission_state", "source": "mission_state"},
+                )
+                if not isinstance(outcome, dict):
+                    return {"success": False, "manual_reconciliation_required": True, "retryable": False}
+                success = (outcome.get("ok") is True and outcome.get("delivered") is True
+                           and not tool_requires_reconciliation(outcome))
+                return {
+                    "success": success,
+                    "input_dispatched": outcome.get("input_dispatched"),
+                    "manual_reconciliation_required": tool_requires_reconciliation(outcome),
+                    "retryable": False,
+                    "receipt_id": outcome.get("receipt_id"),
+                    **({"result": outcome.get("message")} if success else {
+                        "error": outcome.get("error") or "The desktop did not confirm the notification",
+                    }),
+                }
 
             elif action == "wait":
                 await asyncio.sleep(float(params.get("seconds", 1.0)))

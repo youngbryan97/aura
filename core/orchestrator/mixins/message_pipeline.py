@@ -9,6 +9,7 @@ import time
 from typing import Any
 
 from core.runtime.errors import record_degradation
+from core.runtime.tool_result_contracts import tool_execution_outcome
 
 logger = logging.getLogger(__name__)
 _MESSAGE_PIPELINE_ERRORS = (
@@ -105,8 +106,13 @@ class MessagePipelineMixin:
             await self.hooks.trigger(
                 "post_action", tool_name=tool_name, params=params, result=result
             )
-            await self._record_reliability(tool_name, True)
-            successful_tools.append(tool_name)
+            outcome = tool_execution_outcome(result)
+            effect_observed = outcome == "ok"
+            if effect_observed:
+                await self._record_reliability(tool_name, True)
+                successful_tools.append(tool_name)
+            elif not outcome.startswith("unknown"):
+                await self._record_reliability(tool_name, False, outcome)
         except _MESSAGE_PIPELINE_ERRORS as e:
             _record_pipeline_degradation(
                 e,
@@ -123,7 +129,9 @@ class MessagePipelineMixin:
 
         # 4. Completion Check
         reason = action.get("reason", "")
-        if tool_name == "notify_user" or (isinstance(reason, str) and "final" in reason.lower()):
+        if tool_execution_outcome(result) == "ok" and (
+            tool_name == "notify_user" or (isinstance(reason, str) and "final" in reason.lower())
+        ):
             # Guard thought.content access
             response_content = thought.content if hasattr(thought, "content") else str(thought)
             return {"break": True, "response": response_content}

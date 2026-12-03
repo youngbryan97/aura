@@ -557,3 +557,41 @@ async def test_document_health_requires_exact_published_bytes(tmp_path, monkeypa
     assert await document.create_text(str(output), "expected content") is False
     assert document.get_status()["created_count"] == 0
     assert document.observe_health().score is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "outcome, successful",
+    (
+        ({"ok": True, "message": "prose without an effect"}, False),
+        ({"ok": False, "delivered": False, "input_dispatched": False, "status": "disabled"}, False),
+        ({"ok": True, "delivered": True, "receipt_id": "os-accepted"}, True),
+        ({"ok": True, "delivered": True, "manual_reconciliation_required": True}, False),
+    ),
+)
+async def test_mission_notification_needs_the_native_delivery_receipt(monkeypatch, outcome, successful):
+    from core.container import ServiceContainer
+
+    calls = []
+
+    class Engine:
+        async def execute(self, capability, params, context):
+            calls.append((capability, params, context))
+            return outcome
+
+    original_get = ServiceContainer.get
+
+    def get_service(name, *args, **kwargs):
+        return Engine() if name == "capability_engine" else original_get(name, *args, **kwargs)
+
+    monkeypatch.setattr(ServiceContainer, "get", get_service)
+    node = TaskNode(task_id="notify", action="notify_user", params={"message": "The report is ready."})
+    result = await MissionState.__new__(MissionState)._execute_node(node)
+
+    assert calls == [("notify_user", node.params, {"origin": "mission_state", "source": "mission_state"})]
+    assert result["success"] is successful
+    assert result["retryable"] is False
+    if successful:
+        assert result["receipt_id"] == "os-accepted"
+    else:
+        assert "result" not in result

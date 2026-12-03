@@ -833,12 +833,6 @@ class ToolExecutionMixin:
 
         try:
             # 1. Check if tool exists in registry
-            if router is None and tool_name == "notify_user":
-                result = {"ok": True, "message": args.get("message", "Done.")}
-                await _finish_constitutional_tool_execution(result, success=True)
-                _record_coding_tool_event(result, success=True)
-                return result
-
             if router is None:
                 result = {"ok": False, "error": "Tool router unavailable."}
                 await _finish_constitutional_tool_execution(
@@ -854,15 +848,8 @@ class ToolExecutionMixin:
                 return result
 
             if tool_name not in router.skills:
-                # Fallback for notify_user which is sometimes a virtual alias.
-                if tool_name == "notify_user":
-                    result = {"ok": True, "message": args.get("message", "Done.")}
-                    await _finish_constitutional_tool_execution(result, success=True)
-                    _record_coding_tool_event(result, success=True)
-                    return result
-
                 # 1.5 Autogenesis (Hephaestus Engine)
-                if self.hephaestus:
+                if self.hephaestus and tool_name != "notify_user":
                     self._emit_thought_stream(
                         f"Tool '{tool_name}' missing. Initiating Autonomous Forge..."
                     )

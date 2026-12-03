@@ -21,6 +21,7 @@ class DeliveryResult:
     delivered: bool
     status: str
     detail: str = ""
+    input_dispatched: bool | None = None
 
     def __bool__(self) -> bool:  # truthiness == was it actually delivered
         return self.delivered
@@ -102,6 +103,7 @@ class DesktopNotifier:
             return DeliveryResult(
                 delivered=False,
                 status="disabled",
+                input_dispatched=False,
                 detail="Notifications are disabled in user settings (notify.enabled=false).",
             )
         if not asked_for and _within_quiet_hours(
@@ -113,11 +115,14 @@ class DesktopNotifier:
             return DeliveryResult(
                 delivered=False,
                 status="suppressed_quiet_hours",
+                input_dispatched=False,
                 detail="Within the user's configured quiet hours window.",
             )
         words = [str(message or "").strip(), str(title or "").strip() or "Aura"]
         if not words[0]:
-            return DeliveryResult(delivered=False, status="failed", detail="A notification with no words in it.")
+            return DeliveryResult(
+                delivered=False, status="failed", detail="A notification with no words in it.", input_dispatched=False,
+            )
         try:
             # The words go to AppleScript as arguments, never inside its source. Pasted into a string literal with
             # only its quotation marks escaped, a message holding \" closed the literal, and what followed it ran
@@ -144,7 +149,7 @@ class DesktopNotifier:
                     result.stderr,
                 )
             logger.debug("Pushed macOS notification: %s | %s", title, message)
-            return DeliveryResult(delivered=True, status="delivered")
+            return DeliveryResult(delivered=True, status="delivered", input_dispatched=True)
         except (subprocess.SubprocessError, OSError) as e:
             record_degradation('notifications', e)
             logger.error("Failed to send desktop notification: %s", e)

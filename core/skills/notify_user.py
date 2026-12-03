@@ -1,8 +1,10 @@
+import asyncio
 import logging
 from typing import Any
 
 from pydantic import BaseModel, Field
 
+from core.runtime.skill_contract import SkillStatus
 from core.senses.notifications import DeliveryResult, DesktopNotifier
 from core.skills.base_skill import BaseSkill
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
@@ -35,9 +37,9 @@ class NotifyUserSkill(BaseSkill):
         "Pushes a native OS desktop notification to the user. "
         "Use this when completing a long-running background task, or when "
         "you encounter an urgent insight that shouldn't wait for the user to open the dashboard. "
-        "The result reports whether the user was ACTUALLY reached — delivery can be "
-        "suppressed by quiet hours or disabled notifications, and you must not "
-        "assume the user saw anything unless delivered=True."
+        "The result reports whether the OS accepted the notification. Delivery can be "
+        "suppressed by quiet hours or disabled notifications. OS acceptance "
+        "does not establish that the user saw it."
     )
 
     def _the_person_asked_for_it(self, context: dict[str, Any]) -> bool:
@@ -52,48 +54,38 @@ class NotifyUserSkill(BaseSkill):
         if isinstance(params, dict):
             params = NotifyUserInput(**params)
 
-        outcome = DesktopNotifier.send(
+        outcome = await asyncio.to_thread(
+            DesktopNotifier.send,
             title=params.title,
             message=params.message,
             sound=params.sound,
             asked_for=self._the_person_asked_for_it(context or {}),
         )
 
-        if outcome is None:
-            # Legacy/mocked notifier without a delivery contract: the OS call
-            # was made and did not raise, but delivery is unconfirmed.
-            outcome = DeliveryResult(
-                delivered=True,
-                status="delivered",
-                detail="Legacy notifier returned no delivery receipt.",
-            )
-
-        if outcome.delivered:
+        if isinstance(outcome, DeliveryResult) and outcome.delivered and outcome.status == "delivered":
             return {
                 "ok": True,
-                "status": "success",
+                "status": SkillStatus.SUCCESS_VERIFIED.value,
                 "delivered": True,
-                "message": f"Notification delivered to the user's desktop: '{params.message}'",
+                "input_dispatched": True,
+                "message": "The desktop accepted the notification.",
             }
 
-        if outcome.status in ("disabled", "suppressed_quiet_hours"):
-            # Not a system fault — the user configured this. But Aura must
-            # know the user was NOT reached so she can choose another channel
-            # (or wait) instead of believing the message landed.
-            return {
-                "ok": True,
-                "status": outcome.status,
-                "delivered": False,
-                "message": (
-                    f"Notification NOT delivered ({outcome.status}): {outcome.detail} "
-                    "The user has not seen this message — use the chat channel or wait "
-                    "for quiet hours to end if it matters."
-                ),
-            }
+        if isinstance(outcome, DeliveryResult):
+            status = outcome.status
+            detail = outcome.detail
+            dispatched = outcome.input_dispatched
+        else:
+            status = "delivery_unconfirmed"
+            detail = "The OS notifier returned no delivery receipt."
+            dispatched = None
 
         return {
             "ok": False,
-            "status": "failed",
+            "status": status,
             "delivered": False,
-            "error": f"Notification delivery failed: {outcome.detail or 'unknown OS error'}",
+            "input_dispatched": dispatched,
+            "manual_reconciliation_required": dispatched is not False,
+            "retryable": False,
+            "error": detail or "The desktop did not confirm the notification.",
         }

@@ -314,13 +314,16 @@ def test_notify_user_reports_suppression_honestly(monkeypatch):
                 delivered=False,
                 status="suppressed_quiet_hours",
                 detail="quiet hours",
+                input_dispatched=False,
             )
         ),
     )
     result = _run(mod.NotifyUserSkill().execute({"message": "hi"}, {}))
-    assert result["ok"] is True  # user preference, not a fault
+    assert result["ok"] is False
     assert result["delivered"] is False
-    assert "NOT delivered" in result["message"]
+    assert result["input_dispatched"] is False
+    assert result["manual_reconciliation_required"] is False
+    assert result["status"] == "suppressed_quiet_hours"
 
 
 def test_notify_user_reports_failure(monkeypatch):
@@ -340,13 +343,15 @@ def test_notify_user_reports_failure(monkeypatch):
     assert "osascript died" in result["error"]
 
 
-def test_notify_user_tolerates_legacy_none_return(monkeypatch):
+def test_notify_user_does_not_treat_a_missing_receipt_as_success(monkeypatch):
     import core.skills.notify_user as mod
 
     monkeypatch.setattr(mod.DesktopNotifier, "send", staticmethod(lambda **_kw: None))
     result = _run(mod.NotifyUserSkill().execute({"message": "hi"}, {}))
-    assert result["ok"] is True
-    assert result["delivered"] is True
+    assert result["ok"] is False
+    assert result["delivered"] is False
+    assert result["manual_reconciliation_required"] is True
+    assert result["retryable"] is False
 
 
 # ---------------------------------------------------------------------------

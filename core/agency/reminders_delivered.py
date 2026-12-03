@@ -19,6 +19,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from core.runtime.errors import record_degradation
+from core.runtime.tool_result_contracts import tool_requires_reconciliation
 
 logger = logging.getLogger("Aura.RemindersDelivered")
 
@@ -52,7 +53,8 @@ async def _notified(reminder: Any) -> bool:
     result = await engine.execute("notify_user", {"title": TITLE, "message": reminder.text},
                                   {"origin": REMINDER_DUE_ORIGIN, "source": REMINDER_DUE_ORIGIN,
                                    "objective": f"reminder due: {reminder.text}"})
-    if isinstance(result, dict) and result.get("ok"):
+    if (isinstance(result, dict) and result.get("ok") is True
+            and result.get("delivered") is True and not tool_requires_reconciliation(result)):
         return True
     logger.info("a reminder came due and did not go out: %r (%s)", reminder.text[:120],
                 str((result or {}).get("error") or (result or {}).get("status") or "no result")[:200]

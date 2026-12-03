@@ -261,12 +261,8 @@ class ToolExecutor:
 
             # Missing tool -> Hephaestus forge
             if tool_name not in getattr(router, "skills", {}):
-                if tool_name == "notify_user":
-                    result = {"ok": True, "message": args.get("message", "Done.")}
-                    self._record_coding_tool_event(orch, tool_name=tool_name, args=args, result=result, success=True)
-                    return result
                 hephaestus = getattr(orch, "hephaestus", None)
-                if hephaestus:
+                if hephaestus and tool_name != "notify_user":
                     if callable(emit_thought):
                         emit_thought(
                         f"Tool '{tool_name}' missing. Initiating Autonomous Forge..."
