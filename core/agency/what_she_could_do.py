@@ -361,14 +361,20 @@ def things_to_make(make: Callable[[Any], Awaitable[None]]) -> list[Option]:
     budget = experiment_budget(ledger)
     if budget["slots"] >= budget["slot_limit"] or budget["bytes"] >= budget["byte_limit"]:
         return out
-    want = next(iter(_available_interests(ledger)), None)
-    if want is None:
+    interests = _available_interests(ledger)[:OF_A_SORT - len(out)]
+    if not interests:
         return out
     held = [h for h in (_how_much_holds(r) for r in own) if h is not None]
-    out.append(Option("make:new", "make", f"explore {want.label} in a temporary software experiment", f"{budget['slots']} of {budget['slot_limit']} experiment slots used",
-                      known={"interest utility": want.priority, "made": len(own) / (len(own) + 2.0), "held": sum(held) / len(held) if held else 0.0},
-                      drives={"competence": _asking("competence"), "curiosity": _asking("curiosity")}, cost_s=1200.0,
-                      does=lambda: _make_something(make, want)))
+    common = {"made": len(own) / (len(own) + 2.0)}
+    if held:
+        common["held"] = sum(held) / len(held)
+    drives = {"competence": _asking("competence"), "curiosity": _asking("curiosity")}
+    for want in interests:
+        out.append(Option(
+            f"make:new:{want.thing}", "make", f"explore {want.label} in a temporary software experiment", _short(want.why),
+            known={**common, "interest utility": want.priority}, drives=drives, cost_s=1200.0,
+            does=lambda want=want: _make_something(make, want),
+        ))
     return out
 
 

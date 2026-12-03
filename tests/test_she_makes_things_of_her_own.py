@@ -92,7 +92,8 @@ def test_what_she_set_out_to_make_and_did_not_finish_is_hers_to_go_on_with_and_s
         (Path(request.made["page"]).parent / "program.json").write_text(json.dumps({"tried": [{"ok": True}, {"ok": True}]}), encoding="utf-8")
 
     go_on, new = what_she_could_do.things_to_make(make)
-    assert go_on.id == f"make:{own.id}" and "pond of ripples" in go_on.what and new.id == "make:new" and new.known["held"] == 0.5
+    assert go_on.id == f"make:{own.id}" and "pond of ripples" in go_on.what
+    assert new.id == "make:new:tides" and new.known["held"] == 0.5
     assert asyncio.run(go_on.does()).got == 1.0
     assert [o.id for o in what_she_could_do.left_unmet(make)] == [f"carry_on:{theirs.id}"], "what she makes for herself is not somebody's"
 
@@ -110,6 +111,21 @@ def test_new_work_preserves_legacy_projects(tmp_path, ledger, measured_interest)
     (option,) = what_she_could_do.things_to_make(make)
     asyncio.run(option.does())
     assert folder.is_dir() and not own.removed_at
+
+
+def test_new_experiments_compete_as_distinct_acts_before_any_is_built(ledger, measured_interest):
+    measured_interest.append(SimpleNamespace(thing="folds", label="paper folds", priority=0.4, why="An open question."))
+    built = []
+
+    async def make(request):
+        built.append(request.experiment_basis)
+
+    tides, folds = what_she_could_do.things_to_make(make)
+    assert tides.id == "make:new:tides" and folds.id == "make:new:folds"
+    assert folds.why == "An open question."
+    assert "held" not in folds.known and not ledger.all()
+    asyncio.run(folds.does())
+    assert built == ["folds"]
 
 def test_while_a_thing_of_hers_is_being_made_she_does_not_begin_another(tmp_path, ledger, measured_interest, monkeypatch):
     from core.understanding import carrying_out
