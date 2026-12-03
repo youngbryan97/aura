@@ -131,11 +131,48 @@ def test_the_store_is_kept_and_answers_with_the_network_blocked(tmp_path, monkey
     monkeypatch.setattr(socket, "create_connection", no_network)
     monkeypatch.setattr(socket.socket, "connect", no_network)
     again = VerifiedFacts(tmp_path / "facts.json")  # a new process, offline
-    assert again.get("mount everest is 8849 metres tall").status == VERIFIED
+    assert again.get(claim).status == VERIFIED
     known = again.bearing_on("How tall is Mount Everest, in metres?")
     assert [fact.claim for fact in known] == [claim]
     block = as_evidence(known, today="2026-10-19")
     assert "verified" in block and "wikimedia (reference, supported" in block and "nasa.gov (official" in block
+
+
+def test_attestations_are_never_shared_by_claims_with_the_same_word_index(tmp_path):
+    from core.epistemics.what_she_has_verified import SINGLE_SOURCE, SUPPORTED, VERIFIED, VerifiedFacts
+
+    store = VerifiedFacts(tmp_path / "facts.json")
+    tool = "The permitted limit for Tool A is 5–10 units."
+    subtraction = "The permitted limit for Tool A is 5−10 units."
+    _attest(store, tool, WIKI, SUPPORTED)
+    _attest(store, subtraction, NASA, SUPPORTED)
+    _attest(store, tool, NEWS, SUPPORTED)
+
+    reopened = VerifiedFacts(store.path)
+    assert reopened.get(tool).status == VERIFIED
+    assert reopened.get(subtraction).status == SINGLE_SOURCE
+    assert [reading.url for reading in reopened.get(subtraction).readings_on()] == [NASA]
+
+
+def test_historical_source_rows_are_kept_without_assuming_their_claim_binding(tmp_path):
+    import json
+
+    from core.epistemics.what_she_has_verified import SINGLE_SOURCE, SUPPORTED, UNSETTLED, VERIFIED, VerifiedFacts
+
+    path = tmp_path / "facts.json"
+    path.write_text(json.dumps([{"claim": LIGHT, "attestations": [
+        {"url": WIKI, "verdict": SUPPORTED, "source_digest": source_text_digest("historical wiki")},
+        {"url": NASA, "verdict": SUPPORTED, "source_digest": source_text_digest("historical NASA")},
+    ]}]))
+    store = VerifiedFacts(path)
+    historical = store.get(LIGHT)
+
+    assert historical.status == UNSETTLED and len(historical.attestations) == 2
+    assert _attest(store, LIGHT, WIKI, SUPPORTED, "Independent reading").status == SINGLE_SOURCE
+    assert _attest(store, LIGHT, NASA, SUPPORTED, "Another independent reading").status == VERIFIED
+    reopened = VerifiedFacts(path).get(LIGHT)
+    assert reopened.status == VERIFIED and len(reopened.attestations) == 4
+    assert len(reopened.readings_on()) == 2
 
 
 def test_a_dated_fact_is_read_again_on_a_later_day(tmp_path):
@@ -252,7 +289,7 @@ def test_one_page_read_twice_on_one_day_is_one_reading(tmp_path):
     readings = store.get(claim).attestations
     assert [a.read_at for a in readings] == ["2026-10-20", Attestation(url=page, verdict=SUPPORTED).read_at]
     assert readings[-1].quote.endswith("the later quote")
-    assert as_evidence([store.get(claim)]).count("2026-10-20") == 1
+    assert "2026-10-20" not in as_evidence([store.get(claim)])
 
 
 LIGHT = "the speed of light in a vacuum is exactly 299,792,458 metres per second"

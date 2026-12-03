@@ -28,7 +28,7 @@ import re
 import time
 import tokenize
 from collections import Counter
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from unicodedata import normalize
 from urllib.parse import urlparse
@@ -197,7 +197,7 @@ def _words_of(text: str) -> str:
 
 
 def key_of(claim: str) -> str:
-    """Arithmetic keys keep the written operators as well as their operands."""
+    """Identify the complete proposition, including case and punctuation."""
     terms = arithmetic_equality_terms(claim)
     if terms is not None:
         try:
@@ -207,7 +207,11 @@ def key_of(claim: str) -> str:
         except (tokenize.TokenError, IndentationError):
             terms_tokens = list(terms)
         return "arithmetic:" + json.dumps(terms_tokens)
-    return _words_of(claim)
+    return "claim:" + normalize("NFC", claim.strip())
+
+
+def _claim_identity(claim: str) -> str:
+    return hashlib.sha256(key_of(claim).encode("utf-8")).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -219,6 +223,7 @@ class Attestation:
     quote: str = ""
     read_at: str = field(default_factory=lambda: time.strftime("%Y-%m-%d"))
     source_digest: str = ""
+    claim_identity: str = ""
 
     @property
     def tier(self) -> str:
@@ -241,6 +246,7 @@ class Fact:
 
     claim: str
     attestations: list[Attestation] = field(default_factory=list)
+    require_claim_binding: bool = False
 
     @property
     def dated(self) -> bool:
@@ -254,7 +260,9 @@ class Fact:
         return _assess(self.readings_on(today))
 
     def readings_on(self, today: str | None = None) -> list[Attestation]:
-        readings = list(self.attestations)
+        identity = _claim_identity(self.claim) if self.require_claim_binding else ""
+        readings = [reading for reading in self.attestations
+                    if not identity or reading.claim_identity == identity]
         if not self.dated:
             return readings
         day = today or time.strftime("%Y-%m-%d")
@@ -262,7 +270,8 @@ class Fact:
 
     @property
     def last_read(self) -> str:
-        return max((a.read_at for a in self.attestations), default="")
+        return max((a.read_at for a in self.attestations if not self.require_claim_binding
+                    or a.claim_identity == _claim_identity(self.claim)), default="")
 
     def due_again(self, today: str | None = None) -> bool:
         """A dated fact is read again before it is used on a later day than it was last read."""
@@ -277,7 +286,8 @@ def _keep_once(fact: Fact, reading: Attestation) -> None:
     one, since a dated claim is read again for that.
     """
     for index, earlier in enumerate(fact.attestations):
-        if (earlier.url, earlier.verdict, earlier.read_at) == (reading.url, reading.verdict, reading.read_at):
+        if (earlier.url, earlier.verdict, earlier.read_at, earlier.claim_identity) == (
+                reading.url, reading.verdict, reading.read_at, reading.claim_identity):
             if reading.quote or reading.source_digest:
                 # Keep the quote and its material identity from the same observation.
                 if reading.source_digest or not earlier.source_digest:
@@ -365,7 +375,7 @@ class VerifiedFacts:
                            type(exc).__name__, exc)
             return
         for row in rows if isinstance(rows, list) else []:
-            fact = Fact(claim=str(row.get("claim") or ""))
+            fact = Fact(claim=str(row.get("claim") or ""), require_claim_binding=True)
             had_computation = False
             for kept in row.get("attestations") or []:
                 reading = Attestation(**kept)
@@ -376,7 +386,7 @@ class VerifiedFacts:
             if had_computation:
                 reading = _arithmetic_attestation(fact.claim)
                 if reading is not None:
-                    _keep_once(fact, reading)
+                    _keep_once(fact, replace(reading, claim_identity=_claim_identity(fact.claim)))
             if fact.claim:
                 self._facts[key_of(fact.claim)] = fact
 
@@ -412,9 +422,11 @@ class VerifiedFacts:
 
     def _record(self, claim: str, readings: tuple[Attestation, ...]) -> Fact:
         with self._lock:
-            fact = self._facts.setdefault(key_of(claim), Fact(claim=" ".join(claim.split())))
+            key = key_of(claim)
+            fact = self._facts.setdefault(key, Fact(claim=normalize("NFC", claim.strip()), require_claim_binding=True))
+            identity = _claim_identity(claim)
             for reading in readings:
-                _keep_once(fact, reading)
+                _keep_once(fact, replace(reading, claim_identity=identity))
             text = self._as_text()
         self._save(text)
         return fact

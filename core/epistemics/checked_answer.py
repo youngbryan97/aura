@@ -53,8 +53,7 @@ def checked_answer(question: str) -> AnswerEvidence | None:
         return AnswerEvidence(question, f"{result} {reading.excerpt}", (reading,))
 
     fact = her_verified_facts().get(question)
-    # The store's retrieval key is lossy. It can find candidates, but only the original proposition binds.
-    if fact is None or fact.claim != " ".join(question.split()):
+    if fact is None:
         return None
     today = time.strftime("%Y-%m-%d")
     assessment = fact.assessment(today)
