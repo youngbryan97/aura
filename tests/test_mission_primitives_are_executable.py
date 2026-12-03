@@ -116,16 +116,23 @@ def test_summarize_sources_collects_the_articles_that_were_read():
     assert {s["title"] for s in resolved["sources"]} == {"T0", "T1", "T2"}
 
 
-def test_an_unresolvable_placeholder_is_left_visible_not_blanked():
-    """A literal {{...}} in an artifact is a legible bug; an empty body is not."""
+def test_an_unresolvable_nested_argument_never_reaches_permission_or_execution(monkeypatch):
+    from core.container import ServiceContainer
+
     state = MissionState.__new__(MissionState)
     graph = TaskGraph("m", "test")
-    node = TaskNode(task_id="t", action="create_pdf",
-                    params={"body": "{{generated_content}}"})
+    node = TaskNode(task_id="t", action="create_pdf", params={
+        "sources": [{"body": "prefix {{ generated_content }}"}],
+    })
 
-    resolved = state._resolve_params(node, graph)
+    def unreachable(*args, **kwargs):
+        pytest.fail("a step with open input cannot reach the permission or execution services")
 
-    assert resolved["body"] == "{{generated_content}}"
+    monkeypatch.setattr(ServiceContainer, "get", unreachable)
+    result = asyncio.run(state._execute_node(node, graph))
+    assert result["input_dispatched"] is False
+    assert result["retryable"] is False
+    assert "generated_content" in result["error"]
 
 
 def test_earlier_unresolved_output_cannot_supply_a_later_argument():
@@ -139,6 +146,18 @@ def test_earlier_unresolved_output_cannot_supply_a_later_argument():
     ))
     node = TaskNode(task_id="pdf", action="create_pdf", params={"body": "{{generated_content}}"})
     assert state._resolve_params(node, graph)["body"] == "verified text"
+
+
+def test_result_reference_uses_declared_ancestors_and_does_not_interpret_their_text():
+    state = MissionState.__new__(MissionState)
+    graph = _graph_with("summarize_sources", {
+        "result": {"text": "A literal {{ variable }}."},
+    })
+    graph.add_node(TaskNode(task_id="unrelated", action="summarize_sources"))
+    graph.mark_succeeded("unrelated", {"result": {"text": "Other branch"}})
+    node = TaskNode(task_id="pdf", action="create_pdf", preconditions=["t1"],
+                    params={"body": "Report: {{ generated_content }}"})
+    assert state._resolve_params(node, graph)["body"] == "Report: A literal {{ variable }}."
 
 
 # ── The PDF step refuses to claim success over nothing ───────────────────

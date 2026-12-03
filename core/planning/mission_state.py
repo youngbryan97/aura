@@ -40,6 +40,10 @@ from core.runtime.tool_result_contracts import tool_requires_reconciliation
 logger = logging.getLogger("Aura.MissionState")
 
 
+class UnboundMissionArguments(ValueError):
+    """One or more declared result bindings cannot be resolved."""
+
+
 def _user_path(raw: Any) -> Path:
     """A path the way a person wrote it.
 
@@ -378,7 +382,7 @@ class MissionState:
             opportunity = await self._finish_executed_node(mission, node)
         else:
             error = str(result.get("error") or "The action was not dispatched")
-            if not await self._try_recovery(mission, node, error):
+            if result.get("retryable") is False or not await self._try_recovery(mission, node, error):
                 graph.mark_failed(node.task_id, error)
                 mission.narration_log.append(f"✗ {node.description}: {error[:100]}")
 
@@ -509,20 +513,29 @@ class MissionState:
 
     _PLACEHOLDER_RE = re.compile(r"\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}")
 
-    def _completed_results(self, graph: Any) -> list[tuple[str, Any]]:
+    def _completed_results(self, graph: Any, node: TaskNode) -> list[tuple[str, Any]]:
         """(action, result) for finished nodes, in completion order."""
         nodes = getattr(graph, "nodes", None)
         if not isinstance(nodes, dict):
             return []
-        done = [n for n in nodes.values()
-                if n.status == TaskStatus.SUCCEEDED and n.result is not None
+        scope = set(nodes)
+        if node.preconditions:
+            scope.clear()
+            pending = list(node.preconditions)
+            while pending:
+                key = pending.pop()
+                if key in scope or key not in nodes or key == node.task_id:
+                    continue
+                scope.add(key)
+                pending.extend(nodes[key].preconditions)
+        done = [n for key, n in nodes.items() if key in scope
+                and n.status == TaskStatus.SUCCEEDED and n.result is not None
                 and not tool_requires_reconciliation(n.result)]
         done.sort(key=lambda n: getattr(n, "completed_at", 0.0) or 0.0)
         return [(getattr(n, "action", ""), n.result) for n in done]
 
-    def _placeholder_value(self, name: str, graph: Any) -> Any:
+    def _placeholder_value(self, name: str, completed: list[tuple[str, Any]]) -> Any:
         """What a named placeholder resolves to, or None if nothing produced it."""
-        completed = self._completed_results(graph)
         wanted = self._PLACEHOLDER_SOURCES.get(name, ())
         for action in wanted:
             # Latest matching step wins — a re-run supersedes its predecessor.
@@ -546,52 +559,32 @@ class MissionState:
         return None
 
     def _resolve_params(self, node: TaskNode, graph: Any) -> dict[str, Any]:
-        """Fill a node's placeholders from earlier steps' results.
-
-        An unresolved placeholder is left verbatim rather than blanked: the
-        literal ``{{generated_content}}`` in an artifact is a legible bug,
-        whereas an empty body is a PDF that looks successfully written.
-        """
+        """Bind legacy result references before any effects are admitted."""
         params = dict(node.params or {})
+        completed = self._completed_results(graph, node)
 
-        # A step that consumes sources gets them structurally, not as a string.
-        #
-        # A synthesis needs EVERY article that was read, with its body — so it
-        # collects the full set of extract_article results rather than taking
-        # the single most recent one the generic lookup would return. The PDF
-        # step only needs citations, so the generic lookup suits it.
-        if node.action == "summarize_sources" and not params.get("sources"):
-            articles = [
-                r["result"]
-                for act, r in self._completed_results(graph)
-                if act == "extract_article" and isinstance(r, dict)
-                and isinstance(r.get("result"), dict) and r["result"].get("body")
-            ]
-            if articles:
-                params["sources"] = articles
-        if node.action in ("summarize_sources", "create_pdf", "render_pdf"):
-            if not params.get("sources"):
-                found = self._placeholder_value("sources", graph)
-                if found:
-                    params["sources"] = found
+        unresolved: set[str] = set()
 
         def _resolve(value: Any) -> Any:
             if isinstance(value, str):
-                matches = self._PLACEHOLDER_RE.findall(value)
-                if not matches:
-                    return value
                 # A string that is exactly one placeholder takes the value's
                 # own type, so a list of sources stays a list.
                 whole = self._PLACEHOLDER_RE.fullmatch(value.strip())
                 if whole:
-                    found = self._placeholder_value(whole.group(1), graph)
+                    found = self._placeholder_value(whole.group(1), completed)
+                    if found is None:
+                        unresolved.add(whole.group(1))
                     return value if found is None else found
-                out = value
-                for name in matches:
-                    found = self._placeholder_value(name, graph)
-                    if found is not None and not isinstance(found, (list, dict)):
-                        out = out.replace("{{" + name + "}}", str(found))
-                return out
+
+                def substitute(match: re.Match[str]) -> str:
+                    name = match.group(1)
+                    found = self._placeholder_value(name, completed)
+                    if type(found) not in (str, int, float, bool):
+                        unresolved.add(name)
+                        return match.group(0)
+                    return str(found)
+
+                return self._PLACEHOLDER_RE.sub(substitute, value)
             if isinstance(value, list):
                 return [_resolve(v) for v in value]
             if isinstance(value, dict):
@@ -599,21 +592,29 @@ class MissionState:
             return value
 
         resolved = {k: _resolve(v) for k, v in params.items()}
-        unresolved = sorted(
-            {
-                name
-                for v in resolved.values()
-                if isinstance(v, str)
-                for name in self._PLACEHOLDER_RE.findall(v)
-            }
-        )
         if unresolved:
-            logger.warning(
-                "Mission step %s (%s) has unresolved placeholders: %s",
-                node.task_id,
-                node.action,
-                ", ".join(unresolved),
-            )
+            raise UnboundMissionArguments(", ".join(sorted(unresolved)))
+        # A step that consumes sources gets them structurally, not as a string.
+        #
+        # A synthesis needs EVERY article that was read, with its body — so it
+        # collects the full set of extract_article results rather than taking
+        # the single most recent one the generic lookup would return. The PDF
+        # step only needs citations, so the generic lookup suits it.
+        if node.action == "summarize_sources" and not resolved.get("sources"):
+            articles = [
+                r["result"]
+                for act, r in completed
+                if act == "extract_article" and isinstance(r, dict)
+                and isinstance(r.get("result"), dict) and r["result"].get("body")
+            ]
+            if articles:
+                resolved["sources"] = articles
+        if node.action in ("summarize_sources", "create_pdf", "render_pdf"):
+            if not resolved.get("sources"):
+                found = self._placeholder_value("sources", completed)
+                if found:
+                    resolved["sources"] = found
+
         return resolved
 
     async def _execute_node(
@@ -623,7 +624,11 @@ class MissionState:
         # Resolve placeholders BEFORE the permission check, so the check sees
         # the arguments that will actually run rather than "{{...}}".
         action = node.action
-        params = self._resolve_params(node, graph)
+        try:
+            params = self._resolve_params(node, graph)
+        except UnboundMissionArguments as exc:
+            return {"success": False, "input_dispatched": False, "retryable": False,
+                    "error": f"Unresolved mission arguments: {exc}"}
 
         try:
             perm_model = ServiceContainer.get("permission_model", default=None)
