@@ -38,6 +38,7 @@ from core.learning.recurrence_native_objective_v2 import (
     validate_exact_adjoint_live_path_receipt,
     validate_final_recurrent_transition_receipt,
 )
+from core.runtime.model_layers import DECODER_PROJECTION_BLOCKS, require_model_layers
 
 RECURRENT_GRPO_SCHEMA = "aura.recurrent_grpo.v1"
 VERIFIED_TRAJECTORY_GROUP_SCHEMA = "aura.recurrent_grpo.verified_trajectory_composite.v1"
@@ -514,9 +515,7 @@ def attach_recurrent_policy_adapters(
         )
     ):
         raise ValueError("coda policy adapter targets are invalid")
-    layers = getattr(getattr(model, "model", None), "layers", None)
-    if not isinstance(layers, (list, tuple)) or not layers:
-        raise ValueError("model exposes no decoder layer inventory")
+    layers = require_model_layers(model).layers
     prelude_end = max(1, int(len(layers) * spec.prelude_frac))
     coda_start = min(
         len(layers) - 1,
@@ -540,41 +539,35 @@ def attach_recurrent_policy_adapters(
         lora_layers,
         placement=lora_layer_placement,
     )
+    from core.learning.hybrid_recurrence_geometry import resolve_projection_parent
+
     planned: list[tuple[Any, str, Any, int, str, type[Any]]] = []
 
-    def plan_layer(
-        layer_index: int,
-        layer_targets: Sequence[str],
-        adapter_type: type[Any],
-    ) -> None:
-        layer = layers[layer_index]
-        for target in layer_targets:
-            matches: list[tuple[str, Any, Any]] = []
-            for parent_name in ("self_attn", "mlp"):
-                parent = getattr(layer, parent_name, None)
-                if parent is None:
+    def plan_window(indices: Sequence[int], layer_targets: Sequence[str], adapter_type: type[Any]) -> None:
+        seen_targets: set[str] = set()
+        for layer_index in indices:
+            layer = layers[layer_index]
+            before = len(planned)
+            for target in layer_targets:
+                resolved = resolve_projection_parent(layer, target, unique=True)
+                if resolved is None:
                     continue
-                projection = getattr(parent, target, None)
-                if projection is not None:
-                    matches.append((parent_name, parent, projection))
-            if len(matches) != 1:
-                raise ValueError(
-                    "recurrent policy adapter target must resolve exactly once: "
-                    f"layer={layer_index} target={target} matches={len(matches)}"
-                )
-            parent_name, parent, projection = matches[0]
-            if isinstance(projection, (ScopedLoRALinear, ScopedCodaLoRALinear)):
-                raise ValueError(
-                    "cognitive policy adapter target is already wrapped: "
-                    f"layer={layer_index} target={target}"
-                )
-            site = f"model.layers.{layer_index}.{parent_name}.{target}"
-            planned.append((parent, target, projection, layer_index, site, adapter_type))
+                parent_name, parent = resolved
+                projection = getattr(parent, target)
+                if isinstance(projection, (ScopedLoRALinear, ScopedCodaLoRALinear)):
+                    raise ValueError(
+                        f"cognitive policy adapter target is already wrapped: layer={layer_index} target={target}"
+                    )
+                site = f"model.layers.{layer_index}.{parent_name}.{target}"
+                planned.append((parent, target, projection, layer_index, site, adapter_type))
+                seen_targets.add(target)
+            if len(planned) == before:
+                raise ValueError(f"recurrent policy adapter targets reach no projection on layer {layer_index}")
+        if missing := set(layer_targets) - seen_targets:
+            raise ValueError(f"recurrent policy adapter target must resolve exactly once on a selected layer: missing={sorted(missing)}")
 
-    for layer_index in adapted_indices:
-        plan_layer(layer_index, targets, ScopedLoRALinear)
-    for layer_index in range(coda_start, coda_start + coda_lora_layers):
-        plan_layer(layer_index, coda_targets, ScopedCodaLoRALinear)
+    plan_window(adapted_indices, targets, ScopedLoRALinear)
+    plan_window(range(coda_start, coda_start + coda_lora_layers), coda_targets, ScopedCodaLoRALinear)
 
     import mlx.core as mx
 
@@ -659,21 +652,13 @@ def attach_coda_policy_adapters_at_sites(
         or not 0.0 < float(lora_scale) <= 1024.0
     ):
         raise ValueError("exact coda adapter configuration is invalid")
+    if any(not isinstance(site, str) or not site or site != site.strip() for site in sites):
+        raise ValueError("exact coda adapter site inventory is invalid")
     canonical_sites = tuple(sorted(sites))
-    if (
-        len(canonical_sites) != len(set(canonical_sites))
-        or any(
-            not isinstance(site, str)
-            or not site
-            or site != site.strip()
-            for site in canonical_sites
-        )
-    ):
+    if len(canonical_sites) != len(set(canonical_sites)):
         raise ValueError("exact coda adapter site inventory is invalid")
 
-    layers = getattr(getattr(model, "model", None), "layers", None)
-    if not isinstance(layers, (list, tuple)) or not layers:
-        raise ValueError("model exposes no decoder layer inventory")
+    layers = require_model_layers(model).layers
     planned: list[tuple[Any, str, Any, int, str]] = []
     for site in canonical_sites:
         parts = site.split(".")
@@ -683,7 +668,11 @@ def attach_coda_policy_adapters_at_sites(
             layer_index = int(parts[2])
         except ValueError as exc:
             raise ValueError(f"exact coda adapter layer is invalid: {site}") from exc
-        if not 0 <= layer_index < len(layers) or parts[3] not in {"self_attn", "mlp"}:
+        if (
+            not 0 <= layer_index < len(layers)
+            or parts[2] != str(layer_index)
+            or parts[3] not in DECODER_PROJECTION_BLOCKS
+        ):
             raise ValueError(f"exact coda adapter site path is invalid: {site}")
         parent = getattr(layers[layer_index], parts[3], None)
         projection = getattr(parent, parts[4], None)
@@ -965,7 +954,7 @@ def sample_final_recurrent_transition_pair(
     ):
         raise ValueError("episode_id is not a valid campaign identifier")
 
-    layer_count = len(model.model.layers)
+    layer_count = len(require_model_layers(model).layers)
     prelude_end = max(1, int(layer_count * spec.prelude_frac))
     coda_start = min(
         layer_count - 1,
@@ -980,7 +969,7 @@ def sample_final_recurrent_transition_pair(
         model_path,
         tokenizer=tokenizer,
         adapted_layer_indices=tuple(range(prelude_end, coda_start)),
-        adapted_target="o_proj",
+        adapted_projection_sites=expected_adapter_sites,
     )
     integrity_receipt = EpisodeReceipt(
         episode_id=resolved_episode_id,

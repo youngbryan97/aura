@@ -186,29 +186,13 @@ def wrap_depth_conditioned(
     Runs AFTER the ordinary recurrence wrapping, so the scope gating and
     identity receipts of the existing adapter stack are untouched.
     """
-    from core.brain.llm.latent_cortex.recurrence_adapter import ScopedLoRALinear
+    from core.brain.llm.latent_cortex.recurrence_adapter import scoped_recurrence_adapters
 
     wrapped: dict[str, DepthConditionedLoRA] = {}
-    inner = getattr(model, "model", None)
-    layers = getattr(inner, "layers", None) or []
-    for layer_index, layer in enumerate(layers):
-        for parent_name in ("self_attn", "linear_attn", "mlp"):
-            parent = getattr(layer, parent_name, None)
-            if parent is None:
-                continue
-            for target in ("o_proj", "v_proj", "q_proj", "k_proj", "down_proj"):
-                projection = getattr(parent, target, None)
-                if isinstance(projection, ScopedLoRALinear):
-                    key = f"model.layers.{layer_index}.{parent_name}.{target}"
-                    bank = DepthConditionedLoRA(
-                        projection, depths=depths, delta_scale=delta_scale
-                    )
-                    # Attach so the projection's forward consults the bank.
-                    # Without this the bank exists but nothing reads it --
-                    # a mechanism that is present in name only, which is
-                    # exactly the defect CP211 had to repair in v4.
-                    projection.depth_bank = bank
-                    wrapped[key] = bank
+    for site, projection in scoped_recurrence_adapters(model, verify_identity=False).items():
+        bank = DepthConditionedLoRA(projection, depths=depths, delta_scale=delta_scale)
+        projection.depth_bank = bank
+        wrapped[site] = bank
     if not wrapped:
         raise RuntimeError(
             "no ScopedLoRALinear projections found; wrap the recurrent "
@@ -319,27 +303,13 @@ def wrap_continuous_depth_conditioned(
 ) -> dict[str, ContinuousDepthConditionedLoRA]:
     """Attach one continuous depth operator to every prepared projection."""
 
-    from core.brain.llm.latent_cortex.recurrence_adapter import ScopedLoRALinear
+    from core.brain.llm.latent_cortex.recurrence_adapter import scoped_recurrence_adapters
 
     wrapped: dict[str, ContinuousDepthConditionedLoRA] = {}
-    layers = getattr(getattr(model, "model", None), "layers", None) or []
-    for layer_index, layer in enumerate(layers):
-        for parent_name in ("self_attn", "linear_attn", "mlp"):
-            parent = getattr(layer, parent_name, None)
-            if parent is None:
-                continue
-            for target in ("o_proj", "v_proj", "q_proj", "k_proj", "down_proj"):
-                projection = getattr(parent, target, None)
-                if not isinstance(projection, ScopedLoRALinear):
-                    continue
-                key = f"model.layers.{layer_index}.{parent_name}.{target}"
-                bank = ContinuousDepthConditionedLoRA(
-                    projection,
-                    basis_size=basis_size,
-                    delta_scale=delta_scale,
-                )
-                projection.depth_bank = bank
-                wrapped[key] = bank
+    for site, projection in scoped_recurrence_adapters(model, verify_identity=False).items():
+        bank = ContinuousDepthConditionedLoRA(projection, basis_size=basis_size, delta_scale=delta_scale)
+        projection.depth_bank = bank
+        wrapped[site] = bank
     if not wrapped:
         raise RuntimeError("no prepared projections accepted continuous depth")
     return wrapped

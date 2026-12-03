@@ -22,8 +22,10 @@ No percentage is meaningful until that inventory is reconciled.
 ## Findings added on 2 December
 
 - Recurrent experiments. Separate Python-compiled prompts and program states from latent reasoning evidence.
-  Make recurrent and coda attachment, warm-start metadata and integrity measurements agree on hybrid projection
-  geometry. Both seeded decoders now preserve the full seed and draw number. The no-execution behavior canary
+  Recurrent and coda attachment, warm-start metadata and integrity measurements now cover the hybrid projection
+  inventory. A small MLX hybrid model verified matching factor names and shapes, including a gated query projection
+  and linear-attention output, and caught an altered adapter in the integrity digest. Qualify the full cached update
+  path and checkpoint replay before running a 27B campaign. Both seeded decoders preserve the full seed and draw number. The no-execution behavior canary
   checks the affected object and negation in its grammatical relation.
 - Static audits. The exception and unconditional-loop checks inspect control flow. The state audit checks qualified
   paths and distinguishes organ reads from state reads. The randomness audit resolves constructor imports through
@@ -45,6 +47,21 @@ No percentage is meaningful until that inventory is reconciled.
   measures it again after releasing an idle worker. On the live replay the initial question and its follow-up passed
   the full-mind contract. A third message delivered an unfinished draft containing an unsupported attribution. Replaying
   that draft offline confirmed that the corrected sentence excision removes the attribution across paragraph breaks.
+
+## Architecture qualification added on 2 December
+
+- [ ] Faculty composition. Discover chains from declared input, output, effect and verification contracts. Test
+  whether chains found in one domain transfer to unfamiliar tasks, with the prior dispatch path as a baseline.
+- [ ] Transitive provenance. Carry source and transform ancestry into memory, derivations and arbitration. Count
+  shared roots once and admit a model-originated claim only through a separately witnessed, independent justification.
+- [ ] Endogenous objectives. Form candidates from measured gaps, retained interests and counterfactual outcomes.
+  Measure novelty, usefulness and cost of adopted objectives with operator-supplied candidates held out.
+- [ ] Argument binding. Qualify unresolved reference retrieval, temporal custody, negation and hard effect
+  constraints with typed arguments. Test against a fresh sealed suite and the active dispatch baseline.
+- [ ] Successive improvement. Evaluate inherited successors using fixed budgets, independently sealed tasks and
+  controlled comparison against earlier generations. Measure both task gains and the rate or cost of improvement.
+- [ ] Ordinary operation. Check integrated behavior and recovery over unfamiliar tasks, concurrent load, restarts,
+  failed tools and partial evidence. Record code revision, user-visible outcomes and proof of the affected effects.
 
 ## Where the pass stands, 2026-09-08
 

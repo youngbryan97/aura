@@ -139,34 +139,13 @@ def wrap_role_conditioned(
 ) -> dict[str, RoleConditionedLoRA]:
     """Attach a branch-local delta bank to every recurrent scoped projection."""
 
-    from core.brain.llm.latent_cortex.recurrence_adapter import ScopedLoRALinear
+    from core.brain.llm.latent_cortex.recurrence_adapter import scoped_recurrence_adapters
 
     wrapped: dict[str, RoleConditionedLoRA] = {}
-    layers = getattr(getattr(model, "model", None), "layers", None) or []
-    for layer_index, layer in enumerate(layers):
-        for parent_name in ("self_attn", "mlp"):
-            parent = getattr(layer, parent_name, None)
-            if parent is None:
-                continue
-            for target in (
-                "o_proj",
-                "v_proj",
-                "q_proj",
-                "k_proj",
-                "gate_proj",
-                "up_proj",
-                "down_proj",
-            ):
-                scoped = getattr(parent, target, None)
-                if not isinstance(scoped, ScopedLoRALinear):
-                    continue
-                site = f"model.layers.{layer_index}.{parent_name}.{target}"
-                wrapped[site] = RoleConditionedLoRA(
-                    scoped,
-                    branches=branches,
-                    delta_scale=delta_scale,
-                )
-                scoped.role_bank = wrapped[site]
+    for site, projection in scoped_recurrence_adapters(model, verify_identity=False).items():
+        bank = RoleConditionedLoRA(projection, branches=branches, delta_scale=delta_scale)
+        projection.role_bank = bank
+        wrapped[site] = bank
     if not wrapped:
         raise ValueError("no scoped recurrent adapters found for role conditioning")
     return wrapped

@@ -131,12 +131,14 @@ class CheckpointInvariant:
         tokenizer: Any = None,
         adapted_layer_indices: tuple[int, ...] = (),
         adapted_target: str = "o_proj",
+        adapted_projection_sites: tuple[str, ...] | None = None,
     ) -> None:
         self._model = model
         self._model_path = str(model_path) if model_path else ""
         self._tokenizer = tokenizer
         self._adapted_layer_indices = adapted_layer_indices
         self._adapted_target = adapted_target
+        self._adapted_projection_sites = adapted_projection_sites
         self._pre_params = ""
         self._pre_parameter_measurement: dict[str, Any] = {}
         self._post_parameter_measurement: dict[str, Any] = {}
@@ -147,12 +149,29 @@ class CheckpointInvariant:
         self.file_receipt: dict[str, Any] = {}
         self.runtime_receipt: dict[str, Any] = {}
 
+    def _measure_adapted_layers(self) -> dict[str, Any]:
+        from core.brain.llm.latent_cortex.runtime_integrity import (
+            adapted_layer_fingerprint,
+            scoped_projection_fingerprint,
+        )
+
+        if self._adapted_projection_sites is not None:
+            return scoped_projection_fingerprint(
+                self._model,
+                layer_indices=self._adapted_layer_indices,
+                sites=self._adapted_projection_sites,
+            )
+        return adapted_layer_fingerprint(
+            self._model,
+            layer_indices=self._adapted_layer_indices,
+            target=self._adapted_target,
+        )
+
     def pre_episode(self) -> None:
         started = time.monotonic()
         if self._model_path:
             self.file_receipt = checkpoint_file_fingerprint(self._model_path)
         from core.brain.llm.latent_cortex.runtime_integrity import (
-            adapted_layer_fingerprint,
             parameter_canary_fingerprint,
             serving_stack_measurement,
         )
@@ -163,11 +182,7 @@ class CheckpointInvariant:
             elements_per_tensor=_PARAM_SAMPLE_ELEMENTS,
         )
         self._pre_params = self._pre_parameter_measurement["sha256"]
-        self._pre_adapted_layers = adapted_layer_fingerprint(
-            self._model,
-            layer_indices=self._adapted_layer_indices,
-            target=self._adapted_target,
-        )
+        self._pre_adapted_layers = self._measure_adapted_layers()
         self._pre_serving_stack = serving_stack_measurement(
             self._model,
             self._tokenizer,
@@ -181,7 +196,6 @@ class CheckpointInvariant:
 
     def post_episode(self, receipt: Any | None = None) -> bool:
         from core.brain.llm.latent_cortex.runtime_integrity import (
-            adapted_layer_fingerprint,
             build_engine_runtime_integrity,
             parameter_canary_fingerprint,
             serving_stack_measurement,
@@ -193,11 +207,7 @@ class CheckpointInvariant:
             elements_per_tensor=_PARAM_SAMPLE_ELEMENTS,
         )
         post = self._post_parameter_measurement["sha256"]
-        self._post_adapted_layers = adapted_layer_fingerprint(
-            self._model,
-            layer_indices=self._adapted_layer_indices,
-            target=self._adapted_target,
-        )
+        self._post_adapted_layers = self._measure_adapted_layers()
         self._post_serving_stack = serving_stack_measurement(
             self._model,
             self._tokenizer,

@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Never, cast
 
+from core.brain.llm.decoder_topology import topology_from_config
 from core.brain.llm.latent_cortex.campaign_journal import canonical_json_bytes
 from core.runtime.file_read_gateway import read_stable_bytes
 
@@ -26,7 +27,7 @@ WARM_START_TOPOLOGY_AUDIT_SCHEMA = "aura.recurrent_policy_warm_start_topology_au
 
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
 _TENSOR_KEY_RE = re.compile(
-    r"model\.layers\.(?P<layer>[0-9]+)\.[^.]+\."
+    r"(?:language_model\.)?model\.layers\.(?P<layer>[0-9]+)\.[^.]+\."
     r"(?P<target>[A-Za-z0-9_]+)\.lora_(?P<factor>[ab])"
 )
 _MAX_JSON_BYTES = 256 * 1024 * 1024
@@ -639,13 +640,14 @@ def build_recurrent_policy_tensor_metadata(
     lora_targets: Sequence[str],
     adapter_dtype: str = "mlx.core.float32",
 ) -> dict[str, dict[str, Any]]:
-    """Derive Qwen attention-LoRA topology without allocating the checkpoint."""
-
-    layer_count = model_config.get("num_hidden_layers")
-    hidden_size = model_config.get("hidden_size")
-    attention_heads = model_config.get("num_attention_heads")
-    kv_heads = model_config.get("num_key_value_heads")
-    configured_head_dim = model_config.get("head_dim")
+    """Derive native Qwen projection dimensions and checkpoint paths without loading weights."""
+    nested = model_config.get("text_config")
+    config = nested if isinstance(nested, Mapping) else model_config
+    layer_count = config.get("num_hidden_layers")
+    hidden_size = config.get("hidden_size")
+    attention_heads = config.get("num_attention_heads")
+    kv_heads = config.get("num_key_value_heads")
+    configured_head_dim = config.get("head_dim")
     if (
         type(layer_count) is not int
         or layer_count < 2
@@ -655,7 +657,7 @@ def build_recurrent_policy_tensor_metadata(
         or attention_heads < 1
         or type(kv_heads) is not int
         or kv_heads < 1
-        or hidden_size % attention_heads
+        or (configured_head_dim is None and hidden_size % attention_heads)
         or attention_heads % kv_heads
         or (
             configured_head_dim is not None
@@ -676,8 +678,6 @@ def build_recurrent_policy_tensor_metadata(
     ):
         _fail("warm_start_current_model_topology_invalid")
     targets = _normalize_targets(lora_targets, role="current")
-    if not set(targets).issubset({"q_proj", "k_proj", "v_proj", "o_proj"}):
-        _fail("warm_start_current_target_unsupported")
     prelude_end = max(1, int(layer_count * float(prelude_frac)))
     coda_start = min(
         layer_count - 1,
@@ -688,25 +688,83 @@ def build_recurrent_policy_tensor_metadata(
     head_dim = configured_head_dim or hidden_size // attention_heads
     attention_width = attention_heads * head_dim
     kv_width = kv_heads * head_dim
-    dimensions = {
-        "q_proj": (hidden_size, attention_width),
+    hybrid = config.get("model_type") == "qwen3_5_text" or model_config.get("model_type") == "qwen3_5"
+    declared = config.get("layer_types")
+    if declared is not None and (
+        not isinstance(declared, list)
+        or len(declared) != layer_count
+        or any(kind not in ("full_attention", "linear_attention") for kind in declared)
+    ):
+        _fail("warm_start_current_model_topology_invalid")
+    interval = config.get("full_attention_interval", 4 if hybrid else None)
+    if interval is not None and (type(interval) is not int or interval < 1):
+        _fail("warm_start_current_model_topology_invalid")
+    topology_config = dict(config)
+    if interval is not None:
+        topology_config["full_attention_interval"] = interval
+    topology = topology_from_config(topology_config)
+    if declared is not None and any(
+        row.holds_kv != (interval is None or (row.index + 1) % interval == 0)
+        for row in topology.layers
+    ):
+        _fail("warm_start_current_model_topology_invalid")
+
+    dense = {
+        "q_proj": (hidden_size, attention_width * (2 if hybrid else 1)),
         "k_proj": (hidden_size, kv_width),
         "v_proj": (hidden_size, kv_width),
         "o_proj": (attention_width, hidden_size),
     }
+    linear = {}
+    if any(not row.holds_kv for row in topology.layers):
+        if not hybrid or config.get("num_experts", 0):
+            _fail("warm_start_current_model_topology_invalid")
+        key_heads, key_dim, value_heads, value_dim = (
+            config.get(name) for name in (
+                "linear_num_key_heads", "linear_key_head_dim",
+                "linear_num_value_heads", "linear_value_head_dim",
+            )
+        )
+        if any(type(dimension) is not int or dimension < 1 for dimension in (key_heads, key_dim, value_heads, value_dim)):
+            _fail("warm_start_current_model_topology_invalid")
+        key_width, value_width = key_heads * key_dim, value_heads * value_dim
+        linear = {
+            "in_proj_qkv": (hidden_size, 2 * key_width + value_width),
+            "in_proj_z": (hidden_size, value_width),
+            "in_proj_b": (hidden_size, value_heads),
+            "in_proj_a": (hidden_size, value_heads),
+            "out_proj": (value_width, hidden_size),
+        }
+    intermediate = config.get("intermediate_size")
+    mlp = {
+        "gate_proj": (hidden_size, intermediate),
+        "up_proj": (hidden_size, intermediate),
+        "down_proj": (intermediate, hidden_size),
+    } if type(intermediate) is int and intermediate > 0 else {}
+
+    prefix = "language_model.model.layers" if model_config.get("model_type") == "qwen3_5" else "model.layers"
     metadata: dict[str, dict[str, Any]] = {}
-    for layer in range(coda_start - lora_layers, coda_start):
+    reached: set[str] = set()
+    for layer in topology.layers[coda_start - lora_layers:coda_start]:
+        before = len(metadata)
+        parent, local = ("self_attn", dense) if layer.holds_kv else ("linear_attn", linear)
         for target in targets:
-            input_dims, output_dims = dimensions[target]
-            base = f"model.layers.{layer}.self_attn.{target}"
-            metadata[f"{base}.lora_a"] = {
-                "shape": [input_dims, lora_rank],
-                "dtype": adapter_dtype,
-            }
-            metadata[f"{base}.lora_b"] = {
-                "shape": [lora_rank, output_dims],
-                "dtype": adapter_dtype,
-            }
+            dims = local.get(target)
+            block = parent
+            if dims is None:
+                dims = mlp.get(target)
+                block = "mlp"
+            if dims is None:
+                continue
+            reached.add(target)
+            input_dims, output_dims = dims
+            base = f"{prefix}.{layer.index}.{block}.{target}"
+            metadata[f"{base}.lora_a"] = {"shape": [input_dims, lora_rank], "dtype": adapter_dtype}
+            metadata[f"{base}.lora_b"] = {"shape": [lora_rank, output_dims], "dtype": adapter_dtype}
+        if len(metadata) == before:
+            _fail("warm_start_current_layer_uncovered")
+    if reached != set(targets):
+        _fail("warm_start_current_target_unsupported")
     return metadata
 
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -18,11 +19,15 @@ from core.brain.llm.latent_cortex.plasticity_sites import (
     PLASTICITY_TARGET_PATHS,
     plasticity_target_module,
 )
-from core.runtime.model_layers import require_model_layers
+from core.runtime.model_layers import DECODER_PROJECTION_BLOCKS, require_model_layers
 
 RUNTIME_INTEGRITY_SCHEMA = "aura.rlc.runtime_integrity.v1"
 PARAMETER_CANARY_SCHEMA = "aura.rlc.parameter_canary.v1"
 ADAPTED_LAYER_SCHEMA = "aura.rlc.adapted_layer_identity.v1"
+SCOPED_PROJECTION_TARGET = "scoped_recurrence_projections"
+_SCOPED_PROJECTION_PATH = re.compile(
+    rf"model\.layers\.(?:0|[1-9][0-9]*)\.(?:{'|'.join(DECODER_PROJECTION_BLOCKS)})\.[A-Za-z_]\w*"
+)
 STACK_MEASUREMENT_SCHEMA = "aura.rlc.serving_stack_measurement.v1"
 FAST_WEIGHT_CLEANUP_SCHEMA = "aura.rlc.fast_weight_cleanup.v1"
 POLICY = {
@@ -275,6 +280,41 @@ def adapted_layer_fingerprint(
         "method": POLICY["adapted_layer_measurement"],
         "target": target,
         "layer_ids": [f"layers.{index}.{target}" for index in normalized],
+        "tensor_count": tensor_count,
+        "element_count": element_count,
+        "sha256": digest.hexdigest(),
+    }
+
+
+def scoped_projection_fingerprint(
+    model: Any,
+    *,
+    layer_indices: Sequence[int],
+    sites: Sequence[str],
+) -> dict[str, Any]:
+    """Measure the base and adapter tensors at every claimed recurrent projection."""
+    from core.brain.llm.latent_cortex.recurrence_adapter import scoped_recurrence_adapters
+
+    projections = scoped_recurrence_adapters(model, layer_indices=layer_indices)
+    if not projections or tuple(projections) != tuple(sites):
+        raise ValueError("recurrent projection inventory changed")
+    digest = hashlib.sha256()
+    tensor_count = 0
+    element_count = 0
+    for site, module in projections.items():
+        rows = _parameter_tree_rows(module)
+        if not rows:
+            raise ValueError(f"recurrent projection has no parameters: {site}")
+        for name, tensor in rows:
+            digest.update(f"{site}:{name}:".encode())
+            digest.update(_tensor_bytes(tensor))
+            tensor_count += 1
+            element_count += int(tensor.size)
+    return {
+        "schema": ADAPTED_LAYER_SCHEMA,
+        "method": POLICY["adapted_layer_measurement"],
+        "target": SCOPED_PROJECTION_TARGET,
+        "layer_ids": list(projections),
         "tensor_count": tensor_count,
         "element_count": element_count,
         "sha256": digest.hexdigest(),
@@ -729,14 +769,22 @@ def _validate_measurement_pair(
                 )
         elif schema == ADAPTED_LAYER_SCHEMA:
             layer_ids = measurement.get("layer_ids")
+            target = measurement.get("target")
             if (
-                measurement.get("method")
-                != POLICY["adapted_layer_measurement"]
-                    or measurement.get("target") not in PLASTICITY_TARGET_PATHS
+                measurement.get("method") != POLICY["adapted_layer_measurement"]
+                or not isinstance(target, str)
+                or target not in (*PLASTICITY_TARGET_PATHS, SCOPED_PROJECTION_TARGET)
                 or not isinstance(layer_ids, list)
                 or not layer_ids
-                or len(set(layer_ids)) != len(layer_ids)
                 or any(not isinstance(item, str) or not item for item in layer_ids)
+                or len(set(layer_ids)) != len(layer_ids)
+                or (
+                    target == SCOPED_PROJECTION_TARGET
+                    and (
+                        layer_ids != sorted(layer_ids)
+                        or any(not _SCOPED_PROJECTION_PATH.fullmatch(item) for item in layer_ids)
+                    )
+                )
                 or type(measurement.get("tensor_count")) is not int
                 or measurement["tensor_count"] <= 0
                 or type(measurement.get("element_count")) is not int

@@ -207,6 +207,77 @@ def test_proof_campaign_adapter_topology_is_exact_and_reconstructable():
     )
 
 
+def test_hybrid_policy_attachment_warm_start_and_integrity_share_native_sites():
+    from mlx_lm.models.qwen3_5 import Model as HybridModel
+    from mlx_lm.models.qwen3_5 import ModelArgs as HybridModelArgs
+
+    from core.brain.llm.latent_cortex.recurrence_adapter import (
+        scoped_coda_adapter_sites,
+        scoped_recurrence_adapter_sites,
+    )
+    from core.brain.llm.latent_cortex.runtime_integrity import scoped_projection_fingerprint
+    from core.learning.recurrent_policy_warm_start import build_recurrent_policy_tensor_metadata
+
+    config = {
+        "model_type": "qwen3_5",
+        "text_config": {
+            "model_type": "qwen3_5_text",
+            "num_hidden_layers": 8,
+            "hidden_size": 16,
+            "intermediate_size": 32,
+            "num_attention_heads": 3,
+            "num_key_value_heads": 1,
+            "head_dim": 8,
+            "vocab_size": 24,
+            "linear_num_key_heads": 1,
+            "linear_num_value_heads": 2,
+            "linear_key_head_dim": 4,
+            "linear_value_head_dim": 4,
+            "full_attention_interval": 2,
+        },
+    }
+    model = HybridModel(HybridModelArgs.from_dict(config))
+    spec = _spec()
+    targets = ("q_proj", "out_proj", "down_proj")
+    sites = attach_recurrent_policy_adapters(
+        model,
+        spec,
+        lora_rank=2,
+        lora_layers=2,
+        lora_targets=targets,
+        initialization_seed=26,
+    )
+    assert set(sites) == {
+        "model.layers.4.linear_attn.out_proj",
+        "model.layers.4.mlp.down_proj",
+        "model.layers.5.self_attn.q_proj",
+        "model.layers.5.mlp.down_proj",
+    }
+    described = build_recurrent_policy_tensor_metadata(
+        model_config=config, prelude_frac=spec.prelude_frac, coda_frac=spec.coda_frac,
+        lora_rank=2, lora_layers=2, lora_targets=targets,
+    )
+    actual = {
+        name: {"shape": list(tensor.shape), "dtype": str(tensor.dtype)}
+        for name, tensor in tree_flatten(model.trainable_parameters())
+    }
+    assert described == actual
+
+    sites = scoped_recurrence_adapter_sites(model, layer_indices=range(2, 6))
+    before = scoped_projection_fingerprint(model, layer_indices=tuple(range(2, 6)), sites=sites)
+    assert before["layer_ids"] == list(sites)
+    scoped = model.language_model.model.layers[4].linear_attn.out_proj
+    scoped.lora_b = mx.ones_like(scoped.lora_b)
+    after = scoped_projection_fingerprint(model, layer_indices=tuple(range(2, 6)), sites=sites)
+    assert after["sha256"] != before["sha256"]
+    with pytest.raises(ValueError, match="inventory changed"):
+        scoped_projection_fingerprint(model, layer_indices=(5,), sites=sites)
+
+    coda = "model.layers.6.linear_attn.out_proj"
+    assert attach_coda_policy_adapters_at_sites(model, (coda,), lora_rank=2, initialization_seed=27) == (coda,)
+    assert scoped_coda_adapter_sites(model, layer_indices=(6, 7)) == (coda,)
+
+
 def test_proof_campaign_adapter_honors_bound_scale_and_dropout():
     model = _model(seed=402)
     attach_recurrent_policy_adapters(

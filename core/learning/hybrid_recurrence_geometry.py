@@ -30,10 +30,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Final
 
+from core.runtime.model_layers import DECODER_PROJECTION_BLOCKS
+
 HYBRID_GEOMETRY_SCHEMA: Final = "aura.hybrid_recurrence_geometry.v1"
 
 #: Projections that live under an attention block, and under nothing else.
 ATTENTION_PROJECTIONS: Final = frozenset({"q_proj", "k_proj", "v_proj", "o_proj"})
+LINEAR_ATTENTION_PROJECTIONS: Final = frozenset({"in_proj_qkv", "in_proj_z", "in_proj_b", "in_proj_a", "out_proj"})
 
 #: Projections that live under the feed-forward block. Present on every layer
 #: of both checkpoints, which is what makes them the portable target.
@@ -180,6 +183,9 @@ def expected_adapter_sites(
             if target in ATTENTION_PROJECTIONS:
                 if geometry.carries_attention(index):
                     sites.append(f"model.layers.{index}.self_attn.{target}")
+            elif target in LINEAR_ATTENTION_PROJECTIONS:
+                if not geometry.carries_attention(index):
+                    sites.append(f"model.layers.{index}.linear_attn.{target}")
             elif target in MLP_PROJECTIONS:
                 sites.append(f"model.layers.{index}.mlp.{target}")
     return tuple(sites)
@@ -236,7 +242,7 @@ def geometry_receipt(
     }
 
 
-def resolve_projection_parent(layer: Any, target: str) -> tuple[str, Any] | None:
+def resolve_projection_parent(layer: Any, target: str, *, unique: bool = False) -> tuple[str, Any] | None:
     """The block on this layer that owns ``target``, or None if none does.
 
     Written because ``hasattr(layer.self_attn, target)`` raises on a layer that
@@ -248,13 +254,14 @@ def resolve_projection_parent(layer: Any, target: str) -> tuple[str, Any] | None
     Order matters: attention is asked first so a projection name that exists on
     both blocks resolves the way it did before hybrid checkpoints existed.
     """
-    for parent_name in ("self_attn", "linear_attn", "mlp"):
+    matches = []
+    for parent_name in DECODER_PROJECTION_BLOCKS:
         parent = getattr(layer, parent_name, None)
-        if parent is None:
-            continue
         if getattr(parent, target, None) is not None:
-            return parent_name, parent
-    return None
+            matches.append((parent_name, parent))
+    if unique and len(matches) > 1:
+        raise ValueError(f"projection {target} is ambiguous among layer blocks")
+    return matches[0] if matches else None
 
 
 def adaptable_sites(layers: Any, window: range, targets: Any) -> tuple[str, ...]:

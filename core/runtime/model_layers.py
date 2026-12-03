@@ -7,8 +7,11 @@ different ``model.model.layers`` shape.
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, Sequence
+from typing import Any
+
+DECODER_PROJECTION_BLOCKS = ("self_attn", "linear_attn", "mlp")
 
 
 @dataclass(frozen=True)

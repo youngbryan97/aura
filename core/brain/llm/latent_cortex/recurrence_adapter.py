@@ -20,7 +20,7 @@ from typing import Any
 
 from mlx_lm.tuner.lora import LoRALinear
 
-from core.runtime.model_layers import require_model_layers
+from core.runtime.model_layers import DECODER_PROJECTION_BLOCKS, require_model_layers
 
 
 @dataclass
@@ -112,17 +112,6 @@ _CODA_DISABLE_DEPTH: ContextVar[int] = ContextVar(
     default=0,
 )
 
-_KNOWN_SCOPED_PROJECTIONS = (
-    "q_proj",
-    "k_proj",
-    "v_proj",
-    "o_proj",
-    "gate_proj",
-    "up_proj",
-    "down_proj",
-)
-
-
 def current_recurrence_adapter_scope() -> RecurrenceAdapterActivation | None:
     """Return the current task-local activation, if one is open."""
 
@@ -150,39 +139,49 @@ def recurrence_adapter_activation_collector() -> Iterator[RecurrenceAdapterActiv
             parent.absorb(collector)
 
 
+def scoped_recurrence_adapters(
+    model: Any,
+    *,
+    layer_indices: Iterable[int] | None = None,
+    adapter_type: type[ScopedLoRALinear] | type[ScopedCodaLoRALinear] | None = None,
+    verify_identity: bool = True,
+) -> dict[str, Any]:
+    """Find scoped wrappers by physical site, checking their identities for proof callers."""
+    if adapter_type is None:
+        adapter_type = ScopedLoRALinear
+    layers = require_model_layers(model).layers
+    found: dict[str, Any] = {}
+    for index in range(len(layers)) if layer_indices is None else layer_indices:
+        if type(index) is not int or not 0 <= index < len(layers):
+            raise ValueError("scoped adapter layer inventory is invalid")
+        layer = layers[index]
+        for parent_name in DECODER_PROJECTION_BLOCKS:
+            parent = getattr(layer, parent_name, None)
+            if parent is None:
+                continue
+            for target, projection in parent.items():
+                if not isinstance(projection, adapter_type):
+                    continue
+                site = f"model.layers.{index}.{parent_name}.{target}"
+                if site in found or (verify_identity and (
+                    projection.recurrence_block_index != index
+                    or projection.recurrence_site != site
+                )):
+                    raise ValueError(f"scoped adapter identity is incomplete: {site}")
+                found[site] = projection
+    return dict(sorted(found.items()))
+
+
 def scoped_recurrence_adapter_sites(
     model: Any,
     *,
     layer_indices: Iterable[int],
 ) -> tuple[str, ...]:
     """Enumerate and verify every recurrence-scoped projection in a layer set."""
-
-    layers = require_model_layers(model).layers
-    sites: list[str] = []
-    for index in layer_indices:
-        if type(index) is not int or not 0 <= index < len(layers):
-            raise ValueError("recurrence adapter layer inventory is invalid")
-        layer = layers[index]
-        for parent_name in ("self_attn", "mlp"):
-            parent = getattr(layer, parent_name, None)
-            if parent is None:
-                continue
-            for target in _KNOWN_SCOPED_PROJECTIONS:
-                projection = getattr(parent, target, None)
-                if not isinstance(projection, ScopedLoRALinear):
-                    continue
-                expected = f"model.layers.{index}.{parent_name}.{target}"
-                if (
-                    getattr(projection, "recurrence_block_index", None) != index
-                    or getattr(projection, "recurrence_site", None) != expected
-                ):
-                    raise ValueError(
-                        f"recurrence adapter identity is incomplete: {expected}"
-                    )
-                sites.append(expected)
-    if not sites:
+    found = scoped_recurrence_adapters(model, layer_indices=layer_indices)
+    if not found:
         raise ValueError("no recurrence-scoped projection is attached")
-    return tuple(sorted(sites))
+    return tuple(found)
 
 
 def scoped_coda_adapter_sites(
@@ -191,31 +190,10 @@ def scoped_coda_adapter_sites(
     layer_indices: Iterable[int],
 ) -> tuple[str, ...]:
     """Enumerate and verify every RLC-only coda projection in a layer set."""
-
-    layers = require_model_layers(model).layers
-    sites: list[str] = []
-    for index in layer_indices:
-        if type(index) is not int or not 0 <= index < len(layers):
-            raise ValueError("coda adapter layer inventory is invalid")
-        layer = layers[index]
-        for parent_name in ("self_attn", "mlp"):
-            parent = getattr(layer, parent_name, None)
-            if parent is None:
-                continue
-            for target in _KNOWN_SCOPED_PROJECTIONS:
-                projection = getattr(parent, target, None)
-                if not isinstance(projection, ScopedCodaLoRALinear):
-                    continue
-                expected = f"model.layers.{index}.{parent_name}.{target}"
-                if (
-                    getattr(projection, "recurrence_block_index", None) != index
-                    or getattr(projection, "recurrence_site", None) != expected
-                ):
-                    raise ValueError(f"coda adapter identity is incomplete: {expected}")
-                sites.append(expected)
-    if not sites:
+    found = scoped_recurrence_adapters(model, layer_indices=layer_indices, adapter_type=ScopedCodaLoRALinear)
+    if not found:
         raise ValueError("no coda-scoped projection is attached")
-    return tuple(sorted(sites))
+    return tuple(found)
 
 
 @contextmanager
@@ -460,4 +438,5 @@ __all__ = [
     "recurrence_adapter_scope",
     "scoped_coda_adapter_sites",
     "scoped_recurrence_adapter_sites",
+    "scoped_recurrence_adapters",
 ]
