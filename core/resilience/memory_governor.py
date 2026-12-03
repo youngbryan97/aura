@@ -481,6 +481,8 @@ class MemoryGovernor:
                     "Runaway main process attribution (%s, %.0fs): %s",
                     report["process_basis"], report["elapsed_s"], report["narrative"],
                 )
+            else:
+                logger.info("Runaway main process attribution unavailable for this window: %s", report["reason"])
 
     async def start(self):
         """Start the governor loop."""

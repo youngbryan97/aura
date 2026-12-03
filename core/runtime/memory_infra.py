@@ -162,6 +162,7 @@ class DumpDiff:
     unattributed_growth_bytes: int
     process_basis: str = "resident_set"
     unavailable_components: tuple[str, ...] = ()
+    included_components: tuple[str, ...] = ()
 
     @property
     def elapsed_s(self) -> float:
@@ -172,7 +173,9 @@ class DumpDiff:
         return (self.process_growth_bytes / 1e6) / (self.elapsed_s / 3600.0)
 
     def top_growers(self, limit: int = 5) -> list[tuple[str, int]]:
-        return sorted(self.growth_by_component.items(), key=lambda kv: -kv[1])[:limit]
+        independent = [(name, growth) for name, growth in self.growth_by_component.items()
+                       if name not in self.included_components]
+        return sorted(independent, key=lambda row: -row[1])[:limit]
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -180,6 +183,7 @@ class DumpDiff:
             "process_growth_mb": round(self.process_growth_bytes / 1e6, 2),
             "process_basis": self.process_basis,
             "unavailable_components": list(self.unavailable_components),
+            "included_components": list(self.included_components),
             "rate_mb_per_hour": round(self.rate_mb_per_hour, 2),
             "unattributed_growth_mb": round(self.unattributed_growth_bytes / 1e6, 2),
             "top_growers": [
@@ -191,37 +195,22 @@ class DumpDiff:
     @property
     def component_growth_bytes(self) -> int:
         """Total growth across components that grew."""
-        return sum(delta for delta in self.growth_by_component.values() if delta > 0)
+        return sum(delta for name, delta in self.growth_by_component.items()
+                   if delta > 0 and name not in self.included_components)
 
     def narrative(self) -> str:
-        """One sentence naming what grew.
-
-        Deliberately reports component growth even when process RSS is
-        flat. A component that grew 900MB while RSS did not is not "no
-        growth" — it is either something else shrinking by the same amount
-        or an attribution that is wrong, and both are worth knowing. The
-        earlier version of this method said "process did not grow" in
-        exactly that case, which is the kind of true-but-misleading
-        summary this module exists to replace.
-        """
+        """Explain measured growth and gaps over the actual sample interval."""
         window = f"{self.elapsed_s / 60:.0f}m"
         top = [(name, delta) for name, delta in self.top_growers(3) if delta > 0]
-        attribution = ", ".join(f"{name} +{delta / 1e6:.1f}MB" for name, delta in top)
-
-        if self.process_growth_bytes > 0:
-            return (
-                f"process grew {self.process_growth_bytes / 1e6:.0f}MB over {window} "
-                f"({self.rate_mb_per_hour:.0f}MB/h): "
-                f"{attribution or 'no component reported growth'}; "
-                f"unattributed {self.unattributed_growth_bytes / 1e6:.0f}MB"
-            )
-        if not top:
-            return f"no growth over {window}: process and every component held steady"
-        return (
-            f"the process measurement did not grow over {window}, but attributed components did "
-            f"({self.component_growth_bytes / 1e6:.0f}MB: {attribution}) — either "
-            "something unattributed shrank by the same amount, or an attribution is wrong"
-        )
+        details = ", ".join(f"{name} +{delta / 1e6:.1f}MB" for name, delta in top)
+        details = details or "no comparable component showed growth"
+        if self.unavailable_components:
+            details += f"; {len(self.unavailable_components)} component readings could not be compared"
+        if self.process_growth_bytes == 0 and not top and not self.unavailable_components:
+            return f"no growth observed over {window}"
+        return (f"process change {self.process_growth_bytes / 1e6:+.0f}MB over {window} "
+                f"({self.rate_mb_per_hour:+.0f}MB/h): {details}; "
+                f"growth outside the comparable components {self.unattributed_growth_bytes / 1e6:+.0f}MB")
 
 
 class MemoryInfra:
@@ -304,8 +293,17 @@ class MemoryInfra:
         return global_dump
 
     def diff(self, earlier: GlobalDump, later: GlobalDump) -> DumpDiff:
+        def owners(dump: GlobalDump, name: str) -> frozenset[str]:
+            return frozenset(edge.owner for edge in dump.edges if edge.target == name and edge.owner in dump.dumps)
+
         shared = earlier.dumps.keys() & later.dumps.keys()
-        growth = {name: later.dumps[name].size_bytes - earlier.dumps[name].size_bytes for name in sorted(shared)}
+        earlier_owners = {name: owners(earlier, name) for name in shared}
+        later_owners = {name: owners(later, name) for name in shared}
+        changed = {name for name in shared if earlier_owners[name] != later_owners[name]}
+        comparable = shared - changed
+        growth = {name: later.dumps[name].size_bytes - earlier.dumps[name].size_bytes for name in sorted(comparable)}
+        included = tuple(sorted(name for name in comparable if earlier_owners[name]))
+        accounted_growth = sum(delta for name, delta in growth.items() if name not in included)
         use_footprint = earlier.process_footprint_bytes is not None and later.process_footprint_bytes is not None
         before = earlier.process_accounted_bytes if use_footprint else earlier.process_rss_bytes
         after = later.process_accounted_bytes if use_footprint else later.process_rss_bytes
@@ -314,23 +312,23 @@ class MemoryInfra:
             later_at=later.at,
             process_growth_bytes=after - before,
             growth_by_component=growth,
-            unattributed_growth_bytes=max(0, after - later.attributed_bytes) - max(0, before - earlier.attributed_bytes),
+            unattributed_growth_bytes=(after - before) - accounted_growth,
             process_basis="physical_footprint" if use_footprint else "resident_set",
-            unavailable_components=tuple(sorted(earlier.dumps.keys() ^ later.dumps.keys())),
+            unavailable_components=tuple(sorted((earlier.dumps.keys() ^ later.dumps.keys()) | changed)),
+            included_components=included,
         )
 
     def diff_since(self, seconds: float) -> DumpDiff | None:
-        """Growth over the last N seconds, from retained dumps."""
+        """Compare two observations within the requested interval and on one basis."""
+        now = time.time()
         with self._lock:
-            history = list(self._history)
-        if len(history) < 2:
+            history = sorted((dump for dump in self._history if now - seconds <= dump.at <= now),
+                             key=lambda dump: dump.at)
+        if len(history) < 2 or history[0].at >= history[-1].at:
             return None
-        cutoff = time.time() - seconds
-        earlier = next((d for d in history if d.at >= cutoff), history[0])
-        later = history[-1]
-        if earlier is later:
-            earlier = history[0]
-        if earlier is later:
+        earlier, later = history[0], history[-1]
+        if ((earlier.process_footprint_bytes is None or later.process_footprint_bytes is None)
+                and min(earlier.process_rss_bytes, later.process_rss_bytes) <= 0):
             return None
         return self.diff(earlier, later)
 

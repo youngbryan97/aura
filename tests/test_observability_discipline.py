@@ -325,8 +325,8 @@ def test_narrative_flags_component_growth_that_rss_does_not_show():
     second.process_rss_bytes = first.process_rss_bytes  # RSS flat
     second.process_footprint_bytes = first.process_footprint_bytes
     narrative = infra.diff(first, second).narrative()
-    assert "did not grow" in narrative and "cache" in narrative
-    assert "attribution is wrong" in narrative
+    assert "process change +0MB" in narrative and "cache +900.0MB" in narrative
+    assert "growth outside the comparable components -900MB" in narrative
 
 
 def test_narrative_says_so_when_nothing_grew():
@@ -405,6 +405,23 @@ def test_leak_report_needs_two_dumps():
     assert infra.leak_report()["available"] is True
 
 
+def test_growth_report_requires_a_baseline_in_the_requested_window(monkeypatch):
+    footprint = iter([500_000_000, 700_000_000, 900_000_000])
+    monkeypatch.setattr(mem_mod, "_process_footprint_bytes", lambda: next(footprint))
+    monkeypatch.setattr(mem_mod, "_process_rss_bytes", lambda: 100)
+    clock = iter([30.0, 150.0, 155.0, 160.0, 161.0])
+    monkeypatch.setattr(mem_mod.time, "time", lambda: next(clock))
+    infra = MemoryInfra()
+    infra.dump()
+    infra.dump()
+    assert infra.leak_report(window_s=30)["available"] is False
+    infra.dump()
+    report = infra.leak_report(window_s=30)
+    assert report["available"] is True
+    assert report["elapsed_s"] == 10.0
+    assert report["process_growth_mb"] == 200.0
+
+
 def test_growth_rate_is_expressed_per_hour():
     infra = MemoryInfra()
     first = infra.dump()
@@ -434,6 +451,8 @@ def test_memory_growth_diffs_measure_like_for_like(monkeypatch):
     assert gap.process_growth_bytes == 1_000_000_000
     assert gap.growth_by_component == {"allocator": 600_000_000, "encoder": 0}
     assert gap.unavailable_components == ("later",)
+    assert gap.top_growers() == [("allocator", 600_000_000)]
+    assert gap.unattributed_growth_bytes == 400_000_000
     assert infra.diff(current, without_footprint).process_growth_bytes == 0
 
 
