@@ -178,14 +178,12 @@ class VolitionEngine:
         self.last_impulse_time = time.monotonic()
         self.last_speak_time = 0.0  # Track when she last spoke spontaneously
         self.last_action_time = 0.0  # Track when she last took any autonomous action
-        self.last_inquiry_goal_time = 0.0
 
         # --- AGENCY THRESHOLDS ---
         self.boredom_threshold = 45  # Seconds before boredom goals kick in
         self.impulse_cooldown = 5  # Min seconds between impulse checks
         self.speak_cooldown = 10  # Min seconds between spontaneous speech
         self.action_cooldown = 5  # Min seconds between autonomous actions
-        self.inquiry_goal_cooldown = 300  # Min seconds between active inquiry pushes
         self.impulse_probability = 0.8  # 80% chance per eligible cycle to fire an impulse
 
         # --- IDLE AWARENESS ---
@@ -436,11 +434,6 @@ class VolitionEngine:
         if roadmap_goal:
             potential_goals.append(roadmap_goal)
 
-        # 5. Inquiry Engine check (Phase 7 extension)
-        inquiry_goal = self._check_inquiry_engine()
-        if inquiry_goal:
-            potential_goals.append(inquiry_goal)
-
         return potential_goals
 
     def _select_and_parse_goal(
@@ -526,8 +519,6 @@ class VolitionEngine:
             self.last_speak_time = now
             self.unanswered_speak_count += 1
             self.speak_backoff_multiplier = min(2.0, self.speak_backoff_multiplier * 1.2)
-        if effects.get("inquiry"):
-            self.last_inquiry_goal_time = now
 
     async def _generate_boredom_goal(self) -> dict[str, Any] | None:
         """Determine what kind of boredom goal to generate based on idle state."""
@@ -1089,101 +1080,6 @@ class VolitionEngine:
                 "strategic": True,
             }
         return None
-
-    def _check_inquiry_engine(self) -> dict[str, Any] | None:
-        """Turn an active InquiryEngine question into a bounded autonomous research goal."""
-        now = time.monotonic()
-        if now - self.last_inquiry_goal_time < self.inquiry_goal_cooldown:
-            return None
-
-        inquiry = getattr(self.orchestrator, "inquiry_engine", None)
-        if inquiry is None:
-            try:
-                from core.container import ServiceContainer
-
-                inquiry = ServiceContainer.get("inquiry_engine", default=None)
-            except _VOLITION_RECOVERABLE_ERRORS as exc:
-                _record_volition_degradation(
-                    "volition_inquiry_lookup",
-                    exc,
-                    action="skipped inquiry-driven goal because InquiryEngine lookup failed",
-                    severity="warning",
-                )
-                logger.debug("InquiryEngine lookup failed in volition: %s", exc)
-                return None
-        if inquiry is None:
-            return None
-
-        get_active_question = getattr(inquiry, "get_active_question", None)
-        if not callable(get_active_question):
-            return None
-        try:
-            question = get_active_question()
-        except _VOLITION_RECOVERABLE_ERRORS as exc:
-            _record_volition_degradation(
-                "volition_inquiry_active_question",
-                exc,
-                action="skipped inquiry-driven goal because active-question read failed",
-                severity="warning",
-            )
-            logger.debug("InquiryEngine active-question read failed: %s", exc)
-            return None
-        if question is None:
-            return None
-
-        try:
-            urgency = _clamp01(float(getattr(question, "urgency", 0.0) or 0.0))
-            freshness = _clamp01(
-                float(
-                    question.freshness() if callable(getattr(question, "freshness", None)) else 1.0
-                )
-            )
-            priority = urgency * freshness
-            attempts = int(getattr(question, "research_attempts", 0) or 0)
-            status = str(getattr(question, "status", "open") or "open")
-        except _VOLITION_RECOVERABLE_ERRORS as exc:
-            _record_volition_degradation(
-                "volition_inquiry_question_state",
-                exc,
-                action="skipped inquiry-driven goal because question state was unreadable",
-                severity="warning",
-            )
-            logger.debug("InquiryEngine question state read failed: %s", exc)
-            return None
-        if status not in {"open", "forming"} or attempts >= 5 or priority < 0.25:
-            return None
-
-        # Inquiry question text is embedded into BOTH an agent objective and a
-        # web_search payload — bound and neutralize it so an oversized or
-        # control-character-laden question cannot reshape either.
-        text = _sanitize_task_text(getattr(question, "question", ""))
-        if not text:
-            return None
-        question_id = str(getattr(question, "id", "active"))
-        domain = str(getattr(question, "domain", "general") or "general")
-        # The inquiry cooldown is committed on admission, not here: burning it
-        # at generation time meant a candidate that lost selection (or was
-        # refused) still blocked the next inquiry for a full cooldown, so an
-        # actively-researched question could stall without any research running.
-        return {
-            "objective": (
-                "Advance active inquiry with grounded research: "
-                f"{text}. Use web_search when external evidence is needed, add evidence to "
-                "InquiryEngine, and update the provisional answer."
-            ),
-            "id": _unique_goal_id(f"volition_inquiry_{question_id}"),
-            "origin": "intrinsic_inquiry",
-            "complexity": min(0.9, 0.55 + priority * 0.35),
-            "tools": [{"name": "web_search", "payload": text}],
-            "context": {
-                "question_id": question_id,
-                "domain": domain,
-                "urgency": round(urgency, 4),
-                "freshness": round(freshness, 4),
-                "research_attempts": attempts,
-            },
-            _COMMIT_EFFECTS_KEY: {"inquiry": True},
-        }
 
 
 def _clamp01(value: float) -> float:

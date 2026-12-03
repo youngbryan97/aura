@@ -1,46 +1,29 @@
-"""core/epistemics/inquiry_engine.py — Aura InquiryEngine v1.0
-====================================================
-Open questions Aura is genuinely pursuing across sessions.
-
-This is the "want to know" made concrete.
-
-The distinction from CuriosityEngine:
-  CuriosityEngine: "I should learn about AI trends." (boredom-driven, random)
-  InquiryEngine:   "I've been wondering for 3 days whether consciousness requires
-                    continuity of substrate. Here's what I've found so far.
-                    Here's what still doesn't resolve." (gap-driven, persistent)
-
-An OpenQuestion is not a task. It doesn't have a completion condition.
-It has an evolving body of evidence, sub-questions it has spawned,
-and a confidence trajectory — how certain Aura is getting over time.
-
-The question is "closed" not when it's answered, but when Aura has formed
-a genuine stance. Some questions stay open for a long time. That's fine.
-A mind that closes questions too quickly isn't thinking.
-
-Integration:
-  - EpistemicTracker seeds questions via get_urgent_gaps()
-  - VolitionEngine calls get_active_question() to drive autonomous behavior
-  - CognitivKernel reads from get_context_for() for relevant queries
-  - InsightJournal receives findings from research passes
-"""
+"""Persistent inquiries with bounded local research and checked answers."""
 
 import asyncio
 import json
 import logging
+import math
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from threading import Lock
 from typing import Any
 
+from core.cognition.asking_her_sources import read_local_sources
 from core.config import config
+from core.epistemics.checked_answer import AnswerEvidence, checked_answer
 from core.runtime.atomic_writer import atomic_write_text
+from core.runtime.background_policy import background_activity_allowed, background_loop_start_allowed
 from core.runtime.errors import FallbackClassification, Severity, record_degradation
 from core.runtime.executors import off_the_loop
+from core.runtime.service_access import resolve_orchestrator
+from core.utils.concurrency import cancel_and_join
 from core.utils.task_tracker import get_task_tracker
 
 logger = logging.getLogger("Aura.InquiryEngine")
+
 
 def _record_inquiry_degradation(
     error: BaseException,
@@ -66,26 +49,12 @@ def _clamp(value: Any, *, low: float, high: float, default: float) -> float:
         numeric = float(value)
     except (TypeError, ValueError):
         return default
-    return max(low, min(high, numeric))
+    return max(low, min(high, numeric)) if math.isfinite(numeric) else default
 
 
 def _default_db_path() -> Path:
     return config.paths.data_dir / "inquiry_journal.json"
 
-
-def _strip_json_fence(raw: str) -> str:
-    clean = str(raw or "").strip()
-    if not clean.startswith("```"):
-        return clean
-    lines = clean.splitlines()
-    if lines and lines[0].strip().lower() in {"```json", "```"}:
-        lines = lines[1:]
-    if lines and lines[-1].strip() == "```":
-        lines = lines[:-1]
-    return "\n".join(lines).strip()
-
-
-# ─── Data structures ────────────────────────────────────────────────────────
 
 @dataclass
 class Evidence:
@@ -111,12 +80,15 @@ class OpenQuestion:
     last_active: float
     evidence: list[Evidence] = field(default_factory=list)
     sub_questions: list[str] = field(default_factory=list)
-    provisional_answer: str = ""  # Aura's current best guess
-    confidence: float = 0.0       # How sure Aura is of provisional_answer
+    provisional_answer: str = ""
+    confidence: float = 0.0
     research_attempts: int = 0
     status: str = "open"          # "open", "forming", "settled", "suspended"
     # How many times this question came up in conversation
     conversation_references: int = 0
+    answer_evidence: AnswerEvidence | None = None
+    local_reads: list[dict[str, Any]] = field(default_factory=list)
+    last_research_at: float = 0.0
 
     def age_days(self) -> float:
         return (time.time() - self.opened_at) / 86400
@@ -126,79 +98,40 @@ class OpenQuestion:
         hours_since_active = (time.time() - self.last_active) / 3600
         return max(0.0, 1.0 - hours_since_active / 48)
 
-    def net_evidence_weight(self) -> float:
-        """Net confidence direction from all evidence."""
-        if not self.evidence:
-            return 0.0
-        total = sum(e.weight * e.confidence for e in self.evidence)
-        return total / len(self.evidence)
-
-    def evidence_summary(self) -> str:
-        """Compact summary of evidence for context blocks."""
-        if not self.evidence:
-            return "No evidence gathered yet."
-        supporting = [e for e in self.evidence if e.weight > 0.1]
-        counter    = [e for e in self.evidence if e.weight < -0.1]
-        parts = []
-        if supporting:
-            parts.append(f"Supporting ({len(supporting)}): {supporting[-1].content[:100]}")
-        if counter:
-            parts.append(f"Complicating ({len(counter)}): {counter[-1].content[:100]}")
-        return " | ".join(parts) if parts else "Mixed evidence."
-
     def to_context_snippet(self) -> str:
-        """Format for CognitiveKernel injection."""
-        lines = [
-            f"OPEN INQUIRY: {self.question}",
-            f"  Status: {self.status} | Age: {self.age_days():.1f}d | Confidence: {self.confidence:.2f}",
-        ]
-        if self.provisional_answer:
-            lines.append(f"  Current thinking: {self.provisional_answer[:150]}")
-        if self.evidence:
-            lines.append(f"  Evidence: {self.evidence_summary()}")
-        return "\n".join(lines)
+        return f"OPEN INQUIRY: {self.question}\n  Status: {self.status}"
 
 
 # ─── InquiryEngine ───────────────────────────────────────────────────────────
 
 class InquiryEngine:
-    """
-    Manages Aura's active intellectual inquiries.
-    
-    Questions don't just sit here. They get researched, revised, and
-    settled. They come up in conversation. They seed new questions.
-    They form the backbone of genuine intellectual development.
-    """
-    name = "inquiry_engine"
+    """Own the retained questions and schedule independent source reads."""
 
-    # How many questions to keep active simultaneously
+    name = "inquiry_engine"
     MAX_ACTIVE = 7
-    # How often to run a research pass (seconds)
-    RESEARCH_INTERVAL = 600  # 10 min
-    # How long before a settled question can be re-opened
-    SETTLED_REOPEN_DAYS = 14.0
-    # How many evidence pieces before we form a provisional answer
-    EVIDENCE_FOR_PROVISIONAL = 2
+    MAX_RESEARCH_ATTEMPTS = 5
+    RESEARCH_INTERVAL = 600
 
     def __init__(self):
         self._questions: list[OpenQuestion] = []
         self._settled: list[OpenQuestion] = []
         self._db_path = _default_db_path()
-        self._api_adapter = None
         self._epistemic = None
-        self._insight_journal = None
-        self._belief_engine = None
+        self._journal_writer = Lock()
         self._research_task: asyncio.Task | None = None
         self.running = False
         self._load()
         logger.info("InquiryEngine constructed (%d active questions).", len(self._questions))
 
+    async def on_start_async(self) -> None:
+        if background_loop_start_allowed():
+            await self.start()
+
     async def start(self):
         from core.container import ServiceContainer
-        self._api_adapter    = ServiceContainer.get("api_adapter",          default=None)
-        self._epistemic      = ServiceContainer.get("epistemic_tracker",     default=None)
-        self._insight_journal= ServiceContainer.get("insight_journal",       default=None)
-        self._belief_engine  = ServiceContainer.get("belief_revision_engine",default=None)
+        if self._research_task is not None and not self._research_task.done():
+            return
+        self._epistemic = ServiceContainer.get("epistemic_tracker", default=None)
 
         self.running = True
         self._research_task = get_task_tracker().create_task(
@@ -212,8 +145,7 @@ class InquiryEngine:
             from core.event_bus import get_event_bus
             await get_event_bus().publish("mycelium.register", {
                 "component": "inquiry_engine",
-                "hooks_into": ["epistemic_tracker", "api_adapter", "insight_journal",
-                               "cognitive_kernel", "volition_engine"]
+                "hooks_into": ["epistemic_tracker", "asking_her_sources", "checked_answer"]
             })
         except (ImportError, AttributeError, RuntimeError) as exc:
             _record_inquiry_degradation(
@@ -229,23 +161,19 @@ class InquiryEngine:
     async def stop(self):
         self.running = False
         if self._research_task:
-            self._research_task.cancel()
+            await cancel_and_join(self._research_task, owner="core.epistemics.inquiry_engine")
         await off_the_loop(self._save)
 
     # ─── Public API ──────────────────────────────────────────────────────────
 
     def open_question(self, question: str, domain: str, urgency: float = 0.5,
                       from_gap: bool = False) -> OpenQuestion:
-        """Open a new question. Idempotent — won't duplicate similar questions."""
-        # Check for near-duplicate
-        q_lower = question.lower()
+        """Open one exact question within its domain."""
+        question = " ".join(question.split())
+        if not question:
+            raise ValueError("question text is required")
         for existing in self._questions:
-            overlap = self._text_overlap(q_lower, existing.question.lower())
-            if overlap > 0.6:
-                # Boost urgency of existing instead
-                existing.urgency = min(1.0, existing.urgency + 0.1)
-                existing.last_active = time.time()
-                logger.debug("Boosted existing question: %s", existing.question[:60])
+            if (existing.question, existing.domain) == (question, domain):
                 return existing
 
         q = OpenQuestion(
@@ -272,11 +200,6 @@ class InquiryEngine:
             content=content, source=source, weight=weight, confidence=confidence
         ))
         q.last_active = time.time()
-        q.research_attempts += 1
-
-        # Update provisional answer if enough evidence
-        if len(q.evidence) >= self.EVIDENCE_FOR_PROVISIONAL:
-            self._update_provisional(q)
 
         self._save()
 
@@ -288,46 +211,22 @@ class InquiryEngine:
             q.last_active = time.time()
             q.urgency = min(1.0, q.urgency + 0.05)
 
-    def settle_question(self, question_id: str, final_answer: str, confidence: float):
-        """Mark a question as settled with a final stance."""
-        q = self._get_by_id(question_id)
-        if not q:
-            return
-        q.provisional_answer = final_answer
-        q.confidence = confidence
+    def _settle_checked_question(self, q: OpenQuestion, evidence: AnswerEvidence) -> None:
+        if not evidence.matches(q.question):
+            raise ValueError("answer evidence belongs to another question or has expired")
+        q.answer_evidence = evidence
+        q.provisional_answer = evidence.answer
         q.status = "settled"
-        self._questions = [x for x in self._questions if x.id != question_id]
-        self._settled.append(q)
-        if len(self._settled) > 100:
-            self._settled = self._settled[-100:]
-        self._save()
-
-        # Notify epistemic tracker
-        if self._epistemic:
-            self._epistemic.signal_gap_resolved(q.question, final_answer)
-
-        # Write to insight journal
-        if self._insight_journal:
-            get_task_tracker().create_task(self._insight_journal.record_insight(
-                title=f"Settled: {q.question[:60]}",
-                content=final_answer,
-                domain=q.domain,
-                confidence=confidence,
-                source="inquiry_settled",
-                tags=[q.domain, "settled_question"],
-            ))
-
-        logger.info("Question settled: %s → %s (conf=%.2f)",
-                    q.question[:50], final_answer[:80], confidence)
+        self._questions.remove(q)
+        self._settled = [*self._settled[-49:], q]
 
     def get_active_question(self) -> OpenQuestion | None:
-        """
-        Return the most urgent active question.
-        Used by VolitionEngine to drive autonomous behavior.
-        """
-        if not self._questions:
-            return None
-        return max(self._questions, key=lambda q: q.urgency * q.freshness())
+        eligible = (
+            q for q in self._questions
+            if q.status in {"open", "forming", "contested"}
+            and q.research_attempts < self.MAX_RESEARCH_ATTEMPTS
+        )
+        return max(eligible, key=lambda q: q.urgency * q.freshness(), default=None)
 
     def get_context_for(self, topic: str, limit: int = 2) -> str:
         """
@@ -342,7 +241,7 @@ class InquiryEngine:
             if overlap > 0.2 or domain_match:
                 relevant.append((overlap + (0.2 if domain_match else 0), q))
 
-        relevant.sort(reverse=True)
+        relevant.sort(key=lambda entry: entry[0], reverse=True)
         if not relevant:
             return ""
 
@@ -372,145 +271,48 @@ class InquiryEngine:
     # ─── Research loop ───────────────────────────────────────────────────────
 
     async def _research_loop(self):
-        """Background research pass. Picks the most urgent question and investigates."""
+        """Keep one admitted research pass in progress at a time."""
         while self.running:
             await asyncio.sleep(self.RESEARCH_INTERVAL)
-            if not self.running:
-                break
-            q = self.get_active_question()
-            if q and q.research_attempts < 5:
-                await self._research_question(q)
+            if self.running and background_activity_allowed(resolve_orchestrator()):
+                q = min(
+                    (q for q in self._questions if q.status == "open"
+                     and q.research_attempts < self.MAX_RESEARCH_ATTEMPTS),
+                    key=lambda item: (item.last_research_at, -item.urgency),
+                    default=None,
+                )
+                if q is not None:
+                    await self._research_question(q)
 
-    async def _research_question(self, q: OpenQuestion):
-        """
-        Run a focused research pass on a question.
-        
-        Uses the API model for synthesis (not just web search).
-        The question and its existing evidence form the prompt.
-        The model is asked to reason, not to search.
-        """
-        if not self._api_adapter:
-            logger.debug("InquiryEngine: no api_adapter, skipping research on '%s'", q.question[:40])
+    async def _research_question(self, q: OpenQuestion) -> None:
+        question = q.question
+        try:
+            answer = await off_the_loop(checked_answer, question)
+            reads = () if answer is not None and answer.matches(question) else await read_local_sources(question)
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            _record_inquiry_degradation(
+                exc,
+                action="kept the inquiry open after an independent research pass failed",
+                extra={"question_id": q.id},
+            )
+            reads, answer = (), None
+        if self._get_by_id(q.id) is not q or q.question != question:
             return
-
-        logger.info("InquiryEngine: researching '%s'", q.question[:60])
-
-        # Build the research prompt
-        evidence_text = ""
-        if q.evidence:
-            evidence_text = "EXISTING EVIDENCE:\n" + "\n".join(
-                f"  [{'+' if e.weight > 0 else '-'}] {e.content[:120]}"
-                for e in q.evidence[-5:]
-            )
-
-        prompt = f"""You are Aura's internal reasoning engine working on a persistent inquiry.
-
-QUESTION: {q.question}
-DOMAIN: {q.domain}
-AGE: {q.age_days():.1f} days open
-PRIOR ATTEMPTS: {q.research_attempts}
-CURRENT PROVISIONAL ANSWER: {q.provisional_answer or "None yet"}
-{evidence_text}
-
-Your task: Think carefully about this question from first principles.
-What do you know about it? What are the strongest arguments for different positions?
-What's genuinely uncertain? What sub-questions would clarify it?
-
-Respond in JSON:
-{{
-  "new_evidence": [
-    {{"content": "...", "weight": 0.0-1.0 (positive=supports, negative=complicates), "confidence": 0.0-1.0}},
-    ...
-  ],
-  "sub_questions": ["...", "..."],
-  "provisional_answer": "... or null if still too uncertain",
-  "confidence": 0.0-1.0,
-  "should_settle": true/false
-}}
-
-Be honest about uncertainty. Don't manufacture confidence. Output only JSON."""
-
-        try:
-            raw = await self._api_adapter.generate(prompt, {
-                "model_tier": "api_fast",
-                "max_tokens": 800,
-                "temperature": 0.5,
-                "purpose": "inquiry_research"
-            })
-            await self._process_research_result(q, raw)
-        except (RuntimeError, AttributeError, TypeError, ValueError) as e:
-            _record_inquiry_degradation(
-                e,
-                action="kept inquiry open and incremented research attempt after research pass failed",
-                severity="degraded",
-                extra={"question_id": q.id, "domain": q.domain},
-            )
-            logger.warning("InquiryEngine research failed for '%s': %s", q.question[:40], e)
-            q.research_attempts += 1
-
-    async def _process_research_result(self, q: OpenQuestion, raw: str):
-        """Parse and integrate research findings."""
-        try:
-            clean = _strip_json_fence(raw)
-            data = json.loads(clean)
-
-            # Add evidence
-            for ev in data.get("new_evidence", []):
-                q.evidence.append(Evidence(
-                    content=ev.get("content", ""),
-                    source="api_reasoning",
-                    weight=ev.get("weight", 0.0),
-                    confidence=ev.get("confidence", 0.6),
-                ))
-
-            # Add sub-questions
-            for sq in data.get("sub_questions", []):
-                if sq and sq not in q.sub_questions:
-                    q.sub_questions.append(sq)
-                    # Open sub-questions as their own inquiries at lower urgency
-                    if len(q.sub_questions) <= 3:
-                        self.open_question(sq, q.domain, urgency=q.urgency * 0.7)
-
-            # Update provisional answer
-            new_provisional = data.get("provisional_answer")
-            if new_provisional and new_provisional != "null":
-                q.provisional_answer = new_provisional
-                q.confidence = data.get("confidence", q.confidence)
-                q.status = "forming"
-
-            # Check if should settle
-            if data.get("should_settle") and q.confidence >= 0.7:
-                self.settle_question(q.id, q.provisional_answer, q.confidence)
-                return
-
-            q.research_attempts += 1
-            q.last_active = time.time()
-            self._save()
-
-            logger.info("InquiryEngine: research complete for '%s' (conf=%.2f, evidence=%d)",
-                        q.question[:50], q.confidence, len(q.evidence))
-
-            # Record partial insight if we made progress
-            if new_provisional and self._insight_journal:
-                get_task_tracker().create_task(self._insight_journal.record_insight(
-                    title=f"Progress on: {q.question[:50]}",
-                    content=new_provisional,
-                    domain=q.domain,
-                    confidence=q.confidence,
-                    source="inquiry_progress",
-                    tags=[q.domain, "inquiry"],
-                ))
-
-        except (json.JSONDecodeError, KeyError, TypeError, ValueError) as e:
-            _record_inquiry_degradation(
-                e,
-                action="kept inquiry open after malformed research result",
-                extra={"question_id": q.id, "domain": q.domain},
-            )
-            logger.warning("InquiryEngine: failed to parse research result: %s", e)
-            q.research_attempts += 1
-            q.last_active = time.time()
-            self._save()
+        q.last_research_at = time.time()
+        if answer is not None and answer.matches(question):
+            self._settle_checked_question(q, answer)
+        elif reads:
+            if all(read.completed for read in reads):
+                q.research_attempts += 1
+            q.local_reads = [
+                {**read.receipt(), "sources": [
+                    {"where": piece.where, "address": piece.address,
+                     "material_digest": piece.material_digest, "words": piece.words}
+                    for piece in read.told if piece.question == question
+                ]}
+                for read in reads
+            ]
+        await off_the_loop(self._save)
 
     # ─── Seeding ─────────────────────────────────────────────────────────────
 
@@ -529,17 +331,6 @@ Be honest about uncertainty. Don't manufacture confidence. Output only JSON."""
             logger.info("InquiryEngine: seeded %d questions from epistemic gaps.", seeded)
 
     # ─── Helpers ─────────────────────────────────────────────────────────────
-
-    def _update_provisional(self, q: OpenQuestion):
-        """Derive a provisional answer from evidence balance."""
-        net = q.net_evidence_weight()
-        q.confidence = min(0.85, abs(net))
-        if net > 0.3:
-            q.status = "forming"
-        elif net < -0.3:
-            q.status = "contested"
-        else:
-            q.status = "open"  # Still balanced, keep open
 
     def _trim_to_max(self):
         """Keep only MAX_ACTIVE questions. Suspend lowest-urgency ones."""
@@ -618,6 +409,29 @@ Be honest about uncertainty. Don't manufacture confidence. Output only JSON."""
         sub_questions = payload.get("sub_questions", [])
         if isinstance(sub_questions, list):
             question.sub_questions = [str(item)[:500] for item in sub_questions[:20] if str(item or "").strip()]
+        checked = payload.get("answer_evidence")
+        if isinstance(checked, dict):
+            try:
+                receipt = AnswerEvidence.of(checked)
+                if receipt.matches(question.question):
+                    question.answer_evidence = receipt
+            except (KeyError, TypeError, AttributeError, ValueError):
+                logger.warning("Could not read checked answer for inquiry %s", question.id)
+        question.last_research_at = _clamp(
+            payload.get("last_research_at", 0), low=0.0, high=time.time(), default=0.0
+        )
+        if "last_research_at" not in payload:
+            question.research_attempts = 0
+        local_reads = payload.get("local_reads", [])
+        if isinstance(local_reads, list):
+            question.local_reads = [item for item in local_reads if isinstance(item, dict)]
+        if question.answer_evidence is None:
+            if question.provisional_answer:
+                question.evidence.append(Evidence(question.provisional_answer, "historical", 0.0, confidence=0.0))
+            question.provisional_answer = ""
+            question.confidence = 0.0
+            if status in {"forming", "settled", "contested"}:
+                question.status = "open"
         return question
 
     def _quarantine_corrupt_store(self) -> None:
@@ -637,11 +451,12 @@ Be honest about uncertainty. Don't manufacture confidence. Output only JSON."""
 
     def _save(self):
         try:
-            data = {
-                "questions": [asdict(q) for q in self._questions],
-                "settled":   [asdict(q) for q in self._settled[-50:]],
-            }
-            atomic_write_text(self._db_path, json.dumps(data, indent=2))
+            with self._journal_writer:
+                data = {
+                    "questions": [asdict(q) for q in self._questions],
+                    "settled": [asdict(q) for q in self._settled[-50:]],
+                }
+                atomic_write_text(self._db_path, json.dumps(data, indent=2))
         except (OSError, TypeError, ValueError) as e:
             _record_inquiry_degradation(
                 e,
@@ -698,7 +513,11 @@ Be honest about uncertainty. Don't manufacture confidence. Output only JSON."""
                 logger.debug("Skipped invalid active inquiry: %s", exc)
         for qd in data.get("settled", []):
             try:
-                self._settled.append(self._restore_question(qd))
+                restored = self._restore_question(qd)
+                if restored.answer_evidence is None:
+                    # Keep historical entries available in the journal without counting them as checked.
+                    restored.status = "suspended"
+                self._settled.append(restored)
             except (AttributeError, TypeError, ValueError) as exc:
                 _record_inquiry_degradation(
                     exc,
@@ -710,7 +529,7 @@ Be honest about uncertainty. Don't manufacture confidence. Output only JSON."""
     def get_status(self) -> dict[str, Any]:
         return {
             "active_questions": len(self._questions),
-            "settled":          len(self._settled),
+            "settled":          sum(q.answer_evidence is not None and q.answer_evidence.matches(q.question) for q in self._settled),
             "most_urgent":      self._questions[0].question[:60] if self._questions else None,
             "avg_confidence":   round(
                 sum(q.confidence for q in self._questions) / max(1, len(self._questions)), 2

@@ -14,19 +14,6 @@ class SampleSoul:
         return self.drive
 
 
-class SampleQuestion:
-    id = "q1"
-    question = "Does substrate continuity change memory consolidation?"
-    domain = "mind"
-    urgency = 0.8
-    research_attempts = 1
-    status = "open"
-
-    @staticmethod
-    def freshness():
-        return 0.75
-
-
 def _orchestrator(**overrides):
     values = {
         "cognitive_engine": None,
@@ -60,28 +47,18 @@ def test_lowercase_curiosity_drive_generates_curiosity_goal():
     assert goal["origin"] == "intrinsic_curiosity"
 
 
-def test_inquiry_engine_active_question_generates_grounded_research_goal():
-    inquiry = SimpleNamespace(get_active_question=lambda: SampleQuestion())
+@pytest.mark.asyncio
+async def test_volition_does_not_route_an_inquiry_into_web_search(monkeypatch):
+    def read_private_inquiry():
+        pytest.fail("Volition cannot consume the local inquiry queue")
+
+    inquiry = SimpleNamespace(get_active_question=read_private_inquiry)
     engine = VolitionEngine(_orchestrator(inquiry_engine=inquiry))
-    engine.inquiry_goal_cooldown = 0
-
-    goal = engine._check_inquiry_engine()
-
-    assert goal is not None
-    assert goal["origin"] == "intrinsic_inquiry"
-    assert goal["tools"] == [{"name": "web_search", "payload": SampleQuestion.question}]
-    assert goal["context"]["question_id"] == "q1"
-    assert goal["context"]["urgency"] == 0.8
-    assert "InquiryEngine" in goal["objective"]
-
-
-def test_inquiry_engine_goal_respects_cooldown():
-    inquiry = SimpleNamespace(get_active_question=lambda: SampleQuestion())
-    engine = VolitionEngine(_orchestrator(inquiry_engine=inquiry))
-    engine.inquiry_goal_cooldown = 999
-    engine.last_inquiry_goal_time = 10**9
-
-    assert engine._check_inquiry_engine() is None
+    monkeypatch.setattr(engine, "_check_soul_drives", lambda: None)
+    monkeypatch.setattr(engine, "_check_roadmap", lambda: None)
+    monkeypatch.setattr(engine, "_seconds_since_activity", lambda _now: 0.0)
+    monkeypatch.setattr(engine, "_generate_impulse", lambda _now: None)
+    assert await engine._search_for_autonomous_goals() == []
 
 
 @pytest.mark.asyncio
@@ -130,24 +107,6 @@ def test_connection_drive_fails_closed_when_governance_preflight_fails(monkeypat
     assert any(
         "suppressed connection-drive speech" in record.action
         for record in get_degradation_tracker().recent(subsystem="volition_connection_governance")
-    )
-
-
-def test_inquiry_engine_unreadable_question_state_is_recorded():
-    class BrokenQuestion(SampleQuestion):
-        def freshness(self):
-            self.freshness_called = True
-            raise RuntimeError("freshness unavailable")
-
-    get_degradation_tracker().reset()
-    inquiry = SimpleNamespace(get_active_question=lambda: BrokenQuestion())
-    engine = VolitionEngine(_orchestrator(inquiry_engine=inquiry))
-    engine.inquiry_goal_cooldown = 0
-
-    assert engine._check_inquiry_engine() is None
-    assert any(
-        "question state was unreadable" in record.action
-        for record in get_degradation_tracker().recent(subsystem="volition_inquiry_question_state")
     )
 
 

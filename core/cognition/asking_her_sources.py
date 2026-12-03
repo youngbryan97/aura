@@ -299,6 +299,11 @@ async def _from(sources: Sequence[str], question: str, about: str) -> list[Sourc
     return readings
 
 
+async def read_local_sources(question: str) -> tuple[SourceRead, ...]:
+    """Read local sources for the caller to retain under its own question identity."""
+    return tuple(await _from((LIBRARY, MEMORY), question, ""))
+
+
 def _prior_readings(question: str, scope: str, selected: tuple[str, ...]) -> dict[str, SourceRead]:
     """Reuse completed attempts for the exact same source request."""
     for row in reversed(_recalled().get("questions") or []):

@@ -11,6 +11,8 @@ from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import InitVar, asdict, dataclass, field
 from typing import Any
 
+from core.epistemics.checked_answer import AnswerEvidence, Reading
+
 __all__ = ["AnswerEvidence", "Answered", "Inquiry", "LET_GO_AFTER", "NotNowError", "Page", "Pages",
            "Question", "Reading", "look_into_one", "page_from_her_library"]
 
@@ -25,34 +27,6 @@ ANSWERED, PARTLY, OPEN, LET_GO = "answered", "partly", "open", "let go"
 
 class NotNowError(RuntimeError):
     """What a pass needs is held for something else: it is put down, and says nothing of what it was about."""
-
-
-@dataclass(frozen=True, slots=True)
-class Reading:
-    address: str
-    digest: str
-    excerpt: str = ""
-    read_on: str = ""
-
-
-@dataclass(frozen=True, slots=True)
-class AnswerEvidence:
-    """An answer and the readings that establish it for one exact question."""
-
-    question: str
-    answer: str
-    readings: tuple[Reading, ...]
-    valid_on: str = ""
-
-    def matches(self, question: str) -> bool:
-        return (self.question == question and bool(self.answer.strip()) and bool(self.readings)
-                and all(r.address and r.digest for r in self.readings)
-                and (not self.valid_on or self.valid_on == time.strftime("%Y-%m-%d")))
-
-    @staticmethod
-    def of(kept: dict[str, Any]) -> AnswerEvidence:
-        return AnswerEvidence(kept["question"], kept["answer"], tuple(Reading(**r) for r in kept["readings"]),
-                              kept.get("valid_on", ""))
 
 
 @dataclass(frozen=True)

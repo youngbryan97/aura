@@ -11,18 +11,15 @@ import logging
 import math
 import time
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 
+from core.epistemics.checked_answer import AnswerEvidence, checked_answer as _checked_answer
 from core.runtime.errors import record_degradation
 from core.runtime.wall_clock import monotonic_time
 from interface.auth import _require_internal
-
-if TYPE_CHECKING:
-    from core.agency.her_inquiries import AnswerEvidence
-
 
 logger = logging.getLogger("Aura.HerOwnTime")
 router = APIRouter(tags=["her own time"])
@@ -167,39 +164,6 @@ async def _pages(words: str) -> list[Any]:
 
     return [*(lambda url=url: read(url) for url in found),
             *(lambda doc_id=doc_id, title=title: page_from_her_library(doc_id, title) for doc_id, title in kept.items())]
-
-
-def _checked_answer(question: str) -> AnswerEvidence | None:
-    """Read an exact computation or the deciding readings for the same retained claim."""
-    from core.agency.her_inquiries import AnswerEvidence, Reading
-    from core.epistemics.epistemic_reach import check_arithmetic_claim
-    from core.epistemics.what_she_has_verified import (
-        REFUTED,
-        SUPPORTED,
-        VERIFIED,
-        her_verified_facts,
-        source_text_digest,
-    )
-
-    computation = check_arithmetic_claim(question)
-    if computation is not None:
-        result = "The equality holds." if computation.verdict == SUPPORTED else "The equality does not hold."
-        digest = source_text_digest(f"{computation.claim}\n{computation.evidence_excerpt}")
-        reading = Reading(computation.source_url, digest, computation.evidence_excerpt)
-        return AnswerEvidence(question, f"{result} {reading.excerpt}", (reading,))
-
-    fact = her_verified_facts().get(question)
-    # The store's retrieval key is lossy. It can find candidates, but only the original proposition binds.
-    if fact is None or fact.claim != " ".join(question.split()):
-        return None
-    today = time.strftime("%Y-%m-%d")
-    assessment = fact.assessment(today)
-    if assessment.status not in (VERIFIED, REFUTED):
-        return None
-    readings = tuple(Reading(a.url, a.source_digest, a.quote, a.read_at) for a in assessment.basis)
-    result = "Independent sources support this claim." if assessment.status == VERIFIED else "Independent sources refute this claim."
-    excerpts = " ".join(r.excerpt for r in readings if r.excerpt)
-    return AnswerEvidence(question, f"{result} {excerpts}".strip(), readings, today if fact.dated else "")
 
 
 async def _looks(inquiry: Any, seen: Any) -> Any:

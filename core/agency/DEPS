@@ -30,6 +30,7 @@ include_rules = [
     "+core.container",
     "+core.continuity",
     "+core.conversation",
+    "+core.epistemics.checked_answer",
     "+core.epistemics.what_she_has_verified",
     "+core.event_bus",
     "+core.exceptions",

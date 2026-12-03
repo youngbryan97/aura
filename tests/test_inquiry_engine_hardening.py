@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from threading import Lock
 
 
 def _blank_engine(tmp_path):
@@ -12,10 +13,8 @@ def _blank_engine(tmp_path):
     engine._questions = []
     engine._settled = []
     engine._db_path = tmp_path / "inquiry_journal.json"
-    engine._api_adapter = None
     engine._epistemic = None
-    engine._insight_journal = None
-    engine._belief_engine = None
+    engine._journal_writer = Lock()
     engine._research_task = None
     engine.running = False
     return engine
@@ -91,30 +90,101 @@ def test_inquiry_engine_load_sanitizes_persisted_questions(monkeypatch, tmp_path
     assert any("skipped invalid" in call[2]["action"] for call in calls)
 
 
-def test_inquiry_engine_malformed_research_result_keeps_question_open(monkeypatch, tmp_path):
+def test_research_settles_only_from_checked_answer(tmp_path):
+    engine = _blank_engine(tmp_path)
+    q = engine.open_question("17 * 23 + 4 = 395", "arithmetic")
+
+    asyncio.run(engine._research_question(q))
+
+    assert engine.get_active_question() is None
+    assert q.status == "settled"
+    assert q.answer_evidence is not None
+    assert q.answer_evidence.matches(q.question)
+    assert q.answer_evidence.readings[0].address.startswith("program:")
+    engine._settled.clear()
+    engine._load()
+    assert engine.get_status()["settled"] == 1
+
+
+def test_local_read_cannot_settle_a_question(monkeypatch, tmp_path):
+    from core.cognition.asking_her_sources import LIBRARY, MEMORY, SourceRead, Told
     from core.epistemics import inquiry_engine as module
-    from core.epistemics.inquiry_engine import OpenQuestion
-
-    calls = []
-
-    def fake_record_degradation(subsystem, error, **kwargs):
-        calls.append((subsystem, error, kwargs))
+    from core.epistemics.checked_answer import AnswerEvidence, Reading
 
     engine = _blank_engine(tmp_path)
-    question = OpenQuestion(
-        id="q1",
-        question="What should Aura learn next?",
-        domain="learning",
-        urgency=0.5,
-        opened_at=time.time(),
-        last_active=time.time(),
-    )
+    q = engine.open_question("What happened in the workshop?", "work")
+    wrong_answer = AnswerEvidence("Another question?", "Yes.", (Reading("program:other", "digest"),))
+    monkeypatch.setattr(module, "checked_answer", lambda _: wrong_answer)
+    at = time.time()
 
-    monkeypatch.setattr(module, "record_degradation", fake_record_degradation)
+    async def read_locally(question):
+        assert question == q.question
+        return (
+            SourceRead(LIBRARY, "complete", at, (
+                Told(question, LIBRARY, "Work notes", "The machine stopped.", at, "library:document/192"),
+            )),
+            SourceRead(MEMORY, "unavailable", at),
+        )
 
-    asyncio.run(engine._process_research_result(question, "```json\n{bad\n```"))
+    monkeypatch.setattr(module, "read_local_sources", read_locally)
+    asyncio.run(engine._research_question(q))
 
-    assert question.research_attempts == 1
-    assert tmp_path.joinpath("inquiry_journal.json").exists()
-    assert calls
-    assert "malformed research result" in calls[-1][2]["action"]
+    assert q.status == "open"
+    assert q.answer_evidence is None
+    assert q.research_attempts == 0
+    assert [entry["status"] for entry in q.local_reads] == ["complete", "unavailable"]
+    assert q.local_reads[0]["sources"][0]["address"] == "library:document/192"
+    engine._questions.clear()
+    engine._load()
+    assert engine.get_active_question().local_reads == q.local_reads
+
+
+def test_legacy_model_settlement_is_retained_without_checked_credit(tmp_path):
+    engine = _blank_engine(tmp_path)
+    engine._db_path.write_text(json.dumps({"settled": [{
+        "id": "historical",
+        "question": "What happened in the workshop?",
+        "provisional_answer": "A confident model draft.",
+        "confidence": 1,
+        "status": "settled",
+    }]}), encoding="utf-8")
+
+    engine._load()
+
+    assert engine.get_status()["settled"] == 0
+    assert engine._settled[0].evidence[0].content == "A confident model draft."
+    assert engine._settled[0].evidence[0].weight == 0
+
+
+def test_registered_service_lifecycle_starts_and_stops_local_research(monkeypatch, tmp_path):
+    from core.container import ServiceContainer
+    from core.epistemics import inquiry_engine as module
+
+    engine = _blank_engine(tmp_path)
+    settled = asyncio.Event()
+    question = engine.open_question("17 * 23 + 4 = 395", "arithmetic")
+
+    monkeypatch.setattr(ServiceContainer, "get", staticmethod(lambda _name, default=None: default))
+    monkeypatch.setattr(module, "background_loop_start_allowed", lambda: True)
+    monkeypatch.setattr(module, "background_activity_allowed", lambda _: True)
+    monkeypatch.setattr(engine, "RESEARCH_INTERVAL", 0.001)
+    research = engine._research_question
+
+    async def observe(q):
+        await research(q)
+        settled.set()
+
+    monkeypatch.setattr(engine, "_research_question", observe)
+
+    async def exercise():
+        await engine.on_start_async()
+        try:
+            await asyncio.wait_for(settled.wait(), timeout=5)
+        finally:
+            await engine.stop()
+
+    asyncio.run(exercise())
+
+    assert question.answer_evidence.matches(question.question)
+    assert engine._research_task.done()
+    assert engine.running is False

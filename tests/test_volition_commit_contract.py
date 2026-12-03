@@ -168,28 +168,6 @@ def test_admitted_action_commits_state_once(engine, monkeypatch):
     assert volition_module._COMMIT_EFFECTS_KEY not in result
 
 
-def test_inquiry_cooldown_only_burns_on_admission(engine, monkeypatch):
-    will = _RecordingWill(approve_action=False)
-    _install_will(monkeypatch, will)
-    goal = {
-        "objective": "Advance active inquiry with grounded research: why.",
-        "id": "g4",
-        "origin": "intrinsic_inquiry",
-        "complexity": 0.6,
-        volition_module._COMMIT_EFFECTS_KEY: {"inquiry": True},
-    }
-    _only_goal(engine, goal)
-
-    asyncio.run(engine.tick(None))
-    assert engine.last_inquiry_goal_time == 0.0, (
-        "a refused inquiry must not burn the cooldown that blocks the next one"
-    )
-
-    will.approve_action = True
-    asyncio.run(engine.tick(None))
-    assert engine.last_inquiry_goal_time > 0.0
-
-
 def test_roadmap_phases_order_numerically_not_lexicographically():
     """"Phase 9" must not sort after "Phase 10".
 
