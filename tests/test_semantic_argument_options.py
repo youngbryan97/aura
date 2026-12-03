@@ -117,6 +117,41 @@ def test_unknown_effects_cannot_settle_prohibitions_or_preservation():
     assert not unaffected.satisfies(forbid, {"original": 10, "shared": "invalid observation"})
 
 
+def test_an_absence_requirement_needs_a_typed_observation():
+    request = RequestedEffects(required=(Precondition("origin", "string", negated=True),))
+    unchanged = EffectForecast(Signature(), unchanged=frozenset({"origin"}))
+    assert unchanged.assess(request, {"origin": "original artifact"}).contradicted == {"origin"}
+    assert unchanged.assess(request, {"origin": False}).unobserved == {"origin"}
+    assert unchanged.assess(request, {"origin": None}).satisfied
+    assert unchanged.assess(request, {}).unobserved == {"origin"}
+
+
+def test_the_binder_keeps_a_missing_effect_open_without_binding_an_operation():
+    option = ContextReferent("operation", "relocate", "Action", "procedure:relocate")
+    before = {"origin": "original artifact"}
+    request = RequestedEffects(required=(Precondition("origin", "string", negated=True),))
+
+    def solve(forecast):
+        return bind_argument_options(
+            BindingContext((option,), {"Action": None}),
+            BindingRole("operation", "effect", "Action"), (),
+            {option.key: OptionArguments()}, costs={("operation", option.key): 0.0},
+            effects=request, before=before, forecast=lambda _bindings: forecast,
+        )
+
+    unresolved = solve(EffectForecast(Signature(effects=(Effect("origin", "string"),))))
+    assert unresolved.binding.status == "partial"
+    assert not unresolved.binding.executable and not unresolved.binding.bindings
+    assert unresolved.unobserved_effects == {"origin"}
+
+    ruled_out = solve(EffectForecast(Signature(), unchanged=frozenset({"origin"})))
+    assert ruled_out.binding.status == "infeasible"
+    assert not ruled_out.unobserved_effects
+
+    proven = solve(EffectForecast(Signature(), absent=frozenset({"origin"})))
+    assert proven.binding.executable and not proven.unobserved_effects
+
+
 def test_an_effect_can_establish_absence_as_a_grounded_result():
     removed, destination = "attachment:source", "attachment:destination"
     before = {removed: "receipt", destination: None}

@@ -50,6 +50,7 @@ from core.runtime.argument_types import OptionArguments
 class ArgumentInterpretation:
     binding: GroundedBinding
     inactive_roles: frozenset[str] = frozenset()
+    unobserved_effects: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +128,10 @@ class RequestedEffects:
     prohibited: tuple[Precondition, ...] = ()
     preserved: frozenset[str] = frozenset()
 
+    @property
+    def keys(self) -> frozenset[str]:
+        return self.preserved | frozenset(item.key for item in (*self.required, *self.prohibited))
+
     def __post_init__(self) -> None:
         for assertion in (*self.required, *self.prohibited):
             validate_structural_declaration(assertion.kind, assertion.equals)
@@ -134,6 +139,27 @@ class RequestedEffects:
                 raise ValueError("invalid grounded effect requirement")
         if any(not isinstance(key, str) or not key for key in self.preserved):
             raise ValueError("a preservation requirement needs a state key")
+
+
+@dataclass(frozen=True, slots=True)
+class EffectAssessment:
+    unobserved: frozenset[str]
+    contradicted: frozenset[str]
+
+    @property
+    def satisfied(self) -> bool:
+        return not (self.unobserved or self.contradicted)
+
+
+def _observed_constraint(assertion: Precondition, state: Mapping[str, Any]) -> bool | None:
+    if assertion.key not in state:
+        return None
+    value = state[assertion.key]
+    if value is None:
+        return assertion.negated
+    if not _kind_accepts_value(assertion.kind, value):
+        return None
+    return not assertion.negated and (assertion.equals is None or _same_constant(value, assertion.equals))
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,24 +179,38 @@ class EffectForecast:
             raise ValueError("the effect forecast has conflicting output declarations")
 
     def satisfies(self, request: RequestedEffects, before: Mapping[str, Any]) -> bool:
-        if not self.signature.matches(before):
-            return False
+        return self.assess(request, before).satisfied
+
+    def assess(self, request: RequestedEffects, before: Mapping[str, Any]) -> EffectAssessment:
+        """Keep missing observations distinct from a disproved effect."""
+        unobserved: set[str] = set()
+        contradicted: set[str] = set()
+
+        def record(key: str, holds: bool | None) -> None:
+            if holds is None:
+                unobserved.add(key)
+            elif not holds:
+                contradicted.add(key)
+
+        for requirement in self.signature.preconditions:
+            record(requirement.key, _observed_constraint(requirement, before))
+        if unobserved or contradicted:
+            return EffectAssessment(frozenset(unobserved), frozenset(contradicted))
+
         # A procedure can forecast the exact constants it produces and the
         # observations it declares unchanged. A computed output needs an
         # independent evaluation before it can settle a request constraint.
         after = {key: before[key] for key in self.unchanged if key in before}
         after.update(dict.fromkeys(self.absent))
         after.update((effect.key, effect.value) for effect in self.signature.effects if effect.value is not None)
-        return (
-            all(required.satisfied_by(after) for required in request.required)
-            and all(
-                forbidden.key in after
-                and (after[forbidden.key] is None or _kind_accepts_value(forbidden.kind, after[forbidden.key]))
-                and not forbidden.satisfied_by(after)
-                for forbidden in request.prohibited
-            )
-            and all(key in before and key in after and _same_constant(before[key], after[key]) for key in request.preserved)
-        )
+        for requirement in request.required:
+            record(requirement.key, _observed_constraint(requirement, after))
+        for prohibition in request.prohibited:
+            holds = _observed_constraint(prohibition, after)
+            record(prohibition.key, None if holds is None else not holds)
+        for key in request.preserved:
+            record(key, _same_constant(before[key], after[key]) if key in before and key in after else None)
+        return EffectAssessment(frozenset(unobserved), frozenset(contradicted))
 
 
 def bind_argument_options(
@@ -196,13 +236,21 @@ def bind_argument_options(
         raise ValueError("invalid binding options budget, margin or acceptance check")
     if effects is not None and (before is None or not callable(forecast)):
         raise ValueError("grounded effects require observed state and a forecast")
+    unobserved_effects: set[str] = set()
     if effects is not None:
         observed = deepcopy(dict(before))
 
         def admissible(bindings: BoundRoles) -> bool:
+            if accepts is not None and not accepts(bindings):
+                return False
             predicted = forecast(bindings)
-            return (predicted is not None and predicted.satisfies(effects, observed)
-                    and (accepts is None or accepts(bindings)))
+            if predicted is None:
+                unobserved_effects.update(effects.keys)
+                return False
+            assessment = predicted.assess(effects, observed)
+            if not assessment.contradicted:
+                unobserved_effects.update(assessment.unobserved)
+            return assessment.satisfied
     else:
         admissible = accepts
     argument_names = {role.identity for role in arguments}
@@ -248,8 +296,11 @@ def bind_argument_options(
             solutions.append((found, option))
 
     if not solutions:
-        status = "infeasible" if considered else "unsupported"
-        return ArgumentInterpretation(GroundedBinding((), None, (), None, status, ()))
+        status = "partial" if unobserved_effects else "infeasible" if considered else "unsupported"
+        return ArgumentInterpretation(
+            GroundedBinding((), None, (), None, status, ()),
+            unobserved_effects=frozenset(unobserved_effects),
+        )
 
     solutions.sort(key=lambda row: row[0].energy)
     best, option = solutions[0]
