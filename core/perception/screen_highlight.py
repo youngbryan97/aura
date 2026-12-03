@@ -150,8 +150,8 @@ def _found_in_the_front_window(needle: str, *, within_s: float) -> Rect | None:
     A word of the needle that names some element in the window must name this one ("Downloads"); a word the window
     uses only for a kind of control ("button", "text field") is preferred and not required; a word the window does not
     use at all ("folder" in "the Downloads folder", "in this window") says nothing about which element is meant.
-    Among the elements left, the one whose name has the fewest other words, then the smallest. A needle that names
-    nothing in the window finds nothing: a rectangle around some other button is worse than none.
+    Prefer the closest name and a matching role. Multiple distinct matches
+    at that rank leave the target unresolved.
     """
     import re
     from collections import deque
@@ -183,11 +183,13 @@ def _found_in_the_front_window(needle: str, *, within_s: float) -> Rect | None:
         found = Rect(x=float(point.x), y=float(point.y), width=float(extent.width), height=float(extent.height))
         return found if found.is_usable else None
 
-    front = NSWorkspace.sharedWorkspace().frontmostApplication()
+    workspace = NSWorkspace.sharedWorkspace()
+    front = workspace.frontmostApplication()
     if front is None:
         return None
-    pid, _app, _title = _whose_window_is_meant(int(front.processIdentifier()), str(getattr(front, "localizedName",
-                                                                                              lambda: "")() or ""))
+    front_pid = int(front.processIdentifier())
+    front_name = str(getattr(front, "localizedName", lambda: "")() or "")
+    pid, _app, _title = _whose_window_is_meant(front_pid, front_name)
     application = AXUIElementCreateApplication(pid)
     window = attribute(application, "AXFocusedWindow") or attribute(application, "AXMainWindow")
     if window is None:
@@ -217,21 +219,38 @@ def _found_in_the_front_window(needle: str, *, within_s: float) -> Rect | None:
         children = attribute(element, "AXChildren")
         if children:
             queue.extend(children)
+    if queue:
+        return None
     asked = frozenset(re.findall(r"\w+", needle.lower()))
     names = asked & frozenset().union(*(named for _element, named, _kind in seen))
     if not names:
         return None
     kinds = (asked - names) & frozenset().union(*(kind for _element, _named, kind in seen))
-    best, best_rank = None, None
+    matches: dict[Rect, Any] = {}
+    best_rank: tuple[bool, int] | None = None
     for element, named, kind in seen:
         if not names <= named:
             continue
         found = rect_of(element)
         if found is None:
             continue
-        rank = (not kinds <= kind, len(named - asked), found.area)
+        rank = (not kinds <= kind, len(named - asked))
         if best_rank is None or rank < best_rank:
-            best, best_rank = found, rank
+            best_rank = rank
+            matches.clear()
+        if rank == best_rank:
+            matches[found] = element
+    if len(matches) != 1:
+        return None
+    best, element = next(iter(matches.items()))
+    front_now = workspace.frontmostApplication()
+    if front_now is None or int(front_now.processIdentifier()) != front_pid:
+        return None
+    if _whose_window_is_meant(front_pid, front_name)[0] != pid:
+        return None
+    window_now = attribute(application, "AXFocusedWindow") or attribute(application, "AXMainWindow")
+    if window_now != window or rect_of(element) != best:
+        return None
     return best
 
 
@@ -335,15 +354,15 @@ async def highlight(
     from core.perception.ambient_presence import is_private_context
     from core.senses.screen_context import frontmost_window_hint
 
-    app, title = frontmost_window_hint()
-    app, title = _whose_window_is_meant_by(app, title)
+    def foreground():
+        return _whose_window_is_meant_by(*frontmost_window_hint())
+
+    app, title = await asyncio.to_thread(foreground)
     if is_private_context(app, title):
         # Drawing on a private window means having located something in it.
         return HighlightResult(
             shown=False, reason="a private window is in the foreground"
         )
-
-    import asyncio
 
     looked = time.monotonic()
     rect = await asyncio.to_thread(locate_on_screen, needle)  # a walk of the window's tree, off her event loop
@@ -357,6 +376,10 @@ async def highlight(
             reason="could not locate it in the accessibility tree; describing it instead",
             window=window,
         )
+
+    current = await asyncio.to_thread(foreground)
+    if current != (app, title) or not (app and title) or _suppressed():
+        return HighlightResult(shown=False, reason="the observed window no longer admits the highlight")
 
     area = _screen_area()
     if area and rect.area / area > MAX_SCREEN_FRACTION:

@@ -213,6 +213,19 @@ def test_the_refusal_does_not_name_the_private_window(monkeypatch):
     assert "Chase" not in str(_run(needle="x", requested=True).to_dict())
 
 
+def test_highlight_refuses_if_the_window_changes_during_observation(monkeypatch):
+    readings = iter([("Terminal", "build output"), ("Terminal", "different window")])
+    monkeypatch.setattr("core.senses.screen_context.frontmost_window_hint", lambda: next(readings))
+    monkeypatch.setattr("core.perception.screen_highlight.locate_on_screen", lambda _needle: Rect(4, 8, 60, 20))
+
+    async def draw(*_args):
+        pytest.fail("the rectangle was resolved in a different window")
+
+    monkeypatch.setattr("core.perception.screen_highlight._draw", draw)
+    result = _run(needle="result", requested=True)
+    assert not result.shown and "no longer" in result.reason
+
+
 # ─────────────────────────────────────────────── bounds and degradation
 
 
@@ -360,6 +373,9 @@ def test_a_name_the_window_does_not_use_finds_nothing_and_a_kind_of_control_is_n
     assert locate_on_screen("save button") is None, "no Save on screen: no rectangle around another button"
     found = locate_on_screen("back button")
     assert found is not None and (found.x, found.y) == (795.0, 287.0), "the button named back, not the row"
+    same_name = node(AXDescription="back", AXRoleDescription="button", AXPosition=(30, 80), AXSize=(80, 36))
+    app.names["AXFocusedWindow"].children.append(same_name)
+    assert locate_on_screen("back button") is None, "a different size cannot distinguish two identical names"
 
 
 def test_a_tree_that_lists_an_element_under_itself_is_walked_once_and_closed_menus_are_not_walked(monkeypatch):
