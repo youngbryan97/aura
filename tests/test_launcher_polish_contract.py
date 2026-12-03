@@ -1293,3 +1293,17 @@ def test_an_open_from_a_bubble_not_on_screen_is_ignored():
     open_case = swift.split('case "open":', 1)[1].split('case "expand":', 1)[0]
     guard_at = open_case.index("bubblePanel?.isVisible == true")
     assert guard_at < open_case.index("showCompanionChat()")
+
+
+def test_legacy_box_watchdog_delegates_ownership_to_runtime_watchdog(monkeypatch, tmp_path):
+    from tools.box import parent_controller
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(parent_controller.sys, "argv", ["parent_controller.py", "--server", "--port", "8123"])
+    invocations = []
+    monkeypatch.setattr(parent_controller.os, "execv", lambda program, args: invocations.append((program, args)))
+
+    parent_controller.main()
+
+    python = parent_controller.sys.executable
+    assert invocations == [(python, [python, str(PROJECT_ROOT / "aura_main.py"), "--watchdog", "--server", "--port", "8123"])]
