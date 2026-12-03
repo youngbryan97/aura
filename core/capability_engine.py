@@ -12,7 +12,7 @@ import sqlite3
 import subprocess
 import sys
 import time
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -22,6 +22,7 @@ from core.runtime.errors import record_degradation
 from core.runtime.lockdep import CheckedLock, LockRank, checked_lock
 from core.runtime.network_gateway import get_network_gateway
 from core.runtime.subprocess_gateway import get_subprocess_gateway
+from core.runtime.tool_result_contracts import observed_adapter_return
 from core.utils.task_tracker import get_task_tracker
 
 from .capabilities.user_advocate import _AsksWhetherThePersonWouldWantThis
@@ -154,6 +155,7 @@ from core.skill_management.skill_verification import (  # noqa: E402
 )
 from core.skills.base_skill import (  # noqa: E402
     SKILL_TIMEOUT_CONTEXT_KEY as _SKILL_TIMEOUT_CONTEXT_KEY,
+    BaseSkill,
 )
 from core.skills.catalog_policy import resolve_skill_policy  # noqa: E402
 from core.utils.intent_normalization import normalize_memory_intent_text  # noqa: E402
@@ -6037,6 +6039,7 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
             if constrained_timeout and constrained_timeout > 0.0:
                 timeout_budget = max(1.0, min(timeout_budget, constrained_timeout))
 
+            semantic_trial = None
             try:
                 # [DEV MODE INTEGRATION] Log tool execution dispatch for transparency
                 try:
@@ -6051,18 +6054,27 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
                     logger.debug("Tool execution was not traced: %s", exc)
                     tool_trace = None
                 
+                completed_call = None
+                adapter_return = None
+
+                def record_adapter_return(observed: bool | None) -> None:
+                    nonlocal adapter_return
+                    adapter_return = observed
+
                 # Execute safely via the Governor to prevent cascading API failures
                 async def resilient_call() -> dict[str, Any]:
-                    return await self._execute_with_retry(
+                    nonlocal completed_call
+                    completed_call = await self._execute_with_retry(
                         skill_instance,
                         skill_name,
                         exec_params,
                         ctx,
                         execution_timeout=timeout_budget,
+                        record_adapter_return=record_adapter_return if semantic_trial is not None else None,
                     )
+                    return completed_call
 
                 exec_start = time.monotonic()
-                semantic_trial = None
                 if not background_preflight_deferred:
                     try:
                         from core.cognition.semantic_runtime import prepare_skill_trial
@@ -6159,7 +6171,10 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
                 try:
                     from core.cognition.semantic_runtime import complete_skill_trial
 
-                    await asyncio.to_thread(complete_skill_trial, semantic_trial, result)
+                    await asyncio.to_thread(
+                        complete_skill_trial, semantic_trial,
+                        adapter_return if result is completed_call else None,
+                    )
                 except (ImportError, AttributeError, OSError, RuntimeError, TypeError,
                         ValueError) as exc:
                     _record_capability_degradation(
@@ -6363,6 +6378,7 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
         context: dict[str, Any],
         *,
         execution_timeout: float | None = None,
+        record_adapter_return: Callable[[bool | None], None] | None = None,
     ) -> dict[str, Any]:
         """Executes a skill method with a retry loop for transient failures."""
         last_error = "Unknown"
@@ -6395,19 +6411,35 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
             _sm_predicate, _sm_receipt = None, None
             ground_result = None
         max_attempts = 1 if self._outer_retry_disabled(skill_name, params, context) else self.max_retries
+        observed_return = None
+
+        def retain_return(observed: bool | None) -> None:
+            nonlocal observed_return
+            observed_return = observed
+
+        safe_execute = getattr(skill, "safe_execute", None)
+        uses_base_wrapper = getattr(safe_execute, "__func__", None) is BaseSkill.safe_execute
         for attempt in range(max(1, max_attempts)):
+            observed_return = None
             try:
                 if attempt > 0:
                     await asyncio.sleep(self.retry_delay * attempt)
                     self.logger.info("Retrying %s (attempt %s)...", skill_name, attempt + 1)
 
-                if hasattr(skill, "safe_execute") and callable(skill.safe_execute):
+                if uses_base_wrapper and record_adapter_return is not None:
                     output = await asyncio.wait_for(
-                        skill.safe_execute(params, context), timeout=outer_timeout_s
+                        safe_execute(params, context, record_adapter_return=retain_return),
+                        timeout=outer_timeout_s,
+                    )
+                elif callable(safe_execute):
+                    output = await asyncio.wait_for(
+                        safe_execute(params, context), timeout=outer_timeout_s
                     )
                 else:
                     inputs = self._prepare_inputs(skill, params, context)
                     output = await self._call_method(skill, inputs, timeout_s=timeout_s)
+                    if record_adapter_return is not None:
+                        observed_return = observed_adapter_return(output)
 
                 if self._check_success(output):
                     if _sm_predicate is not None and ground_result is not None:
@@ -6428,18 +6460,12 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
                             )
                         )
                         payload["retries"] = attempt
-                        return await self._apply_action_expectation_result(
-                            skill_name,
-                            payload,
-                            params,
-                            context,
-                        )
-                    return await self._apply_action_expectation_result(
-                        skill_name,
-                        {"ok": True, "result": output, "retries": attempt},
-                        params,
-                        context,
-                    )
+                    else:
+                        payload = {"ok": True, "result": output, "retries": attempt}
+                    result = await self._apply_action_expectation_result(skill_name, payload, params, context)
+                    if record_adapter_return is not None:
+                        record_adapter_return(observed_return)
+                    return result
 
                 last_error = self._extract_error(output)
                 declared_retryability = _declared_retryability(output)
@@ -6448,6 +6474,7 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
                 if declared_retryability is not True and not _is_transient(last_error):
                     break
             except (OSError, ConnectionError, TimeoutError) as e:
+                observed_return = None
                 _record_capability_degradation(
                     e,
                     action="retried transient skill execution failure or returned retry exhaustion",
@@ -6465,6 +6492,8 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
             # erased the receipts reply surfaces need and reduced every
             # structured failure to 'unknown' / 'Completed 0/0 steps'.
             failure = {**output, **failure}
+        if record_adapter_return is not None:
+            record_adapter_return(observed_return)
         return failure
 
     @staticmethod

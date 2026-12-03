@@ -360,8 +360,14 @@ async def test_web_search_skill_initializes_and_accepts_input():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("bypass", "adapter_output", "expected"), [
+    (False, {"ok": True}, True),
+    (True, {"ok": True}, None),
+    (False, {"status": "completed"}, None),
+    (False, {"ok": False, "retryable": False, "error": "fixture failed"}, False),
+])
 async def test_capability_engine_uses_skill_timeout_budget_for_cognitive_governor(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, bypass, adapter_output, expected
 ):
     captured = {}
     from core.cognition import semantic_runtime
@@ -376,12 +382,14 @@ async def test_capability_engine_uses_skill_timeout_budget_for_cognitive_governo
     # if the engine abandoned that check, so the fixture is what changes.
     from tests.support.skill_doubles import make_test_skill
 
-    _Skill = make_test_skill("slow_skill", timeout_seconds=57.0)
+    _Skill = make_test_skill("slow_skill", timeout_seconds=57.0, result=adapter_output)
 
     class _Governor:
         async def execute_safely(self, task_name, coroutine, *args, timeout_seconds=30.0, **kwargs):
             captured["task_name"] = task_name
             captured["timeout_seconds"] = timeout_seconds
+            if bypass:
+                return {"status": "bypassed", "reason": "circuit_open"}
             return await coroutine(*args, **kwargs)
 
     # Same stale-assumption as the token-issuance tests (see
@@ -408,8 +416,6 @@ async def test_capability_engine_uses_skill_timeout_budget_for_cognitive_governo
     }
     engine.instances = {}
     engine._cognitive_governor = _Governor()
-    execute_with_retry = AsyncCallRecorder(result={"ok": True})
-    engine._execute_with_retry = execute_with_retry
 
     monkeypatch.setattr(
         "core.capability_engine.ServiceContainer.has",
@@ -420,13 +426,18 @@ async def test_capability_engine_uses_skill_timeout_budget_for_cognitive_governo
 
     result = await engine.execute("slow_skill", {}, {"origin": "desktop"})
 
-    assert result["ok"] is True
     assert captured == {"task_name": "slow_skill", "timeout_seconds": 57.0}
-    assert len(execute_with_retry.calls) == 1
+    if bypass:
+        assert result["status"] == "bypassed"
+    else:
+        assert result["ok"] is adapter_output.get("ok", True)
+    if expected is None:
+        assert semantic.observation_count == 0
+        return
     assert semantic.observation_count == 1
     case = next(iter(semantic.cases.values()))
-    assert case.outcome_name == "skill_returned_ok"
-    assert case.outcome is True
+    assert case.outcome_name == "skill_terminal_adapter_return"
+    assert case.outcome is expected
     assert case.features["skill"] == "slow_skill"
 
 

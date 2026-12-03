@@ -1,4 +1,27 @@
-from core.runtime.tool_result_contracts import compact_result_payload
+import pytest
+
+from core.runtime.skill_contract import SkillExecutionResult, SkillStatus
+from core.runtime.tool_result_contracts import compact_result_payload, observed_adapter_return
+
+
+@pytest.mark.parametrize(("output", "expected"), [
+    ({"ok": True}, True),
+    ({"ok": False}, False),
+    ({"ok": True, "status": "completed"}, True),
+    ({"ok": False, "status": "failed"}, False),
+    ({"ok": False, "status": "completed"}, None),
+    ({"ok": True, "status": "queued"}, None),
+    ({"ok": True, "deferred": True}, None),
+    ({"ok": True, "result": {"manual_reconciliation_required": True}}, None),
+    ({"ok": False, "status": "blocked_by_policy"}, None),
+    ({"ok": False, "status": "needs_human_approval"}, None),
+    ({"ok": False, "status": "success_unverified"}, None),
+    ({"status": "completed"}, None),
+    (SkillExecutionResult("test_skill", SkillStatus.SUCCESS_VERIFIED), True),
+    (SkillExecutionResult("test_skill", SkillStatus.FAILED_RECOVERABLE), False),
+])
+def test_adapter_outcome_requires_an_explicit_terminal_return(output, expected):
+    assert observed_adapter_return(output) is expected
 
 
 def test_compact_result_payload_preserves_task_tracking_fields():

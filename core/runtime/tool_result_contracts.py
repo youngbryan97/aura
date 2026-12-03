@@ -69,6 +69,31 @@ def tool_route_execution_unknown() -> dict[str, Any]:
     }
 
 
+def observed_adapter_return(result: object) -> bool | None:
+    """Read an adapter's terminal response before the executor normalizes it."""
+    from core.runtime.durable_workflow import WorkflowStatus
+    from core.runtime.skill_contract import SkillExecutionResult, SkillStatus
+
+    if isinstance(result, SkillExecutionResult):
+        result = {"status": result.status, "ok": result.ok, "result": result.output}
+    if not isinstance(result, Mapping) or result.get("deferred") is True:
+        return None
+    if tool_requires_reconciliation(result):
+        return None
+
+    declared = result.get("ok")
+    if type(declared) is not bool:
+        return None
+    status = result.get("status")
+    if status is None:
+        return declared
+    if status in (SkillStatus.SUCCESS_VERIFIED, WorkflowStatus.COMPLETED):
+        return True if declared else None
+    if status in (SkillStatus.FAILED_RECOVERABLE, SkillStatus.FAILED_FATAL, WorkflowStatus.FAILED):
+        return False if not declared else None
+    return None
+
+
 def tool_result_is_deferred(result: object) -> bool:
     """Recognize admission deferrals without treating them as executions."""
     if isinstance(result, dict):

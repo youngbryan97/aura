@@ -25,6 +25,7 @@ from pydantic import BaseModel
 
 from core.exceptions import ContainerError
 from core.runtime.errors import record_degradation
+from core.runtime.tool_result_contracts import observed_adapter_return
 
 logger = logging.getLogger("Skills")
 
@@ -357,6 +358,8 @@ class BaseSkill(ABC):
         self,
         params: Any,
         context: dict[str, Any] | None = None,
+        *,
+        record_adapter_return: Callable[[bool | None], None] | None = None,
     ) -> dict[str, Any]:
         """Execute with governance, timeout, error handling, and standardized results.
 
@@ -372,6 +375,7 @@ class BaseSkill(ABC):
         Args:
             params: Raw input (dict or Pydantic model).
             context: Optional execution context.
+            record_adapter_return: Optional observer of the raw implementation return.
 
         Returns:
             Standardized result dict with 'ok', 'skill', 'summary',
@@ -604,6 +608,8 @@ class BaseSkill(ABC):
                 self.name, duration_ms, normalized_result.get("error", "unknown")
             )
 
+        if record_adapter_return is not None:
+            record_adapter_return(observed_adapter_return(result))
         return normalized_result
 
     def _error_result(self, error: str, elapsed: float) -> dict[str, Any]:

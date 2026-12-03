@@ -343,6 +343,15 @@ class SemanticDevelopment(_ReadsSensesInContext):
             return self._observed_count
 
     @_serialized
+    def close_unobserved(self, source_id: str, context_id: str, outcome_name: str) -> bool:
+        """Close a completed opportunity for observation without adding evidence."""
+        slot = (source_id, context_id, outcome_name)
+        pending = self._pending_slots.pop(slot, ())
+        for identity in pending:
+            self.predictions[identity] = replace(self.predictions[identity], status="unobserved")
+        return bool(pending)
+
+    @_serialized
     def observe_usage(self, event: UsageEvent) -> bool:
         """Retain exposure without treating co-use or delivery as a definition."""
         if _contains_sensitive_value(event.to_dict()):

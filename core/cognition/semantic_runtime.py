@@ -1,8 +1,7 @@
 """Live, outcome-grounded intake for the shared semantic-development cycle.
 
-The capability engine owns the execution receipt. This adapter sees only
-pre-execution metadata and the skill's returned status; it cannot treat model
-text, proposed plans, or tool summaries as observed task success.
+This adapter receives pre-execution metadata and the executor's observation
+of the adapter protocol. World-state verification has its own evidence lane.
 """
 
 from __future__ import annotations
@@ -28,7 +27,7 @@ from core.runtime.lockdep import checked_lock
 from core.security.structural_redaction import redact_text
 
 logger = logging.getLogger("Aura.SemanticDevelopment")
-_OUTCOME = "skill_returned_ok"
+_OUTCOME = "skill_terminal_adapter_return"
 _SERVICE: SemanticDevelopment | None = None
 _SERVICE_LOCK = checked_lock("core.cognition.semantic_runtime.singleton")
 _SAVE_EVERY = 16
@@ -159,12 +158,16 @@ def prepare_skill_trial(
     return SkillTrial(source_id, context_id, features, tuple(predicted))
 
 
-def complete_skill_trial(trial: SkillTrial, result: dict[str, Any]) -> None:
-    """Compare commitments to the returned result and retain the observation."""
+def complete_skill_trial(trial: SkillTrial, returned_ok: bool | None) -> None:
+    """Settle predictions about the adapter protocol after a terminal return."""
     service = get_semantic_development()
+    if returned_ok is None:
+        if service.close_unobserved(trial.source_id, trial.context_id, _OUTCOME):
+            service.save()
+        return
     case = SemanticCase(
         trial.source_id, trial.context_id, _OUTCOME,
-        result.get("ok") is True, trial.features,
+        returned_ok, trial.features,
     )
     if not service.observe(case):
         return

@@ -370,7 +370,7 @@ def test_skill_runtime_closes_prediction_and_observation_without_result_leak(tmp
     engine = _engine(tmp_path)
     monkeypatch.setattr(semantic_runtime, "_SERVICE", engine)
     proposal = engine.theorize(CandidateLaw((Predicate("skill", "==", "clock"),),
-                                             "skill_returned_ok"),
+                                             "skill_terminal_adapter_return"),
                               channel="memory", reference="memory:skill")
     prepared = semantic_runtime.prepare_skill_trial(
         "clock", {"timezone": "UTC"}, {"origin": "chat", "effect_scope": "read"})
@@ -381,12 +381,30 @@ def test_skill_runtime_closes_prediction_and_observation_without_result_leak(tmp
     assert engine.predictions[prepared.prediction_ids[0]].status == "pending"
     pre_action = _engine(tmp_path)
     assert pre_action.predictions[prepared.prediction_ids[0]].status == "pending"
-    semantic_runtime.complete_skill_trial(prepared, {"ok": True, "result": "time"})
+    semantic_runtime.complete_skill_trial(prepared, True)
     assert engine.predictions[prepared.prediction_ids[0]].status == "matched"
     assert _engine(tmp_path).predictions[prepared.prediction_ids[0]].status == "matched"
     assert engine.observation_count == 1
     assert engine.cases[next(iter(engine.cases))].features == prepared.features
     assert engine.proposals[proposal].channel == "memory"
+
+
+def test_skill_runtime_does_not_admit_unobserved_or_import_legacy_outcomes(tmp_path, monkeypatch):
+    from core.cognition import semantic_runtime
+
+    engine = _engine(tmp_path)
+    monkeypatch.setattr(semantic_runtime, "_SERVICE", engine)
+    feature = Predicate("skill", "==", "clock")
+    for outcome in ("skill_returned_ok", "skill_terminal_adapter_return"):
+        engine.theorize(CandidateLaw((feature,), outcome), channel="memory", reference="previous")
+    trial = semantic_runtime.prepare_skill_trial("clock", {}, {})
+    assert len(trial.prediction_ids) == 1
+    identity, = trial.prediction_ids
+    semantic_runtime.complete_skill_trial(trial, None)
+    assert engine.observation_count == 0
+    after_restart = _engine(tmp_path)
+    assert after_restart.predictions[identity].status == "unobserved"
+    assert after_restart.predictions[identity].observed_outcome is None
 
 
 def test_skill_runtime_generates_fit_hypotheses_for_future_calls(tmp_path, monkeypatch):
@@ -396,16 +414,16 @@ def test_skill_runtime_generates_fit_hypotheses_for_future_calls(tmp_path, monke
     monkeypatch.setattr(semantic_runtime, "_SERVICE", engine)
     for index in range(31):
         engine.observe(SemanticCase(
-            f"skill:past-{index}", "skill:clock", "skill_returned_ok",
+            f"skill:past-{index}", "skill:clock", "skill_terminal_adapter_return",
             index % 2 == 0, {"skill": "clock" if index % 2 == 0 else "other"}))
     semantic_runtime.complete_skill_trial(
         semantic_runtime.SkillTrial("skill:past-31", "skill:clock",
-                                    {"skill": "other"}, ()), {"ok": False})
+                                    {"skill": "other"}, ()), False)
     assert engine.observation_count == 32
     assert engine.trials
     assert engine.proposals
     later = semantic_runtime.prepare_skill_trial("clock", {}, {})
     assert later.prediction_ids
-    semantic_runtime.complete_skill_trial(later, {"ok": True})
+    semantic_runtime.complete_skill_trial(later, True)
     assert all(engine.predictions[identity].status == "matched"
                for identity in later.prediction_ids)
