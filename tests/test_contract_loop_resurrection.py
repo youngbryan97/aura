@@ -20,27 +20,39 @@ from core.runtime.runtime_pressure import UnifiedRuntimePressure
 
 
 class TestUnifiedRuntimePressure:
-    def test_health_requires_live_current_observations(self, monkeypatch):
-        snapshot = {
-            "qualifies_as_live_pressure": False,
-            "resource_observation_available": True,
-            "accelerator": {},
-            "loop_monitor_running": True,
-            "loop_lag_sample_metadata_available": True,
-            "loop_lag_sample_fresh": True,
-            "red_zones": [],
-        }
-        pressure = UnifiedRuntimePressure()
-        monkeypatch.setattr(pressure, "runtime_pressure_snapshot", lambda: dict(snapshot))
-        assert pressure.observe_health().score is None
-        snapshot["qualifies_as_live_pressure"] = True
+    def test_operational_health_reads_ordinary_host_samples(self, monkeypatch):
+        from dataclasses import replace
+
+        from core.runtime.resource_observation import (
+            HostResourceObserver,
+            SimulatedResourceObserver,
+        )
+        from core.runtime import service_registry
+
+        monitor = SimpleNamespace(get_status=lambda: {
+            "running": True, "alive": True, "sample_fresh": True, "last_lag_s": 0.002,
+        })
+        monkeypatch.setattr(service_registry, "get_runtime_service", lambda _name, default=None: monitor)
+
+        host = HostResourceObserver()
+        controlled = SimulatedResourceObserver(scenario_id="health-check", memory_percent=55.0)
+        thermal, memory, disk = controlled.thermal(), controlled.memory(), controlled.disk("/")
+        monkeypatch.setattr(host, "memory", lambda: replace(memory, provenance=host.provenance))
+        monkeypatch.setattr(host, "thermal", lambda: replace(thermal, provenance=host.provenance))
+        monkeypatch.setattr(host, "disk", lambda _path: replace(disk, provenance=host.provenance))
+        pressure = UnifiedRuntimePressure(observer=host)
+
+        assert UnifiedRuntimePressure(observer=controlled).observe_health().score is None
         assert pressure.observe_health().score == 1.0
-        snapshot["red_zones"] = ["memory_97pct"]
-        assert pressure.observe_health().score == 0.0
-        snapshot["loop_lag_sample_fresh"] = False
+        assert pressure.get_status()["qualifies_as_live_pressure"] is False
+
+        monkeypatch.setattr(host, "thermal", lambda: replace(thermal, available=False, provenance=host.provenance))
         assert pressure.observe_health().score is None
-        snapshot["loop_monitor_running"] = False
-        assert pressure.observe_health().score == 0.0
+        monkeypatch.setattr(host, "memory", lambda: replace(memory, percent=97.0, provenance=host.provenance))
+        health = pressure.observe_health()
+        assert health.score == 0.0
+        assert "memory_97pct" in health.reason
+        assert pressure.get_status()["unavailable_pressure_readings"] == ["thermal_observation_unavailable"]
 
     def test_snapshot_shape_and_nominal_alive(self, monkeypatch):
         pressure = UnifiedRuntimePressure()

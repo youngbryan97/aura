@@ -267,31 +267,32 @@ class UnifiedRuntimePressure:
             observation_available and thermal_available and disk_available
         )
 
-        red_zones = []
-        if loop_lag_s >= _LOOP_LAG_RED_S:
-            red_zones.append(f"loop_lag_{loop_lag_s:.1f}s")
-        # Availability is a current lifecycle/freshness property. A retained
-        # hard-lag incident is reported separately and must not masquerade as a
-        # dead signal source after healthy samples resume; doing so denied all
-        # background model recovery for the full incident hold window.
+        breaches: list[str] = []
+        missing: list[str] = []
         if monitor_running is False:
-            red_zones.append("loop_monitor_unavailable")
+            breaches.append("loop_monitor_unavailable")
         elif loop_sample_metadata_available and not loop_sample_fresh:
-            red_zones.append("loop_lag_observation_stale")
-        if memory_pct >= _MEMORY_RED_PCT:
-            red_zones.append(f"memory_{memory_pct:.0f}pct")
-        if thermal_level >= _THERMAL_RED_LEVEL:
-            red_zones.append(f"thermal_level_{thermal_level}")
-        if not observation_available:
-            red_zones.append("memory_observation_unavailable")
-        if not thermal_available:
-            red_zones.append("thermal_observation_unavailable")
+            missing.append("loop_lag_observation_stale")
+        elif loop_lag_s >= _LOOP_LAG_RED_S:
+            breaches.append(f"loop_lag_{loop_lag_s:.1f}s")
+        if observation_available:
+            if memory_pct >= _MEMORY_RED_PCT:
+                breaches.append(f"memory_{memory_pct:.0f}pct")
+        else:
+            missing.append("memory_observation_unavailable")
+        if thermal_available:
+            if thermal_level >= _THERMAL_RED_LEVEL:
+                breaches.append(f"thermal_level_{thermal_level}")
+        else:
+            missing.append("thermal_observation_unavailable")
         if not disk_available:
-            red_zones.append("disk_observation_unavailable")
+            missing.append("disk_observation_unavailable")
         if accelerator_error:
-            red_zones.append("accelerator_observation_failed")
-        snapshot["red_zones"] = red_zones
-        snapshot["pressure_ok"] = not red_zones
+            missing.append("accelerator_observation_failed")
+        snapshot["observed_pressure_breaches"] = breaches
+        snapshot["unavailable_pressure_readings"] = missing
+        snapshot["red_zones"] = [*breaches, *missing]
+        snapshot["pressure_ok"] = not breaches and not missing
 
         self._last_snapshot = snapshot
         self._last_snapshot_at = time.monotonic()
@@ -310,19 +311,18 @@ class UnifiedRuntimePressure:
 
     def observe_health(self) -> ComponentHealth:
         snapshot = self.runtime_pressure_snapshot()
-        if not snapshot["qualifies_as_live_pressure"]:
+        # Operational health accepts routine host observations. A controlled
+        # pressure proof still requires its dedicated provenance.
+        if not snapshot["host_observed"]:
             return ComponentHealth(None, "current pressure has no live host observation")
-        if not snapshot["resource_observation_available"]:
-            return ComponentHealth(None, "a required host pressure reading is unavailable")
-        if snapshot["accelerator"].get("error"):
-            return ComponentHealth(None, "the accelerator pressure reading failed")
-        if snapshot["loop_monitor_running"] is False:
-            return ComponentHealth(0.0, "the event-loop monitor stopped").at_sample()
-        if (not snapshot["loop_lag_sample_metadata_available"]
+        if snapshot["observed_pressure_breaches"]:
+            return ComponentHealth(0.0, ", ".join(snapshot["observed_pressure_breaches"])).at_sample()
+        if snapshot["unavailable_pressure_readings"]:
+            return ComponentHealth(None, ", ".join(snapshot["unavailable_pressure_readings"]))
+        if (snapshot["loop_monitor_running"] is not True
+                or not snapshot["loop_lag_sample_metadata_available"]
                 or not snapshot["loop_lag_sample_fresh"]):
             return ComponentHealth(None, "the event loop has no current lag reading")
-        if snapshot["red_zones"]:
-            return ComponentHealth(0.0, ", ".join(snapshot["red_zones"])).at_sample()
         return ComponentHealth(1.0, "current host pressure is inside its operating limits").at_sample()
 
 
