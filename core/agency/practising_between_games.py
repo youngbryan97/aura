@@ -216,10 +216,12 @@ def _learn_from_a_better_one(name: str, written: tuple[int, int]) -> dict[str, A
     if not any(kind.steps for kind in family.kinds.values()):
         return None
     rehearsal = _HELD["rehearsal"] = _Rehearsing(_HELD["rehearsal"]).fitted_to(family)
-    # A judge is asked as long a look as her own longer look takes: the two are compared at the same effort.
+    # A judge is asked as long a look as her own longer look takes: the two are compared at the same effort. It is
+    # started once for each core she practises with, so that it answers as many positions at once.
+    cores = _cores_to_practise_with()
     judges, close = judges_her_world_keeps(kept.get("app") or name, dict(rules.start), first=family.the_start().turn,
                                            royal=royal_kinds(family), nodes=LONGER_LOOK_NODES,
-                                           forced_end=A_FORCED_END)
+                                           forced_end=A_FORCED_END, copies=cores)
     if not judges:
         close()
         return None
@@ -228,7 +230,7 @@ def _learn_from_a_better_one(name: str, written: tuple[int, int]) -> dict[str, A
     began = time.monotonic()
     try:
         did = a_round(family, rehearsal, rehearsal.better_one, judges, seed=int(time.time()) % 100_000,
-                      threads=_cores_to_practise_with(), seconds=float(_HELD.get("round_s") or 120.0))
+                      threads=cores, seconds=float(_HELD.get("round_s") or 120.0))
     finally:
         close()
     if _PLAYING:

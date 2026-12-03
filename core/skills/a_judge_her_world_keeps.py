@@ -329,11 +329,15 @@ class AJudge:
 
 
 def judges_her_world_keeps(app: str, start: dict, *, first: int, royal: Collection[str], nodes: int,
-                           forced_end: float) -> tuple[dict[str, Callable[[Any], float | None]], Callable[[], None]]:
+                           forced_end: float, copies: int = 1,
+                           ) -> tuple[dict[str, Callable[[Any], float | None]], Callable[[], None]]:
     """Every judge the app keeps that answers its greeting and lines up with her start, each as a way to ask it about a
     position of hers: what the position is worth to the side to move, in the judge's units, ``forced_end`` (turned to
     the side it favours) where it sees the end forced, None where it cannot say. Each judge is named by its program and
-    how many positions it looks at, for a judge looking longer is another judge. With them, what closes them all."""
+    how many positions it looks at, for a judge looking longer is another judge. With them, what closes them all.
+
+    Each program is started ``copies`` times, and each ask takes a copy no other ask holds and gives it back, so that
+    as many asks as there are copies can be answered at once from as many threads."""
     judges: dict[str, Callable[[Any], float | None]] = {}
     opened: list[AJudge] = []
     for program in programs_an_app_keeps(app):
@@ -346,13 +350,21 @@ def judges_her_world_keeps(app: str, start: dict, *, first: int, royal: Collecti
             logger.info("%s keeps %s, whose start does not line up with hers", app, program.name)
             judge.close()
             continue
-        opened.append(judge)
+        free: queue.Queue = queue.Queue()
+        for copy in [judge, *(AJudge.started(program) for _ in range(max(1, int(copies)) - 1))]:
+            if copy is not None:
+                opened.append(copy)
+                free.put(copy)
 
-        def ask(place: Any, judge: AJudge = judge, notation: Notation = notation) -> float | None:
+        def ask(place: Any, free: queue.Queue = free, notation: Notation = notation) -> float | None:
             written = notation.written(place)
             if written is None:
                 return None
-            said = judge.asked(written, nodes)
+            judge = free.get()
+            try:
+                said = judge.asked(written, nodes)
+            finally:
+                free.put(judge)
             if said.forced_in is not None:
                 # Forced in nought or fewer moves is forced against the side to move.
                 return forced_end if said.forced_in > 0 else -forced_end

@@ -6,11 +6,19 @@ import os
 import stat
 import sys
 import textwrap
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 
-from core.skills.a_judge_her_world_keeps import AJudge, Notation, Said, programs_an_app_keeps
+from core.skills.a_judge_her_world_keeps import (
+    AJudge,
+    Notation,
+    Said,
+    judges_her_world_keeps,
+    programs_an_app_keeps,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -125,3 +133,35 @@ def test_a_program_that_does_not_answer_the_greeting_is_not_kept(tmp_path: Path)
     finally:
         module.GREETED_WITHIN_S = saved
     assert os.access(silent, os.X_OK)
+
+
+def test_a_judge_started_more_than_once_answers_as_many_asks_at_once(program: Path, monkeypatch):
+    """Three asks from three threads are each answered by a copy no other ask holds, all three at the same time, and
+    each gets its own position's answer."""
+    import core.skills.a_judge_her_world_keeps as module
+
+    monkeypatch.setattr(module, "programs_an_app_keeps", lambda app: [program])
+    together, held, guard = threading.Barrier(3, timeout=20), set(), threading.Lock()
+    asked = AJudge.asked
+
+    def asked_together(self, written, nodes):
+        with guard:
+            assert id(self) not in held
+            held.add(id(self))
+        try:
+            together.wait()
+            return asked(self, written, nodes)
+        finally:
+            with guard:
+                held.discard(id(self))
+
+    monkeypatch.setattr(AJudge, "asked", asked_together)
+    judges, close = judges_her_world_keeps("anything", HER_START, first=0, royal={"d"}, nodes=1000, forced_end=1e4,
+                                           copies=3)
+    try:
+        (ask,) = judges.values()
+        places = [([(0, 0, 0, "a"), (0, 3, 0, "d"), (3, 3, 1, "d")], turn, [], None, 3) for turn in (0, 1, 0)]
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            assert list(pool.map(ask, places)) == [100.0, -100.0, 100.0]
+    finally:
+        close()

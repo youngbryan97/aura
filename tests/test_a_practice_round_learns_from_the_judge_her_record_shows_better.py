@@ -114,6 +114,26 @@ def test_a_judge_her_record_shows_better_teaches_her(practice):
     assert set(better.taught.slow) <= set(practice.longer_said)
 
 
+def test_a_rounds_games_are_shared_among_her_threads_as_one_rounds(practice, monkeypatch):
+    """Played in parts at once, each part with a seed of its own, and every game numbered once."""
+    import threading
+
+    calls: list[tuple[int, int]] = []
+    lock = threading.Lock()
+    playing = practice.self_play
+
+    def in_parts(description, begin, a, b, games, nodes, **options):
+        with lock:
+            calls.append((games, options["seed"]))
+            return playing(description, begin, a, b, games, nodes, **options)
+
+    monkeypatch.setattr(practice, "self_play", in_parts)
+    better, rehearsal = ABetterOne(), _Rehearsal()
+    did = a_round(CHESS, rehearsal, better, {"outside": _judge(practice, 0.05)}, seed=4, threads=3)
+    assert sorted(games for games, _ in calls) == [2, 3, 3] and len({seed for _, seed in calls}) == 3
+    assert sorted(better.learning.record.ended) == list(range(board.GAMES_A_ROUND)) and did["positions"] == 12 * 8
+
+
 def test_a_judge_no_better_than_her_teaches_her_nothing_and_her_longer_look_teaches(practice, monkeypatch):
     """Her longer look is the better one here, and teaches as an outside judge would: what it said of each quiet
     position, for the side to move. Her rehearsal learns from it too, but from fewer positions and narrower layers."""
