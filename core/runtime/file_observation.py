@@ -16,6 +16,10 @@ class FileObservation:
     sha256: str
     prefix: bytes
     suffix: bytes
+    version: tuple[int, int, int, int, int]
+
+    def matches_current_version(self, path: Path) -> bool:
+        return _version(path.stat(follow_symlinks=False)) == self.version
 
 
 def _version(info: os.stat_result) -> tuple[int, int, int, int, int]:
@@ -50,7 +54,11 @@ def observe_regular_file(
             if consume is not None:
                 consume(chunk)
         version = _version(original)
+        try:
+            named_version = _version(path.stat(follow_symlinks=False))
+        except FileNotFoundError as exc:
+            raise OSError("file disappeared during the observation") from exc
         if (total != size or _version(os.fstat(handle.fileno())) != version
-                or _version(path.stat(follow_symlinks=False)) != version):
+                or named_version != version):
             raise OSError("file changed during the observation")
-    return FileObservation(total, digest.hexdigest(), prefix, suffix)
+    return FileObservation(total, digest.hexdigest(), prefix, suffix, version)

@@ -17,9 +17,10 @@ import shutil
 import tempfile
 import threading
 import time
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, BinaryIO, Callable, Dict, Iterator, List, Optional, Tuple
 
 from core.container import ServiceContainer
 from core.governance_context import local_internal_governed_scope
@@ -28,6 +29,7 @@ from core.runtime.errors import record_degradation
 from core.runtime.file_observation import FileObservation, observe_regular_file
 from core.runtime.file_write_gateway import get_file_write_gateway
 from core.runtime.subprocess_gateway import get_subprocess_gateway
+from core.runtime.task_ownership import drain_owned_awaitable
 
 logger = logging.getLogger("Aura.FileBroker")
 
@@ -35,6 +37,7 @@ logger = logging.getLogger("Aura.FileBroker")
 # directory into memory.
 _MAX_READ_BYTES = 32 * 1024 * 1024      # 32 MB text/binary read + hash ceiling
 _MAX_LIST_ENTRIES = 5000
+_MAX_ROLLBACK_BYTES = _MAX_READ_BYTES
 
 # Filesystem errors raised by pathlib/shutil AND the governed gateway
 # (RuntimeError / policy exceptions) — the write methods previously caught only
@@ -48,7 +51,9 @@ class FileOperation:
     operation: str       # "create", "move", "copy", "delete", "write"
     source: str
     destination: str = ""
-    backup_path: str = ""  # for rollback
+    backup: BinaryIO | None = None
+    replaced: FileObservation | None = None
+    published: FileObservation | None = None
     timestamp: float = field(default_factory=lambda: time.time())
 
 
@@ -75,6 +80,7 @@ class SandboxedFileBroker:
     def __init__(self) -> None:
         self._operations: List[FileOperation] = []
         self._max_operations = 200
+        self._rollback_bytes = 0
         self._expanded_roots: List[Path] = []
         self._started = False
         self._read_health = ComponentHealth(None, "no complete broker file read has been observed yet")
@@ -147,8 +153,33 @@ class SandboxedFileBroker:
     def _record_op(self, op: FileOperation) -> None:
         with self._lock:
             self._operations.append(op)
-            if len(self._operations) > self._max_operations:
-                self._operations = self._operations[-self._max_operations:]
+            if op.replaced is not None:
+                self._rollback_bytes += op.replaced.size
+            while len(self._operations) > self._max_operations or self._rollback_bytes > _MAX_ROLLBACK_BYTES:
+                self._release_backup(self._operations.pop(0))
+
+    def _release_backup(self, op: FileOperation) -> None:
+        if op.backup is not None and op.replaced is not None:
+            self._rollback_bytes -= op.replaced.size
+            op.backup.close()
+
+    async def _mutate(
+        self, operation: str, apply: Callable[[], Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        def run() -> Dict[str, Any]:
+            with self._lock:
+                try:
+                    return apply()
+                except _FS_ERRORS as exc:
+                    return {"success": False, "error": str(exc)}
+
+        drained = await drain_owned_awaitable(
+            asyncio.to_thread(run), name=operation, owner="file_broker",
+        )
+        result = drained.task.result()
+        if drained.cancellation is not None:
+            raise drained.cancellation
+        return result
 
     # ------------------------------------------------------------------
     # Core operations
@@ -173,69 +204,82 @@ class SandboxedFileBroker:
         except _FS_ERRORS as e:
             return {"success": False, "error": str(e)}
 
-    def _backup_for_overwrite(self, p: Path) -> str:
-        """Snapshot an existing file before overwrite so rollback can restore
-        it (an in-place overwrite previously lost the original irretrievably)."""
-        try:
-            if not p.exists():
-                return ""
-            fd, tmp = tempfile.mkstemp(prefix="aura_fbbak_", suffix=p.suffix)
-            os.close(fd)
-            shutil.copy2(str(p), tmp)
-            return tmp
-        except (OSError, shutil.Error):
-            return ""
-
     async def write_file(self, path: str, content: str, overwrite: bool = False) -> Dict[str, Any]:
-        """Write content to a file atomically."""
-        p = self._resolve_allowed(Path(path).expanduser())
-        if p is None:
-            return {"success": False, "error": f"Path not in allowlist: {path}"}
-
-        encoded = content.encode("utf-8")
-        if len(encoded) > _MAX_READ_BYTES:
-            return {"success": False, "error": f"Content exceeds write limit ({len(encoded)} bytes)"}
-        backup_path = ""
-        with self._lock:
-            if p.exists() and not overwrite:
-                p = self._version_path(p)
-            elif overwrite:
-                backup_path = await asyncio.to_thread(self._backup_for_overwrite, p)
-
-        try:
-            await get_file_write_gateway().write_text_async(
-                p, content, encoding="utf-8", source="file_broker.write_file",
-            )
-            file_hash = hashlib.sha256(encoded).hexdigest()
-            self._record_op(FileOperation("write", str(p), backup_path=backup_path))
-            return {"success": True, "path": str(p), "size": len(encoded), "hash": file_hash}
-        except _FS_ERRORS as e:
-            return {"success": False, "error": str(e)}
+        """Write UTF-8 text through the same publication path as other bytes."""
+        return await self._write(path, content.encode("utf-8"), overwrite, source="file_broker.write_file")
 
     async def write_bytes(self, path: str, data: bytes, overwrite: bool = False) -> Dict[str, Any]:
-        """Write binary data to a file."""
-        p = self._resolve_allowed(Path(path).expanduser())
-        if p is None:
+        """Publish bytes and return the observed version."""
+        return await self._write(path, data, overwrite, source="file_broker.write_bytes")
+
+    async def _write(self, path: str, data: bytes, overwrite: bool, *, source: str) -> Dict[str, Any]:
+        target = self._resolve_allowed(Path(path).expanduser())
+        if target is None:
             return {"success": False, "error": f"Path not in allowlist: {path}"}
         if len(data) > _MAX_READ_BYTES:
             return {"success": False, "error": f"Content exceeds write limit ({len(data)} bytes)"}
+        payload = bytes(data)
+        return await self._mutate(source, lambda: self._publish(target, payload, overwrite, source=source))
 
-        backup_path = ""
-        with self._lock:
-            if p.exists() and not overwrite:
-                p = self._version_path(p)
-            elif overwrite:
-                backup_path = await asyncio.to_thread(self._backup_for_overwrite, p)
-
+    def _publish(self, target: Path, payload: bytes, overwrite: bool, *, source: str) -> Dict[str, Any]:
+        gateway = get_file_write_gateway()
+        backup: BinaryIO | None = None
+        replaced = None
         try:
-            await get_file_write_gateway().write_bytes_async(
-                p, data, source="file_broker.write_bytes",
-            )
-            file_hash = hashlib.sha256(data).hexdigest()
-            self._record_op(FileOperation("write", str(p), backup_path=backup_path))
-            return {"success": True, "path": str(p), "size": len(data), "hash": file_hash}
-        except _FS_ERRORS as e:
-            return {"success": False, "error": str(e)}
+            if overwrite:
+                backup = tempfile.TemporaryFile(mode="w+b")
+                try:
+                    replaced = observe_regular_file(
+                        target, max_bytes=min(_MAX_READ_BYTES, _MAX_ROLLBACK_BYTES), consume=backup.write,
+                    )
+                except FileNotFoundError:
+                    # An overwrite with no previous version uses no-clobber publication.
+                    pass
+
+            if replaced is not None:
+                if not replaced.matches_current_version(target):
+                    raise OSError("original changed before overwrite")
+                gateway.write_bytes(target, payload, source=source)
+            elif overwrite:
+                if not gateway.write_bytes_if_absent(target, payload, source=source):
+                    raise FileExistsError("another writer published the file before this write")
+            else:
+                target = self._publish_new_version(target, payload, source=source)
+
+            observed = self._observe_written_bytes(target, payload)
+            self._record_op(FileOperation(
+                "write", str(target), backup=backup if replaced is not None else None,
+                replaced=replaced, published=observed,
+            ))
+            if replaced is not None:
+                backup = None  # The journal owns this snapshot now.
+            return {"success": True, "path": str(target), "size": observed.size, "hash": observed.sha256}
+        finally:
+            if backup is not None:
+                backup.close()
+
+    def _observe_written_bytes(self, path: Path, payload: bytes) -> FileObservation:
+        observed = observe_regular_file(path, max_bytes=len(payload))
+        if observed.size != len(payload) or observed.sha256 != hashlib.sha256(payload).hexdigest():
+            raise OSError("published file differs from the requested bytes")
+        return observed
+
+    def _publish_new_version(self, target: Path, payload: bytes, *, source: str) -> Path:
+        gateway = get_file_write_gateway()
+        for candidate in self._version_candidates(target):
+            if gateway.write_bytes_if_absent(candidate, payload, source=source):
+                return candidate
+        raise FileExistsError("all version names were taken during publication")
+
+    @staticmethod
+    def _version_candidates(target: Path) -> Iterator[Path]:
+        if not os.path.lexists(target):
+            yield target
+        for version in range(2, 100):
+            candidate = target.with_name(f"{target.stem}_v{version}{target.suffix}")
+            if not os.path.lexists(candidate):
+                yield candidate
+        yield target.with_name(f"{target.stem}_{uuid.uuid4().hex}{target.suffix}")
 
     async def move_file(self, source: str, destination: str) -> Dict[str, Any]:
         """Move a file, with rollback support. BOTH ends must be allowlisted."""
@@ -403,23 +447,16 @@ class SandboxedFileBroker:
 
     async def rollback_last(self) -> Dict[str, Any]:
         """Undo the last file operation."""
-        with self._lock:
+        def rollback() -> Dict[str, Any]:
             if not self._operations:
                 return {"success": False, "error": "No operations to rollback"}
             op = self._operations[-1]
+            result = self._apply_rollback(op)
+            if result.get("success"):
+                self._release_backup(self._operations.pop())
+            return result
 
-        try:
-            result = await asyncio.to_thread(self._apply_rollback, op)
-        except _FS_ERRORS as e:
-            result = {"success": False, "error": str(e)}
-
-        # Only consume the journal entry when the inverse actually succeeded —
-        # a failed inverse must not silently discard the record.
-        if result.get("success"):
-            with self._lock:
-                if self._operations and self._operations[-1] is op:
-                    self._operations.pop()
-        return result
+        return await self._mutate("file_broker.rollback_last", rollback)
 
     def _apply_rollback(self, op: FileOperation) -> Dict[str, Any]:
         if op.operation == "move":
@@ -444,16 +481,28 @@ class SandboxedFileBroker:
             return {"success": False, "error": "folder missing"}
         if op.operation == "write":
             target = Path(op.source)
-            # If this write overwrote an existing file, restore the original
-            # from the backup instead of deleting (which lost the prior content).
-            if op.backup_path and Path(op.backup_path).exists():
-                shutil.copy2(op.backup_path, str(target))
-                Path(op.backup_path).unlink(missing_ok=True)
-                return {"success": True, "rolled_back": f"restored original {target}"}
-            if target.exists():
-                os.remove(target)
+            if self._resolve_allowed(target) != target:
+                return {"success": False, "error": "write target is no longer in the allowlist"}
+            if op.published is None or not op.published.matches_current_version(target):
+                return {"success": False, "error": "write target changed after publication"}
+            if op.backup is None or op.replaced is None:
+                target.unlink()
                 return {"success": True, "rolled_back": f"removed {target}"}
-            return {"success": False, "error": "write target missing"}
+
+            op.backup.seek(0)
+            original = op.backup.read(op.replaced.size + 1)
+            if len(original) != op.replaced.size or hashlib.sha256(original).hexdigest() != op.replaced.sha256:
+                raise OSError("rollback snapshot does not match the original version")
+            if not op.published.matches_current_version(target):
+                raise OSError("write target changed while preparing the restore")
+            get_file_write_gateway().write_bytes(target, original, source="file_broker.rollback_last")
+            restored = self._observe_written_bytes(target, original)
+            for previous in reversed(self._operations[:-1]):
+                if previous.operation == "write" and previous.source == op.source:
+                    if previous.published == op.replaced:
+                        previous.published = restored
+                    break
+            return {"success": True, "rolled_back": f"restored original {target}"}
         return {"success": False, "error": f"Cannot rollback {op.operation}"}
 
     # ------------------------------------------------------------------
@@ -474,6 +523,7 @@ class SandboxedFileBroker:
     def get_status(self) -> Dict[str, Any]:
         return {
             "operations": len(self._operations),
+            "rollback_bytes": self._rollback_bytes,
             "allowed_roots": [str(r) for r in self._expanded_roots],
         }
 

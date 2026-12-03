@@ -63,6 +63,17 @@ class FakeFileWriteGateway:
             {"path": target, "payload": bytes(payload), "source": source}
         )
 
+    def write_bytes_if_absent(self, path, payload, *, source="unknown") -> bool:
+        target = Path(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with target.open("xb") as output:
+                output.write(payload)
+        except FileExistsError:
+            return False
+        self.byte_writes.append({"path": target, "payload": bytes(payload), "source": source})
+        return True
+
     # Async lane delegators: production code now calls *_async; fakes
     # must mirror the gateway surface or every governed write breaks.
     async def write_text_async(self, *args, **kwargs):
@@ -156,23 +167,21 @@ async def test_web_asset_download_uses_network_and_file_gateways(monkeypatch, tm
 
 
 @pytest.mark.asyncio
-async def test_file_broker_write_uses_file_gateway(monkeypatch) -> None:
+async def test_file_broker_write_uses_file_gateway(monkeypatch, tmp_path) -> None:
     from core.capabilities import file_broker as module
 
     writer = FakeFileWriteGateway()
     monkeypatch.setattr(module, "get_file_write_gateway", lambda: writer)
     broker = SandboxedFileBroker()
-    await broker.start()
-    target = Path(tempfile.gettempdir()) / "aura_gateway_test" / "note.txt"
+    broker._expanded_roots = [tmp_path]
+    target = tmp_path / "note.txt"
 
-    try:
-        result = await broker.write_file(str(target), "hello")
-    finally:
-        ServiceContainer.clear()
+    result = await broker.write_file(str(target), "hello")
 
     assert result["success"] is True
-    assert writer.text_writes[0]["source"] == "file_broker.write_file"
-    assert writer.text_writes[0]["text"] == "hello"
+    assert writer.byte_writes == [{
+        "path": target.resolve(), "source": "file_broker.write_file", "payload": b"hello",
+    }]
 
 
 @pytest.mark.asyncio
