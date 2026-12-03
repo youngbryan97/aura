@@ -137,8 +137,27 @@ def test_physical_perception_follows_meaning_across_paraphrases(message: str) ->
         pytest.skip("sentence-transformers unavailable; sight falls back to the lexical rules")
     assert warm_semantic_routing() is True
     intent = classify(message)
-    assert intent.kind == "look", (message, intent.reason)
+    assert intent.kind == "suggested_look", (message, intent.reason)
+    assert not intent.wants_camera
     assert intent.question == message
+
+
+@pytest.mark.asyncio
+async def test_a_source_suggestion_cannot_authorize_capture(monkeypatch):
+    from types import SimpleNamespace
+
+    from interface.routes.chat_preflight_senses import _run_chat_preflight_sight_how_many
+
+    monkeypatch.setattr("core.cognition.evidence_relevance.wants_evidence", lambda *_args: True)
+
+    async def forbidden(*_args, **_kwargs):
+        pytest.fail("a source recommendation opened the camera")
+
+    monkeypatch.setattr("core.senses.sight.look", forbidden)
+    prompt = "Do you feel any different from usual?"
+    body = SimpleNamespace(message=prompt)
+    assert await _run_chat_preflight_sight_how_many(prompt, None, body) is None
+    assert body.message == prompt
 
 
 # ── operating the camera ─────────────────────────────────────────────────

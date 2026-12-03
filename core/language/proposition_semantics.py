@@ -49,8 +49,24 @@ class PropositionEvidence:
         return asdict(self)
 
 
+def _effect_target(predicate: Any) -> tuple[Any, str] | None:
+    direct = next((child for child in predicate.children if child.dep_ in {"dobj", "nsubjpass"}), None)
+    if direct is not None:
+        return direct, ""
+    for preposition in predicate.children:
+        if preposition.dep_ == "prep":
+            target = next((child for child in preposition.children if child.dep_ == "pobj"), None)
+            if target is not None:
+                return target, preposition.lemma_
+    return None
+
+
+def _effect_possessors(target: Any) -> tuple[str, ...]:
+    return tuple(child.lemma_.casefold() for child in target.children if child.dep_ == "poss")
+
+
 def reports_effect_absent(text: str, effect: str) -> PropositionEvidence | None:
-    """Prove a scoped denial of the effect described by a transitive event.
+    """Prove a scoped denial of an event with a bound grammatical target.
 
     The event fixes the affected entity and predicate. A completed assertion
     about that entity whose relation cannot be equated to the expected event
@@ -67,9 +83,11 @@ def reports_effect_absent(text: str, effect: str) -> PropositionEvidence | None:
     if len(sentences) != 1:
         return None
     expected = sentences[0].root
-    target = next((child for child in expected.children if child.dep_ == "dobj"), None)
-    if expected.pos_ != "VERB" or target is None:
+    expected_target = _effect_target(expected)
+    if expected.pos_ != "VERB" or expected_target is None:
         return None
+    target, relation = expected_target
+    expected_subject = next((child for child in expected.children if child.dep_ == "nsubj"), None)
     denial = None
     for predicate in response:
         if predicate.pos_ != "VERB" or predicate.dep_ not in {"ROOT", "conj"}:
@@ -80,6 +98,15 @@ def reports_effect_absent(text: str, effect: str) -> PropositionEvidence | None:
         if head.dep_ != "ROOT":
             continue
         children = tuple(predicate.children)
+        if expected_subject is not None:
+            subject = next((child for child in children if child.dep_ == "nsubj"), None)
+            if subject is None or subject.lemma_.casefold() != expected_subject.lemma_.casefold():
+                continue
+        if any(child.dep_ == "mark" for child in children) or sum(
+            token.text.count('"') + token.text.count("“") + token.text.count("”")
+            for token in predicate.doc[predicate.sent.start:predicate.i]
+        ) % 2:
+            continue
         auxiliaries = tuple(child for child in children if child.pos_ == "AUX")
         if any(aux.tag_ == "MD" for aux in auxiliaries):
             continue
@@ -87,13 +114,18 @@ def reports_effect_absent(text: str, effect: str) -> PropositionEvidence | None:
             continue
         negative = any(token.dep_ == "neg" or (token.dep_ == "advmod" and "Neg" in token.morph.get("Polarity"))
                        for token in children)
-        affected = next((child for child in children if child.dep_ in {"dobj", "nsubjpass"}), None)
+        operand = _effect_target(predicate)
         same_action = predicate.lemma_ == expected.lemma_
-        if affected is None:
+        if operand is None:
             if same_action and not negative:
                 return None
             continue
-        names_target = affected.lemma_.casefold() == target.lemma_.casefold()
+        affected, observed_relation = operand
+        names_target = (
+            affected.lemma_.casefold() == target.lemma_.casefold()
+            and observed_relation == relation
+            and _effect_possessors(affected) == _effect_possessors(target)
+        )
         could_refer = affected.pos_ == "PRON" and "3" in affected.morph.get("Person")
         if not (names_target or could_refer):
             continue

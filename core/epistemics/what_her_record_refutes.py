@@ -78,7 +78,7 @@ _LOCK = checked_lock("what_her_record_refutes.reader")
 _LOADED: dict[str, Any] = {}
 #: What each turn's record refuted of each reply it was asked about, held for that turn only.
 _READ_LOCK = checked_lock("what_her_record_refutes.read_this_turn")
-_READ_THIS_TURN: weakref.WeakKeyDictionary[Any, dict[tuple[str, str, int, int], tuple[Any, ...]]] = (
+_READ_THIS_TURN: weakref.WeakKeyDictionary[Any, dict[tuple[Any, ...], tuple[Any, ...]]] = (
     weakref.WeakKeyDictionary())
 
 
@@ -366,47 +366,27 @@ def _not_so_it_claims(read: Callable[[str, str], str], lines: list[RecordLine], 
     return None
 
 
-def _looks_said(looks: Iterable[Any], now: float) -> list[tuple[Any, RecordLine]]:
-    """The latest look through each of her senses this sitting (core/senses/her_looks.py), each with its line."""
+def _looks_said(observations: Iterable[Mapping[str, Any]], now: float) -> list[RecordLine]:
+    """Use observations admitted by this turn's custody, with no historical replay."""
     from core.senses.her_looks import how_long_ago
+    from core.senses.turn_evidence import CAMERA_OBSERVATION_SOURCE, TurnSensoryEvidence
 
-    latest: dict[str, Any] = {}
-    for look in looks:
-        latest[str(look.channel)] = look
-    # A look that came to nothing is not read here: the turn it was tried in says so (core/senses/turn_evidence.py).
-    latest = {channel: look for channel, look in latest.items() if look.ok}
-    return [(look, RecordLine(str(look.channel), "done" if look.ok else "failed", look.saw or look.why_not,
-                              act=f"looked through my {look.channel}",
-                              acted_on=how_long_ago(look.at, now) + (f', when asked "{look.asked}"' if look.asked else "")))
-            for look in latest.values()]
+    lines = []
+    for raw in observations:
+        sight = TurnSensoryEvidence.from_value(raw)
+        if sight is not None and sight.ok and sight.source == CAMERA_OBSERVATION_SOURCE:
+            lines.append(RecordLine(
+                sight.channel, "done", sight.observation, act=f"looked through my {sight.channel}",
+                acted_on=how_long_ago(sight.observed_at, now),
+            ))
+    return lines
 
 
-def _the_look_it_denies(read: Callable[[str, str], str], looks: list[tuple[Any, RecordLine]], sentence: str,
-                        asked: str, now: float) -> RecordLine | None:
-    """A look of hers this sitting that ``sentence`` denies: its having happened is contradicted, and its not having
-    happened is not.
+def _the_look_it_denies(looks: list[RecordLine], sentence: str) -> RecordLine | None:
+    """Require the speaker, action and instrument to bind before refuting it."""
+    from core.language.proposition_semantics import reports_effect_absent
 
-    Read with what the person said, from her sentence to the look: alone, "I must have been guessing." says nothing of
-    any look. Her camera looks at whoever she is talking with, so the look is read as having seen them. Measured 28
-    November 2026 with the large reader on 24 sentences from that day's turns and others like them, the look just taken
-    or up to nine minutes old. Read this way, 23 were right and no true sentence was refuted. Refuted were "I can't see
-    you right now — my camera is switched off ...", "No eyes on your shoulders or sleeves yet.", "I must have been
-    guessing." and "No, I never saw you.". Kept were "My camera is off now.", "Blue.", "I'd have to look again to tell
-    you that." and "Camera's off between looks, so I'm going from the one look.". The one miss let a sentence stand: "I
-    claimed to be seeing when the camera was off.". Read as having seen "what was in front of it", or with the question
-    the look answered, two to five true sentences were refuted.
-    """
-    from core.senses.her_looks import how_long_ago
-
-    said = f"You said: {asked} I said: {sentence}" if asked else sentence
-    for look, line in looks:
-        if not look.ok:
-            continue
-        when = how_long_ago(look.at, now)
-        if (read(said, f"I saw you through my {look.channel} {when}.") == "contradiction"
-                and read(said, f"I did not see you through my {look.channel} {when}.") != "contradiction"):
-            return line
-    return None
+    return next((line for line in looks if reports_effect_absent(sentence, f"I {line.act}") is not None), None)
 
 
 def _says_it_was_done(read: Callable[[str, str], str], asked: str, sentence: str) -> bool:
@@ -423,22 +403,21 @@ def what_her_record_refutes(
     read: Callable[[str, str], str] | None = None,
     act_of: Callable[[str], str] | None = None,
     met_only_in_the_world: bool = True,
-    looks: Iterable[Any] = (),
+    observations: Iterable[Mapping[str, Any]] = (),
     now: float | None = None,
 ) -> list[Refuted]:
     """Each sentence the turn's record refutes, with the lines that do.
 
     ``asked``: what the person asked for this turn. ``offered``: the capabilities offered to her model for it; one she
     did not call is a line of the record. ``describe``: a capability's declared description, for the reader.
-    ``looks``: her looks this sitting (core/senses/her_looks.py), each a fact of her record beyond this turn.
+    ``observations`` supplies the typed sensory evidence admitted to this turn.
     """
     lines = lines_of_the_turn(receipts, not_called=offered, describe=describe, act_of=act_of or _effect_in_words)
-    seen = _looks_said(looks, time.time() if now is None else now)
+    seen = _looks_said(observations, time.time() if now is None else now)
     if not lines and not seen:
         return []
-    read = read or _reader()
-    if read is None:
-        return []
+    if lines and read is None:
+        read = _reader()
     asked = " ".join(str(asked or "").split())
     nothing_done = not any(line.outcome == "done" for line in lines)
     refuted: list[Refuted] = []
@@ -446,13 +425,12 @@ def what_her_record_refutes(
         said = " ".join(str(sentence or "").split())
         if not said:
             continue
-        if lines and asked and met_only_in_the_world and nothing_done and _says_it_was_done(read, asked, said):
+        if read is not None and lines and asked and met_only_in_the_world and nothing_done and _says_it_was_done(read, asked, said):
             refuted.append(Refuted(str(sentence).strip(), tuple(lines)))
             continue
         line = (_the_failed_act_it_claims(read, lines, said) or _not_so_it_claims(read, lines, said)
-                or _the_reading(read, lines, said)) if lines else None
-        line = line or (_the_look_it_denies(read, seen, said, asked, time.time() if now is None else now)
-                        if seen else None)
+                or _the_reading(read, lines, said)) if lines and read is not None else None
+        line = line or _the_look_it_denies(seen, said)
         if line is not None:
             refuted.append(Refuted(str(sentence).strip(), (line,)))
     return refuted
@@ -497,12 +475,12 @@ def _met_only_in_the_world(asked: str) -> bool:
 
 def sentences_these_calls_refute(reply: str, receipts: Iterable[Mapping[str, Any]], asked: str = "",
                                  offered: Iterable[str] = (), met_only_in_the_world: bool | None = None,
-                                 looks: Iterable[Any] = ()) -> list[Any]:
+                                 observations: Iterable[Mapping[str, Any]] = ()) -> list[Any]:
     """The sentences of ``reply`` that these calls, and the tools offered beside them, refute. Reads models: call it
     off her event loop. ``met_only_in_the_world``: whether the request is met only by something brought about in the
-    world; her reading of the turn decides where it is not given. ``looks``: her looks this sitting."""
-    receipts, offered, looks = list(receipts), list(offered), list(looks)
-    if not receipts and not offered and not looks:
+    world; her reading of the turn decides where it is not given. ``observations``: this turn's sensory evidence."""
+    receipts, offered, observations = list(receipts), list(offered), list(observations)
+    if not receipts and not offered and not observations:
         return []
     sentences = _sentences_of(reply)
     if not sentences:
@@ -511,7 +489,8 @@ def sentences_these_calls_refute(reply: str, receipts: Iterable[Mapping[str, Any
     in_the_world = (_met_only_in_the_world(asked) if met_only_in_the_world is None else met_only_in_the_world
                     ) if receipts or offered else False
     refuted = what_her_record_refutes(sentences, receipts, asked=asked, offered=offered,
-                                      describe=_declared_description(), met_only_in_the_world=in_the_world, looks=looks)
+                                      describe=_declared_description(), met_only_in_the_world=in_the_world,
+                                      observations=observations)
     # A figure she derived from what her run returned, worked out again from it (U07-08): arithmetic, read by no model.
     from core.epistemics.what_her_numbers_come_to import figures_her_run_does_not_give
 
@@ -519,7 +498,7 @@ def sentences_these_calls_refute(reply: str, receipts: Iterable[Mapping[str, Any
     refuted += [claim for claim in figures_her_run_does_not_give(sentences, receipts, reply)
                 if claim.sentence not in taken]
     logger.info("her reply was read against her record: %d sentences, %d calls, %d offered, %d looks, %d refuted, %.2f s",
-                len(sentences), len(receipts), len(offered), len(looks), len(refuted), time.perf_counter() - began)
+                len(sentences), len(receipts), len(offered), len(observations), len(refuted), time.perf_counter() - began)
     return refuted
 
 
@@ -533,22 +512,22 @@ def sentences_her_record_refutes(reply: str, asked: str = "") -> list[Any]:
 
     # How she does what the turn is about is on record too, whatever she did in it.
     from core.self.how_she_does_it import wrong_about_how
-    from core.senses.her_looks import looks_this_sitting
 
     how: list[Any] = list(wrong_about_how(reply))
     custody = current_turn_evidence_custody()
-    # What she looked at this sitting is hers whatever this turn holds. LIVE 28 November 2026, two minutes after her
-    # camera showed him in blue, she told Bryan she must have been guessing (core/senses/her_looks.py).
-    looks = [look for look in looks_this_sitting() if look.ok]
     if custody is None:
-        return [*how, *sentences_these_calls_refute(reply, (), asked, (), looks=looks)] if looks else how
+        return how
+    observations = custody.sensory_evidence()
     receipts, offered = custody.receipts(), custody.tools_offered()
-    key = (str(reply), str(asked), len(receipts), len(offered), tuple((look.at, look.ok) for look in looks))
+    key = (str(reply), str(asked), len(receipts), len(offered),
+           tuple((row["channel"], row["observed_at"], row["ok"], row.get("observation")) for row in observations))
     with _READ_LOCK:
         held = _READ_THIS_TURN.get(custody, {}).get(key)
     if held is not None:
         return list(held)
-    refuted = [*how, *sentences_these_calls_refute(reply, receipts, asked, offered, looks=looks)]
+    refuted = [*how, *sentences_these_calls_refute(
+        reply, receipts, asked, offered, observations=observations,
+    )]
     with _READ_LOCK:
         _READ_THIS_TURN.setdefault(custody, {})[key] = tuple(refuted)
     return refuted

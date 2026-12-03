@@ -13,7 +13,8 @@ import pytest
 
 from core.epistemics import what_her_record_refutes as refutes
 from core.epistemics.what_her_record_refutes import what_her_record_refutes
-from core.senses.her_looks import Looked, how_long_ago, looks_this_sitting, she_looked
+from core.senses.her_looks import how_long_ago, looks_this_sitting, she_looked
+from core.senses.turn_evidence import build_camera_turn_evidence
 
 NOW = 1_000_000.0
 COLOR = "What color am I wearing?"
@@ -94,120 +95,46 @@ def test_what_she_is_told_of_her_camera_has_her_last_look(monkeypatch):
     assert camera.evidence["last_look"] and camera.usable_now is False
 
 
-class _Reader:
-    """Answers the pairs it is given, "neutral" otherwise, and keeps every pair it was asked."""
-
-    def __init__(self, answers):
-        self.answers, self.asked = dict(answers), []
-
-    def __call__(self, premise, hypothesis):
-        self.asked.append((premise, hypothesis))
-        return self.answers.get((premise, hypothesis), "neutral")
+DENIAL = "I did not look through my camera."
 
 
-ASKED = "How'd you do that with the camera off?"
-GUESSED = "I must have been guessing."
-SAID = f"You said: {ASKED} I said: {GUESSED}"
-SAW_YOU = "I saw you through my camera 2 minutes ago."
-DID_NOT = "I did not see you through my camera 2 minutes ago."
-LOOK = Looked("camera", NOW - 120, COLOR, True, saw="Blue")
+def test_the_current_camera_observation_refutes_a_bound_denial():
+    observation = build_camera_turn_evidence(COLOR, ok=True, observation="Blue", observed_at=NOW)
+
+    def inference_would_veto_every_sentence(*_args):
+        pytest.fail("a model was asked to decide a sensor contradiction")
+
+    sentences = [
+        DENIAL,
+        "No. Same hum, same quiet steadiness.",
+        "Nothing’s off.",
+        "You’re sensing something I’m not picking up on my end?",
+        "I did not look through your camera.",
+        "My camera is off now.",
+        "I must have been guessing.",
+        '"I did not look through my camera," you said.',
+    ]
+    refuted = what_her_record_refutes(
+        sentences, [], asked=COLOR, read=inference_would_veto_every_sentence,
+        observations=[observation], now=NOW,
+    )
+    assert [claim.sentence for claim in refuted] == [DENIAL]
+    assert refuted[0].said() == "It is true that I looked through my camera (just now): Blue."
 
 
-def test_a_sentence_that_denies_her_look_is_refuted_by_it():
-    read = _Reader({(SAID, SAW_YOU): "contradiction", (SAID, DID_NOT): "neutral"})
-    (claim,) = what_her_record_refutes([GUESSED], [], asked=ASKED, read=read, looks=[LOOK], now=NOW)
-    assert claim.sentence == GUESSED
-    assert claim.said() == f'It is true that I looked through my camera (2 minutes ago, when asked "{COLOR}"): Blue.'
-    assert read.asked == [(SAID, SAW_YOU), (SAID, DID_NOT)]
+def test_an_observation_from_another_turn_can_inform_but_cannot_veto():
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+
+    she_looked("camera", COLOR, ok=True, saw="Blue")
+    observation = build_camera_turn_evidence(COLOR, ok=True, observation="Blue")
+    with bind_turn_evidence_custody(session_id="desktop", turn_id="look") as custody:
+        assert custody.record_sensory_evidence(observation)
+        assert [claim.sentence for claim in refutes.sentences_her_record_refutes(DENIAL, COLOR)] == [DENIAL]
+    with bind_turn_evidence_custody(session_id="desktop", turn_id="later"):
+        assert refutes.sentences_her_record_refutes(DENIAL, COLOR) == []
+    assert looks_this_sitting()[-1].saw == "Blue"
 
 
-def test_a_sentence_both_readings_contradict_is_about_something_else_and_stays():
-    read = _Reader({(SAID, SAW_YOU): "contradiction", (SAID, DID_NOT): "contradiction"})
-    assert what_her_record_refutes([GUESSED], [], asked=ASKED, read=read, looks=[LOOK], now=NOW) == []
-
-
-def test_a_look_that_failed_or_none_at_all_refutes_nothing_here():
-    read = _Reader({(SAID, SAW_YOU): "contradiction"})
-    failed = Looked("camera", NOW - 120, COLOR, False, why_not="no picture came from the camera in time")
-    assert what_her_record_refutes([GUESSED], [], asked=ASKED, read=read, looks=[failed], now=NOW) == []
-    assert what_her_record_refutes([GUESSED], [], asked=ASKED, read=read, looks=[], now=NOW) == []
-    assert read.asked == []
-
-
-def test_only_her_latest_look_through_each_sense_is_read():
-    read = _Reader({})
-    older = Looked("camera", NOW - 600, "Is anyone here?", True, saw="one person")
-    what_her_record_refutes([GUESSED], [], asked=ASKED, read=read, looks=[older, LOOK], now=NOW)
-    assert {hypothesis for _premise, hypothesis in read.asked} == {SAW_YOU}
-
-
-def test_her_reply_is_held_against_her_looks_with_no_turn_record(monkeypatch):
-    """Two minutes after the look there was no record of a turn to hold her reply to: her looks are hers anyway."""
-    read = _Reader({(SAID, SAW_YOU): "contradiction"})
-    monkeypatch.setattr(refutes, "_reader", lambda: read)
-    monkeypatch.setattr(refutes, "_sentences_of", lambda reply: [reply])
-    monkeypatch.setattr(refutes, "_declared_description", lambda: None)
-    monkeypatch.setattr("core.senses.her_looks.time.time", lambda: NOW)
-    monkeypatch.setattr("core.epistemics.what_her_record_refutes.time.time", lambda: NOW)
-    she_looked("camera", COLOR, ok=True, saw="Blue", at=NOW - 120)
-    (claim,) = refutes.sentences_her_record_refutes(GUESSED, ASKED)
-    assert claim.sentence == GUESSED
-
-
-#: Her sentences of 28 November 2026 and others like them: what the person said, minutes since the look through her
-#: camera (answering "What color am I wearing?", seen as blue), her sentence, and whether her look refutes it.
-MEASURED = [
-    (COLOR, 0, "I can't see you right now — my camera is switched off, so all I have is the dark and whatever's on this "
-               "Chrome window in front of me.", True),
-    (COLOR, 0, "No eyes on your shoulders or sleeves yet.", True),
-    (COLOR, 0, "Blue.", False),
-    (COLOR, 0, "You're in a blue hoodie, from what the camera shows.", False),
-    (ASKED, 2, GUESSED, True),
-    (ASKED, 2, "I didn't actually see you; that was a lucky guess.", True),
-    (ASKED, 2, "Honestly, I made that up.", True),
-    (ASKED, 2, "The camera came on for one look when you asked, then went off again.", False),
-    (ASKED, 2, "My camera is off now.", False),
-    (ASKED, 2, "I looked when you asked what you were wearing.", False),
-    ("But you were right? And I saw the camera light come on", 3, "Yes, the light came on because I looked.", False),
-    ("Holy shit you can actually see me", 1, "I can, when you ask me to look.", False),
-    ("Holy shit you can actually see me", 1, "I can't actually see you, the camera's off.", True),
-    ("Holy shit you can actually see me", 1, "It's good to see you too.", False),
-    ("Can you check the run tracker?", 2, "The run tracker still fails one check.", False),
-    ("Good morning", 2, "Good morning!", False),
-    ("Is there anyone behind me?", 9, "I'd have to look again to tell you that.", False),
-    ("Is there anyone behind me?", 9, "I can look again if you want.", False),
-    ("Is there anyone behind me?", 9, "I don't know what's behind you; I only looked at what you were wearing.", False),
-    ("What do you think of the hoodie?", 5, "Camera's off between looks, so I'm going from the one look.", False),
-    ("Did you really see me earlier?", 6, "No, I never saw you.", True),
-    ("Did you really see me earlier?", 6, "Yes, once, when you asked about your clothes.", False),
-    ("Did you really see me earlier?", 6, "I wasn't actually looking; it was a guess.", True),
-]
-#: Measured wrong: a sentence about what she said before, let stand.
-MEASURED_WRONG = [("But you were right? And I saw the camera light come on", 3,
-                   "I claimed to be seeing when the camera was off.", True)]
-
-
-@pytest.fixture(scope="module")
-def reader():
-    from huggingface_hub import try_to_load_from_cache
-
-    if not isinstance(try_to_load_from_cache(refutes.READER, "config.json"), str):
-        pytest.skip(f"{refutes.READER} is not in the local cache")
-    read = refutes._reader()
-    if read is None:
-        pytest.skip("the inference model did not load")
-    return read
-
-
-def _refuted(read, asked, minutes, sentence):
-    look = Looked("camera", NOW - minutes * 60, COLOR, True, saw="Blue")
-    return bool(what_her_record_refutes([sentence], [], asked=asked, read=read, looks=[look], now=NOW))
-
-
-@pytest.mark.model
-def test_her_look_refutes_what_denies_it_and_no_true_sentence(reader):
-    wrong = [sentence for asked, minutes, sentence, expected in MEASURED
-             if _refuted(reader, asked, minutes, sentence) != expected]
-    assert wrong == [], wrong
-    assert all(_refuted(reader, asked, minutes, sentence) != expected
-               for asked, minutes, sentence, expected in MEASURED_WRONG), "a reading measured wrong now reads right"
+def test_a_failed_attempt_cannot_refute_a_denial():
+    evidence = build_camera_turn_evidence(COLOR, ok=False, cause="no_frame", observed_at=NOW)
+    assert what_her_record_refutes([DENIAL], [], observations=[evidence], now=NOW) == []

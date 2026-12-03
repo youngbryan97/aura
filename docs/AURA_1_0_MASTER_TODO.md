@@ -9540,8 +9540,9 @@ needs her 27B free (her app down, or her app's own influence trials).
     subjects with a written type are now read. Bars settled on the first 32 requests give 30 exact, 2 incomplete
     and none wrong. The 32 held out give 19, 12 and 1. The fresh 52 give 24 exact, 22 incomplete and 6 wrong, where
     the earlier code gave 21, 24 and 7. Still open: a clause placed in an input that takes a name, an act described
-    in other words than an option's name, a pronoun that stands for an earlier thing, and paths checked on disk. The
-    previous dispatch path is still not measured as a baseline.
+    in other words than an option's name, a pronoun that stands for an earlier thing, and paths checked on disk. Add
+    semantic field types to capability contracts and use them in slot scoring. Compare typed bindings and abstentions
+    against the previous dispatch path on fresh blind cases before enabling live dispatch.
 - [ ] F26 Her imagination is at work when nobody has asked anything, and some of what it makes becomes what she does.
   Added 30 November. The same core as F25 lets her combine what different faculties hold, appraise what she imagines
   and try an idea in the world. Closed when an idea she had on her own led to an act

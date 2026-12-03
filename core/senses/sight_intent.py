@@ -123,13 +123,13 @@ _ABOUT_CAMERAS = re.compile(
 class SightIntent:
     """What the turn is asking of the camera, if anything."""
 
-    kind: str  # "look" | "camera_on" | "camera_off" | "none"
+    kind: str  # "look" | "suggested_look" | "camera_on" | "camera_off" | "none"
     question: str = ""
     reason: str = ""
 
     @property
     def wants_camera(self) -> bool:
-        return self.kind != "none"
+        return self.kind in ("look", "camera_on", "camera_off")
 
 
 def classify(message: str) -> SightIntent:
@@ -175,9 +175,8 @@ def classify(message: str) -> SightIntent:
     # need a visual verb or one of the deictics above, but their answer still
     # depends on a fresh physical observation. Route the meaning through the
     # same local semantic evidence engine used for screen and source questions.
-    # The lexical rules remain a cheap, privacy-conservative floor when the
-    # embedding model is unavailable; semantic routing may add a request but
-    # never turns an explicit camera-off or about-camera statement into one.
+    # Similarity can suggest a source. It cannot confer permission to capture
+    # a frame, including when the camera is already enabled.
     try:
         from core.cognition.evidence_relevance import (
             PHYSICAL_PERCEPTION,
@@ -186,9 +185,9 @@ def classify(message: str) -> SightIntent:
 
         if wants_evidence(text, PHYSICAL_PERCEPTION):
             return SightIntent(
-                "look",
+                "suggested_look",
                 question=text,
-                reason="the question semantically requires present physical perception",
+                reason="present physical perception may be relevant",
             )
     except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
         logger.debug(

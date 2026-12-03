@@ -2397,14 +2397,25 @@ def _requires_self_claim_evidence_boundary(prompt: Any) -> bool:
         text,
     ):
         return True
-    if re.search(
+    experience_questions = tuple(re.finditer(
         r"\b(?:do|does|can|could|would)\s+(?:you|aura)\s+"
-        r"(?:actually\s+|really\s+|truly\s+)?(?:feel|experience)\b"
+        r"(?:actually\s+|really\s+|truly\s+)?(?P<experience>feel|experience)\b"
         r"|\b(?:do|does|have|has)\s+(?:you|aura|i)\b.{0,80}"
         r"\b(?:feelings|experiences)\b",
         text,
-    ):
-        return True
+    ))
+    if experience_questions:
+        from core.language.english_grammar import parse
+
+        parsed = parse(text)
+        # A named predicative property asks how things stand. An object or
+        # a bare predicate asks whether the capacity exists in the first place.
+        condition_predicates = {
+            token.idx for token in parsed
+            if any(child.dep_ == "acomp" and child.pos_ == "ADJ" for child in token.children)
+        } if parsed is not None else set()
+        if any(question.start("experience") not in condition_predicates for question in experience_questions):
+            return True
     if re.search(
         r"\b(?:are\s+you|is\s+aura|am\s+i)\b.{0,80}\b(?:a\s+)?person\b"
         r"|\b(?:you\s+are|you're|aura\s+is|i\s+am)\s+(?:a\s+)?person\b"

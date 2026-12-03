@@ -742,3 +742,16 @@ def test_projection_removes_unmeasured_biology_cause_and_diagnostic_intent():
         "something I know from the current sample."
     )
     assert len(projected.removed_claims) == 5
+
+
+@pytest.mark.parametrize("question", [
+    "Do you feel any different from usual?",
+    "Do you feel calmer this evening?",
+    "Do you feel more settled after our conversation?",
+])
+def test_a_predicative_condition_question_is_not_a_claim_of_personhood(question):
+    from core.conversation.response_reliability import _requires_self_claim_evidence_boundary
+
+    assert not _requires_self_claim_evidence_boundary(question)
+    assert _requires_self_claim_evidence_boundary("Do you actually feel anything?")
+    assert _requires_self_claim_evidence_boundary(f"{question} Are you conscious?")

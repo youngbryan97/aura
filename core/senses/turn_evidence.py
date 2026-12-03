@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from typing import Any
 
 __all__ = [
+    "CAMERA_OBSERVATION_SOURCE",
     "TurnSensoryEvidence",
     "build_camera_turn_evidence",
     "build_microphone_turn_evidence",
@@ -25,6 +26,8 @@ __all__ = [
     "sensory_evidence_grounding_block",
     "sensory_evidence_supports_channel",
 ]
+
+CAMERA_OBSERVATION_SOURCE = "on_demand_camera"
 
 _MAX_REQUEST_CHARS = 1_200
 _MAX_OBSERVATION_CHARS = 3_200
@@ -159,7 +162,7 @@ def build_camera_turn_evidence(
         observation=_bounded_text(observation, _MAX_OBSERVATION_CHARS),
         cause=_bounded_text(cause, 80),
         detail=_bounded_text(detail, _MAX_DIAGNOSTIC_CHARS),
-        source="on_demand_camera",
+        source=CAMERA_OBSERVATION_SOURCE,
     )
     if evidence.ok and not evidence.observation:
         raise ValueError("successful camera evidence requires an observation")
