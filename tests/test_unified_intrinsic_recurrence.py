@@ -1043,6 +1043,9 @@ def test_public_action_program_executes_without_becoming_teacher_forcing() -> No
     assert intact == (2, 12, 0, 0, 1)
     assert lesioned != intact
     assert telemetry.receipt()["teacher_available"] is False
+    assert telemetry.receipt()["supplied_initial_state"] is True
+    assert telemetry.receipt()["supplied_action_trace"] is True
+    assert telemetry.receipt()["solver_available"] is True
 
 
 def test_public_actions_cannot_alias_private_action_teacher() -> None:
@@ -2692,6 +2695,41 @@ def test_trained_correction_changes_the_real_answer_path() -> None:
     assert not bool(mx.allclose(baseline, changed, atol=1e-5))
     assert telemetry.receipt()["teacher_available"] is False
     assert telemetry.receipt()["solver_available"] is False
+
+
+def test_learned_grounding_bypasses_host_program_compilation(monkeypatch) -> None:
+    from core.learning.recurrent_opcode_grounding import (
+        FrontierFamilyObservationContract,
+        OpcodeObservationContract,
+    )
+    from tests.test_recurrent_opcode_grounding import CONTEXT_PATTERNS, FRONTIER_PATTERNS, OPCODE_PATTERNS
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("learned grounding executed a host program")
+
+    for owner, names in (
+        (OpcodeObservationContract, ("public_initial_states", "public_instructions", "observe")),
+        (FrontierFamilyObservationContract, ("public_initial_states", "observe")),
+    ):
+        for name in names:
+            monkeypatch.setattr(owner, name, unexpected)
+
+    controller = UnifiedRecurrentController(UnifiedRecurrenceConfig(
+        hidden_size=64,
+        literal_digit_token_ids=tuple(range(100, 110)),
+        opcode_token_patterns=OPCODE_PATTERNS,
+        opcode_context_patterns=CONTEXT_PATTERNS,
+        frontier_family_token_patterns=FRONTIER_PATTERNS,
+        host_program_execution=False,
+    ))
+    tokens = mx.array([[105, 1, 107, 43, 8, 103, 44, 0, 0, 0, 0, 0]])
+    _state, trajectory, telemetry = unified_recurrent_hidden_states(
+        _model(), tokens, RecurrentDepthPlan(2, 6, iterations=2), controller,
+        state_slot_start=7, process_only=True,
+    )
+    assert len(trajectory) == 2
+    assert telemetry.receipt()["solver_available"] is False
+    assert telemetry.receipt()["host_program_mode"] == "disabled"
 
 
 def test_cached_unified_decode_preserves_the_selected_token() -> None:

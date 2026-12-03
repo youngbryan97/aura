@@ -984,6 +984,7 @@ def load_unified_recurrent_shadow(
             literal_digit_token_ids=literal.digit_token_ids,
             opcode_token_patterns=opcode.patterns,
             opcode_context_patterns=opcode.contexts,
+            host_program_execution=identity.get("host_program_execution", True),
         )
     )
     tensors = _load_controller_tensors(

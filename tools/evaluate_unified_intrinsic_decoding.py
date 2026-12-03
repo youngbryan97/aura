@@ -252,6 +252,7 @@ def _evaluate_decoding_loaded(
         "stem": stem,
         "per_cell": per_cell,
         "evaluation_seed": evaluation_seed,
+        "host_program_execution": identity.get("host_program_execution", True),
         "max_tokens": max_tokens,
         "task_depths": list(depths),
         "recurrence_depths": list(decoded_depths),

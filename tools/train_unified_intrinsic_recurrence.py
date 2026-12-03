@@ -3141,6 +3141,7 @@ def _evaluate_process_admission(
     body = {
         "schema": "aura.unified_intrinsic.process_admission.v3",
         "teacher_available": False,
+        "host_program_execution": bundle.controller.config.host_program_execution,
         "public_action_program": public_action_program,
         "exact_microcode_available": not public_action_program,
         "transition_processor_available": not transition_processor_lesion,
@@ -5185,6 +5186,10 @@ def main() -> int:
     parser.add_argument("--heldout-depths", default="8,16")
     parser.add_argument("--families", default="khop,modular,register_trace")
     parser.add_argument(
+        "--host-program-execution", action="store_true",
+        help="run the compiled reference path as a comparison to learned grounding",
+    )
+    parser.add_argument(
         "--task-source",
         choices=("curriculum", "frontier_process"),
         default="curriculum",
@@ -6155,6 +6160,7 @@ def main() -> int:
                 opcode_token_patterns=opcode_contract.patterns,
                 opcode_context_patterns=opcode_contract.contexts,
                 frontier_family_token_patterns=family_contract.patterns,
+                host_program_execution=args.host_program_execution,
             )
         )
         state_codebook_grounding = _ground_state_value_embeddings(
@@ -6304,6 +6310,7 @@ def main() -> int:
                 **opcode_contract.to_dict(),
                 "contract_sha256": opcode_contract.contract_sha256,
             },
+            "host_program_execution": args.host_program_execution,
             "frontier_family_observation_contract": {
                 **family_contract.to_dict(),
                 "contract_sha256": family_contract.contract_sha256,

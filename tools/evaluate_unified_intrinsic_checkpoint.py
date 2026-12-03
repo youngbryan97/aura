@@ -337,6 +337,7 @@ def _controller_config(
         opcode_token_patterns=opcode_contract.patterns,
         opcode_context_patterns=opcode_contract.contexts,
         frontier_family_token_patterns=family_patterns,
+        host_program_execution=identity.get("host_program_execution", True),
     )
 
 
@@ -427,6 +428,8 @@ def _root_control_receipt(
             if _canonical_sha256(identity.get(field))
             != _canonical_sha256(target_identity.get(field))
         ]
+        if identity.get("host_program_execution", True) != target_identity.get("host_program_execution", True):
+            mismatches.append("host_program_execution")
         if mismatches:
             raise RuntimeError("unified root control topology differs: " + ",".join(mismatches))
     body = {
@@ -1169,6 +1172,7 @@ def _evaluate_loaded_checkpoint(
         "checkpoint_sha256": _file_sha256(resolved.weights_path),
         "evaluation_source_sha256s": _evaluation_source_sha256s(),
         "evaluation_seed": evaluation_seed,
+        "host_program_execution": identity.get("host_program_execution", True),
         "per_cell": per_cell,
         "task_count": len(rows),
         "train_depths": list(spec.train_depths),

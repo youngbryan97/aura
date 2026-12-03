@@ -336,10 +336,13 @@ class UnifiedRecurrenceConfig:
     frontier_family_token_patterns: tuple[tuple[int, tuple[int, ...]], ...] = ()
     initialization_seed: int = 20260810198
     schema: str = UNIFIED_INTRINSIC_RECURRENCE_SCHEMA
+    host_program_execution: bool = True
 
     def __post_init__(self) -> None:
         if self.schema != UNIFIED_INTRINSIC_RECURRENCE_SCHEMA:
             raise ValueError("unified recurrence schema differs")
+        if type(self.host_program_execution) is not bool:
+            raise ValueError("host program execution requires an explicit boolean policy")
         for name in (
             "hidden_size",
             "correction_rank",
@@ -417,6 +420,10 @@ class UnifiedRecurrenceTelemetry:
     process_tape_entries: int
     process_tape_active_entries: int
     controller_sha256: str
+    host_program_available: bool = False
+    supplied_action_trace: bool = False
+    supplied_initial_state: bool = False
+    teacher_available: bool = False
 
     def receipt(self) -> dict[str, Any]:
         body = {
@@ -433,8 +440,11 @@ class UnifiedRecurrenceTelemetry:
             "process_tape_entries": self.process_tape_entries,
             "process_tape_active_entries": self.process_tape_active_entries,
             "controller_sha256": self.controller_sha256,
-            "teacher_available": False,
-            "solver_available": False,
+            "teacher_available": self.teacher_available,
+            "solver_available": self.host_program_available or self.supplied_action_trace,
+            "host_program_mode": "compiled_reference" if self.host_program_available else "disabled",
+            "supplied_action_trace": self.supplied_action_trace,
+            "supplied_initial_state": self.supplied_initial_state,
         }
         return {**body, "receipt_sha256": _canonical_sha256(body)}
 
@@ -1101,6 +1111,7 @@ class UnifiedRecurrentController(_BuildsItsRegisters, nn.Module):
             logits = logits + copy_strength[None, :, None] * pointer
         if (
             token_ids is not None
+            and self.config.host_program_execution
             and self.config.literal_digit_token_ids
             and self.config.opcode_token_patterns
         ):
@@ -1125,6 +1136,7 @@ class UnifiedRecurrentController(_BuildsItsRegisters, nn.Module):
             logits = mx.where(known[:, None, None], exact, logits)
         if (
             token_ids is not None
+            and self.config.host_program_execution
             and self.config.literal_digit_token_ids
             and self.config.frontier_family_token_patterns
         ):
@@ -2791,6 +2803,7 @@ class UnifiedRecurrentController(_BuildsItsRegisters, nn.Module):
         if (
             use_observation_priors
             and token_ids is not None
+            and self.config.host_program_execution
             and self.config.opcode_token_patterns
         ):
             contract = OpcodeObservationContract(
@@ -2820,6 +2833,7 @@ class UnifiedRecurrentController(_BuildsItsRegisters, nn.Module):
         if (
             token_ids is not None
             and state_probabilities is not None
+            and self.config.host_program_execution
             and self.config.literal_digit_token_ids
             and self.config.opcode_token_patterns
         ):
@@ -3236,7 +3250,8 @@ class UnifiedRecurrentController(_BuildsItsRegisters, nn.Module):
     def _frontier_family_routes(self, token_ids: Any | None) -> Any | None:
         """Return exact public family routes, or no route when unavailable."""
 
-        if token_ids is None or not self.config.frontier_family_token_patterns:
+        if (token_ids is None or not self.config.host_program_execution
+                or not self.config.frontier_family_token_patterns):
             return None
         contract = FrontierFamilyObservationContract(
             self.config.frontier_family_token_patterns
@@ -3714,12 +3729,12 @@ class UnifiedRecurrentController(_BuildsItsRegisters, nn.Module):
             ),
             "opcode_grounding": (
                 "tokenizer_bound_operation_observations"
-                if self.config.opcode_token_patterns
+                if self.config.host_program_execution and self.config.opcode_token_patterns
                 else "disabled"
             ),
             "public_instruction_decoder": (
                 "tokenizer_bound_state_selected_exact_microcode"
-                if self.config.opcode_token_patterns
+                if self.config.host_program_execution and self.config.opcode_token_patterns
                 else "disabled"
             ),
             "transformer_answer_passes_per_state": 1,
@@ -4384,6 +4399,14 @@ def unified_recurrent_hidden_states(
             else 0
         ),
         controller_sha256=controller.parameter_sha256(),
+        host_program_available=bool(
+            state_slot_start is not None and controller.config.host_program_execution
+            and controller.config.literal_digit_token_ids
+            and (controller.config.opcode_token_patterns or controller.config.frontier_family_token_patterns)
+        ),
+        supplied_action_trace=public_action_values is not None,
+        supplied_initial_state=initial_state_teacher_values is not None,
+        teacher_available=state_teacher_values is not None or action_teacher_values is not None,
     )
     return final, trajectory, telemetry
 

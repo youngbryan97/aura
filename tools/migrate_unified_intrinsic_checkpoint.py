@@ -116,6 +116,7 @@ def _controller_sha256(weights_path: Path, identity: dict[str, Any]) -> str:
         ),
         frontier_family_token_patterns=family_patterns,
         initialization_seed=int(identity["init_seed"]),
+        host_program_execution=identity.get("host_program_execution", True),
     )
     controller = UnifiedRecurrentController(config)
     expected = set(dict(controller.parameters()))
