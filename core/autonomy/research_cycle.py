@@ -914,6 +914,7 @@ class ResearchCycle:
             given = {name: value for name, value in details.items() if name not in {"origin", "payload_context"}}
             return self.orchestrator.execute_tool(tool, given, origin="research_cycle")
 
+        use.forwards_result_contract_of = tool
         return use
 
     def _research_tool_allowlist(self) -> list[str]:

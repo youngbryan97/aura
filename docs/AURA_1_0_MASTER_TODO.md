@@ -9553,6 +9553,8 @@ needs her 27B free (her app down, or her app's own influence trials).
   - The task engine compiles dependencies and declared result bindings before dispatch. It verifies effects against
     recorded execution receipts. A retry requires evidence the first request did not dispatch. After a restart, a step
     with an unconfirmed effect stays open for reconciliation. The legacy model-authored planner has been retired.
+    Native search chains carry attributable source text through a typed output port. The downstream step checks the
+    port and the retained value before dispatch. The compact display summary is independent of that value.
   - Kernel dispatch uses the capability registry and native argument paths. An unresolved capability or input stops
     before dispatch and feeds a turn-bound response. Skills without supported argument binding still need a general
     native path from an ordinary request. Exact reasoning engines accept typed problems and their supported notation.

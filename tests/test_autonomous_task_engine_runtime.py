@@ -10,6 +10,7 @@ from core.agency.autonomous_task_engine import (
     TaskPlan,
     TaskStep,
 )
+from core.agency.task_result_bindings import ResultBinding, ResultPort
 
 
 class AsyncCallRecorder:
@@ -205,10 +206,71 @@ async def test_task_engine_builds_deterministic_search_file_memory_chain():
     assert plan.steps[0].args["query"] == "Aura runtime health contracts"
     assert plan.steps[1].depends_on == ["plan_chain_s0"]
     assert plan.steps[1].args["path"] == "aura_health.md"
-    assert plan.steps[1].args["content"] == "{{step_result:plan_chain_s0}}"
+    assert plan.steps[1].result_bindings["content"] == ResultBinding("plan_chain_s0", "source_text")
     assert plan.steps[2].args["verified"] is True
-    assert "{{step_result:plan_chain_s0}}" in plan.steps[2].args["content"]
+    assert plan.steps[2].result_bindings == plan.steps[1].result_bindings
     llm.think.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("valid_receipt", [True, False])
+async def test_native_chain_uses_the_source_port_after_recovery(valid_receipt):
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._persist_plan_state = lambda _plan: True
+    engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
+    goal = "Search the web for Aura runtime health contracts and save the result to aura_health.md."
+    plan = engine._build_tool_chain_fallback_plan(goal, "structured-chain", {"origin": "user"})
+    assert plan is not None and not engine._plan_argument_errors(plan)
+    observation = "Measured reading. " * 200
+    url = "https://example.test/report"
+    reading = {"ok": True, "answer": "The proposed conclusion", "sources": [{"url": url, "text": observation}]}
+    engine._invoke_tool = AsyncCallRecorder(return_value=reading)
+
+    await engine._execute_step_with_retry(plan.steps[0], plan)
+    assert plan.steps[0].status == StepStatus.SUCCEEDED
+    assert observation.strip() not in plan.steps[0].result_summary
+
+    recovered = TaskPlan.from_runtime_dict(json.loads(json.dumps(plan.to_runtime_dict())))
+    if not valid_receipt:
+        recovered.steps[0].observed_outputs["source_text"] = "changed after verification"
+    engine._invoke_tool = AsyncCallRecorder(return_value={"ok": True, "verified": True})
+    await engine._execute_plan(recovered, None)
+
+    if valid_receipt:
+        assert recovered.all_succeeded
+        assert engine._invoke_tool.await_args_list[0][0][1] == {
+            "path": "aura_health.md", "content": f"{url}\n{observation.strip()}",
+        }
+    else:
+        assert recovered.steps[1].status == StepStatus.SKIPPED
+        assert "different result" in recovered.steps[1].error
+        engine._invoke_tool.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_source_text_is_required_for_the_native_search_composition():
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._persist_plan_state = lambda _plan: True
+    engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
+    goal = "Search the web for Aura runtime health contracts and save the result to aura_health.md."
+    plan = engine._build_tool_chain_fallback_plan(goal, "no-source-chain", {"origin": "user"})
+    engine._invoke_tool = AsyncCallRecorder(return_value={"ok": True, "answer": "Prose by itself"})
+    await engine._execute_plan(plan, None)
+
+    assert plan.steps[0].status == StepStatus.FAILED
+    assert "no source list" in plan.steps[0].error
+    assert engine._invoke_tool.await_count == 1
+
+
+def test_a_forwarding_adapter_retains_the_declared_binding_contract():
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+
+    def forward(**_kwargs):
+        return None
+
+    forward.forwards_result_contract_of = "web_search"
+    engine.register_tool("web_search", forward)
+    assert isinstance(forward.result_ports["source_text"], ResultPort)
 
 
 def test_task_engine_does_not_treat_write_topic_as_file_output():

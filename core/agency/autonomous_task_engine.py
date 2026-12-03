@@ -8,13 +8,14 @@ import re
 import time
 import uuid
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Any
 
 from core.agency.capability_system import get_capability_manager
 from core.agency.safety_registry import get_safety_registry
+from core.agency.task_result_bindings import ResultBinding, ResultPort, output_digest, search_source_text
 from core.config import config
 from core.conversation.word_markers import names_any
 from core.runtime.atomic_writer import atomic_write_text
@@ -126,6 +127,9 @@ class TaskStep:
     started_at: float | None = None
     completed_at: float | None = None
     read_only_at_dispatch: bool | None = None
+    result_bindings: dict[str, ResultBinding] = field(default_factory=dict)
+    observed_outputs: dict[str, Any] = field(default_factory=dict)
+    observed_output_digest: str = ""
 
     def to_dict(self) -> dict:
         return {
@@ -133,6 +137,7 @@ class TaskStep:
             "description": self.description,
             "tool": self.tool,
             "args": self.args,
+            "result_bindings": {name: asdict(binding) for name, binding in self.result_bindings.items()},
             "depends_on": list(self.depends_on),
             "parallel_safe": self.parallel_safe,
             "success_criterion": self.success_criterion,
@@ -154,6 +159,8 @@ class TaskStep:
                 "started_at": self.started_at,
                 "completed_at": self.completed_at,
                 "read_only_at_dispatch": self.read_only_at_dispatch,
+                "observed_outputs": self.observed_outputs,
+                "observed_output_digest": self.observed_output_digest,
             }
         )
         return payload
@@ -176,6 +183,10 @@ class TaskStep:
             rollback_action=str(payload.get("rollback_action", "") or "") or None,
             rollback_args=dict(payload.get("rollback_args", {}) or {}),
             depends_on=list(payload.get("depends_on", []) or []),
+            result_bindings={name: ResultBinding(**binding)
+                             for name, binding in payload.get("result_bindings", {}).items()},
+            observed_outputs=dict(payload.get("observed_outputs") or {}),
+            observed_output_digest=str(payload.get("observed_output_digest") or ""),
             parallel_safe=bool(payload.get("parallel_safe", False)),
             status=status,
             attempts=int(payload.get("attempts", 0) or 0),
@@ -367,6 +378,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
     APPROVAL_TIMEOUT = 300.0  # 5 minutes to approve before auto-reject
     MAX_PARALLEL_STEPS = 4
     MAX_RESULT_CHARS = 1200
+    MAX_BOUND_RESULT_BYTES = 64 * 1024
     MAX_PERSISTED_ERROR_CHARS = 1200
     SAFE_PARALLEL_TOOLS = frozenset({"think", "web_search", "read_file"})
     TERMINAL_PLAN_STATUSES = frozenset({"succeeded", "failed", "partial", "rejected"})
@@ -502,7 +514,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 continue
             missing = [
                 parameter.name for parameter in self._required_callable_parameters(tool)
-                if not _argument_is_supplied(step.args, parameter.name)
+                if parameter.name not in step.result_bindings and not _argument_is_supplied(step.args, parameter.name)
             ]
             if missing:
                 errors.append(f"{step.step_id or step.tool}:{step.tool}:{','.join(missing)}")
@@ -783,7 +795,12 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
     # ── Public interface ──────────────────────────────────────────────────────
 
     def register_tool(self, name: str, fn: Callable) -> None:
-        """Register a tool that steps can invoke."""
+        """Register a tool, retaining port declarations only for a forwarding adapter."""
+        previous = self._tool_registry.get(name)
+        if previous is not None and getattr(fn, "forwards_result_contract_of", None) == name:
+            for attribute in ("result_ports", "result_input_types", "step_output_fields"):
+                if hasattr(previous, attribute):
+                    setattr(fn, attribute, getattr(previous, attribute))
         self._tool_registry[name] = fn
         logger.debug("TaskEngine: registered tool '%s'", name)
 
@@ -1764,7 +1781,44 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
 
             return references.sub(bind, value)
 
-        return {key: resolve(value, key) for key, value in args.items()}
+        resolved = {key: resolve(value, key) for key, value in args.items()}
+        registry = getattr(self, "_tool_registry", {})
+        consumer = registry.get(step.tool)
+        for field, binding in step.result_bindings.items():
+            if field in resolved:
+                raise ValueError(f"Step input {field!r} has more than one source")
+            source = dependencies.get(binding.source_step)
+            producer = registry.get(source.tool) if source is not None else None
+            port = getattr(producer, "result_ports", {}).get(binding.output)
+            accepts = getattr(consumer, "result_input_types", {})
+            if (source is None or source.tool in self.NON_EXECUTING_TOOLS or not isinstance(port, ResultPort)
+                    or field not in accepts or accepts[field] != port.annotation):
+                raise ValueError(f"Step input {field!r} needs a compatible declared output from a dependency")
+            if preflight and source.status != StepStatus.SUCCEEDED:
+                continue
+            if source.status != StepStatus.SUCCEEDED or not source.verified or binding.output not in source.observed_outputs:
+                raise ValueError(f"Step input {field!r} has no verified output from its dependency")
+            digest = output_digest(plan.plan_id, source.step_id, source.tool, source.observed_outputs)
+            if digest != source.observed_output_digest:
+                raise ValueError(f"Step input {field!r} has a different result from the one recorded")
+            resolved[field] = port.restore(source.observed_outputs[binding.output])
+        return resolved
+
+    def _capture_bound_outputs(self, step: TaskStep, plan: TaskPlan, result: Any) -> None:
+        uses = {
+            binding.output for follower in plan.steps if follower.status == StepStatus.PENDING
+            for binding in follower.result_bindings.values()
+            if binding.source_step == step.step_id
+        }
+        if not uses:
+            return
+        ports = getattr(self._tool_registry.get(step.tool), "result_ports", {})
+        values = {
+            key: ports[key].capture(result, max_bytes=self.MAX_BOUND_RESULT_BYTES)
+            for key in sorted(uses)
+        }
+        step.observed_output_digest = output_digest(plan.plan_id, step.step_id, step.tool, values)
+        step.observed_outputs = values
 
     async def _execute_step_with_retry(self, step: TaskStep, plan: TaskPlan) -> None:
         """Execute a single step with up to MAX_RETRIES retries."""
@@ -1785,6 +1839,9 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             step.status = StepStatus.RUNNING
             step.started_at = time.time()
             step.completed_at = None
+            step.verified = False
+            step.observed_outputs.clear()
+            step.observed_output_digest = ""
             self._record_coding_execution(
                 "record_execution_step",
                 step_description=step.description,
@@ -1858,6 +1915,11 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 )
                 verified = await self._verify_step(step, raw_result)
                 if verified:
+                    try:
+                        self._capture_bound_outputs(step, plan, raw_result)
+                    except (KeyError, TypeError, ValueError) as exc:
+                        step.error = f"Could not retain a declared verified output: {exc}"
+                        break
                     step.status = StepStatus.SUCCEEDED
                     step.verified = True
                     step.error = None
@@ -2435,9 +2497,12 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             return "Memory not available"
 
         _web_search.effect_scope = "read_only"
+        _web_search.result_ports = {"source_text": ResultPort(str, search_source_text)}
         _read_file.effect_scope = "read_only"
         _write_file.step_output_fields = frozenset({"content"})
         _remember.step_output_fields = frozenset({"content"})
+        _write_file.result_input_types = {"content": str}
+        _remember.result_input_types = {"content": str}
         self._tool_registry["think"] = _think
         self._tool_registry["web_search"] = _web_search
         self._tool_registry["run_python"] = _run_python

@@ -17,6 +17,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from core.agency.task_result_bindings import ResultBinding
 from core.config import config
 from core.conversation.word_markers import names_any
 
@@ -433,6 +434,7 @@ class _BuildsAPlanWithoutTheModel:
 
         steps: list[TaskStep] = []
         search_step_id = f"{plan_id}_s0"
+        found_text = ResultBinding(search_step_id, "source_text")
         query = self._extract_search_query(goal)
         steps.append(
             TaskStep(
@@ -454,8 +456,8 @@ class _BuildsAPlanWithoutTheModel:
                     tool="write_file",
                     args={
                         "path": output_path,
-                        "content": "{{step_result:" + search_step_id + "}}",
                     },
+                    result_bindings={"content": found_text},
                     success_criterion="step completes without error",
                     depends_on=[search_step_id],
                 )
@@ -468,19 +470,16 @@ class _BuildsAPlanWithoutTheModel:
                     description="Remember the verified search result for future recall.",
                     tool="remember",
                     args={
-                        "content": "Tool-backed search result for: "
-                        + query[:160]
-                        + "\n\n{{step_result:"
-                        + search_step_id
-                        + "}}",
                         "verified": True,
                         "type": "research_note",
                         "metadata": {
                             "source": "tool_chain",
+                            "evidence_basis": "retrieved_source_text",
                             "query": query[:240],
                             "goal": str(goal or "")[:240],
                         },
                     },
+                    result_bindings={"content": found_text},
                     success_criterion="result contains 'Remembered:'",
                     depends_on=[search_step_id],
                 )

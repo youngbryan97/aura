@@ -859,6 +859,7 @@ FINAL SYNTHESIS:"""
             under = {name: details.pop(name) for name in ("origin", "payload_context") if name in details}
             return await orchestrator.execute_tool(tool, details, **{name: one for name, one in under.items() if one})
 
+        use.forwards_result_contract_of = tool
         return use
 
     async def _run_agentic_agent(

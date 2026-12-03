@@ -1,0 +1,71 @@
+"""Typed values passed between verified steps of a native task plan."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from pydantic import TypeAdapter
+
+
+@dataclass(frozen=True, slots=True)
+class ResultBinding:
+    source_step: str
+    output: str
+
+    def __post_init__(self) -> None:
+        if not all(isinstance(value, str) and value for value in (self.source_step, self.output)):
+            raise ValueError("a result binding needs a step and a declared output")
+
+
+@dataclass(frozen=True, slots=True)
+class ResultPort:
+    """A producer's projection from its own result contract."""
+
+    annotation: Any
+    observe: Callable[[Any], Any]
+
+    def capture(self, result: Any, *, max_bytes: int) -> Any:
+        adapter = TypeAdapter(self.annotation)
+        value = adapter.validate_python(self.observe(result), strict=True)
+        durable = adapter.dump_python(value, mode="json", warnings="error")
+        encoded = json.dumps(durable, ensure_ascii=False, allow_nan=False).encode()
+        if len(encoded) > max_bytes:
+            raise ValueError("the observed output exceeds the retained result budget")
+        # The value must survive the same serialization used for plan recovery.
+        adapter.validate_json(encoded, strict=True)
+        return durable
+
+    def restore(self, value: Any) -> Any:
+        return TypeAdapter(self.annotation).validate_json(
+            json.dumps(value, ensure_ascii=False, allow_nan=False), strict=True,
+        )
+
+
+def output_digest(plan_id: str, step_id: str, tool: str, outputs: Mapping[str, Any]) -> str:
+    encoded = json.dumps([plan_id, step_id, tool, outputs], sort_keys=True, separators=(",", ":"),
+                         ensure_ascii=False, allow_nan=False).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def search_source_text(result: Any) -> str:
+    """Retain the attributable readings supplied by the search capability."""
+    if not isinstance(result, Mapping) or result.get("ok") is not True:
+        raise ValueError("the search did not return a successful source reading")
+    sources = result.get("sources")
+    if not isinstance(sources, (tuple, list)):
+        raise ValueError("the search returned no source list")
+    material = []
+    for row in sources:
+        if not isinstance(row, Mapping):
+            continue
+        address = row.get("url") or row.get("source")
+        words = row.get("text") or row.get("snippet")
+        if isinstance(address, str) and address.strip() and isinstance(words, str) and words.strip():
+            material.append(f"{address.strip()}\n{words.strip()}")
+    if not material:
+        raise ValueError("the search returned no attributable text")
+    return "\n\n".join(material)
