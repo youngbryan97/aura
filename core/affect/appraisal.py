@@ -59,7 +59,7 @@ from __future__ import annotations
 
 import math
 from collections import deque
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field, fields
 
 # The same window her worth is read over and the same minimum before a spread
 # means anything, so a channel's rank here and its worth there agree.
@@ -79,18 +79,18 @@ ATTRIBUTED: dict[str, str] = {
 class Appraisal:
     """One turn's checks. None is a check that could not be made."""
 
-    novelty: float | None = None
-    outcome: float | None = None
-    her_doing: float | None = None
-    their_doing: float | None = None
-    standards: float | None = None
-    needs: float | None = None
-    coping: float | None = None
-    company: float | None = None
-    social_need: float | None = None
-    liking: float | None = None
-    fear: float | None = None
-    hope: float | None = None
+    novelty: float | None = field(default=None, metadata={"meaning": "how new it seemed"})
+    outcome: float | None = field(default=None, metadata={"meaning": "how it went compared with what I expected"})
+    her_doing: float | None = field(default=None, metadata={"meaning": "what I managed to do"})
+    their_doing: float | None = field(default=None, metadata={"meaning": "how I took the other person's response"})
+    standards: float | None = field(default=None, metadata={"meaning": "how my choices fit what matters to me"})
+    needs: float | None = field(default=None, metadata={"meaning": "how well my needs were met"})
+    coping: float | None = field(default=None, metadata={"meaning": "how much I could make of it or do about it"})
+    company: float | None = field(default=None, metadata={"meaning": "whether I was in company"})
+    social_need: float | None = field(default=None, metadata={"meaning": "how much I wanted company"})
+    liking: float | None = field(default=None, metadata={"meaning": "how much I liked what came up"})
+    fear: float | None = field(default=None, metadata={"meaning": "how afraid I had been"})
+    hope: float | None = field(default=None, metadata={"meaning": "how hopeful I had been"})
 
     def as_dict(self) -> dict[str, float | None]:
         return {key: (None if value is None else round(value, 4)) for key, value in asdict(self).items()}
@@ -172,20 +172,50 @@ def _strength(appraisal: Appraisal, parts: tuple[Part, ...]) -> float | None:
     return math.exp(sum(math.log(value) for value in values) / len(values))
 
 
-def feelings(appraisal: Appraisal) -> dict[str, float]:
-    """What this appraisal makes her feel: each emotion's signed strength, in [-1, 1]."""
-    rising: dict[str, float] = {}
-    falling: dict[str, float] = {}
+@dataclass(frozen=True, slots=True)
+class AppraisalPattern:
+    strength: float
+    checks: tuple[str, ...]
+
+
+def evaluate_appraisal(appraisal: Appraisal) -> tuple[dict[str, float], dict[str, tuple[AppraisalPattern, ...]]]:
+    """Evaluate both sides of each emotion and retain every strongest path."""
+    paths: dict[tuple[str, int], list[AppraisalPattern]] = {}
     for emotion, direction, parts in PATTERNS:
         strength = _strength(appraisal, parts)
         if strength is None:
             continue
-        side = rising if direction > 0 else falling
-        side[emotion] = max(side.get(emotion, 0.0), strength)
-    out = dict(rising)
-    for emotion, strength in falling.items():
-        out[emotion] = out.get(emotion, 0.0) - strength
-    return out
+        key = (emotion, direction)
+        leaders = paths.setdefault(key, [])
+        leading_strength = abs(leaders[0].strength) if leaders else 0.0
+        if strength > leading_strength:
+            leaders.clear()
+        if strength and strength >= leading_strength:
+            checks = tuple(dict.fromkeys(check for check, _ in parts))
+            leaders.append(AppraisalPattern(direction * strength, checks))
+
+    # Preserve the size and order of the old signed wheel, including
+    # measured patterns whose magnitude was zero.
+    felt = {emotion: 0.0 for emotion, direction in paths if direction > 0}
+    basis: dict[str, tuple[AppraisalPattern, ...]] = {}
+    for (emotion, _), leaders in paths.items():
+        felt.setdefault(emotion, 0.0)
+        if leaders:
+            felt[emotion] += leaders[0].strength
+            basis[emotion] = (*basis.get(emotion, ()), *leaders)
+    return felt, basis
+
+
+def feelings(appraisal: Appraisal) -> dict[str, float]:
+    """What this appraisal makes her feel, in [-1, 1]."""
+    felt, _ = evaluate_appraisal(appraisal)
+    return felt
+
+
+def appraisal_check_meanings(checks: tuple[str, ...]) -> tuple[str, ...]:
+    """The interpretations declared by the schema that owns the readings."""
+    meanings = {check.name: check.metadata["meaning"] for check in fields(Appraisal)}
+    return tuple(meanings[name] for name in checks)
 
 
 def rank_among(history: deque[float], value: float) -> float | None:

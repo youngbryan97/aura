@@ -81,12 +81,19 @@ AFFECT_CHANNELS = {"valence": (-1.0, 1.0), "arousal": (0.0, 1.0),
 
 
 @dataclass(frozen=True, slots=True)
+class AppraisalPath:
+    strength: float
+    checks: tuple[str, ...]
+    meanings: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class AppraisalContribution:
     emotion: str
     observed_delta: float
-    # Checks whose omission changes this appraisal's computation. Effects
-    # interact and cannot be summed as separate causes.
+    # Historical records stored check names without the paths they formed.
     checks: tuple[str, ...]
+    paths: tuple[AppraisalPath, ...] = ()
 
 
 def _affect_reading(state: Any) -> dict[str, float]:

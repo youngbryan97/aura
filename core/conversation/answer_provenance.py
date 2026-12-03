@@ -21,6 +21,7 @@ from core.conversation.discourse_repair_pursuit import question_focus
 from core.runtime.cognitive_provenance import (
     AFFECT_CHANNELS,
     AppraisalContribution,
+    AppraisalPath,
     turn_affect_change,
     turn_appraisal_contributions,
 )
@@ -154,6 +155,23 @@ def _bounded_sense(value: Any) -> dict[str, Any] | None:
     }
 
 
+def _bounded_appraisal_path(value: Any) -> AppraisalPath | None:
+    if not isinstance(value, Mapping):
+        return None
+    strength = value.get("strength")
+    checks = value.get("checks")
+    meanings = value.get("meanings")
+    if (type(strength) not in (int, float) or not -1 <= strength <= 1 or not strength
+            or not isinstance(checks, (tuple, list)) or not isinstance(meanings, (tuple, list))
+            or not 1 <= len(checks) == len(meanings) <= 16
+            or any(not isinstance(name, str) or len(name) > 48 or not name.isidentifier()
+                   for name in checks)
+            or any(not isinstance(meaning, str) or not 1 <= len(meaning) <= 120
+                   for meaning in meanings)):
+        return None
+    return AppraisalPath(float(strength), tuple(checks), tuple(meanings))
+
+
 def _bounded_appraisal(value: Any) -> AppraisalContribution | None:
     if not isinstance(value, Mapping):
         return None
@@ -166,7 +184,11 @@ def _bounded_appraisal(value: Any) -> AppraisalContribution | None:
         return None
     checks = tuple(check for check in raw_checks[:16]
                    if isinstance(check, str) and len(check) <= 48 and check.isidentifier())
-    return AppraisalContribution(emotion, float(delta), checks)
+    raw_paths = value.get("paths")
+    paths = tuple(path for item in raw_paths[:16]
+                  if (path := _bounded_appraisal_path(item)) is not None
+                  and set(path.checks) <= set(checks)) if isinstance(raw_paths, (list, tuple)) else ()
+    return AppraisalContribution(emotion, float(delta), checks, paths)
 
 
 def _bounded_world_readings(rows: Any) -> tuple[dict[str, str], ...]:
@@ -459,21 +481,36 @@ def affect_context_for_prior_answer(provenance: AnswerProvenance) -> str:
             continue
         direction = "rose" if end > start else "fell"
         changes.append(f"{channel.capitalize()} {direction} from {start:g} to {end:g}.")
+    named_explanation = False
     for contribution in provenance.appraisal:
         shift = round(contribution.observed_delta, 2)
-        if not shift or not contribution.checks:
+        if not shift:
             continue
-        direction = "increased" if shift > 0 else "decreased"
-        readings = ", ".join(check.replace("_", " ") for check in contribution.checks)
         emotion = contribution.emotion.replace("_", " ")
-        changes.append(f"Appraisal {direction} {emotion}. That update depended on these readings: {readings}.")
+        direction = "more" if shift > 0 else "less"
+        changes.append(f"I felt {direction} {emotion} during that reply.")
+        for rising in (True, False):
+            branches = tuple(path.meanings for path in contribution.paths
+                             if (path.strength > 0) is rising)
+            if not branches:
+                continue
+            named_explanation = True
+            wording = "raised" if rising else "eased"
+            if len(branches) == 1:
+                changes.append(f"What {wording} that feeling was " + " and ".join(branches[0]) + ".")
+            else:
+                alternatives = " or ".join(" and ".join(branch) if len(branch) == 1
+                                           else "the combination of " + " and ".join(branch)
+                                           for branch in branches)
+                changes.append(f"What {wording} that feeling was {alternatives}. "
+                               "Each was enough to have that effect.")
     if not changes:
         return ""
     return "\n".join([
         "[MEASURED CHANGES DURING THE PREVIOUS ANSWER]",
         *changes,
-        ("The appraisal links explain that internal update. Why the particular answer was spoken remains unmeasured."
-         if provenance.appraisal else
+        ("These readings explain the change in how I felt. Why I chose those words remains unmeasured."
+         if named_explanation else
          "The readings describe how the state moved during the answer. The cause and the reason for speaking remain unmeasured."),
     ])
 

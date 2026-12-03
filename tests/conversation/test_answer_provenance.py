@@ -116,7 +116,42 @@ def test_appraisal_receipt_shows_the_measured_change_and_its_computational_depen
     assert interest.emotion == "interest"
     assert interest.observed_delta == pytest.approx(affect.emotions["interest"] - 0.2)
     assert interest.checks == ("novelty", "coping")
-    assert "Appraisal increased interest" in affect_context_for_prior_answer(restored)
+    assert [path.checks for path in interest.paths] == [("novelty", "coping")]
+    wording = affect_context_for_prior_answer(restored)
+    assert "I felt more interest during that reply." in wording
+    assert "how new it seemed and how much I could make of it or do about it" in wording
+
+
+def test_equal_appraisal_paths_survive_the_delivered_reply_receipt(monkeypatch):
+    from core.affect.appraisal import Appraisal
+    from core.phases.affect_appraisal import TurnAppraisal
+    from core.phases.affect_update import bump_emotion
+    from core.runtime.cognitive_provenance import begin_transformation, recording_tick
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+
+    appraisal = TurnAppraisal(lambda *args, **kwargs: pytest.fail("appraisal failed"),
+                              gain=0.3, bump=bump_emotion)
+    monkeypatch.setattr(appraisal, "read", lambda *args, **kwargs: Appraisal(her_doing=0.5, standards=0.5))
+    affect = SimpleNamespace(curiosity=0.2, emotions={"pride": 0.2}, markers={})
+    state = SimpleNamespace(affect=affect)
+    answer = "The work finished successfully."
+    with bind_turn(TurnOutcome(turn_id="tied-paths")), bind_turn_evidence_custody(
+        session_id="native", turn_id="tied-paths",
+    ):
+        with recording_tick(priority=True):
+            measured = begin_transformation("AffectUpdatePhase", state)
+            appraisal.feel(state, affect, company=True)
+            measured.complete(state)
+        provenance = answer_provenance_from_turn(answer)
+    exchange = {"session_id": "native", "aura": answer, "answer_provenance": provenance.to_dict()}
+    restored = select_prior_delivered_answer([exchange], session_id="native")
+    (pride,) = restored.appraisal
+    assert [path.checks for path in pride.paths] == [("her_doing",), ("standards",)]
+    assert pride.observed_delta == pytest.approx(affect.emotions["pride"] - 0.2)
+    wording = affect_context_for_prior_answer(restored)
+    assert "I felt more pride" in wording
+    assert "what I managed to do or how my choices fit what matters to me" in wording
+    assert "Why I chose those words remains unmeasured" in wording
 
 
 def test_generic_epistemic_followups_resolve_the_prior_answer() -> None:
