@@ -14562,6 +14562,53 @@ async def test_chat_exchange_atomic_persistence_keeps_ui_session_id(monkeypatch)
 
 
 @pytest.mark.asyncio
+async def test_completed_exchange_write_owns_metadata_and_tool_receipts(monkeypatch):
+    from core.conversation import surface_disposition
+    from interface.routes import chat as chat_routes
+
+    started = threading.Event()
+    release = threading.Event()
+    committed = []
+    metadata = {"fact": {"root": "original"}}
+    tool_receipts = [{"receipt_id": "original", "tool": "read_file"}]
+
+    class Persistence:
+        def record_exchange(self, user, aura, **kwargs):
+            started.set()
+            release.wait(4)
+            committed.append(kwargs)
+            return "user-id", "aura-id"
+
+    monkeypatch.setattr(_chat_preflight, "_DURABLE_CONVERSATION_WRITE_TIMEOUT_S", 0.02)
+    monkeypatch.setattr(surface_disposition, "bounded_turn_tool_receipts", lambda: [dict(r) for r in tool_receipts])
+    monkeypatch.setattr(chat_routes.ServiceContainer, "get", staticmethod(
+        lambda name, default=None: Persistence() if name == "persistence" else default,
+    ))
+    request = {"exchange_id": "evidence-custody-check", "user_message": "Request", "aura_response": "Answer"}
+    try:
+        assert await chat_routes._persist_completed_conversation_exchange(**request, exchange_metadata=metadata) == "pending"
+        assert started.is_set()
+        metadata["fact"]["root"] = "changed"
+        tool_receipts[0]["receipt_id"] = "changed"
+        assert await chat_routes._persist_completed_conversation_exchange(**request, exchange_metadata=metadata) == "failed"
+    finally:
+        release.set()
+        await chat_routes._drain_durable_conversation_writes()
+
+    assert len(committed) == 1
+    assert committed[0]["exchange_metadata"] == {"fact": {"root": "original"}}
+    assert committed[0]["tool_receipts"][0]["receipt_id"] == "original"
+    assert await chat_routes._persist_completed_conversation_exchange(
+        **request, exchange_metadata={"fact": {"root": "original"}},
+    ) == "failed"
+    tool_receipts[0]["receipt_id"] = "original"
+    assert await chat_routes._persist_completed_conversation_exchange(
+        **request, exchange_metadata={"fact": {"root": "original"}},
+    ) == "committed"
+    assert len(committed) == 1
+
+
+@pytest.mark.asyncio
 async def test_pending_conversation_timeout_retains_write_custody(monkeypatch):
     from interface.routes import chat as chat_routes
 

@@ -18,6 +18,7 @@ import time
 import uuid
 from collections.abc import Callable
 from contextvars import ContextVar, copy_context
+from copy import deepcopy
 from datetime import UTC, datetime
 from typing import Any
 
@@ -1339,7 +1340,10 @@ async def _persist_completed_conversation_exchange(
         scope_kwargs = _chat_principal_scope_kwargs()
         from core.conversation.surface_disposition import bounded_turn_tool_receipts
 
-        receipts = bounded_turn_tool_receipts()  # read here, in the turn; its post-reply step runs outside it
+        receipts = bounded_turn_tool_receipts()
+        # The background writer must commit the same payload that was
+        # admitted, even when another turn mutates a nested log entry.
+        metadata = deepcopy(exchange_metadata)
 
         def _commit() -> None:
             if callable(record_exchange):
@@ -1350,7 +1354,7 @@ async def _persist_completed_conversation_exchange(
                     cid=safe_exchange_id,
                     session_id=safe_session_id or None,
                     enqueue_memory_log=enqueue_memory_log,
-                    exchange_metadata=exchange_metadata,
+                    exchange_metadata=metadata,
                     tool_receipts=receipts,
                     **scope_kwargs,
                 )
@@ -1362,7 +1366,7 @@ async def _persist_completed_conversation_exchange(
                     origin="desktop_ui",
                     cid=f"{safe_exchange_id}:aura",
                     session_id=safe_session_id or None,
-                    metadata=exchange_metadata,
+                    metadata=metadata,
                     **scope_kwargs,
                 )
                 return
@@ -1380,7 +1384,7 @@ async def _persist_completed_conversation_exchange(
                 origin="desktop_ui",
                 cid=f"{safe_exchange_id}:aura",
                 session_id=safe_session_id or None,
-                metadata=exchange_metadata,
+                metadata=metadata,
                 **scope_kwargs,
             )
 
@@ -1391,6 +1395,9 @@ async def _persist_completed_conversation_exchange(
                 "exchange_id": safe_exchange_id,
                 "user_message": safe_user_message,
                 "aura_response": safe_aura_response,
+                "metadata": metadata,
+                "enqueue_memory_log": enqueue_memory_log,
+                "tool_receipts": receipts,
                 "session_id": safe_session_id,
                 "scope": scope_kwargs,
             },
