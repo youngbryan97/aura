@@ -46,7 +46,6 @@ there; a word that stands for a thing said before ("install it") is not read as 
 from __future__ import annotations
 
 import enum
-import functools
 import logging
 import math
 import re
@@ -170,10 +169,11 @@ class Inputs:
     #: Each question whose answer an input is, for what only finds things out to be given first.
     to_find_out: dict[str, Held] = field(default_factory=dict)
     unresolved_references: dict[str, Held] = field(default_factory=dict)
+    assignment_complete: bool = True
 
     @property
     def ready(self) -> bool:
-        return not self.open
+        return self.assignment_complete and not self.open
 
 
 # ── 1. what she has ───────────────────────────────────────────────────────────
@@ -767,7 +767,8 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
                             references=references)
     except ArgumentOptimizationIncompleteError:
         fields = getattr(form, "model_fields", None) or {}
-        return Inputs(open=dict.fromkeys(fields, "the competing argument assignments could not be resolved"))
+        return Inputs(open=dict.fromkeys(fields, "the competing argument assignments could not be resolved"),
+                      assignment_complete=False)
 
 
 def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said: str, finds_out: bool,
@@ -835,7 +836,19 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
 
     if len(has) and len(names):
         apart = [(one, other) for one in range(len(has)) for other in range(one + 1, len(has)) if _share(has[one], has[other])]
-        solve = functools.partial(_placed, apart=apart, deadline=time.monotonic() + _ASSIGNMENT_BUDGET_S)
+        remaining = _ASSIGNMENT_BUDGET_S
+
+        def solve(matrix: np.ndarray, *, require_one_of: Collection[tuple[int, int]] = ()) -> _Assignment:
+            # Charge this budget only for constraint solving. Semantic role
+            # observations may be awaited between two solver calls.
+            nonlocal remaining
+            began = time.monotonic()
+            result = _placed(matrix, apart, deadline=began + remaining, require_one_of=require_one_of)
+            remaining -= time.monotonic() - began
+            if remaining < 0:
+                raise ArgumentOptimizationIncompleteError("argument_assignment_budget_exhausted")
+            return result
+
         worth = _the_right_way_round(worth, apart, has, [for_what[name] for name in names], order, as_taken.keys(), solve)
         best, placed = solve(worth)
         placed_obligations: set[int] = set()

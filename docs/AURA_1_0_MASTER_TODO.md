@@ -9650,6 +9650,10 @@ needs her 27B free (her app down, or her app's own influence trials).
     incompatible with a bound argument. An unanswered question for a typed argument remains an explicit gap,
     including for optional fields and competing assignments. The 52-case replay remains 25 exact, 22 incomplete
     and 5 wrong.
+    The binder now solves overlapping spans and their best competing assignments under one solver budget.
+    Competing values keep an optional input open. Charging time spent reading semantic roles to the solver
+    reduced the replay to 24 exact, 23 incomplete and 5 wrong. Measuring solver time separately restored
+    25 exact, 22 incomplete and 5 wrong, with 45 exact argument fields and no unfinished assignments.
     The option solver checks grounded requirements, prohibitions and preservation against the procedure forecast.
     It distinguishes an explicitly absent outcome from an unknown effect, so a transfer that removes the original
     and a copy that preserves it can satisfy different contracts.

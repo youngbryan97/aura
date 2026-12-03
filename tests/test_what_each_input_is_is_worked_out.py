@@ -372,8 +372,28 @@ def test_uncertified_assignment_cannot_emit_a_binding(monkeypatch) -> None:
     monkeypatch.setattr(inputs, "_ASSIGNMENT_BUDGET_S", 0.0)
     result = what_each_input_is(_Moves, [Held("/tmp/a", "file path", "source", "user")],
                                said="Move it.", near=_nearness({(" ", ""): 5.0}))
-    assert result.given == {} and not result.ready
+    assert result.given == {} and not result.ready and not result.assignment_complete
     assert set(result.open) == set(_Moves.model_fields)
+
+
+def test_language_observation_time_is_separate_from_assignment_budget(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    now = 0.0
+    monkeypatch.setattr(inputs, "time", SimpleNamespace(monotonic=lambda: now))
+
+    def observe(*_args):
+        nonlocal now
+        now += 2 * inputs._ASSIGNMENT_BUDGET_S
+        return True
+
+    evidence = [Held("/tmp/a", "file path", "source", "user"), Held("/tmp/b", "file path", "destination", "user")]
+    fit = _nearness({(" ", ""): 6.0})
+    result = what_each_input_is(_Moves, evidence, near=fit, order=observe)
+
+    assert now > inputs._ASSIGNMENT_BUDGET_S
+    assert result.assignment_complete
+    assert result.given == {"what": "/tmp/a", "into": "/tmp/b"}
 
 
 def test_an_ambiguous_optional_value_is_not_silently_replaced_by_its_default() -> None:

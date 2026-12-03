@@ -81,7 +81,7 @@ def judged(case: Case, given: Mapping[str, Any]) -> tuple[str, list[str]]:
 def binding_stages(case: Case, form: Any, candidates: Iterable[inputs.Held], result: inputs.Inputs,
                    *, read_only: bool) -> Counter[str]:
     """Locate losses before and after typed candidate admission without selecting any values."""
-    report: Counter[str] = Counter(cases=1)
+    report: Counter[str] = Counter(cases=1, unproved_assignments=int(not result.assignment_complete))
     own_words = FORMS[case.ability][2]
     held = [part for part in candidates if read_only or not part.outside]
     for name, expected in case.given.items():
