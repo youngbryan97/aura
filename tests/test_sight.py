@@ -17,6 +17,7 @@ import asyncio
 import pytest
 
 from core.conversation.failure_context import bind_failure_ledger, pending_failure_context
+from core.language.sight_intent import classify
 from core.senses.sight import (
     CaptureBroker,
     Frame,
@@ -24,7 +25,6 @@ from core.senses.sight import (
     look,
     reset_capture_broker_for_test,
 )
-from core.senses.sight_intent import classify
 from tests.chat_lane_support import chat_lane_source
 
 
@@ -466,7 +466,7 @@ def test_the_capture_lane_is_separate_from_the_presence_lane() -> None:
 def test_a_sight_question_reaches_the_camera_before_the_reply() -> None:
     """Otherwise she answers a question about the visible world from memory."""
     source = chat_lane_source()
-    assert "from core.senses.sight_intent import classify as _classify_sight" in source
+    assert "from core.language.sight_intent import classify as _classify_sight" in source
     assert "from core.senses.sight import look as _look" in source
     # What she is handed is a reading to speak from, not an answer to repeat.
     assert "it is your own observation" in source

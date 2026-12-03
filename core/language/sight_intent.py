@@ -1,4 +1,4 @@
-"""core/senses/sight_intent.py — telling "look at this" from "tell me about cameras".
+"""core/language/sight_intent.py — telling "look at this" from "tell me about cameras".
 
 Two intents share most of their vocabulary and have nothing else in common:
 

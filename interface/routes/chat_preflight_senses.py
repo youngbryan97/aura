@@ -74,7 +74,7 @@ async def _run_chat_preflight_sight_how_many(_original_user_message, _turn_senso
     from interface.routes import chat_preflight as _chat_preflight
 
     try:
-        from core.senses.sight_intent import classify as _classify_sight
+        from core.language.sight_intent import classify as _classify_sight
 
         # The classifier embeds the turn through the resident encoder.
         # A forward pass on the API server's loop is a forward pass
