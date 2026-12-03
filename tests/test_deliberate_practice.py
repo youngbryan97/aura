@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import json
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 
 import pytest
 
@@ -161,6 +163,18 @@ class TestHarvest:
         assert first.harvest() == 1
         second = _director(tmp_path, now=lambda: 1_000_200.0)
         assert second.harvest() == 0
+
+    def test_legacy_ledger_alone_prevents_reharvesting_its_receipt(self, tmp_path):
+        path = self._write_eval_report(
+            tmp_path, "g0000-1", {"modular": {"correct": 1, "total": 5}}
+        )
+        (tmp_path / "practice_curriculum.jsonl").write_text(json.dumps({
+            "at": 1_000_000.0, "domain": "modular", "attempts": 5, "correct": 1,
+            "source": "heldout_eval", "receipt": str(path),
+        }) + "\n", encoding="utf-8")
+        director = _director(tmp_path, now=lambda: 1_000_100.0)
+        assert director.harvest() == 0
+        assert director.get_status()["observations"] == 1
 
     def test_corrupt_report_is_skipped_and_marked_seen(self, tmp_path):
         run_dir = tmp_path / "compounding" / "runs" / "g-bad"
@@ -323,6 +337,56 @@ class TestFlywheelIntegration:
 # ---------------------------------------------------------------------------
 
 class TestPersistenceAndSelfKnowledge:
+    def test_failed_checkpoint_leaves_observations_pending_until_retry(self, tmp_path, monkeypatch):
+        from core.runtime.receipts import PracticeCurriculumStore
+
+        director = _director(tmp_path)
+        assert director.observe_health().score is None
+        _feed(director, "program_output", attempts=10, correct=1)
+        persist = PracticeCurriculumStore.persist
+
+        def reject_write(*args, **kwargs):
+            raise OSError("storage unavailable")
+
+        monkeypatch.setattr(PracticeCurriculumStore, "persist", reject_write)
+        director.flush()
+        assert director.get_status()["pending_flush"] == 1
+        assert director.observe_health().score == 0.0
+
+        monkeypatch.setattr(PracticeCurriculumStore, "persist", persist)
+        director.flush()
+        assert director.get_status()["pending_flush"] == 0
+        assert director.observe_health().score == 1.0
+        assert _director(tmp_path).get_status()["observations"] == 1
+
+    def test_checkpoint_stages_new_observations_while_write_is_in_flight(self, tmp_path, monkeypatch):
+        from core.runtime.receipts import PracticeCurriculumStore
+
+        director = _director(tmp_path)
+        _feed(director, "program_output", attempts=10, correct=1)
+        writing, resume = Event(), Event()
+        persist = PracticeCurriculumStore.persist
+
+        def pause_write(store, **kwargs):
+            writing.set()
+            assert resume.wait(5)
+            persist(store, **kwargs)
+
+        monkeypatch.setattr(PracticeCurriculumStore, "persist", pause_write)
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            first = workers.submit(director.flush)
+            try:
+                assert writing.wait(5)
+                _feed(director, "sequence", attempts=10, correct=2, receipt="second")
+                second = workers.submit(director.flush)
+            finally:
+                resume.set()
+            first.result(timeout=5)
+            second.result(timeout=5)
+
+        assert director.get_status()["pending_flush"] == 0
+        assert _director(tmp_path).get_status()["observations"] == 2
+
     def test_observations_survive_restart(self, tmp_path):
         first = _director(tmp_path)
         _feed(first, "program_output", attempts=10, correct=1, receipt="/r/e.json")

@@ -53,6 +53,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
+from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import FallbackClassification, record_degradation
 from core.runtime.flags import FlagKind, declare
 
@@ -91,6 +92,7 @@ _SEEN_RECEIPTS_MAX = 500
 
 _LEDGER_NAME = "practice_curriculum.jsonl"
 _SEEN_NAME = "practice_curriculum_seen.json"
+_CHECKPOINT = "aura.practice_curriculum_checkpoint.v1"
 
 
 @dataclass(frozen=True)
@@ -124,6 +126,12 @@ class _Observation:
     source: str
     receipt: str
 
+    def __post_init__(self) -> None:
+        if (not math.isfinite(self.at) or not self.domain or not self.source or not self.receipt
+                or type(self.attempts) is not int or type(self.correct) is not int
+                or not 0 <= self.correct <= self.attempts or self.attempts == 0):
+            raise ValueError("curriculum observations require measured counts and a receipt")
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "at": self.at,
@@ -153,10 +161,16 @@ class PracticeDirector:
         self._seen_path = self._dir / _SEEN_NAME
         self._now = now
         self._lock = threading.Lock()
+        self._load_lane = threading.Lock()
+        self._harvest_lane = threading.Lock()
+        self._write_lane = threading.Lock()
         self._observations: list[_Observation] = []
         self._pending: list[_Observation] = []
         self._seen_receipts: dict[str, float] = {}
         self._loaded = False
+        self._cursor_revision = 0
+        self._saved_cursor_revision = 0
+        self._health = ComponentHealth(None, "practice curriculum has not opened its ledger")
 
     # ── lifecycle ────────────────────────────────────────────────────────
 
@@ -164,50 +178,74 @@ class PracticeDirector:
     def enabled(self) -> bool:
         return bool(_ENABLED_FLAG.value())
 
-    def _ensure_loaded(self) -> None:
-        with self._lock:
+    def _ensure_loaded(self) -> bool:
+        with self._load_lane:
             if self._loaded:
-                return
-            self._loaded = True
+                return True
+            return self._load_ledger()
+
+    def _load_ledger(self) -> bool:
         observations: list[_Observation] = []
+        seen: dict[str, float] | None = None
+        skipped = 0
         try:
-            if self._ledger_path.exists():
-                for line in self._ledger_path.read_text(encoding="utf-8").splitlines():
-                    line = line.strip()
-                    if not line:
+            try:
+                rows = self._ledger_path.read_text(encoding="utf-8").splitlines()
+            except FileNotFoundError:
+                rows = []
+            for line in rows:
+                if not line.strip():
+                    continue
+                try:
+                    row = json.loads(line)
+                    if row.get("schema") == _CHECKPOINT:
+                        seen = {str(k): float(v) for k, v in row["seen"].items()
+                                if math.isfinite(float(v))}
                         continue
-                    try:
-                        row = json.loads(line)
-                        observations.append(
-                            _Observation(
-                                at=float(row["at"]),
-                                domain=str(row["domain"]),
-                                attempts=int(row["attempts"]),
-                                correct=int(row["correct"]),
-                                source=str(row.get("source", "")),
-                                receipt=str(row.get("receipt", "")),
-                            )
-                        )
-                    except (ValueError, TypeError, KeyError):
-                        continue  # one corrupt line must not void the ledger
-        except OSError as exc:
-            record_degradation(
-                SERVICE_NAME,
-                exc,
-                action="started with an empty practice ledger after read failure",
-                classification=FallbackClassification.SAFE_FALLBACK,
-            )
-        seen: dict[str, float] = {}
-        try:
-            if self._seen_path.exists():
-                raw = json.loads(self._seen_path.read_text(encoding="utf-8"))
-                if isinstance(raw, dict):
-                    seen = {str(k): float(v) for k, v in raw.items()}
-        except _RECOVERABLE:
-            seen = {}
+                    observation = _Observation(
+                        at=float(row["at"]), domain=str(row["domain"]),
+                        attempts=row["attempts"], correct=row["correct"],
+                        source=str(row.get("source", "")), receipt=str(row.get("receipt", "")),
+                    )
+                    observations.append(observation)
+                except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+                    skipped += 1
+            if seen is None:
+                try:
+                    raw = json.loads(self._seen_path.read_text(encoding="utf-8"))
+                    seen = {str(k): float(v) for k, v in raw.items()
+                            if math.isfinite(float(v))}
+                except FileNotFoundError:
+                    seen = {}
+                except (ValueError, TypeError, AttributeError, OverflowError):
+                    seen = {}
+                    skipped += 1
+                # Older writes could complete the ledger but fail before the
+                # separate seen-index replacement.
+                for observation in observations:
+                    if (observation.source in {"heldout_eval", "specialist_gate"}
+                            and observation.receipt):
+                        seen.setdefault(observation.receipt, observation.at)
+        except (OSError, UnicodeError) as exc:
+            self._record_storage_error(exc, "the practice curriculum ledger could not be read")
+            return False
+
+        health = (ComponentHealth(0.0, f"practice curriculum skipped {skipped} malformed records")
+                  if skipped else ComponentHealth(1.0, "practice curriculum ledger opened"))
         with self._lock:
             self._observations = observations
             self._seen_receipts = seen
+            self._health = health.at_sample()
+            self._loaded = True
+        return True
+
+    def _record_storage_error(self, exc: Exception, reason: str) -> None:
+        with self._lock:
+            self._health = ComponentHealth(0.0, reason).at_sample()
+        record_degradation(
+            SERVICE_NAME, exc, action=reason,
+            classification=FallbackClassification.SAFE_FALLBACK,
+        )
 
     # ── intake ───────────────────────────────────────────────────────────
 
@@ -221,18 +259,16 @@ class PracticeDirector:
         receipt: str,
     ) -> None:
         """Record one domain outcome. In-memory and O(1); persist via flush."""
-        domain = str(domain or "").strip()
-        if not domain or attempts <= 0:
+        try:
+            observation = _Observation(
+                at=float(self._now()), domain=str(domain or "").strip(),
+                attempts=attempts, correct=correct, source=str(source or "").strip(),
+                receipt=str(receipt or "").strip(),
+            )
+        except ValueError:
             return
-        self._ensure_loaded()
-        observation = _Observation(
-            at=float(self._now()),
-            domain=domain,
-            attempts=int(attempts),
-            correct=max(0, min(int(correct), int(attempts))),
-            source=str(source),
-            receipt=str(receipt),
-        )
+        if not self._ensure_loaded():
+            return
         with self._lock:
             self._observations.append(observation)
             self._pending.append(observation)
@@ -261,13 +297,22 @@ class PracticeDirector:
         heldout evaluations from compounding runs and specialist gate
         receipts — into observations. Idempotent per receipt file. Blocking
         (file I/O): call from a worker thread."""
-        self._ensure_loaded()
-        new = 0
-        new += self._harvest_eval_reports()
-        new += self._harvest_specialist_receipts()
-        if new:
+        if not self._ensure_loaded():
+            return 0
+        with self._harvest_lane:
+            new = self._harvest_eval_reports() + self._harvest_specialist_receipts()
             self.flush()
         return new
+
+    def _note_seen(self, receipt: str) -> None:
+        self._seen_receipts[receipt] = float(self._now())
+        self._cursor_revision += 1
+
+    def _record_harvest(self, receipt: str, observations: list[_Observation]) -> None:
+        with self._lock:
+            self._observations.extend(observations)
+            self._pending.extend(observations)
+            self._note_seen(receipt)
 
     def _harvest_eval_reports(self) -> int:
         runs_dir = self._dir / "compounding" / "runs"
@@ -292,30 +337,23 @@ class PracticeDirector:
                 created_at = float(report.get("created_at") or path.stat().st_mtime)
             except _RECOVERABLE:
                 with self._lock:
-                    self._seen_receipts[receipt] = float(self._now())
+                    self._note_seen(receipt)
                 continue
+            observations: list[_Observation] = []
             for domain, bucket in sorted(per_domain.items()):
                 try:
-                    total = int(bucket.get("total", 0))
-                    correct = int(bucket.get("correct", 0))
-                except (TypeError, ValueError, AttributeError):
+                    observations.append(_Observation(
+                        at=created_at,
+                        domain=str(domain),
+                        attempts=bucket.get("total"),
+                        correct=bucket.get("correct"),
+                        source="heldout_eval",
+                        receipt=receipt,
+                    ))
+                except (ValueError, AttributeError):
                     continue
-                if total <= 0:
-                    continue
-                observation = _Observation(
-                    at=created_at,
-                    domain=str(domain),
-                    attempts=total,
-                    correct=max(0, min(correct, total)),
-                    source="heldout_eval",
-                    receipt=receipt,
-                )
-                with self._lock:
-                    self._observations.append(observation)
-                    self._pending.append(observation)
-                new += 1
-            with self._lock:
-                self._seen_receipts[receipt] = float(self._now())
+            self._record_harvest(receipt, observations)
+            new += len(observations)
         return new
 
     def _harvest_specialist_receipts(self) -> int:
@@ -337,28 +375,28 @@ class PracticeDirector:
                 report = json.loads(path.read_text(encoding="utf-8"))
                 domain = str(report.get("domain", "") or "")
                 accuracy = report.get("domain_candidate_accuracy")
-                battery_size = int(report.get("battery_size", 0) or 0)
+                battery_size = report.get("battery_size")
                 created_at = float(report.get("created_at") or path.stat().st_mtime)
             except _RECOVERABLE:
                 with self._lock:
-                    self._seen_receipts[receipt] = float(self._now())
+                    self._note_seen(receipt)
                 continue
-            if domain and accuracy is not None and battery_size > 0:
-                correct = int(round(float(accuracy) * battery_size))
-                observation = _Observation(
-                    at=created_at,
-                    domain=domain,
-                    attempts=battery_size,
-                    correct=max(0, min(correct, battery_size)),
-                    source="specialist_gate",
-                    receipt=receipt,
-                )
-                with self._lock:
-                    self._observations.append(observation)
-                    self._pending.append(observation)
-                new += 1
-            with self._lock:
-                self._seen_receipts[receipt] = float(self._now())
+            observations: list[_Observation] = []
+            if (type(accuracy) in (int, float) and 0 <= accuracy <= 1
+                    and type(battery_size) is int and battery_size > 0):
+                try:
+                    observations.append(_Observation(
+                        at=created_at,
+                        domain=domain,
+                        attempts=battery_size,
+                        correct=round(accuracy * battery_size),
+                        source="specialist_gate",
+                        receipt=receipt,
+                    ))
+                except (ValueError, OverflowError):
+                    pass
+            self._record_harvest(receipt, observations)
+            new += len(observations)
         return new
 
     # ── the curriculum ───────────────────────────────────────────────────
@@ -550,38 +588,32 @@ class PracticeDirector:
             "direction": self.why(),
         }
 
-    # ── persistence ──────────────────────────────────────────────────────
-
-    def _serialize_pending(self) -> tuple[str, str, bool] | None:
-        """Snapshot pending state → (ledger_append_or_full, seen_json,
-        full_rewrite). Returns None when nothing needs writing."""
+    def observe_health(self) -> ComponentHealth:
         with self._lock:
-            if not self._pending and not self._seen_receipts:
-                return None
-            pending = list(self._pending)
-            self._pending = []
-            observations = list(self._observations)
-            if len(self._seen_receipts) > _SEEN_RECEIPTS_MAX:
-                newest = sorted(
-                    self._seen_receipts.items(), key=lambda item: -item[1]
-                )[: _SEEN_RECEIPTS_MAX // 2]
-                self._seen_receipts = dict(newest)
-            seen_json = json.dumps(self._seen_receipts, indent=1, sort_keys=True)
-        if len(observations) > _LEDGER_MAX_LINES:
-            keep = observations[-(_LEDGER_MAX_LINES // 2) :]
-            with self._lock:
-                self._observations = keep
-            body = "\n".join(json.dumps(o.to_dict(), sort_keys=True) for o in keep)
-            return (body + "\n" if body else "", seen_json, True)
-        body = "\n".join(json.dumps(o.to_dict(), sort_keys=True) for o in pending)
-        return (body + "\n" if body else "", seen_json, False)
+            return self._health
+
+    # ── persistence ──────────────────────────────────────────────────────
 
     def flush(self) -> None:
         """Persist pending observations. Blocking; call off the event loop."""
-        snapshot = self._serialize_pending()
-        if snapshot is None:
-            return
-        body, seen_json, full_rewrite = snapshot
+        with self._write_lane:
+            self._flush_checkpoint()
+
+    def _flush_checkpoint(self) -> None:
+        with self._lock:
+            pending = len(self._pending)
+            cursor_revision = self._cursor_revision
+            if not pending and cursor_revision == self._saved_cursor_revision:
+                return
+            count = len(self._observations)
+            dropped = count - _LEDGER_MAX_LINES // 2 if count >= _LEDGER_MAX_LINES else 0
+            observations = tuple(self._observations[dropped:])
+            seen = dict(self._seen_receipts)
+        if len(seen) > _SEEN_RECEIPTS_MAX:
+            seen = dict(sorted(seen.items(), key=lambda item: -item[1])[:_SEEN_RECEIPTS_MAX])
+
+        rows = [json.dumps(o.to_dict(), sort_keys=True) for o in observations]
+        rows.append(json.dumps({"schema": _CHECKPOINT, "seen": seen}, sort_keys=True))
         try:
             from core.governance_context import local_internal_governed_scope
             from core.runtime.receipts import PracticeCurriculumStore
@@ -589,18 +621,18 @@ class PracticeDirector:
             with local_internal_governed_scope(
                 "deliberate_practice.ledger", domain="memory_write"
             ):
-                PracticeCurriculumStore(self._dir).persist(
-                    ledger_body=body,
-                    seen_json=seen_json,
-                    full_rewrite=full_rewrite,
-                )
+                PracticeCurriculumStore(self._dir).persist(ledger_body="\n".join(rows) + "\n")
         except _RECOVERABLE as exc:
-            record_degradation(
-                SERVICE_NAME,
-                exc,
-                action="continued with unpersisted practice observations",
-                classification=FallbackClassification.SAFE_FALLBACK,
-            )
+            self._record_storage_error(exc, "the practice curriculum checkpoint could not be committed")
+            return
+
+        with self._lock:
+            del self._pending[:pending]
+            del self._observations[:dropped]
+            self._saved_cursor_revision = cursor_revision
+            if self._cursor_revision == cursor_revision:
+                self._seen_receipts = seen
+            self._health = ComponentHealth(1.0, "practice curriculum checkpoint committed").at_sample()
 
     async def flush_async(self) -> None:
         import asyncio
