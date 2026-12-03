@@ -5,6 +5,7 @@ import inspect
 import json
 import logging
 import re
+import sqlite3
 import time
 import uuid
 from collections.abc import Callable, Mapping
@@ -1328,9 +1329,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
     def _can_run_in_parallel(self, step: TaskStep) -> bool:
         return step.parallel_safe and step.tool in self.SAFE_PARALLEL_TOOLS
 
-    # Failure phrases the default tool adapters return as ORDINARY strings
-    # ("Search failed", "Write failed", "Error: ...") — the verifier's
-    # non-empty/trivial criteria would otherwise accept these as success.
+    # Older tool registrations can return untyped failure text.
     _TOOL_FAILURE_MARKERS = (
         "failed", "error:", "[error]", "exception", "traceback",
         "permission denied", "not found", "could not", "unable to",
@@ -1340,9 +1339,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
     def _tool_result_is_failure(self, result: Any) -> bool:
         """True when a tool result signals failure, even as a plain string.
 
-        Structured results are checked by their explicit flags; string
-        results are screened for the failure phrases the default adapters
-        return in lieu of raising.
+        Structured results use their explicit flags. Older registrations can
+        also return an untyped error.
         """
         if result is None:
             return True
@@ -1953,7 +1951,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                     self._persist_plan_state(plan)
                     return
                 else:
-                    step.error = "verification failed"
+                    reported_error = raw_result.get("error") if isinstance(raw_result, Mapping) else None
+                    step.error = reported_error[:400] if isinstance(reported_error, str) and reported_error else "verification failed"
                     self._record_coding_execution(
                         "record_execution_step",
                         step_description=step.description,
@@ -2368,7 +2367,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 return text
             return self._deterministic_think_fallback(prompt)
 
-        async def _web_search(query: str, **kwargs) -> str:
+        async def _web_search(query: str, **kwargs) -> Any:
             """Search the web for information."""
             try:
 
@@ -2398,10 +2397,10 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                     )
             except (ImportError, AttributeError, RuntimeError) as e:
                 record_degradation("autonomous_task_engine", e)
-                return f"Search failed: {e}"
-            return f"Search tool not available for: {query}"
+                return {"ok": False, "error": str(e) or type(e).__name__}
+            return {"ok": False, "error": "Search tool unavailable"}
 
-        async def _run_python(code: str, **kwargs) -> str:
+        async def _run_python(code: str, **kwargs) -> Any:
             """Execute Python code in a sandboxed environment."""
             try:
 
@@ -2422,11 +2421,11 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                         )
                     else:
                         result = await orch.execute_tool("run_python", {"code": code})
-                    return str(result)
+                    return result
             except (ImportError, AttributeError, RuntimeError) as e:
                 record_degradation("autonomous_task_engine", e)
-                return f"Python execution failed: {e}"
-            return "Python execution not available"
+                return {"ok": False, "error": str(e) or type(e).__name__}
+            return {"ok": False, "error": "Python execution unavailable"}
 
         async def _write_file(path: str, content: str, **kwargs) -> Any:
             """Write through the canonical governed file capability."""
@@ -2453,10 +2452,10 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                     )
             except (ImportError, AttributeError, RuntimeError) as e:
                 record_degradation("autonomous_task_engine", e)
-                return f"Write failed: {e}"
-            return "Write failed: governed file capability unavailable"
+                return {"ok": False, "error": str(e) or type(e).__name__}
+            return {"ok": False, "error": "Governed file capability unavailable"}
 
-        async def _read_file(path: str, **kwargs) -> str:
+        async def _read_file(path: str, **kwargs) -> str | dict[str, Any]:
             """Read content from a file."""
             import aiofiles
 
@@ -2465,7 +2464,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                     return await f.read()
             except OSError as e:
                 record_degradation("autonomous_task_engine", e)
-                return f"Read failed: {e}"
+                return {"ok": False, "error": str(e) or type(e).__name__}
 
         async def _remember(
             content: str,
@@ -2473,7 +2472,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             type: str = "observation",
             metadata: dict[str, Any] | None = None,
             **kwargs,
-        ) -> str:
+        ) -> dict[str, Any]:
             """Store something in Aura's knowledge graph."""
             if self._looks_technical_fact(content) and not verified:
                 raise ValueError(
@@ -2484,17 +2483,26 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
 
                 kg = ServiceContainer.get("knowledge_graph", default=None)
                 if kg:
-                    kg.add_knowledge(
+                    write = await asyncio.to_thread(
+                        kg.add_knowledge_observed,
                         content=content,
                         type=str(type or "observation"),
                         source=str(kwargs.get("source", "task_engine") or "task_engine"),
                         metadata=metadata or {},
                     )
-                    return f"Remembered: {content[:80]}"
-            except (ImportError, AttributeError, RuntimeError) as e:
+                    if not write.committed:
+                        return {"ok": False, "error": "Memory write was not authorized"}
+                    return {
+                        "ok": True,
+                        "verified": True,
+                        "knowledge_id": write.node_id,
+                        "content_sha256": write.content_sha256,
+                        "summary": f"Remembered: {content[:80]}",
+                    }
+            except (ImportError, AttributeError, OSError, RuntimeError, sqlite3.Error) as e:
                 record_degradation("autonomous_task_engine", e)
-                return f"Remember failed: {e}"
-            return "Memory not available"
+                return {"ok": False, "error": str(e) or type(e).__name__}
+            return {"ok": False, "error": "Knowledge graph unavailable"}
 
         _web_search.effect_scope = "read_only"
         _web_search.result_ports = {"source_text": ResultPort(str, search_source_text)}

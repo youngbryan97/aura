@@ -614,12 +614,14 @@ async def test_task_engine_write_alias_uses_governed_file_capability(monkeypatch
 
 @pytest.mark.asyncio
 async def test_task_engine_remember_tool_supplies_default_knowledge_type(monkeypatch):
+    from core.memory.knowledge_graph import KnowledgeWrite
+
     captures = []
 
     class _FakeKnowledgeGraph:
-        def add_knowledge(self, **kwargs):
+        def add_knowledge_observed(self, **kwargs):
             captures.append(kwargs)
-            return "node-1"
+            return KnowledgeWrite(node_id="node-1", content_sha256="digest", committed=True)
 
     def _fake_get(name, default=None):
         if name == "knowledge_graph":
@@ -637,9 +639,55 @@ async def test_task_engine_remember_tool_supplies_default_knowledge_type(monkeyp
         {"content": "Bryan recommends Soft White Underbelly."},
     )
 
-    assert result.startswith("Remembered:")
+    assert result["verified"] and result["knowledge_id"] == "node-1"
     assert captures[0]["type"] == "observation"
     assert captures[0]["source"] == "task_engine"
+
+
+@pytest.mark.asyncio
+async def test_task_remember_requires_this_write_to_commit_even_if_the_content_exists(tmp_path, monkeypatch):
+    from core.memory.knowledge_graph import PersistentKnowledgeGraph
+
+    graph = PersistentKnowledgeGraph(str(tmp_path / "knowledge.db"))
+    approved = True
+    monkeypatch.setattr(graph, "_approve_memory_write", lambda *_args, **_kwargs: (approved, None))
+    monkeypatch.setattr(
+        "core.container.ServiceContainer.get",
+        staticmethod(lambda name, default=None: graph if name == "knowledge_graph" else default),
+    )
+    kernel = SimpleNamespace(organs={}, state=None)
+    engine = AutonomousTaskEngine(kernel)
+    engine._capability_manager = SimpleNamespace(verify_access=lambda *_args, **_kwargs: True)
+    step = TaskStep(
+        step_id="s1", description="remember", tool="remember", args={},
+        success_criterion="step completes",
+    )
+    params = {"content": "A particular observation"}
+    try:
+        stored = await engine._invoke_tool("remember", params)
+        assert await engine._verify_step(step, stored)
+        assert stored["content_sha256"].startswith(stored["knowledge_id"])
+        assert graph.get_knowledge(stored["knowledge_id"])["content"] == params["content"]
+
+        approved = False
+        withheld = await engine._invoke_tool("remember", params)
+        assert not withheld["ok"] and not await engine._verify_step(step, withheld)
+        assert graph.get_knowledge(stored["knowledge_id"])["access_count"] == 1
+    finally:
+        graph.close()
+
+
+@pytest.mark.asyncio
+async def test_unavailable_native_search_cannot_satisfy_a_step(monkeypatch):
+    monkeypatch.setattr("core.agency.autonomous_task_engine.resolve_orchestrator", lambda: None)
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}, state=None))
+    engine._capability_manager = SimpleNamespace(verify_access=lambda *_args, **_kwargs: True)
+    step = TaskStep(
+        step_id="search", description="search", tool="web_search", args={},
+        success_criterion="response is non-empty",
+    )
+    result = await engine._invoke_tool("web_search", {"query": "an open question"})
+    assert result["ok"] is False and not await engine._verify_step(step, result)
 
 
 @pytest.mark.asyncio

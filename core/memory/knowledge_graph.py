@@ -10,6 +10,8 @@ import re
 import sqlite3
 import threading
 import time
+from contextlib import nullcontext
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +19,13 @@ from core.config import config
 from core.runtime.errors import record_degradation
 
 logger = logging.getLogger("Knowledge.Graph")
+
+
+@dataclass(frozen=True, slots=True)
+class KnowledgeWrite:
+    node_id: str
+    content_sha256: str
+    committed: bool
 
 
 class PersistentKnowledgeGraph:
@@ -223,8 +232,16 @@ class PersistentKnowledgeGraph:
     
     def add_knowledge(self, content: str, type: str, source: str = "learning",
                       confidence: float = 0.7, metadata: dict | None = None) -> str:
-        """Add knowledge — thread-safe."""
-        node_id = hashlib.sha256(content.encode()).hexdigest()[:16]
+        """Add knowledge and return its content-derived identifier."""
+        return self.add_knowledge_observed(content, type, source, confidence, metadata).node_id
+
+    def add_knowledge_observed(
+        self, content: str, type: str, source: str = "learning",
+        confidence: float = 0.7, metadata: dict | None = None,
+    ) -> KnowledgeWrite:
+        """Report whether the exact content's authorized SQLite transaction committed."""
+        digest = hashlib.sha256(content.encode()).hexdigest()
+        node_id = digest[:16]
 
         approved, governance_decision = self._approve_memory_write(
             f"knowledge:{type or 'observation'}",
@@ -235,52 +252,34 @@ class PersistentKnowledgeGraph:
             return_decision=True,
         )
         if not approved:
-            return node_id
+            return KnowledgeWrite(node_id, digest, committed=False)
 
+        scope = nullcontext()
         if governance_decision is not None:
             from core.governance_context import governed_scope_sync
 
-            with governed_scope_sync(governance_decision):
-                with self._lock:
-                    with self._get_conn() as conn:
-                        conn.row_factory = sqlite3.Row
-                        row = conn.execute("SELECT id FROM knowledge WHERE id = ?", (node_id,)).fetchone()
-                        if row:
-                            conn.execute("""UPDATE knowledge SET last_accessed = ?, 
-                                         access_count = access_count + 1, 
-                                         confidence = MIN(1.0, confidence + 0.05) 
-                                         WHERE id = ?""", (time.time(), node_id))
-                            conn.commit()
-                            return node_id
-                        
-                        conn.execute("""INSERT INTO knowledge (id, content, type, source, confidence, 
-                                                              created_at, last_accessed, access_count, metadata) 
-                                        VALUES (?,?,?,?,?,?,?,?,?)""",
-                                  (node_id, content, type, source, confidence, time.time(),
-                                   time.time(), 1, json.dumps(metadata or {})))
-                        conn.commit()
-        else:
-            with self._lock:
-                with self._get_conn() as conn:
-                    conn.row_factory = sqlite3.Row
-                    row = conn.execute("SELECT id FROM knowledge WHERE id = ?", (node_id,)).fetchone()
-                    if row:
-                        conn.execute("""UPDATE knowledge SET last_accessed = ?, 
-                                     access_count = access_count + 1, 
-                                     confidence = MIN(1.0, confidence + 0.05) 
-                                     WHERE id = ?""", (time.time(), node_id))
-                        conn.commit()
-                        return node_id
-                    
-                    conn.execute("""INSERT INTO knowledge (id, content, type, source, confidence, 
-                                                          created_at, last_accessed, access_count, metadata) 
-                                    VALUES (?,?,?,?,?,?,?,?,?)""",
-                              (node_id, content, type, source, confidence, time.time(),
-                               time.time(), 1, json.dumps(metadata or {})))
-                    conn.commit()
-        
+            scope = governed_scope_sync(governance_decision)
+        with scope, self._lock, self._get_conn() as conn:
+            now = time.time()
+            result = conn.execute(
+                """
+                INSERT INTO knowledge (id, content, type, source, confidence,
+                                       created_at, last_accessed, access_count, metadata)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    last_accessed = excluded.last_accessed,
+                    access_count = knowledge.access_count + 1,
+                    confidence = MIN(1.0, knowledge.confidence + 0.05)
+                WHERE knowledge.content = excluded.content
+                """,
+                (node_id, content, type, source, confidence, now, now, 1, json.dumps(metadata or {})),
+            )
+            if result.rowcount != 1:
+                raise sqlite3.IntegrityError("the knowledge identifier already names different content")
+            conn.commit()
+
         logger.info("Learned: %s...", content[:80])
-        return node_id
+        return KnowledgeWrite(node_id, digest, committed=True)
     
     def get_knowledge(self, node_id: str) -> dict | None:
         """Get knowledge by ID"""
