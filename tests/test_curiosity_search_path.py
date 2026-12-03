@@ -188,6 +188,44 @@ async def test_curiosity_explore_handles_search_failure():
     )
 
 
+@pytest.mark.asyncio
+async def test_reading_a_curiosity_question_does_not_consume_the_work():
+    from core.curiosity_engine import CuriosityEngine
+
+    orch = StubOrchestrator(search_result={"ok": True, "result": "A provisional reading."})
+    engine = CuriosityEngine(orchestrator=orch)
+    assert engine.add_curiosity("Distributed cognition", "an open inquiry", priority=0.8)
+    (topic,) = engine.curiosity_queue
+    assert await engine.identify_knowledge_gap() == topic.topic
+    assert engine._get_next() is topic
+    assert not topic.explored and not orch.calls
+
+    await engine._explore(topic)
+    assert topic.explored
+    assert not engine.curiosity_queue
+    assert len(orch.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_unresolved_search_receipt_does_not_count_or_dispatch_again():
+    from core.curiosity_engine import CuriosityEngine
+
+    orch = StubOrchestrator(search_result={
+        "ok": True,
+        "result": {"manual_reconciliation_required": True, "summary": "unconfirmed"},
+    })
+    engine = CuriosityEngine(orchestrator=orch)
+    assert engine.add_curiosity("Distributed cognition", "an open inquiry", priority=0.8)
+    (topic,) = engine.curiosity_queue
+    await engine._explore(topic)
+    await engine._explore(topic)
+
+    assert topic.awaiting_reconciliation and not topic.explored
+    assert engine.get_status()["awaiting_reconciliation"] == 1
+    assert len(orch.calls) == 1
+    assert not orch.knowledge_graph.stored
+
+
 # ---------------------------------------------------------------------------
 # Test 3: EnhancedWebSearchSkill accepts curiosity's dict-shaped payload and
 # returns a response with the keys curiosity expects (`ok`, `result`/`data`).

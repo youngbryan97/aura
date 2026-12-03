@@ -50,8 +50,8 @@ class MetaEvolutionEngine(AuraBaseModule):
     def queue_optimization(self, target_area: Optional[str] = None, context: Optional[str] = None):
         """Queue an optimization request for the next cycle.
 
-        The only supported way in. Called by the Curiosity Engine and
-        internal monitors; anything that reaches past this into the queue
+        The only supported way in. Internal monitors use this port;
+        anything that reaches past it into the queue
         itself writes a record the consumer cannot read (it looks for
         ``context`` and ``target_area``, and a foreign schema is dropped in
         silence).
@@ -132,9 +132,8 @@ class MetaEvolutionEngine(AuraBaseModule):
                 if curiosity:
                     gap = await curiosity.identify_knowledge_gap()
                     if gap:
-                        self.logger.info("Transcendence: Identifying knowledge gap: %s", gap)
+                        self.logger.info("Pending curiosity inquiry: %s", gap)
                         mycelium.route_signal("curiosity", "meta_cognition", {"gap": gap})
-                        target_area = target_area or f"Integrate knowledge of {gap}"
 
                 objective = f"Analyze performance and identify architectural bottlenecks in: {target_area or 'Core Orchestration'}"
                 
