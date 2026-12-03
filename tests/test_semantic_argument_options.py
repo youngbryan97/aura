@@ -44,6 +44,10 @@ def test_shared_solver_compares_joint_options_and_their_required_arguments(
     assert without.inactive_roles == {argument}
     assert without.binding.energy == pytest.approx(0.0)
 
+    withheld = bind_argument_options(context, selector, (role,), contracts, costs=evidence,
+                                      required_by_request=frozenset({argument}))
+    assert withheld.binding.status == "infeasible"
+
 
 def test_declaring_an_operation_does_not_supply_evidence_that_it_was_requested():
     action = ContextReferent("operation", "label", "Operation", "available procedure")
@@ -52,3 +56,28 @@ def test_declaring_an_operation_does_not_supply_evidence_that_it_was_requested()
         (), {action.key: OptionArguments()}, costs={},
     )
     assert outcome.binding.status == "unsupported"
+
+
+def test_whole_interpretation_must_satisfy_an_independent_effect_constraint():
+    from core.cognition.procedure import Effect, Precondition
+
+    copy = ContextReferent("operation", "copy", "Action", "procedure:copy")
+    move = ContextReferent("operation", "move", "Action", "procedure:move")
+    state = {"original_present": True}
+    preservation = Precondition("original_present", "boolean", True)
+    effects = {copy.key: Effect("copy_present", "boolean", True),
+               move.key: Effect("original_present", "boolean", False)}
+
+    def still_has_original(bindings):
+        effect = effects[dict(bindings)["operation"]]
+        return preservation.satisfied_by(effect.applied_to(state))
+
+    context = BindingContext((copy, move), {"Action": None})
+    outcome = bind_argument_options(
+        context, BindingRole("operation", "wanted effect", "Action"), (),
+        {copy.key: OptionArguments(), move.key: OptionArguments()},
+        costs={("operation", copy.key): 1.0, ("operation", move.key): 0.0},
+        accepts=still_has_original,
+    )
+    assert outcome.binding.bindings == (("operation", copy.key),)
+    assert outcome.binding.executable and not outcome.binding.alternatives
