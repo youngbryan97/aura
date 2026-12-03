@@ -611,7 +611,6 @@ from .chat_served_answers import (  # noqa: E402
 # Lifted to chat_reply_shaping.py. Imported by name so every existing reference —
 # including the tests that read this file as text — keeps resolving.
 from .chat_reply_shaping import (  # noqa: E402
-    _append_runtime_authored_why,
     _append_sensory_claim_correction,
     _append_turn_text_mutation,
     _bind_public_latent_output_quality,
@@ -7667,9 +7666,6 @@ def _api_chat_turn_part_10(_delivery_timing, _live_turn_trace, _qualified_exact_
     if not _qualified_exact_delivery:
         _final_reply = str(
             _append_past_action_record(_semantic_user_message, _final_reply) or _final_reply
-        )
-        _final_reply = str(
-            _append_runtime_authored_why(_semantic_user_message, _final_reply) or _final_reply
         )
     _append_turn_text_mutation(
         _live_turn_trace,

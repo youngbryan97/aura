@@ -12495,8 +12495,6 @@ async def test_desktop_chat_delivers_certified_recurrent_answer_without_prose_pi
     patch_chat_lane(monkeypatch, "_append_past_action_record",
         _forbidden_terminal_transform,
     )
-    patch_chat_lane(monkeypatch, "_append_runtime_authored_why", _forbidden_terminal_transform,
-    )
     patch_chat_lane(monkeypatch, "_enforce_final_requested_output_contract", _forbidden_terminal_transform,
     )
     patch_chat_lane(monkeypatch, "_is_actionably_stale_response", _record_quality_call)

@@ -177,14 +177,19 @@ async def _resolve_prior_answer_provenance(
     """Retrieve bound source facts, without deciding what the user is asking."""
 
     from core.conversation.answer_provenance import (
+        affect_context_for_prior_answer,
         asks_for_prior_answer_provenance,
         provenance_grounding_json,
         select_prior_answer_provenance,
+        select_prior_delivered_answer,
     )
+    from core.introspection.decision_provenance import asks_why_she_did_that
 
     # This inexpensive hint has retrieval authority, never answer authority.
     # A lexical overlap can be incidental to the actual question.
-    if not asks_for_prior_answer_provenance(user_message):
+    asks_for_sources = asks_for_prior_answer_provenance(user_message)
+    asks_for_account = asks_why_she_did_that(user_message)
+    if not asks_for_sources and not asks_for_account:
         return None
     recent_exchanges = await _chat_memory_state._recent_completed_conversation_exchanges(
         current_user_message=user_message,
@@ -192,12 +197,17 @@ async def _resolve_prior_answer_provenance(
         limit=6,
         allow_cross_session=False,
     )
-    provenance = select_prior_answer_provenance(user_message, recent_exchanges)
+    provenance = (
+        select_prior_answer_provenance(user_message, recent_exchanges)
+        if asks_for_sources else select_prior_delivered_answer(recent_exchanges, session_id=session_id)
+    )
     if provenance is None:
         return None
     from core.conversation.turn_evidence_custody import record_turn_grounding
 
     record_turn_grounding(provenance_grounding_json(provenance))
+    if asks_for_account:
+        record_turn_grounding(affect_context_for_prior_answer(provenance))
     return provenance.to_dict()
 
 

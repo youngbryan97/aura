@@ -65,11 +65,14 @@ def test_think_is_left_alone_because_it_is_genuinely_ambiguous() -> None:
     assert asks_why_she_did_that("why do you think that is?") is True
 
 
-def test_the_record_is_only_appended_when_it_was_asked_for() -> None:
-    from pathlib import Path
+@pytest.mark.asyncio
+async def test_ordinary_questions_do_not_load_a_prior_self_report(monkeypatch) -> None:
+    from interface.routes import chat_memory_state, chat_turn_evidence
 
-    from chat_lane_support import chat_lane_source
+    async def unexpected_read(**kwargs):
+        pytest.fail("an ordinary question tried to retrieve a prior self-report")
 
-    source = chat_lane_source()
-    assert "if not asks_why_she_did_that(user_message):" in source
-    assert "return reply_text" in source
+    monkeypatch.setattr(chat_memory_state, "_recent_completed_conversation_exchanges", unexpected_read)
+    assert await chat_turn_evidence._resolve_prior_answer_provenance(
+        "Why do you think people lie?", session_id="desktop",
+    ) is None

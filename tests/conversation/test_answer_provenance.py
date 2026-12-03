@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 import hashlib
+from types import SimpleNamespace
 
 import pytest
 
 from core.conversation.answer_provenance import (
     AnswerProvenance,
+    affect_context_for_prior_answer,
     answer_provenance_from_turn,
     answer_provenance_reply,
     asks_for_prior_answer_provenance,
     select_prior_answer_provenance,
+    select_prior_delivered_answer,
 )
 from core.conversation.session_scope import set_user_question
 from core.conversation.surface_disposition import record_tool_receipt
@@ -22,6 +25,36 @@ from core.conversation.turn_evidence_custody import (
 
 def _digest(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def test_self_report_uses_the_affect_reading_bound_to_the_delivered_answer():
+    from core.runtime.cognitive_provenance import begin_transformation, recording_tick
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+
+    answer = "Here is what I worked out."
+    state = SimpleNamespace(affect=SimpleNamespace(curiosity=0.3, valence=-0.1))
+    with bind_turn(TurnOutcome(turn_id="measured-answer")), bind_turn_evidence_custody(
+        session_id="native", turn_id="measured-answer",
+    ):
+        with recording_tick(priority=True):
+            observed = begin_transformation("AffectUpdatePhase", state)
+            state.affect.curiosity = 0.7
+            observed.complete(state)
+        with recording_tick(priority=False):
+            background = begin_transformation("AffectUpdatePhase", state)
+            state.affect.curiosity = 0.01
+            background.complete(state)
+        provenance = answer_provenance_from_turn(answer)
+    assert provenance.affect_change == {"curiosity": (0.3, 0.7)}
+    exchange = {"session_id": "native", "aura": answer, "answer_provenance": provenance.to_dict()}
+    selected = select_prior_delivered_answer([exchange], session_id="native")
+    assert selected == provenance
+    wording = affect_context_for_prior_answer(selected)
+    assert "Curiosity rose from 0.3 to 0.7" in wording
+    assert "cause and the reason for speaking remain unmeasured" in wording
+    assert "AffectUpdatePhase" not in wording
+    assert select_prior_delivered_answer([exchange], session_id="different") is None
+    assert select_prior_delivered_answer([exchange, {**exchange, "aura": "later answer"}], session_id="native") is None
 
 
 def test_provenance_snapshots_only_exact_turn_evidence() -> None:
@@ -54,6 +87,36 @@ def test_provenance_snapshots_only_exact_turn_evidence() -> None:
     assert provenance.tool_receipts[0]["turn_id"] == "turn-a"
     assert provenance.sensory_evidence[0]["channel"] == "screen"
     assert provenance.grounding_digests == (_digest("authenticated encyclopedia excerpt"),)
+
+
+def test_appraisal_receipt_shows_the_measured_change_and_its_computational_dependencies(monkeypatch):
+    from core.affect.appraisal import Appraisal
+    from core.phases.affect_appraisal import TurnAppraisal
+    from core.phases.affect_update import bump_emotion
+    from core.runtime.cognitive_provenance import begin_transformation, recording_tick
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+
+    appraisal = TurnAppraisal(lambda *args, **kwargs: pytest.fail("appraisal failed"),
+                              gain=0.3, bump=bump_emotion)
+    monkeypatch.setattr(appraisal, "read", lambda *args, **kwargs: Appraisal(novelty=0.8, coping=0.5, company=1.0))
+    affect = SimpleNamespace(curiosity=0.2, emotions={"interest": 0.2, "surprise": 1.0}, markers={})
+    state = SimpleNamespace(affect=affect)
+    with bind_turn(TurnOutcome(turn_id="appraised-answer")), bind_turn_evidence_custody(
+        session_id="native", turn_id="appraised-answer",
+    ):
+        with recording_tick(priority=True):
+            measured = begin_transformation("AffectUpdatePhase", state)
+            appraisal.feel(state, affect, company=True)
+            measured.complete(state)
+        provenance = answer_provenance_from_turn("An answer that used the appraisal path.")
+    restored = AnswerProvenance.from_value(provenance.to_dict())
+    assert restored == provenance
+    assert len(restored.appraisal) == 1
+    interest = restored.appraisal[0]
+    assert interest.emotion == "interest"
+    assert interest.observed_delta == pytest.approx(affect.emotions["interest"] - 0.2)
+    assert interest.checks == ("novelty", "coping")
+    assert "Appraisal increased interest" in affect_context_for_prior_answer(restored)
 
 
 def test_generic_epistemic_followups_resolve_the_prior_answer() -> None:

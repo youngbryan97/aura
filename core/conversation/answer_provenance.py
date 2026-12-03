@@ -14,24 +14,33 @@ import json
 import re
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from core.conversation.discourse_repair_pursuit import question_focus
+from core.runtime.cognitive_provenance import (
+    AFFECT_CHANNELS,
+    AppraisalContribution,
+    turn_affect_change,
+    turn_appraisal_contributions,
+)
 
 __all__ = [
     "AnswerProvenance",
     "answer_provenance_from_turn",
     "answer_provenance_reply",
+    "affect_context_for_prior_answer",
     "asks_for_prior_answer_provenance",
     "provenance_grounding_json",
     "select_prior_answer_provenance",
+    "select_prior_delivered_answer",
 ]
 
 _SCHEMA = "aura.answer_provenance.v1"
 _MAX_RECEIPTS = 12
 _MAX_GROUNDING = 12
 _MAX_SENSES = 3
+_MAX_APPRAISAL_CONTRIBUTIONS = 4
 _EPISTEMIC_OBJECTS = frozenset(
     {
         "basis",
@@ -144,6 +153,21 @@ def _bounded_sense(value: Any) -> dict[str, Any] | None:
     }
 
 
+def _bounded_appraisal(value: Any) -> AppraisalContribution | None:
+    if not isinstance(value, Mapping):
+        return None
+    emotion = value.get("emotion")
+    delta = value.get("observed_delta")
+    raw_checks = value.get("checks")
+    if (not isinstance(emotion, str) or len(emotion) > 48 or not emotion.isidentifier()
+            or type(delta) not in (int, float) or not -1.0 <= delta <= 1.0 or not delta
+            or not isinstance(raw_checks, (list, tuple))):
+        return None
+    checks = tuple(check for check in raw_checks[:16]
+                   if isinstance(check, str) and len(check) <= 48 and check.isidentifier())
+    return AppraisalContribution(emotion, float(delta), checks)
+
+
 @dataclass(frozen=True, slots=True)
 class AnswerProvenance:
     """Bounded evidence contract for one delivered answer."""
@@ -159,6 +183,8 @@ class AnswerProvenance:
     model_native_inference: bool = True
     causal_scope: str = "available_inputs_not_hidden_state_attribution"
     schema: str = _SCHEMA
+    affect_change: dict[str, tuple[float, float]] = field(default_factory=dict)
+    appraisal: tuple[AppraisalContribution, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -191,6 +217,20 @@ class AnswerProvenance:
             for raw in grounding_values[:_MAX_GROUNDING]
             if len(digest := _text(raw, limit=64)) == 64
         )
+        raw_affect = value.get("affect_change")
+        affect_change = {}
+        if isinstance(raw_affect, Mapping):
+            for name, (low, high) in AFFECT_CHANNELS.items():
+                endpoints = raw_affect.get(name)
+                if (isinstance(endpoints, (list, tuple)) and len(endpoints) == 2
+                        and all(type(point) in (float, int) and low <= point <= high for point in endpoints)
+                        and endpoints[0] != endpoints[1]):
+                    affect_change[name] = (float(endpoints[0]), float(endpoints[1]))
+        raw_appraisal = value.get("appraisal")
+        appraisal = tuple(
+            contribution for row in raw_appraisal[:_MAX_APPRAISAL_CONTRIBUTIONS]
+            if (contribution := _bounded_appraisal(row)) is not None
+        ) if isinstance(raw_appraisal, (list, tuple)) else ()
         try:
             captured_at = float(value.get("captured_at") or 0.0)
         # not a failure: a value that is not a number is not one this can read.
@@ -207,6 +247,8 @@ class AnswerProvenance:
             grounding_digests=grounding,
             model_native_inference=bool(value.get("model_native_inference", True)),
             causal_scope="available_inputs_not_hidden_state_attribution",
+            affect_change=affect_change,
+            appraisal=appraisal,
         )
 
 
@@ -241,16 +283,19 @@ def answer_provenance_from_turn(
         for raw in turn_grounding_evidence()[:_MAX_GROUNDING]
         if (text := str(raw or "").strip())
     )
+    turn_id = _text(getattr(custody, "turn_id", ""), limit=160)
     return AnswerProvenance(
         answer_sha256=_sha256(answer_text),
         session_id=_text(getattr(custody, "session_id", ""), limit=160),
-        turn_id=_text(getattr(custody, "turn_id", ""), limit=160),
+        turn_id=turn_id,
         captured_at=time.time(),
         response_path=_text(response_path, limit=120),
         tool_receipts=receipts,
         sensory_evidence=senses,
         grounding_digests=grounding_digests,
         model_native_inference=bool(model_native_inference),
+        affect_change=turn_affect_change(turn_id),
+        appraisal=turn_appraisal_contributions(turn_id)[:_MAX_APPRAISAL_CONTRIBUTIONS],
     )
 
 
@@ -334,6 +379,23 @@ def select_prior_answer_provenance(
     return None
 
 
+def select_prior_delivered_answer(
+    recent_exchanges: Sequence[Mapping[str, Any]], *, session_id: str,
+) -> AnswerProvenance | None:
+    """Bind a follow-up to the latest delivered answer, with no fallback to older turns."""
+    if not session_id:
+        return None
+    exchange = next((row for row in reversed(recent_exchanges) if row.get("aura")), None)
+    if exchange is None or str(exchange.get("session_id") or "") != session_id:
+        return None
+    provenance = AnswerProvenance.from_value(exchange.get("answer_provenance"))
+    if provenance is None or provenance.session_id != session_id or not provenance.turn_id:
+        return None
+    if provenance.answer_sha256 != _sha256(exchange["aura"]):
+        return None
+    return provenance
+
+
 def answer_provenance_reply(provenance: AnswerProvenance) -> str:
     """Render only facts established by the answer's bound provenance."""
 
@@ -360,6 +422,38 @@ def answer_provenance_reply(provenance: AnswerProvenance) -> str:
         "particular hidden representation."
     )
     return " ".join(parts)
+
+
+def affect_context_for_prior_answer(provenance: AnswerProvenance) -> str:
+    """Offer observed direction and strength without asserting a cause."""
+    changes = []
+    for channel, (before, after) in sorted(
+        provenance.affect_change.items(), key=lambda item: abs(item[1][1] - item[1][0]), reverse=True,
+    ):
+        # Compare at the precision presented, so rounding cannot narrate a
+        # transition whose two reported endpoints are identical.
+        start, end = round(before, 2), round(after, 2)
+        if start == end:
+            continue
+        direction = "rose" if end > start else "fell"
+        changes.append(f"{channel.capitalize()} {direction} from {start:g} to {end:g}.")
+    for contribution in provenance.appraisal:
+        shift = round(contribution.observed_delta, 2)
+        if not shift or not contribution.checks:
+            continue
+        direction = "increased" if shift > 0 else "decreased"
+        readings = ", ".join(check.replace("_", " ") for check in contribution.checks)
+        emotion = contribution.emotion.replace("_", " ")
+        changes.append(f"Appraisal {direction} {emotion}. That update depended on these readings: {readings}.")
+    if not changes:
+        return ""
+    return "\n".join([
+        "[MEASURED CHANGES DURING THE PREVIOUS ANSWER]",
+        *changes,
+        ("The appraisal links explain that internal update. Why the particular answer was spoken remains unmeasured."
+         if provenance.appraisal else
+         "The readings describe how the state moved during the answer. The cause and the reason for speaking remain unmeasured."),
+    ])
 
 
 def provenance_grounding_json(provenance: AnswerProvenance) -> str:

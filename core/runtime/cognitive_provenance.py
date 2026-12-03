@@ -36,11 +36,13 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import logging
+import math
 import time
 import uuid
 from collections import deque
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
-from typing import Any, Iterator, Mapping
+from typing import Any
 
 from core.runtime.cognitive_contract import (
     CognitiveTransformContract,
@@ -62,12 +64,39 @@ __all__ = [
     "note_maintenance",
     "open_tick",
     "recent_graphs",
+    "record_appraisal_contributions",
     "recording_tick",
     "reset_provenance_for_test",
+    "turn_affect_change",
+    "turn_appraisal_contributions",
     "why_field_changed",
 ]
 
 logger = logging.getLogger(__name__)
+
+# The normalized scalar channels of the affect vector. No mood is inferred
+# from which phase ran or from hashes of state fields.
+AFFECT_CHANNELS = {"valence": (-1.0, 1.0), "arousal": (0.0, 1.0),
+                   "curiosity": (0.0, 1.0), "engagement": (0.0, 1.0)}
+
+
+@dataclass(frozen=True, slots=True)
+class AppraisalContribution:
+    emotion: str
+    observed_delta: float
+    # Checks whose omission changes this appraisal's computation. Effects
+    # interact and cannot be summed as separate causes.
+    checks: tuple[str, ...]
+
+
+def _affect_reading(state: Any) -> dict[str, float]:
+    affect = getattr(state, "affect", None)
+    reading = {}
+    for name, (low, high) in AFFECT_CHANNELS.items():
+        value = getattr(affect, name, None)
+        if type(value) in (int, float) and low <= value <= high and math.isfinite(value):
+            reading[name] = float(value)
+    return reading
 
 #: How many ticks of provenance to keep. Bounded because this runs forever on
 #: a desktop: the ring is for "why did that just happen", not for an archive.
@@ -84,6 +113,10 @@ class CognitiveProvenanceGraph:
     started_at: float = field(default_factory=lambda: time.time())
     ended_at: float = 0.0
     receipts: list[TransformationReceipt] = field(default_factory=list)
+    turn_id: str = ""
+    affect_before: dict[str, float] = field(default_factory=dict, repr=False)
+    affect_after: dict[str, float] = field(default_factory=dict, repr=False)
+    appraisal: tuple[AppraisalContribution, ...] = ()
 
     def add(self, receipt: TransformationReceipt) -> None:
         self.receipts.append(receipt)
@@ -189,6 +222,42 @@ def current_graph() -> CognitiveProvenanceGraph | None:
     return _CURRENT.get()
 
 
+def _completed_turn_graph(turn_id: str) -> CognitiveProvenanceGraph | None:
+    if not turn_id:
+        return None
+    graphs = [graph for graph in recent_graphs(_RING_SIZE)
+              if graph.turn_id == turn_id and graph.priority and graph.ended_at and graph.affect_after]
+    return max(graphs, key=lambda graph: graph.ended_at, default=None)
+
+
+def turn_affect_change(turn_id: str) -> dict[str, tuple[float, float]]:
+    """Read affect over the completed foreground pipeline for this exact turn."""
+    graph = _completed_turn_graph(turn_id)
+    if graph is None:
+        return {}
+    before, after = graph.affect_before, graph.affect_after
+    return {name: (value, after[name]) for name, value in before.items()
+            if name in after and value != after[name]}
+
+
+def record_appraisal_contributions(contributions: tuple[AppraisalContribution, ...]) -> None:
+    graph = current_graph()
+    if graph is not None and graph.turn_id and not graph.ended_at:
+        graph.appraisal = contributions
+
+
+def turn_appraisal_contributions(turn_id: str) -> tuple[AppraisalContribution, ...]:
+    graph = _completed_turn_graph(turn_id)
+    return graph.appraisal if graph is not None else ()
+
+
+def _turn_id() -> str:
+    from core.runtime.turn_outcome import current_turn
+
+    turn = current_turn()
+    return turn.turn_id if turn is not None else ""
+
+
 def open_tick(
     *, objective: str = "", priority: bool = False, tick_id: str | None = None
 ) -> CognitiveProvenanceGraph:
@@ -210,6 +279,7 @@ def open_tick(
         tick_id=tick_id or uuid.uuid4().hex[:12],
         objective=str(objective or "")[:400],
         priority=bool(priority),
+        turn_id=_turn_id() if priority else "",
     )
     _CURRENT.set(graph)
     with _RING_LOCK:
@@ -235,6 +305,7 @@ def recording_tick(
         tick_id=tick_id or uuid.uuid4().hex[:12],
         objective=str(objective or "")[:400],
         priority=bool(priority),
+        turn_id=_turn_id() if priority else "",
     )
     token = _CURRENT.set(graph)
     try:
@@ -406,6 +477,8 @@ class _Transformation:
             error=error,
         )
         if graph is not None:
+            if graph.turn_id and not skipped and not error:
+                graph.affect_after = _affect_reading(state)
             graph.add(receipt)
         _note_writer(receipt, graph)
         if undeclared and publish_violation:
@@ -424,6 +497,9 @@ _ACTIVE: contextvars.ContextVar[_Transformation | None] = contextvars.ContextVar
 def begin_transformation(phase_name: str, state: Any) -> _Transformation:
     """Start measuring one phase execution."""
 
+    graph = current_graph()
+    if graph is not None and graph.turn_id and not graph.receipts:
+        graph.affect_before = _affect_reading(state)
     transformation = _Transformation(phase_name, contract_for(phase_name), state)
     _ACTIVE.set(transformation)
     return transformation

@@ -60,6 +60,16 @@ No percentage is meaningful until that inventory is reconciled.
   authorized a one-shot capture. Capture and control now require the relevant predicate in a direct request.
   The worker checks continuations with one copy of their prefix. A repeated answer can satisfy completion only when
   its exact admitted text has an earlier assistant answer to the same request in the transcript and other checks pass.
+- The 18:39 durable-write alert fired when the response wait expired. The user row reached SQLite and the turn receipt
+  recorded delivery after 96.49 seconds. Transcript commits now use the ordered durable lane, retaining custody through
+  the response deadline and reporting queue, write, and settlement timings. The process footprint rose by 1,428 MiB over
+  nine minutes while child process use fell. Later macOS measurements included around 4 GiB of graphics allocations and
+  around 6 GiB allocated in the default heap. These are holdings, and the responsible allocation site remains open.
+  Runaway reports now join allocator deltas against physical footprint. Verify the recording over a fresh live incident.
+- Conversational self-report has an answer-bound observation of affect changes. Appraisal receipts record the change
+  applied to an emotion and which measured checks changed that result when withheld from the same computation. The next
+  turn can voice those facts when relevant. The phase trace is available to diagnostics and no longer appended to chat.
+  Test that the running native app uses the recorded affect evidence when it discusses a previous answer.
 
 ## Architecture qualification added on 2 December
 

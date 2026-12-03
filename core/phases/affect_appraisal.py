@@ -10,10 +10,16 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from dataclasses import fields, replace
 from typing import Any
 
 from core.affect.appraisal import Appraisal, OutcomeReader, coping_of, feelings
 from core.phases.affect_readings import AFFECT_UPDATE_ERRORS, RecordsADegradation, _her_agency
+from core.runtime.cognitive_provenance import (
+    AppraisalContribution,
+    current_graph,
+    record_appraisal_contributions,
+)
 from core.state.aura_state import AffectVector, AuraState
 
 logger = logging.getLogger(__name__)
@@ -161,8 +167,27 @@ class TurnAppraisal:
         try:
             appraisal = self.read(state, affect, company=company)
             felt = {name: value for name, value in feelings(appraisal).items() if name in affect.emotions}
+            before = {name: affect.emotions[name] for name in felt}
             for name, value in felt.items():
                 self._bump(affect.emotions, name, value * self._gain)
+            graph = current_graph()
+            if graph is not None and graph.turn_id and not graph.ended_at:
+                changed = {name: affect.emotions[name] - old for name, old in before.items()
+                           if affect.emotions[name] != old}
+                dependencies: dict[str, list[str]] = {name: [] for name in changed}
+                for check in fields(appraisal):
+                    if getattr(appraisal, check.name) is None:
+                        continue
+                    ablated = feelings(replace(appraisal, **{check.name: None}))
+                    alternative = dict(before)
+                    for name in changed:
+                        self._bump(alternative, name, ablated.get(name, 0.0) * self._gain)
+                        if alternative[name] != affect.emotions[name]:
+                            dependencies[name].append(check.name)
+                record_appraisal_contributions(tuple(
+                    AppraisalContribution(name, delta, tuple(dependencies[name]))
+                    for name, delta in sorted(changed.items(), key=lambda item: -abs(item[1]))
+                ))
             strongest = sorted(felt.items(), key=lambda item: -abs(item[1]))
             affect.markers["appraisal"] = {
                 "checks": appraisal.as_dict(),
