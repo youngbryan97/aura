@@ -107,15 +107,20 @@
       <section class="wb-main">
         <header class="wb-top"><button type="button" class="wb-switch" aria-haspopup="listbox" aria-expanded="false"${wide ? ' disabled' : ''}><span class="wb-head-thumb"></span><span class="wb-head-text"><span class="wb-title"></span><span class="wb-sub"></span></span>${wide ? '' : `<span class="wb-switch-chev">${icon('chevron')}</span>`}</button><span class="wb-state"><i></i><span></span></span>
           <button data-do="hold" class="wb-quiet" title="Hold it where it is">${icon('hold')}</button><button data-do="open" class="wb-quiet" title="Open what it made">${icon('open')}</button><button data-do="again" class="wb-quiet" title="Go on with it until every check holds" hidden>${icon('again')}</button>${wide ? '' : `<button data-do="wide" class="wb-quiet" title="Open in a window of its own">${icon('wide')}</button>`}</header>
+        <div class="wb-retention" hidden>
+          <div class="wb-project-detail"><span class="wb-storage"></span>
+            <details class="wb-purpose" hidden><summary>Why she started it</summary><p></p></details>
+            <span class="wb-budget" hidden></span></div>
+          <button type="button" data-do="keep-project" class="wb-quiet" hidden>Keep</button>
+          <button type="button" data-do="delete-project" class="wb-quiet">Delete</button>
+        </div>
+        <div class="wb-retention-message" role="status" hidden></div>
         ${wide ? '' : '<div class="wb-menu" role="listbox" aria-label="Her works" hidden></div><div class="wb-tabs" role="tablist"></div>'}
         <div class="wb-session" data-view="session"><div class="wb-log" role="log" aria-live="off"></div></div>
         <button class="wb-latest" hidden>${icon('down')}Latest</button>
         ${wide ? '' : '<div class="wb-view" hidden></div>'}
         <footer class="wb-foot"><div class="wb-status" aria-live="polite"></div>
-          <div class="wb-retention" hidden><span class="wb-storage"></span>
-            <button type="button" data-do="keep-project" class="wb-quiet" hidden>Keep</button>
-            <button type="button" data-do="delete-project" class="wb-quiet">Delete</button></div>
-          <div class="wb-retention-message" role="status" hidden></div><form class="wb-say"><textarea rows="1" placeholder="Say something to her about this work" aria-label="Say something to this work"></textarea><button type="button" data-do="stop" class="wb-round wb-stop" title="Stop">${icon('stop')}</button><button type="submit" class="wb-round" title="Say it">${icon('send')}</button></form></footer>
+          <form class="wb-say"><textarea rows="1" placeholder="Say something to her about this work" aria-label="Say something to this work"></textarea><button type="button" data-do="stop" class="wb-round wb-stop" title="Stop">${icon('stop')}</button><button type="submit" class="wb-round" title="Say it">${icon('send')}</button></form></footer>
       </section>
       ${wide ? '<aside class="wb-canvas"><div class="wb-tabs" role="tablist"></div><div class="wb-view"></div></aside>' : ''}`;
     const $ = (q) => root.querySelector(q);
@@ -137,9 +142,15 @@
         keep.hidden = !temporary || project.deletion_pending;
         keep.disabled = remove.disabled = going;
         remove.textContent = project.deletion_pending ? 'Retry deletion' : 'Delete';
-        const storage = $('.wb-storage');
-        storage.textContent = [project.sandboxed && temporary ? 'Experiment' : '', bytes, expiry, project.purpose].filter(Boolean).join(' · ');
-        storage.title = [project.purpose, storage.dataset.budget].filter(Boolean).join('\n');
+        $('.wb-storage').textContent = [project.sandboxed && temporary ? 'Experiment' : '', bytes, expiry].filter(Boolean).join(' · ');
+        const purpose = $('.wb-purpose');
+        const detail = purpose.querySelector('p');
+        const nextPurpose = project.purpose || '';
+        if (detail.textContent !== nextPurpose) {
+          purpose.open = false;
+          detail.textContent = nextPurpose;
+        }
+        purpose.hidden = !nextPurpose;
       }
       const t = $('.wb-title'), sub = $('.wb-sub'), name = nameOf(at), asked = at.id === OWN ? 'What she does with nobody asking' : at.name && at.title !== at.name ? at.title : '';
       if (t.textContent !== name) t.textContent = name; if (sub.textContent !== asked) { sub.textContent = asked; sub.title = asked; }
@@ -341,7 +352,9 @@
         list = snapshot.works || [];
         const budget = snapshot.experiments;
         const limits = budget ? `Experiments: ${budget.slots}/${budget.slot_limit} slots, ${space(budget.bytes)} of ${space(budget.byte_limit)}, ${space(budget.volume_free_bytes)} free on disk` : '';
-        $('.wb-storage').dataset.budget = limits;
+        const summary = $('.wb-budget');
+        summary.textContent = limits;
+        summary.hidden = !limits;
       } catch (e) { return; }
       const button = document.querySelector('.tab-btn[data-tab="work"]');
       if (button) { const going = list.some((w) => w.state === 'going' || w.state === 'held'); button.classList.toggle('wb-going', going); button.title = going ? 'She is working on something' : 'Her work'; }

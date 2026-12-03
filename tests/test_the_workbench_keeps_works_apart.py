@@ -94,11 +94,14 @@ def test_what_outlives_a_watch_is_not_shown_in_it():
     assert seen == ["mine"]
 
 
-_NARROW = """<!doctype html><html><body><div id="workbench" class="wb" style="width:820px;height:800px;position:relative"></div><script>
+_NARROW = """<!doctype html><html><head><style>%s</style></head><body><div id="workbench" class="wb" style="width:820px;height:800px;position:relative"></div><script>
 const work = (id, name, title) => ({ id, name, title, kind: 'program', state: id === 'one' ? 'going' : 'done', began: 1, ended: id === 'one' ? 0 : 2, now: {}, stalled: '', hers: id === 'two', happened: [] });
 window.fetch = async (url) => { const u = new URL(url, 'http://x'), p = u.pathname.split('/').filter(Boolean);
   const all = [work('one', 'Supper Week', 'A little app for planning a week of suppers'), work('two', '', 'A tide table with a bell')];
-  if (u.pathname === '/api/work') return { ok: true, json: async () => ({ works: all }) };
+  all[1].project = {bytes: 1048576, purpose: 'Evaluate a local navigation hypothesis.', temporary: true, expires_at: 2000000000, sandboxed: true};
+  if (u.pathname === '/api/work') return { ok: true, json: async () => ({
+    works: all, experiments: {slots: 1, slot_limit: 3, bytes: 1048576, byte_limit: 134217728, volume_free_bytes: 1073741824}
+  }) };
   if (u.pathname === '/api/her_own_time') return { ok: true, json: async () => ({ doing: {}, before: {}, choices: [], finding_out: [], learned: {} }) };
   return { ok: true, json: async () => ({ ...all.find((w) => w.id === p[2]), happened: [] }) }; };
 window.EventSource = class { constructor() {} addEventListener() {} close() {} };
@@ -110,7 +113,9 @@ def test_in_a_narrow_panel_her_works_are_chosen_from_a_list_of_its_own_by_their_
     words of what was asked, and "polish on the actual panel needs work too"."""
     api = pytest.importorskip("playwright.async_api")
     path = tmp_path / "narrow.html"
-    path.write_text(_NARROW % (_STATIC / "workbench.js").read_text(encoding="utf-8"), encoding="utf-8")
+    path.write_text(_NARROW % tuple(
+        (_STATIC / name).read_text(encoding="utf-8") for name in ("workbench.css", "workbench.js")
+    ), encoding="utf-8")
 
     async def go():
         async with api.async_playwright() as started:
@@ -131,6 +136,15 @@ def test_in_a_narrow_panel_her_works_are_chosen_from_a_list_of_its_own_by_their_
             await page.keyboard.press("Enter")
             await page.wait_for_function("document.querySelector('.wb-title').textContent === 'A tide table with a bell'")
             seen["after"] = [await page.locator(".wb-menu").is_hidden(), await page.locator(".wb-sub").text_content()]
+            delete = page.get_by_role("button", name="Delete", exact=True)
+            keep = page.get_by_role("button", name="Keep", exact=True)
+            assert await delete.is_visible() and await keep.is_visible()
+            button_box = await delete.bounding_box()
+            log_box = await page.locator(".wb-session").bounding_box()
+            assert button_box["y"] + button_box["height"] <= log_box["y"]
+            assert "1/3 slots" in await page.locator(".wb-budget").inner_text()
+            await page.get_by_text("Why she started it", exact=True).click()
+            assert await page.get_by_text("Evaluate a local navigation hypothesis.").is_visible()
             await page.click(".wb-switch")
             await page.keyboard.press("Escape")
             seen["escaped"] = await page.locator(".wb-menu").is_hidden()

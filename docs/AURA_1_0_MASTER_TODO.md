@@ -67,6 +67,9 @@ No percentage is meaningful until that inventory is reconciled.
   controlled comparison against earlier generations. Measure both task gains and the rate or cost of improvement.
 - [ ] Ordinary operation. Check integrated behavior and recovery over unfamiliar tasks, concurrent load, restarts,
   failed tools and partial evidence. Record code revision, user-visible outcomes and proof of the affected effects.
+  The live desktop chat replay settled with an answer. In Work, the album explorer and settings explorer occupied
+  two of three sandbox slots. The retention controls now sit beside the project name and show storage and purpose
+  without scrolling a build transcript. The narrow-panel test also exercises the details disclosure.
 
 ## Where the pass stands, 2026-09-08
 
