@@ -26,6 +26,7 @@ from core.runtime.principal_context import (
     current_relational_principal,
     relational_principal_scope_is_bound,
 )
+from core.runtime.tool_result_contracts import tool_requires_reconciliation
 from core.security.structural_redaction import redact_structure, redact_text
 
 logger = logging.getLogger("Aura.CuriosityExplorer")
@@ -39,7 +40,6 @@ _MAX_FINDINGS = 100
 _MEMORY_TIMEOUT_S = 5.0
 _WEB_TIMEOUT_S = 25.0
 _LLM_TIMEOUT_S = 15.0
-_HEURISTIC_TIMEOUT_S = 4.0
 
 _PLACEHOLDER_TOPICS = frozenset(
     {
@@ -128,64 +128,6 @@ def _source_urls(result: dict[str, Any]) -> tuple[str, ...]:
         if url not in urls:
             urls.append(url[:1_000])
     return tuple(urls[:12])
-
-
-def _independent_source_count(urls: tuple[str, ...]) -> int:
-    return len({urlparse(url).netloc.lower().removeprefix("www.") for url in urls})
-
-
-def _verification_evidence(
-    result: dict[str, Any],
-    urls: tuple[str, ...],
-) -> tuple[bool, dict[str, Any]]:
-    """Require independent source-level evidence, not a self-asserted bool."""
-    try:
-        confidence = float(result.get("confidence") or 0.0)
-    # not a failure: a value that is not a number is not one this can read.
-    except (TypeError, ValueError):
-        confidence = 0.0
-    facts = [str(fact).strip() for fact in list(result.get("facts") or []) if str(fact).strip()]
-    receipts = [
-        receipt
-        for receipt in list(result.get("deliberation_receipts") or [])
-        if isinstance(receipt, dict)
-    ]
-    receipt_domains: set[str] = set()
-    receipt_claims = 0
-    conflict_markers = 0
-    for receipt in receipts:
-        source_ref = str(receipt.get("source_ref") or "")
-        parsed = urlparse(source_ref)
-        if parsed.scheme in {"http", "https"} and parsed.netloc:
-            receipt_domains.add(parsed.netloc.lower().removeprefix("www."))
-        receipt_claims += len([claim for claim in list(receipt.get("claims") or []) if claim])
-        uncertainty_text = " ".join(
-            str(value).lower() for value in list(receipt.get("uncertainties") or [])
-        )
-        if any(
-            marker in uncertainty_text
-            for marker in ("conflict", "contradict", "disagree", "unverified", "rumor")
-        ):
-            conflict_markers += 1
-    criteria = {
-        "independent_source_count": _independent_source_count(urls),
-        "confidence": round(max(0.0, min(1.0, confidence)), 4),
-        "fact_count": len(facts),
-        "deliberation_receipt_count": len(receipts),
-        "deliberation_source_count": len(receipt_domains),
-        "deliberated_claim_count": receipt_claims,
-        "conflict_markers": conflict_markers,
-    }
-    verified = bool(
-        criteria["independent_source_count"] >= 2
-        and criteria["confidence"] >= 0.65
-        and criteria["fact_count"] >= 1
-        and criteria["deliberation_receipt_count"] >= 2
-        and criteria["deliberation_source_count"] >= 2
-        and criteria["deliberated_claim_count"] >= 2
-        and criteria["conflict_markers"] == 0
-    )
-    return verified, criteria
 
 
 @dataclass(frozen=True)
@@ -398,7 +340,6 @@ class CuriosityExplorer:
                 )
                 self._findings = self._findings[-_MAX_FINDINGS:]
 
-            await self._synthesize_heuristic(item.question, outcome, orchestrator)
             logger.info(
                 "CuriosityExplorer completed: %s -> %s",
                 item.question[:40],
@@ -645,8 +586,14 @@ class CuriosityExplorer:
                     retryable=True,
                     error=error_text,
                 )
+            if tool_requires_reconciliation(result):
+                error_text = "search_effect_unresolved"
+                return ExplorationOutcome(
+                    False, "awaiting_reconciliation", source_type="web_search",
+                    error=error_text,
+                )
             explicit_ok = result.get("ok")
-            if explicit_ok is False or result.get("error"):
+            if explicit_ok is not True or result.get("error"):
                 error_text = _bounded_text(result.get("error") or "tool_reported_failure", 300)[0]
                 return ExplorationOutcome(
                     False,
@@ -672,14 +619,11 @@ class CuriosityExplorer:
                     error=error_text,
                 )
             urls = _source_urls(result)
-            verified, verification_evidence = _verification_evidence(result, urls)
             success = True
             receipt = {
                 "tool": "web_search",
                 "source_count": len(urls),
-                "independent_source_count": _independent_source_count(urls),
-                "verified": verified,
-                "verification_evidence": verification_evidence,
+                "claim_verification": "not_performed",
                 "redacted_or_truncated": changed,
             }
             tool_receipt = result.get("receipt") or result.get("receipt_id")
@@ -691,7 +635,6 @@ class CuriosityExplorer:
                 content=result_text,
                 source_type="web_search",
                 evidence=urls,
-                verified=verified,
                 receipt=receipt,
             )
         except asyncio.CancelledError:
@@ -802,53 +745,6 @@ class CuriosityExplorer:
 
     async def _llm_synthesis(self, question: str, orchestrator: Any = None) -> str:
         return (await self._llm_synthesis_outcome(question, orchestrator)).content
-
-    async def _synthesize_heuristic(
-        self,
-        question: str,
-        outcome: ExplorationOutcome,
-        orchestrator: Any = None,
-    ) -> bool:
-        del orchestrator
-        if (
-            not outcome.ok
-            or not outcome.verified
-            or _independent_source_count(outcome.evidence) < 2
-            or not outcome.content
-        ):
-            return False
-        try:
-            from core.adaptation.heuristic_synthesizer import get_heuristic_synthesizer
-
-            synthesizer = get_heuristic_synthesizer()
-            question_text = _bounded_text(question, 240)[0]
-            finding_text = _bounded_text(outcome.content, 500)[0]
-            evidence_hash = hashlib.sha256("\n".join(outcome.evidence).encode()).hexdigest()[:16]
-            rule = (
-                f"When revisiting '{question_text}', re-check independently sourced evidence "
-                f"before acting: {finding_text} [evidence:{evidence_hash}]"
-            )
-            return bool(
-                await asyncio.wait_for(
-                    _invoke(
-                        synthesizer.ingest_external_heuristic,
-                        rule,
-                        domain="curiosity_learning",
-                        source="CuriosityExplorer:verified_web",
-                    ),
-                    timeout=_HEURISTIC_TIMEOUT_S,
-                )
-            )
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            record_degradation(
-                "curiosity_explorer.heuristic_candidate",
-                exc,
-                severity="warning",
-                action="kept the verified finding without promoting a durable heuristic",
-            )
-            return False
 
 
 _explorer: CuriosityExplorer | None = None

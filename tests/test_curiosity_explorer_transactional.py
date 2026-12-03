@@ -118,7 +118,6 @@ async def test_concurrent_runners_claim_one_item_once(explorer, monkeypatch):
         return ExplorationOutcome(True, "success", "measured", "llm_synthesis")
 
     monkeypatch.setattr(explorer, "_execute_outcome", execute)
-    monkeypatch.setattr(explorer, "_synthesize_heuristic", _Recorder(False))
     first, second = await asyncio.gather(
         explorer.run_exploration(),
         explorer.run_exploration(),
@@ -141,17 +140,12 @@ async def test_serial_run_lane_does_not_hold_state_lock_across_effects(explorer,
         observed.append(tuple(assert_no_locks_held("curiosity execution", strict=True)))
         return ExplorationOutcome(True, "success", "measured", "llm_synthesis")
 
-    async def synthesize(*_args):
-        observed.append(tuple(assert_no_locks_held("curiosity persistence", strict=True)))
-        return False
-
     monkeypatch.setattr(explorer, "_execute_outcome", execute)
-    monkeypatch.setattr(explorer, "_synthesize_heuristic", synthesize)
 
     completed = await explorer.run_exploration()
 
     assert completed == [item]
-    assert observed == [(), ()]
+    assert observed == [()]
 
 
 @pytest.mark.asyncio
@@ -196,7 +190,7 @@ async def test_only_canonical_tool_lane_executes_and_empty_is_failure(monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_verified_web_result_requires_two_independent_sources(monkeypatch):
+async def test_source_counts_and_claim_summaries_do_not_verify_a_finding(monkeypatch):
     core = _constitutional_core()
     monkeypatch.setattr("core.constitution.get_constitutional_core", lambda *_a: core)
     one_source = _Recorder(
@@ -239,75 +233,25 @@ async def test_verified_web_result_requires_two_independent_sources(monkeypatch)
         "current claim",
         SimpleNamespace(execute_tool=two_sources),
     )
-    assert outcome.verified is True
-    assert outcome.receipt["independent_source_count"] == 2
-    assert outcome.receipt["verification_evidence"]["deliberated_claim_count"] == 2
+    assert outcome.ok and not outcome.verified
+    assert len(outcome.evidence) == 2
+    assert outcome.receipt["claim_verification"] == "not_performed"
 
 
 @pytest.mark.asyncio
-async def test_conflicted_deliberation_cannot_be_verified(monkeypatch):
+async def test_unresolved_web_receipt_produces_no_finding(monkeypatch):
     core = _constitutional_core()
     monkeypatch.setattr("core.constitution.get_constitutional_core", lambda *_a: core)
-    execute = _Recorder(
-        {
-            "ok": True,
-            "summary": "A disputed claim",
-            "confidence": 0.95,
-            "facts": ["A disputed fact"],
-            "sources": ["https://one.example/a", "https://two.example/b"],
-            "deliberation_receipts": [
-                {
-                    "source_ref": "https://one.example/a",
-                    "claims": ["One source supports it."],
-                    "uncertainties": ["Sources conflict on the main claim"],
-                },
-                {
-                    "source_ref": "https://two.example/b",
-                    "claims": ["Another source disputes it."],
-                    "uncertainties": [],
-                },
-            ],
-        }
-    )
+    result = _Recorder({
+        "ok": True, "summary": "Unconfirmed text",
+        "result": {"manual_reconciliation_required": True},
+    })
     outcome = await CuriosityExplorer()._web_search_outcome(
-        "current disputed claim",
-        SimpleNamespace(execute_tool=execute),
+        "question", SimpleNamespace(execute_tool=result),
     )
-    assert outcome.ok is True
-    assert outcome.verified is False
-    assert outcome.receipt["verification_evidence"]["conflict_markers"] == 1
-
-
-@pytest.mark.asyncio
-async def test_only_verified_multi_source_findings_reach_heuristic_store(monkeypatch):
-    calls = []
-
-    class _Synthesizer:
-        def ingest_external_heuristic(self, *args, **kwargs):
-            calls.append((args, kwargs))
-            return True
-
-    monkeypatch.setattr(
-        "core.adaptation.heuristic_synthesizer.get_heuristic_synthesizer",
-        lambda: _Synthesizer(),
-    )
-    explorer = CuriosityExplorer()
-    unverified = ExplorationOutcome(True, "success", "claim", "web_search")
-    assert await explorer._synthesize_heuristic("question", unverified) is False
-    assert calls == []
-
-    verified = ExplorationOutcome(
-        True,
-        "success",
-        "claim",
-        "web_search",
-        evidence=("https://one.example/a", "https://two.example/b"),
-        verified=True,
-    )
-    assert await explorer._synthesize_heuristic("question", verified) is True
-    assert len(calls) == 1
-    assert calls[0][1]["source"] == "CuriosityExplorer:verified_web"
-    assert "evidence:" in calls[0][0][0]
+    assert not outcome.ok and not outcome.retryable
+    assert outcome.status == "awaiting_reconciliation"
+    assert not outcome.content
 
 
 def test_context_block_is_bounded_redacted_and_data_only(explorer):

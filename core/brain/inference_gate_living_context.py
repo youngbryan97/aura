@@ -738,22 +738,6 @@ class _BuildsTheLivingContext:
             )
             logger.debug("CommitmentEngine injection unavailable: %s", exc)
 
-        # ── Curiosity Explorer (active learning findings) ─────────────────────
-        try:
-            from core.agi.curiosity_explorer import get_curiosity_explorer
-
-            _cx = get_curiosity_explorer()
-            _cx_block = _cx.get_context_block()
-            if _cx_block:
-                segments.add("curiosity", _cx_block, priority=PRIORITY_COLOUR)
-        except _INFERENCE_RECOVERABLE_ERRORS as exc:
-            segments.omit("curiosity", exc)
-            _record_inference_degradation(
-                exc,
-                action="omitted unavailable living-mind context signal and continued prompt assembly",
-            )
-            logger.debug("CuriosityExplorer injection unavailable: %s", exc)
-
         # ── Circadian Rhythm ──────────────────────────────────────────────────
         try:
             from core.senses.circadian import get_circadian

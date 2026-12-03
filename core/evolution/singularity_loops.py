@@ -260,28 +260,6 @@ class SingularityLoops:
             if results:
                 logger.info("Curiosity loop: explored %d items", len(results))
 
-                # Feed findings into episodic memory
-                mem = ServiceContainer.get("vector_memory_engine", default=None)
-                if mem and hasattr(mem, "store"):
-                    for item in results:
-                        finding = getattr(item, "finding", "")
-                        question = getattr(item, "question", "")
-                        if finding and finding != "No relevant memory found.":
-                            try:
-                                await mem.store(
-                                    content=f"Exploration: {question} → {finding}",
-                                    memory_type="semantic",
-                                    source="curiosity_explorer",
-                                    tags=["exploration", "self_directed_learning"],
-                                )
-                            except _SINGULARITY_RECOVERABLE_ERRORS as _exc:
-                                self._record_loop_failure(
-                                    "curiosity_to_exploration.memory_store",
-                                    _exc,
-                                    action="kept exploration result in logs after memory store failed",
-                                    severity="warning",
-                                )
-                                logger.debug("Exploration memory store failed: %s", _exc)
         except TimeoutError as _exc:
             self._record_loop_failure(
                 "curiosity_to_exploration",
