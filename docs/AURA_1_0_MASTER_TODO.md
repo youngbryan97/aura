@@ -9605,6 +9605,18 @@ needs her 27B free (her app down, or her app's own influence trials).
     leaves that field open when its referent is missing. The existing replay without added reference observations
     stayed at 30/2/0 in development, 19/12/1 held out, and 25/22/5 blind. The reference cases have focused tests.
     Connecting reference observations to the runtime requires separately testing their custody and their coverage.
+    The evaluator now compares exact typed values, including case, whitespace, and the distinction between booleans
+    and numbers. The same 116 requests retain their counts. On the 80 existing ordering examples, the baseline
+    probability difference read 76 correctly and the raw entailment margin read 74 on the same CPU logits.
+    Raw margins are available for separate calibration. The binder still uses the baseline. Metal's entailment
+    reader now sends each pair without cross-pair padding.
+    The offline operation solver uses the existing G03 context binder under each supplied operation's argument
+    contract. It retains the nearest alternative within or across operations and distinguishes an inactive field
+    from an unresolved field. File, calendar and instrument controls supplied grounded evidence to exercise it.
+    The language-to-effect representation and independently authored qualification cases still need to be connected.
+    The existing semantic programme and its metered floor execute typed integer and integer-sequence computations.
+    Ordinary requests still need source-grounded entities, relations and expected effects before a computation or
+    capability can be selected for them.
 - [ ] F26 Her imagination is at work when nobody has asked anything, and some of what it makes becomes what she does.
   Added 30 November. The same core as F25 lets her combine what different faculties hold, appraise what she imagines
   and try an idea in the world. Closed when an idea she had on her own led to an act
