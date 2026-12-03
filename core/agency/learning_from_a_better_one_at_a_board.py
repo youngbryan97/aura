@@ -82,6 +82,10 @@ A_MOVE_S = 0.5
 #: Practice games played in a round, a fifth of a rehearsal round's: each position sampled is also looked at longer
 #: and asked of every judge.
 GAMES_A_ROUND = 8
+#: The most parts a round's games are shared among. A part's seed is the round's times this, and its own number: a seed
+#: of seed times parts would give round 3 on four cores and round 4 on three the same first part, and the cores she
+#: practises with change with the heat and the load. Two parts with one seed and one judgement play the same games.
+PARTS_AT_MOST = 1 << 16
 #: A judge's score where its own far-out fence would leave it, above which a position is not taught: what her store of
 #: longer looks leaves out (|score| of 3000 or more).
 SETTLED_AT = 3000.0
@@ -297,14 +301,15 @@ _EACH_SAMPLE = ("samples", "sample_scores", "sample_cells", "sample_static", "sa
 def _played(engine: Any, family: Family, weights: Any, games: int, *, seed: int, threads: int) -> dict[str, Any]:
     """A round's practice games, shared among ``threads`` and played at once, as one round's: the compiled games hold
     no lock of Python's. MEASURED 3 December 2026, a round's games took 9.4 seconds one after another and 3.9 shared
-    among four threads. Each part has a seed of its own, so that no two play the same games, and its games are numbered
-    after the parts before it."""
-    parts = max(1, min(int(threads), int(games)))
+    among four threads. Each part has a seed of its own, which no part of a round with another seed has, whatever the
+    threads of either (PARTS_AT_MOST), so that no two play the same games; its games are numbered after the parts before
+    it."""
+    parts = max(1, min(int(threads), int(games), PARTS_AT_MOST))
     counts = [games // parts + (1 if n < games % parts else 0) for n in range(parts)]
 
     def part(n: int) -> dict[str, Any]:
         return engine.self_play(described(family), placed(family.the_start()), weights.as_json(), weights.as_json(),
-                                counts[n], NODES_A_MOVE, random_plies=RANDOM_PLIES, seed=seed * parts + n,
+                                counts[n], NODES_A_MOVE, random_plies=RANDOM_PLIES, seed=seed * PARTS_AT_MOST + n,
                                 max_plies=GAME_PLIES_AT_MOST, deep_nodes=LONGER_LOOK_NODES)
 
     if parts == 1:

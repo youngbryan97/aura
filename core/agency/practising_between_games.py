@@ -228,8 +228,10 @@ def _learn_from_a_better_one(name: str, written: tuple[int, int]) -> dict[str, A
     if getattr(rehearsal, "better_one", None) is None:
         rehearsal.better_one = ABetterOne()
     began = time.monotonic()
+    # Each round is seeded by how many rounds she has had: a seed from the clock came round again every 27.8 hours, and a
+    # round on a seed played before, with a judgement unchanged since, plays the same games and teaches nothing new.
     try:
-        did = a_round(family, rehearsal, rehearsal.better_one, judges, seed=int(time.time()) % 100_000,
+        did = a_round(family, rehearsal, rehearsal.better_one, judges, seed=int(rehearsal.better_one.rounds),
                       threads=cores, seconds=float(_HELD.get("round_s") or 120.0))
     finally:
         close()

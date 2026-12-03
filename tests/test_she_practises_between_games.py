@@ -179,3 +179,27 @@ def test_practice_thinks_with_half_as_many_cores_for_each_level_of_heat(monkeypa
         assert practice._cores_to_practise_with() == cores
     monkeypatch.setattr(playing, "_cores_free", lambda: 1)
     assert practice._cores_to_practise_with() == 1
+
+
+def test_each_round_of_learning_from_a_better_one_is_seeded_by_how_many_she_has_had(monkeypatch):
+    """A seed from the clock came round again every 27.8 hours, and a round on a seed played before, with a judgement
+    unchanged since, plays the same games again and teaches her nothing new."""
+    import core.agency.learning_from_a_better_one_at_a_board as board
+    import core.skills.a_judge_her_world_keeps as judges
+
+    _rounds_run(monkeypatch)
+    _a_board_she_played("A Practice Board")
+    seeds: list[int] = []
+
+    def a_round(family, rehearsal, better, asked, *, seed, threads, seconds):
+        seeds.append(seed)
+        better.rounds += 1
+        return {"seed": seed}
+
+    monkeypatch.setattr(board, "a_round", a_round)
+    monkeypatch.setattr(judges, "judges_her_world_keeps", lambda *a, **k: ({"outside": lambda place: 0.0}, lambda: None))
+    for _ in range(3):
+        name, written = practice._the_board_she_last_played()
+        assert practice._learn_from_a_better_one(name, written) is not None
+    assert seeds == [0, 1, 2]
+    assert pursuit._what_she_kept("A Practice Board")["rehearsal"].better_one.rounds == 3

@@ -134,6 +134,28 @@ def test_a_rounds_games_are_shared_among_her_threads_as_one_rounds(practice, mon
     assert sorted(better.learning.record.ended) == list(range(board.GAMES_A_ROUND)) and did["positions"] == 12 * 8
 
 
+def test_no_two_rounds_give_a_part_one_seed_whatever_cores_each_had(practice, monkeypatch):
+    """The cores she practises with change with the heat and the load: round 3 on four cores and round 4 on three would
+    both have seeded a first part 12, and with one judgement both parts play the same games."""
+    seeded: list[int] = []
+    playing = practice.self_play
+
+    def in_parts(description, begin, a, b, games, nodes, **options):
+        seeded.append(options["seed"])
+        return playing(description, begin, a, b, games, nodes, **options)
+
+    monkeypatch.setattr(practice, "self_play", in_parts)
+    weights = first_weights(CHESS)
+    by_round: dict[int, set[int]] = {}
+    for seed in range(6):
+        for threads in range(1, board.GAMES_A_ROUND + 1):
+            seeded.clear()
+            board._played(practice, CHESS, weights, board.GAMES_A_ROUND, seed=seed, threads=threads)
+            assert len(set(seeded)) == len(seeded) == threads
+            by_round.setdefault(seed, set()).update(seeded)
+    assert all(not (by_round[a] & by_round[b]) for a in by_round for b in by_round if a < b)
+
+
 def test_a_judge_no_better_than_her_teaches_her_nothing_and_with_no_examiner_nothing_is_fitted(practice, monkeypatch):
     """Her longer look is the better one here and the judge outside her is not: her longer look teaches, what it said of
     each quiet position is kept for the side to move, and her record goes on, but no judge outside her can examine what
