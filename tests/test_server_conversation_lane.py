@@ -16249,7 +16249,7 @@ def test_desktop_static_chat_requests_require_cognitive_engine():
     assert "function enqueueChatMessage(value)" in source
     assert "normalizeChatQueueItem(value, { rendered: true })" in source
     assert "function drainQueuedChatMessages()" in source
-    assert "if (state.isSubmitting || state.activeChatRequest) {" in source
+    assert "if (state.isSubmitting || state.activeChatRequest || state.chatSendQueue.length) {" in source
     assert "enqueueChatMessage(item);" in source
 
 

@@ -5690,6 +5690,7 @@ function drainQueuedChatMessages() {
         || state.chatHandoffPending
         || !state.chatSendQueue.length
     ) return;
+    if (state.chatSendQueue[0].resumePending && !state.conversationReady) return;
     if (state.chatDrainTimer) {
         window.clearTimeout(state.chatDrainTimer);
         state.chatDrainTimer = null;
@@ -5961,6 +5962,9 @@ async function resolveChatDelivery(
                     if (progressObserverStopped) return;
                     onProgress(packet);
                     const payload = packet && packet.payload;
+                    if (payload && /^[0-9a-f]{32}$/.test(String(payload.turn_id || ''))) {
+                        item.turnId = payload.turn_id;
+                    }
                     const stateName = String(
                         payload && (payload.state || payload.delivery_state) || ''
                     ).toLowerCase();
@@ -6002,7 +6006,7 @@ async function resolveChatDelivery(
             if (!unreachableSince) unreachableSince = Date.now();
             if (Date.now() - unreachableSince >= CHAT_DELIVERY_UNREACHABLE_MS) {
                 progressObserverStopped = true;
-                item.deliveryState = 'failed';
+                item.deliveryState = 'pending';
                 item.resumePending = true;
                 item.resumeDeadline = 0;
                 return {
@@ -6011,12 +6015,11 @@ async function resolveChatDelivery(
                     unreachable: true,
                     lastError,
                     data: {
-                        response: (
-                            "I lost contact with my own runtime partway through that turn, "
-                            + "so I don't know whether it finished. I'd rather tell you that "
-                            + "than leave you watching a spinner. Your message is still here — "
-                            + "send it again once I'm back."
+                        notice: (
+                            "The connection closed before this turn's outcome was confirmed. "
+                            + "The original turn will be checked when Aura is ready again."
                         ),
+                        said_by: 'runtime',
                         status: 'runtime_unreachable',
                         response_confidence: 'not_generated',
                     },
@@ -6044,6 +6047,19 @@ async function resolveChatDelivery(
         }
         const { envelope } = decision;
         if (envelope.turnId) item.turnId = envelope.turnId;
+        if (decision.action === 'retry_post' && item.turnId) {
+            progressObserverStopped = true;
+            item.deliveryState = 'ambiguous';
+            item.resumePending = false;
+            return {
+                deferred: false, ok: false,
+                data: {
+                    status: 'chat_delivery_receipt_missing',
+                    notice: 'The runtime lost the record of this turn, so its outcome could not be confirmed.',
+                    said_by: 'runtime',
+                },
+            };
+        }
         if (decision.action === 'terminal') {
             progressObserverStopped = true;
             item.deliveryState = envelope.deliveryState || (
@@ -6171,6 +6187,15 @@ async function runChatRequest(value, { messageAlreadyRendered = false } = {}) {
             },
         });
         if (outcome.deferred) return;
+        if (outcome.unreachable) {
+            discardChatDraft(item);
+            state.conversationReady = false;
+            state.activeChatRequest = null;
+            state.chatSendQueue.unshift(item);
+            recoveryScheduled = true;
+            appendMsg('system', outcome.data.notice, false, { system: true, diagnostic: true });
+            return;
+        }
         deliverySettled = true;
         const data = outcome.data;
         recordChatLatency(
@@ -6442,7 +6467,7 @@ $('chat-form').onsubmit = async e => {
     }
 
     if (
-        (state.isSubmitting || state.activeChatRequest)
+        (state.isSubmitting || state.activeChatRequest || state.chatSendQueue.length)
         && state.chatSendQueue.length >= CHAT_SEND_QUEUE_MAX
     ) {
         appendMsg(
@@ -6470,8 +6495,9 @@ $('chat-form').onsubmit = async e => {
     setChatPanelState('thinking');
 
     let requestPromise = null;
-    if (state.isSubmitting || state.activeChatRequest) {
+    if (state.isSubmitting || state.activeChatRequest || state.chatSendQueue.length) {
         enqueueChatMessage(item);
+        drainQueuedChatMessages();
     } else {
         requestPromise = runChatRequest(item, { messageAlreadyRendered: true });
     }

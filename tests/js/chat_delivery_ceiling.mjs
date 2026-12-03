@@ -6,16 +6,17 @@
 // text — if the loop is edited back to an unbounded retry, this stops passing.
 
 import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 const SRC = process.argv[2];
 const src = readFileSync(SRC, "utf8");
 
-function extract(startMarker, endMarker) {
-  const a = src.indexOf(startMarker);
+function extract(startMarker, endMarker, source = src) {
+  const a = source.indexOf(startMarker);
   if (a < 0) throw new Error(`missing: ${startMarker}`);
-  const b = src.indexOf(endMarker, a);
+  const b = source.indexOf(endMarker, a);
   if (b < 0) throw new Error(`missing end for: ${startMarker}`);
-  return src.slice(a, b + endMarker.length);
+  return source.slice(a, b + endMarker.length);
 }
 
 const constants = extract(
@@ -23,10 +24,13 @@ const constants = extract(
   "const CHAT_DELIVERY_UNREACHABLE_MS = 180000;"
 );
 const resolver = extract("async function resolveChatDelivery(", "\n}\n");
+const request = extract("async function runChatRequest(", "\n};\n");
+const drain = extract("function drainQueuedChatMessages()", "\n}\n");
 
 const harness = `
 ${constants}
 function chatDeliveryDecision(source, httpStatus, payload) {
+  if (source === 'status' && httpStatus === 404) return { action: 'retry_post', envelope: {} };
   return { action: 'terminal', envelope: { ok: true, turnId: 't1', deliveryState: 'completed' } };
 }
 ${resolver}
@@ -59,8 +63,26 @@ function check(label, condition) {
   Date.now = realNow;
   check("unreachable runtime terminates the turn", outcome.unreachable === true);
   check("it is reported as not ok", outcome.ok === false);
-  check("the person is told what happened", /lost contact with my own runtime/.test(outcome.data.response));
-  check("the turn stays resumable", item.resumePending === true);
+  check("the runtime says what happened", outcome.data.said_by === 'runtime' && /original turn/.test(outcome.data.notice));
+  check("the turn stays resumable", item.resumePending === true && item.deliveryState === 'pending');
+}
+
+// A missing receipt for a previously acknowledged turn cannot authorize a new POST.
+{
+  const item = { turnId: 'admitted' };
+  let posted = false;
+  const outcome = await mod.resolveChatDelivery(item, 'send it', {
+    resumeFirst: true,
+    status: async () => ({ httpStatus: 404, payload: {} }),
+    post: async () => {
+      posted = true;
+      return { httpStatus: 200, payload: {} };
+    },
+    wait: async () => {},
+    shouldDefer: () => false,
+  });
+  check('a missing acknowledged receipt leaves an ambiguous result', !outcome.ok && item.deliveryState === 'ambiguous');
+  check('a missing acknowledged receipt causes no POST', !posted);
 }
 
 // 2. A slow-but-alive runtime is NEVER cut off, however long it takes.
@@ -114,6 +136,67 @@ function check(label, condition) {
   releasePost();
   const outcome = await outcomePromise;
   check("progress observation does not replace terminal delivery", outcome.ok === true);
+}
+
+// The actual request controller keeps the missing turn in front of later
+// requests and uses its idempotency key after a ready observation.
+{
+  const moduleSource = `
+    const calls = [];
+    const state = { conversationReady: true, chatSendQueue: [] };
+    const chatHandoffScope = () => 'owner';
+    const normalizeChatQueueItem = value => value;
+    const $ = () => null;
+    const appendMsg = () => {};
+    const discardChatDraft = () => {};
+    const persistChatHandoff = () => {};
+    const updateChatStopControl = () => {};
+    const publishSurfaceWorkload = () => {};
+    const setLatencyStatus = () => {};
+    const retryDeferredShellTransition = () => {};
+    const resolveChatDelivery = async (item, message, { resumeFirst }) => {
+      calls.push({ item, resumeFirst });
+      if (calls.length > 1) return { deferred: true };
+      item.deliveryState = 'pending';
+      item.resumePending = true;
+      return { unreachable: true, data: { notice: 'Connection lost' } };
+    };
+    ${drain}
+    ${request}
+    export { state, calls, drainQueuedChatMessages, runChatRequest };
+  `;
+  const controller = await import("data:text/javascript;base64," + Buffer.from(moduleSource).toString("base64"));
+  const original = { message: 'original', idempotencyKey: 'first-id', handoffScope: 'owner', rendered: true };
+  controller.state.chatSendQueue.push({ message: 'later', idempotencyKey: 'second-id', rendered: true });
+  await controller.runChatRequest(original, { messageAlreadyRendered: true });
+  controller.drainQueuedChatMessages();
+  check('the unresolved turn holds its place while the runtime is unavailable',
+    controller.calls.length === 1 && controller.state.chatSendQueue[0] === original);
+  controller.state.conversationReady = true;
+  controller.drainQueuedChatMessages();
+  check('recovery resumes the original turn before later requests',
+    controller.calls.length === 2 && controller.calls[1].resumeFirst &&
+    controller.calls[1].item.idempotencyKey === 'first-id');
+}
+
+{
+  const companion = readFileSync(join(dirname(SRC), "companion_chat.js"), "utf8");
+  const awaitDelivery = extract("  async function awaitDelivery(", "\n  }\n", companion);
+  const moduleSource = `
+    let posts = 0;
+    const deliveryStatus = async () => ({ response: { status: 404 }, payload: {} });
+    const updateProgress = () => {};
+    const rememberAdmission = () => {};
+    const postChat = async () => { posts++; return { terminal: true, payload: {} }; };
+    const window = { setTimeout(callback) { callback(); } };
+    const DELIVERY_POLL_MS = 1000;
+    ${awaitDelivery}
+    export { awaitDelivery, posts };
+  `;
+  const companionController = await import("data:text/javascript;base64," + Buffer.from(moduleSource).toString("base64"));
+  const outcome = await companionController.awaitDelivery({ key: 'companion-id', turnId: 'admitted' });
+  check('the companion also refuses to repeat an acknowledged turn', outcome.delivery_state === 'ambiguous' &&
+    outcome.said_by === 'runtime' && companionController.posts === 0);
 }
 
 await import('./tool_progress_ownership.mjs');

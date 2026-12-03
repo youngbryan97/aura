@@ -62,6 +62,13 @@
     try { localStorage.setItem(PENDING_KEY, JSON.stringify(item)); } catch (_error) {}
   }
 
+  function rememberAdmission(item, payload) {
+    const turnId = String(payload?.turn_id || replyEnvelope(payload).turn_id || "");
+    if (!/^[0-9a-f]{32}$/.test(turnId) || item.turnId) return;
+    item.turnId = turnId;
+    storePending(item);
+  }
+
   function clearPending(key) {
     try {
       const saved = JSON.parse(localStorage.getItem(PENDING_KEY) || "null");
@@ -119,6 +126,7 @@
       },
       REQUEST_TIMEOUT_MS,
     );
+    rememberAdmission(item, payload);
     updateProgress(payload);
     if (response.ok && response.status !== 202) return { terminal: true, payload };
     if (response.status === 202) return { terminal: false, payload };
@@ -140,6 +148,7 @@
       try {
         const { payload } = await deliveryStatus(item.key);
         if (stop()) return;
+        rememberAdmission(item, payload);
         updateProgress(payload);
         const state = String(payload?.state || payload?.delivery_state || "").toLowerCase();
         if (
@@ -161,6 +170,7 @@
     while (true) {
       try {
         const { response, payload } = await deliveryStatus(item.key);
+        rememberAdmission(item, payload);
         if (response.ok && (payload.terminal || payload.delivery_status === "terminal")) {
           return payload;
         }
@@ -171,6 +181,13 @@
             : "The request is admitted and still running.",
         );
         if (response.status === 404) {
+          if (item.turnId) {
+            return {
+              delivery_state: "ambiguous",
+              notice: "The runtime lost the record of this turn, so its outcome could not be confirmed.",
+              said_by: "runtime",
+            };
+          }
           missingPolls += 1;
           // The initial POST may have died before admission. Reusing the exact
           // key is safe: the journal either admits it once or returns its owner.
