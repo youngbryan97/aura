@@ -29,7 +29,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from core.runtime.state_ownership import state_root
 
 logger = logging.getLogger("Aura.DynamicValueGraph")
@@ -114,18 +114,20 @@ class ValueNode:
     adoption_timestamp: float = 0.0          # When it was adopted
     rollback_deadline: float = 0.0           # Grace period for rollback
     total_evidence_count: int = 0
-    source_diversity: int = 0                # Number of unique evidence sources
     edges: Dict[str, float] = field(default_factory=dict)  # name → coupling weight
 
-    # Anti-wireheading
-    _recent_sources: Set[str] = field(default_factory=set)
+    @property
+    def source_diversity(self) -> int:
+        """Count the distinct sources contributing to the pending observations."""
+        return len({
+            evidence.source for evidence in self.evidence_buffer
+            if evidence.source and _finite(evidence.confidence, 0.0, low=0.0, high=1.0) > 0.0
+        })
 
     def add_evidence(self, evidence: ValueEvidence) -> None:
         """Add evidence to this node's buffer."""
         self.evidence_buffer.append(evidence)
-        self._recent_sources.add(evidence.source)
         self.total_evidence_count += 1
-        self.source_diversity = len(self._recent_sources)
 
         # Cap buffer size
         if len(self.evidence_buffer) > 200:
@@ -220,7 +222,6 @@ class ValueNode:
             created_at=float(data.get("created_at", time.time())),
             last_updated=float(data.get("last_updated", time.time())),
             total_evidence_count=int(data.get("total_evidence_count", 0)),
-            source_diversity=int(data.get("source_diversity", 0)),
             edges=dict(data.get("edges", {})),
             adoption_timestamp=float(data.get("adoption_timestamp", 0.0)),
             rollback_deadline=float(data.get("rollback_deadline", 0.0)),
@@ -352,9 +353,10 @@ class DynamicValueGraph:
             List of mutations applied.
         """
         self._cycle_count += 1
+        rollbacks = self._check_rollbacks()
         mutations: List[ValueMutation] = []
 
-        for name, node in list(self._nodes.items()):
+        for node in list(self._nodes.values()):
             # Skip deprecated nodes
             if node.status == ValueNodeStatus.DEPRECATED:
                 continue
@@ -380,20 +382,15 @@ class DynamicValueGraph:
 
             if mutation is not None:
                 mutations.append(mutation)
-                self._mutation_log.append(mutation)
                 node.last_updated = time.time()
-
-            # Clear consumed evidence (keep 20% for continuity)
-            retain = max(5, len(node.evidence_buffer) // 5)
-            node.evidence_buffer = node.evidence_buffer[-retain:]
+                node.evidence_buffer.clear()
 
         # Apply edge propagation (value coupling)
         edge_mutations = self._propagate_edges(mutations)
         mutations.extend(edge_mutations)
 
-        # Check rollback deadlines
-        rollback_mutations = self._check_rollbacks()
-        mutations.extend(rollback_mutations)
+        mutations.extend(rollbacks)
+        self._mutation_log.extend(mutations)
 
         # Persist
         self._save()
@@ -461,7 +458,7 @@ class DynamicValueGraph:
                 mutation_type="promoted_to_provisional",
                 old_weight=old_weight,
                 new_weight=node.weight,
-                delta=delta,
+                delta=node.weight - old_weight,
                 evidence_count=node.total_evidence_count,
                 confidence=confidence,
                 reason=(
@@ -493,7 +490,7 @@ class DynamicValueGraph:
                 mutation_type="adopted",
                 old_weight=old_weight,
                 new_weight=node.weight,
-                delta=delta,
+                delta=node.weight - old_weight,
                 evidence_count=node.total_evidence_count,
                 confidence=confidence,
                 reason="Grace period passed with sustained positive evidence — fully adopted",
@@ -509,7 +506,7 @@ class DynamicValueGraph:
             mutation_type="provisional_adjustment",
             old_weight=old_weight,
             new_weight=node.weight,
-            delta=conservative_delta,
+            delta=node.weight - old_weight,
             evidence_count=node.total_evidence_count,
             confidence=confidence,
             reason="Provisional adjustment (half-strength, rollback window active)",
@@ -527,7 +524,7 @@ class DynamicValueGraph:
             mutation_type="weight_shift",
             old_weight=old_weight,
             new_weight=node.weight,
-            delta=delta,
+            delta=node.weight - old_weight,
             evidence_count=node.total_evidence_count,
             confidence=confidence,
             reason=f"Evidence-gated shift (conf={confidence:.2f})",
@@ -555,13 +552,16 @@ class DynamicValueGraph:
 
                 old_weight = neighbor.weight
                 neighbor.weight = max(0.05, min(0.95, neighbor.weight + propagated_delta))
+                applied_delta = neighbor.weight - old_weight
+                if applied_delta == 0.0:
+                    continue
 
                 edge_mutations.append(ValueMutation(
                     node_name=neighbor.name,
                     mutation_type="edge_propagation",
                     old_weight=old_weight,
                     new_weight=neighbor.weight,
-                    delta=propagated_delta,
+                    delta=applied_delta,
                     evidence_count=0,
                     confidence=abs(coupling),
                     reason=f"Propagated from '{mutation.node_name}' (coupling={coupling:.2f})",
@@ -585,6 +585,8 @@ class DynamicValueGraph:
                     old_weight = node.weight
                     node.weight = node.origin_weight
                     node.status = ValueNodeStatus.CANDIDATE
+                    node.last_updated = now
+                    node.evidence_buffer.clear()
 
                     rollbacks.append(ValueMutation(
                         node_name=name,

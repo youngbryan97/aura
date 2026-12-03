@@ -117,3 +117,39 @@ def test_a_shift_within_the_band_passes_untouched():
 
     assert guarded[0].delta == pytest.approx(0.03)
     assert "DRIFT" not in guarded[0].reason
+
+
+@pytest.mark.asyncio
+async def test_outcomes_already_transferred_are_never_replayed_after_evolution_fails(monkeypatch, tmp_path):
+    from core.adaptation import dynamic_value_graph
+
+    monkeypatch.setattr(va, "_DATA_DIR", tmp_path)
+    monkeypatch.setattr(va, "_STATE_PATH", tmp_path / "autopoiesis.json")
+    engine = va.ValueAutopoiesis()
+    received = []
+
+    def observe(sequence):
+        return OutcomeEvidence("Curiosity", 0.8, 0.9, 0.1, str(sequence), timestamp=float(sequence))
+
+    class FailingGraph:
+        def record_evidence(self, evidence):
+            received.append(evidence)
+            if len(received) == 1:
+                engine.record_evidence(observe(4))
+
+        def evolve(self):
+            raise RuntimeError("cycle interrupted after transfer")
+
+    monkeypatch.setattr(dynamic_value_graph, "get_dynamic_value_graph", FailingGraph)
+    for sequence in (1, 2, 3):
+        engine.record_evidence(observe(sequence))
+
+    assert await engine.evolve_cycle() == []
+    assert [item.timestamp for item in received] == [1.0, 2.0, 3.0]
+    assert [item.timestamp for item in engine._evidence] == [4.0]
+
+    engine.record_evidence(observe(5))
+    engine.record_evidence(observe(6))
+    assert await engine.evolve_cycle() == []
+    assert [item.timestamp for item in received] == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    assert engine._evidence == []

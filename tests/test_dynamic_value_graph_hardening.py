@@ -6,7 +6,12 @@ state, from evidence against it, or from non-finite numbers.
 """
 from __future__ import annotations
 
+import time
+
+import pytest
+
 from core.adaptation.dynamic_value_graph import (
+    DynamicValueGraph,
     EvidenceType,
     ValueEvidence,
     ValueNode,
@@ -121,3 +126,47 @@ def test_confidence_is_not_applied_twice():
 
     # mean_signal must be 1.0 (not 0.5), and delta = clamp(mean*0.1).
     assert delta > 0.09, f"expected mean_signal≈1.0 -> delta≈0.1, got {delta}"
+
+
+def _graph_with_nodes(monkeypatch, *nodes):
+    graph = DynamicValueGraph.__new__(DynamicValueGraph)
+    graph._nodes = {node.name: node for node in nodes}
+    graph._mutation_log = []
+    graph._cycle_count = 0
+    monkeypatch.setattr(graph, "_save", lambda: None)
+    monkeypatch.setattr(graph, "_publish_event", lambda *_args: None)
+    return graph
+
+
+def test_value_changes_consume_their_evidence_and_only_propagate_the_applied_delta(monkeypatch):
+    source = ValueNode("source", 0.94, edges={"neighbor": 1.0})
+    neighbor = ValueNode("neighbor", 0.5)
+    _evidence(source, signal=1.0, count=20)
+    graph = _graph_with_nodes(monkeypatch, source, neighbor)
+
+    change, propagation = graph.evolve()
+    assert change.delta == pytest.approx(0.01)
+    assert propagation.delta == pytest.approx(change.delta * 0.3)
+    assert neighbor.weight == pytest.approx(0.503)
+    assert source.total_evidence_count == 20
+    assert source.source_diversity == 0
+
+    assert graph.evolve() == []
+    assert neighbor.weight == pytest.approx(0.503)
+    _evidence(source, signal=1.0, count=20)
+    assert graph.evolve()[0].delta == 0.0
+    assert neighbor.weight == pytest.approx(0.503)
+
+
+def test_rollback_consumes_the_observations_before_any_weight_adjustment(monkeypatch):
+    source = ValueNode("source", 0.7, status=ValueNodeStatus.PROVISIONAL,
+                       rollback_deadline=time.time() + 60.0, edges={"neighbor": 1.0})
+    neighbor = ValueNode("neighbor", 0.5)
+    _evidence(source, signal=-1.0, count=20)
+    graph = _graph_with_nodes(monkeypatch, source, neighbor)
+
+    rollback, = graph.evolve()
+    assert rollback.mutation_type == "rollback"
+    assert source.weight == source.origin_weight
+    assert neighbor.weight == 0.5
+    assert graph.evolve() == []

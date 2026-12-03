@@ -33,6 +33,7 @@ from core.container import ServiceContainer
 from core.memory.retention_policy import working_history_retention_policy
 from core.runtime.errors import record_degradation
 from core.runtime.file_write_gateway import get_file_write_gateway
+from core.runtime.lockdep import checked_async_lock, checked_lock
 from core.runtime.state_ownership import state_root
 
 logger = logging.getLogger("Aura.ValueAutopoiesis")
@@ -160,6 +161,8 @@ class ValueAutopoiesis:
 
     def __init__(self) -> None:
         self._evidence: list[OutcomeEvidence] = []
+        self._evidence_lock = checked_lock("core.adaptation.value_autopoiesis.evidence")
+        self._cycle_lock = checked_async_lock("core.adaptation.value_autopoiesis.cycle")
         self._shift_history: list[ValueShift] = []
         self._cycle_count: int = 0
         self._origin_values: dict[str, float] = {}  # Snapshot at first load
@@ -196,9 +199,10 @@ class ValueAutopoiesis:
           - Tool failure -> negative evidence for relevant drive
           - Identity block -> Self_Preservation evidence
         """
-        self._evidence.append(evidence)
-        if len(self._evidence) > _MAX_EVIDENCE_ENTRIES:
-            self._evidence = self._evidence[-_MAX_EVIDENCE_ENTRIES:]
+        with self._evidence_lock:
+            self._evidence.append(evidence)
+            if len(self._evidence) > _MAX_EVIDENCE_ENTRIES:
+                self._evidence = self._evidence[-_MAX_EVIDENCE_ENTRIES:]
         logger.debug(
             "Evidence recorded: %s q=%.2f e=%.2f fe=%.2f",
             evidence.drive_name, evidence.outcome_quality,
@@ -207,7 +211,16 @@ class ValueAutopoiesis:
 
     # ── Dream Cycle Evolution ───────────────────────────────────────────
 
+    def _retire_pending_evidence(self, observations: list[OutcomeEvidence] | tuple[OutcomeEvidence, ...]) -> None:
+        admitted = {id(item) for item in observations}
+        with self._evidence_lock:
+            self._evidence = [item for item in self._evidence if id(item) not in admitted]
+
     async def evolve_cycle(self) -> list[ValueShift]:
+        async with self._cycle_lock:
+            return self._evolve_once()
+
+    def _evolve_once(self) -> list[ValueShift]:
         """Run one value evolution cycle (called during dream/sleep).
 
         When the DynamicValueGraph is available, evidence is forwarded
@@ -215,17 +228,19 @@ class ValueAutopoiesis:
         Candidate→Sandbox→Evidence→Adoption pipeline. Falls back to
         the original hard-capped logic otherwise.
         """
+        with self._evidence_lock:
+            batch = tuple(self._evidence)
         self._cycle_count += 1
         cycle_id = self._cycle_count
         logger.info(
             "Value evolution cycle %d: processing %d evidence entries",
-            cycle_id, len(self._evidence),
+            cycle_id, len(batch),
         )
 
-        if len(self._evidence) < _MIN_EVIDENCE:
+        if len(batch) < _MIN_EVIDENCE:
             logger.info(
                 "Insufficient evidence (%d < %d) -- skipping evolution",
-                len(self._evidence), _MIN_EVIDENCE,
+                len(batch), _MIN_EVIDENCE,
             )
             return []
 
@@ -246,15 +261,23 @@ class ValueAutopoiesis:
 
             # Forward all evidence to the graph
             graph_engaged = True
-            for ev in self._evidence:
-                graph.record_evidence(ValueEvidence(
-                    evidence_type=EvidenceType.OUTCOME_QUALITY,
-                    value_name=ev.drive_name,
-                    signal=ev.outcome_quality,
-                    confidence=ev.engagement_level,
-                    source="value_autopoiesis",
-                    context=ev.context,
-                ))
+            transferred = []
+            try:
+                for ev in batch:
+                    graph.record_evidence(ValueEvidence(
+                        evidence_type=EvidenceType.OUTCOME_QUALITY,
+                        value_name=ev.drive_name,
+                        signal=ev.outcome_quality,
+                        confidence=ev.engagement_level,
+                        source="value_autopoiesis",
+                        context=ev.context,
+                        timestamp=ev.timestamp,
+                    ))
+                    transferred.append(ev)
+            finally:
+                # The graph owns the samples that reached its buffer, even
+                # if a later sample or the evolution itself fails.
+                self._retire_pending_evidence(transferred)
 
             # Run graph evolution
             mutations = graph.evolve()
@@ -278,9 +301,6 @@ class ValueAutopoiesis:
                 self._shift_history.append(shift)
                 self._log_shift(shift)
 
-            # Clear consumed evidence
-            retain = max(10, len(self._evidence) // 5)
-            self._evidence = self._evidence[-retain:]
             self._save_state()
 
             if applied_shifts:
@@ -327,10 +347,12 @@ class ValueAutopoiesis:
 
         # ── Fallback: original hard-capped logic ─────────────────────
         # 1. Aggregate evidence by drive
-        drive_scores = self._aggregate_evidence()
+        drive_scores = self._aggregate_evidence(batch)
 
         # 2. Read current values
         current_values = self._read_current_values()
+        if not current_values:
+            return []
 
         # 3. Compute proposed shifts
         proposed_shifts = self._compute_shifts(drive_scores, current_values, cycle_id)
@@ -338,7 +360,8 @@ class ValueAutopoiesis:
         # 4. Check total drift from origin
         proposed_shifts = self._apply_drift_guardrails(proposed_shifts, current_values)
 
-        # 5. Apply shifts
+        # Each batch has one opportunity to change values.
+        self._retire_pending_evidence(batch)
         applied_shifts = []
         for shift in proposed_shifts:
             if abs(shift.delta) < 0.001:
@@ -348,10 +371,6 @@ class ValueAutopoiesis:
                 applied_shifts.append(shift)
                 self._shift_history.append(shift)
                 self._log_shift(shift)
-
-        # 6. Clear consumed evidence (keep recent 20% for continuity)
-        retain = max(10, len(self._evidence) // 5)
-        self._evidence = self._evidence[-retain:]
 
         # 7. Optional identity coherence check (NOT mandatory repair)
         drift_report = self._check_identity_drift(current_values)
@@ -379,7 +398,7 @@ class ValueAutopoiesis:
 
     # ── Evidence Aggregation ────────────────────────────────────────────
 
-    def _aggregate_evidence(self) -> dict[str, dict[str, float]]:
+    def _aggregate_evidence(self, observations: tuple[OutcomeEvidence, ...]) -> dict[str, dict[str, float]]:
         """Aggregate evidence into per-drive quality scores.
 
         For each drive, compute:
@@ -392,7 +411,7 @@ class ValueAutopoiesis:
         from collections import defaultdict
 
         accum: dict[str, list[OutcomeEvidence]] = defaultdict(list)
-        for ev in self._evidence:
+        for ev in observations:
             accum[ev.drive_name].append(ev)
 
         scores = {}
