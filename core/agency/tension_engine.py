@@ -23,6 +23,8 @@ from typing import Dict, List, Optional
 
 from core.autonomy.research_goal_filter import is_stale_or_prompt_scaffold_goal
 from core.container import ServiceContainer
+from core.epistemics.what_she_has_verified import her_verified_facts
+from core.runtime.executors import off_the_loop
 from core.runtime.state_ownership import state_root
 
 logger = logging.getLogger("Aura.Agency")
@@ -92,6 +94,7 @@ class TensionEngine:
                 self._persist_path = state_root() / "data" / "tensions.json"
 
         self._tensions: Dict[str, Tension] = {}
+        self._fact_tensions: dict[str, Tension] = {}
         self._load()
 
     # -- Persistence ----------------------------------------------------------
@@ -168,7 +171,7 @@ class TensionEngine:
     def get_active_tensions(self) -> List[Tension]:
         """All unresolved tensions sorted by severity descending."""
         active = [
-            t for t in self._tensions.values()
+            t for t in (*self._tensions.values(), *self._fact_tensions.values())
             if not t.resolved and not self._is_quarantined_tension(t)
         ]
         active.sort(key=lambda t: t.severity, reverse=True)
@@ -182,13 +185,11 @@ class TensionEngine:
 
     @staticmethod
     def _cannot_be_rechecked(tension: Tension) -> bool:
-        """A goal conflict that names none of its goals, so no scan can tell whether it still holds.
-
-        The scanner kept descriptions in the text and blanks in ``related_goals`` until 19 October. On that day
-        her store held 2,000 of them from May to July, every one aged to severity 1.0 about goals long gone,
-        and they held her tension pressure at its ceiling.
-        """
-        return tension.category is TensionCategory.GOAL_CONFLICT and not any(tension.related_goals)
+        """Reject measurements that have no native source to recheck."""
+        if tension.category is TensionCategory.GOAL_CONFLICT:
+            return not any(tension.related_goals)
+        return (tension.category is TensionCategory.BELIEF_CONTRADICTION
+                and tension.source_subsystem == "belief_revision_engine")
 
     def _prune_to_budget(self) -> int:
         if len(self._tensions) <= _MAX_PERSISTED_TENSIONS:
@@ -237,8 +238,9 @@ class TensionEngine:
 
         # 1. Belief contradictions
         try:
-            self._scan_belief_contradictions()
-        except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
+            await self._scan_belief_contradictions()
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
+            self._fact_tensions.clear()
             record_degradation('tension_engine', exc)
             logger.debug("TensionEngine: belief scan failed: %s", exc)
 
@@ -277,43 +279,24 @@ class TensionEngine:
 
     # -- Sub-scanners ---------------------------------------------------------
 
-    def _scan_belief_contradictions(self) -> None:
-        """Look for beliefs with contradictory content or low confidence clusters."""
-        bre = ServiceContainer.get("belief_revision_engine", default=None)
-        if bre is None:
-            return
-        beliefs = getattr(bre, "beliefs", [])
-        if len(beliefs) < 2:
-            return
-
-        # Simple heuristic: beliefs in the same domain with opposing valences
-        # and high confidence are likely contradictions.
-        by_domain: Dict[str, list] = {}
-        for b in beliefs:
-            by_domain.setdefault(b.domain, []).append(b)
-
-        for domain, group in by_domain.items():
-            if len(group) < 2:
-                continue
-            for i, a in enumerate(group):
-                for b in group[i + 1:]:
-                    if a.confidence > 0.5 and b.confidence > 0.5:
-                        # Opposing valence signals potential contradiction
-                        if a.emotional_valence * b.emotional_valence < -0.1:
-                            tid = f"belief_contra_{a.id}_{b.id}"
-                            if tid not in self._tensions or self._tensions[tid].resolved:
-                                self.register_tension(Tension(
-                                    id=tid,
-                                    category=TensionCategory.BELIEF_CONTRADICTION,
-                                    description=(
-                                        f"Belief '{a.content[:60]}' (valence={a.emotional_valence:+.1f}) "
-                                        f"contradicts '{b.content[:60]}' (valence={b.emotional_valence:+.1f}) "
-                                        f"in domain '{domain}'."
-                                    ),
-                                    severity=min(1.0, (a.confidence + b.confidence) / 2 * 0.7),
-                                    source_subsystem="belief_revision_engine",
-                                    related_beliefs=[a.id, b.id],
-                                ))
+    async def _scan_belief_contradictions(self) -> None:
+        """Read conflicts from their evidence owner, with no assumed urgency."""
+        disputes = await off_the_loop(lambda: her_verified_facts().disputes())
+        active = {}
+        for dispute in disputes:
+            identity = "fact_dispute_" + dispute.claim_identity
+            tension = self._fact_tensions.get(identity)
+            if tension is None:
+                tension = Tension(
+                    id=identity,
+                    category=TensionCategory.BELIEF_CONTRADICTION,
+                    description=f"Source readings disagree about {dispute.claim}",
+                    severity=0.0,
+                    source_subsystem="verified_facts",
+                    related_beliefs=[dispute.claim_identity],
+                )
+            active[identity] = tension
+        self._fact_tensions = active
 
     def _scan_goal_conflicts(self, state) -> None:
         """Detect goals that declare the same resource, and let a conflict go once its goals are not all held."""

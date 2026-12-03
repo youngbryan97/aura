@@ -64,6 +64,77 @@ def test_a_claim_is_verified_only_when_two_independent_sources_agree_and_one_is_
     assert _attest(store, claim, "https://www.usgs.gov/everest", CONTRADICTED).status == DISPUTED
 
 
+def test_a_dispute_needs_independent_opposition_against_the_exact_claim(tmp_path):
+    from core.epistemics.what_she_has_verified import (
+        CONTRADICTED, DISPUTED, SUPPORTED, UNSETTLED, VerifiedFacts,
+    )
+
+    store = VerifiedFacts(tmp_path / "facts.json")
+    claim = "Mount Everest is 8849 metres tall."
+    material = source_text_digest("The shared published report.")
+    store.attest(claim, WIKI, SUPPORTED, source_digest=material)
+    assert store.attest(claim, NASA, CONTRADICTED, source_digest=material).status == UNSETTLED
+    assert store.disputes() == ()
+    assert _attest(store, claim, "https://de.wikipedia.org/wiki/Everest", SUPPORTED).status == UNSETTLED
+    opposing = "https://www.usgs.gov/everest"
+    assert _attest(store, claim, opposing, CONTRADICTED).status == DISPUTED
+    (dispute,) = store.disputes()
+    assert dispute.claim == claim
+    assert dispute.supports.claim_identity == dispute.contradicts.claim_identity == dispute.claim_identity
+    assert dispute.supports.publisher != dispute.contradicts.publisher
+    assert dispute.supports.source_digest != dispute.contradicts.source_digest
+    assert dispute.contradicts.url == opposing
+
+
+@pytest.mark.asyncio
+async def test_tension_projection_uses_disputes_and_expires_dated_readings(tmp_path, monkeypatch):
+    import json
+    import time
+    from types import SimpleNamespace
+
+    from core.agency import tension_engine
+    from core.agency.tension_engine import Tension, TensionCategory, TensionEngine
+    from core.epistemics.what_she_has_verified import CONTRADICTED, SUPPORTED, VerifiedFacts
+    from core.runtime.atomic_writer import flush_writes_behind
+
+    path = tmp_path / "tensions.json"
+    legacy = Tension(
+        id="old-valence", category=TensionCategory.BELIEF_CONTRADICTION,
+        description="Two emotional reactions had different valences.",
+        severity=1.0, source_subsystem="belief_revision_engine",
+    )
+    path.write_text(json.dumps([legacy.to_dict()]))
+    engine = TensionEngine(path)
+    assert engine.get_active_tensions() == []
+
+    store = VerifiedFacts(tmp_path / "facts.json")
+    claim = "The current height of Mount Everest is 8849 metres."
+    day = time.strftime("%Y-%m-%d")
+    snapshot_day = day
+    monkeypatch.setattr(tension_engine, "her_verified_facts", lambda: SimpleNamespace(
+        disputes=lambda: store.disputes(today=snapshot_day)
+    ))
+    _attest(store, claim, WIKI, SUPPORTED)
+    _attest(store, claim, "https://de.wikipedia.org/wiki/Everest", CONTRADICTED)
+    state = SimpleNamespace(cognition=SimpleNamespace(active_goals=[]))
+    await engine.tick(state)
+    assert engine.get_active_tensions() == []
+    _attest(store, claim, NASA, CONTRADICTED)
+    await engine.tick(state)
+    (tension,) = engine.get_active_tensions()
+    assert tension.source_subsystem == "verified_facts"
+    (dispute,) = store.disputes(today=day)
+    assert tension.related_beliefs == [dispute.claim_identity]
+    assert engine.get_tension_pressure() == 0
+    await engine.tick(state)
+    assert engine.get_active_tensions() == [tension]
+    snapshot_day = "2100-01-01"
+    await engine.tick(state)
+    assert engine.get_active_tensions() == []
+    flush_writes_behind()
+    assert json.loads(path.read_text()) == []
+
+
 def test_a_program_settles_what_it_can_compute(tmp_path):
     from core.epistemics.what_she_has_verified import REFUTED, SUPPORTED, VERIFIED, VerifiedFacts
 

@@ -6,7 +6,7 @@ read from all of its attestations together:
 
 - **verified** when at least two independent sources support it, at least one of them a reference, official or
   primary source, and no source of the same standing or higher contradicts it; or when a program computes it;
-- **disputed** when sources of that standing disagree, and held that way, never resolved by the newest read;
+- **disputed** when independently published material of that standing disagrees;
 - **single source** while only one counted source supports it, which is not verified;
 - **refuted** when two independent sources contradict it and no counted source supports it.
 
@@ -240,6 +240,14 @@ class Assessment:
     basis: tuple[Attestation, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class FactDispute:
+    claim: str
+    claim_identity: str
+    supports: Attestation
+    contradicts: Attestation
+
+
 @dataclass
 class Fact:
     """A claim she checked, with everything that was read of it."""
@@ -314,6 +322,29 @@ def _independent_pair(ranked: list[tuple[int, Attestation]]) -> tuple[Attestatio
     return ()
 
 
+def _independent_disagreement(
+    supporting: list[tuple[int, Attestation]], opposing: list[tuple[int, Attestation]],
+) -> tuple[Attestation, Attestation] | None:
+    # The same material read both ways is an unresolved reading, even when mirrored.
+    ambiguous = {row.source_digest for _, row in supporting} & {
+        row.source_digest for _, row in opposing}
+    for rank in dict.fromkeys(rank for rank, _ in opposing):
+        publishers = {}
+        for standing, row in opposing:
+            if standing == rank and row.publisher and row.source_digest and row.source_digest not in ambiguous:
+                publishers.setdefault(row.publisher, row)
+        if not publishers:
+            continue
+        for standing, source in supporting:
+            owner, material = source.publisher, source.source_digest
+            if standing > rank or not owner or not material or material in ambiguous:
+                continue
+            if len(publishers) > int(owner in publishers):
+                other = next(row for who, row in publishers.items() if who != owner)
+                return source, other
+    return None
+
+
 def _assess(attestations: list[Attestation]) -> Assessment:
     """Resolve a set of contemporaneous observations and return its deciding evidence."""
     for reading in attestations:
@@ -331,7 +362,9 @@ def _assess(attestations: list[Attestation]) -> Assessment:
     best_against = against[0][0] if against else 0
     strong = _STANDING["reference"]
     if for_it and against and best_against >= best_for:
-        return Assessment(DISPUTED, (for_it[0][1], against[0][1]))
+        if pair := _independent_disagreement(for_it, against):
+            return Assessment(DISPUTED, pair)
+        return Assessment(UNSETTLED)
     if best_for >= strong and (pair := _independent_pair(for_it)):
         return Assessment(VERIFIED, pair)
     if not for_it and best_against >= strong and (pair := _independent_pair(against)):
@@ -361,6 +394,8 @@ class VerifiedFacts:
         self.path = path
         self._lock = checked_lock("what_she_has_verified.facts")
         self._facts: dict[str, Fact] = {}
+        self._disputes_day: str | None = None
+        self._disputes: tuple[FactDispute, ...] = ()
         self._load()
 
     def _load(self) -> None:
@@ -427,12 +462,29 @@ class VerifiedFacts:
             identity = _claim_identity(claim)
             for reading in readings:
                 _keep_once(fact, replace(reading, claim_identity=identity))
+            self._disputes_day = None
             text = self._as_text()
         self._save(text)
         return fact
 
     def get(self, claim: str) -> Fact | None:
         return self._facts.get(key_of(claim))
+
+    def disputes(self, *, today: str | None = None) -> tuple[FactDispute, ...]:
+        """Project the claims that still have independent opposing evidence."""
+        today = today or time.strftime("%Y-%m-%d")
+        with self._lock:
+            if self._disputes_day != today:
+                disputes = []
+                for fact in self._facts.values():
+                    assessment = fact.assessment(today)
+                    if assessment.status == DISPUTED:
+                        supports, contradicts = assessment.basis
+                        disputes.append(FactDispute(
+                            fact.claim, supports.claim_identity, supports, contradicts))
+                self._disputes = tuple(disputes)
+                self._disputes_day = today
+            return self._disputes
 
     def bearing_on(self, text: str, *, at_most: int = 5) -> list[Fact]:
         """The settled facts a text is about, most closely first: what she knows of it.
