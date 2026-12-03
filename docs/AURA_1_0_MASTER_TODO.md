@@ -9530,6 +9530,8 @@ needs her 27B free (her app down, or her app's own influence trials).
     pages, keeps their final addresses and material digests, and suppresses identical material in the same lookup.
     Ordinary answers still need independent corroboration across source types. Older excerpt digests and rewritten
     copies also need further provenance.
+    Chat follow-ups take source passages from the latest delivered answer's verified receipt. A lookup from an
+    interrupted turn or a different answer supplies no passages to that follow-up.
   - What can be worked out or tested is. What cannot is said to be untested. Model consultation provides contextual
     words after independent sources and computation. Unresolved decisions receive source receipts outside the option
     ledger. Standalone numeric equalities in explicit claim checks run locally with exact rational arithmetic before

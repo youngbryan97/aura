@@ -47,17 +47,19 @@ import asyncio
 import logging
 import re
 import time
-from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote, urlparse
 
-from core.runtime.lockdep import checked_lock, checked_semaphore
+from core.runtime.lockdep import checked_semaphore
 from core.utils.readable_text import SENTENCE_END as _SENTENCE_END
 from core.utils.readable_text import prose_paragraphs as _prose_paragraphs
 
 logger = logging.getLogger(__name__)
+
+if TYPE_CHECKING:
+    from core.conversation.answer_provenance import AnswerProvenance
 
 #: A web address as people paste them.
 URL_RE = re.compile(r"https?://[^\s<>\"'`)\]]+", re.IGNORECASE)
@@ -73,9 +75,6 @@ _EVIDENCE_CHARS = 7000
 _PAGES_PER_SEARCH = 4
 #: How long a turn's looking-up may take, from its start.
 LOOKING_UP_S = 45.0
-#: Conversations whose last reading is kept. A person holds a few at once; this
-#: bounds the memory without reaching any real use.
-_SESSIONS_REMEMBERED = 32
 
 
 @dataclass(frozen=True)
@@ -143,44 +142,21 @@ class WorldEvidence:
         }
 
 
-_last_read: OrderedDict[str, tuple[WorldSource, ...]] = OrderedDict()
-_last_read_lock = checked_lock("core.conversation.what_the_world_says.last_read")
-
-
-def remember_reading(session_id: str, evidence: WorldEvidence) -> None:
-    """Keep what this conversation's latest lookup read, for a later "what did you learn"."""
-    if not session_id or not evidence.sources:
-        return
-    with _last_read_lock:
-        _last_read[session_id] = tuple(evidence.sources)
-        _last_read.move_to_end(session_id)
-        while len(_last_read) > _SESSIONS_REMEMBERED:
-            _last_read.popitem(last=False)
-
-
-def answer_from_earlier_reading(evidence: WorldEvidence, request: str, session_id: str) -> bool:
-    """Give a question about what was found, or about her grounds, the sources the last lookup read.
-
-    The language substrate (core/language/search_request.py) reads the
-    request. A question about what was found takes them when this turn found
-    nothing of its own. A question about her grounds ("how sure are you about
-    that?") takes them first whatever this turn found, because they are what
-    the answer in question was read from; LIVE 2026-10-04 they were not looked
-    at again, and the turn read five pages about something else.
-    """
-    if not session_id:
+def answer_from_earlier_reading(
+    evidence: WorldEvidence, request: str, prior_answer: AnswerProvenance | None,
+) -> bool:
+    """Bring source passages from the selected delivered answer."""
+    if prior_answer is None or not prior_answer.world_readings:
         return False
     from core.language.search_request import asks_about_grounds, asks_what_was_found
 
     grounds = asks_about_grounds(request) is True
     if not grounds and (evidence.sources or asks_what_was_found(request) is not True):
         return False
-    with _last_read_lock:
-        earlier = _last_read.get(session_id, ())
-    label = "read for the answer being asked about" if grounds else "read for an earlier turn"
+    label = "available to the answer being asked about"
     evidence.sources = _within_the_evidence_budget([
-        WorldSource(f"{label} ({source.origin})", source.title, source.location, source.text, source.score, source.full_text)
-        for source in earlier
+        WorldSource(f"{label} ({source['origin']})", source["title"], source["location"], source["passage"])
+        for source in prior_answer.world_readings
     ] + evidence.sources)
     if evidence.sources:
         from core.language.search_request import teach_from_the_floor
@@ -707,6 +683,5 @@ __all__ = [
     "links_in",
     "passage_of",
     "referent_phrases",
-    "remember_reading",
     "wikipedia_title",
 ]

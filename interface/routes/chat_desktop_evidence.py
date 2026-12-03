@@ -1177,7 +1177,8 @@ async def _what_the_world_says_for_the_turn(
     checks read; the person's message is returned unchanged. Returns the
     completed-search evidence when a web search ran.
     """
-    from core.conversation.what_the_world_says import answer_from_earlier_reading, gather_world_evidence, remember_reading
+    from core.conversation.answer_provenance import select_prior_delivered_answer
+    from core.conversation.what_the_world_says import answer_from_earlier_reading, gather_world_evidence
     from core.verify.turn_receipt import current_receipt, record_latency
 
     if _only_hands_her_something_to_keep(user_message):
@@ -1219,12 +1220,14 @@ async def _what_the_world_says_for_the_turn(
     except _CHAT_RECOVERABLE_ERRORS:
         current, outside = False, should_collect
     previous = previous_reply = ""
+    prior_answer = None
     try:
         recent = await _chat_memory_state._recent_completed_conversation_exchanges(
             current_user_message=user_message, session_id=session_id, limit=1, allow_cross_session=False,
         )
         previous = str((recent[-1] if recent else {}).get("user") or "")
         previous_reply = str((recent[-1] if recent else {}).get("aura") or "")
+        prior_answer = select_prior_delivered_answer(recent, session_id=session_id)
     except _CHAT_RECOVERABLE_ERRORS as exc:
         record_degradation("chat.world_evidence", exc, severity="info", action="read the request without the one before it")
     ran: dict[str, Any] = {}
@@ -1340,8 +1343,7 @@ async def _what_the_world_says_for_the_turn(
         evidence.saved = bool(contracted.get("memory_saved") or dict(contracted.get("result") or {}).get("retained"))
     if ran:  # retain above: the pipeline reports whether her memory kept what it read
         evidence.saved = evidence.saved or bool(ran["result"].get("retained"))
-    if not answer_from_earlier_reading(evidence, user_message, session_id):
-        remember_reading(session_id, evidence)
+    answer_from_earlier_reading(evidence, user_message, prior_answer)
     tool_during = (receipt.latency_s.get("tool", 0.0) if receipt is not None else 0.0) - tool_before
     record_latency("retrieval", max(0.0, time.monotonic() - looking_began - tool_during))
     rendered = evidence.render()

@@ -214,7 +214,8 @@ def test_a_source_read_for_the_turn_is_kept_whole_and_only_for_that_turn() -> No
         assert record_turn_world_source(page)
         assert record_turn_world_source(page)  # once is enough
         assert turn_world_sources() == (
-            {"origin": "web", "title": "Kaseya Center", "location": "https://example.org/k", "text": page.full_text},
+            {"origin": "web", "title": "Kaseya Center", "location": "https://example.org/k", "text": page.full_text,
+             "passage": page.text},
         )
     with bind_turn_evidence_custody(session_id="s", turn_id="t2"):
         assert turn_world_sources() == ()

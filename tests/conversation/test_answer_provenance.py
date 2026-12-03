@@ -283,8 +283,9 @@ def test_unrelated_fact_turn_does_not_receive_historical_action_receipts(monkeyp
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("same_session", [True, False])
 async def test_live_retrieval_binds_source_data_without_authoring_the_reply(
-    monkeypatch,
+    monkeypatch, same_session,
 ) -> None:
     from core.conversation.turn_evidence_custody import turn_grounding_evidence
     from interface.routes import chat, chat_memory_state
@@ -292,16 +293,18 @@ async def test_live_retrieval_binds_source_data_without_authoring_the_reply(
     answer = "Stanisław Lem."
     provenance = AnswerProvenance(
         answer_sha256=_digest(answer),
-        session_id="prior-session",
+        session_id="current-session" if same_session else "prior-session",
         turn_id="prior-turn",
         captured_at=10.0,
     )
 
-    async def _recent(**_kwargs):
+    async def _recent(**kwargs):
+        assert kwargs["limit"] == 1 and kwargs["allow_cross_session"] is False
         return [
             {
                 "user": "Who wrote Solaris?",
                 "aura": answer,
+                "session_id": "current-session",
                 "answer_provenance": provenance.to_dict(),
             }
         ]
@@ -314,9 +317,12 @@ async def test_live_retrieval_binds_source_data_without_authoring_the_reply(
         )
         grounding = turn_grounding_evidence()
 
-    assert evidence == provenance.to_dict()
-    assert len(grounding) == 1
-    assert "aura.answer_provenance.v1" in grounding[0]
+    if same_session:
+        assert evidence == provenance.to_dict()
+        assert len(grounding) == 1
+        assert "aura.answer_provenance.v1" in grounding[0]
+    else:
+        assert evidence is None and grounding == ()
 
 
 @pytest.mark.asyncio

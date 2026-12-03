@@ -41,6 +41,7 @@ _MAX_RECEIPTS = 12
 _MAX_GROUNDING = 12
 _MAX_SENSES = 3
 _MAX_APPRAISAL_CONTRIBUTIONS = 4
+_MAX_WORLD_READINGS = 4
 _EPISTEMIC_OBJECTS = frozenset(
     {
         "basis",
@@ -168,6 +169,21 @@ def _bounded_appraisal(value: Any) -> AppraisalContribution | None:
     return AppraisalContribution(emotion, float(delta), checks)
 
 
+def _bounded_world_readings(rows: Any) -> tuple[dict[str, str], ...]:
+    if not isinstance(rows, (list, tuple)):
+        return ()
+    return tuple(
+        {
+            "origin": _text(row.get("origin"), limit=240),
+            "title": _text(row.get("title"), limit=240),
+            "location": _text(row.get("location"), limit=800),
+            "passage": row["passage"][:1_400].strip(),
+        }
+        for row in rows[:_MAX_WORLD_READINGS]
+        if isinstance(row, Mapping) and isinstance(row.get("passage"), str) and row["passage"].strip()
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class AnswerProvenance:
     """Bounded evidence contract for one delivered answer."""
@@ -185,6 +201,7 @@ class AnswerProvenance:
     schema: str = _SCHEMA
     affect_change: dict[str, tuple[float, float]] = field(default_factory=dict)
     appraisal: tuple[AppraisalContribution, ...] = ()
+    world_readings: tuple[dict[str, str], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -249,6 +266,7 @@ class AnswerProvenance:
             causal_scope="available_inputs_not_hidden_state_attribution",
             affect_change=affect_change,
             appraisal=appraisal,
+            world_readings=_bounded_world_readings(value.get("world_readings")),
         )
 
 
@@ -265,6 +283,7 @@ def answer_provenance_from_turn(
         current_turn_evidence_custody,
         turn_grounding_evidence,
         turn_sensory_evidence,
+        turn_world_sources,
     )
 
     custody = current_turn_evidence_custody()
@@ -296,6 +315,7 @@ def answer_provenance_from_turn(
         model_native_inference=bool(model_native_inference),
         affect_change=turn_affect_change(turn_id),
         appraisal=turn_appraisal_contributions(turn_id)[:_MAX_APPRAISAL_CONTRIBUTIONS],
+        world_readings=_bounded_world_readings(turn_world_sources()),
     )
 
 
@@ -410,7 +430,9 @@ def answer_provenance_reply(provenance: AnswerProvenance) -> str:
         parts.append(f"It also had a current {channels} observation available.")
     if provenance.grounding_digests:
         parts.append("It had authenticated grounding attached to the same turn.")
-    if not successful_tools and not live_senses and not provenance.grounding_digests:
+    if provenance.world_readings:
+        parts.append("It had source passages attached to the same turn.")
+    if not successful_tools and not live_senses and not provenance.grounding_digests and not provenance.world_readings:
         parts.append(
             "That answer came from the cortex's learned parameters and inference over the conversation; "
             "there was no tool lookup or sensor reading bound to that turn."
@@ -457,6 +479,8 @@ def affect_context_for_prior_answer(provenance: AnswerProvenance) -> str:
 
 
 def provenance_grounding_json(provenance: AnswerProvenance) -> str:
-    """Stable serialization for exact-turn evidence custody."""
+    """Serialize provenance metadata. Source passages travel in fenced evidence."""
 
-    return json.dumps(provenance.to_dict(), ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+    payload = provenance.to_dict()
+    payload["world_reading_count"] = len(payload.pop("world_readings"))
+    return json.dumps(payload, ensure_ascii=True, sort_keys=True, separators=(",", ":"))

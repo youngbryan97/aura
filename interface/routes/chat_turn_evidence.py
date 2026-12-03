@@ -180,7 +180,6 @@ async def _resolve_prior_answer_provenance(
         affect_context_for_prior_answer,
         asks_for_prior_answer_provenance,
         provenance_grounding_json,
-        select_prior_answer_provenance,
         select_prior_delivered_answer,
     )
     from core.introspection.decision_provenance import asks_why_she_did_that
@@ -194,13 +193,10 @@ async def _resolve_prior_answer_provenance(
     recent_exchanges = await _chat_memory_state._recent_completed_conversation_exchanges(
         current_user_message=user_message,
         session_id=session_id,
-        limit=6,
+        limit=1,
         allow_cross_session=False,
     )
-    provenance = (
-        select_prior_answer_provenance(user_message, recent_exchanges)
-        if asks_for_sources else select_prior_delivered_answer(recent_exchanges, session_id=session_id)
-    )
+    provenance = select_prior_delivered_answer(recent_exchanges, session_id=session_id)
     if provenance is None:
         return None
     from core.conversation.turn_evidence_custody import record_turn_grounding

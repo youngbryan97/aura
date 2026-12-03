@@ -288,6 +288,7 @@ class TurnEvidenceCustody:
             "title": str(get("title", "") or ""),
             "location": str(get("location", "") or ""),
             "text": str(get("full_text", "") or get("text", "") or "")[:60_000],
+            "passage": str(get("text", "") or "")[:1_400],
         }
         if not kept["text"].strip():
             return False

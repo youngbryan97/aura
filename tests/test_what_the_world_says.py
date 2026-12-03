@@ -187,27 +187,37 @@ def test_the_sources_travel_beside_the_message_and_reach_only_her_reply() -> Non
     assert turn_world_evidence() == ()
 
 
-def test_what_did_you_learn_reads_back_what_the_last_lookup_read(judge, monkeypatch) -> None:
-    from core.conversation import what_the_world_says
-    from core.conversation.what_the_world_says import (
-        WorldEvidence,
-        answer_from_earlier_reading,
-        remember_reading,
-    )
+def _delivered_with_sources(evidence):
+    import json
 
-    monkeypatch.setattr(what_the_world_says, "_last_read", what_the_world_says.OrderedDict())
+    from core.conversation.answer_provenance import answer_provenance_from_turn
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody, record_turn_world_source
+
+    answer = "Here is what the documents say."
+    with bind_turn_evidence_custody(session_id="session-a", turn_id="lookup-turn"):
+        for source in evidence.sources:
+            assert record_turn_world_source(source)
+        receipt = answer_provenance_from_turn(answer)
+    return {"aura": answer, "session_id": "session-a", "answer_provenance": json.loads(json.dumps(receipt.to_dict()))}
+
+
+def test_what_did_you_learn_reads_back_the_delivered_answers_sources(judge) -> None:
+    from core.conversation.answer_provenance import select_prior_delivered_answer
+    from core.conversation.what_the_world_says import WorldEvidence, answer_from_earlier_reading
+
     looked_up = asyncio.run(gather_world_evidence("Did Bam score 83?", store=_Corpus()))
-    remember_reading("session-a", looked_up)
+    delivered = _delivered_with_sources(looked_up)
+    prior = select_prior_delivered_answer([delivered], session_id="session-a")
 
     asked = WorldEvidence()
-    assert answer_from_earlier_reading(asked, "What did you learn?", "session-a")
-    assert asked.sources[0].origin == "read for an earlier turn (offline Wikipedia)"
+    assert answer_from_earlier_reading(asked, "What did you learn?", prior)
+    assert asked.sources[0].origin == "available to the answer being asked about (offline Wikipedia)"
     assert "scored 83 points" in asked.render()
-    # Another conversation's reading, or a question about something else, is not carried.
-    assert not answer_from_earlier_reading(WorldEvidence(), "What did you learn?", "session-b")
-    assert not answer_from_earlier_reading(WorldEvidence(), "what did you learn about physics in school", "session-a")
-    # Asking her to repeat herself is not asking what the lookup found.
-    assert not answer_from_earlier_reading(WorldEvidence(), "What did you say?", "session-a")
+    assert select_prior_delivered_answer([delivered], session_id="session-b") is None
+    later = {"session_id": "session-a", "aura": "I am doing well."}
+    assert select_prior_delivered_answer([delivered, later], session_id="session-a") is None
+    assert not answer_from_earlier_reading(WorldEvidence(), "what did you learn about physics in school", prior)
+    assert not answer_from_earlier_reading(WorldEvidence(), "What did you say?", prior)
 
 
 def test_her_training_ledger_does_not_answer_a_question_about_a_lookup(monkeypatch) -> None:
@@ -447,28 +457,28 @@ def test_a_question_about_her_grounds_is_checked_against_the_claim_it_points_at(
     assert asked == [claim]
 
 
-def test_her_grounds_bring_back_what_the_answer_was_read_from(judge, monkeypatch) -> None:
-    from core.conversation import what_the_world_says
-    from core.conversation.what_the_world_says import (
-        WorldEvidence,
-        WorldSource,
-        answer_from_earlier_reading,
-        remember_reading,
-    )
+def test_her_grounds_bring_back_the_prior_passage_before_any_fresh_sources() -> None:
+    from core.conversation.answer_provenance import provenance_grounding_json, select_prior_delivered_answer
+    from core.conversation.what_the_world_says import WorldEvidence, WorldSource, answer_from_earlier_reading
 
-    monkeypatch.setattr(what_the_world_says, "_last_read", what_the_world_says.OrderedDict())
-    remember_reading("session-a", WorldEvidence(sources=[
+    delivered = _delivered_with_sources(WorldEvidence(sources=[
         WorldSource("web", "Kaseya Center - Wikipedia", "https://en.wikipedia.org/wiki/Kaseya_Center",
-                    "FTX acquired the naming rights in 2021; the arena was renamed in January 2023."),
+                    "FTX acquired the naming rights in 2021; the arena was renamed in January 2023.",
+                    full_text="Other material that did not reach the answer as a passage."),
     ]))
+    prior = select_prior_delivered_answer([delivered], session_id="session-a")
+    assert prior is not None
     this_turn = WorldEvidence(sources=[WorldSource("web", "FTX overview", "https://example.com/ftx", "FTX was an exchange.")])
 
-    assert answer_from_earlier_reading(this_turn, "How sure are you about the FTX part?", "session-a")
+    assert answer_from_earlier_reading(this_turn, "How sure are you about the FTX part?", prior)
     assert [source.origin for source in this_turn.sources] == [
-        "read for the answer being asked about (web)", "web",
+        "available to the answer being asked about (web)", "web",
     ]
+    assert "FTX acquired the naming rights" in this_turn.render()
+    assert "Other material" not in this_turn.render()
+    assert "FTX acquired the naming rights" not in provenance_grounding_json(prior)
     # A question about what was found still takes them only when the turn found nothing.
-    assert not answer_from_earlier_reading(this_turn, "What did you learn?", "session-a")
+    assert not answer_from_earlier_reading(this_turn, "What did you learn?", prior)
 
 
 def test_the_grammar_reads_a_question_about_her_grounds() -> None:
