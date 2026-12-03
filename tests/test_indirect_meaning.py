@@ -130,6 +130,54 @@ def test_story_and_covert_warning_coexist_without_intent_certification():
     assert result["serving_authority"] is False
 
 
+@pytest.mark.parametrize("subject,predicate,predicted,observed", [
+    ("venue", "surface_condition", "dry", "flooded"),
+    ("compiler", "output", "silent", "warning"),
+])
+def test_echo_conflict_depends_on_what_an_audience_can_read(
+    subject, predicate, predicted, observed,
+):
+    scene, readings, _ = _scene()
+    utterance, prior, outside, record = (scene.utterance, *scene.context)
+
+    def with_relation(event, kind, value):
+        return replace(event, relations=(UsageRelation(
+            subject, predicate, value, "scene", kind, event.source_id, event.observed_at,
+            exclusive=True,
+        ),))
+
+    utterance = with_relation(utterance, "claim", predicted)
+    prior = with_relation(prior, "claim", predicted)
+    record = with_relation(record, "observation", observed)
+    episode = replace(scene, utterance=utterance, context=(prior, outside, record))
+
+    before = assess_indirect_meaning(episode, readings, (), as_of=10)
+    assert all(not row["contrasts"] for row in before["audience_echo_contrasts"])
+
+    result = assess_indirect_meaning(episode, readings, (), as_of=11)
+    addressed, overheard = result["audience_echo_contrasts"]
+    (contrast,) = addressed["contrasts"]
+    assert contrast["claim"] == utterance.relations[0].to_dict()
+    assert contrast["echo_source_ids"] == (prior.source_id,)
+    assert contrast["contradicting_observations"] == (record.source_id,)
+    assert contrast["status"] == "observed_echo_contrast"
+    assert not overheard["contrasts"]
+    assert result["speaker_intent"] == "unmeasured"
+    assert result["serving_authority"] is False
+
+    contested = replace(episode, context=(
+        prior, with_relation(outside, "observation", predicted), record,
+    ))
+    row = assess_indirect_meaning(contested, readings, (), as_of=11)
+    assert row["audience_echo_contrasts"][0]["contrasts"][0]["status"] == "disputed"
+
+    hearsay = replace(episode, context=(
+        prior, outside, with_relation(record, "claim", observed),
+    ))
+    row = assess_indirect_meaning(hearsay, readings, (), as_of=11)
+    assert not row["audience_echo_contrasts"][0]["contrasts"]
+
+
 def test_cutoff_excludes_later_anchor_and_observation():
     episode, readings, evidence = _scene()
     result = assess_indirect_meaning(episode, readings, evidence, as_of=10)

@@ -30,7 +30,7 @@ from core.language.contextual_usage import (
     lexical_terms,
     source_text_digest,
 )
-from core.language.pragmatic_evidence import compare_pragmatic_context
+from core.language.pragmatic_evidence import compare_echoed_claims, compare_pragmatic_context
 
 
 @dataclass(frozen=True, slots=True)
@@ -451,6 +451,15 @@ def assess_indirect_meaning(
         "literal_case_id": _case_id(episode.literal_case),
         "situation_case_id": _case_id(episode.situation_case),
         "direct_context_fit": direct_fit,
+        "audience_echo_contrasts": tuple({
+            "audience": audience.identity,
+            "contrasts": compare_echoed_claims(
+                episode.utterance,
+                tuple(events[source] for source in audience.known_source_ids
+                      if source in available_sources),
+                as_of=as_of),
+        } for audience in episode.audiences
+          if audience.access != "unknown" and audience.source_id in available_sources),
         "entity_kinds": episode.entity_kinds,
         "delivery_cues": tuple((event.source_id, cue.name, cue.value,
                                  cue.channel, cue.source_id)
