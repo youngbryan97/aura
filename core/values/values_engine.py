@@ -76,6 +76,10 @@ class ValueSystem:
             weights[name] = max(0.0, min(1.0, val.weight + mod))
         return weights
 
+    def get_base_weights(self) -> Dict[str, float]:
+        """Read the base weights without sampling or applying mood."""
+        return {name: value.weight for name, value in self.values.items()}
+
     def apply_emotional_context(self, mood: str):
         """Shifts value weights based on current emotional state.
 

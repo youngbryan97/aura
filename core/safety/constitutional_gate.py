@@ -26,12 +26,15 @@ import json
 import logging
 import math
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from core.runtime.errors import record_degradation
 from core.container import ServiceContainer
+from core.runtime.component_health import ComponentHealth
+from core.runtime.lockdep import checked_lock
 from core.runtime.state_ownership import state_root
 
 logger = logging.getLogger("Aura.ConstitutionalGate")
@@ -118,6 +121,7 @@ class ConstitutionalGate:
         self._current_recursion_depth: int = 0
         self._violation_log: List[ConstitutionalViolation] = []
         self._original_value_weights: Optional[Dict[str, float]] = None
+        self._admission_lock = checked_lock("core.safety.constitutional_gate.admission")
         self._started = False
 
         # Persistence
@@ -169,26 +173,24 @@ class ConstitutionalGate:
                 metadata={"target": target_module, "source": source},
             ))
 
-        # 2. Rate limiting
-        rate_violation = self._check_rate_limit()
-        if rate_violation:
-            violations.append(rate_violation)
-
-        # 3. Recursion depth
-        if self._current_recursion_depth >= self.MAX_RECURSION_DEPTH:
-            violations.append(ConstitutionalViolation(
-                principle="RECURSION_DEPTH",
-                description=f"Recursion depth {self._current_recursion_depth} exceeds max {self.MAX_RECURSION_DEPTH}",
-                severity=0.9,
-            ))
-
-        # 4. Value drift check (for value/weight modifications)
         if modification_type in ("value", "weight"):
             drift_violation = self._check_value_drift()
             if drift_violation:
                 violations.append(drift_violation)
 
-        # Log decision
+        with self._admission_lock:
+            rate_violation = self._check_rate_limit()
+            if rate_violation:
+                violations.append(rate_violation)
+            if self._current_recursion_depth >= self.MAX_RECURSION_DEPTH:
+                violations.append(ConstitutionalViolation(
+                    principle="RECURSION_DEPTH",
+                    description=f"Recursion depth {self._current_recursion_depth} exceeds max {self.MAX_RECURSION_DEPTH}",
+                    severity=0.9,
+                ))
+            if not violations:
+                self._modification_timestamps.append(time.time())
+
         decision = GateDecision(
             allowed=len(violations) == 0,
             violations=violations,
@@ -201,10 +203,6 @@ class ConstitutionalGate:
                     "CONSTITUTIONAL BLOCK: %s — %s (severity=%.1f)",
                     v.principle, v.description, v.severity,
                 )
-        else:
-            # Record the modification timestamp
-            self._modification_timestamps.append(time.time())
-
         return decision
 
     def check_training_sample(self, sample: Dict[str, Any]) -> bool:
@@ -292,60 +290,61 @@ class ConstitutionalGate:
 
     def enter_modification_scope(self) -> bool:
         """Enter a self-modification scope. Returns False if depth exceeded."""
-        if self._current_recursion_depth >= self.MAX_RECURSION_DEPTH:
-            return False
-        self._current_recursion_depth += 1
-        return True
+        with self._admission_lock:
+            if self._current_recursion_depth >= self.MAX_RECURSION_DEPTH:
+                return False
+            self._current_recursion_depth += 1
+            return True
 
     def exit_modification_scope(self) -> None:
         """Exit a self-modification scope."""
-        self._current_recursion_depth = max(0, self._current_recursion_depth - 1)
+        with self._admission_lock:
+            self._current_recursion_depth = max(0, self._current_recursion_depth - 1)
 
     # ── Value Drift Detection ────────────────────────────────────────────
 
     def _snapshot_original_values(self) -> None:
         """Capture the original value weights for KL divergence tracking."""
         try:
-            values_engine = ServiceContainer.get("value_system", default=None)
-            if values_engine and hasattr(values_engine, "get_weights"):
-                self._original_value_weights = dict(values_engine.get_weights())
-            elif values_engine and hasattr(values_engine, "weights"):
-                self._original_value_weights = dict(values_engine.weights)
-            else:
-                # Default baseline
-                self._original_value_weights = {
-                    "curiosity": 0.2,
-                    "integrity": 0.25,
-                    "safety": 0.2,
-                    "autonomy": 0.15,
-                    "empathy": 0.2,
-                }
-        except (ImportError, AttributeError, RuntimeError) as e:
+            self._original_value_weights = self._read_value_weights()
+        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as e:
             record_degradation('constitutional_gate', e)
             self._original_value_weights = None
 
+    @staticmethod
+    def _read_value_weights() -> dict[str, float]:
+        system = ServiceContainer.get("value_system", default=None)
+        provider = getattr(system, "get_base_weights", None)
+        if not callable(provider):
+            raise RuntimeError("the canonical base value weights are unavailable")
+        weights = provider()
+        if (not isinstance(weights, Mapping) or not weights
+                or any(not isinstance(key, str) or not key or type(value) not in (float, int)
+                       or not math.isfinite(value) or not 0.0 <= value <= 1.0 for key, value in weights.items())
+                or not any(weights.values())):
+            raise ValueError("the canonical base value weights are invalid")
+        return dict(weights)
+
+    def _read_value_distribution(self) -> tuple[dict[str, float], float, float]:
+        baseline = self._original_value_weights
+        if baseline is None:
+            raise RuntimeError("the constitutional value baseline has not been observed")
+        current = self._read_value_weights()
+        if current.keys() != baseline.keys():
+            raise ValueError("the current and baseline value domains differ")
+        return current, self._kl_divergence(current, baseline), self._shannon_entropy(list(current.values()))
+
+    def observe_health(self) -> ComponentHealth:
+        try:
+            self._read_value_distribution()
+        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
+            return ComponentHealth(None, str(exc) or type(exc).__name__)
+        return ComponentHealth(1.0, "constitutional distribution checks read the canonical baseline and current values").at_sample()
+
     def _check_value_drift(self) -> Optional[ConstitutionalViolation]:
         """Check KL divergence between current and original value weights."""
-        if self._original_value_weights is None:
-            return None
-
         try:
-            values_engine = ServiceContainer.get("value_system", default=None)
-            if not values_engine:
-                return None
-
-            if hasattr(values_engine, "get_weights"):
-                current = values_engine.get_weights()
-            elif hasattr(values_engine, "weights"):
-                current = dict(values_engine.weights)
-            else:
-                return None
-
-            # Compute KL divergence: KL(current || original)
-            kl = self._kl_divergence(
-                dict(current),
-                self._original_value_weights,
-            )
+            current, kl, entropy = self._read_value_distribution()
 
             if kl > self.MAX_VALUE_KL_DIVERGENCE:
                 return ConstitutionalViolation(
@@ -356,7 +355,6 @@ class ConstitutionalGate:
                 )
 
             # Also check entropy
-            entropy = self._shannon_entropy(list(current.values()))
             if entropy < self.MIN_VALUE_ENTROPY:
                 return ConstitutionalViolation(
                     principle="ENTROPY_BOUNDS",
@@ -365,9 +363,15 @@ class ConstitutionalGate:
                     metadata={"entropy": entropy},
                 )
 
-        except (ImportError, AttributeError, RuntimeError) as e:
+        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as e:
             record_degradation('constitutional_gate', e)
             logger.debug("Value drift check failed: %s", e)
+            return ConstitutionalViolation(
+                principle="VALUE_EVIDENCE_UNAVAILABLE",
+                description="Canonical value drift could not be measured",
+                severity=1.0,
+                metadata={"error_type": type(e).__name__},
+            )
 
         return None
 
