@@ -493,6 +493,8 @@ struct Game {
     /// Endings worked out to the end, where a search is given them (`hold_endings`), and the most pieces any has.
     endings: Option<Arc<Vec<EndingHeld>>>,
     endings_most: usize,
+    /// Each kind's ways as whole boards of bits, where the board and kinds allow (``Lines``).
+    lines: Option<Lines>,
 }
 
 /// One ending worked out to the end (core/agency/what_a_small_ending_comes_to.py): its pieces by side and kind in the
@@ -830,6 +832,8 @@ impl Game {
             taking_over: kinds.iter().enumerate().filter(|(_, k)| k.takes_over).map(|(i, _)| i).collect(),
             endings: None,
             endings_most: 0,
+            lines: Lines::of(&kinds, &f.kinds.iter().map(|k| k.steps.iter().map(|s| s.offsets.clone()).collect())
+                             .collect::<Vec<_>>(), f.rows, f.columns),
             kinds,
         })
     }
@@ -891,6 +895,89 @@ struct Undo {
     royal: bool,
 }
 
+/// Each kind's ways as whole boards of bits, for a board of at most 64 squares where no kind takes over: a square's bit
+/// is its place among the board's squares, row by row. A way's line from a square holds the squares it would pass
+/// over on an empty board, as far as it rides; the first piece on it is the lowest bit where the line climbs through
+/// the places and the highest where it falls, and what lies past that piece is cut off with the whole line beyond it.
+/// What the reach walk finds this way is what walking the squares one at a time finds.
+struct Lines {
+    /// Per kind, per side: each way as (the step it belongs to, its line).
+    ways: Vec<[Vec<(u16, u16)>; 2]>,
+    /// Per line and square: the squares the line passes over from there, as far as its step rides.
+    ahead: Vec<u64>,
+    /// Per line: whether its places climb, and its direction's index into ``past``.
+    rising: Vec<bool>,
+    direction: Vec<u16>,
+    /// Per direction and square: every square past it that way, to the board's edge.
+    past: Vec<u64>,
+    /// Per side, the squares of its far row.
+    far: [u64; 2],
+}
+
+impl Lines {
+    fn of(kinds: &[Kind], offsets: &[Vec<Vec<(i32, i32)>>], rows: i32, cols: i32) -> Option<Lines> {
+        let n = (rows * cols) as usize;
+        if n > 64 || kinds.iter().any(|k| k.takes_over) {
+            return None;
+        }
+        let walk = |r0: i32, c0: i32, dr: i32, dc: i32, rides: i32| -> u64 {
+            let (mut r, mut c, mut k, mut bits) = (r0 + dr, c0 + dc, 1, 0u64);
+            while r >= 0 && r < rows && c >= 0 && c < cols && (rides == 0 || k <= rides) {
+                bits |= 1u64 << (r * cols + c);
+                r += dr;
+                c += dc;
+                k += 1;
+            }
+            bits
+        };
+        let mut lines: Vec<(i32, i32, i32)> = Vec::new();
+        let mut directions: Vec<(i32, i32)> = Vec::new();
+        let mut ways = Vec::new();
+        for (ki, k) in kinds.iter().enumerate() {
+            let mut per_side: [Vec<(u16, u16)>; 2] = [Vec::new(), Vec::new()];
+            for (si, step) in k.steps.iter().enumerate() {
+                for side in 0..2 {
+                    let ahead = if side == 0 { 1 } else { -1 };
+                    for &(fw, rt) in &offsets[ki][si] {
+                        let key = (fw * ahead, rt * ahead, step.rides);
+                        let at = lines.iter().position(|l| *l == key).unwrap_or_else(|| {
+                            lines.push(key);
+                            lines.len() - 1
+                        });
+                        if !directions.contains(&(key.0, key.1)) {
+                            directions.push((key.0, key.1));
+                        }
+                        per_side[side].push((si as u16, at as u16));
+                    }
+                }
+            }
+            ways.push(per_side);
+        }
+        let mut ahead = vec![0u64; lines.len() * 64];
+        let mut past = vec![0u64; directions.len() * 64];
+        for r in 0..rows {
+            for c in 0..cols {
+                let bit = (r * cols + c) as usize;
+                for (i, &(dr, dc, rides)) in lines.iter().enumerate() {
+                    ahead[i * 64 + bit] = walk(r, c, dr, dc, rides);
+                }
+                for (i, &(dr, dc)) in directions.iter().enumerate() {
+                    past[i * 64 + bit] = walk(r, c, dr, dc, 0);
+                }
+            }
+        }
+        let row = |r: i32| (0..cols).fold(0u64, |bits, c| bits | 1u64 << (r * cols + c));
+        Some(Lines {
+            ways,
+            ahead,
+            rising: lines.iter().map(|&(dr, dc, _)| dr * cols + dc > 0).collect(),
+            direction: lines.iter().map(|&(dr, dc, _)| directions.iter().position(|d| *d == (dr, dc)).unwrap() as u16).collect(),
+            past,
+            far: [row(rows - 1), row(0)],
+        })
+    }
+}
+
 /// What one walk of each side's reach finds, kept per thread so a position's judgement allocates nothing.
 #[derive(Default)]
 struct Reach {
@@ -902,6 +989,10 @@ struct Reach {
     /// Squares one piece has already counted a move to, marked with that piece's stamp.
     seen: Vec<u32>,
     stamp: u32,
+    /// Where the walk went by ``Lines``: per side, the squares it could take on, by their bits; ``attacks`` is then not
+    /// counted, for whether a square is reached at all is all that is asked of it.
+    hit: [u64; 2],
+    by_lines: bool,
 }
 
 thread_local! {
@@ -909,16 +1000,43 @@ thread_local! {
 }
 
 impl Reach {
+    /// Whether any piece of ``side`` could take on the board square ``sq``.
+    #[inline(always)]
+    fn reaches(&self, g: &Game, side: usize, sq: usize) -> bool {
+        if self.by_lines {
+            let at = g.place[sq];
+            at != NONE && self.hit[side] >> at & 1 == 1
+        } else {
+            self.attacks[side][sq] > 0
+        }
+    }
+
     fn walked(&mut self, g: &Game, b: &Board) {
+        self.by_lines = g.lines.is_some();
         for side in 0..2 {
-            self.attacks[side].clear();
-            self.attacks[side].resize(g.size, 0);
+            if !self.by_lines {
+                self.attacks[side].clear();
+                self.attacks[side].resize(g.size, 0);
+            }
             self.mobility[side].clear();
             self.mobility[side].resize(g.kinds.len(), 0);
         }
         if self.seen.len() != g.size {
             self.seen = vec![0; g.size];
             self.stamp = 0;
+        }
+        if let Some(lines) = &g.lines {
+            let mut occupied = [0u64; 2];
+            for (i, &sq) in g.on_board.iter().enumerate() {
+                let c = b.cells[sq];
+                if c != EMPTY {
+                    occupied[side_of(c)] |= 1u64 << i;
+                }
+            }
+            for side in 0..2 {
+                self.hit[side] = b.reach_by_lines(g, lines, side, occupied, &mut self.mobility[side]);
+            }
+            return;
         }
         for side in 0..2 {
             b.reach(g, side, &mut self.attacks[side], &mut self.mobility[side], &mut self.seen, &mut self.stamp);
@@ -1146,6 +1264,77 @@ impl Board {
     /// One walk of the reach of every piece of ``side``: per kind the moves its pieces have, as ``possible`` counts
     /// them (a promotion once for each kind it may become; crossings left out), and per square how many of the side's
     /// pieces could take there. What ``attacked`` answers for one square, this answers for all of them at once.
+    /// What ``reach`` finds, found a line at a time on whole boards of bits (``Lines``).
+    fn reach_by_lines(&self, g: &Game, lines: &Lines, side: usize, occupied: [u64; 2], mobility: &mut [i32]) -> u64 {
+        let mut hit = 0u64;
+        let all = occupied[0] | occupied[1];
+        let theirs = occupied[1 - side];
+        let in_passing = self.passable.map_or(0u64, |(p, _)| {
+            let at = g.place[p as usize];
+            if at == NONE { 0 } else { 1u64 << at }
+        });
+        let far = lines.far[side];
+        let mut pieces = occupied[side];
+        while pieces != 0 {
+            let bit = pieces.trailing_zeros() as usize;
+            pieces &= pieces - 1;
+            let sq = g.on_board[bit];
+            let ki = kind_of(self.cells[sq]);
+            let k = &g.kinds[ki];
+            let mut reached = 0u64;
+            let mut counted = 0i32;
+            for &(si, line) in &lines.ways[ki][side] {
+                let s = &k.steps[si as usize];
+                if (s.only_unmoved && !self.unmoved[sq]) || s.may == 3 || s.may == 4 || (!s.sure && side == self.wary) {
+                    continue;
+                }
+                let line = line as usize;
+                let ahead = lines.ahead[line * 64 + bit];
+                let blocked = ahead & all;
+                let path = if blocked == 0 {
+                    ahead
+                } else {
+                    let first = if lines.rising[line] {
+                        blocked.trailing_zeros()
+                    } else {
+                        63 - blocked.leading_zeros()
+                    } as usize;
+                    ahead & !lines.past[lines.direction[line] as usize * 64 + first]
+                };
+                if s.may != 1 {
+                    hit |= path;
+                }
+                let empty = path & !all;
+                let mut movable = if s.may != 1 { path & theirs } else { 0 };
+                movable |= if s.may != 2 {
+                    empty
+                } else if s.takes_in_passing {
+                    empty & in_passing
+                } else {
+                    0
+                };
+                if k.overlapping {
+                    reached |= movable;
+                } else {
+                    counted += Self::moves_to(k, movable, far);
+                }
+            }
+            mobility[ki] += counted + if k.overlapping { Self::moves_to(k, reached, far) } else { 0 };
+        }
+        hit
+    }
+
+    /// The moves a piece of ``k`` has to the squares ``to``: one to each, and one for each kind it may become on its far
+    /// row.
+    #[inline(always)]
+    fn moves_to(k: &Kind, to: u64, far: u64) -> i32 {
+        if k.becomes.is_empty() {
+            to.count_ones() as i32
+        } else {
+            (to & !far).count_ones() as i32 + (to & far).count_ones() as i32 * k.becomes.len() as i32
+        }
+    }
+
     fn reach(&self, g: &Game, side: usize, attacks: &mut [u8], mobility: &mut [i32], seen: &mut [u32], stamp: &mut u32) {
         let far = g.far_row(side);
         for &sq in &g.on_board {
@@ -1721,6 +1910,25 @@ impl Board {
         self.history.pop();
     }
 
+    /// The moves a proof weighs here: as a search's, every way of the side asked to be wary of counted only at the
+    /// first move (``first``), the other side's all.
+    fn moves_for_proof(&mut self, g: &Game, first: bool) -> Vec<Move> {
+        let mut out = Vec::new();
+        let was = self.at_root;
+        self.at_root = first;
+        self.possible(g, &mut out, false);
+        self.at_root = was;
+        let side = self.turn;
+        let checked = self.in_check(g, side);
+        out.retain(|&m| {
+            let u = self.make(g, m);
+            let ok = !self.attacked_after(g, side, &m, checked, u.royal);
+            self.unmake(g, u);
+            ok
+        });
+        out
+    }
+
     fn legal(&mut self, g: &Game) -> Vec<Move> {
         let mut out = Vec::new();
         // The moves of the position asked about: a first move, checked in the world before it is made.
@@ -1911,6 +2119,76 @@ const FOLLOWS_AT_MOST: usize = 4 << 20;
 /// Positions whose judgement one search keeps, at most: a power of two, about a megabyte.
 const JUDGEMENTS_KEPT: usize = 1 << 16;
 
+/// What a proof search keeps of a position: how many positions at least must still be shown before the side asked about
+/// is shown to win from it (``proof``), and before it is shown not to (``disproof``). Nought settles it either way.
+#[derive(Clone, Copy, Default)]
+struct Proving {
+    key: u64,
+    proof: u32,
+    disproof: u32,
+    /// Where it is shown won: the most plies the win takes from here, by the line the search showed.
+    far: u32,
+}
+
+/// A count no proof reaches: what a position shown the other way needs.
+const NEVER: u32 = u32::MAX / 4;
+/// Two proof or disproof numbers added: NEVER only where one of them is, so that a sum grown large down a long line
+/// is never read as a position shown.
+fn more(a: u32, b: u32) -> u32 {
+    if a >= NEVER || b >= NEVER { NEVER } else { (a + b).min(NEVER - 1) }
+}
+
+/// How many positions share one place in a proof's table.
+const WAYS: usize = 4;
+
+/// One proof search: what it has shown, for which side, and how many positions it may visit.
+struct Prover {
+    shown: Vec<Proving>,
+    attacker: usize,
+    nodes: u64,
+    most: u64,
+    stopped: bool,
+}
+
+impl Prover {
+    /// The four places a position may be kept in.
+    fn places(&self, key: u64) -> std::ops::Range<usize> {
+        let at = key as usize & (self.shown.len() - 1) & !(WAYS - 1);
+        at..at + WAYS
+    }
+
+    fn get(&self, key: u64) -> Option<(u32, u32, u32)> {
+        if key == 0 {
+            return None;
+        }
+        self.shown[self.places(key)].iter().find(|e| e.key == key).map(|e| (e.proof, e.disproof, e.far))
+    }
+
+    /// Keeps what was found of a position. What is shown (won, or not won) is what the proof is made of, so it is never
+    /// put out for what is not: a position still open takes the place of an open one, or goes unkept.
+    fn set(&mut self, key: u64, proof: u32, disproof: u32, far: u32) {
+        let shown = proof == 0 || disproof == 0;
+        let places = self.places(key);
+        let slot = places.clone().find(|&i| self.shown[i].key == key)
+            .or_else(|| places.clone().find(|&i| self.shown[i].key == 0))
+            .or_else(|| places.clone().find(|&i| self.shown[i].proof != 0 && self.shown[i].disproof != 0))
+            .or_else(|| shown.then_some(places.start + (key >> 32) as usize % WAYS));
+        if let Some(i) = slot {
+            self.shown[i] = Proving { key, proof, disproof, far };
+        }
+    }
+
+    /// Where the position after a move is shown won for the side asked about, the most plies the win takes from there;
+    /// None where it is not shown won.
+    fn won_in(&self, key: u64, ended: Option<bool>) -> Option<u32> {
+        match ended {
+            Some(true) => Some(0),
+            Some(false) => None,
+            None => self.get(key).and_then(|(proof, _, far)| (proof == 0).then_some(far)),
+        }
+    }
+}
+
 struct Searcher<'a> {
     /// The judgements this search has made, by the position's key: a position met again, by other moves or by a
     /// deeper pass, is not judged again. Everything a judgement reads is in the key (the pieces, which are unmoved,
@@ -2093,7 +2371,7 @@ impl<'a> Searcher<'a> {
                             for dr in -1..=1 {
                                 for dc in -1..=1 {
                                     let t = (r as i32 + dr * g.stride + dc) as usize;
-                                    if b.cells[t] != OFF && reach.attacks[1 - side][t] > 0 {
+                                    if b.cells[t] != OFF && reach.reaches(g, 1 - side, t) {
                                         score[side] -= g.royal_pressed;
                                     }
                                 }
@@ -2109,7 +2387,7 @@ impl<'a> Searcher<'a> {
                         }
                         let s = side_of(c);
                         let k = &g.kinds[kind_of(c)];
-                        if k.exposed != 0 && reach.attacks[1 - s][sq] > 0 && reach.attacks[s][sq] == 0 {
+                        if k.exposed != 0 && reach.reaches(g, 1 - s, sq) && !reach.reaches(g, s, sq) {
                             score[s] -= k.exposed;
                         }
                     }
@@ -2118,7 +2396,7 @@ impl<'a> Searcher<'a> {
                     // The mover's pieces the other side could take: each is played out below.
                     for &sq in &g.on_board {
                         let c = b.cells[sq];
-                        if c != EMPTY && side_of(c) == me && !g.kinds[kind_of(c)].royal && reach.attacks[1 - me][sq] > 0
+                        if c != EMPTY && side_of(c) == me && !g.kinds[kind_of(c)].royal && reach.reaches(g, 1 - me, sq)
                             && n_threatened < threatened.len()
                         {
                             threatened[n_threatened] = sq as u16;
@@ -3099,6 +3377,196 @@ impl<'a> Searcher<'a> {
 }
 
 impl<'a> Searcher<'a> {
+    /// What the game has come to here by its rules alone, for ``attacker``: Some(true) won for it, Some(false) not won
+    /// (lost, or drawn: a position met before on this line counts as drawn, which only ever makes a win harder to
+    /// show), None where it goes on.
+    fn settled_for(&self, attacker: usize, ply: usize) -> Option<bool> {
+        let g = self.g;
+        let side = self.b.turn;
+        if g.arrival_wins && self.b.arrived(g, 1 - side) {
+            return Some(side != attacker);
+        }
+        if ply > 0 {
+            if self.b.repeated(1) || (g.count_to_draw > 0 && self.b.count >= g.count_to_draw) {
+                return Some(false);
+            }
+            if let Some(v) = self.known_ending(ply) {
+                return Some(v != 0 && (v > 0) == (side == attacker));
+            }
+        }
+        None
+    }
+
+    /// Depth-first proof-number search (Nagai 2002) of whether ``p.attacker`` can force a win from here, whatever the
+    /// other side does: it always goes on with the position whose answer settles the most for the least still to show,
+    /// and comes back when what it needs passes the bounds it was given. Returns the position's proof and disproof
+    /// numbers.
+    fn prove_from(&mut self, p: &mut Prover, most_proof: u32, most_disproof: u32, ply: usize) -> (u32, u32) {
+        p.nodes += 1;
+        if p.nodes > p.most {
+            p.stopped = true;
+            return (1, 1);
+        }
+        let g = self.g;
+        let key = self.b.hash;
+        if let Some(done) = self.settled_for(p.attacker, ply) {
+            return if done { (0, NEVER) } else { (NEVER, 0) };
+        }
+        if ply >= MAX_PLY - 2 {
+            // Too long a line to follow: not shown won here, and kept so, which only ever makes a win harder to show.
+            p.set(key, NEVER, 0, 0);
+            return (NEVER, 0);
+        }
+        let moves = self.b.moves_for_proof(g, ply == 0);
+        let side = self.b.turn;
+        let attacking = side == p.attacker;
+        if moves.is_empty() {
+            let lost = self.b.in_check(g, side) || !g.no_move_draws;
+            let r = if lost && !attacking { (0, NEVER) } else { (NEVER, 0) };
+            p.set(key, r.0, r.1, 0);
+            return r;
+        }
+        // Each move's position, and those that end the game on this very line (a repeat, the count run out, arriving,
+        // no move left). A position not yet looked at starts from how many moves its mover has (Allis 1994): where the
+        // side asked about moves, it takes every one of them to show it does not win there; where the other side moves,
+        // every one to show it does. So the search goes first where the other side has fewest answers.
+        let mut keys = Vec::with_capacity(moves.len());
+        let mut ends = Vec::with_capacity(moves.len());
+        let mut first = Vec::with_capacity(moves.len());
+        for &m in &moves {
+            let u = self.b.make(g, m);
+            let child = self.b.hash;
+            keys.push(child);
+            let mut end = self.settled_for(p.attacker, ply + 1);
+            let mut start = (1u32, 1u32);
+            if end.is_none() && p.get(child).is_none() {
+                let answers = self.b.moves_for_proof(g, false).len() as u32;
+                let mover = self.b.turn;
+                if answers == 0 {
+                    let won = mover != p.attacker && (self.b.in_check(g, mover) || !g.no_move_draws);
+                    p.set(child, if won { 0 } else { NEVER }, if won { NEVER } else { 0 }, 0);
+                    end = None;
+                    start = if won { (0, NEVER) } else { (NEVER, 0) };
+                } else if mover == p.attacker {
+                    start = (1, answers);
+                } else {
+                    start = (answers, 1);
+                }
+            }
+            ends.push(end);
+            first.push(start);
+            self.b.unmake(g, u);
+        }
+        loop {
+            let (mut proof, mut disproof) = if attacking { (NEVER, 0u32) } else { (0u32, NEVER) };
+            let (mut best, mut least, mut next, mut other) = (0usize, NEVER, NEVER, 0u32);
+            // Where it is shown won, the most plies the win takes: by the quickest move shown won where the side asked
+            // about moves, by the slowest answer where the other side moves (every answer is then shown won).
+            let mut far = if attacking { NEVER } else { 0u32 };
+            for i in 0..moves.len() {
+                let (cp, cd, cf) = match ends[i] {
+                    Some(true) => (0, NEVER, 0),
+                    Some(false) => (NEVER, 0, 0),
+                    None => p.get(keys[i]).unwrap_or((first[i].0, first[i].1, 0)),
+                };
+                if cp == 0 {
+                    far = if attacking { far.min(cf) } else { far.max(cf) };
+                }
+                // Where the side asked about moves, one move shown won is enough and every move must be shown not to
+                // be; where the other side moves, the other way round.
+                let (mine, theirs) = if attacking {
+                    proof = proof.min(cp);
+                    disproof = more(disproof, cd);
+                    (cp, cd)
+                } else {
+                    proof = more(proof, cp);
+                    disproof = disproof.min(cd);
+                    (cd, cp)
+                };
+                if mine < least {
+                    next = least;
+                    least = mine;
+                    best = i;
+                    other = theirs;
+                } else if mine < next {
+                    next = mine;
+                }
+            }
+            if proof >= most_proof || disproof >= most_disproof || proof == 0 || disproof == 0 || p.stopped {
+                if !p.stopped {
+                    p.set(key, proof, disproof, if proof == 0 { far.saturating_add(1) } else { 0 });
+                }
+                return (proof, disproof);
+            }
+            let (child_proof, child_disproof) = if attacking {
+                (most_proof.min(more(next, 1)), more(most_disproof - disproof, other))
+            } else {
+                (more(most_proof - proof, other), most_disproof.min(more(next, 1)))
+            };
+            let u = self.b.make(g, moves[best]);
+            self.prove_from(p, child_proof, child_disproof, ply + 1);
+            self.b.unmake(g, u);
+        }
+    }
+
+    /// Whether what ``p`` showed holds when played out on this very line, won within ``left`` plies: at each of the
+    /// attacker's turns a move shown won in fewer plies than are left (the quickest first), against every answer the
+    /// other side has, to the end, with repeats and the count as they fall here. The plies left fall at every move, so
+    /// the playing out cannot go round in a circle. Anything the visits allowed (``budget``) do not reach is not taken
+    /// as shown.
+    fn proof_holds(&mut self, p: &Prover, ply: usize, left: u32, budget: &mut u64) -> bool {
+        if *budget == 0 {
+            return false;
+        }
+        *budget -= 1;
+        let g = self.g;
+        if let Some(done) = self.settled_for(p.attacker, ply) {
+            return done;
+        }
+        let moves = self.b.moves_for_proof(g, ply == 0);
+        let side = self.b.turn;
+        if moves.is_empty() {
+            return side != p.attacker && (self.b.in_check(g, side) || !g.no_move_draws);
+        }
+        if left == 0 || ply >= MAX_PLY - 2 {
+            return false;
+        }
+        if side == p.attacker {
+            let mut shown: Vec<(u32, Move)> = Vec::new();
+            for &m in &moves {
+                let u = self.b.make(g, m);
+                if let Some(far) = p.won_in(self.b.hash, self.settled_for(p.attacker, ply + 1)) {
+                    if far < left {
+                        shown.push((far, m));
+                    }
+                }
+                self.b.unmake(g, u);
+            }
+            shown.sort_by_key(|x| x.0);
+            for (_, m) in shown.iter().copied() {
+                let u = self.b.make(g, m);
+                let holds = self.proof_holds(p, ply + 1, left - 1, budget);
+                self.b.unmake(g, u);
+                if holds {
+                    return true;
+                }
+            }
+            false
+        } else {
+            for m in moves {
+                let u = self.b.make(g, m);
+                let holds = self.proof_holds(p, ply + 1, left - 1, budget);
+                self.b.unmake(g, u);
+                if !holds {
+                    return false;
+                }
+            }
+            true
+        }
+    }
+}
+
+impl<'a> Searcher<'a> {
     fn fresh(g: &'a Game, b: Board, tt: &'a Table, seconds: f64, started: Instant, max_nodes: u64) -> Searcher<'a> {
         let mut history = vec![0; g.size * g.size];
         if g.habits.expected_weight > 0.0 {
@@ -3284,7 +3752,7 @@ impl<'a> Searcher<'a> {
                     for dr in -1..=1 {
                         for dc in -1..=1 {
                             let t = (r as i32 + dr * g.stride + dc) as usize;
-                            if b.cells[t] != OFF && reach.attacks[1 - side][t] > 0 {
+                            if b.cells[t] != OFF && reach.reaches(g, 1 - side, t) {
                                 f[2 * k] -= sign;
                             }
                         }
@@ -3299,7 +3767,7 @@ impl<'a> Searcher<'a> {
                     continue;
                 }
                 let s = side_of(c);
-                if reach.attacks[1 - s][sq] > 0 && reach.attacks[s][sq] == 0 {
+                if reach.reaches(g, 1 - s, sq) && !reach.reaches(g, s, sq) {
                     f[exposed_at + kind_of(c)] += if s == 0 { -1.0 } else { 1.0 };
                 }
             }
@@ -3342,11 +3810,11 @@ fn beyond_the_horizon(g: &Game, b: &Board, reach: &Reach) -> [[f32; BEYOND]; 2] 
     let mut n_royals = 0;
     for &sq in &g.on_board {
         let r = g.row(sq);
-        let (a0, a1) = (reach.attacks[0][sq], reach.attacks[1][sq]);
+        let (a0, a1) = (reach.reaches(g, 0, sq), reach.reaches(g, 1, sq));
         // Ground: a square in the other side's half that one side reaches and the other does not.
-        if 2 * r >= half && a0 > 0 && a1 == 0 {
+        if 2 * r >= half && a0 && !a1 {
             out[0][3] += 1.0;
-        } else if 2 * (g.rows - 1 - r) >= half && a1 > 0 && a0 == 0 {
+        } else if 2 * (g.rows - 1 - r) >= half && a1 && !a0 {
             out[1][3] += 1.0;
         }
         let c = b.cells[sq];
@@ -3360,7 +3828,7 @@ fn beyond_the_horizon(g: &Game, b: &Board, reach: &Reach) -> [[f32; BEYOND]; 2] 
                 royals[n_royals] = (sq, s);
                 n_royals += 1;
             }
-        } else if reach.attacks[s][sq] > 0 {
+        } else if reach.reaches(g, s, sq) {
             out[s][2] += 1.0;
         }
         if k.runner {
@@ -3493,6 +3961,74 @@ fn perft(description: &str, position: &str, depth: u32) -> PyResult<u64> {
 fn legal_moves(description: &str, position: &str) -> PyResult<Vec<(i32, i32, i32, i32, String)>> {
     let (g, mut b) = parse(description, position, "")?;
     Ok(b.legal(&g).iter().map(|m| move_out(&g, m)).collect())
+}
+
+/// Whether ``attacker`` (the side to move where not given) can force a win from the position, whatever the other side
+/// does, by depth-first proof-number search over at most ``nodes`` positions: "proven" where it can and the proof held
+/// when played out on this line, with the move that wins where it is the attacker's turn and the most plies the win
+/// takes; "disproven" where the search found no forced win, a position met again counted as drawn (this is not played
+/// out, so it is no proof of a draw); else neither.
+#[pyfunction]
+#[pyo3(signature = (description, position, nodes, attacker=None, endings="", verify_nodes=0, table_bits=20))]
+#[allow(clippy::too_many_arguments)]
+fn prove(
+    py: Python<'_>,
+    description: &str,
+    position: &str,
+    nodes: u64,
+    attacker: Option<usize>,
+    endings: &str,
+    verify_nodes: u64,
+    table_bits: u32,
+) -> PyResult<PyObject> {
+    let (mut g, b) = parse(description, position, "")?;
+    if !endings.is_empty() {
+        g.endings = ENDINGS.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap().get(endings).cloned();
+        g.endings_most = g.endings.as_ref().map_or(0, |e| e.iter().map(|x| x.pieces.len()).max().unwrap_or(0));
+    }
+    let attacker = attacker.unwrap_or(b.turn);
+    if attacker > 1 {
+        return Err(PyValueError::new_err("attacker is a side, 0 or 1"));
+    }
+    let g = &g;
+    let started = Instant::now();
+    let (proof, disproof, found, visited, held, plies) = py.allow_threads(move || {
+        let table = Table::new(1);
+        let mut s = Searcher::fresh(g, b, &table, 1e9, Instant::now(), 0);
+        let mut p = Prover { shown: vec![Proving::default(); 1usize << table_bits.clamp(10, 28)], attacker, nodes: 0,
+                             most: nodes.max(1), stopped: false };
+        let (proof, disproof) = s.prove_from(&mut p, NEVER, NEVER, 0);
+        let mut found: Option<(u32, Move)> = None;
+        if proof == 0 && s.b.turn == attacker {
+            for m in s.b.moves_for_proof(g, true) {
+                let u = s.b.make(g, m);
+                let won = p.won_in(s.b.hash, s.settled_for(attacker, 1));
+                s.b.unmake(g, u);
+                if let Some(far) = won {
+                    if found.is_none_or(|(least, _)| far < least) {
+                        found = Some((far, m));
+                    }
+                }
+            }
+        }
+        let plies = p.get(s.b.hash).filter(|e| e.0 == 0).map(|e| e.2);
+        let held = (proof == 0).then(|| {
+            let mut budget = if verify_nodes > 0 { verify_nodes } else { 4 * p.nodes.max(1000) };
+            s.proof_holds(&p, 0, plies.unwrap_or(0), &mut budget)
+        });
+        (proof, disproof, found.map(|f| f.1), p.nodes, held, plies)
+    });
+    let d = PyDict::new_bound(py);
+    d.set_item("proven", proof == 0 && held == Some(true))?;
+    d.set_item("shown_but_not_held", proof == 0 && held != Some(true))?;
+    d.set_item("disproven", disproof == 0)?;
+    d.set_item("proof", proof)?;
+    d.set_item("disproof", disproof)?;
+    d.set_item("move", found.map(|m| move_out(g, &m)))?;
+    d.set_item("plies", plies)?;
+    d.set_item("nodes", visited)?;
+    d.set_item("ms", started.elapsed().as_millis() as u64)?;
+    Ok(d.into())
 }
 
 /// What lies beyond the horizon at a position, per side, in BEYOND's order (core/agency/what_lies_beyond_the_horizon.py).
@@ -4023,6 +4559,7 @@ fn aura_board_search(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(perft, m)?)?;
     m.add_function(wrap_pyfunction!(legal_moves, m)?)?;
     m.add_function(wrap_pyfunction!(evaluate, m)?)?;
+    m.add_function(wrap_pyfunction!(prove, m)?)?;
     m.add_class::<Judgement>()?;
     m.add_function(wrap_pyfunction!(exchange, m)?)?;
     m.add_function(wrap_pyfunction!(hold_endings, m)?)?;
