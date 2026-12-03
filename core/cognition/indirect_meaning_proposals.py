@@ -8,7 +8,7 @@ admitted as an observation or as proof of a speaker's intent.
 from __future__ import annotations
 
 import json
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -24,6 +24,7 @@ from core.cognition.indirect_meaning import (
 from core.cognition.relational_generalization import Interpretation
 from core.cognition.structure_mapping import Graph, Relation
 from core.language.contextual_usage import (
+    ScopedProposition,
     UsageEvent,
     lexical_terms,
     source_text_digest,
@@ -64,9 +65,21 @@ class ProposedFunction(_Proposal):
     function: str = Field(min_length=1, max_length=160)
 
 
+class ProposedScopedProposition(_Proposal):
+    subject: str = Field(min_length=1, max_length=128)
+    predicate: str = Field(min_length=1, max_length=128)
+    value: str = Field(min_length=1, max_length=128)
+    scope: str = Field(min_length=1, max_length=128)
+
+
 class ProposedFact(_Proposal):
-    proposition: str = Field(min_length=1, max_length=160)
-    value: bool
+    proposition: ProposedScopedProposition | Annotated[str, Field(min_length=1, max_length=160)]
+    value: bool = Field(strict=True)
+
+    def key(self) -> ScopedProposition | str:
+        if isinstance(self.proposition, ProposedScopedProposition):
+            return ScopedProposition(**self.proposition.model_dump())
+        return self.proposition
 
 
 class ProposedReading(_Proposal):
@@ -132,7 +145,7 @@ def admit_indirect_proposal(
         raise ValueError("situation graph must cite independent context")
     readings = tuple(IndirectReading(
         row.identity, Interpretation(row.hypothesis,
-                                     believed_facts=tuple((fact.proposition, fact.value)
+                                     believed_facts=tuple((fact.key(), fact.value)
                                                           for fact in row.predictions)),
         tuple(row.entity_map), tuple(row.predicate_map),
         tuple(AudienceFunction(item.audience, item.function)

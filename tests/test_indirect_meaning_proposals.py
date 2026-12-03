@@ -192,3 +192,44 @@ async def test_live_service_requires_retained_sources_before_and_after_model_cal
     with pytest.raises(ValueError, match="not retained unchanged"):
         await semantic_runtime.consult_indirect_episode(
             utterance, context, passages, advisor=_EvictingAdvisor(payload))
+
+
+@pytest.mark.asyncio
+async def test_retained_observation_only_checks_the_bound_proposition(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from core.language.contextual_usage import UsageRelation
+
+    utterance, context, passages, payload = _inputs()
+    observed = UsageRelation(
+        "board", "revoked_access", "engineer", "setting", "observation", "context", 9,
+    )
+    context = (replace(context[0], relations=(observed,)),)
+    service = SemanticDevelopment(
+        registry=ConceptRegistry(), state_path=tmp_path / "semantic.json",
+    )
+    monkeypatch.setattr(semantic_runtime, "get_semantic_development", lambda: service)
+    for event in (utterance, *context):
+        service.observe_usage(event)
+
+    exact = observed.proposition.to_dict()
+    wrong_subject = {**exact, "subject": "committee"}
+    wrong_value = {**exact, "value": "technician"}
+    wrong_scope = {**exact, "scope": "previous_meeting"}
+    payload["readings"][0]["predictions"] = [
+        {"proposition": exact, "value": False},
+        {"proposition": wrong_subject, "value": False},
+        {"proposition": wrong_value, "value": False},
+        {"proposition": wrong_scope, "value": False},
+        {"proposition": "revoked_access", "value": False},
+    ]
+
+    result = await semantic_runtime.consult_indirect_episode(
+        utterance, context, passages, advisor=_Advisor(payload),
+    )
+
+    reading = result["assessment"]["readings"][1]
+    assert reading["observed_contradictions"] == ((exact, "context"),)
+    assert reading["unmeasured_predictions"] == (wrong_subject, wrong_value, wrong_scope, "revoked_access")
+    assert result["assessment"]["speaker_intent"] == "unmeasured"
+    assert result["assessment"]["serving_authority"] is False

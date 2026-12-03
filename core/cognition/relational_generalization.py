@@ -27,6 +27,17 @@ from core.cognition.structure_mapping import (
     shuffled_null,
 )
 
+from core.language.contextual_usage import ScopedProposition
+
+type Proposition = str | ScopedProposition
+
+
+def _proposition_key(proposition: Proposition) -> tuple[str, ...]:
+    if isinstance(proposition, ScopedProposition):
+        return ("scoped", proposition.subject, proposition.predicate, proposition.value, proposition.scope)
+    return ("named", proposition)
+
+
 _WORD = re.compile(r"\w+|[^\w\s]", re.UNICODE)
 
 
@@ -110,7 +121,7 @@ class Interpretation:
 
     hypothesis: str
     perspective_agent: str = ""
-    believed_facts: tuple[tuple[str, bool], ...] = ()
+    believed_facts: tuple[tuple[Proposition, bool], ...] = ()
     predicted_outcome: str = ""
 
 
@@ -119,9 +130,9 @@ class InterpretationAudit:
     """Measured consequences of one reading, without a fluency judgment."""
 
     hypothesis: str
-    supported: tuple[tuple[str, str], ...]
-    contradicted: tuple[tuple[str, str], ...]
-    unmeasured: tuple[str, ...]
+    supported: tuple[tuple[Proposition, str], ...]
+    contradicted: tuple[tuple[Proposition, str], ...]
+    unmeasured: tuple[Proposition, ...]
 
     @property
     def status(self) -> str:
@@ -136,7 +147,7 @@ class InterpretationAudit:
 class DiscriminatingInquiry:
     """An unmeasured fact on which alternatives make explicit predictions."""
 
-    proposition: str
+    proposition: Proposition
     predictions: tuple[tuple[str, bool | None], ...]
     decisive: bool
 
@@ -306,7 +317,7 @@ class RelationalGeneralizer:
         self,
         interpretations: tuple[Interpretation, ...],
         *,
-        observations: Mapping[str, tuple[bool, str]],
+        observations: Mapping[Proposition, tuple[bool, str]],
     ) -> tuple[InterpretationAudit, ...]:
         """Test explicit predicted facts before choosing among plausible readings.
 
@@ -327,7 +338,9 @@ class RelationalGeneralizer:
                 raise ValueError("interpretations need hypotheses")
             claims = dict(interpretation.believed_facts)
             if len(claims) != len(interpretation.believed_facts) or any(
-                    not isinstance(name, str) or not name.strip() or type(value) is not bool
+                    (not isinstance(name, ScopedProposition)
+                     and (not isinstance(name, str) or not name.strip()))
+                    or type(value) is not bool
                     for name, value in interpretation.believed_facts):
                 raise ValueError("interpretation consequences need distinct typed propositions")
             supported, contradicted, unmeasured = [], [], []
@@ -345,7 +358,7 @@ class RelationalGeneralizer:
         self,
         interpretations: tuple[Interpretation, ...],
         *,
-        observations: Mapping[str, tuple[bool, str]],
+        observations: Mapping[Proposition, tuple[bool, str]],
     ) -> tuple[DiscriminatingInquiry, ...]:
         """Expose the unobserved facts most capable of separating readings.
 
@@ -361,7 +374,7 @@ class RelationalGeneralizer:
         claims = {item.hypothesis: dict(item.believed_facts) for item in interpretations}
         propositions = set().union(*(set(row) for row in claims.values()))
         inquiries = []
-        for proposition in sorted(propositions - set(observations)):
+        for proposition in sorted(propositions - set(observations), key=_proposition_key):
             predictions = tuple((hypothesis, row.get(proposition))
                                 for hypothesis, row in claims.items())
             observed_values = {value for _hypothesis, value in predictions if value is not None}
@@ -370,7 +383,7 @@ class RelationalGeneralizer:
                 inquiries.append(DiscriminatingInquiry(
                     proposition, predictions, len(observed_values) > 1))
         return tuple(sorted(inquiries, key=lambda inquiry:
-                            (not inquiry.decisive, inquiry.proposition)))
+                            (not inquiry.decisive, _proposition_key(inquiry.proposition))))
 
     @staticmethod
     def assess_revision(

@@ -24,8 +24,12 @@ from core.language.contextual_usage import (
     MeaningFeedback,
     UsageCue,
     UsageEvent,
+    ScopedProposition,
     UsageRelation,
 )
+
+
+_RETALIATION = ScopedProposition("council", "retaliation_likely", "pilot", "scene")
 
 
 def _scene():
@@ -93,7 +97,7 @@ def _scene():
          AudienceFunction("council", "amusement")), ("fable",), kind="literal")
     warning = IndirectReading(
         "warning", Interpretation("coded caution", believed_facts=(
-            ("retaliation_likely", True), ("monitoring_present", True),
+            (_RETALIATION, True), ("monitoring_present", True),
             ("speaker_intended_warning", True))), bridge, predicates,
         (AudienceFunction("pilot", "caution"),
          AudienceFunction("council", "ordinary story")),
@@ -117,7 +121,7 @@ def test_story_and_covert_warning_coexist_without_intent_certification():
     assert len(warning["analogy"]["matched_relations"]) == 3
     assert len(warning["analogy"]["source_anchored_relations"]) == 3
     assert warning["analogy"]["role_selective"] is True
-    assert warning["observed_support"] == (("retaliation_likely", "record"),)
+    assert warning["observed_support"] == ((_RETALIATION.to_dict(), "record"),)
     assert warning["reported_fit"] == (("monitoring_present", True, "public"),)
     assert warning["unmeasured_predictions"] == (
         "monitoring_present", "speaker_intended_warning")
@@ -270,7 +274,7 @@ def test_report_and_observation_are_not_interchangeable():
     assert result["readings"][0]["status"] == "literal_candidate"
     assert result["readings"][1]["observed_support"] == ()
     assert result["readings"][1]["reported_fit"] == (
-        ("retaliation_likely", True, "record"),
+        (_RETALIATION.to_dict(), True, "record"),
         ("monitoring_present", True, "public"))
 
 
@@ -279,7 +283,7 @@ def test_same_analogy_does_not_rescue_a_false_consequence():
     reassurance = replace(
         readings[1], identity="reassurance",
         interpretation=Interpretation("safe to proceed", believed_facts=(
-            ("retaliation_likely", False),)),
+            (_RETALIATION, False),)),
         functions=(AudienceFunction("pilot", "reassurance"),
                    AudienceFunction("council", "ordinary story")))
     result = assess_indirect_meaning(episode, (readings[0], reassurance),
@@ -402,7 +406,7 @@ def test_followup_metacommentary_changes_reports_without_proving_intent():
                       passages=(*episode.passages, SourcePassage("remark", text)))
     warning = replace(readings[1], interpretation=Interpretation(
         "coded caution", believed_facts=(
-            ("retaliation_likely", True), ("private_addressee", True))),
+            (_RETALIATION, True), ("private_addressee", True))),
         basis_source_ids=(*readings[1].basis_source_ids, "remark"))
     report = PragmaticEvidence("private_addressee", True, "remark", "report", 12,
                                "some fables have one intended listener")
@@ -474,7 +478,7 @@ def test_contradictory_observations_remain_disputed():
                                      as_of=11)
     assert result["readings"][1]["status"] == "unresolved_conflicting_observations"
     assert result["readings"][1]["disputed_observations"] == (
-        "retaliation_likely",)
+        _RETALIATION.to_dict(),)
 
 
 def test_retained_runtime_path_and_later_correction(tmp_path, monkeypatch):

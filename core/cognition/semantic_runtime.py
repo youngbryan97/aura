@@ -124,8 +124,20 @@ async def consult_indirect_episode(
         utterance, context, passages, advisor=advisor, deadline_s=deadline_s)
     service.require_retained_usage(events)
     if result.get("status") == "source_cited_hypotheses":
+        text_by_source = {passage.source_id: passage.text for passage in passages}
+        evidence = {}
+        for event in events:
+            for relation in sorted(event.relations, key=lambda row: row.observed_at):
+                if relation.source_id != event.source_id or relation.kind not in {"observation", "claim"}:
+                    continue
+                kind = "observation" if relation.kind == "observation" else "report"
+                key = (relation.proposition, relation.polarity, event.source_id, kind)
+                evidence.setdefault(key, PragmaticEvidence(
+                    relation.proposition, relation.polarity, event.source_id, kind,
+                    max(event.observed_at, relation.observed_at), text_by_source[event.source_id], relation,
+                ))
         result["assessment"] = service.assess_indirect_episode(
-            result["episode"], result["readings"], ())
+            result["episode"], result["readings"], tuple(evidence.values()))
     return result
 
 

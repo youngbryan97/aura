@@ -86,6 +86,25 @@ class UsageCue:
                 "source_id": self.source_id, "observed_at": self.observed_at}
 
 
+@dataclass(frozen=True, slots=True, order=True)
+class ScopedProposition:
+    """The state being asserted, independent of who asserts it or when."""
+
+    subject: str
+    predicate: str
+    value: str
+    scope: str
+
+    def __post_init__(self) -> None:
+        if any(not isinstance(part, str) or not part.strip() or len(part) > _MAX_CONTEXT_CHARS
+               for part in (self.subject, self.predicate, self.value, self.scope)):
+            raise ValueError("a scoped proposition needs a subject, predicate, value and scope")
+
+    def to_dict(self) -> dict[str, str]:
+        return {"subject": self.subject, "predicate": self.predicate,
+                "value": self.value, "scope": self.scope}
+
+
 @dataclass(frozen=True, slots=True)
 class UsageRelation:
     """One attributed claim or observation, not an inferred speaker motive.
@@ -116,6 +135,10 @@ class UsageRelation:
                 or type(self.polarity) is not bool or type(self.exclusive) is not bool
                 or not math.isfinite(self.observed_at) or self.observed_at < 0):
             raise ValueError("usage relation needs bounded, scoped provenance")
+
+    @property
+    def proposition(self) -> ScopedProposition:
+        return ScopedProposition(self.subject, self.predicate, self.value, self.scope)
 
     def to_dict(self) -> dict[str, Any]:
         return {"subject": self.subject, "predicate": self.predicate,
@@ -275,5 +298,5 @@ class MeaningFeedback:
                 "mode": self.mode}
 
 
-__all__ = ["MeaningFeedback", "UsageCue", "UsageEvent", "UsageRelation",
+__all__ = ["MeaningFeedback", "ScopedProposition", "UsageCue", "UsageEvent", "UsageRelation",
            "lexical_terms"]

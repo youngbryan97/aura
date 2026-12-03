@@ -15,6 +15,7 @@ from typing import Literal
 
 from core.cognition.relational_generalization import (
     Interpretation,
+    Proposition,
     RelationalCase,
     RelationalGeneralizer,
 )
@@ -25,6 +26,7 @@ from core.cognition.structure_mapping import (
     shuffled_null,
 )
 from core.language.contextual_usage import (
+    ScopedProposition,
     UsageEvent,
     UsageRelation,
     lexical_terms,
@@ -88,13 +90,19 @@ class AudienceFunction:
 class PragmaticEvidence:
     """A sourced proposition; a report is not an independent observation."""
 
-    proposition: str
+    proposition: Proposition
     value: bool
     source_id: str
     kind: Literal["report", "observation"]
     observed_at: float
     excerpt: str
     relation: UsageRelation | None = None
+
+    def __post_init__(self) -> None:
+        # Older callers pass the predicate name alongside an explicit relation.
+        # Preserve the supplied relation's scope rather than matching the name.
+        if self.relation is not None and self.proposition == self.relation.predicate:
+            object.__setattr__(self, "proposition", self.relation.proposition)
 
 
 @dataclass(frozen=True, slots=True)
@@ -326,6 +334,10 @@ def _analogy(episode: PragmaticEpisode, reading: IndirectReading, *, as_of: floa
     }
 
 
+def _render_proposition(proposition: Proposition) -> str | dict[str, str]:
+    return proposition.to_dict() if isinstance(proposition, ScopedProposition) else proposition
+
+
 def assess_indirect_meaning(
     episode: PragmaticEpisode,
     readings: tuple[IndirectReading, ...],
@@ -353,7 +365,9 @@ def assess_indirect_meaning(
     available_sources = {source for source, event in events.items()
                          if event.observed_at <= as_of}
     audience_ids = {item.identity for item in episode.audiences}
-    if (any(not row.proposition or not row.source_id or type(row.value) is not bool
+    if (any((not isinstance(row.proposition, ScopedProposition)
+             and (not isinstance(row.proposition, str) or not row.proposition.strip()))
+            or not row.source_id or type(row.value) is not bool
             or row.source_id not in sources
             or row.kind not in {"report", "observation"}
             or not math.isfinite(row.observed_at)
@@ -363,18 +377,18 @@ def assess_indirect_meaning(
                 row.relation is None or row.relation not in events[row.source_id].relations
                 or row.relation.kind != "observation"
                 or row.relation.source_id != row.source_id
-                or row.relation.predicate != row.proposition
+                or row.relation.proposition != row.proposition
                 or row.relation.polarity != row.value
                 or row.relation.observed_at > row.observed_at))
             or (row.kind == "report" and row.relation is not None and (
                 row.relation not in events[row.source_id].relations
                 or row.relation.kind != "claim"
                 or row.relation.source_id != row.source_id
-                or row.relation.predicate != row.proposition
+                or row.relation.proposition != row.proposition
                 or row.relation.polarity != row.value
                 or row.relation.observed_at > row.observed_at))
             for row in evidence)
-            or len({(row.proposition, row.source_id, row.kind)
+            or len({(row.proposition, row.value, row.source_id, row.kind)
                     for row in evidence}) != len(evidence)):
         raise ValueError("pragmatic evidence needs distinct sourced propositions")
     observed = {}
@@ -384,6 +398,11 @@ def assess_indirect_meaning(
             continue
         destination = observed if item.kind == "observation" else reported
         destination.setdefault(item.proposition, []).append(item)
+    # Disagreement within one scoped state cannot be resolved by counting
+    # reports, and an observation of a similar state belongs to a different key.
+    stable_observed = {key: (rows[0].value, rows[0].source_id)
+                       for key, rows in observed.items()
+                       if len({item.value for item in rows}) == 1}
     generalizer = RelationalGeneralizer()
     direct_fit = compare_pragmatic_context(
         episode.utterance, episode.context, as_of=as_of)
@@ -408,14 +427,10 @@ def assess_indirect_meaning(
         claims = dict(reading.interpretation.believed_facts)
         if len(claims) != len(reading.interpretation.believed_facts):
             raise ValueError("one reading predicts conflicting values for a fact")
-        # Conflicting independent observations do not become a convenient vote.
-        stable_observed = {name: (rows[0].value, rows[0].source_id)
-                           for name, rows in observed.items()
-                           if len({item.value for item in rows}) == 1}
         audit = generalizer.scrutinize(
             (reading.interpretation,), observations=stable_observed)[0]
         reported_fit = tuple(
-            (name, item.value == expected, item.source_id)
+            (_render_proposition(name), item.value == expected, item.source_id)
             for name, expected in claims.items()
             for item in reported.get(name, ()))
         disputed = tuple(name for name in claims if name in observed
@@ -447,10 +462,10 @@ def assess_indirect_meaning(
             "basis_source_ids": reading.basis_source_ids,
             "missing_basis_at_cutoff": missing_basis,
             "analogy": bridge,
-            "observed_support": audit.supported,
-            "observed_contradictions": audit.contradicted,
-            "unmeasured_predictions": audit.unmeasured,
-            "disputed_observations": disputed,
+            "observed_support": tuple((_render_proposition(key), ref) for key, ref in audit.supported),
+            "observed_contradictions": tuple((_render_proposition(key), ref) for key, ref in audit.contradicted),
+            "unmeasured_predictions": tuple(_render_proposition(key) for key in audit.unmeasured),
+            "disputed_observations": tuple(_render_proposition(key) for key in disputed),
             "reported_fit": reported_fit,
             "status": ("basis_not_yet_available" if missing_basis
                        else "observationally_contradicted" if audit.contradicted
@@ -465,10 +480,8 @@ def assess_indirect_meaning(
                        else "candidate_not_intent_proof"),
         })
     inquiries = generalizer.plan_discrimination(
-        tuple(row.interpretation for row in readings), observations={
-            name: value for name, value in stable_observed.items()
-            if name not in {item for row in results for item in row["disputed_observations"]}
-        }) if len(readings) > 1 else ()
+        tuple(row.interpretation for row in readings), observations=stable_observed,
+    ) if len(readings) > 1 else ()
     audience_echo_contrasts = []
     for audience in episode.audiences:
         if audience.access == "unknown" or audience.source_id not in available_sources:
@@ -489,7 +502,7 @@ def assess_indirect_meaning(
             "contrasts": contrasts,
         })
     return {
-        "schema": "aura.indirect_meaning_assessment.v1",
+        "schema": "aura.indirect_meaning_assessment.v2",
         "utterance_source_id": episode.utterance.source_id,
         "literal_case_id": _case_id(episode.literal_case),
         "situation_case_id": _case_id(episode.situation_case),
@@ -502,7 +515,7 @@ def assess_indirect_meaning(
                                 if event.observed_at <= as_of
                                 for cue in event.cues if cue.observed_at <= as_of),
         "readings": tuple(results),
-        "discriminating_inquiries": tuple((item.proposition, item.decisive)
+        "discriminating_inquiries": tuple((_render_proposition(item.proposition), item.decisive)
                                          for item in inquiries),
         "speaker_intent": "unmeasured",
         "literal_content_retained": True,
