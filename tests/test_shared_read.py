@@ -2,6 +2,7 @@ import asyncio
 
 import pytest
 
+from core.runtime.evidence_ancestry import MODEL_ROOT, note_model_evidence, observe_evidence
 from core.runtime.shared_read import SharedRead
 from tests.clock_patch import patch_module_clock
 
@@ -50,6 +51,39 @@ async def test_concurrent_waiters_share_one_read_but_not_another_scope():
     ))
     assert results == ["a", "a", "b", "a"]
     assert calls == ["a", "b"]
+
+
+@pytest.mark.asyncio
+async def test_shared_evidence_follows_only_delivered_values():
+    reads = SharedRead()
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def load():
+        note_model_evidence()
+        started.set()
+        await release.wait()
+        return "derived value"
+
+    async def consume():
+        with observe_evidence(propagate=False) as trace:
+            assert await reads.read("record", load, wait_s=1) == "derived value"
+        return trace.snapshot()
+
+    with observe_evidence() as initiating_trace:
+        initiator = asyncio.create_task(reads.read("record", load, wait_s=1))
+        await started.wait()
+        assert initiating_trace.snapshot() == frozenset()
+        initiator.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await initiator
+        joining = asyncio.create_task(consume())
+        await asyncio.sleep(0)
+        release.set()
+        assert await joining == frozenset({MODEL_ROOT})
+        assert initiating_trace.snapshot() == frozenset()
+
+    assert await consume() == frozenset({MODEL_ROOT})
 
 
 @pytest.mark.asyncio

@@ -10,6 +10,8 @@ import logging
 import time
 from typing import Any
 from weakref import WeakKeyDictionary
+
+from core.runtime.evidence_ancestry import note_evidence, observe_evidence
 from core.runtime.task_ownership import create_owned_asyncio_task
 
 logger = logging.getLogger(__name__)
@@ -20,6 +22,7 @@ class _Read:
     task: asyncio.Task | None = None
     value: Any = None
     completed_at: float = 0.0
+    roots: frozenset[str] = frozenset()
 
 
 class SharedRead:
@@ -60,13 +63,16 @@ class SharedRead:
 
             async def collect() -> Any:
                 try:
-                    value = await loader()
+                    # The initiator may leave and other callers may still use the result.
+                    with observe_evidence(propagate=False) as reads:
+                        value = await loader()
                 except BaseException as exc:
                     entries.pop(key, None)
                     if isinstance(exc, Exception):
                         logger.warning("Shared read failed before result delivery", exc_info=True)
                     raise
                 entry.value = value
+                entry.roots = reads.snapshot()
                 entry.completed_at = time.monotonic()
                 entry.task = None
                 return value
@@ -78,9 +84,15 @@ class SharedRead:
             task.add_done_callback(lambda done: None if done.cancelled() else done.exception())
             if task.done():
                 entry.task = None
-                return task.result()
+                value = task.result()
+                note_evidence(entry.roots)
+                return value
         else:
             entries.move_to_end(key)
-        if entry.task is None:
-            return entry.value
-        return await asyncio.wait_for(asyncio.shield(entry.task), timeout=wait_s)
+        pending = entry.task
+        if pending is None:
+            value = entry.value
+        else:
+            value = await asyncio.wait_for(asyncio.shield(pending), timeout=wait_s)
+        note_evidence(entry.roots)
+        return value

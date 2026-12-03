@@ -45,8 +45,8 @@ _ACTIVE: ContextVar[EvidenceReads | None] = ContextVar("aura_evidence_reads", de
 
 
 @contextmanager
-def observe_evidence() -> Iterator[EvidenceReads]:
-    """Give each computation its own witness and carry nested reads to its caller."""
+def observe_evidence(*, propagate: bool = True) -> Iterator[EvidenceReads]:
+    """Give each computation its own witness, with optional propagation on exit."""
     parent = _ACTIVE.get()
     reads = EvidenceReads()
     token = _ACTIVE.set(reads)
@@ -55,7 +55,7 @@ def observe_evidence() -> Iterator[EvidenceReads]:
     finally:
         found = reads.close()
         _ACTIVE.reset(token)
-        if parent is not None:
+        if propagate and parent is not None:
             parent.add(found)
 
 
