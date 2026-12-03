@@ -7996,7 +7996,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             reply_text=reply_text,
         )
 
-    def _remaining_foreground_budget(*, reserve: float = 0.0) -> float:
+    def _remaining_foreground_budget(*, reserve: float = 0.0, minimum_s: float = 2.0) -> float:
         elapsed = time.monotonic() - _her_answer_clock["from"]
         # What this turn was granted, or what it has since been shown it needs.
         #
@@ -8017,7 +8017,10 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
         except _CHAT_RECOVERABLE_ERRORS as exc:
             record_degradation("chat", exc, severity="debug",
                                action="used the admitted budget for this wait")
-        return max(2.0, granted - elapsed - reserve)
+        return max(minimum_s, granted - elapsed - reserve)
+
+    def _recovery_time_left() -> float:
+        return _remaining_foreground_budget(reserve=_DESKTOP_COGNITIVE_RESPONSE_RESERVE_S, minimum_s=0.0)
 
     def _hold_kernel_task(task: asyncio.Task | None) -> None:
         """The kernel task a part of this turn started, kept where this turn's cancellation reads it."""
@@ -8708,7 +8711,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 lane=lane,
                 reply_source=response_path,
                 is_benchmark=is_benchmark,
-                budget_s=_remaining_foreground_budget(),
+                budget_s=_recovery_time_left(),
                 live_turn_contract=_live_turn_contract,
             )
 
@@ -9666,9 +9669,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 ladder_reply = await _answer_from_fallback_ladder(
                     _semantic_user_message,
                     reason=admission_reason,
-                    budget_s=_remaining_foreground_budget(
-                        reserve=_DESKTOP_COGNITIVE_RESPONSE_RESERVE_S
-                    ),
+                    budget_s=_recovery_time_left(),
                 )
                 if ladder_reply:
                     _live_turn_trace.update(
@@ -9706,7 +9707,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 from .chat_while_waking import her_reply_while_waking
 
                 waking_reply = None if hard_lane_failure else await her_reply_while_waking(
-                    _original_user_message, session_id=_chat_session_id, timeout_s=_remaining_foreground_budget())
+                    _original_user_message, session_id=_chat_session_id, timeout_s=_recovery_time_left())
                 logger.warning(
                     "Required desktop CognitiveEngine turn was not admitted before generation: %s",
                     admission_reason,
@@ -10021,7 +10022,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             if not skip_bounded_desktop_repair:
                 bounded_repair = await _anything_better_than_giving_up(
                     _semantic_user_message, reason="the cognitive engine produced no acceptable reply",
-                    already="", budget_s=_remaining_foreground_budget(),
+                    already="", budget_s=_recovery_time_left(),
                 )
             bounded_by_the_ladder = bool(bounded_repair)
             if not bounded_repair and not skip_bounded_desktop_repair:
@@ -10239,7 +10240,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 lane=lane,
                 reply_source="desktop_cognitive_engine_required_no_reply",
                 is_benchmark=is_benchmark,
-                budget_s=_remaining_foreground_budget(),
+                budget_s=_recovery_time_left(),
                 live_turn_contract=_live_turn_contract,
                 receipt_path="desktop_cognitive_engine",
             )

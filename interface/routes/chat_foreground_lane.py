@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import math
 import re
 import time
 from typing import Any
@@ -381,7 +382,18 @@ async def _answer_from_fallback_ladder(
     text = str(user_message or "").strip()
     if not text:
         return ""
-    readings = await _readings_for(text)
+    if budget_s is not None and (not math.isfinite(budget_s) or budget_s <= 0):
+        return ""
+    hard_deadline = monotonic_time() + budget_s if budget_s is not None else None
+
+    def time_left() -> float | None:
+        return None if hard_deadline is None else max(0.0, hard_deadline - monotonic_time())
+
+    try:
+        async with asyncio.timeout(time_left()):
+            readings = await _readings_for(text)
+    except TimeoutError:
+        return ""
     try:
         from core.runtime.self_state_intent import asks_about_her_own_nature
 
@@ -443,10 +455,11 @@ async def _answer_from_fallback_ladder(
         # distribution of tokens learned from a static dataset", with the
         # register of tested claims sitting unread.
         identity = _with_the_same_readings(identity, readings)
-        dialogue = await _fallback_conversation_messages(text)
         from core.conversation.attachments import with_this_turns_files
 
-        asked = await asyncio.to_thread(with_this_turns_files, text)
+        async with asyncio.timeout(time_left()):
+            dialogue = await _fallback_conversation_messages(text)
+            asked = await asyncio.to_thread(with_this_turns_files, text)
         messages = [
             {"role": "system", "content": identity},
             *dialogue,
@@ -455,11 +468,7 @@ async def _answer_from_fallback_ladder(
         ladder_chain: list = []
         raw = ""
         stop_reason = ""
-        allowed = max(
-            _FALLBACK_LADDER_TIMEOUT_S,
-            float(budget_s) if budget_s is not None else 0.0,
-        )
-        deadline = monotonic_time() + allowed
+        deadline = hard_deadline if hard_deadline is not None else monotonic_time() + _FALLBACK_LADDER_TIMEOUT_S
         # A model that is loading is a condition that passes. The chain came
         # back EMPTY — no endpoint considered at all — because the smaller
         # model was itself still coming up, and one pass over the endpoints
@@ -468,27 +477,28 @@ async def _answer_from_fallback_ladder(
             considered = False
             for endpoint in (BRAINSTEM_ENDPOINT, FALLBACK_ENDPOINT):
                 remaining = deadline - monotonic_time()
-                if remaining <= 1.0:
+                if remaining <= 0.0:
                     break
                 generation_metadata: dict[str, Any] = {}
                 try:
                     from core.brain.llm_health_router import _await_while_it_is_working
 
-                    candidate = await _await_while_it_is_working(
-                        router.think(
-                            text,
-                            system_prompt=identity,
-                            messages=[dict(message) for message in messages],
-                            prefer_tier="tertiary",
-                            prefer_endpoint=endpoint,
-                            foreground_request=True,
-                            allow_cloud_fallback=False,
-                            _generation_metadata_sink=generation_metadata,
-                        ),
-                        budget_s=remaining,
-                        user_facing=True,
-                        person_is_waiting=True,
-                    )
+                    async with asyncio.timeout(time_left()):
+                        candidate = await _await_while_it_is_working(
+                            router.think(
+                                text,
+                                system_prompt=identity,
+                                messages=[dict(message) for message in messages],
+                                prefer_tier="tertiary",
+                                prefer_endpoint=endpoint,
+                                foreground_request=True,
+                                allow_cloud_fallback=False,
+                                _generation_metadata_sink=generation_metadata,
+                            ),
+                            budget_s=remaining,
+                            user_facing=True,
+                            person_is_waiting=True,
+                        )
                 except (TimeoutError, *_CHAT_RECOVERABLE_ERRORS):
                     continue
                 stop_reason = str(generation_metadata.get("generation_stop_reason") or "")
@@ -513,7 +523,7 @@ async def _answer_from_fallback_ladder(
                 # an empty chain means nothing was there to ask yet.
                 break
             left = deadline - monotonic_time()
-            if left <= 1.0:
+            if left <= 0.0:
                 break
             logger.info(
                 "Nothing to ask yet — every endpoint is still loading. "
@@ -522,12 +532,16 @@ async def _answer_from_fallback_ladder(
             )
             await asyncio.sleep(min(2.0, left))
     # not a failure: a router with no readable background detail adds none to the line.
-    except (TimeoutError, *_CHAT_RECOVERABLE_ERRORS) as exc:
+    except TimeoutError:
+        return ""
+    except _CHAT_RECOVERABLE_ERRORS as exc:
         record_degradation(
             "chat.fallback_ladder",
             exc,
             action=f"fallback ladder could not answer while cortex was unavailable ({reason[:80]})",
         )
+        return ""
+    if not raw and time_left() == 0.0:
         return ""
     answer, cut_short = _ends_where_it_meant_to(
         _strip_scaffolding_tags(raw), stop_reason

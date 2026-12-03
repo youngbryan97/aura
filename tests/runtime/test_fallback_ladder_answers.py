@@ -162,6 +162,46 @@ def test_owned_fallback_finishes_after_its_estimate(monkeypatch):
     assert "The complete answer." in _run(run())
 
 
+def test_a_fallback_drains_owned_generation_at_the_remaining_turn_deadline(monkeypatch):
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat_foreground_lane
+
+    settled = []
+
+    class Router(_Router):
+        async def think(self, text, **kwargs):
+            settled.append("started")
+            try:
+                await asyncio.Event().wait()
+            finally:
+                await asyncio.sleep(0)
+                settled.append("drained")
+
+    async def no_readings(_text):
+        return []
+
+    monkeypatch.setattr(chat_foreground_lane, "_readings_for", no_readings)
+    monkeypatch.setattr(chat_foreground_lane, "_fallback_conversation_messages", no_readings)
+    monkeypatch.setattr("core.brain.llm_health_router.get_llm_router", lambda: Router())
+
+    async def run():
+        with bind_turn(TurnOutcome("fallback-deadline")):
+            return await chat_module._answer_from_fallback_ladder("explain", reason="offline", budget_s=0.3)
+
+    assert _run(asyncio.wait_for(run(), timeout=2.0)) == ""
+    assert settled == ["started", "drained"]
+
+
+def test_an_exhausted_recovery_budget_leaves_the_ladder_idle(monkeypatch):
+    from interface.routes import chat_foreground_lane
+
+    async def unexpected(_text):
+        pytest.fail("the expired turn began recovery work")
+
+    monkeypatch.setattr(chat_foreground_lane, "_readings_for", unexpected)
+    assert _run(chat_module._answer_from_fallback_ladder("explain", reason="offline", budget_s=0.0)) == ""
+
+
 def test_the_ladder_answers_instead_of_describing_the_lane(monkeypatch) -> None:
     router = _Router()
     monkeypatch.setattr("core.brain.llm_health_router.get_llm_router", lambda: router)

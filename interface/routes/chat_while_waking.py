@@ -12,8 +12,11 @@ waking, when no cortex comes up in time, or when nothing formed; the route then 
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
+
+from core.runtime.wall_clock import monotonic_time
 
 logger = logging.getLogger("Aura.Chat.WhileWaking")
 
@@ -31,21 +34,32 @@ async def her_reply_while_waking(words: str, *, session_id: str, timeout_s: floa
     )
 
     said = " ".join(str(words or "").split())
-    if not said or not still_waking():
+    if not said or timeout_s <= 0 or not still_waking():
         return None
+    deadline = monotonic_time() + timeout_s
     try:
         from interface.routes import chat_memory_state
 
-        exchanges: Any = await chat_memory_state._recent_completed_conversation_exchanges(
-            current_user_message=said, session_id=session_id, limit=VISIBLE_CONVERSATION_EXCHANGES,
-            allow_cross_session=True)
+        async with asyncio.timeout(timeout_s):
+            exchanges: Any = await chat_memory_state._recent_completed_conversation_exchanges(
+                current_user_message=said, session_id=session_id, limit=VISIBLE_CONVERSATION_EXCHANGES,
+                allow_cross_session=True)
+    except TimeoutError:
+        return None
     except (ImportError, RuntimeError, ValueError, OSError, TypeError) as exc:
         logger.debug("her recent conversation could not be read while she wakes: %s", exc)
         exchanges = []
     prompt = (rendered(what_she_reads_first(exchanges or [])) + "<|im_start|>user\n" + the_turns_evidence() + said
               + _ANSWER_OPENS)
-    reply = await _generate_on_her_cortex(prompt, scope=f"chat_waking:{str(session_id or 'chat')[:40]}", words=said,
-                                          reply_stream=None, timeout_s=timeout_s)
+    remaining = deadline - monotonic_time()
+    if remaining <= 0:
+        return None
+    try:
+        async with asyncio.timeout(remaining):
+            reply = await _generate_on_her_cortex(prompt, scope=f"chat_waking:{str(session_id or 'chat')[:40]}", words=said,
+                                                  reply_stream=None, timeout_s=remaining)
+    except TimeoutError:
+        return None
     reply = str(reply or "").strip()
     if not reply:
         return None
