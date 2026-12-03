@@ -31,10 +31,6 @@ ORIGIN = "her_own_time"
 _READ: dict[str, str] = {}
 #: How long since somebody last spoke counts as half as near, in seconds: the length of a pause in a conversation.
 HALF_AS_NEAR_S = 600.0
-#: What she can look with when she says something on her own time, all of it only read: what she has made, her library, and
-#: her own source. LIVE 28 November 2026, a program of hers on her mind and nothing to look with, she told Bryan she could
-#: not read its files.
-SHE_LOOKS_WITH = ("what_she_made", "look_up", "read_source", "find_in_source")
 #: How long her request of her own work is waited for, before what it has come to so far is what it came to, in seconds;
 #: and how long work of her own that is put down then is given to keep the best of it. Both are within what an act is
 #: given (core/agency/her_own_time.py AN_ACT_S).
@@ -205,7 +201,7 @@ def _here() -> float:
 
 async def _tell(find: dict[str, Any]) -> bool:
     """Say something she found to whoever is here, in her words, where her Will says it may be said; whether it was said."""
-    from core.brain.her_unprompted_turn import her_turn_with_her_tools
+    from core.brain.her_unprompted_turn import her_turn_on
     from core.conversation.said_unasked import she_said_unasked
     from core.runtime.service_access import resolve_orchestrator
     from core.understanding.her_model_between_turns import nobody_waiting
@@ -214,15 +210,14 @@ async def _tell(find: dict[str, Any]) -> bool:
     if orchestrator is None:
         return False
     if find.get("thought"):
-        # What she makes of something she did is hers, and is said as hers: it was not found anywhere.
-        reading = json.dumps({"what_you_think_of_it": find["what"], "what_you_did": find["about"]}, ensure_ascii=False)
-        looked_with: tuple[str, dict[str, Any]] = ("her_own_time", {"looked_back_at": find["about"]})
+        evidence = {"what_you_made_of_it": find["what"], "about": find["about"]}
+        if isinstance(find.get("outcome"), dict):
+            evidence["recorded_outcome"] = find["outcome"]
     else:
-        reading = json.dumps({"what_she_found": find["what"], "about": find["about"], "where": find.get("where") or ""}, ensure_ascii=False)
-        looked_with = ("web_search", {"query": find["about"]})
+        evidence = {"what_you_found": find["what"], "about": find["about"], "where": find.get("where") or ""}
     await nobody_waiting()
-    # What she says on her own time is said with what she can look with: what she made, her library, her own source.
-    words = await her_turn_with_her_tools("", reading, tools=SHE_LOOKS_WITH, origin=ORIGIN, least_s=60.0, looked_with=looked_with)
+    words = await her_turn_on("From your own time", json.dumps(evidence, ensure_ascii=False),
+                              origin=ORIGIN, least_s=60.0, runtime_evidence=True)
     if not words:
         return False
     decision = await orchestrator.emit_spontaneous_message(words, origin=ORIGIN, urgency=0.6)

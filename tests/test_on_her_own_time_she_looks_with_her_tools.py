@@ -1,9 +1,4 @@
-"""What she says on her own time is said with tools of hers to look with, and she can read what she has made.
-
-LIVE 28 November 2026, a run tracker she had made that morning on her mind, her model twice wrote a call to read its
-page in a turn that offered it nothing to call. Nothing ran, and she told Bryan "I can't read your project files ...
-Paste the relevant code." Her turn on her own time had no tools, and no skill of hers read a program she had made.
-"""
+"""Governed reading and grounded speech are separate operations on Aura's own time."""
 from __future__ import annotations
 
 import asyncio
@@ -13,9 +8,10 @@ from pathlib import Path
 import pytest
 
 from core.brain import her_unprompted_turn as turn
+from core.executive.standing_authority import OWN_TIME_TOOLS
 from core.skills import what_she_made
 from core.skills.what_she_made import WhatSheMadeSkill, made_by_her, read_of
-from interface.routes.her_own_time import ORIGIN, SHE_LOOKS_WITH
+from interface.routes.her_own_time import ORIGIN, _tell
 
 TRACKER = {
     "title": "Run tracker",
@@ -97,20 +93,15 @@ def her_engine():
 
 
 def test_each_tool_she_looks_with_is_hers_and_only_reads(her_engine):
-    offered = turn.her_tool_definitions(SHE_LOOKS_WITH)
-    assert set(offered) == set(SHE_LOOKS_WITH)
-    for name in SHE_LOOKS_WITH:
+    for name in OWN_TIME_TOOLS:
         assert her_engine.skills[name].effect_scope == "read_only", name
-        assert offered[name]["description"] and offered[name]["parameters"]["type"] == "object"
-    assert set(offered["what_she_made"]["parameters"]["properties"]) == {"name", "part"}
-    assert turn.her_tool_definitions(["no_such_skill"]) == {}
 
 
 def test_the_grant_names_exactly_what_she_looks_with_on_her_own_time():
-    from core.executive.standing_authority import OWN_TIME_ORIGIN, OWN_TIME_TOOLS, carries_bryans_standing_yes
+    from core.executive.standing_authority import OWN_TIME_ORIGIN, carries_bryans_standing_yes
 
-    assert OWN_TIME_TOOLS == set(SHE_LOOKS_WITH) and OWN_TIME_ORIGIN == ORIGIN
-    assert all(carries_bryans_standing_yes(ORIGIN, name) for name in SHE_LOOKS_WITH)
+    assert OWN_TIME_ORIGIN == ORIGIN
+    assert all(carries_bryans_standing_yes(ORIGIN, name) for name in OWN_TIME_TOOLS)
     assert not carries_bryans_standing_yes(ORIGIN, "edit_draft")
     assert not carries_bryans_standing_yes("autonomous_initiative", "what_she_made")
 
@@ -163,51 +154,53 @@ async def test_her_capability_engine_runs_what_she_made_on_her_own_time_and_not_
     assert elsewhere.get("ok") is not True, elsewhere
 
 
-class _HerCortex:
-    def __init__(self, result):
-        self.result, self.asked = result, {}
+@pytest.mark.asyncio
+@pytest.mark.parametrize("finding, expected", [
+    ({"about": "Run tracker", "what": "There is more to check.", "thought": True,
+      "outcome": {"what_came_of_it": "1 of 2 checks held", "how_far_it_got": 0.5}},
+     {"about": "Run tracker", "what_you_made_of_it": "There is more to check.",
+      "recorded_outcome": {"what_came_of_it": "1 of 2 checks held", "how_far_it_got": 0.5}}),
+    ({"about": "an internal observer", "what": "The check held.", "where": "observer:run-48"},
+     {"about": "an internal observer", "what_you_found": "The check held.", "where": "observer:run-48"}),
+    ({"about": "An old project", "what": "I remember starting it.", "thought": True},
+     {"about": "An old project", "what_you_made_of_it": "I remember starting it."}),
+])
+async def test_sharing_a_retained_finding_only_asks_the_voice(monkeypatch, finding, expected):
+    from types import SimpleNamespace
 
-    async def think_and_act(self, objective, **kwargs):
-        self.asked = {"objective": objective, **kwargs}
-        return self.result
+    from core.utils.injected_blocks import RUNTIME_EVIDENCE_ROLE, is_stamped_grounding
 
-
-def test_her_own_time_turn_offers_her_tools_and_may_only_read(monkeypatch, her_engine):
-    cortex = _HerCortex({"content": "Its Add run button does nothing yet; that is the one check left.",
-                         "tool_calls": [{"tool": "what_she_made", "args": {"name": "run tracker"}, "result": "1 of 2"}]})
-    monkeypatch.setattr("core.together.remarks.said_since", lambda began: [])
-    gate = type("Gate", (), {"_mlx_client": cortex})()
-    monkeypatch.setattr("core.runtime.service_access.resolve_inference_gate", lambda default=None: gate)
-    monkeypatch.setattr("core.brain.llm_health_router.a_person_is_waiting_for_her_model", lambda: False)
-
-    async def lease(**_kwargs):
-        return object()
-
-    monkeypatch.setattr("core.brain.llm_health_router.acquire_external_generation_gate_lease", lease)
-    monkeypatch.setattr("core.brain.llm_health_router.release_external_generation_gate_lease", lambda _lease: None)
-
-    said = asyncio.run(turn.her_turn_with_her_tools("", '{"thought": "the run tracker"}', tools=SHE_LOOKS_WITH,
-                                                    origin=ORIGIN, least_s=1.0))
-
-    assert said.startswith("Its Add run button")
-    asked = cortex.asked
-    assert set(asked["tools"]) == set(SHE_LOOKS_WITH)
-    assert asked["origin"] == asked["context"]["origin"] == ORIGIN
-    assert asked["context"]["authorised_effect_scope"] == "read_only"
-    assert asked["max_turns"] == turn._WITH_HER_TOOLS_GENERATIONS and asked["native_tools_only"] is True
-
-
-def test_with_none_of_her_tools_registered_her_turn_is_as_it_was(monkeypatch):
-    from core.container import ServiceContainer
-
-    ServiceContainer.unregister("capability_engine")
     asked = {}
+    delivered = []
 
-    async def on_her_cortex(messages, **kwargs):
-        asked.update(messages=messages, **kwargs)
-        return "A thought of hers."
+    async def generate(_prompt, **kwargs):
+        asked.update(kwargs)
+        return "I have something to share."
 
-    monkeypatch.setattr(turn, "on_her_cortex", on_her_cortex)
+    async def on_lane(messages, *, needs, work, generations, **kwargs):
+        assert needs == "generate_text_async" and generations == 1
+        return await work(SimpleNamespace(generate_text_async=generate), 1.0)
+
+    async def wait():
+        return None
+
+    async def emit(words, **kwargs):
+        assert kwargs["origin"] == ORIGIN
+        return {"ok": True}
+
+    async def remember(words, **kwargs):
+        delivered.append((words, kwargs["origin"]))
+
+    monkeypatch.setattr(turn, "_on_her_lane", on_lane)
     monkeypatch.setattr("core.together.remarks.said_since", lambda began: [])
-    said = asyncio.run(turn.her_turn_with_her_tools("", "reading", tools=SHE_LOOKS_WITH, origin=ORIGIN, least_s=1.0))
-    assert said == "A thought of hers." and asked["origin"] == ORIGIN
+    monkeypatch.setattr("core.understanding.her_model_between_turns.nobody_waiting", wait)
+    monkeypatch.setattr("core.runtime.service_access.resolve_orchestrator", lambda: SimpleNamespace(emit_spontaneous_message=emit))
+    monkeypatch.setattr("core.conversation.said_unasked.she_said_unasked", remember)
+
+    assert await _tell(finding)
+    empty, evidence = asked["messages"]
+    assert empty == {"role": "user", "content": ""}
+    assert evidence["role"] == RUNTIME_EVIDENCE_ROLE and is_stamped_grounding(evidence)
+    assert json.loads(evidence["content"].split("\n", 1)[1]) == expected
+    assert "tools" not in asked and "tool_calls" not in evidence
+    assert delivered == [("I have something to share.", ORIGIN)]

@@ -9573,6 +9573,8 @@ needs her 27B free (her app down, or her app's own influence trials).
     The foreground inference gate and the inference routers dispatch one bound capability and carry its receipt to
     the reply writer. Unresolved choices and inputs leave an undispatched receipt. Explicit callers of the model
     tool clients still need migration.
+    Own-time sharing gives the voice the retained finding or reflection and its recorded outcome. It keeps
+    the recorded source and uses one speech generation. Evidence gathering runs before the find is offered for sharing.
     Screen action deliberation submits the available acts and their predictive and observed evidence to the
     whole-mind arbiter. The selected action and its existing verification predicate are fixed before language
     generation. The model has no vote, and its words do not set the expectation used to learn from an action.
@@ -9614,6 +9616,9 @@ needs her 27B free (her app down, or her app's own influence trials).
     contract. It retains the nearest alternative within or across operations and distinguishes an inactive field
     from an unresolved field. File, calendar and instrument controls supplied grounded evidence to exercise it.
     The language-to-effect representation and independently authored qualification cases still need to be connected.
+    The repeated 52-case CPU replay found exact typed candidates for 66 of 72 scored argument fields. The binder placed
+    45 of the 72 exactly and selected 7 of 17 enumerated fields exactly. Seven inexact requests reported no gap.
+    This replay used the existing case set and preceded a diagnostic exclusion for unanswered effect arguments.
     The existing semantic programme and its metered floor execute typed integer and integer-sequence computations.
     Ordinary requests still need source-grounded entities, relations and expected effects before a computation or
     capability can be selected for them.

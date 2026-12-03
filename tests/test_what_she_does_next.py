@@ -156,12 +156,18 @@ def _hers(tmp_path) -> HerOwnTime:
 
 
 def test_what_she_chooses_is_done_and_what_came_of_it_is_learned_and_kept(tmp_path):
+    from core.agency.her_own_time import Thought
+
     hers = _hers(tmp_path)
 
     async def does():
         assert hers.doing["what"] == "goal 0" and "now goal 0" in hers.where_she_is()
         return CameOf(got=0.75, what="three steps further")
 
+    async def reflect(_facts):
+        return Thought(thinks="There is something left to explore.")
+
+    hers.reflects = reflect
     hers.offers("goals", lambda: [_option("goal", does=does)])
     hers.offers("broken", lambda: (_ for _ in ()).throw(RuntimeError("away")))
     done = asyncio.run(hers.once())
@@ -169,6 +175,10 @@ def test_what_she_chooses_is_done_and_what_came_of_it_is_learned_and_kept(tmp_pa
     again = HerOwnTime(_chooser(tmp_path), tmp_path / "t.json")
     again._load()
     assert "last goal 0" in again.where_she_is() and "three steps further" in again.where_she_is()
+    (finding,) = again.found
+    assert finding["what"] == "There is something left to explore."
+    assert finding["outcome"]["what_came_of_it"] == "three steps further"
+    assert finding["outcome"]["how_far_it_got"] == 0.75
 
 
 def test_what_she_was_in_the_middle_of_when_she_was_closed_is_known_when_she_is_opened(tmp_path):

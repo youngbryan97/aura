@@ -98,14 +98,13 @@ _PRACTICE_GAME_ARGUMENTS = frozenset({"action", "target"})
 _PRACTICE_GAME_TARGET = frozenset({"goal", "success_when", "target_app", "max_seconds", "narrate"})
 PRACTICE_GAME_ORIGIN = "her_practice"
 PRACTICE_GAME_GRANT = "aura.practice-games"
-#: What she looks with when she says something on her own time (interface.routes.her_own_time.SHE_LOOKS_WITH, a test
-#: holds the two equal): what she has made, her library and her own source, each only read; and what each takes. Bryan,
+#: Standing access to what she has made, her library and her own source during her own time. Bryan,
 #: 27 November 2026: "she shouldnt be blind to her own autonomous activity". LIVE 28 November 2026, with no tool in her
 #: turn on her own time, she told him she could not read a program she had made that morning.
 OWN_TIME_TOOLS = frozenset({"what_she_made", "look_up", "read_source", "find_in_source"})
 _OWN_TIME_ARGUMENTS = {"what_she_made": frozenset({"name", "part"}), "look_up": frozenset({"query"}),
                        "read_source": frozenset({"path", "from_line"}), "find_in_source": frozenset({"pattern", "where"})}
-#: What she says on her own time (interface.routes.her_own_time.ORIGIN), and the grant that lets it read as it is said.
+#: The origin and grant for governed reading on her own time.
 OWN_TIME_ORIGIN = "her_own_time"
 OWN_TIME_GRANT = "aura.own-time-reading"
 #: What she does for her own ends or for Bryan's (core.cognition.invoking_herself). Bryan, 29 November 2026: "I do give

@@ -209,7 +209,8 @@ class HerOwnTime:
             # thinks of tell them what ...". What else she thinks is something she could tell. Whether she does is chosen
             # among everything she could do.
             if option.kind != "tell":
-                self.finds(option.what, thinks, thought=True, moved=abs(came.worth) if came.worth is not None else 0.0)
+                self.finds(option.what, thinks, thought=True, moved=abs(came.worth) if came.worth is not None else 0.0,
+                           outcome=facts)
             logger.info("What she makes of it (%s): %s", "its worth not read" if came.worth is None else f"{came.worth:+.2f}", thinks[:200])
         return thought
 
@@ -226,12 +227,14 @@ class HerOwnTime:
                 del self._read[page]
         return new
 
-    def finds(self, about: str, what: str, where: str = "", *, thought: bool = False, moved: float = 0.0) -> None:
+    def finds(self, about: str, what: str, where: str = "", *, thought: bool = False, moved: float = 0.0,
+              outcome: dict[str, Any] | None = None) -> None:
         """Something she found on her own, or ``thought`` of something she did that ``moved`` her that far, 0 to 1, held
         until it is told or is old."""
         with self._lock:
             self.found.append({"about": str(about)[:120], "what": " ".join(str(what).split())[:600], "where": str(where)[:300], "at": time.time(),
-                               **({"thought": True, "moved": round(float(moved), 3)} if thought else {})})
+                               **({"thought": True, "moved": round(float(moved), 3)} if thought else {}),
+                               **({"outcome": dict(outcome)} if outcome is not None else {})})
             del self.found[:-HELD]
 
     def reads_what_her_agents_found(self) -> int:

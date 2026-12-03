@@ -67,7 +67,7 @@ FOUND_BY_NAME = ("core/skills/", "skills/")
 ASKING = {
     "core.rebuilding.her_model": {"ask_her_model"},
     "core.understanding.her_model_between_turns": {"ask", "write"},
-    "core.brain.her_unprompted_turn": {"her_turn_on", "her_turn_at_the_desk", "her_turn_with_her_tools", "on_her_cortex"},
+    "core.brain.her_unprompted_turn": {"her_turn_on", "her_turn_at_the_desk", "on_her_cortex"},
     "core.cognition.what_things_are": {"asked_patiently"},
 }
 #: Methods that ask her model, on something that is one of the names it goes by.

@@ -38,7 +38,8 @@ A_LOOK_AT_THE_SCREEN: tuple[str, dict[str, Any]] = ("computer_use", {"action": "
 
 
 def her_conversation_now_with(heading: str, reading: str, *,
-                              looked_with: tuple[str, dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+                              looked_with: tuple[str, dict[str, Any]] | None = None,
+                              runtime_evidence: bool = False) -> list[dict[str, Any]]:
     """The conversation of the sitting going on now, its last few turns, and ``reading`` after it.
 
     An earlier sitting is not the conversation in front of her (core/conversation/sitting.py): it reaches her as
@@ -55,6 +56,8 @@ def her_conversation_now_with(heading: str, reading: str, *,
     to: ...", the answers to a person who had shown her their screen. Her template takes no turn of hers before
     somebody's ("No user query found in messages"), so with no words of anyone's in the sitting the person's turn is
     there and empty: they are with her and have said nothing.
+
+    A stored observation is passed as runtime evidence with its original attribution, without a synthetic tool call.
     """
     import time
 
@@ -66,8 +69,10 @@ def her_conversation_now_with(heading: str, reading: str, *,
     now = said[sitting_begins([at for at, _role, _content in said], time.time()):][-CONVERSATION_TURNS:]
     messages = [{"role": role, "content": content} for _at, role, content in now]
     waiting = bool(messages) and messages[-1]["role"] == "user"
-    if waiting or looked_with is None:
-        messages.append(stamp_grounding({"role": RUNTIME_EVIDENCE_ROLE if waiting else "user",
+    if waiting or runtime_evidence or looked_with is None:
+        if runtime_evidence and not any(message["role"] == "user" for message in messages):
+            messages.insert(0, {"role": "user", "content": ""})
+        messages.append(stamp_grounding({"role": RUNTIME_EVIDENCE_ROLE if waiting or runtime_evidence else "user",
                                          "content": f"## {heading}\n{reading}"}))
         return messages
     if not any(message["role"] == "user" for message in messages):
@@ -79,13 +84,13 @@ def her_conversation_now_with(heading: str, reading: str, *,
     return messages
 
 
-async def her_turn_on(heading: str, reading: str, *, origin: str, least_s: float) -> str:
+async def her_turn_on(heading: str, reading: str, *, origin: str, least_s: float, runtime_evidence: bool = False) -> str:
     """Her next turn in her conversation, with ``reading`` under ``heading`` beside it; "" when nothing formed.
 
     ``origin`` names the generation in her log and to the lane. ``least_s`` is the least time it may take; a longer
     prompt gets what it needs on this machine.
     """
-    messages = her_conversation_now_with(heading, reading)
+    messages = her_conversation_now_with(heading, reading, runtime_evidence=runtime_evidence)
     try:
         text = await on_her_cortex(messages, origin=origin, least_s=least_s)
     except (ImportError, AttributeError, RuntimeError, TypeError, ValueError, OSError, TimeoutError) as exc:
@@ -180,76 +185,21 @@ async def her_turn_at_the_desk(heading: str, reading: str, *, least_s: float,
     was chosen for her afterwards by matching her words against the screen. Here the call is hers, run through her
     capability engine as her goal pass's calls are, and what she says is her words after it.
     """
-    from core.skills.at_the_desk import tool_definitions
-
-    return await _her_turn_with(heading, reading, tools=tool_definitions(), origin=DESK_ORIGIN, least_s=least_s,
-                                generations=_DESK_GENERATIONS, looked_with=looked_with, to_someone_here=True)
-
-
-#: Her turn with nobody asking and tools of hers to look with, its generations: two calls and what she says after them.
-_WITH_HER_TOOLS_GENERATIONS = 3
-
-
-def her_tool_definitions(names: Any) -> dict[str, dict[str, Any]]:
-    """Some of her skills as her model is offered them, by name: what each does and what it takes; one not registered is
-    left out."""
-    from core.container import ServiceContainer
-    from core.skills.action_scope import resolve_skill_target
-
-    skills = getattr(ServiceContainer.get("capability_engine", default=None), "skills", None) or {}
-    out: dict[str, dict[str, Any]] = {}
-    for name in names:
-        meta = skills.get(name)
-        if meta is None:
-            continue
-        # The registry fills in a skill's input model when the skill is first used; until then it is on its class.
-        model = getattr(meta, "input_model", None) or getattr(resolve_skill_target(meta), "input_model", None)
-        if getattr(meta, "schema_override", None):
-            schema = dict(meta.schema_override)
-        elif hasattr(model, "model_json_schema"):
-            schema = model.model_json_schema()
-        else:
-            continue
-        properties = {key: {k: v for k, v in spec.items() if k != "title"} for key, spec in schema.get("properties", {}).items()}
-        out[name] = {"description": str(getattr(meta, "description", "") or ""),
-                     "parameters": {"type": "object", "properties": properties, "required": list(schema.get("required", []))}}
-    return out
-
-
-async def her_turn_with_her_tools(heading: str, reading: str, *, tools: Any, origin: str, least_s: float,
-                                  looked_with: tuple[str, dict[str, Any]] | None = None) -> str:
-    """Her next turn with nobody asking, with some of her skills, by name, offered to her model and run through her
-    capability engine; what she says after them, "" when nothing formed.
-
-    LIVE 28 November 2026, on her own time, her model twice wrote a call to read the page of a program she had made, in a
-    turn that offered it nothing to call; nothing ran, and what she then said was "I can't read your project files ...
-    Paste the relevant code." The same as at her desk on 16 November.
-    """
-    definitions = her_tool_definitions(tools)
-    if not definitions:
-        return what_she_finished(await on_her_cortex(her_conversation_now_with(heading, reading, looked_with=looked_with),
-                                                     origin=origin, least_s=least_s))
-    # Each call is refused in the loop if it would do more than read, whatever a skill offered here comes to declare.
-    return await _her_turn_with(heading, reading, tools=definitions, origin=origin, least_s=least_s,
-                                generations=_WITH_HER_TOOLS_GENERATIONS, looked_with=looked_with, authorised="read_only")
-
-
-async def _her_turn_with(heading: str, reading: str, *, tools: dict[str, Any], origin: str, least_s: float, generations: int,
-                         looked_with: tuple[str, dict[str, Any]] | None = None, to_someone_here: bool = False,
-                         authorised: str = "") -> str:
-    """Her turn on her cortex with ``tools`` offered, each call hers and run through her capability engine."""
     import asyncio
 
     from core.runtime.structured_input import A_CLOSED_QUESTIONS_FLOOR
+    from core.skills.at_the_desk import tool_definitions
 
     messages = her_conversation_now_with(heading, reading, looked_with=looked_with)
+    tools = tool_definitions()
+    origin = DESK_ORIGIN
 
     async def acted(client: Any) -> dict[str, Any]:
         # The allowance her time was worked out for (_on_her_lane). LIVE 16 November 2026, 01:58, without it the loop
         # asked for the client's 4,096 tokens, and her turn was cancelled at the 50 s it had been given.
         result = dict(await client.think_and_act(
-            "", system_prompt="", tools=tools, max_turns=generations,
-            context={"origin": origin, "requested_by": "aura", **({"authorised_effect_scope": authorised} if authorised else {})},
+            "", system_prompt="", tools=tools, max_turns=_DESK_GENERATIONS,
+            context={"origin": origin, "requested_by": "aura"},
             origin=origin,
             conversation=messages, work_in_background=True, native_tools_only=True, cognitive_mode=_HER_MODE,
             max_tokens=A_CLOSED_QUESTIONS_FLOOR, her_choice="by_meaning") or {})
@@ -259,8 +209,8 @@ async def _her_turn_with(heading: str, reading: str, *, tools: dict[str, Any], o
         return await asyncio.wait_for(acted(client), timeout=seconds)
 
     try:
-        result = await _on_her_lane(messages, origin=origin, least_s=least_s, generations=generations,
-                                    needs="think_and_act", work=act, to_someone_here=to_someone_here)
+        result = await _on_her_lane(messages, origin=origin, least_s=least_s, generations=_DESK_GENERATIONS,
+                                    needs="think_and_act", work=act, to_someone_here=True)
     except (ImportError, AttributeError, RuntimeError, TypeError, ValueError, OSError, TimeoutError) as exc:
         record_degradation(origin, exc, severity="debug",
                            action="stayed silent because her own voice was unavailable")
