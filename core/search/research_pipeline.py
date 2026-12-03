@@ -452,6 +452,18 @@ class ResearchSearchPipeline:
     def __init__(self, artifact_store: SearchArtifactStore | None = None):
         self.artifact_store = artifact_store or SearchArtifactStore()
 
+    async def discover_sources(self, query: str, *, num_results: int, recent_days: int = 0) -> dict[str, Any]:
+        """Offer addresses in retrieval order for a caller that will read the pages."""
+        cleaned = query.strip()
+        if not cleaned:
+            return {"ok": False, "error": "No search query provided."}
+        hits = await self._search_candidates([cleaned], num_results=num_results, recent_days=recent_days)
+        results = [asdict(hit) for hit in hits[:num_results]]
+        if not results:
+            return {"ok": False, "error": "Source discovery returned no results.", "query": cleaned, "results": []}
+        return {"ok": True, "query": cleaned, "results": results, "count": len(results),
+                "mode": "source_discovery"}
+
     async def search(
         self,
         query: str,

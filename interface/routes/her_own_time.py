@@ -142,7 +142,8 @@ async def _search(words: str) -> dict[str, Any]:
     if engine is None:
         return {"ok": False, "error": "there is no capability engine to search through"}
     result = await engine.execute("web_search", {"query": words},
-                                  context={"origin": "curiosity", "source": ORIGIN, "objective": f"find out about {words}", "autonomous": True})
+                                  context={"origin": "curiosity", "source": ORIGIN, "objective": f"find out about {words}",
+                                           "autonomous": True, "source_candidates_only": True})
     return result if isinstance(result, dict) else {"ok": False, "error": "no answer"}
 
 

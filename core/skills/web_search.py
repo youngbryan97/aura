@@ -271,8 +271,9 @@ class EnhancedWebSearchSkill(BaseSkill):
         if not query:
             return {"ok": False, "error": "No search query provided."}
 
-        source_reading = query_requires_source_reading(query)
-        effective_deep = bool(deep or source_reading)
+        discovery_only = _ctx.get("source_candidates_only") is True
+        source_reading = not discovery_only and query_requires_source_reading(query)
+        effective_deep = not discovery_only and (deep or source_reading)
 
         logger.info(
             "WebSearch: '%s' (deep=%s, effective_deep=%s, retain=%s, force_refresh=%s)",
@@ -283,7 +284,7 @@ class EnhancedWebSearchSkill(BaseSkill):
             force_refresh,
         )
         
-        if deep and not source_reading:
+        if deep and not source_reading and not discovery_only:
             # v2.0: Deep Research LangGraph Pipeline implementation
             try:
                 engine = (
@@ -406,16 +407,22 @@ class EnhancedWebSearchSkill(BaseSkill):
         )
         result: dict[str, Any] = {}
         failure: Exception | None = None
-        for refresh in (True, False) if force_refresh else (False,):
+        attempts = (True, False) if force_refresh and not discovery_only else (False,)
+        for refresh in attempts:
             try:
-                result = await self.pipeline.search(
-                    query,
-                    num_results=num_results,
-                    deep=effective_deep,
-                    retain=retain,
-                    context=context or {},
-                    force_refresh=refresh,
-                )
+                if discovery_only:
+                    result = await self.pipeline.discover_sources(
+                        query, num_results=num_results, recent_days=max(0, int(_ctx.get("recent_days") or 0)),
+                    )
+                else:
+                    result = await self.pipeline.search(
+                        query,
+                        num_results=num_results,
+                        deep=effective_deep,
+                        retain=retain,
+                        context=context or {},
+                        force_refresh=refresh,
+                    )
                 failure = None
             except asyncio.CancelledError:
                 _tx.complete(outcome="failure", error="web search cancelled")
@@ -437,6 +444,8 @@ class EnhancedWebSearchSkill(BaseSkill):
             elif failure is not None:
                 raise failure
         result = self._finalize_result(query, result)
+        if discovery_only:
+            return result
         try:
             from core.advanced_cognition import ExternalEvidenceDeliberator
 

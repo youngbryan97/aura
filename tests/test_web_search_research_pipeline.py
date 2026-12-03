@@ -388,6 +388,38 @@ async def test_deep_fetch_judges_completeness_by_what_was_read_not_the_prose(
 
 
 @pytest.mark.asyncio
+async def test_source_discovery_uses_the_exact_query_and_no_synthesis(tmp_path, monkeypatch):
+    from core.skills.web_search import EnhancedWebSearchSkill
+
+    pipeline = ResearchSearchPipeline(SearchArtifactStore(tmp_path / "web_artifacts.jsonl"))
+    hit = SearchHit("Limpet navigation", "https://example.com/limpets", "A search snippet", "test", 1)
+    observed = []
+
+    async def candidates(queries, *, num_results, recent_days):
+        observed.append((tuple(queries), num_results, recent_days))
+        return [hit]
+
+    async def unexpected(*_args, **_kwargs):
+        pytest.fail("discovering addresses must never synthesize an answer or read a page")
+
+    monkeypatch.setattr(pipeline, "_search_candidates", candidates)
+    monkeypatch.setattr(pipeline, "_reason", unexpected)
+    monkeypatch.setattr(pipeline, "_fetch_pages", unexpected)
+    monkeypatch.setattr(pipeline, "_retain_artifact", unexpected)
+    skill = EnhancedWebSearchSkill()
+    monkeypatch.setattr(skill, "pipeline", pipeline)
+    result = await skill.execute(
+        {"query": "How do limpets find their way home?", "deep": True, "retain": True, "num_results": 2},
+        {"source_candidates_only": True, "recent_days": 30, "origin": "curiosity"},
+    )
+
+    assert observed == [(("How do limpets find their way home?",), 2, 30)]
+    assert result["ok"] is True and result["mode"] == "source_discovery"
+    assert [source["url"] for source in result["sources"]] == [hit.url]
+    assert "answer" not in result and "retained" not in result and "chunks" not in result
+
+
+@pytest.mark.asyncio
 async def test_evidence_only_search_skips_model_work_and_preserves_source_diversity(
     tmp_path: Path,
     monkeypatch,

@@ -222,6 +222,7 @@ def test_her_search_on_her_own_time_goes_through_her_capability_engine(monkeypat
     ((name, params, context),) = asked
     assert name == "web_search" and params == {"query": "limpets"}
     assert context["source"] == route.ORIGIN and context["autonomous"] is True
+    assert context["source_candidates_only"] is True
 
     monkeypatch.setattr(capability_engine, "live_capability_engine", lambda: None)
     assert asyncio.run(route._search("limpets"))["ok"] is False, "with no engine, nothing is searched"
