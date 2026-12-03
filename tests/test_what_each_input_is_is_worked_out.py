@@ -442,7 +442,8 @@ def test_the_form_s_own_types_and_limits_say_what_could_go_there() -> None:
     near = _nearness({(" ", ""): 5.0})
 
     def given(value, sort):
-        return what_each_input_is(Takes, [Held(value, sort, sort, "what was said")], near=near).given
+        held = Held(value, sort, sort, "what was said", (0, len(value)))
+        return what_each_input_is(Takes, [held], near=near).given
 
     assert given("5", "number") == {"often": 5}
     # Past its limits, and never as words, though a number can be written as them.
@@ -579,6 +580,28 @@ def test_boolean_field_cannot_take_coerced_text_or_a_number_from_a_typed_union()
     assert type(binding.given["value"]) is int and binding.given["value"] == 1
     text = found({"setting": "false"}, "read_instrument_state", outside=False)
     assert what_each_input_is(Reading, text, near=near).open
+
+
+def test_numeric_binding_preserves_typed_evidence_and_exact_written_values() -> None:
+    class Count(BaseModel):
+        value: int
+
+    class Rate(BaseModel):
+        value: float
+
+    near = _nearness({(" ", ""): 5.0})
+    for observed in ("1", 1.0, True):
+        reading = found({"setting": observed}, "instrument", outside=False)
+        assert what_each_input_is(Count, reading, near=near).open
+
+    number = 9_007_199_254_740_993
+    text = str(number)
+    written = Held(text, "number", "count", "what was said", (0, len(text)))
+    count = what_each_input_is(Count, [written], near=near)
+    assert count.given == {"value": number}
+    assert count.came_from["value"] is written
+    reading = found({"setting": number}, "instrument", outside=False)
+    assert what_each_input_is(Rate, reading, near=near).open
 
 
 def test_what_is_written_is_taken_exactly_as_it_was_and_once() -> None:

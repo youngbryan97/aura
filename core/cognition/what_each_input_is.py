@@ -52,6 +52,7 @@ import re
 import time
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from decimal import Decimal, InvalidOperation
 from typing import Annotated, Any, Literal, get_args, get_origin
 
 import numpy as np
@@ -566,15 +567,32 @@ def _could_be(one: Held, info: Any, kind: ArgumentType | None = None) -> tuple[b
         return False, None
     if not _has_the_semantic_type(one, kind):
         return False, None
+    observed = one.value
     try:
-        value = TypeAdapter(takes).validate_python(one.value)
-        # Boolean observations carry polarity in their native type. Neither
-        # the spelling of a phrase nor a numeric value supplies that fact.
-        if (type(value) is bool) != (type(one.value) is bool):
+        if one.sort == "number" and isinstance(observed, str):
+            if one.at is None:
+                return False, None
+            number = Decimal(observed)
+            if not number.is_finite():
+                return False, None
+            if number == number.to_integral_value():
+                observed = int(number)
+            elif float in kinds:
+                observed = float(number)
+                if observed == 0.0:
+                    return False, None
+            else:
+                return False, None
+        if type(observed) is float and not math.isfinite(observed):
+            return False, None
+        value = TypeAdapter(takes).validate_python(observed, strict=True)
+        if (type(value) is bool) != (type(observed) is bool):
+            return False, None
+        if type(observed) is int and type(value) is float and value != observed:
             return False, None
         return True, value
     # not a failure: it is not what this input takes.
-    except (ValidationError, TypeError, ValueError):
+    except (ValidationError, InvalidOperation, OverflowError, TypeError, ValueError):
         return False, None
 
 
