@@ -37,6 +37,9 @@ def test_what_bears_on_it_is_kept_and_what_does_not_is_not(by_meaning):
 
 def test_where_it_cannot_be_read_every_memory_is_kept():
     assert bears_on_it.bear_on("anything", ["a", "b"], vectors=lambda texts: []) == [True, True]
+    assert bears_on_it.bear_on(
+        "anything", ["a", "b"], vectors=lambda texts: [], require_observation=True,
+    ) == [False, False]
 
 
 def test_a_turn_is_given_only_what_bears_on_it(by_meaning, monkeypatch):

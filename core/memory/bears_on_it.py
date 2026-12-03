@@ -66,8 +66,9 @@ def warm() -> bool:
     return _bound(_vectors) is not None
 
 
-def bear_on(said: str, memories: Sequence[str], vectors: Vectors | None = None) -> list[bool]:
-    """For each memory, whether it bears on what is said: every one, where that cannot be read."""
+def bear_on(said: str, memories: Sequence[str], vectors: Vectors | None = None, *,
+            require_observation: bool = False) -> list[bool]:
+    """Read the relevance of each memory under the caller's evidence requirement."""
     from core.language.learned_matcher import cosine
 
     vectors = vectors or _vectors
@@ -75,5 +76,5 @@ def bear_on(said: str, memories: Sequence[str], vectors: Vectors | None = None) 
     bound = _bound(vectors) if said and texts else None
     made = vectors([_as_asked(said), *texts]) if bound is not None else []
     if bound is None or len(made) != len(texts) + 1:
-        return [True] * len(texts)
+        return [not require_observation] * len(texts)
     return [cosine(made[0], vector) >= bound for vector in made[1:]]

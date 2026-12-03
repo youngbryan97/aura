@@ -86,9 +86,17 @@ def test_a_turns_recall_that_comes_back_empty_is_stood_in_for_and_one_that_does_
     current = "and what about the second one?"
 
     async def fetch(query, **_how):
-        return live["recalled"] if query == current else "prepared for " + query
+        return live["recalled"]
+
+    async def prepare(query, **_how):
+        return rag_bridge.RecallCandidates(({"text": "prepared for " + query},))
 
     monkeypatch.setattr(rag_bridge, "fetch_deep_context", fetch)
+    monkeypatch.setattr(rag_bridge, "retrieve_candidates", prepare)
+    from core.memory import bears_on_it
+
+    monkeypatch.setattr(bears_on_it, "bear_on",
+                        lambda request, texts, **_how: [request == current] * len(texts))
 
     async def run():
         first = SharedPastScope("first", "bryan", "owner")
@@ -103,7 +111,7 @@ def test_a_turns_recall_that_comes_back_empty_is_stood_in_for_and_one_that_does_
             other["aura_sha256"] = "revised"
             assert await bookkeeping._fetch_deep_memory_context(current) == ""
         with bind_shared_past_scope(first):
-            assert await bookkeeping._fetch_deep_memory_context(current) == "prepared for first user first answer"
+            assert "prepared for first user first answer" in await bookkeeping._fetch_deep_memory_context(current)
             assert await bookkeeping._fetch_deep_memory_context(current) == ""
             bookkeeping._prepare_recall_after_delivery(first, exchange)
             await asyncio.sleep(0.01)
@@ -111,5 +119,8 @@ def test_a_turns_recall_that_comes_back_empty_is_stood_in_for_and_one_that_does_
             assert await bookkeeping._fetch_deep_memory_context(current) == "recalled for their words"
             live["recalled"] = ""
             assert await bookkeeping._fetch_deep_memory_context(current) == ""
+            bookkeeping._prepare_recall_after_delivery(first, exchange)
+            await asyncio.sleep(0.01)
+            assert await bookkeeping._fetch_deep_memory_context("What is the weather?") == ""
 
     asyncio.run(run())

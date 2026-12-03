@@ -103,10 +103,21 @@ class TestTurnPathWiring:
         assert 'context["deep_memory_context"]' in source
         assert "fetch_deep_context" in source, "the bridge must be the fetcher"
 
-    def test_fetch_is_time_bounded(self):
-        source = chat_lane_source()
-        helper = source.split("async def _fetch_deep_memory_context", 1)[1][:1500]
-        assert "wait_for" in helper, "a slow vault must never stall a live turn"
+    def test_fetch_is_time_bounded(self, monkeypatch):
+        from interface.routes import chat_lane_bookkeeping as route
+
+        cancelled = []
+
+        async def slow_earlier_answers(*args):
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.append(True)
+
+        monkeypatch.setattr(route, "_RECALL_BUDGET_S", 0.01)
+        monkeypatch.setattr(route, "_her_earlier_answers_to", slow_earlier_answers)
+        assert asyncio.run(route._fetch_deep_memory_context("what did we decide about that?")) == ""
+        assert cancelled == [True]
 
     def test_cognitive_engine_renders_the_block(self):
         from source_contract import family_text

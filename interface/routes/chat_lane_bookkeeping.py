@@ -403,6 +403,7 @@ async def _her_earlier_answers_to(request: str, began: float) -> Any:
 
 #: Work prepared for the next turn in a particular conversation.
 _READY: dict[str, Any] = {}
+_RECALL_BUDGET_S = 2.5
 
 
 def _ready_for_their_turn() -> Any:
@@ -421,7 +422,7 @@ def _prepared_recall_key(scope: SharedPastScope, exchange: dict[str, Any]) -> tu
 def _prepare_recall_after_delivery(scope: SharedPastScope, exchange: dict[str, Any]) -> None:
     """Prepare once from the completed exchange at the delivery boundary."""
     from core.conversation.sitting import when
-    from core.memory.rag_bridge import fetch_deep_context
+    from core.memory.rag_bridge import RecallCandidates, retrieve_candidates
 
     if not (scope.session_id and scope.principal_id and scope.principal_surface):
         return
@@ -432,32 +433,22 @@ def _prepare_recall_after_delivery(scope: SharedPastScope, exchange: dict[str, A
     completed_at = when(exchange.get("completed_at"))
     if not exchange.get("id") or not exchange.get("aura_sha256") or completed_at is None:
         return
-    began = _this_sitting_began_at(_recall_exchanges(scope, before=completed_at), now=completed_at)
     words = f"{exchange.get('user') or ''} {exchange.get('aura') or ''}"[:2000]
 
-    async def prepare() -> str:
+    async def prepare() -> RecallCandidates:
         return await asyncio.wait_for(
-            fetch_deep_context(words, principal_id=scope.principal_id,
-                               principal_surface=scope.principal_surface, sitting_began_at=began,
-                               conversation_session_id=scope.session_id,
-                               desktop_transcript_host=scope.desktop_host),
-            timeout=2.5,
+            retrieve_candidates(words, principal_id=scope.principal_id,
+                                principal_surface=scope.principal_surface,
+                                conversation_session_id=scope.session_id,
+                                desktop_transcript_host=scope.desktop_host),
+            timeout=_RECALL_BUDGET_S,
         )
 
     _ready_for_their_turn().get_ready(_prepared_recall_key(scope, exchange), prepare)
 
 
 async def _fetch_deep_memory_context(user_message: str) -> str:
-    """The Invisible RAG Bridge, wired: silent per-turn semantic recall.
-
-    The bridge (core/memory/rag_bridge.py) self-gates on trivial queries,
-    records recall telemetry, and reranks temporally — it just had no
-    caller on the turn path (July external review). Bounded hard: a slow
-    vault must never stall a live turn; a timeout is backpressure, not an
-    incident. Where it comes back empty, what she recalled on their time for
-    the exchange they are carrying on stands in for it
-    (core/cognition/ready_for_their_turn.py).
-    """
+    """Retrieve for the current turn within one budget, including relevance checks."""
     scope = current_shared_past_scope()
     principal_id, principal_surface = _chat_memory_state._chat_memory_identity()
     admitted_at = scope.admitted_at if scope is not None else time.time()
@@ -469,25 +460,24 @@ async def _fetch_deep_memory_context(user_message: str) -> str:
         ready = _ready_for_their_turn()
         ready.their_turn_came(key)
         got_ready = ready.take(key, since=began)
-    recalled = ""
-    try:
-        from core.memory.rag_bridge import fetch_deep_context
+    async def read() -> str:
+        from core.memory.rag_bridge import RecallCandidates, fetch_deep_context, read_prepared_recall
 
-        recalled = str(
-            await asyncio.wait_for(
-                fetch_deep_context(
-                    user_message,
-                    principal_id=principal_id,
-                    principal_surface=principal_surface,
-                    conversation_session_id=scope.session_id if scope is not None else "",
-                    desktop_transcript_host=scope.desktop_host if scope is not None else None,
-                    sitting_began_at=began,
-                    leave_out=await _her_earlier_answers_to(user_message, began),
-                ),
-                timeout=2.5,
-            )
-            or ""
+        leave_out = await _her_earlier_answers_to(user_message, began)
+        recalled = await fetch_deep_context(
+            user_message, principal_id=principal_id, principal_surface=principal_surface,
+            conversation_session_id=scope.session_id if scope is not None else "",
+            desktop_transcript_host=scope.desktop_host if scope is not None else None,
+            sitting_began_at=began, leave_out=leave_out,
         )
+        if not recalled and isinstance(got_ready, RecallCandidates) and got_ready.rows:
+            recalled = await read_prepared_recall(got_ready, user_message, sitting_began_at=began, leave_out=leave_out)
+            if recalled:
+                logger.info("used prepared memories that bear on this turn")
+        return recalled
+
+    try:
+        return await asyncio.wait_for(read(), timeout=_RECALL_BUDGET_S)
     except TimeoutError:
         logger.debug("Deep memory recall timed out for this turn (backpressure).")
     except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
@@ -497,11 +487,6 @@ async def _fetch_deep_memory_context(user_message: str) -> str:
             severity="warning",
             action="continued the turn without deep memory recall",
         )
-    if recalled:
-        return recalled
-    if got_ready:
-        logger.info("this turn's recall came back empty: what she recalled on their time for the exchange stands in")
-        return str(got_ready)
     return ""
 
 
