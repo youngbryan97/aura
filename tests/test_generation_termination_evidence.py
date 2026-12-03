@@ -539,6 +539,60 @@ def test_natural_eos_accepts_a_complete_unpunctuated_entity_answer():
     assert receipt["semantic_completion_eos_boundary"] is True
 
 
+def test_repeat_disposition_requires_the_exact_admitted_answer_and_prior_request():
+    prompt = "How does rain reach a river?"
+    answer = (
+        "Much of the water runs downhill across the ground and enters small channels. "
+        "Those channels join streams that carry the runoff into the river."
+    )
+    job = {
+        "clean_user_surface_contract": True,
+        "semantic_completion_contract": True,
+        "user_surface_validation_prompt": prompt,
+        "messages": [
+            {"role": "user", "content": prompt},
+            {"role": "assistant", "content": answer},
+            {"role": "user", "content": prompt},
+        ],
+    }
+    def classify(candidate, admitted=None):
+        return _semantic_completion_receipt_state(
+            job, candidate, generated_tokens=32, generation_stop_reason="eos",
+            admitted_repeated_answer=admitted,
+        )
+
+    assert classify(answer)["semantic_completion_quality_reasons"] == ["repeated_earlier_reply"]
+    assert classify(answer, answer)["semantic_completion_satisfied"]
+    assert classify(answer, answer)["semantic_completion_repeat_disposition_applied"]
+    assert not classify(answer, answer + " New answer.")["semantic_completion_satisfied"]
+    job["messages"][0]["content"] = "How does runoff reach a lake?"
+    assert not classify(answer, answer)["semantic_completion_satisfied"]
+    job["messages"][0]["content"] = prompt
+    job["messages"][1]["role"] = "system"
+    assert not classify(answer, answer)["semantic_completion_satisfied"]
+
+
+def test_completion_validates_the_merged_continuation_once(monkeypatch):
+    from core.brain.llm import mlx_worker_surface_quality as quality
+
+    captured = []
+    def inspect_candidate(prompt, candidate, **kwargs):
+        captured.append(candidate)
+        return type("Quality", (), {"ok": True, "retryable": False, "hard_failure": False})()
+
+    monkeypatch.setattr("core.conversation.response_reliability.assess_user_facing_reply", inspect_candidate)
+    job = {
+        "clean_user_surface_contract": True,
+        "semantic_completion_contract": True,
+        "user_surface_validation_prompt": "Where was it?",
+        "user_surface_continuation_contract": True,
+        "user_surface_continuation_partial": "It was",
+    }
+    got = quality._semantic_completion_receipt_state(job, " downstairs.", generated_tokens=5, generation_stop_reason="eos")
+    assert got["semantic_completion_satisfied"]
+    assert captured == ["It was downstairs."]
+
+
 def test_natural_eos_does_not_accept_dangling_syntax():
     job = {
         "clean_user_surface_contract": True,

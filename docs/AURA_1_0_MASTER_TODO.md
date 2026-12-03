@@ -47,6 +47,8 @@ No percentage is meaningful until that inventory is reconciled.
   measures it again after releasing an idle worker. On the live replay the initial question and its follow-up passed
   the full-mind contract. A third message delivered an unfinished draft containing an unsupported attribution. Replaying
   that draft offline confirmed that the corrected sentence excision removes the attribution across paragraph breaks.
+  The worker checks continuations with one copy of their prefix. A repeated answer can satisfy completion only when
+  its exact admitted text has an earlier assistant answer to the same request in the transcript and other checks pass.
 
 ## Architecture qualification added on 2 December
 

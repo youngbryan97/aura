@@ -643,6 +643,7 @@ def _surface_generation_control_receipt(
         "surface_quality_gate_error",
         "surface_quality_gate_exemption",
         "surface_quality_gate_waived_reasons",
+        "semantic_completion_repeat_disposition_applied",
         "instruction_shape_repair_applied",
         "sentinel_loop_prefix_preserved",
     ):
@@ -785,6 +786,27 @@ def repeats_an_earlier_reply(draft: str, earlier: list[str], asked: str = "") ->
     if len(runs) < A_REPLY_HAS_RUNS:
         return False
     return any(len(runs & _runs_of_words(before)) >= A_REPEAT_SHARES * len(runs) for before in earlier if before)
+
+
+def _repeated_answer_belongs_to_same_request(job: dict[str, Any], candidate: str) -> bool:
+    """Prove repetition of the same exchange from its actual user/assistant roles."""
+    prompt = " ".join(_surface_validation_prompt(job).split())
+    rows = job.get("messages")
+    if not prompt or not isinstance(rows, (tuple, list)):
+        return False
+
+    request = ""
+    matching_answers = []
+    for message in rows:
+        if not isinstance(message, dict):
+            continue
+        role = message.get("role")
+        content = message.get("content")
+        if role == "user":
+            request = " ".join(content.split()) if isinstance(content, str) else ""
+        elif role == "assistant" and request == prompt and isinstance(content, str):
+            matching_answers.append(content)
+    return repeats_an_earlier_reply(candidate, matching_answers)
 
 
 def _surface_quality_failure_reasons(
@@ -965,7 +987,7 @@ def _semantic_surface_stop_ready(
             severity="warning",
         )
         return False
-    return not _surface_quality_failure_reasons(job, candidate)
+    return not _surface_quality_failure_reasons(job, response_text)
 
 
 def _semantic_completion_receipt_state(
@@ -974,6 +996,7 @@ def _semantic_completion_receipt_state(
     *,
     generated_tokens: int,
     generation_stop_reason: str = "",
+    admitted_repeated_answer: str | None = None,
 ) -> dict[str, Any]:
     """Describe completion without changing the model's decode distribution.
 
@@ -993,6 +1016,7 @@ def _semantic_completion_receipt_state(
     discourse_missing: list[dict[str, Any]] = []
     quality_reasons: list[str] = []
     epistemic_covered: bool | None = None
+    repeat_disposition_applied = False
     if required:
         try:
             from core.conversation.request_coverage import (
@@ -1014,7 +1038,16 @@ def _semantic_completion_receipt_state(
                 validation_prompt,
                 candidate,
             )
-            quality_reasons = list(_surface_quality_failure_reasons(job, candidate))
+            # The worker already framed this exact text, including any
+            # continuation prefix. Assess the segment through the same gate.
+            quality_reasons = list(_surface_quality_failure_reasons(job, response_text))
+            if (
+                quality_reasons == ["repeated_earlier_reply"]
+                and admitted_repeated_answer == candidate
+                and _repeated_answer_belongs_to_same_request(job, candidate)
+            ):
+                quality_reasons.clear()
+                repeat_disposition_applied = True
             discourse_missing = [
                 {
                     "expected_count": item.expected_count,
@@ -1042,30 +1075,17 @@ def _semantic_completion_receipt_state(
             eos_completion_boundary = False
     else:
         eos_completion_boundary = False
-    # The established validator remains the authority. Diagnostics explain its
-    # decision; they do not reimplement it and accidentally create a second,
-    # divergent completion contract.
-    early_stop_ready = bool(
+    # Coverage and surface integrity belong to the same exact candidate.
+    # A natural EOS can close an unpunctuated answer; the in-flight terminal
+    # check still requires the visible sentence to have closed.
+    satisfied = bool(
         required
-        and _semantic_surface_stop_ready(
-            job,
-            response_text,
-            generated_tokens=generated_tokens,
-            # The default keeps an early sentence from stopping a longer
-            # decode. After generation ends, semantic and terminal evidence,
-            # rather than length alone, decides whether the answer is complete.
-            minimum_tokens=1,
-        )
-    )
-    eos_stop_ready = bool(
-        required
-        and eos_completion_boundary
+        and (eos_completion_boundary or (terminal_boundary and generated_tokens >= 1))
         and not missing_indexes
         and not discourse_missing
         and not quality_reasons
         and epistemic_covered is True
     )
-    satisfied = bool(early_stop_ready or eos_stop_ready)
     return {
         "semantic_completion_contract": required,
         "semantic_completion_satisfied": satisfied,
@@ -1078,6 +1098,7 @@ def _semantic_completion_receipt_state(
         "semantic_completion_epistemic_partition_covered": epistemic_covered,
         "semantic_completion_terminal_boundary": terminal_boundary,
         "semantic_completion_eos_boundary": eos_completion_boundary,
+        "semantic_completion_repeat_disposition_applied": repeat_disposition_applied,
     }
 
 

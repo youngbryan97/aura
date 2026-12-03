@@ -7182,6 +7182,7 @@ def _mlx_worker_loop(
                     surface_control_state[
                         "surface_quality_gate_passed"
                     ] = not surface_quality_gate_enabled
+                    admitted_repeated_answer = None
                     surface_control_state["surface_quality_gate_attempts"] = 0
                     surface_control_state["surface_quality_gate_reasons"] = []
                     surface_control_state["telemetry_sanitizer_reasons"] = []
@@ -8959,6 +8960,7 @@ def _mlx_worker_loop(
                                                 surface_control_state["surface_quality_gate_passed"] = True
                                                 surface_control_state["surface_quality_gate_reasons"] = []
                                                 surface_control_state["surface_quality_gate_exemption"] = "the_same_answer_asked_twice"
+                                                admitted_repeated_answer = _surface_quality_candidate(job, response_text).rstrip()
                                                 break
                                             salvaged = _mlx_worker_loop_part_19(job, logger, original_messages, original_prompt, rejection_reasons, response_text)
                                             if salvaged:
@@ -9100,6 +9102,7 @@ def _mlx_worker_loop(
                         response_text,
                         generated_tokens=total_generated_tokens,
                         generation_stop_reason=preliminary_stop_reason,
+                        admitted_repeated_answer=admitted_repeated_answer,
                     )
                     semantic_contract_satisfied = bool(
                         semantic_completion_state["semantic_completion_satisfied"]
