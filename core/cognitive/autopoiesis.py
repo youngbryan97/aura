@@ -204,13 +204,23 @@ class _CascadeCluster:
 # Core engine
 # ---------------------------------------------------------------------------
 
-def _read_health(health_fns: dict[str, Any]) -> dict[str, Any]:
+def _health_observation(reading: Any) -> ComponentHealth:
+    if inspect.iscoroutine(reading):
+        reading.close()
+    if inspect.isawaitable(reading):
+        return ComponentHealth(None, "a synchronous health provider returned an awaitable")
+    return ComponentHealth.from_score(reading)
+
+
+def _read_health(
+    health_fns: dict[str, Callable[[], float | ComponentHealth]],
+) -> dict[str, ComponentHealth | Exception]:
     """Every registered component's health function, called once: its reading, or the exception it raised."""
-    readings: dict[str, Any] = {}
+    readings: dict[str, ComponentHealth | Exception] = {}
     for name, fn in list(health_fns.items()):
         try:
-            readings[name] = fn()
-        except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
+            readings[name] = _health_observation(fn())
+        except (*_AUTOPOIESIS_RECOVERABLE_ERRORS, StopIteration) as exc:
             readings[name] = exc
     return readings
 
@@ -254,7 +264,7 @@ class AutopoiesisEngine:
         self._health_fns: dict[str, Callable[[], float | ComponentHealth]] = {}
         self._component_health_gaps: dict[str, str] = {}
         #: For a component nothing monitors, what a repair of it is judged by, read before and after the repair only.
-        self._repair_measures: dict[str, Callable[[], float]] = {}
+        self._repair_measures: dict[tuple[RepairStrategy, str], Callable[[], float]] = {}
         self._component_snapshots: dict[str, deque[ComponentSnapshot]] = defaultdict(
             lambda: deque(maxlen=self._HEALTH_WINDOW)
         )
@@ -351,8 +361,11 @@ class AutopoiesisEngine:
                        after the repair, and the component is not monitored.
         """
         self._repair_handlers[strategy][component] = handler
-        if measure is not None:
-            self._repair_measures[component] = measure
+        key = (strategy, component)
+        if measure is None:
+            self._repair_measures.pop(key, None)
+        else:
+            self._repair_measures[key] = measure
         logger.debug(
             "Repair handler registered: %s / %s", strategy.value, component
         )
@@ -367,8 +380,9 @@ class AutopoiesisEngine:
         self._component_snapshots.pop(name, None)
         self._last_repair_time.pop(name, None)
         self._repair_attempts.pop(name, 0)
-        for strategy_handlers in self._repair_handlers.values():
+        for strategy, strategy_handlers in self._repair_handlers.items():
             strategy_handlers.pop(name, None)
+            self._repair_measures.pop((strategy, name), None)
         logger.info("Unregistered component: %s", name)
 
     # ------------------------------------------------------------------
@@ -532,17 +546,21 @@ class AutopoiesisEngine:
         longest = max(self._REPAIR_COOLDOWN, self._HEALTH_WINDOW * self._TICK_INTERVAL)
         return min(self._REPAIR_COOLDOWN * 2 ** max(0, failures - 1), longest)
 
-    def _measured(self, component: str) -> float | None:
-        """A repair measure's reading, 0.0 to 1.0, or None when there is no measure or it cannot be read."""
-        measure = self._repair_measures.get(component)
-        if measure is None:
+    async def _observe_repair_health(
+        self, probe: Callable[[], float | ComponentHealth] | None,
+        component: str, strategy: RepairStrategy,
+    ) -> float | None:
+        if probe is None:
             return None
-        try:
-            return max(0.0, min(1.0, float(measure())))
-        except _AUTOPOIESIS_RECOVERABLE_ERRORS as exc:
-            _record_autopoiesis_degradation(exc, action="judged the repair without its measure", severity="warning",
-                                            extra={"component": component})
-            return None
+        reading = (await asyncio.to_thread(_read_health, {component: probe}))[component]
+        if isinstance(reading, ComponentHealth):
+            return reading.score
+        _record_autopoiesis_degradation(
+            reading,
+            action="left the repair health observation unavailable",
+            extra={"component": component, "strategy": strategy.value},
+        )
+        return None
 
     def get_repair_history(self, limit: int = 50) -> list[RepairResult]:
         """Return the most recent repair results."""
@@ -603,8 +621,9 @@ class AutopoiesisEngine:
             # 1. Collect health snapshots. Each health function reads another organ under that organ's own lock, so
             # they run on a thread: LIVE 11 November 2026, lockdep measured this tick holding her event loop 19.6 s in
             # adaptive immunity's status and 2.7 s loading the capability catalog.
-            readings = await asyncio.to_thread(_read_health, self._health_fns)
-            snapshots = self._collect_snapshots(readings)
+            providers = self._health_fns.copy()
+            readings = await asyncio.to_thread(_read_health, providers)
+            snapshots = self._collect_snapshots(readings, providers=providers)
 
             # 2. Spend energy for this tick.
             self._energy = max(0.0, self._energy - self._ENERGY_PER_TICK)
@@ -645,25 +664,31 @@ class AutopoiesisEngine:
     # 1. Health collection
     # ------------------------------------------------------------------
 
-    def _collect_snapshots(self, readings: dict[str, Any] | None = None) -> dict[str, ComponentSnapshot]:
+    def _collect_snapshots(
+        self,
+        readings: dict[str, Any] | None = None,
+        *,
+        providers: dict[str, Callable[[], float | ComponentHealth]] | None = None,
+    ) -> dict[str, ComponentSnapshot]:
         """Store a health snapshot of every registered component, from ``readings`` when given."""
         now = time.time()
         snapshots: dict[str, ComponentSnapshot] = {}
         if readings is None:
-            readings = _read_health(self._health_fns)
+            providers = self._health_fns.copy()
+            readings = _read_health(providers)
 
         for name in readings:
-            if name not in self._health_fns:
+            provider = self._health_fns.get(name)
+            if provider is None:
+                continue
+            if providers is not None and providers.get(name) is not provider:
                 continue
             try:
                 raw = readings.get(name)
                 if isinstance(raw, Exception):
                     raise raw
-                if inspect.iscoroutine(raw):
-                    raw.close()
-                    raw = ComponentHealth(None, "a synchronous health provider returned an awaitable")
-                observation = ComponentHealth.from_score(raw)
-            except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
+                observation = _health_observation(raw)
+            except (*_AUTOPOIESIS_RECOVERABLE_ERRORS, StopIteration) as exc:
                 _record_autopoiesis_degradation(
                     exc,
                     action="recorded an unavailable health observation",
@@ -894,8 +919,17 @@ class AutopoiesisEngine:
             4. Record health after repair.
             5. Log the result and update success tracking.
         """
-        measured_before = self._measured(component)
-        health_before = measured_before if measured_before is not None else self.get_component_health(component)
+        key = (strategy, component)
+        component_probe = self._health_fns.get(component)
+        repair_probe = self._repair_measures.get(key)
+        probe = component_probe if repair_probe is None else repair_probe
+        health_before = self.get_component_health(component) if repair_probe is None else None
+
+        def probe_is_current() -> bool:
+            return (
+                self._health_fns.get(component) is component_probe
+                and self._repair_measures.get(key) is repair_probe
+            )
         t0 = time.time()
 
         # -- Nothing to run --
@@ -905,7 +939,8 @@ class AutopoiesisEngine:
         # loss her resilience took every few seconds. LIVE, day run 4 (9 November
         # 2026): the adaptive immune system asked for reduce_load/global through
         # request_repair 188 times in 37 minutes, and her depletion rose to 0.61.
-        if self._repair_handlers.get(strategy, {}).get(component) is None:
+        handler = self._repair_handlers[strategy].get(component)
+        if handler is None:
             gap = (strategy.value, component)
             if gap not in self._repairs_with_no_handler:
                 self._repairs_with_no_handler.add(gap)
@@ -945,63 +980,45 @@ class AutopoiesisEngine:
             )
             return result
 
+        health_before = await self._observe_repair_health(probe, component, strategy)
+
+        if not probe_is_current() or self._repair_handlers[strategy].get(component) is not handler:
+            return RepairResult(
+                component=component,
+                strategy=strategy,
+                success=False,
+                health_before=health_before,
+                health_after=None,
+                error_message="the repair binding changed before execution",
+            )
+
         # -- Execute the handler --
-        handler = self._repair_handlers.get(strategy, {}).get(component)
         error_msg = ""
         success = False
-
-        if handler is None:
-            error_msg = f"No repair handler registered for {strategy.value}/{component}"
-            _record_autopoiesis_degradation(
-                RuntimeError(error_msg),
-                action="recorded ineffective repair because no handler was registered",
-                severity="warning",
-                extra={"component": component, "strategy": strategy.value},
-            )
-            logger.warning(error_msg)
-        else:
-            try:
-                logger.info(
-                    "Executing repair: %s on %s (health_before=%.3f)",
-                    strategy.value,
-                    component,
-                    health_before,
-                )
-                success = await self._run_repair_handler(handler)
-            except _AUTOPOIESIS_RECOVERABLE_ERRORS as exc:
-                _record_autopoiesis_degradation(
-                    exc,
-                    action="repair handler failed; recorded failure and escalated future strategy",
-                    severity="degraded",
-                    extra={"component": component, "strategy": strategy.value},
-                )
-                self.record_error(component, type(exc).__name__)
-                error_msg = f"{type(exc).__name__}: {exc}"
-                logger.error(
-                    "Repair handler failed: %s / %s -- %s",
-                    strategy.value,
-                    component,
-                    error_msg,
-                )
-
-        # -- Measure health after repair --
-        # Give the subsystem a moment to stabilize.
         try:
-            fn = self._health_fns.get(component)
-            raw_after = await asyncio.to_thread(fn) if fn else self._measured(component)
-            if inspect.iscoroutine(raw_after):
-                raw_after.close()
-                raw_after = None
-            health_after = ComponentHealth.from_score(raw_after).score
+            logger.info(
+                "Executing repair: %s on %s (health_before=%s)",
+                strategy.value,
+                component,
+                health_before,
+            )
+            success = await self._run_repair_handler(handler)
         except _AUTOPOIESIS_RECOVERABLE_ERRORS as exc:
             _record_autopoiesis_degradation(
                 exc,
-                action="left post-repair health unobserved",
-                severity="warning",
+                action="repair handler failed; recorded failure and escalated future strategy",
+                severity="degraded",
                 extra={"component": component, "strategy": strategy.value},
             )
             self.record_error(component, type(exc).__name__)
+            error_msg = f"{type(exc).__name__}: {exc}"
+            logger.error("Repair handler failed: %s / %s -- %s", strategy.value, component, error_msg)
+
+        health_after = await self._observe_repair_health(probe, component, strategy) if probe_is_current() else None
+        if not probe_is_current():
             health_after = None
+            if not error_msg:
+                error_msg = "the health provider changed during the repair"
 
         duration_ms = (time.time() - t0) * 1000
 

@@ -7,6 +7,9 @@ they kept proof integrity marked degraded.
 """
 from __future__ import annotations
 
+import asyncio
+import threading
+
 import pytest
 
 import core.adaptation.autonomous_resilience as resilience
@@ -77,13 +80,82 @@ def test_one_missing_observation_neither_scores_a_component_nor_extends_its_tren
 
 
 @pytest.mark.asyncio
+async def test_a_probe_result_cannot_attach_to_a_replaced_registration():
+    from core.cognitive.autopoiesis import AutopoiesisEngine
+
+    engine = AutopoiesisEngine()
+    loop = asyncio.get_running_loop()
+    entered = asyncio.Event()
+    release = threading.Event()
+
+    def old_probe():
+        loop.call_soon_threadsafe(entered.set)
+        assert release.wait(timeout=2)
+        return 0.98
+
+    engine.register_component("part", old_probe)
+    tick = asyncio.create_task(engine._do_tick())
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        engine.register_component("part", lambda: 0.5)
+    finally:
+        release.set()
+        await asyncio.wait_for(tick, timeout=2)
+
+    assert engine.get_component_health("part") is None
+    assert engine.get_status()["component_health_gaps"] == {"part": "awaiting the first health observation"}
+    await engine._do_tick()
+    assert engine.get_component_health("part") == 0.5
+
+
+@pytest.mark.asyncio
+async def test_a_repair_compares_its_own_measure_on_both_sides(monkeypatch):
+    from core.cognitive.autopoiesis import AutopoiesisEngine, RepairStrategy
+
+    engine = AutopoiesisEngine()
+    engine.register_component("part", lambda: 0.9)
+    engine._collect_snapshots()
+    monkeypatch.setattr(engine, "_request_governance_approval", lambda *_: True)
+    def register(strategy, readings):
+        engine.register_repair_handler(strategy, "part", lambda: None, measure=lambda: next(readings))
+
+    register(RepairStrategy.RESTART_COMPONENT, iter([0.2, 0.6]))
+    register(RepairStrategy.CLEAR_CACHE, iter([0.3, 0.35]))
+    restarted = await engine._execute_repair("part", RepairStrategy.RESTART_COMPONENT)
+    cleared = await engine._execute_repair("part", RepairStrategy.CLEAR_CACHE)
+
+    assert restarted.success and cleared.success
+    assert (restarted.health_before, restarted.health_after) == (0.2, 0.6)
+    assert (cleared.health_before, cleared.health_after) == (0.3, 0.35)
+
+
+@pytest.mark.asyncio
+async def test_repair_cannot_claim_improvement_from_a_replacement_probe(monkeypatch):
+    from core.cognitive.autopoiesis import AutopoiesisEngine, RepairStrategy
+
+    engine = AutopoiesisEngine()
+    engine.register_component("part", lambda: 0.3)
+    engine._collect_snapshots()
+    monkeypatch.setattr(engine, "_request_governance_approval", lambda *_: True)
+    strategy = RepairStrategy.RESTART_COMPONENT
+    engine.register_repair_handler(strategy, "part", lambda: engine.register_component("part", lambda: 1.0))
+
+    result = await engine._execute_repair("part", strategy)
+
+    assert result.health_before == 0.3 and result.health_after is None
+    assert result.health_delta is None and result.success is False
+    assert result.error_message == "the health provider changed during the repair"
+    assert not engine._strategy_success[strategy]
+
+
+@pytest.mark.asyncio
 async def test_a_repair_without_a_followup_measurement_supplies_no_training_label(monkeypatch):
     from core.cognitive.autopoiesis import AutopoiesisEngine, RepairStrategy
     from core.runtime.component_health import ComponentHealth
 
     engine = AutopoiesisEngine()
-    engine.register_component("part", lambda: ComponentHealth(None, "reading unavailable"))
-    engine._collect_snapshots({"part": 0.4})
+    readings = iter([0.4, ComponentHealth(None, "reading unavailable")])
+    engine.register_component("part", lambda: next(readings))
     monkeypatch.setattr(engine, "_request_governance_approval", lambda *_: True)
     called = []
     strategy = RepairStrategy.RESTART_COMPONENT

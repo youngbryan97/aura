@@ -114,4 +114,5 @@ async def test_a_tick_reads_component_health_off_her_event_loop():
     await engine._do_tick()
     assert read_on and read_on[0] != loop_thread
     assert engine._component_snapshots["immunity"][-1].health == 0.8
-    assert engine._component_snapshots["catalog"][-1].health == 0.0
+    assert engine.get_component_health("catalog") is None
+    assert engine.get_status()["component_health_gaps"]["catalog"] == "health provider raised RuntimeError"
