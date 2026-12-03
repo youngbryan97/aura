@@ -9524,9 +9524,10 @@ needs her 27B free (her app down, or her app's own influence trials).
     snapshot after web retrieval fails. The local-reference skill serves explicitly offline requests.
   - What one source says is set against others that do not come from it. Copies of a page are one source, and her model
     agreeing with itself is none. Where they differ, or one alone speaks, she says so.
-    Explicit claim checks retain the digest of the material read. Identical material at different publishers counts
-    once. A check reads past the first agreement within its time allowance and gives the reply the recorded standing.
-    Rewritten copies and ordinary lookups still need independent corroboration.
+    Explicit web and Wikipedia checks retain the digest of the retrieved text before selecting a passage. Identical
+    retrieved text at different publishers counts once. A check reads past the first agreement within its time
+    allowance and gives the reply the recorded standing. Older excerpt digests, rewritten copies, and ordinary
+    lookups still need independent corroboration.
   - What can be worked out or tested is. What cannot is said to be untested. Model consultation provides contextual
     words after independent sources and computation. Unresolved decisions receive source receipts outside the option
     ledger.

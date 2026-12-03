@@ -96,6 +96,29 @@ def test_copied_material_is_one_source_and_stays_one_after_reopening(monkeypatch
     assert verified.VerifiedFacts(path).get(CLAIM).status == verified.SINGLE_SOURCE
 
 
+def test_different_excerpts_from_one_document_cannot_corroborate_each_other(monkeypatch, tmp_path):
+    from core.epistemics.epistemic_reach import check_asked
+    from core.epistemics import what_she_has_verified as verified
+
+    store = verified.VerifiedFacts(tmp_path / "facts.json")
+    monkeypatch.setattr(verified, "her_verified_facts", lambda: store)
+    passages = ("The Eiffel Tower in Paris opened in 1889.",
+                "In Paris the Eiffel Tower opened to the public in 1889.")
+    material = " ".join(passages)
+
+    class MaterialSource(_Source):
+        async def lookup_material(self, _gateway, _terms, *, claim):
+            return verified.SourceReading.from_material(material, self.url, excerpt=self.evidence)
+
+    adapters = [MaterialSource("https://en.wikipedia.org/wiki/Eiffel_Tower", passages[0]),
+                MaterialSource("https://www.culture.gouv.fr/eiffel", passages[1])]
+    reads = check_asked(CLAIM, timeout_s=5, reach=_engine(adapters, monkeypatch))
+    assert [item.evidence_excerpt for item in reads] == list(passages)
+    stored = store.get(CLAIM)
+    assert stored.status == verified.SINGLE_SOURCE
+    assert {item.source_digest for item in stored.attestations} == {verified.source_text_digest(material)}
+
+
 def test_a_later_independent_contradiction_reaches_the_reply_after_agreement(monkeypatch):
     from core.conversation import what_the_world_says
     from core.epistemics import epistemic_reach

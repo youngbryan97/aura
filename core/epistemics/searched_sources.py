@@ -18,6 +18,8 @@ import urllib.parse
 from collections.abc import AsyncIterator
 from typing import Any
 
+from core.epistemics.what_she_has_verified import SourceReading
+
 logger = logging.getLogger("Aura.Epistemics.Searched")
 
 _EVIDENCE_CHARS = 2000
@@ -133,7 +135,12 @@ class OpenSearch:
         return every
 
     async def readings(self, gateway: Any, terms: list[str], claim: str = "") -> AsyncIterator[tuple[str, str]]:
-        """(evidence, address) for each result worth reading, each publisher once, lazily: the caller stops when settled."""
+        """The passage and address supplied by callers of the original adapter."""
+        async for reading in self.material_readings(gateway, terms, claim):
+            yield reading.excerpt, reading.url
+
+    async def material_readings(self, gateway: Any, terms: list[str], claim: str = "") -> AsyncIterator[SourceReading]:
+        """Record received material and retain the passage relevant to the claim."""
         from core.epistemics.what_she_has_verified import counts, publisher, tier_of
         from core.skills.looking_it_up import _AS_A_BROWSER, _text_of
 
@@ -148,7 +155,7 @@ class OpenSearch:
             text = " ".join(_text_of(page.body_preview or "").split()) if getattr(page, "ok", False) else ""
             if text:
                 read_from.add(who)
-                yield where_it_speaks_of(text, claim), url
+                yield SourceReading.from_material(text, url, excerpt=where_it_speaks_of(text, claim))
 
 
 #: A dictionary's entry for a word, by its address.

@@ -45,9 +45,11 @@ import time
 import urllib.parse
 import uuid
 from collections import deque
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
 
+from core.epistemics.what_she_has_verified import SourceReading
 from core.runtime.errors import record_degradation
 
 logger = logging.getLogger("Aura.Epistemics.Reach")
@@ -309,8 +311,8 @@ class WikipediaSource:
         except (json.JSONDecodeError, IndexError, TypeError):
             return []
 
-    async def _passage(self, gateway: Any, title: str, claim: str) -> str:
-        """The passage of the whole article that speaks of the claim; "" when the article is not read."""
+    async def _passage(self, gateway: Any, title: str, claim: str) -> SourceReading | None:
+        """The passage that speaks of the claim and the identity of its article."""
         from core.epistemics.searched_sources import where_it_speaks_of
 
         page = await gateway.get(f"https://{self.HOST}/w/api.php?action=query&prop=extracts&explaintext=1&format=json"
@@ -318,15 +320,26 @@ class WikipediaSource:
         try:
             text = next(iter(json.loads(page.body_preview or "{}")["query"]["pages"].values())).get("extract", "")
         except (ValueError, KeyError, TypeError, StopIteration):
-            return ""
-        return where_it_speaks_of(" ".join(str(text).split()), claim) if getattr(page, "ok", False) and text else ""
+            return None
+        if not getattr(page, "ok", False) or not text:
+            return None
+        material = " ".join(str(text).split())
+        excerpt = where_it_speaks_of(material, claim)
+        if not excerpt:
+            return None
+        url = f"https://{self.HOST}/wiki/{urllib.parse.quote(str(title).replace(' ', '_'))}"
+        return SourceReading.from_material(material, url, excerpt=excerpt)
 
     async def lookup(self, gateway: Any, terms: list[str], claim: str = "") -> tuple[str, str]:
         """Return (evidence_text, source_url) or ("", "")."""
+        reading = await self.lookup_material(gateway, terms, claim)
+        return (reading.excerpt, reading.url) if reading is not None else ("", "")
+
+    async def lookup_material(self, gateway: Any, terms: list[str], claim: str = "") -> SourceReading | None:
         for title in (await self._titles(gateway, terms, claim))[:2]:
-            passage = await self._passage(gateway, title, claim) if claim else ""
+            passage = await self._passage(gateway, title, claim) if claim else None
             if passage:
-                return passage, f"https://{self.HOST}/wiki/{urllib.parse.quote(str(title).replace(' ', '_'))}"
+                return passage
             summary_url = (
                 f"https://{self.HOST}/api/rest_v1/page/summary/"
                 f"{urllib.parse.quote(str(title).replace(' ', '_'))}"
@@ -346,31 +359,40 @@ class WikipediaSource:
                 )
                 if urllib.parse.urlparse(page_url).hostname != self.HOST:
                     page_url = f"https://{self.HOST}/wiki/{urllib.parse.quote(str(title))}"
-                return extract[:2000], page_url
-        return "", ""
+                return SourceReading.from_material(extract, page_url, excerpt=extract[:2000])
+        return None
 
 
-def _keep_what_a_source_said(verdict: ReachVerdict, material: str) -> None:
+def _keep_what_a_source_said(verdict: ReachVerdict, material_digest: str) -> None:
     """A source's verdict on a checkable claim, kept in her store of what she has verified (L10)."""
     try:
-        from core.epistemics.what_she_has_verified import her_verified_facts, source_text_digest
+        from core.epistemics.what_she_has_verified import her_verified_facts
 
         her_verified_facts().attest(verdict.claim, verdict.source_url, verdict.verdict, verdict.evidence_excerpt,
-                                    source_digest=source_text_digest(material))
+                                    source_digest=material_digest)
     except (ImportError, OSError, RuntimeError, TypeError, ValueError) as exc:
         record_degradation("epistemic_reach", exc, severity="info", action="a source's verdict was not kept")
 
 
-async def _what_it_says(source: Any, gateway: Any, terms: list[str], claim: str = "") -> Any:
-    """Each (evidence, address) a source gives: one lookup, or a search's pages one by one. A source that can
-    search for the claim as written is given it."""
+async def _what_it_says(source: Any, gateway: Any, terms: list[str], claim: str = "") -> AsyncIterator[SourceReading]:
+    """Collect a source's readings through its declared adapter."""
     import inspect
 
     try:
+        if callable(getattr(source, "material_readings", None)):
+            async for reading in source.material_readings(gateway, terms, claim=claim):
+                if reading.excerpt:
+                    yield reading
+            return
+        if callable(getattr(source, "lookup_material", None)):
+            reading = await source.lookup_material(gateway, terms, claim=claim)
+            if reading is not None and reading.excerpt:
+                yield reading
+            return
         if callable(getattr(source, "readings", None)):
             async for evidence, url in source.readings(gateway, terms, claim=claim):
                 if evidence:
-                    yield evidence, url
+                    yield SourceReading.from_material(evidence, url)
             return
         asks_for_it = "claim" in inspect.signature(source.lookup).parameters
         evidence, url = await (source.lookup(gateway, terms, claim=claim) if asks_for_it else source.lookup(gateway, terms))
@@ -381,7 +403,7 @@ async def _what_it_says(source: Any, gateway: Any, terms: list[str], claim: str 
         )
         return
     if evidence:
-        yield evidence, url
+        yield SourceReading.from_material(evidence, url)
 
 
 def _settled(claim: str) -> bool:
@@ -826,12 +848,12 @@ class EpistemicReachEngine:
             reason="no reference source returned evidence",
         )
 
-    def _judged_and_kept(self, claim: str, evidence: str, url: str, fingerprint: str, source: Any) -> ReachVerdict | None:
+    def _judged_and_kept(self, claim: str, reading: SourceReading, fingerprint: str, source: Any) -> ReachVerdict | None:
         """A source's verdict on the claim, kept; None when its text is refused as untrusted."""
         try:
             from core.runtime.injection_defense import classify_untrusted
 
-            injection = classify_untrusted(evidence, source="webpage_text")
+            injection = classify_untrusted(reading.excerpt, source="webpage_text")
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
             record_degradation(
                 "epistemic_reach", exc, severity="warning",
@@ -848,8 +870,8 @@ class EpistemicReachEngine:
             return None
         # Every permitted source is read and kept, not only the first: a claim is held as verified only when
         # independent sources agree (core/epistemics/what_she_has_verified.py, L10).
-        verdict = self.judge(claim, evidence, url, fingerprint=fingerprint)
-        _keep_what_a_source_said(verdict, evidence)
+        verdict = self.judge(claim, reading.excerpt, reading.url, fingerprint=fingerprint)
+        _keep_what_a_source_said(verdict, reading.material_digest)
         return verdict
 
     @staticmethod
@@ -1209,8 +1231,8 @@ async def _readings(reach: EpistemicReachEngine, gateway: Any, claim: str, felt:
     """Each permitted source's verdict on the claim, kept, as it is read."""
     terms = reach._query_terms(claim, felt)
     for source in reach._permitted_sources():
-        async for evidence, url in _what_it_says(source, gateway, terms, claim):
-            verdict = reach._judged_and_kept(claim, evidence, url, fingerprint, source)
+        async for reading in _what_it_says(source, gateway, terms, claim):
+            verdict = reach._judged_and_kept(claim, reading, fingerprint, source)
             if verdict is not None:
                 yield verdict
 

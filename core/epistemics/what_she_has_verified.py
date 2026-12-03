@@ -96,6 +96,19 @@ def source_text_digest(text: str) -> str:
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest() if normalized else ""
 
 
+@dataclass(frozen=True, slots=True)
+class SourceReading:
+    """Material received from a source and the excerpt examined for a claim."""
+
+    excerpt: str
+    url: str
+    material_digest: str
+
+    @classmethod
+    def from_material(cls, material: str, url: str, *, excerpt: str | None = None) -> SourceReading:
+        return cls(material if excerpt is None else excerpt, url, source_text_digest(material))
+
+
 def tier_of(url: str) -> str:
     """What a source is: reference, official, primary, news, statement, preprint, blog_forum_social, or unranked.
 

@@ -90,6 +90,38 @@ class _AllowlistGateway:
         return SimpleNamespace(ok=body is not None, body_preview=body or "", status=200 if body else 404)
 
 
+def test_claim_readers_identify_retrieved_material_before_selecting_passage():
+    import json
+
+    from core.epistemics.epistemic_reach import WikipediaSource
+    from core.epistemics.searched_sources import OpenSearch
+    from core.epistemics.what_she_has_verified import source_text_digest
+
+    address = "https://www.britannica.com/topic/Eiffel-Tower"
+    material = f"An account of the exposition. {CLAIM} Two people kept diaries. The diaries are now archived."
+    gateway = _AllowlistGateway(
+        {"en.wikipedia.org", "html.duckduckgo.com", "www.britannica.com"},
+        {
+            "action=opensearch": json.dumps(["q", ["Eiffel Tower"], [], []]),
+            "prop=extracts": json.dumps({"query": {"pages": {"1": {"extract": material}}}}),
+            "html.duckduckgo.com": f'<a class="result__a" href="{address}">Eiffel Tower</a>',
+            "britannica.com/topic": f"<html><body><p>{material}</p></body></html>",
+        },
+    )
+
+    async def read():
+        wiki = await WikipediaSource().lookup_material(gateway, ["Eiffel", "Tower"], CLAIM)
+        web = [reading async for reading in OpenSearch().material_readings(gateway, ["Eiffel", "Tower"], CLAIM)]
+        return wiki, web
+
+    wiki, web = asyncio.run(read())
+
+    assert wiki is not None and len(web) == 1
+    for reading in (wiki, *web):
+        assert CLAIM in reading.excerpt and reading.excerpt != material
+        assert reading.material_digest == source_text_digest(material)
+
+
 def test_a_reputable_site_on_the_allowlist_is_a_second_publisher_and_a_claim_is_verified():
     import json
 
