@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from core.agency import her_own_time, what_she_could_do
-from core.agency.her_inquiries import Answered, NotNowError, Question
+from core.agency.her_inquiries import AnswerEvidence, Answered, NotNowError, Question, Reading
 from core.agency.her_own_time import HerOwnTime
 from core.agency.what_she_does_next import REST, CameOf, Option, WhatSheDoesNext
 
@@ -276,7 +276,7 @@ def test_a_thing_she_wants_is_looked_into_and_only_what_she_had_not_read_counts(
 
     monkeypatch.setattr(what_she_wants, "get_what_she_wants", lambda: Record())
     hers = _hers(tmp_path)
-    stands = iter(["answered", "partly", "open", None])
+    stands = iter(["answered", "open", "open", None])
 
     async def looks(inquiry, seen):
         assert inquiry.about == "limpets"
@@ -284,17 +284,19 @@ def test_a_thing_she_wants_is_looked_into_and_only_what_she_had_not_read_counts(
         if stood is None:
             raise NotNowError("its lane is held")
         question = Question("Where do limpets go?", "limpets homing", stood, "They home." if stood != "open" else "", "they home", "https://a.example" if stood != "open" else "")
+        if stood == "answered":
+            question.evidence = AnswerEvidence(question.question, question.answer, (Reading(question.where, "checked"),))
         inquiry.questions.append(question)
         seen(["https://a.example", "https://b.example"])
         return Answered(question, ("https://a.example", "https://b.example"))
 
     (option,) = what_she_could_do.things_to_find_out(hers, looks)
     first, second, third, fourth = (asyncio.run(option.does()) for _ in range(4))
-    assert (first.got, second.got, third.got) == (1.0, 0.5, 0.0) and fourth.put_down
-    assert went == ["subject:limpets"] * 3 and failed == ["subject:limpets"], "what her model was away for is no failure of hers"
-    assert [f["where"] for f in hers.found] == ["https://a.example"] * 2 and hers.found[0]["about"] == "Where do limpets go?"
+    assert (first.got, second.got, third.got) == (1.0, 0.0, 0.0) and fourth.put_down
+    assert went == ["subject:limpets"] * 3 and failed == ["subject:limpets"] * 2, "a deferred pass is not a failed pass"
+    assert [f["where"] for f in hers.found] == ["https://a.example"] and hers.found[0]["about"] == "Where do limpets go?"
     (again,) = what_she_could_do.things_to_find_out(hers, looks)
-    assert option.known["new"] == 0.25 and option.known["answered"] == 0.0 and again.known["answered"] == 0.5
+    assert option.known["new"] == 0.25 and option.known["answered"] == 0.0 and again.known["answered"] == 1 / 3
 
 
 def test_what_somebody_asked_and_did_not_get_is_gone_on_with(tmp_path, monkeypatch):
@@ -423,6 +425,7 @@ def test_a_goal_is_done_by_what_it_asks_for(tmp_path, monkeypatch):
             inquiry.questions += [Question("Which code was first?", "first quantum code"), Question("What did it correct?", "Shor code corrects")]
         question = inquiry.next()
         question.stands, question.answer, question.where = "answered", "Shor's code, 1995.", "https://example.org/qec"
+        question.evidence = AnswerEvidence(question.question, question.answer, (Reading(question.where, "checked"),))
         return Answered(question, ("https://example.org/qec",))
 
     async def asks(goal):

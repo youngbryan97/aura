@@ -9597,8 +9597,11 @@ needs her 27B free (her app down, or her app's own influence trials).
     The developmental growth phase publishes the reservoir's observed score. The governed evolution route requires
     measured development above its threshold and the existing background admission. The evolution phase no longer
     submits model-written impulses. Own-time curiosity options come from the wants ledger and enter the ordinary
-    scheduler. The inquiry reader still needs independent question and answer grounding.
-    A partial inquiry stays partial after its last retry. Repeating the same reading earns no additional progress.
+    scheduler. Own-time inquiries now search the objective as given and keep the addresses and material digests
+    of the pages they read. A reading alone carries no completion credit. Exact computations and independently
+    corroborated claims can answer the same written proposition, with the deciding receipts retained. Historical
+    model-selected questions stay in the research record. Open questions still need a native way to derive the
+    evidence that would answer them and to form follow-up questions from it.
     The own-time scheduler counts newly observed progress from source-work receipts. Older prose-only entries and
     a terminal work state alone supply no progress measurement.
     Screen action deliberation submits the available acts and their predictive and observed evidence to the

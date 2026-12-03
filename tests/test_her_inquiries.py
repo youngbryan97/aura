@@ -1,27 +1,30 @@
-"""What she finds out on her own is a list of questions, each answered by the words of a page or let go (core/agency/her_inquiries.py)."""
+"""An own-time inquiry keeps readings and only credits an independent result."""
 from __future__ import annotations
 
 import asyncio
 
+import pytest
+
 from core.agency.her_inquiries import (
     LET_GO_AFTER,
+    AnswerEvidence,
     Inquiry,
+    NotNowError,
     Page,
     Question,
-    Says,
-    ToAsk,
-    ToFindOut,
+    Reading,
     look_into_one,
 )
 from core.agency.her_own_time import HerOwnTime
 from core.agency.what_she_does_next import WhatSheDoesNext
 
+QUESTION = "Where does a limpet go at low tide?"
 HOMING = Page("https://a.example/limpets", "Limpets", "Each limpet returns to its own scar on the rock before low tide.")
 PRICES = Page("https://b.example/prices", "Seafood prices", "Limpets sell for nine euros a kilo.")
+CHECKED = AnswerEvidence(QUESTION, "Back to its own scar.", (Reading(HOMING.url, "material-digest", HOMING.text),))
 
 
 def _of(*given):
-    """Pages found for any words; a page is opened when it is come to."""
     opened = []
 
     async def pages(words):
@@ -34,96 +37,116 @@ def _of(*given):
     return pages, opened
 
 
-def _model(*questions, says):
-    asked = []
+def _pass(inquiry, pages, proof=None):
+    async def resolve(question):
+        return proof
 
-    async def ask(prompt, shape, _room):
-        asked.append(prompt)
-        if shape is ToFindOut:
-            return ToFindOut(questions=list(questions))
-        return next(answer for url, answer in says.items() if url in prompt)
-
-    return ask, asked
-
-
-def _pass(inquiry, ask, pages):
     seen = []
-    return asyncio.run(look_into_one(inquiry, ask=ask, pages=pages, seen=seen.extend)), seen
+    return asyncio.run(look_into_one(inquiry, resolve=resolve, pages=pages, seen=seen.extend)), seen
 
 
-ASKED = (ToAsk(question="Where does a limpet go at low tide?", search="limpet homing low tide"), ToAsk(question="How long do limpets live?", search="limpet lifespan"))
+def test_reading_related_or_unrelated_passages_does_not_close_a_question():
+    inquiry = Inquiry(QUESTION)
+    pages, opened = _of(PRICES, HOMING)
+
+    one, seen = _pass(inquiry, pages)
+
+    assert one.got == 0.0 and not inquiry.is_done
+    assert opened == [(QUESTION, PRICES.url), (QUESTION, HOMING.url)]
+    assert seen == [PRICES.url, HOMING.url]
+    assert set(one.question.readings) == {PRICES.url, HOMING.url}
+    assert all(one.question.readings.values())
+    assert inquiry.known() == []
 
 
-def test_a_thing_wanted_becomes_questions_and_the_first_is_answered_in_a_pages_own_words():
-    """LIVE 25 November 2026 what she wanted to find out more of was searched by its name, and came to nothing."""
-    inquiry = Inquiry("limpets")
-    ask, _asked = _model(*ASKED, says={PRICES.url: Says(answers="no"), HOMING.url: Says(answers="yes", answer="Back to its own scar.", quote="returns to its own scar on the rock")})
-    pages, opened = _of(PRICES, HOMING, Page("https://c.example", "More", "x"))
-    one, seen = _pass(inquiry, ask, pages)
-    assert one.got == 1.0 and one.question.stands == "answered" and one.question.where == HOMING.url
-    assert [words for words, _url in opened] == ["limpet homing low tide"] * 2, "what was searched is the question's words, and what answered it ended the pass"
-    assert seen == [PRICES.url, HOMING.url] and inquiry.met == 0.5 and not inquiry.is_done
-    assert inquiry.next().question == "How long do limpets live?"
+def test_checked_answer_keeps_the_deciding_evidence_and_needs_no_new_fetch():
+    inquiry = Inquiry(QUESTION)
+    pages, opened = _of(HOMING)
 
+    one, seen = _pass(inquiry, pages, CHECKED)
 
-def test_an_answer_whose_words_are_not_on_the_page_is_no_answer():
-    inquiry = Inquiry("limpets", [Question("Where does a limpet go?", "limpet homing")])
-    ask, _ = _model(says={HOMING.url: Says(answers="yes", answer="To the sea.", quote="limpets swim out to sea at night")})
-    one, _seen = _pass(inquiry, ask, _of(HOMING)[0])
-    assert one.got == 0.0 and one.question.answer == "" and one.question.stands == "open"
-
-
-def test_a_question_nothing_answers_is_let_go_and_what_is_asked_next_knows_it():
-    inquiry = Inquiry("limpets", [Question("What do limpets dream of?", "limpet dreams")])
-    ask, asked = _model(*ASKED, says={PRICES.url: Says(answers="no")})
-    for _ in range(LET_GO_AFTER):
-        _pass(inquiry, ask, _of(PRICES)[0])
-    assert inquiry.questions[0].stands == "let go" and not inquiry.is_done
-    _pass(inquiry, ask, _of(PRICES)[0])
-    wrote = next(prompt for prompt in asked if "found out next" in prompt)
-    assert "What do limpets dream of?" in wrote and [q.question for q in inquiry.questions[1:]] == [q.question for q in ASKED]
-
-
-def test_what_is_asked_next_is_written_from_what_was_found_out_and_nothing_is_asked_twice():
-    inquiry = Inquiry("limpets", [Question(ASKED[0].question.upper(), "x", "answered", "Back to its own scar.", "own scar", HOMING.url)])
-    assert inquiry.is_done and inquiry.met == 1.0
-    ask, asked = _model(*ASKED, says={PRICES.url: Says(answers="no")})
-    _pass(inquiry, ask, _of(PRICES)[0])
-    assert "Back to its own scar." in asked[0]
-    assert [q.question for q in inquiry.questions[1:]] == [ASKED[1].question] and not inquiry.is_done
-
-
-def test_part_of_an_answer_stays_partial_when_retries_end():
-    inquiry = Inquiry("limpets", [Question("Where and how far does a limpet go?", "limpet homing range")])
-    ask, _ = _model(says={HOMING.url: Says(answers="partly", answer="It returns to its own scar.",
-                                         quote="returns to its own scar")})
-    first, _ = _pass(inquiry, ask, _of(HOMING)[0])
-    assert first.got == 0.5 and inquiry.next() is inquiry.questions[0]
-    second, _ = _pass(inquiry, ask, _of(HOMING)[0])
-    assert second.got == 0.0 and inquiry.next() is None
-    assert not inquiry.is_done and inquiry.met == 0.5
-    assert inquiry.known() == ["Where and how far does a limpet go? Partial answer. It returns to its own scar."]
+    assert one.got == 1.0 and inquiry.is_done
+    assert one.question.where == HOMING.url
+    assert seen == opened == []
+    assert inquiry.known() == [f"{QUESTION} {CHECKED.answer}"]
     restored = Inquiry.of(inquiry.kept())
-    assert restored is not None and restored.next() is None
-    assert restored.met == 0.5 and not restored.is_done
+    assert restored.is_done
+    assert restored.questions[0].evidence == CHECKED
 
 
-def test_a_mixed_inquiry_cannot_complete_from_one_answer_and_one_exhausted_question():
-    inquiry = Inquiry("limpets", [
-        Question("Where does one go?", "homing", "answered", "Its scar."),
-        Question("How far does it go?", "range", "let go", tries=LET_GO_AFTER),
-    ])
-    assert inquiry.next() is None
-    assert inquiry.met == 0.5 and not inquiry.is_done
+def test_a_result_for_a_different_question_cannot_close_this_one():
+    inquiry = Inquiry("How long does a limpet live?")
+
+    one, _ = _pass(inquiry, _of(HOMING)[0], CHECKED)
+
+    assert one.got == 0.0 and not inquiry.is_done
 
 
-def test_a_page_that_cannot_be_read_is_passed_over_and_one_with_nothing_to_ask_comes_to_nothing():
-    inquiry = Inquiry("limpets", [Question("How long?", "limpet lifespan")])
-    ask, _ = _model(says={HOMING.url: Says(answers="yes", answer="Years.", quote="limpet returns")})
-    one, seen = _pass(inquiry, ask, _of(None, HOMING)[0])
-    assert one.got == 1.0 and seen == [HOMING.url]
-    empty, _asked = _model(says={})
-    assert _pass(Inquiry("nothing"), empty, _of()[0])[0] is None
+def test_legacy_model_selected_questions_are_kept_without_completion_credit():
+    old = {"about": QUESTION, "questions": [{"question": "What is the price?", "search": "limpet prices",
+                                            "stands": "answered", "answer": "Nine euros.", "where": PRICES.url}]}
+    inquiry = Inquiry.of(old)
+
+    assert inquiry.previous_questions == old["questions"]
+    assert not inquiry.is_done and inquiry.met == 0.0 and not inquiry.known()
+    one, _ = _pass(inquiry, _of()[0], CHECKED)
+    assert one.question.question == QUESTION and inquiry.is_done
+
+
+def test_stale_evidence_reopens_the_exact_question():
+    stale = AnswerEvidence(QUESTION, CHECKED.answer, CHECKED.readings, "2000-01-01")
+    inquiry = Inquiry(QUESTION, [Question(QUESTION, QUESTION, "answered", tries=LET_GO_AFTER, evidence=stale)])
+
+    assert not inquiry.is_done and inquiry.next() is inquiry.questions[0]
+    one, _ = _pass(inquiry, _of(HOMING)[0])
+    assert one.question.tries == 1 and one.question.stands == "open" and not inquiry.is_done
+
+
+def test_unreadable_pages_do_not_consume_an_attempt():
+    inquiry = Inquiry(QUESTION)
+
+    with pytest.raises(NotNowError):
+        _pass(inquiry, _of(None)[0])
+    assert inquiry.next().tries == 0
+
+    for _ in range(LET_GO_AFTER):
+        _pass(inquiry, _of(None, HOMING)[0])
+    assert inquiry.next() is None and not inquiry.is_done
+
+
+def test_live_own_time_wires_exact_computation_without_source_search(monkeypatch, tmp_path):
+    from core.epistemics import what_she_has_verified
+    from interface.routes import her_own_time as route
+
+    async def no_search(_query):
+        raise AssertionError("an exact computation needs no search")
+
+    monkeypatch.setattr(route, "_pages", no_search)
+    monkeypatch.setattr(what_she_has_verified, "_STORE", what_she_has_verified.VerifiedFacts(tmp_path / "verified.json"))
+    inquiry = Inquiry("17 * 23 + 4 = 365")
+    one = asyncio.run(route._looks(inquiry, lambda _pages: None))
+
+    assert one.got == 1.0 and inquiry.is_done
+    assert "does not hold" in one.question.answer and "395" in one.question.answer
+    assert one.question.evidence.readings[0].address == "program:arithmetic"
+
+
+def test_live_own_time_retains_the_independent_sources_for_the_exact_claim(monkeypatch, tmp_path):
+    from core.epistemics import what_she_has_verified as verified
+    from interface.routes import her_own_time as route
+
+    claim = "The first Earth satellite was Sputnik 1."
+    store = verified.VerifiedFacts(tmp_path / "verified.json")
+    a, b = "https://nasa.gov/sputnik", "https://www.britannica.com/topic/Sputnik"
+    monkeypatch.setattr(verified, "_STORE", store)
+    store.attest(claim, a, verified.SUPPORTED, "Sputnik 1 was the first Earth satellite.", source_digest="a")
+    assert route._checked_answer(claim) is None
+    store.attest(claim, b, verified.SUPPORTED, "The first artificial satellite, Sputnik 1.", source_digest="b")
+
+    receipt = route._checked_answer(claim)
+    assert receipt is not None
+    assert {r.address for r in receipt.readings} == {a, b}
+    assert route._checked_answer(claim.removesuffix(".") + "?") is None
 
 
 def test_what_she_is_finding_out_is_kept_when_she_is_closed(tmp_path, monkeypatch):
@@ -135,7 +158,8 @@ def test_what_she_is_finding_out_is_kept_when_she_is_closed(tmp_path, monkeypatc
     hers = HerOwnTime(WhatSheDoesNext(tmp_path / "chooser.json"), tmp_path / "hers.json")
     monkeypatch.setattr(hers.chooser, "keep", lambda: None)
     inquiry = hers.inquiry("want:limpets", "limpets")
-    inquiry.questions.append(Question("Where do they go?", "x", "answered", "Home.", "home", HOMING.url, 1))
+    inquiry.questions.append(Question(QUESTION, "limpet homing", "answered", CHECKED.answer,
+                                       HOMING.text, HOMING.url, 1, evidence=CHECKED))
     asyncio.run(hers.keep())
     again = HerOwnTime(WhatSheDoesNext(tmp_path / "chooser.json"), tmp_path / "hers.json")
     again._load()

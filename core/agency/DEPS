@@ -31,6 +31,7 @@ include_rules = [
     "+core.continuity",
     "+core.conversation",
     "+core.event_bus",
+    "+core.epistemics.what_she_has_verified",
     "+core.exceptions",
     "+core.executive",
     "+core.goals",

@@ -173,8 +173,7 @@ def _how_much_holds(request: Any) -> float | None:
 
 
 async def _look_into(hers: HerOwnTime, looks: LooksInto, of: str, about: str) -> tuple[CameOf, Inquiry]:
-    """One pass at finding something out: its next question, taken to the pages it finds. What it came to is whether one of them
-    answers it, in its own words, and a little for what she had not read before."""
+    """Track reading progress and credit only what an independent check resolved."""
     inquiry = hers.inquiry(of, about)
     new: list[str] = []
     try:
@@ -182,14 +181,15 @@ async def _look_into(hers: HerOwnTime, looks: LooksInto, of: str, about: str) ->
     except NotNowError as away:
         return CameOf(put_down=True, what=f"it could not be gone on with now: {away}"), inquiry
     if one is None:
-        return CameOf(got=0.0, what=f"there was nothing to ask about {about}"), inquiry
+        return CameOf(got=0.0, what=f"there was no open question about {about}"), inquiry
     question = one.question
-    if question.answer and one.got > 0.0:
-        answer = question.answer if question.stands == "answered" else f"Partial answer. {question.answer}"
-        hers.finds(question.question, answer, question.where)
-    unread = 0.1 * len(new) / len(one.read) if one.read else 0.0
-    came = f"asked “{_short(question.question)}”, and {'it is answered' if question.stands == 'answered' else 'it is answered in part' if question.answer else 'nothing read answers it'}"
-    return CameOf(got=min(1.0, max(one.got, unread)), what=f"{came}; {len(one.read)} pages read"), inquiry
+    evidence = question.evidence
+    if evidence is not None and question.verified and one.got > 0.0:
+        hers.finds(question.question, evidence.answer, ", ".join(r.address for r in evidence.readings),
+                   outcome={"inquiry_evidence": dataclasses.asdict(evidence)})
+    result = "it is answered" if question.credit else "it remains unresolved"
+    return CameOf(got=one.got, what=f"asked “{_short(question.question)}”, and {result}; {len(one.read)} pages read, {len(new)} new"), inquiry
+
 
 
 def things_to_find_out(hers: HerOwnTime, looks: LooksInto) -> list[Option]:
@@ -227,7 +227,11 @@ def things_to_tell(hers: HerOwnTime, tell: Callable[[dict[str, Any]], Awaitable[
     """What she found on her own that nobody has been told, told to whoever is here. ``here`` is how near somebody is to
     talking with her, 0 to 1."""
     out = []
-    for find in reversed(hers.found[-OF_A_SORT:]):
+    today = time.strftime("%Y-%m-%d")
+    for find in reversed(hers.found):
+        dated = ((find.get("outcome") or {}).get("inquiry_evidence") or {}).get("valid_on")
+        if dated and dated != today:
+            continue
 
         async def does(find: dict[str, Any] = find) -> CameOf:
             said = await tell(find)
@@ -242,6 +246,8 @@ def things_to_tell(hers: HerOwnTime, tell: Callable[[dict[str, Any]], Awaitable[
         out.append(Option(f"tell:{find['about']}", "tell", said, _short(find["what"], 160),
                           known={"here": here(), "fresh": math.exp(-age / 21600.0), "moved": float(find.get("moved") or 0.0)},
                           drives={"social": _asking("social")}, cost_s=30.0, does=does))
+        if len(out) >= OF_A_SORT:
+            break
     return out
 
 
@@ -530,7 +536,14 @@ async def _is_so_far(goal_id: str, inquiry: Inquiry) -> None:
         return
     told = " ".join(inquiry.known())
     await engine.update_goal_status(goal_id, status="completed" if inquiry.is_done else "in_progress", summary=_short(told, 600),
-                                    progress=round(inquiry.met, 3), evidence=[q.where for q in inquiry.questions if q.where][:12])
+                                    progress=round(inquiry.met, 3), evidence=_inquiry_addresses(inquiry)[:12])
+
+
+def _inquiry_addresses(inquiry: Inquiry) -> list[str]:
+    return list(dict.fromkeys(
+        reading.address for question in inquiry.questions if question.verified and question.evidence is not None
+        for reading in question.evidence.readings
+    ))
 
 
 async def goals_of_hers(hers: HerOwnTime, asks: Asks, looks: LooksInto,
@@ -565,10 +578,10 @@ def doers_of_her_objectives(hers: HerOwnTime, looks: LooksInto, make: Callable[[
 
     async def find_out(key: str, what: str, given: list[str]) -> tuple[str, CameOf]:
         key = key or objectives.key_of_an_inquiry(what)
-        before = {q.question for q in hers.inquiry(key, what).questions if q.answer}
+        before = set(hers.inquiry(key, what).known())
         came, inquiry = await _look_into(hers, looks, key, what)
         # What was found, and not only that something was: what her reader holds against what she said would end it.
-        found = [f"{q.question} {q.answer}" for q in inquiry.questions if q.answer and q.question not in before]
+        found = [answer for answer in inquiry.known() if answer not in before]
         return key, dataclasses.replace(came, what=came.what + (": " + _short(" ".join(found), 600) if found else ""))
 
     async def made(key: str, what: str, given: list[str]) -> tuple[str, CameOf]:
@@ -621,7 +634,7 @@ def doers_of_her_objectives(hers: HerOwnTime, looks: LooksInto, make: Callable[[
         if kind == "find_out":
             inquiry = hers.inquiries.get(key)
             if inquiry is not None and inquiry.is_done:
-                return objectives.DONE, "; ".join(dict.fromkeys(q.where for q in inquiry.questions if q.where))[:600]
+                return objectives.DONE, "; ".join(_inquiry_addresses(inquiry))[:600]
             return objectives.GOING, ""
         if kind == "make":
             request = get_requests_of_her().get(key)

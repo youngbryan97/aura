@@ -1,14 +1,7 @@
-"""Looking into something of her own: the questions it comes to, taken one at a time, and whether what she read answers them.
+"""Bounded autonomous inquiries with independently checked answers.
 
-A want was looked into by searching its name. LIVE 25 November 2026, 02:06, what she wanted to find out more of was "chatting":
-the word was searched, every page that came back was one she had read, and the act came to nothing, as the one before it had.
-A goal was looked into by searching its whole sentence, and was called done when any page came back.
-
-What there is to find out is a list of questions, each with the words to search for it. Her model writes them, from what it is
-about, what she has found out of it already and what she asked and got no answer to. A pass takes the first that is open,
-reads the pages it finds, and an answer stands only where the words that give it are on the page. A question nothing answered
-twice is let go. What has been asked and answered is kept, so the next pass goes on from there; where all of it has been, what
-is asked next is asked knowing the answers.
+The caller supplies the subject. A retrieval pass keeps its source readings.
+Only a witness tied to the exact question can advance it to answered.
 """
 from __future__ import annotations
 
@@ -16,18 +9,16 @@ import logging
 import time
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import InitVar, asdict, dataclass, field
-from typing import Any, Literal
+from typing import Any
 
-from pydantic import BaseModel, Field
-
-__all__ = ["Answered", "Inquiry", "LET_GO_AFTER", "NotNowError", "Page", "Pages", "Question", "look_into_one", "page_from_her_library"]
+__all__ = ["AnswerEvidence", "Answered", "Inquiry", "LET_GO_AFTER", "NotNowError", "Page", "Pages",
+           "Question", "Reading", "look_into_one", "page_from_her_library"]
 
 logger = logging.getLogger("Aura.HerInquiries")
 
 #: How often a question is taken up before it is let go, and how many inquiries are kept.
 LET_GO_AFTER, KEPT = 2, 64
-#: How many pages one question is read for, how much of each, and how much of what is known is given to write the next from.
-PAGES, PAGE_ROOM, KNOWN_ROOM = 4, 9000, 2400
+PAGES, PAGE_ROOM = 4, 9000
 
 ANSWERED, PARTLY, OPEN, LET_GO = "answered", "partly", "open", "let go"
 
@@ -36,19 +27,32 @@ class NotNowError(RuntimeError):
     """What a pass needs is held for something else: it is put down, and says nothing of what it was about."""
 
 
-class ToAsk(BaseModel):
-    question: str = Field(description="one thing that is not known here and that a page could say, as a question that makes sense read alone")
-    search: str = Field(description="the words to search for it")
+@dataclass(frozen=True, slots=True)
+class Reading:
+    address: str
+    digest: str
+    excerpt: str = ""
+    read_on: str = ""
 
 
-class ToFindOut(BaseModel):
-    questions: list[ToAsk] = Field(default_factory=list, description="what would have to be found out, the first of it first")
+@dataclass(frozen=True, slots=True)
+class AnswerEvidence:
+    """An answer and the readings that establish it for one exact question."""
 
+    question: str
+    answer: str
+    readings: tuple[Reading, ...]
+    valid_on: str = ""
 
-class Says(BaseModel):
-    answers: Literal["yes", "partly", "no"]
-    answer: str = Field("", description="what the page says to the question, in a sentence or two")
-    quote: str = Field("", description="the words on the page that say it, copied exactly; empty where it does not")
+    def matches(self, question: str) -> bool:
+        return (self.question == question and bool(self.answer.strip()) and bool(self.readings)
+                and all(r.address and r.digest for r in self.readings)
+                and (not self.valid_on or self.valid_on == time.strftime("%Y-%m-%d")))
+
+    @staticmethod
+    def of(kept: dict[str, Any]) -> AnswerEvidence:
+        return AnswerEvidence(kept["question"], kept["answer"], tuple(Reading(**r) for r in kept["readings"]),
+                              kept.get("valid_on", ""))
 
 
 @dataclass(frozen=True)
@@ -58,9 +62,8 @@ class Page:
     text: str
 
 
-#: Pages found for some words, one read at a time; and her model, asked for data of a shape.
 Pages = Callable[[str], Awaitable[Sequence[Callable[[], Awaitable[Page | None]]]]]
-Ask = Callable[[str, type[BaseModel], int], Awaitable[BaseModel | None]]
+Resolve = Callable[[str], Awaitable[AnswerEvidence | None]]
 
 
 @dataclass
@@ -72,14 +75,28 @@ class Question:
     quote: str = ""
     where: str = ""
     tries: int = 0
+    evidence: AnswerEvidence | None = None
+    readings: dict[str, str] = field(default_factory=dict)
+
+    @staticmethod
+    def of(kept: dict[str, Any]) -> Question:
+        body = dict(kept)
+        if body.get("evidence") is not None:
+            body["evidence"] = AnswerEvidence.of(body["evidence"])
+        return Question(**body)
+
+    @property
+    def verified(self) -> bool:
+        return self.evidence is not None and self.evidence.matches(self.question)
 
     @property
     def can_retry(self) -> bool:
-        return self.stands in (OPEN, PARTLY) and self.tries < LET_GO_AFTER
+        return (self.stands == ANSWERED and not self.verified
+                or self.stands in (OPEN, PARTLY) and self.tries < LET_GO_AFTER)
 
     @property
     def credit(self) -> float:
-        return 1.0 if self.stands == ANSWERED else 0.5 if self.stands == PARTLY else 0.0
+        return 1.0 if self.stands == ANSWERED and self.verified else 0.0
 
 
 @dataclass(frozen=True)
@@ -102,12 +119,19 @@ class Inquiry:
     about: str
     questions: list[Question] = field(default_factory=list)
     changed_at: float = 0.0
+    previous_questions: list[dict[str, Any]] = field(default_factory=list)
 
     @staticmethod
     def of(kept: Any) -> "Inquiry | None":
         try:
             held = dict(kept)
-            return Inquiry(str(held["about"]), [Question(**q) for q in held.get("questions") or ()], float(held.get("changed_at") or 0.0))
+            questions = list(held.get("questions") or ())
+            previous = held.get("previous_questions")
+            # Old question selection and credit came from model output. Keep the record as research history.
+            if previous is None:
+                previous, questions = questions, []
+            return Inquiry(str(held["about"]), [Question.of(q) for q in questions],
+                           float(held.get("changed_at") or 0.0), list(previous))
         # not a failure: what cannot be read as an inquiry of this shape is begun again when it is next taken up.
         except (KeyError, TypeError, ValueError):
             return None
@@ -122,7 +146,7 @@ class Inquiry:
     @property
     def is_done(self) -> bool:
         """Every question it came to has an answer."""
-        return bool(self.questions) and all(q.stands == ANSWERED for q in self.questions)
+        return bool(self.questions) and all(q.credit == 1.0 for q in self.questions)
 
     @property
     def met(self) -> float:
@@ -130,23 +154,7 @@ class Inquiry:
         return sum(q.credit for q in self.questions) / len(self.questions) if self.questions else 0.0
 
     def known(self) -> list[str]:
-        return [f"{q.question} {'Partial answer. ' if q.stands == PARTLY else ''}{q.answer}"
-                for q in self.questions if q.answer]
-
-    async def ask_what_next(self, ask: Ask) -> bool:
-        """What there is to find out, written from what has been; whether there is anything."""
-        unanswered = [q.question for q in self.questions if q.stands == LET_GO]
-        told = "\n".join(f"- {line}" for line in self.known())[-KNOWN_ROOM:]
-        given = [f"What it is about: {self.about}", f"Found out already:\n{told}" if told else "",
-                 "Asked, and answered nowhere that was read:\n" + "\n".join(f"- {q}" for q in unanswered[-6:]) if unanswered else ""]
-        read = await ask("\n\n".join(part for part in given if part) + "\n\nWhat would have to be found out next?", ToFindOut, 600)
-        if not isinstance(read, ToFindOut):
-            return False
-        asked = {_plain(q.question) for q in self.questions}
-        new = [Question(q.question.strip(), (q.search or q.question).strip()) for q in read.questions if q.question.strip() and _plain(q.question) not in asked]
-        self.questions += new
-        self.changed_at = time.time()
-        return bool(new)
+        return [f"{q.question} {q.evidence.answer}" for q in self.questions if q.credit and q.evidence is not None]
 
 
 async def page_from_her_library(doc_id: int, title: str) -> Page | None:
@@ -162,43 +170,43 @@ async def page_from_her_library(doc_id: int, title: str) -> Page | None:
     return Page(f"her library, document {doc_id}", title, text) if text.strip() else None
 
 
-def _plain(words: str) -> str:
-    return " ".join(str(words).casefold().split())
+async def look_into_one(inquiry: Inquiry, *, resolve: Resolve, pages: Pages,
+                        seen: Callable[[Iterable[str]], Any]) -> Answered | None:
+    """Resolve the caller's question, or retain reads that may support a later check."""
+    from core.epistemics.what_she_has_verified import source_text_digest
 
-
-async def look_into_one(inquiry: Inquiry, *, ask: Ask, pages: Pages, seen: Callable[[Iterable[str]], Any]) -> Answered | None:
-    """One pass: the next question, taken to the pages it finds. None where there is nothing to ask of it."""
-    from core.understanding.carriers.finding import quoted_in
-
+    if not inquiry.questions and inquiry.about.strip():
+        question = inquiry.about.strip()
+        inquiry.questions.append(Question(question, question))
     question = inquiry.next()
-    if question is None and await inquiry.ask_what_next(ask):
-        question = inquiry.next()
     if question is None:
         return None
     credit_before = question.credit
-    question.tries += 1
-    inquiry.changed_at = time.time()
+    evidence = await resolve(question.question)
     read: list[str] = []
-    best: tuple[int, Says, Page] | None = None
-    for open_page in list(await pages(question.search))[:PAGES]:
-        page = await open_page()
-        if page is None or not page.text.strip():
-            continue
-        read.append(page.url)
-        said = await ask(f"A question: {question.question}\n\nA page, {page.url}\nTitle: {page.title}\nText:\n{page.text[:PAGE_ROOM]}\n\nWhat does the page say to the question?", Says, 400)
-        if not isinstance(said, Says) or said.answers == "no" or not quoted_in(said.quote, f"{page.title}\n{page.text}"):
-            continue
-        rank = 2 if said.answers == "yes" else 1
-        if best is None or rank > best[0]:
-            best = (rank, said, page)
-        if rank == 2:
-            break
+    if evidence is not None and evidence.matches(question.question):
+        question.stands = ANSWERED
+        question.evidence = evidence
+        question.answer = evidence.answer
+        question.quote = evidence.readings[0].excerpt
+        question.where = evidence.readings[0].address
+    else:
+        found = list(await pages(question.search))[:PAGES]
+        for open_page in found:
+            page = await open_page()
+            if page is not None and (digest := source_text_digest(page.text)):
+                question.readings[page.url] = digest
+                read.append(page.url)
+        if found and not read:
+            raise NotNowError("the pages found for the question could not be read")
+        if question.stands == ANSWERED:
+            question.stands, question.tries = OPEN, 0
+            question.evidence = None
+            question.answer = question.quote = question.where = ""
+        question.tries += 1
+        if question.tries >= LET_GO_AFTER:
+            question.stands = LET_GO
     seen(read)
-    if best is not None:
-        rank, said, page = best
-        question.stands = ANSWERED if rank == 2 else PARTLY
-        question.answer, question.quote, question.where = said.answer.strip()[:600], said.quote.strip()[:400], page.url
-    if question.stands == OPEN and not question.can_retry:
-        question.stands = LET_GO
-    logger.info("She asked %r: %s, from %d pages%s", question.question[:160], question.stands, len(read), f" ({question.where[:120]})" if question.where else "")
+    inquiry.changed_at = time.time()
+    logger.info("She asked %r: %s, from %d pages", question.question[:160], question.stands, len(read))
     return Answered(question, tuple(read), credit_before)

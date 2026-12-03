@@ -11,7 +11,7 @@ import logging
 import math
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
@@ -19,6 +19,10 @@ from fastapi.responses import JSONResponse
 from core.runtime.errors import record_degradation
 from core.runtime.wall_clock import monotonic_time
 from interface.auth import _require_internal
+
+if TYPE_CHECKING:
+    from core.agency.her_inquiries import AnswerEvidence
+
 
 logger = logging.getLogger("Aura.HerOwnTime")
 router = APIRouter(tags=["her own time"])
@@ -144,10 +148,12 @@ async def _search(words: str) -> dict[str, Any]:
 
 async def _pages(words: str) -> list[Any]:
     """The pages her search finds for some words, each read when it is come to."""
-    from core.agency.her_inquiries import Page, page_from_her_library
+    from core.agency.her_inquiries import NotNowError, Page, page_from_her_library
     from core.understanding.carriers.finding import page_at
 
     result = await _search(words)
+    if result.get("ok") is not True:
+        raise NotNowError("the source search did not complete")
     held = next((result[name] for name in ("citations", "results", "sources") if isinstance(result.get(name), list) and result[name]), [])
     found = list(dict.fromkeys(str(c.get("url") or "") for c in held if isinstance(c, dict) and c.get("url")))
     # What her search answered from her library has no address on the web: it is read from her library.
@@ -162,16 +168,47 @@ async def _pages(words: str) -> list[Any]:
             *(lambda doc_id=doc_id, title=title: page_from_her_library(doc_id, title) for doc_id, title in kept.items())]
 
 
-async def _looks(inquiry: Any, seen: Any) -> Any:
-    """One pass at something she is finding out, with her model between people's turns."""
-    from core.agency.her_inquiries import NotNowError, look_into_one
-    from core.rebuilding.her_model import HerModelIsAwayError
-    from core.understanding.her_model_between_turns import ask
+def _checked_answer(question: str) -> AnswerEvidence | None:
+    """Read an exact computation or the deciding readings for the same retained claim."""
+    from core.agency.her_inquiries import AnswerEvidence, Reading
+    from core.epistemics.epistemic_reach import check_arithmetic_claim
+    from core.epistemics.what_she_has_verified import (
+        REFUTED,
+        SUPPORTED,
+        VERIFIED,
+        her_verified_facts,
+        source_text_digest,
+    )
 
-    try:
-        return await look_into_one(inquiry, ask=ask, pages=_pages, seen=seen)
-    except HerModelIsAwayError as away:
-        raise NotNowError(f"her model is away, {away}") from away
+    computation = check_arithmetic_claim(question)
+    if computation is not None:
+        result = "The equality holds." if computation.verdict == SUPPORTED else "The equality does not hold."
+        digest = source_text_digest(f"{computation.claim}\n{computation.evidence_excerpt}")
+        reading = Reading(computation.source_url, digest, computation.evidence_excerpt)
+        return AnswerEvidence(question, f"{result} {reading.excerpt}", (reading,))
+
+    fact = her_verified_facts().get(question)
+    # The store's retrieval key is lossy. It can find candidates, but only the original proposition binds.
+    if fact is None or fact.claim != " ".join(question.split()):
+        return None
+    today = time.strftime("%Y-%m-%d")
+    assessment = fact.assessment(today)
+    if assessment.status not in (VERIFIED, REFUTED):
+        return None
+    readings = tuple(Reading(a.url, a.source_digest, a.quote, a.read_at) for a in assessment.basis)
+    result = "Independent sources support this claim." if assessment.status == VERIFIED else "Independent sources refute this claim."
+    excerpts = " ".join(r.excerpt for r in readings if r.excerpt)
+    return AnswerEvidence(question, f"{result} {excerpts}".strip(), readings, today if fact.dated else "")
+
+
+async def _looks(inquiry: Any, seen: Any) -> Any:
+    """Resolve a question or retain attributable source material for it."""
+    from core.agency.her_inquiries import look_into_one
+
+    async def resolve(question: str) -> AnswerEvidence | None:
+        return await asyncio.to_thread(_checked_answer, question)
+
+    return await look_into_one(inquiry, resolve=resolve, pages=_pages, seen=seen)
 
 
 async def _asks(goal: str) -> str:
@@ -210,12 +247,18 @@ async def _tell(find: dict[str, Any]) -> bool:
     orchestrator = resolve_orchestrator()
     if orchestrator is None:
         return False
+    outcome = find.get("outcome") or {}
+    inquiry = outcome.get("inquiry_evidence")
+    if inquiry is not None:
+        expires = inquiry.get("valid_on")
+        if expires and expires != time.strftime("%Y-%m-%d"):
+            return False
     if find.get("thought"):
         evidence = {"what_you_made_of_it": find["what"], "about": find["about"]}
-        if isinstance(find.get("outcome"), dict):
-            evidence["recorded_outcome"] = find["outcome"]
     else:
         evidence = {"what_you_found": find["what"], "about": find["about"], "where": find.get("where") or ""}
+    if outcome:
+        evidence["recorded_outcome"] = outcome
     await nobody_waiting()
     words = await her_turn_on("From your own time", json.dumps(evidence, ensure_ascii=False),
                               origin=ORIGIN, least_s=60.0, runtime_evidence=True)
