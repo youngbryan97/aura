@@ -1603,9 +1603,14 @@ async def _finalize_regenerated_reply_write(
 ) -> bool:
     """Publish a committed durable regeneration into the live transcript."""
 
-    if record.state == "pending" and record.task.done():
-        _chat_preflight._settle_durable_conversation_write(record.operation_id, record.task)
-    if record.state != "committed":
+    task = record.task
+    if record.state == "pending":
+        if task is None or not task.done():
+            return False
+        _chat_preflight._settle_durable_conversation_write(record.operation_id, task)
+    receipt = record.revision_receipt
+    if record.state != "committed" or receipt is None:
+        state = "unconfirmed" if record.state == "committed" else record.state
         async with _chat_memory_state._get_convo_lock():
             for entry in _conversation_log:
                 if (
@@ -1614,26 +1619,12 @@ async def _finalize_regenerated_reply_write(
                     and entry.get("regeneration_reservation") == reservation_token
                 ):
                     entry.pop("regeneration_reservation", None)
-                    entry["regeneration_persistence_state"] = record.state
+                    entry["regeneration_persistence_state"] = state
                     if record.error:
                         entry["regeneration_error"] = record.error
                     break
         return False
 
-    try:
-        receipt = record.task.result()
-    except Exception as exc:  # noqa: BLE001 - the answer is False either way
-        record_degradation(
-            "chat.receipt",
-            exc,
-            severity="info",
-            action="treated a raising receipt as not applied",
-        )
-        return False
-    if not isinstance(receipt, dict) or not bool(receipt.get("applied")):
-        return False
-
-    replacement_sha256 = hashlib.sha256(replacement_text.encode("utf-8")).hexdigest()
     applied = False
     async with _chat_memory_state._get_convo_lock():
         target_exchange = next(
@@ -1649,8 +1640,8 @@ async def _finalize_regenerated_reply_write(
             return False
         if target_exchange.get("regeneration_reservation") != reservation_token:
             return bool(
-                int(target_exchange.get("revision") or 1) == int(receipt.get("revision") or 0)
-                and str(target_exchange.get("aura_sha256") or "") == replacement_sha256
+                int(target_exchange.get("revision") or 1) == receipt.revision
+                and str(target_exchange.get("aura_sha256") or "") == receipt.content_sha256
             )
         current_text = str(target_exchange.get("aura") or "")
         current_sha256 = hashlib.sha256(current_text.encode("utf-8")).hexdigest()
@@ -1660,8 +1651,8 @@ async def _finalize_regenerated_reply_write(
             target_exchange["regeneration_persistence_state"] = "memory_conflict"
             return False
         target_exchange["aura"] = replacement_text
-        target_exchange["aura_sha256"] = replacement_sha256
-        target_exchange["revision"] = int(receipt["revision"])
+        target_exchange["aura_sha256"] = receipt.content_sha256
+        target_exchange["revision"] = receipt.revision
         target_exchange["regenerated"] = True
         target_exchange["regenerated_at"] = _chat_preflight._utc_now_iso()
         target_exchange["regeneration_persistence_state"] = "committed"
@@ -1673,9 +1664,9 @@ async def _finalize_regenerated_reply_write(
         _replace_unified_transcript_aura_reply(
             exchange_id=exchange_id,
             session_id=session_id,
-            expected_content=str(receipt.get("previous_content") or ""),
+            expected_content="",
             replacement_content=replacement_text,
-            revision=int(receipt["revision"]),
+            revision=receipt.revision,
             fallback_expected_content_sha256=expected_reply_sha256,
         )
     return applied

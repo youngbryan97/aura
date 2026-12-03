@@ -6573,6 +6573,16 @@ async def api_chat_regenerate(
                     },
                     status_code=503,
                 )
+            if regeneration.get("state") == "unconfirmed":
+                return JSONResponse(
+                    {
+                        "error": "regeneration_delivery_unconfirmed",
+                        "message": "The replacement's delivery to this conversation could not be confirmed.",
+                        "operation_id": regeneration.get("operation_id"),
+                        "regenerated": False,
+                    },
+                    status_code=503,
+                )
             return JSONResponse(
                 {
                     "error": "regeneration_target_changed",

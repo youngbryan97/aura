@@ -2184,6 +2184,47 @@ async def test_late_regeneration_write_stays_owned_and_publishes_after_commit(
 
 
 @pytest.mark.asyncio
+async def test_regeneration_requires_a_receipt_for_the_exact_replacement(monkeypatch, tmp_path):
+    from core.conversation.persistence import ConversationPersistence
+    from interface.routes import chat as chat_routes
+
+    persistence = ConversationPersistence(tmp_path / "regeneration-receipt.db")
+    replace = persistence.replace_aura_turn
+    commits = []
+
+    def _receipt_for_different_bytes(**kwargs):
+        receipt = replace(**kwargs)
+        commits.append(receipt["revision"])
+        return {**receipt, "content_sha256": "0" * 64}
+
+    persistence.replace_aura_turn = _receipt_for_different_bytes
+    monkeypatch.setattr(
+        chat_routes.ServiceContainer, "get",
+        staticmethod(lambda name, default=None: persistence if name == "persistence" else default),
+    )
+    exchange_id = await chat_routes._begin_logged_exchange("Question", session_id="receipt-session")
+    await chat_routes._complete_logged_exchange(exchange_id, "Question", "Original", record_experience=False)
+    request = {
+        "exchange_id": exchange_id,
+        "session_id": "receipt-session",
+        "reply_text": "Replacement",
+        "expected_revision": 1,
+        "expected_reply_sha256": hashlib.sha256(b"Original").hexdigest(),
+    }
+
+    result = await chat_routes._apply_regenerated_reply(**request)
+    assert result["state"] == "unconfirmed"
+    assert result["applied"] is False
+    entry = next(item for item in chat_routes._conversation_log if item["id"] == exchange_id)
+    assert entry["aura"] == "Original"
+    assert "regeneration_reservation" not in entry
+    assert entry["regeneration_persistence_state"] == "unconfirmed"
+
+    assert (await chat_routes._apply_regenerated_reply(**request))["state"] == "unconfirmed"
+    assert commits == [2]
+
+
+@pytest.mark.asyncio
 async def test_api_chat_warms_cold_lane_before_processing(monkeypatch):
     from interface import server as server_module
 

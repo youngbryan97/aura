@@ -8,7 +8,6 @@ correction here names what it reconciled.
 """
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import re
@@ -193,6 +192,30 @@ async def _apply_regenerated_reply(
     operation_id = (
         f"{safe_exchange_id}:regeneration:{int(expected_revision)}:{replacement_sha256[:16]}"
     )
+
+    def _write_replacement() -> _chat_preflight._ReplyRevisionReceipt | None:
+        receipt = replace_aura_turn(
+            exchange_id=safe_exchange_id,
+            session_id=safe_session_id or None,
+            replacement_content=replacement_text,
+            expected_revision=int(expected_revision),
+            expected_content_sha256=str(expected_reply_sha256 or ""),
+            origin="desktop_ui_regenerate",
+            **scope_kwargs,
+        )
+        if (
+            not isinstance(receipt, dict)
+            or receipt.get("applied") is not True
+            or receipt.get("exchange_id") != safe_exchange_id
+            or (safe_session_id and receipt.get("session_id") != safe_session_id)
+            or receipt.get("previous_content_sha256") != expected_reply_sha256
+            or type(receipt.get("revision")) is not int
+            or receipt["revision"] != int(expected_revision) + 1
+            or receipt.get("content_sha256") != replacement_sha256
+        ):
+            return None
+        return _chat_preflight._ReplyRevisionReceipt(receipt["revision"], replacement_sha256)
+
     try:
         record = _chat_preflight._start_durable_conversation_write(
             operation_id=operation_id,
@@ -205,15 +228,7 @@ async def _apply_regenerated_reply(
                 "replacement_sha256": replacement_sha256,
                 "scope": scope_kwargs,
             },
-            operation=lambda: replace_aura_turn(
-                exchange_id=safe_exchange_id,
-                session_id=safe_session_id or None,
-                replacement_content=replacement_text,
-                expected_revision=int(expected_revision),
-                expected_content_sha256=str(expected_reply_sha256 or ""),
-                origin="desktop_ui_regenerate",
-                **scope_kwargs,
-            ),
+            operation=_write_replacement,
         )
     except _CHAT_RECOVERABLE_ERRORS as exc:
         async with _chat_memory_state._get_convo_lock():
@@ -222,51 +237,43 @@ async def _apply_regenerated_reply(
             target_exchange["regeneration_error"] = f"{type(exc).__name__}:{exc}"
         return {"applied": False, "state": "failed", "reason": str(exc)}
 
-    record.task.add_done_callback(
-        lambda _completed: _schedule_late_regeneration_finalizer(
-            record=record,
-            exchange_id=safe_exchange_id,
-            session_id=safe_session_id,
-            expected_revision=int(expected_revision),
-            expected_reply_sha256=str(expected_reply_sha256 or ""),
-            replacement_text=replacement_text,
-            reservation_token=reservation_token,
+    task = record.task
+    if task is not None:
+        task.add_done_callback(
+            lambda _completed: _schedule_late_regeneration_finalizer(
+                record=record,
+                exchange_id=safe_exchange_id,
+                session_id=safe_session_id,
+                expected_revision=int(expected_revision),
+                expected_reply_sha256=str(expected_reply_sha256 or ""),
+                replacement_text=replacement_text,
+                reservation_token=reservation_token,
+            )
         )
-    )
     state = await _chat_preflight._await_durable_conversation_write(record)
-    if state == "committed":
-        applied = await _finalize_regenerated_reply_write(
-            record=record,
-            exchange_id=safe_exchange_id,
-            session_id=safe_session_id,
-            expected_revision=int(expected_revision),
-            expected_reply_sha256=str(expected_reply_sha256 or ""),
-            replacement_text=replacement_text,
-            reservation_token=reservation_token,
-        )
-        receipt = record.task.result()
-        return {
-            "applied": applied,
-            "state": "committed" if applied else "conflict",
-            "revision": int(receipt.get("revision") or 0) if isinstance(receipt, dict) else 0,
-            "content_sha256": replacement_sha256,
-        }
     if state == "pending":
+        return {"applied": False, "state": "pending", "operation_id": record.operation_id}
+    applied = await _finalize_regenerated_reply_write(
+        record=record,
+        exchange_id=safe_exchange_id,
+        session_id=safe_session_id,
+        expected_revision=int(expected_revision),
+        expected_reply_sha256=str(expected_reply_sha256 or ""),
+        replacement_text=replacement_text,
+        reservation_token=reservation_token,
+    )
+    if state == "committed":
+        receipt = record.revision_receipt
+        if not applied or receipt is None:
+            return {"applied": False, "state": "unconfirmed", "operation_id": record.operation_id}
         return {
-            "applied": False,
-            "state": "pending",
-            "operation_id": record.operation_id,
+            "applied": True,
+            "state": "committed",
+            "revision": receipt.revision,
+            "content_sha256": receipt.content_sha256,
         }
     error = record.error or "regeneration persistence failed"
-    terminal_error: BaseException | None = None
-    if not record.task.cancelled():
-        try:
-            terminal_error = record.task.exception()
-        # not a failure: a task still running, or cancelled, has no terminal exception to
-        # read, and the error above already says what happened.
-        except (asyncio.InvalidStateError, asyncio.CancelledError):
-            terminal_error = None
-    conflict = isinstance(terminal_error, ConversationRevisionConflictError)
+    conflict = record.failure_type is not None and issubclass(record.failure_type, ConversationRevisionConflictError)
     return {
         "applied": False,
         "state": "conflict" if conflict else "failed",

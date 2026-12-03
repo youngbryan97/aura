@@ -367,6 +367,12 @@ _DURABLE_CONVERSATION_WRITE_DRAIN_TIMEOUT_S = 12.0
 _DURABLE_CONVERSATION_WRITE_HISTORY_MAX = 1024
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class _ReplyRevisionReceipt:
+    revision: int
+    content_sha256: str
+
+
 @dataclasses.dataclass
 class _DurableConversationWrite:
     operation_id: str
@@ -375,6 +381,8 @@ class _DurableConversationWrite:
     state: str = "pending"
     attempt: int = 1
     error: str = ""
+    failure_type: type[Exception] | None = None
+    revision_receipt: _ReplyRevisionReceipt | None = None
     failure_observed: bool = False
     started_at: float = dataclasses.field(default_factory=time.monotonic)
     finished_at: float | None = None
@@ -438,11 +446,14 @@ def _settle_durable_conversation_write(
             record.error = "write_task_cancelled"
         else:
             try:
-                task.result()
+                result = task.result()
             except Exception as exc:  # noqa: BLE001 - retain exact terminal failure
                 record.state = "failed"
                 record.error = f"{type(exc).__name__}:{exc}"
+                record.failure_type = type(exc)
             else:
+                if isinstance(result, _ReplyRevisionReceipt):
+                    record.revision_receipt = result
                 record.state = "committed"
                 record.error = ""
         terminal_state = record.state
@@ -582,11 +593,12 @@ def _start_durable_conversation_write(
         )
         writer_context = copy_context()
 
-        def commit() -> None:
+        def commit() -> _ReplyRevisionReceipt | None:
             with _DURABLE_CONVERSATION_WRITES_LOCK:
                 record.writer_started_at = time.monotonic()
             try:
-                operation()
+                result = operation()
+                return result if isinstance(result, _ReplyRevisionReceipt) else None
             finally:
                 with _DURABLE_CONVERSATION_WRITES_LOCK:
                     record.writer_finished_at = time.monotonic()
