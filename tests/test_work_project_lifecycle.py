@@ -175,6 +175,28 @@ async def test_interrupted_delete_is_fenced_and_retries_after_reload(ledger, tmp
 
 
 @pytest.mark.asyncio
+async def test_successful_gateway_return_without_artifact_removal_leaves_work_pending(ledger, monkeypatch):
+    from core.runtime.file_write_gateway import get_file_write_gateway
+
+    project = _project(ledger)
+    root = projects.project_root(project)
+    _write(root)
+    gateway = get_file_write_gateway()
+
+    async def reported_success(*_args, **_kwargs):
+        return True
+
+    with monkeypatch.context() as override:
+        override.setattr(gateway, "delete_path_async", reported_success)
+        with pytest.raises(OSError, match="still present"):
+            await projects.remove(project, ledger)
+        assert root.is_dir() and work._visible(project)
+
+    await projects.remove(project, ledger)
+    assert not root.exists() and not work._visible(project)
+
+
+@pytest.mark.asyncio
 async def test_completed_file_removal_is_listed_as_pending_until_a_durable_receipt(ledger, tmp_path, monkeypatch):
     project = _project(ledger)
     root = projects.project_root(project)

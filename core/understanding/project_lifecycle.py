@@ -250,9 +250,11 @@ def claim_existing_build(request: Request, folder: Path, ledger: RequestsOfHer) 
 
 
 def _can_remove(path: Path, identity: list[int], request: Request, ledger: RequestsOfHer) -> bool:
-    if not os.path.lexists(path):
+    try:
+        current_identity = _directory_identity(path)
+    except FileNotFoundError:
         return False
-    if _directory_identity(path) != identity:
+    if current_identity != identity:
         raise ProjectConflictError("The pending deletion no longer owns its original artifact.")
     for other in ledger.all():
         if other.id == request.id or other.removed_with == request.id:
@@ -351,6 +353,8 @@ async def remove(request: Request, ledger: RequestsOfHer, *, expired: bool = Fal
                 continue
             with local_internal_governed_scope("work.delete", domain="file_write"):
                 await get_file_write_gateway().delete_path_async(path, recursive=True, source="work.delete")
+            if await asyncio.to_thread(_can_remove, path, identity, request, ledger):
+                raise OSError("The project directory is still present after deletion.")
         await _persist_binding(ledger.keep_project_retention(request, removal_completed=True))
         return request.installed_copy_left
 
