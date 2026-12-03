@@ -47,6 +47,8 @@ async def _call_the_one(
         _tool_turn_outcome,
     )
     from core.container import ServiceContainer
+    from core.conversation.turn_evidence_custody import current_turn_evidence_custody
+    from core.runtime.tool_result_contracts import tool_requires_reconciliation
 
     from .inference_gate import _what_a_tool_returned
 
@@ -58,9 +60,19 @@ async def _call_the_one(
     if refusal:
         raw = refusal
     elif engine is not None:
+        custody = current_turn_evidence_custody()
+        if custody is not None and not custody.claim_capability_dispatch(name, call_id):
+            return {"unbound_capability": {
+                "tool": name, "reason": "previous_capability_attempt_owns_turn",
+                "detail": "The runtime already has an attempt for this action in this turn.",
+            }}
         raw = await engine.execute(
             name, args, _agent_execution_context(loop_context, objective=text, tool_name=name, tool_call_id=call_id, model_path="")
         )
+        if (custody is not None and isinstance(raw, dict)
+                and raw.get("input_dispatched") is False and raw.get("ok") is not True
+                and not tool_requires_reconciliation(raw)):
+            custody.release_undispatched_capability(name, call_id)
     outcome = _tool_turn_outcome(raw)
     ok = outcome == "ok"
     # What the capability says, refused, failed or done, goes back as her call's result, and the reply is hers to

@@ -136,6 +136,50 @@ def test_unresolved_effect_does_not_reinforce_a_capability_match(monkeypatch):
     assert taught == []
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first_outcome", ["timeout", "no_dispatch", "unresolved"])
+async def test_native_foreground_dispatch_keeps_the_attempt_in_the_exact_turn(
+    monkeypatch, first_outcome,
+):
+    from core.brain.inference_gate_living_context import _call_the_one as dispatch
+    from core.conversation.surface_disposition import begin_turn_tool_receipts
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+
+    calls = []
+
+    class Engine:
+        async def execute(self, name, args, context):
+            calls.append(args)
+            if len(calls) == 1 and first_outcome == "timeout":
+                raise TimeoutError
+            if first_outcome == "no_dispatch":
+                return {"ok": False, "input_dispatched": False}
+            return {"ok": True, "result": {"manual_reconciliation_required": True}}
+
+    monkeypatch.setattr("core.brain.llm.mlx_client._refuse_action_beyond_authority", lambda *a: None)
+    monkeypatch.setattr("core.container.ServiceContainer.get", lambda *a, **k: Engine())
+
+    async def try_action():
+        return await dispatch("file_operation", "Write a plan.", {}, arguments={"path": "notes.txt"})
+
+    with bind_turn_evidence_custody(session_id="s", turn_id="first"):
+        if first_outcome == "timeout":
+            with pytest.raises(TimeoutError):
+                await try_action()
+        else:
+            await try_action()
+        begin_turn_tool_receipts()
+        later = await try_action()
+        if first_outcome == "no_dispatch":
+            assert len(calls) == 2 and "tool_calls" in later
+        else:
+            assert len(calls) == 1
+            assert later["unbound_capability"]["reason"] == "previous_capability_attempt_owns_turn"
+
+    with bind_turn_evidence_custody(session_id="s", turn_id="second"):
+        assert "tool_calls" in await try_action()
+
+
 def _one_capability(monkeypatch, name: str, definition: dict[str, Any], called: list[str]) -> None:
     async def _call(one, text, loop_context, *, arguments):
         called.append(one)

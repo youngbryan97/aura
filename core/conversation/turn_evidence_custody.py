@@ -101,6 +101,7 @@ class TurnEvidenceCustody:
         self.started_at = time.time()
         self._lock = checked_lock("core.conversation.turn_evidence_custody", reentrant=True)
         self._receipts: list[dict[str, Any]] = []
+        self._capability_dispatches: dict[str, str] = {}
         self._solved_answers: dict[str, str] = {}
         self._grounding: list[str] = []
         self._world_evidence: list[str] = []
@@ -157,6 +158,22 @@ class TurnEvidenceCustody:
         with self._lock:
             self._receipts.clear()
         return True
+
+    def claim_capability_dispatch(self, capability: str, call_id: str) -> bool:
+        """Admit one native invocation per capability under this turn's identity."""
+        with self._lock:
+            if (self._closed or not self._identity_matches()
+                    or capability in self._capability_dispatches):
+                return False
+            self._capability_dispatches[capability] = call_id
+            return True
+
+    def release_undispatched_capability(self, capability: str, call_id: str) -> None:
+        """Release only the caller's claim when its execution never started."""
+        with self._lock:
+            if (not self._closed and self._identity_matches()
+                    and self._capability_dispatches.get(capability) == call_id):
+                del self._capability_dispatches[capability]
 
     def append_receipt(self, receipt: dict[str, Any]) -> bool:
         if not self.admits_current_execution():
