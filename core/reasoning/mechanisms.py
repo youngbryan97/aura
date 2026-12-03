@@ -31,6 +31,7 @@ import operator
 import re
 import sys
 from collections.abc import Callable, Hashable, Iterable, Sequence
+from decimal import Decimal
 from fractions import Fraction
 from typing import Any
 
@@ -46,6 +47,8 @@ __all__ = [
     "precedences_from_sequences",
     "holds",
     "exact",
+    "arithmetic_equality_terms",
+    "arithmetic_equality_values",
     "decimal_text",
     "minutes",
     "clock",
@@ -224,6 +227,72 @@ def exact(expression: str, names: dict[str, Any] | None = None) -> Any:
     gives values to any other names. Nothing else is evaluated.
     """
     return _value(ast.parse(expression.strip(), mode="eval"), dict(names or {}))
+
+
+_EQUALITY = re.compile(r"(?<![<>=!])={1,2}(?!=)|\b(?:is|equals)\b", re.IGNORECASE)
+_GROUPED_INTEGER = re.compile(r"(?<![\d.,])\d{1,3}(?:,\d{3})+(?![\d,])")
+_MULTIPLICATION = re.compile(r"(?<=[\d)])\s*[xX]\s*(?=[\d.(+-])")
+_ARITHMETIC_NOTATION = re.compile(r"[\dEe_().+*/%\-\s]+")
+
+
+def arithmetic_equality_terms(statement: str) -> tuple[str, str] | None:
+    """Normalize standalone numeric equality notation without extracting it from prose."""
+    written = statement.strip().removesuffix(".").translate(str.maketrans("−×÷", "-*/")).replace("^", "**")
+    if len(written) > 4096:
+        return None
+    parts = tuple(part.strip() for part in _EQUALITY.split(written))
+    if len(parts) != 2:
+        return None
+    first, second = (
+        _GROUPED_INTEGER.sub(lambda match: match[0].replace(",", ""), _MULTIPLICATION.sub("*", part))
+        for part in parts
+    )
+    if not _ARITHMETIC_NOTATION.fullmatch(first) or not _ARITHMETIC_NOTATION.fullmatch(second):
+        return None
+    return first, second
+
+
+def arithmetic_equality_values(terms: tuple[str, str]) -> tuple[Fraction, Fraction] | None:
+    """Evaluate both full terms with exact literals and the shared arithmetic evaluator."""
+    def evaluate(expression: str) -> Fraction:
+        if len(expression) > 4096:
+            raise ValueError("numeric term exceeds the syntax budget")
+        tree = ast.parse(expression, mode="eval")
+        nodes = list(ast.walk(tree))
+        if len(nodes) > 128:
+            raise ValueError("numeric term exceeds the syntax budget")
+        literals: dict[str, Fraction] = {}
+
+        class LiteralValues(ast.NodeTransformer):
+            def visit_Constant(self, node: ast.Constant) -> ast.Name:
+                if type(node.value) not in (int, float):
+                    raise ValueError("a numeric literal is required")
+                name = f"literal_{len(literals)}"
+                if type(node.value) is int:
+                    value = Fraction(node.value)
+                else:
+                    spelling = ast.get_source_segment(expression, node)
+                    if spelling is None:
+                        raise ValueError("numeric literal has no retained spelling")
+                    decimal = Decimal(spelling.replace("_", ""))
+                    if abs(decimal.as_tuple().exponent) > 4096:
+                        raise ValueError("numeric literal exceeds the precision budget")
+                    value = Fraction(decimal)
+                literals[name] = value
+                return ast.copy_location(ast.Name(id=name, ctx=ast.Load()), node)
+
+        if any(not isinstance(node, (ast.Expression, ast.Constant, ast.BinOp, ast.UnaryOp,
+                                     ast.operator, ast.unaryop)) for node in nodes):
+            raise ValueError("a numeric expression is required")
+        value = Fraction(_value(LiteralValues().visit(tree), literals))
+        if max(value.numerator.bit_length(), value.denominator.bit_length()) > 12000:
+            raise ValueError("numeric result exceeds the precision budget")
+        return value
+
+    try:
+        return evaluate(terms[0]), evaluate(terms[1])
+    except (SyntaxError, ValueError, ArithmeticError, RecursionError):
+        return None
 
 
 def holds(expression: str, names: dict[str, Any] | None = None) -> bool:

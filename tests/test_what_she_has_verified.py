@@ -67,6 +67,44 @@ def test_a_program_settles_what_it_can_compute(tmp_path):
     assert store.attest("17 x 23 = 392", WIKI, SUPPORTED).status == REFUTED
 
 
+def test_exact_equality_identity_and_standing_survive_reopening(tmp_path):
+    from core.epistemics.what_she_has_verified import REFUTED, VERIFIED, VerifiedFacts, computed
+    from core.runtime.atomic_writer import flush_writes_behind
+
+    path = tmp_path / "facts.json"
+    store = VerifiedFacts(path)
+    for claim in (
+        "2 + 2 = 4", "2 − 2 = 4",
+        "9,007,199,254,740,993 + 1 = 9,007,199,254,740,994",
+        "(0.1 + 0.2) ÷ 0.3 = 1",
+        "0.1000000000000000001 + 0.2 = 0.3",
+    ):
+        assert store.attest_arithmetic(claim) is not None
+    flush_writes_behind()
+
+    reopened = VerifiedFacts(path)
+    assert reopened.get("2+2=4").status == VERIFIED
+    assert reopened.get("2-2=4").status == REFUTED
+    assert reopened.get("9007199254740993 + 1 = 9007199254740994").status == VERIFIED
+    assert reopened.get("(0.1 + 0.2) / 0.3 = 1").status == VERIFIED
+    assert reopened.get("0.1000000000000000001 + 0.2 = 0.3").status == REFUTED
+    for incomplete in ("1/0=2", "9**9**9=1", "1e-999999999=0", "2+2=4 and the machine is running"):
+        assert computed(incomplete) == ""
+
+
+def test_legacy_arithmetic_receipt_is_recomputed_from_its_claim(tmp_path):
+    import json
+
+    from core.epistemics.what_she_has_verified import REFUTED, VerifiedFacts
+
+    path = tmp_path / "facts.json"
+    claim = "9007199254740993 + 1 = 9007199254740992"
+    path.write_text(json.dumps([{"claim": claim, "attestations": [
+        {"url": "program:arithmetic", "verdict": "SUPPORTED"},
+    ]}]))
+    assert VerifiedFacts(path).get(claim).status == REFUTED
+
+
 def test_the_store_is_kept_and_answers_with_the_network_blocked(tmp_path, monkeypatch):
     import socket
 

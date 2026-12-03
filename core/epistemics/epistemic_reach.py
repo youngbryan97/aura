@@ -435,6 +435,20 @@ def _settled_before(claim: str, fingerprint: str) -> ReachVerdict | None:
                         reason=f"{fact.status} before, from {len(fact.attestations)} reading(s) kept")
 
 
+def _checked_arithmetic(claim: str, fingerprint: str) -> ReachVerdict | None:
+    try:
+        from core.epistemics.what_she_has_verified import her_verified_facts
+
+        reading = her_verified_facts().attest_arithmetic(claim)
+    except _RECOVERABLE as exc:
+        record_degradation("epistemic_reach", exc, severity="info", action="the computed reading could not be kept")
+        return None
+    if reading is None:
+        return None
+    return ReachVerdict(verdict=reading.verdict, claim=claim, fingerprint=fingerprint, source_url=reading.url,
+                        evidence_excerpt=reading.quote, reason="both sides recomputed by exact rational arithmetic")
+
+
 class EpistemicReachEngine:
     """Turns measured felt doubt into governed, budgeted external verification."""
 
@@ -828,13 +842,16 @@ class EpistemicReachEngine:
             logger.info("[EpistemicReach] not looked for on the web: %r says what the person asked her to keep",
                         claim[:80])
             return None
-        gateway = self._resolve_gateway()
-        if gateway is None:
-            return None
         fingerprint = str(getattr(felt, "fingerprint", "") or "")
+        computed = await asyncio.to_thread(_checked_arithmetic, claim, fingerprint)
+        if computed is not None:
+            return computed
         settled = _settled_before(claim, fingerprint)
         if settled is not None:
             return settled
+        gateway = self._resolve_gateway()
+        if gateway is None:
+            return None
         decided: ReachVerdict | None = None
         async for verdict in _readings(self, gateway, claim, felt, fingerprint):
             decided = decided or (verdict if verdict.verdict != VERDICT_INCONCLUSIVE else None)
@@ -1248,13 +1265,22 @@ def check_asked(claim: str, *, timeout_s: float, reach: EpistemicReachEngine | N
     from core.epistemics.what_she_has_verified import checkable
 
     reach = reach or get_epistemic_reach()
-    claim = " ".join(str(claim or "").split())[:300]
-    gateway = reach._resolve_gateway()
-    if not reach.enabled() or not checkable(claim) or gateway is None or not reach._permitted_sources():
+    claim = " ".join(str(claim or "").split())
+    if not reach.enabled() or not checkable(claim):
         return []
+    with reach._lock:
+        if reach._closed:
+            return []
+    computed = _checked_arithmetic(claim, "")
+    if computed is not None:
+        return [computed]
+    claim = claim[:300]
     settled = _settled_before(claim, "")
     if settled is not None:
         return [settled]
+    gateway = reach._resolve_gateway()
+    if gateway is None or not reach._permitted_sources():
+        return []
     with reach._lock:
         if reach._closed:
             return []

@@ -676,7 +676,10 @@ async def her_check_reads(request: str, previous_reply: str = "", *, timeout_s: 
                 ", ".join(f"{v.verdict.lower()} by {publisher(v.source_url)}" for v in read) or "nothing read")
     # Fetched from the web, and when: LIVE 10 November 2026 a page read live for her check was labelled only "read for
     # her check", and she answered that she had no live web search and could not pull the page fresh.
-    return [WorldSource(f"fetched from the web at {time.strftime('%H:%M on %d %B %Y', time.localtime(v.timestamp))} "
+    return [WorldSource("computed by exact arithmetic. Claim standing: " + standing, "Arithmetic",
+                        v.source_url, v.evidence_excerpt)
+            if v.source_url == "program:arithmetic" else
+            WorldSource(f"fetched from the web at {time.strftime('%H:%M on %d %B %Y', time.localtime(v.timestamp))} "
                         f"for her check of \"{claim[:160]}\", which it {v.verdict.lower().replace('_', ' ')} "
                         f"({tier_of(v.source_url)}). Claim standing: {standing}", publisher(v.source_url), v.source_url,
                         v.evidence_excerpt)

@@ -22,16 +22,18 @@ answers; only a new check needs a source.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import logging
-import operator
 import re
 import time
+import tokenize
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from unicodedata import normalize
 from urllib.parse import urlparse
 
+from core.reasoning.mechanisms import arithmetic_equality_terms, arithmetic_equality_values
 from core.runtime.lockdep import checked_lock
 
 logger = logging.getLogger("Aura.Epistemics.Verified")
@@ -171,27 +173,41 @@ def dated(claim: str) -> bool:
     return bool(_DATED.search(str(claim or "")))
 
 
-_ARITHMETIC = re.compile(r"(-?\d+(?:\.\d+)?)\s*([+\-*/×x÷])\s*(-?\d+(?:\.\d+)?)\s*(?:=|is|equals)\s*(-?\d+(?:\.\d+)?)")
-_OPERATIONS = {"+": operator.add, "-": operator.sub, "*": operator.mul, "×": operator.mul, "x": operator.mul,
-               "/": operator.truediv, "÷": operator.truediv}
+_ARITHMETIC_SOURCE = "program:arithmetic"
+
+
+def _arithmetic_attestation(claim: str) -> Attestation | None:
+    terms = arithmetic_equality_terms(claim)
+    values = arithmetic_equality_values(terms) if terms is not None else None
+    if values is None:
+        return None
+    left, right = values
+    quote = f"The two sides evaluate exactly to {left} and {right}."
+    return Attestation(_ARITHMETIC_SOURCE, SUPPORTED if left == right else CONTRADICTED, quote)
 
 
 def computed(claim: str) -> str:
-    """SUPPORTED or CONTRADICTED where the claim states arithmetic a program can do, else ""."""
-    found = _ARITHMETIC.search(str(claim or "").replace(",", ""))
-    if not found:
-        return ""
-    left, op, right, stated = found.groups()
-    try:
-        value = _OPERATIONS[op](float(left), float(right))
-    except ZeroDivisionError:
-        return CONTRADICTED
-    return SUPPORTED if abs(value - float(stated)) <= 1e-9 * max(1.0, abs(value)) else CONTRADICTED
+    """The verdict from a complete numeric equality, or empty without a computation."""
+    reading = _arithmetic_attestation(claim)
+    return reading.verdict if reading is not None else ""
+
+
+def _words_of(text: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+(?:\.[0-9]+)?", str(text or "").lower()))
 
 
 def key_of(claim: str) -> str:
-    """The same claim however it is spaced, cased or punctuated."""
-    return " ".join(re.findall(r"[a-z0-9]+(?:\.[0-9]+)?", str(claim or "").lower()))
+    """Arithmetic keys keep the written operators as well as their operands."""
+    terms = arithmetic_equality_terms(claim)
+    if terms is not None:
+        try:
+            terms_tokens = [[token.string for token in tokenize.generate_tokens(io.StringIO(term).readline)
+                             if token.type not in {tokenize.NEWLINE, tokenize.ENDMARKER}]
+                            for term in terms]
+        except (tokenize.TokenError, IndentationError):
+            terms_tokens = list(terms)
+        return "arithmetic:" + json.dumps(terms_tokens)
+    return _words_of(claim)
 
 
 @dataclass
@@ -321,8 +337,17 @@ class VerifiedFacts:
             return
         for row in rows if isinstance(rows, list) else []:
             fact = Fact(claim=str(row.get("claim") or ""))
+            had_computation = False
             for kept in row.get("attestations") or []:
-                _keep_once(fact, Attestation(**kept))
+                reading = Attestation(**kept)
+                if reading.url == _ARITHMETIC_SOURCE:
+                    had_computation = True
+                else:
+                    _keep_once(fact, reading)
+            if had_computation:
+                reading = _arithmetic_attestation(fact.claim)
+                if reading is not None:
+                    _keep_once(fact, reading)
             if fact.claim:
                 self._facts[key_of(fact.claim)] = fact
 
@@ -344,13 +369,23 @@ class VerifiedFacts:
         """Keep what a source said of a checkable claim; a program's own reading is attested with it where it can."""
         if verdict not in (SUPPORTED, CONTRADICTED) or not checkable(claim):
             return None
+        source = Attestation(url=url, verdict=verdict, quote=" ".join(str(quote).split())[:300],
+                             source_digest=source_digest)
+        reading = _arithmetic_attestation(claim)
+        return self._record(claim, (source, reading) if reading is not None else (source,))
+
+    def attest_arithmetic(self, claim: str) -> Attestation | None:
+        """Compute and keep a receipt directly, without asking a source to say it first."""
+        reading = _arithmetic_attestation(claim)
+        if reading is not None:
+            self._record(claim, (reading,))
+        return reading
+
+    def _record(self, claim: str, readings: tuple[Attestation, ...]) -> Fact:
         with self._lock:
             fact = self._facts.setdefault(key_of(claim), Fact(claim=" ".join(claim.split())))
-            _keep_once(fact, Attestation(url=url, verdict=verdict, quote=" ".join(str(quote).split())[:300],
-                                         source_digest=source_digest))
-            reckoned = computed(claim)
-            if reckoned and not any(a.tier == "computed" for a in fact.attestations):
-                fact.attestations.append(Attestation(url="program:arithmetic", verdict=reckoned))
+            for reading in readings:
+                _keep_once(fact, reading)
             text = self._as_text()
         self._save(text)
         return fact
@@ -371,10 +406,10 @@ class VerifiedFacts:
         if not settled:
             return []
         meant = _bearing_by_meaning(text, [fact.claim for fact in settled])
-        words = set(key_of(text).split())
+        words = set(_words_of(text).split())
         scored = []
         for index, fact in enumerate(settled):
-            mine = set(key_of(fact.claim).split())
+            mine = set(_words_of(fact.claim).split())
             shared = len(words & mine) / max(1, len(mine))
             decided, closeness = meant[index] if meant else (None, shared)
             if decided is True or (decided is None and shared >= 0.5):

@@ -75,6 +75,21 @@ def test_a_claim_she_is_asked_to_check_is_read_kept_and_not_fetched_again(monkey
     assert len(again) == 1 and "verified before" in again[0].reason and [s.asked for s in sources] == [1, 1]
 
 
+def test_explicit_numeric_claim_check_reaches_chat_as_a_local_computation(monkeypatch):
+    from core.conversation.what_the_world_says import her_check_reads
+    from core.epistemics import epistemic_reach
+
+    engine = _engine([], monkeypatch)
+    monkeypatch.setattr(epistemic_reach, "get_epistemic_reach", lambda: engine)
+    monkeypatch.setattr(engine, "_resolve_gateway", lambda: pytest.fail("exact arithmetic should resolve before web"))
+
+    (proof,) = asyncio.run(her_check_reads("Is it true that 9007199254740993 + 1 = 9007199254740992?"))
+
+    assert proof.location == "program:arithmetic"
+    assert proof.origin == "computed by exact arithmetic. Claim standing: refuted"
+    assert proof.text == "The two sides evaluate exactly to 9007199254740994 and 9007199254740992."
+
+
 def test_copied_material_is_one_source_and_stays_one_after_reopening(monkeypatch, tmp_path):
     from core.epistemics.epistemic_reach import check_asked
     from core.epistemics import what_she_has_verified as verified

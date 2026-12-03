@@ -9532,7 +9532,8 @@ needs her 27B free (her app down, or her app's own influence trials).
     copies also need further provenance.
   - What can be worked out or tested is. What cannot is said to be untested. Model consultation provides contextual
     words after independent sources and computation. Unresolved decisions receive source receipts outside the option
-    ledger.
+    ledger. Standalone numeric equalities in explicit claim checks run locally with exact rational arithmetic before
+    any source is fetched. Their retained identity includes the operators and literal values.
   - Her body acts and her model speaks. A prose reply can take the place of a needed action. In her model's tool loops
     (`core/brain/llm/local_agent_client.py`, `core/brain/llm/mlx_client.py`) a call is read out of what her model wrote.
     So a tool runs only where her model writes the call, and writes it well, and an answer it writes instead can be the
