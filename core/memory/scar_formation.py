@@ -26,19 +26,23 @@ Design:
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import math
 import os
-import tempfile
 import time
+from copy import deepcopy
 from dataclasses import dataclass, field
 from enum import StrEnum
-from pathlib import Path
 from typing import Any
 
 from core.container import ServiceContainer
 from core.memory.scar_court import get_scar_court
+from core.runtime.atomic_writer import atomic_write_text
+from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import record_degradation
+from core.runtime.lockdep import checked_lock
 from core.runtime.state_ownership import state_root
 
 logger = logging.getLogger("Aura.ScarFormation")
@@ -114,7 +118,7 @@ class BehavioralScar:
 
     def effective_severity(self) -> float:
         """Current severity accounting for time-based healing."""
-        hours_since_trigger = (time.time() - self.last_triggered) / 3600.0
+        hours_since_trigger = max(0.0, time.time() - self.last_triggered) / 3600.0
         healed = self.severity - (self.heal_rate * hours_since_trigger)
         return min(max(0.0, healed), max(0.0, self.latent_influence_cap))
 
@@ -133,14 +137,16 @@ class BehavioralScar:
         benign_alternatives: list[str] | None = None,
     ) -> None:
         """The threat recurred -- reinforce the scar."""
+        if event_id and event_id in self.event_ids:
+            return
         self.severity = min(1.0, self.effective_severity() + severity_boost)
         self.last_triggered = time.time()
         self.trigger_count += 1
         if event_id and event_id not in self.event_ids:
             self.event_ids.append(event_id)
-        if source_id and source_id not in self.source_ids:
+        if event_id and source_id and source_id not in self.source_ids:
             self.source_ids.append(source_id)
-        self.evidence_count = max(self.evidence_count + 1, len(self.event_ids), self.trigger_count)
+        self.evidence_count = max(self.evidence_count + int(bool(event_id)), len(self.event_ids))
         self.source_diversity = max(self.source_diversity, len(set(self.source_ids)))
         if confidence is not None:
             self.confidence = max(0.0, min(1.0, (self.confidence + confidence) / 2.0))
@@ -150,7 +156,7 @@ class BehavioralScar:
             merged = list(dict.fromkeys([*self.benign_alternatives, *benign_alternatives]))
             self.benign_alternatives = merged
         if context:
-            self.context.update(context)
+            self.context.update(deepcopy(context))
         self.apply_court_decision()
         logger.info(
             "Scar reinforced: %s (severity=%.3f, effective=%.3f, triggers=%d, maturity=%s)",
@@ -243,8 +249,9 @@ class ScarFormationSystem:
     def __init__(self) -> None:
         self._scars: dict[str, BehavioralScar] = {}
         self._started = False
-        _DATA_DIR.mkdir(parents=True, exist_ok=True)
-        self._load()
+        self._write_lock = checked_lock("core.memory.scar_formation.checkpoint")
+        self._health = ComponentHealth(None, "no scar checkpoint has been observed")
+        self._checkpoint_readable = self._load()
         logger.info(
             "ScarFormationSystem initialized: %d active scar(s)",
             sum(1 for s in self._scars.values() if s.is_active()),
@@ -281,24 +288,54 @@ class ScarFormationSystem:
         If a scar with the same avoidance_tag already exists, reinforce it
         instead of creating a duplicate.
         """
-        existing = self._scars.get(avoidance_tag)
-        if existing is not None:
-            existing.reinforce(
-                severity_boost=severity * 0.5,
-                context=context,
-                event_id=event_id,
-                source_id=source_id,
-                confidence=confidence,
-                verified_threat=verified_threat,
-                benign_alternatives=benign_alternatives,
-            )
-            self._save()
-            self._publish_event("scar.reinforced", existing)
-            return existing
+        if not all(map(math.isfinite, (severity, heal_rate, confidence))) or heal_rate < 0:
+            raise ValueError("scar evidence requires finite values and a nonnegative healing rate")
+        with self._write_lock:
+            if not self._ensure_checkpoint_readable():
+                raise RuntimeError("the existing scar checkpoint is unavailable")
+            existing = self._scars.get(avoidance_tag)
+            if existing is not None and event_id and event_id in existing.event_ids:
+                return deepcopy(existing)
+            if existing is not None:
+                scar = deepcopy(existing)
+                scar.reinforce(
+                    severity_boost=severity * 0.5,
+                    context=context,
+                    event_id=event_id,
+                    source_id=source_id,
+                    confidence=confidence,
+                    verified_threat=verified_threat,
+                    benign_alternatives=benign_alternatives,
+                )
+            else:
+                scar = self._new_scar(
+                    domain, description, avoidance_tag, severity, heal_rate, context,
+                    event_id, source_id, verified_threat, benign_alternatives, confidence,
+                )
+            updated = {**self._scars, avoidance_tag: scar}
+            if len(updated) > _MAX_SCARS:
+                updated = self._without_healed(updated)
+            self._commit(updated)
+        self._publish_event("scar.reinforced" if existing is not None else "scar.formed", scar)
+        return deepcopy(scar)
 
+    @staticmethod
+    def _new_scar(
+        domain: ScarDomain,
+        description: str,
+        avoidance_tag: str,
+        severity: float,
+        heal_rate: float,
+        context: dict[str, Any] | None,
+        event_id: str | None,
+        source_id: str | None,
+        verified_threat: bool,
+        benign_alternatives: list[str] | None,
+        confidence: float,
+    ) -> BehavioralScar:
         now = time.time()
         scar_id = f"scar_{avoidance_tag}_{int(now)}"
-        scar_context = dict(context or {})
+        scar_context = deepcopy(context or {})
         scar_context["reversible_trial"] = True
         court = get_scar_court()
         inferred_benign = list(court.search_benign_alternatives(description))
@@ -328,19 +365,6 @@ class ScarFormationSystem:
             verified_threat=bool(verified_threat),
         )
         scar.apply_court_decision()
-        self._scars[avoidance_tag] = scar
-
-        # Prune healed scars if we're over the limit
-        if len(self._scars) > _MAX_SCARS:
-            self._prune_healed()
-
-        self._save()
-        self._publish_event("scar.formed", scar)
-
-        logger.info(
-            "NEW SCAR formed: %s (domain=%s, severity=%.2f, effective=%.2f, maturity=%s) -- %s",
-            avoidance_tag, domain.value, severity, scar.effective_severity(), scar.maturity_status, description[:80],
-        )
         return scar
 
     # ── Scar Queries ────────────────────────────────────────────────────
@@ -361,12 +385,12 @@ class ScarFormationSystem:
 
     def get_active_scars(self) -> list[BehavioralScar]:
         """Return all currently active (non-healed) scars."""
-        return [s for s in self._scars.values() if s.is_active()]
+        return [deepcopy(scar) for scar in self._scars.values() if scar.is_active()]
 
     def get_scars_for_domain(self, domain: ScarDomain) -> list[BehavioralScar]:
         """Return active scars for a specific domain."""
         return [
-            s for s in self._scars.values()
+            deepcopy(s) for s in self._scars.values()
             if s.domain == domain and s.is_active()
         ]
 
@@ -385,7 +409,7 @@ class ScarFormationSystem:
         This lets Aura be conscious of her own scars and factor them
         into her reasoning.
         """
-        active = self.get_active_scars()
+        active = [scar for scar in self._scars.values() if scar.is_active()]
         if not active:
             return ""
 
@@ -419,62 +443,80 @@ class ScarFormationSystem:
 
     async def tick(self) -> None:
         """Periodic maintenance: prune healed scars, persist changes."""
-        pruned = self._prune_healed()
-        if pruned > 0:
-            logger.info("Pruned %d healed scar(s)", pruned)
-            self._save()
+        await asyncio.to_thread(self._maintain)
 
-    def _prune_healed(self) -> int:
-        """Remove scars that have fully healed."""
-        before = len(self._scars)
-        self._scars = {
-            tag: scar for tag, scar in self._scars.items()
+    def _maintain(self) -> None:
+        with self._write_lock:
+            if not self._ensure_checkpoint_readable():
+                return
+            updated = self._without_healed(self._scars)
+            if len(updated) != len(self._scars):
+                self._commit(updated)
+
+    @staticmethod
+    def _without_healed(scars: dict[str, BehavioralScar]) -> dict[str, BehavioralScar]:
+        return {
+            tag: scar for tag, scar in scars.items()
             if scar.effective_severity() > _HEALED_THRESHOLD
         }
-        return before - len(self._scars)
 
     # ── Persistence ─────────────────────────────────────────────────────
 
-    def _save(self) -> None:
-        """Persist scars to disk."""
+    def _commit(self, updated: dict[str, BehavioralScar]) -> None:
+        """Publish the new version only once the checkpoint write finishes."""
         try:
-            _DATA_DIR.mkdir(parents=True, exist_ok=True)
             data = {
                 "version": 1,
                 "timestamp": time.time(),
-                "scars": [s.to_dict() for s in self._scars.values()],
+                "scars": [scar.to_dict() for scar in updated.values()],
             }
-            fd, tmp_path = tempfile.mkstemp(dir=str(_DATA_DIR), suffix=".tmp")
-            try:
-                with os.fdopen(fd, "w", encoding="utf-8") as f:
-                    f.write(json.dumps(data, indent=2, default=str))
-                os.replace(tmp_path, _SCAR_FILE)
-            finally:
-                try:
-                    Path(tmp_path).unlink(missing_ok=True)
-                except (OSError, IOError) as exc:
-                    record_degradation("scar_formation", exc)
-                    logger.debug("Temporary scar persistence cleanup failed: %s", exc)
-        except (json.JSONDecodeError, TypeError, ValueError) as exc:
-            record_degradation('scar_formation', exc)
-            logger.debug("Scar persistence failed: %s", exc)
+            atomic_write_text(_SCAR_FILE, json.dumps(data, indent=2, allow_nan=False, default=str), durable=False)
+        except (OSError, TypeError, ValueError) as exc:
+            self._health = ComponentHealth(0.0, f"scar checkpoint write failed: {type(exc).__name__}").at_sample()
+            record_degradation("scar_formation", exc)
+            raise RuntimeError("the scar checkpoint update could not be written") from exc
+        self._scars = updated
+        self._health = ComponentHealth(1.0, "scar checkpoint written").at_sample()
 
-    def _load(self) -> None:
+    def _ensure_checkpoint_readable(self) -> bool:
+        if not self._checkpoint_readable:
+            self._checkpoint_readable = self._load()
+        return self._checkpoint_readable
+
+    def _load(self) -> bool:
         """Load scars from disk."""
         try:
-            if not _SCAR_FILE.exists():
-                return
             data = json.loads(_SCAR_FILE.read_text())
-            for scar_data in data.get("scars", []):
+            if not isinstance(data, dict) or data.get("version", 1) != 1 or not isinstance(data.get("scars"), list):
+                raise ValueError("malformed or unsupported scar checkpoint")
+            restored = {}
+            for scar_data in data["scars"]:
+                if not isinstance(scar_data, dict):
+                    raise ValueError("malformed scar record")
                 scar = BehavioralScar.from_dict(scar_data)
-                if scar.effective_severity() > _HEALED_THRESHOLD:
-                    self._scars[scar.avoidance_tag] = scar
-            logger.info(
-                "Loaded %d scar(s) from disk", len(self._scars),
-            )
-        except (OSError, ConnectionError, TimeoutError) as exc:
-            record_degradation('scar_formation', exc)
-            logger.debug("Scar load failed (starting fresh): %s", exc)
+                if not scar.avoidance_tag or scar.avoidance_tag in restored or not all(map(math.isfinite, (
+                    scar.severity, scar.created_at, scar.last_triggered, scar.heal_rate,
+                    scar.confidence, scar.latent_influence_cap, scar.decay_half_life_s,
+                ))):
+                    raise ValueError("scar record lacks a unique identity or finite measurement")
+                if scar.heal_rate < 0 or any(not 0 <= value <= 1 for value in (
+                    scar.severity, scar.confidence, scar.latent_influence_cap,
+                )):
+                    raise ValueError("scar record is outside its value bounds")
+                restored[scar.avoidance_tag] = scar
+        except FileNotFoundError:
+            self._health = ComponentHealth(None, "no scar checkpoint has been written")
+            return True
+        except (OSError, TypeError, ValueError) as exc:
+            self._health = ComponentHealth(0.0, f"scar checkpoint could not be read: {type(exc).__name__}").at_sample()
+            record_degradation("scar_formation", exc)
+            return False
+        self._scars = self._without_healed(restored)
+        self._health = ComponentHealth(1.0, "scar checkpoint read and validated").at_sample()
+        return True
+
+    def observe_health(self) -> ComponentHealth:
+        return self._health
 
     # ── Events ──────────────────────────────────────────────────────────
 
@@ -498,27 +540,31 @@ class ScarFormationSystem:
 
     def get_status(self) -> dict[str, Any]:
         """Return current system status."""
-        active = self.get_active_scars()
+        scars = self._scars
+        active = [scar for scar in scars.values() if scar.is_active()]
         return {
-            "total_scars": len(self._scars),
+            "total_scars": len(scars),
             "active_scars": len(active),
-            "healed_scars": len(self._scars) - len(active),
+            "healed_scars": len(scars) - len(active),
             "domains": list(set(s.domain.value for s in active)),
             "highest_severity": max(
                 (s.effective_severity() for s in active), default=0.0
             ),
-            "avoidance_tags": list(self.get_avoidance_tags().keys()),
+            "avoidance_tags": [scar.avoidance_tag for scar in active],
         }
 
 
 # ── Singleton ───────────────────────────────────────────────────────────────
 
 _instance: ScarFormationSystem | None = None
+_instance_lock = checked_lock("core.memory.scar_formation.instance")
 
 
 def get_scar_formation() -> ScarFormationSystem:
     """Get or create the singleton ScarFormationSystem."""
     global _instance
     if _instance is None:
-        _instance = ScarFormationSystem()
+        with _instance_lock:
+            if _instance is None:
+                _instance = ScarFormationSystem()
     return _instance
