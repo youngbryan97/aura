@@ -656,15 +656,20 @@ def _otherwise(
     for thing, to in zip(*np.nonzero(without > 0), strict=True):
         if to != column and thing not in occupied:
             continue
-        rest = without.copy()
-        rest[thing, :], rest[:, to] = _NEVER, _NEVER
-        for first, last in apart:
-            if first == thing:
-                rest[last, :] = _NEVER
-            elif last == thing:
-                rest[first, :] = _NEVER
-        best = max(best, float(without[thing, to]) + _placed(rest, apart)[0])
+        best = max(best, _placed_with(without, apart, thing, to))
     return best
+
+
+def _placed_with(worth: np.ndarray, apart: Collection[tuple[int, int]], row: int, column: int) -> float:
+    """Score the strongest complete assignment containing a particular binding."""
+    rest = worth.copy()
+    rest[row, :], rest[:, column] = _NEVER, _NEVER
+    for first, last in apart:
+        if first == row:
+            rest[last, :] = _NEVER
+        elif last == row:
+            rest[first, :] = _NEVER
+    return float(worth[row, column]) + _placed(rest, apart)[0]
 
 
 def _the_right_way_round(worth: np.ndarray, apart: Collection[tuple[int, int]], has: Sequence[Held], purposes: Sequence[str],
@@ -782,6 +787,7 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
         apart = [(one, other) for one in range(len(has)) for other in range(one + 1, len(has)) if _share(has[one], has[other])]
         worth = _the_right_way_round(worth, apart, has, [for_what[name] for name in names], order, set(as_taken))
         best, placed = _placed(worth, apart)
+        resolved_references: set[int] = set()
         for row, column in placed.items():
             name = names[column]
             selected = has[row]
@@ -804,6 +810,23 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
             else:
                 given[name] = value
                 came_from[name] = reference_sources.get((row, column), selected)
+                if selected.reference:
+                    resolved_references.add(row)
+
+        # An optional field stays unresolved when an explicit reference can
+        # plausibly bind there in a competing assignment. The solver's tie
+        # order cannot turn a request for an argument into a default value.
+        for row, one in enumerate(has):
+            if not one.reference or row in resolved_references:
+                continue
+            for column in np.flatnonzero(worth[row] > 0):
+                if best - _placed_with(worth, apart, row, int(column)) >= AHEAD:
+                    continue
+                name = names[column]
+                unresolved_references.setdefault(name, one)
+                why.setdefault(name, "where the reference belongs is unresolved")
+                given.pop(name, None)
+                came_from.pop(name, None)
 
     for name, info in fields.items():
         if _set_of(info.annotation):

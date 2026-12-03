@@ -524,3 +524,16 @@ def test_a_reference_binds_only_to_a_unique_typed_observation_under_custody():
 def test_denied_and_unrequested_references_cannot_authorize_an_argument():
     for said in ("Don't install it.", "I installed it yesterday.", 'Did she say "install it"?'):
         assert all(not one.reference for one in held_in(said))
+
+
+def test_ambiguous_explicit_reference_cannot_disappear_into_optional_defaults():
+    class Moves(BaseModel):
+        source: PythonDistribution | None = None
+        destination: PythonDistribution | None = None
+
+    said = "Move it."
+    reference, = held_in(said)
+    near = lambda _part, fields: dict.fromkeys(fields, 5.0)
+    result = what_each_input_is(Moves, [reference], said=said, near=near)
+    assert result.given == {} and not result.ready
+    assert result.unresolved_references == {"source": reference, "destination": reference}
