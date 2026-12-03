@@ -73,6 +73,38 @@ def test_the_core_reads_something_from_every_state_object(audit) -> None:
     assert not missing, f"no domain reads anything from: {missing}"
 
 
+def test_fields_with_the_same_name_require_their_own_declaration(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from core.state import aura_state
+    from tools.audit_state_outside_the_core import findings
+
+    monkeypatch.setattr(aura_state, "AuraState", lambda: SimpleNamespace(
+        health=object(), updated_at=0,
+        identity=SimpleNamespace(name="Aura"),
+        cognition=SimpleNamespace(name="draft", health=object(), updated_at=0, last_response="reply"),
+        world=SimpleNamespace(last_response="reply"),
+    ))
+    reported = findings()
+    assert {row["path"] for row in reported["periphery"]} == {"health", "identity.name", "cognition.last_response"}
+    assert {row["path"] for row in reported["unmapped"]} == {
+        "cognition.name", "cognition.health", "cognition.updated_at", "world.last_response",
+    }
+
+
+def test_an_organ_column_cannot_claim_the_same_state_path(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from core.subject import state
+    from tools.audit_state_outside_the_core import _schema_sources
+
+    monkeypatch.setattr(state, "DOMAINS", ("S",))
+    monkeypatch.setattr(state, "schema", lambda _: SimpleNamespace(sources=(
+        "organ:cognition.health", "world.recent_percepts[*].salience", "phi",
+    )))
+    assert _schema_sources() == {"S": {"world.recent_percepts", "phi"}}
+
+
 def test_the_standing_mood_is_in_the_core() -> None:
     """The finding this audit was written to catch.
 

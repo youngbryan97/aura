@@ -25,9 +25,9 @@ No percentage is meaningful until that inventory is reconciled.
   Make recurrent and coda attachment, warm-start metadata and integrity measurements agree on hybrid projection
   geometry. Both seeded decoders now preserve the full seed and draw number. The no-execution behavior canary
   checks the affected object and negation in its grammatical relation.
-- Static audits. The exception and unconditional-loop checks now inspect control flow. Verify state declarations
-  by qualified field identity, resolve imported random constructors to their bindings, and track successive local-dict
-  lifetimes through forwarding and mutation.
+- Static audits. The exception and unconditional-loop checks inspect control flow. The state audit checks qualified
+  paths and distinguishes organ reads from state reads. Resolve imported random constructors to their bindings and
+  track successive local-dict lifetimes through forwarding and mutation.
 - Operational proofs. The legacy box watchdog delegates to the runtime's singleton child supervisor, which waits for
   child exit before restarting. The separate desktop keepalive still needs recovery verification. Bind release evidence
   to its source revision and producing artifact. Derive the browser proof from the selected image source, pair canvases

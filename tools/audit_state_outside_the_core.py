@@ -61,9 +61,8 @@ BOOKKEEPING: frozenset[str] = frozenset(
         "version",
         "created_at",
         "updated_at",
-        "last_updated",
-        "timestamp",
-        "schema_version",
+        "affect.updated_at",
+        "soma.updated_at",
     }
 )
 
@@ -76,7 +75,6 @@ OUTSIDE_K: dict[str, str] = {
     "context_partition": "a visibility rule over fields, not a quantity cognition computes from",
     "partition_mask": "the same rule's switch",
     "health": "circuit-breaker and sidecar state; it gates whether a subsystem runs, and closure reads it as periphery",
-    "resilience": "the same",
     # Labels on the record of how this state came to be. They are read back by
     # tooling and by the lineage graph, and nothing computes from them.
     "parent_state_id": "which state this one descended from: lineage bookkeeping, not a quantity",
@@ -85,25 +83,25 @@ OUTSIDE_K: dict[str, str] = {
     "transition_cause": "why the last transition happened, kept for the record",
     "transition_origin": "and where it came from",
     "transition_evidence": "the record of what wrote each person path since the last commit, read by the lineage; nothing computes from it",
-    "formation_timestamp": "when the identity was formed",
-    "last_evolution_timestamp": "when it last changed",
-    "last_tick": "when motivation last ran",
-    "last_thought_at": "when she last thought",
-    "last_kernel_cycle_id": "which cycle produced the last decision",
-    "name": "her name, which does not vary",
+    "identity.formation_timestamp": "when the identity was formed",
+    "identity.last_evolution_timestamp": "when it last changed",
+    "motivation.last_tick": "when motivation last ran",
+    "cognition.last_thought_at": "when she last thought",
+    "cognition.last_kernel_cycle_id": "which cycle produced the last decision",
+    "identity.name": "her name, which does not vary",
+    "identity.pronouns": "a self-description surface input read by present_moment, covered by closure as periphery",
     # Readouts: recomputed from other fields every turn, so nothing written
     # into them survives to change anything. A displacement of a readout is a
     # displacement of the instrument.
     "phi": "recomputed from the state each turn; C carries the estimate that is read",
-    "mind_moment": "a projection assembled for display from fields the domains already read",
-    "unity_state": "the same, from the binding phase",
-    "phenomenal_state": "recomputed each turn from affect and cognition; nothing written into it survives",
-    "dominant_emotion": "the argmax of affect.emotions, which A reads in full",
-    "last_response": "the text of the last reply, which no domain computes from",
-    "last_retrieval_query": "the string the last recall used",
-    "kernel_decision_count": "a counter for the health report",
-    "kernel_veto_count": "the same",
-    "last_veto_reasons": "the reasons behind that counter, kept for the record",
+    "cognition.mind_moment": "a projection assembled for display from fields the domains already read",
+    "cognition.phenomenal_state": "recomputed each turn from affect and cognition; nothing written into it survives",
+    "affect.dominant_emotion": "the argmax of affect.emotions, which A reads in full",
+    "cognition.last_response": "the text of the last reply, which no domain computes from",
+    "cognition.last_retrieval_query": "the string the last recall used",
+    "cognition.kernel_decision_count": "a counter for the health report",
+    "cognition.kernel_veto_count": "the same",
+    "cognition.last_veto_reasons": "the reasons behind that counter, kept for the record",
 }
 
 
@@ -115,15 +113,13 @@ def _schema_sources() -> dict[str, set[str]]:
     for domain in DOMAINS:
         out[domain] = set()
         for source in schema_of(domain).sources:
-            # `world.recent_percepts[*].salience` and `organ:substrate.curiosity`
-            # both name a root and a field; the audit only needs the first two
-            # segments to say a field is read.
-            clean = str(source).split("[", 1)[0].replace("organ:", "")
-            parts = clean.split(".")
-            if len(parts) >= 2:
-                out[domain].add(f"{parts[0]}.{parts[1]}")
-            elif parts:
-                out[domain].add(parts[0])
+            # Organ columns read a different object. A coincidentally equal
+            # path must not satisfy an AuraState field declaration.
+            path = str(source)
+            if path.startswith("organ:"):
+                continue
+            parts = path.split("[", 1)[0].split(".", 2)
+            out[domain].add(".".join(parts[:2]))
     return out
 
 
@@ -142,48 +138,23 @@ def findings() -> dict[str, list[dict[str, Any]]]:
     by_domain = _schema_sources()
 
     state = AuraState()
-    rows: list[dict[str, Any]] = []
-
+    paths = {
+        name for name in _fields_of(state) if not name.startswith("_") and name not in ROOTS
+    }
     for root in ROOTS:
         child = getattr(state, root, None)
-        if child is None:
-            continue
-        for name in _fields_of(child):
-            if name.startswith("_") or name in BOOKKEEPING:
-                continue
-            path = f"{root}.{name}"
-            domains = sorted(d for d, paths in by_domain.items() if path in paths)
-            if domains:
-                verdict = "in K"
-            elif name in OUTSIDE_K:
-                verdict = "periphery"
-            else:
-                verdict = "unmapped"
-            rows.append(
-                {"path": path, "verdict": verdict, "domains": domains,
-                 "why": OUTSIDE_K.get(name, "")}
-            )
-
-    # And the top-level fields, which are not inside any of the six objects.
-    for name in _fields_of(state):
-        if name.startswith("_") or name in BOOKKEEPING or name in ROOTS:
-            continue
-        path = name
-        domains = sorted(d for d, paths in by_domain.items() if path in paths)
-        if domains:
-            verdict = "in K"
-        elif name in OUTSIDE_K:
-            verdict = "periphery"
-        else:
-            verdict = "unmapped"
-        rows.append(
-            {"path": path, "verdict": verdict, "domains": domains,
-             "why": OUTSIDE_K.get(name, "")}
-        )
+        if child is not None:
+            paths.update(f"{root}.{name}" for name in _fields_of(child) if not name.startswith("_"))
 
     out: dict[str, list[dict[str, Any]]] = {"in K": [], "periphery": [], "unmapped": []}
-    for row in sorted(rows, key=lambda r: r["path"]):
-        out[row["verdict"]].append(row)
+    for path in sorted(paths - BOOKKEEPING):
+        domains = sorted(domain for domain, sources in by_domain.items() if path in sources)
+        if domains:
+            out["in K"].append({"path": path, "verdict": "in K", "domains": domains, "why": ""})
+        elif path in OUTSIDE_K:
+            out["periphery"].append({"path": path, "verdict": "periphery", "domains": [], "why": OUTSIDE_K[path]})
+        else:
+            out["unmapped"].append({"path": path, "verdict": "unmapped", "domains": [], "why": ""})
     return out
 
 
