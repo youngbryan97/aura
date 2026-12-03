@@ -138,15 +138,18 @@ class RequestedEffects:
 
 @dataclass(frozen=True, slots=True)
 class EffectForecast:
-    """A grounded procedure signature and its explicitly preserved state keys."""
+    """A procedure signature and its predicted observations after execution."""
 
     signature: Signature
     unchanged: frozenset[str] = frozenset()
+    absent: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         self.signature.validate_structural_types()
         outputs = {effect.key for effect in self.signature.effects}
-        if len(outputs) != len(self.signature.effects) or outputs & self.unchanged:
+        if (any(not isinstance(key, str) or not key for key in (*outputs, *self.unchanged, *self.absent))
+                or len(outputs) != len(self.signature.effects)
+                or outputs & (self.unchanged | self.absent) or self.unchanged & self.absent):
             raise ValueError("the effect forecast has conflicting output declarations")
 
     def satisfies(self, request: RequestedEffects, before: Mapping[str, Any]) -> bool:
@@ -156,6 +159,7 @@ class EffectForecast:
         # observations it declares unchanged. A computed output needs an
         # independent evaluation before it can settle a request constraint.
         after = {key: before[key] for key in self.unchanged if key in before}
+        after.update(dict.fromkeys(self.absent))
         after.update((effect.key, effect.value) for effect in self.signature.effects if effect.value is not None)
         return (
             all(required.satisfied_by(after) for required in request.required)

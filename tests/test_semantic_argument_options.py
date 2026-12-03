@@ -117,6 +117,29 @@ def test_unknown_effects_cannot_settle_prohibitions_or_preservation():
     assert not unaffected.satisfies(forbid, {"original": 10, "shared": "invalid observation"})
 
 
+def test_an_effect_can_establish_absence_as_a_grounded_result():
+    removed, destination = "attachment:source", "attachment:destination"
+    before = {removed: "receipt", destination: None}
+    target = Effect(destination, "string", "receipt")
+    signature = Signature(preconditions=(Precondition(removed, "string", "receipt"),), effects=(target,))
+    copy = EffectForecast(signature, unchanged=frozenset({removed}))
+    transfer = EffectForecast(signature, absent=frozenset({removed}))
+    absent_because_of_the_operation = RequestedEffects(
+        required=(Precondition(destination, "string", "receipt"), Precondition(removed, "string", negated=True)),
+    )
+
+    assert transfer.satisfies(absent_because_of_the_operation, before)
+    assert not copy.satisfies(absent_because_of_the_operation, before)
+    assert not EffectForecast(signature).satisfies(absent_because_of_the_operation, before)
+    assert not transfer.satisfies(absent_because_of_the_operation, {destination: None})
+    assert not transfer.satisfies(RequestedEffects(preserved=frozenset({removed})), before)
+
+    with pytest.raises(ValueError, match="conflicting output"):
+        EffectForecast(signature, absent=frozenset({destination}))
+    with pytest.raises(ValueError, match="conflicting output"):
+        EffectForecast(signature, unchanged=frozenset({removed}), absent=frozenset({removed}))
+
+
 def test_a_forecast_uses_the_bound_referent_before_accepting_the_operation():
     operation = ContextReferent("operation", "apply", "Action", "contract:apply")
     protected = ContextReferent("location", "protected", "Location", "world:protected")

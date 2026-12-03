@@ -9636,6 +9636,8 @@ needs her 27B free (her app down, or her app's own influence trials).
     File and HTTP input schemas declare which arguments each operation uses. The offline binder reads those
     declarations. The file skill checks the same required inputs before opening any path.
     The option solver checks grounded requirements, prohibitions and preservation against the procedure forecast.
+    It distinguishes an explicitly absent outcome from an unknown effect, so a transfer that removes the original
+    and a copy that preserves it can satisfy different contracts.
     A missing or computed effect leaves a constraint open unless the forecast establishes its exact state.
     The language-to-effect representation and independently authored qualification cases still need to be connected.
     The repeated 52-case CPU replay found exact typed candidates for 66 of 72 scored argument fields. The binder placed
