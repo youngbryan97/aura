@@ -40,6 +40,7 @@ from typing import Any
 
 from core.learning.heldout_battery import BatterySpec, generate_battery, grade_response
 from core.runtime.atomic_writer import atomic_write_text
+from core.runtime.component_health import ComponentHealth, observe_scheduled_check
 from core.runtime.errors import FallbackClassification, record_degradation
 from core.runtime.executors import off_the_loop
 from core.utils.concurrency import cancel_and_join
@@ -93,6 +94,7 @@ class SelfPlayFlywheel:
         self.burst_interval_s = float(_env_int("AURA_SELFPLAY_INTERVAL_S", 600))
         self.max_tokens = _env_int("AURA_SELFPLAY_MAX_TOKENS", 256)
         self._last_burst_at = 0.0
+        self._scheduled_health = ComponentHealth(None, "the first practice check has not run")
 
     # ── lifecycle ────────────────────────────────────────────────────────────
 
@@ -100,6 +102,9 @@ class SelfPlayFlywheel:
         if not _env_flag("AURA_SELFPLAY_FLYWHEEL", True):
             logger.info("Self-play flywheel disabled by AURA_SELFPLAY_FLYWHEEL=0.")
             return
+        if self._task is not None and not self._task.done():
+            return
+        self._scheduled_health = ComponentHealth(None, "the first practice check has not run")
         self._active = True
         from core.utils.task_tracker import get_task_tracker
 
@@ -125,12 +130,12 @@ class SelfPlayFlywheel:
         await asyncio.sleep(300.0)  # never compete with boot warmup
         while self._active:
             try:
-                if self._burst_allowed():
-                    await self._burst()
-                    self._last_burst_at = time.time()
+                self._scheduled_health = ComponentHealth(None, "the practice check is in progress")
+                self._scheduled_health = await self._check_scheduled_practice()
             except asyncio.CancelledError:
                 raise
             except _RECOVERABLE as exc:
+                self._scheduled_health = ComponentHealth(0.0, f"practice check failed: {type(exc).__name__}")
                 record_degradation(
                     SERVICE_NAME,
                     exc,
@@ -138,6 +143,19 @@ class SelfPlayFlywheel:
                     classification=FallbackClassification.SAFE_FALLBACK,
                 )
             await asyncio.sleep(60.0)
+
+    async def _check_scheduled_practice(self) -> ComponentHealth:
+        if not self._burst_allowed():
+            return ComponentHealth(1.0, "practice deferred by its schedule or background admission")
+        outcome = await self._burst()
+        self._last_burst_at = time.time()
+        if outcome.get("skipped"):
+            return ComponentHealth(0.0, f"practice did not run: {outcome['skipped']}")
+        if not outcome["state_recorded"]:
+            return ComponentHealth(0.0, "the practice state could not be saved")
+        if not outcome["attempts"] and not outcome["aborted"]:
+            return ComponentHealth(0.0, "practice ran without a verifiable attempt")
+        return ComponentHealth(1.0, "practice recorded its result or yielded to foreground activity")
 
     def _burst_allowed(self) -> bool:
         if time.time() - self._last_burst_at < self.burst_interval_s:
@@ -229,7 +247,7 @@ class SelfPlayFlywheel:
             rate = burst_stats["correct"] / burst_stats["attempts"]
             prior = float(state.get("correct_rate_ema", rate))
             state["correct_rate_ema"] = round(0.8 * prior + 0.2 * rate, 4)
-        await off_the_loop(self._save_state, state)
+        burst_stats["state_recorded"] = await off_the_loop(self._save_state, state)
 
         # Feed the Practice Director: every verified outcome, per domain,
         # becomes curriculum evidence with this burst's state file + seed as
@@ -320,7 +338,7 @@ class SelfPlayFlywheel:
             )
         return {}
 
-    def _save_state(self, state: dict[str, Any]) -> None:
+    def _save_state(self, state: dict[str, Any]) -> bool:
         try:
             atomic_write_text(
                 self._state_path(),
@@ -334,6 +352,14 @@ class SelfPlayFlywheel:
                 action="continued with unpersisted flywheel state",
                 classification=FallbackClassification.SAFE_FALLBACK,
             )
+            return False
+        return True
+
+    def observe_health(self) -> ComponentHealth:
+        return observe_scheduled_check(
+            self._task, expected_to_run=self._active,
+            enabled=_env_flag("AURA_SELFPLAY_FLYWHEEL", True), observation=self._scheduled_health,
+        )
 
     def get_status(self) -> dict[str, Any]:
         state = self._load_state()

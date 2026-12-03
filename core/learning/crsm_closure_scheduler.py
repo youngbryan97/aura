@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from core.runtime.atomic_writer import async_atomic_write_text
+from core.runtime.component_health import ComponentHealth, observe_scheduled_check
 from core.runtime.errors import record_degradation
 from core.runtime.resource_observation import get_resource_observer
 from core.runtime.state_ownership import state_root
@@ -72,6 +73,7 @@ class CRSMClosureScheduler:
         self._orchestrator = orchestrator
         self._task: asyncio.Task[Any] | None = None
         self._active = False
+        self._scheduled_health = ComponentHealth(None, "the first closure check has not run")
         self._running_cycle = False
         self._state_lock = asyncio.Lock()
         self._state_loaded = False
@@ -114,6 +116,7 @@ class CRSMClosureScheduler:
         await self._ensure_resource_requirements()
         from core.utils.task_tracker import get_task_tracker
 
+        self._scheduled_health = ComponentHealth(None, "the first closure check has not run")
         self._active = True
         self._task = get_task_tracker().create_task(
             self._run(), name="crsm_closure_scheduler", owner=SERVICE_NAME
@@ -142,10 +145,12 @@ class CRSMClosureScheduler:
         await asyncio.sleep(min(self.check_interval_s, 600.0))
         while self._active:
             try:
-                await self._maybe_close()
+                self._scheduled_health = ComponentHealth(None, "the closure check is in progress")
+                self._scheduled_health = await self._maybe_close()
             except asyncio.CancelledError:
                 raise
             except _RECOVERABLE as exc:
+                self._scheduled_health = ComponentHealth(0.0, f"closure check failed: {type(exc).__name__}")
                 record_degradation(
                     SERVICE_NAME,
                     exc,
@@ -374,9 +379,11 @@ class CRSMClosureScheduler:
         return gateway, decision
 
     # -- triggers --------------------------------------------------------
-    async def _maybe_close(self) -> None:
-        if self._running_cycle or not self.enabled():
-            return
+    async def _maybe_close(self) -> ComponentHealth:
+        if not self.enabled():
+            return ComponentHealth(None, "the closure scheduler is disabled")
+        if self._running_cycle:
+            return ComponentHealth(None, "another closure transaction is in progress")
         await self._ensure_state_loaded()
         retry_statuses = {
             "cancelled",
@@ -388,11 +395,19 @@ class CRSMClosureScheduler:
         }
         cooldown = self.retry_s if self._last_status in retry_statuses else self.cooldown_s
         if time.time() - self._last_attempt_at < cooldown:
-            return
+            return ComponentHealth(1.0, "closure deferred by the recorded cooldown")
         _monitor, state = await self._read_loop_state()
-        if state.get("state") != "open" or not self._idle_allows():
-            return
-        await self._execute_closure(reason="scheduled_idle")
+        observed_state = state.get("state")
+        if not observed_state:
+            return ComponentHealth(None, "the learning loop did not report its state")
+        if observed_state != "open":
+            return ComponentHealth(1.0, "the observed learning loop needs no closure")
+        if not self._idle_allows():
+            return ComponentHealth(1.0, "closure deferred by background admission")
+        outcome = await self._execute_closure(reason="scheduled_idle")
+        if outcome.get("status") == "closed":
+            return ComponentHealth(1.0, "the learning loop reported verified closure")
+        return ComponentHealth(None, f"closure was not verified: {outcome.get('status', 'no outcome')}")
 
     async def run_closure_now(self, *, reason: str = "manual") -> dict[str, Any]:
         """Run the governed transaction now, retaining RAM and single-flight gates."""
@@ -827,6 +842,12 @@ class CRSMClosureScheduler:
             "stdout": (result.stdout or "")[-1000:],
             "stderr": (result.stderr or "")[-1000:],
         }
+
+    def observe_health(self) -> ComponentHealth:
+        return observe_scheduled_check(
+            self._task, expected_to_run=self._active,
+            enabled=self.enabled(), observation=self._scheduled_health,
+        )
 
     def get_status(self) -> dict[str, Any]:
         """Return only cached state; health polling must never perform disk I/O."""

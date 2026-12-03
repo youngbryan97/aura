@@ -447,6 +447,30 @@ def test_health_status_uses_only_cached_state(monkeypatch, tmp_path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_scheduled_health_uses_observed_closure_without_claiming_training_on_deferral(
+    monkeypatch, tmp_path,
+) -> None:
+    from core.adaptation.autonomous_resilience import IntegrationAuditor
+
+    scheduler = _scheduler(tmp_path)
+    monitor = _FakeMonitor()
+    _gateway, calls = _install(monkeypatch, scheduler, monitor, idle_ok=False)
+    scheduler._active = True
+    scheduler._task = mod.asyncio.current_task()
+    probe = IntegrationAuditor._health_probe_for(scheduler)
+    assert probe is not None and probe().score is None
+
+    scheduler._scheduled_health = await scheduler._maybe_close()
+    assert probe().score == 1.0 and "background admission" in probe().reason
+    assert calls == []
+
+    monkeypatch.setattr(scheduler, "_idle_allows", lambda: True)
+    scheduler._scheduled_health = await scheduler._maybe_close()
+    assert probe().score == 1.0 and "verified closure" in probe().reason
+    assert calls
+
+
+@pytest.mark.asyncio
 async def test_state_and_monitor_reads_are_offloaded(monkeypatch, tmp_path) -> None:
     scheduler = _scheduler(tmp_path)
     monitor = _FakeMonitor()

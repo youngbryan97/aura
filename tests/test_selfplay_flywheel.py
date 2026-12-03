@@ -7,6 +7,7 @@ pass, a practice burst produces sound DPO contrast pairs and nothing else.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -170,6 +171,38 @@ async def test_stop_cancels_cleanly(flywheel, monkeypatch):
     assert flywheel._task is not None
     await flywheel.stop()
     assert flywheel._task is None and flywheel._active is False
+
+
+async def test_health_probe_reports_check_results_without_loading_state(flywheel, monkeypatch):
+    from core.adaptation.autonomous_resilience import IntegrationAuditor
+
+    monkeypatch.setenv("AURA_SELFPLAY_FLYWHEEL", "1")
+    await flywheel.start()
+    task = flywheel._task
+    await flywheel.start()
+    assert task is flywheel._task
+    assert task is not None
+    probe = IntegrationAuditor._health_probe_for(flywheel)
+    assert probe is not None
+    monkeypatch.setattr(flywheel, "_load_state", lambda: pytest.fail("health probe read disk"))
+    try:
+        assert probe().score is None
+        monkeypatch.setattr(flywheel, "_burst_allowed", lambda: True)
+        flywheel._scheduled_health = await flywheel._check_scheduled_practice()
+        assert probe().score == 0.0
+        assert "no_llm_router" in probe().reason
+
+        monkeypatch.setattr(flywheel, "_burst_allowed", lambda: False)
+        flywheel._scheduled_health = await flywheel._check_scheduled_practice()
+        assert probe().score == 1.0
+
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert probe().score == 0.0
+    finally:
+        await flywheel.stop()
+    assert probe().score is None
 
 
 async def test_correct_rate_ema_tracks_across_bursts(flywheel):
