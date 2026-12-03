@@ -73,6 +73,25 @@ def test_owned_visual_response_cannot_satisfy_a_wrong_predicted_arrangement():
     assert attempt.verdict.held is False and attempt.verdict.observed_change is True
 
 
+@pytest.mark.parametrize("verification", ["missing", "absent", "unavailable", "truthy"])
+def test_no_verdict_on_a_prediction_without_its_arrangement_verification(verification):
+    from core.perception.what_is_there import Arrangement, Cell
+
+    def follows(_observation):
+        return "looks right" if verification == "truthy" else None
+
+    reading = Arrangement(rows=1, columns=1, cells=(Cell(row=0, column=0, says="observed", at=(0., 0.)),))
+    claim = Expectation(becomes=object(), becomes_holds=None if verification == "missing" else follows)
+    spine, graph, resolved, recorded = stores()
+    arrangement = {} if verification == "absent" else {"seen_before": reading, "seen_after": reading}
+    attempt = confirm(decision(claim), "before", "after", spine=spine, graph=graph,
+                      change_state=PredicateState.SATISFIED, **arrangement)
+
+    assert attempt.verdict.held is None and not attempt.verdict.measured
+    assert attempt.verdict.observed_change is True
+    assert attempt.progressed is None and not resolved and not recorded
+
+
 @pytest.mark.parametrize("damage", ["surface", "bounds", "epoch", "capture", "stream_capture", "early", "late",
                                    "unfinished", "refused", "batch", "sequence_missing", "not_answered", "nan"])
 def test_unowned_or_incomplete_response_is_unknown(damage):

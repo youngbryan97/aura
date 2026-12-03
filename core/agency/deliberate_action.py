@@ -83,8 +83,8 @@ class Expectation:
     absent: tuple[str, ...] = ()
     describes: str = ""
     #: A place something must be in, said the way a person says places — a
-    #: corner, an edge, the middle. Only meaningful against a reading that
-    #: kept its arrangement, and ignored against a flat one.
+    #: corner, an edge, the middle. A reading must preserve the arrangement
+    #: to settle this predicate.
     at_place: str = ""
     keeping: tuple[str, ...] = ()
     #: What she expects the thing itself to become, when she has worked out
@@ -98,6 +98,9 @@ class Expectation:
     becomes_holds: Any = None
 
     def check(self, before: str, after: str, *, measured_change: bool | None = None) -> Verdict:
+        if self.becomes is not None or (self.at_place and self.keeping):
+            return Verdict(held=None, observed_change=measured_change, measured=False,
+                           unmeasured_reason="the prediction requires a reading of the arrangement")
         missing: list[str] = []
         lingering: list[str] = []
         after_lower = after.lower()
@@ -131,6 +134,29 @@ class Expectation:
 
         moved = (before.as_text() != after.as_text() if measured_change is None
                  else measured_change or _plainly_another_screen(before.as_text(), after.as_text()))
+        stuck = self.changed and not moved
+        if self.becomes is not None:
+            # The forecast is the postcondition. The ordinary view checks
+            # cannot establish it in the absence of its own comparison.
+            if not callable(self.becomes_holds):
+                return Verdict(held=None, observed_change=moved, measured=False,
+                               unmeasured_reason="the prediction has no arrangement verifier")
+            try:
+                verdict = self.becomes_holds(after)
+            except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
+                record_degradation("deliberate_action", exc, severity="info",
+                                   action="left the predicted arrangement ungraded")
+                return Verdict(held=None, observed_change=moved, measured=False,
+                               unmeasured_reason="the arrangement verifier could not run")
+            if type(verdict) is not bool:
+                return Verdict(held=None, observed_change=moved, measured=False,
+                               unmeasured_reason="the arrangement verifier supplied no verdict")
+            return Verdict(
+                held=verdict and not stuck,
+                observed_change=moved,
+                missing=() if verdict else ("what she foretold is not what turned up",),
+                stalled=stuck,
+            )
         ok, why = holds_in(
             after,
             contains=self.contains,
@@ -138,36 +164,11 @@ class Expectation:
             at_place=self.at_place,
             keeping=self.keeping,
         )
-        stuck = self.changed and not moved
         missing = (why,) if not ok and "did not appear" in why else ()
         lingering = (why,) if not ok and "still there" in why else ()
         elsewhere = (why,) if not ok and not missing and not lingering else ()
-        # And the sharpest claim of all, when she had one: that the thing
-        # would become this. Checked last because it subsumes the rest — a
-        # foretold arrangement says where everything is, not merely that
-        # something appeared.
-        foretold_ok = True
-        if self.becomes is not None and callable(self.becomes_holds):
-            try:
-                foretold_ok = bool(self.becomes_holds(after))
-            except (AttributeError, TypeError, ValueError):
-                foretold_ok = True
-            # The foretold arrangement is the claim, and the verdict rests on
-            # it alone. The smaller claims beside it were read out of the
-            # reason she gave — "the largest is 64, 7 place(s) left" — and a
-            # count of free places is falsified by the world putting a tile
-            # down, which the foretold arrangement already allows for. LIVE
-            # 2026-09-17: a correct rule, every move "held=False", so she
-            # read herself as stuck and was offered starting over mid-game.
-            return Verdict(
-                held=foretold_ok and not stuck,
-                observed_change=moved,
-                missing=() if foretold_ok else ("what she foretold is not what turned up",),
-                lingering=(),
-                stalled=stuck,
-            )
         return Verdict(
-            held=ok and not stuck and foretold_ok,
+            held=ok and not stuck,
             observed_change=moved,
             missing=missing or elsewhere,
             lingering=lingering,
@@ -207,10 +208,11 @@ class Verdict:
     lingering: tuple[str, ...] = ()
     stalled: bool = False
     measured: bool = True
+    unmeasured_reason: str = ""
 
     def why(self) -> str:
         if not self.measured:
-            return "the action response was not measured"
+            return self.unmeasured_reason or "the action response was not measured"
         if self.held:
             return "as expected"
         parts: list[str] = []

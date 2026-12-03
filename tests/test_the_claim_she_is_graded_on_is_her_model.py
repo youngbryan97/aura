@@ -68,14 +68,16 @@ def test_the_verdict_holds_when_it_is() -> None:
     assert claim.check_in(_Reading("2", "2", "4"), _Reading("2", "4", "8")).held is True
 
 
-def test_a_checker_that_raises_does_not_call_her_wrong() -> None:
+def test_a_checker_that_raises_leaves_the_prediction_ungraded() -> None:
     """A broken comparison is not evidence against her model."""
 
     def explodes(_after: object) -> bool:
         raise TypeError("no")
 
     claim = Expectation(changed=True, becomes=_Reading("x"), becomes_holds=explodes)
-    assert claim.check_in(_Reading("a"), _Reading("b")).held is True
+    verdict = claim.check_in(_Reading("a"), _Reading("b"))
+    assert verdict.held is None and not verdict.measured
+    assert verdict.observed_change is True
 
 
 def test_the_pursuit_loop_attaches_the_rule_to_the_claim() -> None:
