@@ -17,7 +17,7 @@ import logging
 import re
 import secrets
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -245,9 +245,10 @@ class RequestsOfHer:
             record_degradation("requests_of_her", exc, severity="warning",
                                action="what was asked before this start is not held")
 
-    def _snapshot(self, extra: Request | None = None) -> dict[str, Any]:
+    def _snapshot(self, extra: Request | None = None, *, replacing: Request | None = None) -> dict[str, Any]:
         self._load()
-        requests = [asdict(request) for request in self._held.values()]
+        requests = [asdict(replacing if replacing is not None and request.id == replacing.id else request)
+                    for request in self._held.values()]
         if extra is not None:
             requests.append(asdict(extra))
         return {
@@ -270,6 +271,25 @@ class RequestsOfHer:
             with self._lock:
                 kept = self._snapshot()
             await self._write_snapshot(kept)
+
+    async def keep_project_retention(self, request: Request, *, retained_at: float | None = None,
+                                     removal_completed: bool = False) -> None:
+        """Publish a retention change only after the ledger snapshot commits."""
+        async with self._writing:
+            with self._lock:
+                self._load()
+                if self._held.get(request.id) is not request:
+                    raise ValueError("project retention requires the current ledger record")
+                revision = replace(
+                    request,
+                    retained_at=request.retained_at if retained_at is None else retained_at,
+                    removal_paths={} if removal_completed else request.removal_paths,
+                )
+                kept = self._snapshot(replacing=revision)
+            await self._write_snapshot(kept)
+            with self._lock:
+                request.retained_at = revision.retained_at
+                request.removal_paths = revision.removal_paths
 
     def _unused_id(self) -> str:
         while (request_id := secrets.token_hex(4)) in self._held or request_id in self._reserved_ids:

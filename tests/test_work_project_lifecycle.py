@@ -174,6 +174,41 @@ async def test_interrupted_delete_is_fenced_and_retries_after_reload(ledger, tmp
     assert not pending.removal_paths and not root.exists()
 
 
+@pytest.mark.asyncio
+async def test_completed_file_removal_is_listed_as_pending_until_a_durable_receipt(ledger, tmp_path, monkeypatch):
+    project = _project(ledger)
+    root = projects.project_root(project)
+    _write(root)
+    write = ledger._write_snapshot
+    committed = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def interrupted_final(kept):
+        row = next(row for row in kept["requests"] if row["id"] == project.id)
+        if row["removed_at"] and not row["removal_paths"]:
+            committed.set()
+            await finish.wait()
+            raise OSError("durable completion is unavailable")
+        await write(kept)
+
+    monkeypatch.setattr(ledger, "_write_snapshot", interrupted_final)
+    deletion = asyncio.create_task(projects.remove(project, ledger))
+    try:
+        await asyncio.wait_for(committed.wait(), timeout=5)
+        assert not root.exists() and work._visible(project)
+    finally:
+        finish.set()
+    with pytest.raises(OSError, match="durable completion"):
+        await deletion
+    assert work._visible(project) and project.removal_paths
+    restored = RequestsOfHer(tmp_path / "requests.json").get(project.id)
+    assert restored is not None and restored.removal_paths == project.removal_paths
+
+    monkeypatch.setattr(ledger, "_write_snapshot", write)
+    await projects.remove(project, ledger)
+    assert not work._visible(project) and not project.removal_paths
+
+
 def test_slot_limit_and_storage_budget_are_admission_authority(ledger, monkeypatch):
     monkeypatch.setattr(projects, "EXPERIMENT_LIMIT", 1)
     project = _project(ledger)

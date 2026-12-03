@@ -309,12 +309,7 @@ async def retain(request: Request, ledger: RequestsOfHer) -> None:
         if not request.experiment or request.removed_at:
             raise ProjectConflictError("This work is no longer a temporary experiment.")
         if not request.retained_at:
-            request.retained_at = time.time()
-            try:
-                await _persist_binding(ledger.keep())
-            except Exception:
-                request.retained_at = 0.0
-                raise
+            await _persist_binding(ledger.keep_project_retention(request, retained_at=time.time()))
 
 
 async def remove(request: Request, ledger: RequestsOfHer, *, expired: bool = False) -> bool:
@@ -356,8 +351,7 @@ async def remove(request: Request, ledger: RequestsOfHer, *, expired: bool = Fal
                 continue
             with local_internal_governed_scope("work.delete", domain="file_write"):
                 await get_file_write_gateway().delete_path_async(path, recursive=True, source="work.delete")
-        request.removal_paths = {}
-        await _persist_binding(ledger.keep())
+        await _persist_binding(ledger.keep_project_retention(request, removal_completed=True))
         return request.installed_copy_left
 
 
