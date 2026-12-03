@@ -978,6 +978,55 @@ async def test_route_settles_surface_with_the_actual_sanitized_payload(
 
 
 @pytest.mark.asyncio
+async def test_a_sealed_no_reply_releases_the_wait_but_fences_that_turn(
+    monkeypatch: pytest.MonkeyPatch,
+    journal: ChatDeliveryJournal,
+) -> None:
+    from core.conversation import surface_delivery
+    from core.conversation.runtime_notice import no_reply_fields
+    from interface.routes import chat as chat_mod
+
+    _patch_route_identity(monkeypatch, journal)
+    scope = {}
+
+    @chat_mod._paired_chat_response_boundary
+    async def handler(*, body, request):
+        scope.update(conversation_id=body.session_id, turn_id=chat_mod._CHAT_DELIVERY_TURN_ID.get())
+        surface_delivery.note_turn_started(**scope)
+        assert surface_delivery.route_answer_supersedes("Independent speech.")
+        return JSONResponse({"status": "stopped", **no_reply_fields("A draft was unavailable.")})
+
+    response = await handler(
+        body=chat_mod.ChatRequest(message="hello", session_id="session-1"),
+        request=_request("route-unanswered-settled"),
+    )
+
+    assert _payload(response)["delivery_state"] == DeliveryState.FAILED.value
+    assert not surface_delivery.route_answer_supersedes("Independent speech.")
+    assert not surface_delivery.route_answer_supersedes("Independent speech.", conversation_id=scope["conversation_id"])
+    assert surface_delivery.route_answer_supersedes("Late draft.", **scope)
+    assert not surface_delivery.route_answer_supersedes("Late draft.", answering=False, **scope)
+
+
+def test_a_pending_notice_cannot_settle_an_open_turn():
+    from core.conversation import surface_delivery
+    from interface.routes.chat import ChatRequest
+
+    turn_id = "pending-test"
+    session_id = "session-1"
+    surface_delivery.note_turn_started(conversation_id=session_id, turn_id=turn_id)
+    response = JSONResponse(
+        {"response": "Still waiting for the active turn.", "delivery_state": DeliveryState.RUNNING.value},
+        status_code=202,
+        headers={"X-Aura-Turn-ID": turn_id},
+    )
+    _chat_delivery._note_chat_surface_delivery_response(
+        response, request=None, body=ChatRequest(message="hello", session_id=session_id),
+    )
+    assert surface_delivery.route_answer_supersedes("Independent speech.")
+
+
+@pytest.mark.asyncio
 async def test_route_settles_surface_after_terminal_receipt_substitution(
     monkeypatch: pytest.MonkeyPatch,
     journal: ChatDeliveryJournal,

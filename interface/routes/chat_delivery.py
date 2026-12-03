@@ -290,6 +290,8 @@ def _chat_delivery_state_for_response(
     payload: dict[str, Any],
     status_code: int,
 ) -> DeliveryState:
+    from core.conversation.runtime_notice import is_no_reply
+
     status = str(payload.get("status") or "").strip().casefold()
     confidence = str(payload.get("response_confidence") or "").strip().casefold()
     if status in {"approval_required", "require_fresh_user_auth"}:
@@ -298,6 +300,8 @@ def _chat_delivery_state_for_response(
         return DeliveryState.FAILED
     if "cancel" in status or status == "delivery_ambiguous":
         return DeliveryState.AMBIGUOUS
+    if is_no_reply(payload):
+        return DeliveryState.FAILED
     # An answer was served. The ladder's reply and a computed result leave
     # through exits whose status still names what failed first —
     # "desktop_cognitive_engine_unavailable" — and the marker below read that
@@ -350,20 +354,26 @@ def _note_chat_surface_delivery_response(
         decoded = json.loads(bytes(response.body))
         if not isinstance(decoded, dict):
             raise TypeError("chat delivery body must be a JSON object")
-        delivered = str(decoded.get("response") or decoded.get("message") or "").strip()
-        if not delivered:
-            return
         turn_id = str(response.headers.get("X-Aura-Turn-ID") or "").strip()
         if not turn_id:
             return
-        conversation_id = _resolved_conversation_session(request, body)
-        from core.conversation.surface_delivery import note_route_delivered
+        state = decoded.get("delivery_state")
+        if state not in (
+            DeliveryState.COMPLETED, DeliveryState.FAILED, DeliveryState.AMBIGUOUS, DeliveryState.AWAITING_APPROVAL,
+        ):
+            return
+        from core.conversation.runtime_notice import is_no_reply
+        from core.conversation.surface_delivery import note_route_delivered, note_route_unanswered
 
-        note_route_delivered(
-            delivered,
-            conversation_id=conversation_id,
-            turn_id=turn_id,
-        )
+        delivered = str(decoded.get("response") or decoded.get("message") or "").strip()
+        if is_no_reply(decoded) or (
+            not delivered and state in (DeliveryState.FAILED, DeliveryState.AMBIGUOUS)
+        ):
+            note_route_unanswered(conversation_id=_resolved_conversation_session(request, body), turn_id=turn_id)
+        elif delivered:
+            note_route_delivered(
+                delivered, conversation_id=_resolved_conversation_session(request, body), turn_id=turn_id,
+            )
     except (
         ImportError,
         AttributeError,

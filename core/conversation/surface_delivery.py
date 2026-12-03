@@ -49,6 +49,7 @@ __all__ = [
     "LATE_LANE_WINDOW_S",
     "TURN_IN_FLIGHT_CEILING_S",
     "note_route_delivered",
+    "note_route_unanswered",
     "note_turn_started",
     "route_answer_supersedes",
     "reset_route_delivery",
@@ -73,6 +74,7 @@ class _RouteDeliveryState:
     started_at: float = 0.0
     last_reply: str = ""
     last_route_at: float = 0.0
+    closed_unanswered: bool = False
 
 
 _LOCK = threading.Lock()
@@ -145,6 +147,7 @@ def note_turn_started(*, conversation_id: Any, turn_id: Any) -> None:
         state.started_at = now
         state.last_reply = ""
         state.last_route_at = 0.0
+        state.closed_unanswered = False
         _prune_locked(now)
 
 
@@ -168,6 +171,23 @@ def note_route_delivered(
             _STATES[key] = state
         state.last_reply = body
         state.last_route_at = now
+        state.closed_unanswered = False
+        _prune_locked(now)
+
+
+def note_route_unanswered(*, conversation_id: Any, turn_id: Any) -> None:
+    """Release the wait while keeping the exact closed turn fenced from late speech."""
+    key = _identity(conversation_id, turn_id)
+    now = time.time()
+    with _LOCK:
+        _prune_locked(now)
+        state = _STATES.get(key)
+        if state is None:
+            state = _RouteDeliveryState(*key)
+            _STATES[key] = state
+        if not state.last_route_at:
+            state.last_route_at = now
+            state.closed_unanswered = True
         _prune_locked(now)
 
 
@@ -212,6 +232,7 @@ def route_answer_supersedes(
         # answer travels this same bridge and must never be swallowed.
         turn_open = (
             unprompted
+            and not state.closed_unanswered
             and state.started_at > 0.0
             and state.started_at > state.last_route_at
             and (now - state.started_at) <= TURN_IN_FLIGHT_CEILING_S
@@ -225,7 +246,11 @@ def route_answer_supersedes(
         # must not be silenced merely because another session spoke recently.
         if not scoped:
             continue
-        if not state.last_reply or (now - state.last_route_at) > LATE_LANE_WINDOW_S:
+        if (now - state.last_route_at) > LATE_LANE_WINDOW_S:
+            continue
+        if state.closed_unanswered and conversation and turn:
+            return True
+        if not state.last_reply:
             continue
         head = body[:160]
         last_head = state.last_reply[:160]
