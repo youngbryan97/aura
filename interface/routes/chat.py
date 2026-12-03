@@ -3359,17 +3359,18 @@ async def _run_cognitive_engine_chat_turn(
         record_turn_transcript(recent_exchanges)
     for transcript_evidence in route_assessment_grounding:
         record_turn_grounding(transcript_evidence)
-    # What the record shows they share, for each gate that holds a reply's "we watched" and "you said" against the
-    # evidence: what they watched and what she heard and saw of it, and what the person said to her lately. LIVE 7
-    # November 2026, dress rehearsal: her answer to "So what did you think of all three?" was refused as
-    # fabricated_shared_history by a check given none of it, and the person got "I couldn't verify a reply".
+    # Read history under the same principal and transcript boundary as the
+    # delivered exchanges. Inference sends admitted evidence to its worker.
     try:
-        from core.conversation.our_shared_past import our_shared_past
+        from core.conversation.our_shared_past import current_shared_past_scope, our_shared_past
         from core.skills.watching_together import what_played_lately
 
-        for shared in (*our_shared_past(), what_played_lately()):
-            if shared:
+        shared_scope = current_shared_past_scope()
+        if shared_scope is not None and shared_scope.session_id == session_id:
+            for shared in await asyncio.to_thread(our_shared_past, shared_scope):
                 record_turn_grounding(shared)
+            if shared_scope.includes_local_watch_history:
+                record_turn_grounding(await asyncio.to_thread(what_played_lately))
     except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
         record_degradation("chat", exc, severity="warning", action="judged the reply without the record of what we share")
     recent_conversation_context = (
@@ -6947,6 +6948,7 @@ async def api_chat(
     already been dealt with two turns ago.
     """
     from core.conversation.failure_context import bind_failure_ledger
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
     from core.conversation.turn_evidence_custody import (
         bind_turn_evidence_custody,
         record_turn_capability_availability,
@@ -6968,6 +6970,12 @@ async def api_chat(
     principal_token = _CHAT_REQUEST_PRINCIPAL.set(request_principal)
     surface_token = _CHAT_REQUEST_SURFACE.set(
         str(request_profile.get("surface") or "").strip().casefold()[:32]
+    )
+    shared_scope = SharedPastScope(
+        session_id=conversation_session,
+        principal_id=request_principal,
+        principal_surface=_CHAT_REQUEST_SURFACE.get(),
+        desktop_continuity=not bool(request_profile.get("conversation_only")),
     )
     session_token = _CHAT_REQUEST_SESSION.set(conversation_session)
     quality_snapshot_token = _CHAT_REPLY_QUALITY_SNAPSHOTS.set({})
@@ -7007,6 +7015,7 @@ async def api_chat(
 
             with (
                 bind_turn_evidence_custody(session_id=conversation_session, turn_id=exact_turn_id),
+                bind_shared_past_scope(shared_scope),
                 bind_failure_ledger(),
                 a_turn_is_asked(conversation_session),
             ):

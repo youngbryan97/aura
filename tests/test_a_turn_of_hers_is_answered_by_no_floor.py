@@ -251,11 +251,17 @@ def test_what_played_grounds_a_moment_they_watched(monkeypatch):
     assert not fabricated_shared_history(claim, asked[0], asked[1:], grounding=[record])
 
 
-def test_her_chat_turn_binds_the_record_of_what_we_share():
-    import interface.routes.chat as chat
+def test_paired_chat_cannot_read_local_watch_grounding(monkeypatch):
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.skills import watching_together as wt
 
-    source = inspect.getsource(chat)
-    assert "for shared in (*our_shared_past(), what_played_lately()):" in source
+    def unexpected_read(now):
+        raise AssertionError("the paired turn opened the owner's watch history")
+
+    monkeypatch.setattr(wt, "_what_we_watched_lately", unexpected_read)
+    with bind_shared_past_scope(SharedPastScope("paired", "device", "paired_device")):
+        assert wt.what_played_lately() == ""
+        assert wt.what_we_are_watching() == ""
 
 
 def test_a_remark_that_sets_up_its_point_runs_on_into_it():

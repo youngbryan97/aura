@@ -251,6 +251,53 @@ def _history_own_exchanges(history: Any, exclude_norm: str) -> list[tuple[str, s
     return exchanges
 
 
+def _scoped_turn_rows(
+    *, limit: int, role: str | None = None, earliest: bool = False,
+) -> list[dict[str, Any]] | None:
+    from core.conversation.our_shared_past import current_shared_past_scope
+
+    scope = current_shared_past_scope()
+    if scope is None:
+        return None
+    if not scope.session_id or not scope.principal_id or not scope.principal_surface:
+        return []
+    try:
+        from core.conversation.persistence import get_persistence
+
+        return get_persistence().get_session_history(
+            scope.session_id,
+            limit=limit,
+            principal_id=scope.principal_id,
+            principal_surface=scope.principal_surface,
+            before=scope.admitted_at,
+            role=role,
+            earliest=earliest,
+        )
+    except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
+        logger.debug("Grounded recall: the admitted transcript was unavailable: %s", exc)
+        return []
+
+
+def _scoped_own_exchanges(exclude_norm: str) -> list[tuple[str, str]] | None:
+    from core.conversation.persistence import MAX_QUERY_LIMIT
+
+    rows = _scoped_turn_rows(limit=MAX_QUERY_LIMIT)
+    if rows is None:
+        return None
+    prompts: dict[str, str] = {}
+    exchanges: list[tuple[str, str]] = []
+    for row in rows:
+        role = row.get("role")
+        content = str(row.get("content") or "").strip()
+        cid = str(row.get("cid") or "")
+        if role == "user" and cid.endswith(":user"):
+            prompts[cid.removesuffix(":user")] = content
+        if role == "aura" and content and content.lower() != exclude_norm and not states_no_position(content):
+            prompt = prompts.get(cid.removesuffix(":aura"), "") if cid.endswith(":aura") else ""
+            exchanges.append((prompt, content))
+    return exchanges
+
+
 def _transcript_own_exchanges(exclude_norm: str) -> list[tuple[str, str]]:
     """Her turns from the durable transcript, paired with what prompted them.
 
@@ -305,16 +352,15 @@ def resolve_own_prior_turn(user_message: str, history: Any = None) -> str | None
     from memory.
     """
     exclude_norm = str(user_message or "").strip().lower()
-    exchanges = _history_own_exchanges(history, exclude_norm)
-    # Working memory is a window; the transcript is the record. Her turn is
-    # frequently older than the window, which is exactly when someone asks
-    # what she said earlier.
-    seen_turns = {turn for _prompt, turn in exchanges}
-    exchanges.extend(
-        exchange
-        for exchange in _transcript_own_exchanges(exclude_norm)
-        if exchange[1] not in seen_turns
-    )
+    exchanges = _scoped_own_exchanges(exclude_norm)
+    if exchanges is None:
+        exchanges = _history_own_exchanges(history, exclude_norm)
+        seen_turns = {turn for _prompt, turn in exchanges}
+        exchanges.extend(
+            exchange
+            for exchange in _transcript_own_exchanges(exclude_norm)
+            if exchange[1] not in seen_turns
+        )
     if not exchanges:
         return None
 
@@ -644,10 +690,16 @@ def resolve_positional_turn(
     user_message: str, position: RecallPosition, history: Any = None
 ) -> str | None:
     """Retrieve the actual first/last user turn this session (excluding current)."""
-    turns = _user_turns(exclude=user_message, history=history)
-    if not turns:
+    scoped = _scoped_turn_rows(limit=1, role="user", earliest=position == "first")
+    if scoped is None:
+        turns = _user_turns(exclude=user_message, history=history)
+        if not turns:
+            return None
+        chosen = turns[0] if position == "first" else turns[-1]
+    elif scoped:
+        chosen = str(scoped[0].get("content") or "")
+    else:
         return None
-    chosen = turns[0] if position == "first" else turns[-1]
     chosen = chosen.strip()
     if len(chosen) > _MAX_GROUNDED_CHARS:
         chosen = chosen[: _MAX_GROUNDED_CHARS - 1].rstrip() + "…"
@@ -668,7 +720,9 @@ def resolve_what_she_answered(
     wanted = " ".join(str(prompt or "").split()).lower()
     if not wanted:
         return None
-    exchanges = _history_own_exchanges(history, "") or _transcript_own_exchanges("")
+    exchanges = _scoped_own_exchanges("")
+    if exchanges is None:
+        exchanges = _history_own_exchanges(history, "") or _transcript_own_exchanges("")
     for asked, answered in exchanges:
         if " ".join(str(asked or "").split()).lower() == wanted:
             said = str(answered or "").strip()

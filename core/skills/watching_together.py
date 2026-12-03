@@ -666,6 +666,10 @@ def what_played_lately(*, now: float | None = None) -> str:
     LIVE 7 November 2026, dress rehearsal: "So what did you think of all three?" was answered, and the answer refused as
     fabricated_shared_history by a check holding it against the person's words alone; "I couldn't verify a reply that
     answers that request" went out in its place."""
+    from core.conversation.our_shared_past import may_read_local_watch_history
+
+    if not may_read_local_watch_history():
+        return ""
     now = time.time() if now is None else now
     recent = this_sitting(_what_we_watched_lately(now), now)
     return "\n".join(
@@ -678,6 +682,10 @@ def what_we_are_watching(_said: str = "", *, now: float | None = None) -> str:
     """The reading every turn of the conversation carries while something plays: what, how far in, lately; and what
     she has watched together with someone in the last hours, in the order they watched it, with her last word on each:
     what a person has in mind of what they have just been watching with someone."""
+    from core.conversation.our_shared_past import may_read_local_watch_history
+
+    if not may_read_local_watch_history():
+        return ""
     now = time.time() if now is None else now
     recent = this_sitting(_what_we_watched_lately(now), now)
     if not _PLAYING and not recent:

@@ -51,8 +51,11 @@ No percentage is meaningful until that inventory is reconciled.
   measures it again after releasing an idle worker. On the live replay the initial question and its follow-up passed
   the full-mind contract. A third message delivered an unfinished draft containing an unsupported attribution. Replaying
   that draft offline confirmed that the corrected sentence excision removes the attribution across paragraph breaks.
-  The attributed words were present in an earlier desktop exchange at 16:21, outside the isolated replay. The
-  precise retrieval path into that replay is open. A native app chat probe at 18:02 revealed a separate camera
+  The attributed words were present in an earlier desktop exchange at 16:21, outside the isolated replay.
+  Chat preparation and inference validation both had paths to unscoped shared history. They now use the admitted
+  principal and transcript. Positional recall reads the exact session as of turn admission, and pairs replies by
+  recorded correlation ID. SQLite and inference replays passed. The historical trace and live adoption remain open.
+  A native app chat probe at 18:02 revealed a separate camera
   routing error. The old rule joined a topic label containing "check" to a question containing "right now" and
   authorized a one-shot capture. Capture and control now require the relevant predicate in a direct request.
   The worker checks continuations with one copy of their prefix. A repeated answer can satisfy completion only when

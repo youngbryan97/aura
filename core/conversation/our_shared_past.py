@@ -18,14 +18,23 @@ from __future__ import annotations
 import json
 import logging
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from core.conversation.transcript_scope import desktop_transcript_host
 from core.runtime.lockdep import checked_lock
 
 logger = logging.getLogger("Aura.Conversation.OurSharedPast")
 
-__all__ = ["our_shared_past", "the_same_thing", "when_we_watched"]
+__all__ = [
+    "SharedPastScope", "bind_shared_past_scope", "current_shared_past_scope",
+    "may_read_local_watch_history", "our_shared_past", "the_same_thing", "when_we_watched",
+]
 
 #: How far back what the person said counts, in seconds: four weeks.
 SAID_WITHIN_S = 28 * 24 * 3600.0
@@ -37,14 +46,66 @@ MOST_WATCHINGS = 100
 READ_AGAIN_AFTER_S = 60.0
 
 _LOCK = checked_lock("our_shared_past.store")
-_KEPT: dict[str, Any] = {}
 
 
-def _what_they_said(now: float) -> list[str]:
+@dataclass(frozen=True, slots=True)
+class SharedPastScope:
+    """Conversation identity authorized by the caller before retrieving evidence."""
+
+    session_id: str
+    principal_id: str
+    principal_surface: str
+    desktop_continuity: bool = False
+    admitted_at: float = field(default_factory=time.time)
+
+    @property
+    def desktop_host(self) -> str | None:
+        if self.desktop_continuity and self.principal_surface == "owner":
+            return desktop_transcript_host(self.session_id)
+        return None
+
+    @property
+    def includes_local_watch_history(self) -> bool:
+        return bool(self.principal_id and self.desktop_host is not None)
+
+
+_SCOPE: ContextVar[SharedPastScope | None] = ContextVar("aura_shared_past_scope", default=None)
+
+
+@contextmanager
+def bind_shared_past_scope(scope: SharedPastScope) -> Iterator[None]:
+    token = _SCOPE.set(scope)
+    try:
+        yield
+    finally:
+        _SCOPE.reset(token)
+
+
+def current_shared_past_scope() -> SharedPastScope | None:
+    return _SCOPE.get()
+
+
+def may_read_local_watch_history() -> bool:
+    """Check access to the desktop watch journal in a bound conversation."""
+    scope = current_shared_past_scope()
+    return scope is None or scope.includes_local_watch_history
+
+
+def _what_they_said(scope: SharedPastScope, now: float) -> list[str]:
     try:
         from core.conversation.persistence import get_persistence
 
-        stored = get_persistence().get_recent_history(limit=MOST_TURNS * 2)
+        store = get_persistence()
+        reader_options = {
+            "limit": MOST_TURNS * 2,
+            "principal_id": scope.principal_id,
+            "principal_surface": scope.principal_surface,
+        }
+        host = scope.desktop_host
+        if host is None:
+            stored = store.get_session_history(scope.session_id, **reader_options)
+        else:
+            stored = store.get_recent_history(desktop_host=host, **reader_options)
     except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
         logger.debug("what the person said could not be read: %s", exc)
         return []
@@ -58,8 +119,9 @@ def _what_they_said(now: float) -> list[str]:
             # not a failure: a turn with no readable time is not one said within the window
             at = 0.0
         content = " ".join(str(turn.get("content", "") or "").split())
-        if content and now - at <= SAID_WITHIN_S:
-            said.append(content[:MOST_OF_A_TURN])
+        if content and 0 < at <= now and now - at <= SAID_WITHIN_S:
+            at_utc = datetime.fromtimestamp(at, UTC).isoformat(timespec="seconds")
+            said.append(f"[{at_utc}] {json.dumps(content[:MOST_OF_A_TURN], ensure_ascii=False)}")
     return said[-MOST_TURNS:]
 
 
@@ -109,20 +171,17 @@ def _packed(lines: list[str], *, head: str, items: int) -> list[str]:
     return packed[:items]
 
 
-def our_shared_past(*, now: float | None = None) -> list[str]:
-    """What the record shows she and the person share, as a few items of evidence: what they watched together, and
-    what they said to her lately, newest first."""
+def our_shared_past(scope: SharedPastScope, *, now: float | None = None) -> list[str]:
+    """Read dated user speech and local watch receipts within the authorized scope."""
+    if not scope.session_id or not scope.principal_id or not scope.principal_surface:
+        return []
     now = time.time() if now is None else now
-    with _LOCK:
-        if _KEPT and now - float(_KEPT.get("at", 0.0)) < READ_AGAIN_AFTER_S:
-            return list(_KEPT["past"])
-    watched = list(dict.fromkeys(_what_they_watched()))
-    said = list(reversed(_what_they_said(now)))
-    past = [*_packed(watched, head="What we watched together: ", items=1),
-            *_packed(said, head="What they said to her lately: ", items=ITEMS - 1)]
-    with _LOCK:
-        _KEPT.update({"at": now, "past": past})
-    return list(past)
+    watched = list(dict.fromkeys(_what_they_watched())) if scope.includes_local_watch_history else []
+    said = list(reversed(_what_they_said(scope, min(now, scope.admitted_at))))
+    return [
+        *_packed(watched, head="What we watched together: ", items=1),
+        *_packed(said, head="Earlier dated statements from this conversation: ", items=ITEMS - 1),
+    ]
 
 
 #: What was watched, as (address, wall time, title), newest first, and when it was read.
@@ -191,8 +250,8 @@ def when_we_watched(link: str, *, now: float | None = None) -> str:
     LIVE 8 November 2026, rehearsal 10: asked to pick a video from a channel, she chose one she had watched six hours
     before, and spoke of it as new.
     """
-    from datetime import datetime
-
+    if not may_read_local_watch_history():
+        return ""
     now = time.time() if now is None else float(now)
     for url, wall, _title in _watchings(now):
         if the_same_thing(link, url):

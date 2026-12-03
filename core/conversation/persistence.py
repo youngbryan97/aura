@@ -1242,6 +1242,9 @@ class ConversationPersistence:
         *,
         principal_id: str = "",
         principal_surface: str = "",
+        before: float | None = None,
+        role: str | None = None,
+        earliest: bool = False,
     ) -> list[dict[str, Any]]:
         sid = _safe_text(session_id or self._current_session_id, max_chars=64)
         if not sid:
@@ -1264,7 +1267,15 @@ class ConversationPersistence:
                         return []
                 elif surface != "owner":
                     return []
-            return self._read_turn_history(con, "t.session_id = ?", (sid,), limit)
+            where = ["t.session_id = ?"]
+            parameters: list[Any] = [sid]
+            if before is not None:
+                where.append("t.created_at < ?")
+                parameters.append(before)
+            if role is not None:
+                where.append("t.role = ?")
+                parameters.append(role)
+            return self._read_turn_history(con, " AND ".join(where), tuple(parameters), limit, earliest=earliest)
 
     def get_recent_history(
         self,
@@ -1306,7 +1317,10 @@ class ConversationPersistence:
         where: str,
         parameters: tuple[Any, ...],
         limit: int,
+        *,
+        earliest: bool = False,
     ) -> list[dict[str, Any]]:
+        direction = "ASC" if earliest else "DESC"
         rows = con.execute(
             "SELECT * FROM ("
             "SELECT t.*, t.rowid AS history_position, r.revision AS revision, "
@@ -1317,7 +1331,7 @@ class ConversationPersistence:
             "SELECT MAX(r2.revision) FROM turn_revisions r2 "
             "WHERE r2.turn_id = t.id) "
             f"WHERE {where} "
-            "ORDER BY t.created_at DESC, t.rowid DESC LIMIT ?"
+            f"ORDER BY t.created_at {direction}, t.rowid {direction} LIMIT ?"
             ") ORDER BY created_at ASC, history_position ASC",
             (*parameters, limit),
         ).fetchall()

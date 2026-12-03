@@ -60,6 +60,38 @@ def test_resolve_uses_live_transcript_first_and_last(monkeypatch):
     assert last == "checking the convo lane"
 
 
+def test_admitted_recall_reads_the_position_and_reply_from_the_exact_session(monkeypatch, tmp_path):
+    from core.conversation import persistence
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+
+    store = persistence.ConversationPersistence(tmp_path / "recall.db")
+    monkeypatch.setattr(persistence, "get_persistence", lambda: store)
+
+    def record(user, aura, *, session, cid):
+        store.record_exchange(user, aura, session_id=session, cid=cid,
+                              principal_id="owner", principal_surface="owner")
+
+    native = "127.0.0.1:01234567:89abcdef"
+    record("What is fifty times seven?", "350", session=native, cid="older")
+    record("The first exact-session statement", "My first response", session="explicit", cid="first")
+    record("The last exact-session statement", "My last response", session="explicit", cid="last")
+    scope = SharedPastScope("explicit", "owner", "owner")
+    record("What was my first question?", "Future response", session="explicit", cid="in-flight")
+
+    prior_other_session = [{"role": "user", "content": "What is fifty times seven?", "origin": "chat"}]
+    with bind_shared_past_scope(scope):
+        assert gr.resolve_positional_turn("What was my first question?", "first", prior_other_session) == (
+            "The first exact-session statement"
+        )
+        assert gr.resolve_positional_turn("What did I just say?", "last", prior_other_session) == (
+            "The last exact-session statement"
+        )
+        assert gr.resolve_what_she_answered("The first exact-session statement") == "My first response"
+        assert gr.resolve_what_she_answered("What is fifty times seven?") is None
+    with bind_shared_past_scope(SharedPastScope("empty", "owner", "owner")):
+        assert gr.resolve_positional_turn("What did I just say?", "last", prior_other_session) is None
+
+
 def test_build_context_block_contains_quote(monkeypatch):
     class _Entry:
         def __init__(self, role, content):
