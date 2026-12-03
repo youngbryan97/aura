@@ -165,12 +165,9 @@ class Hypervisor:
         }
 
     def observe_health(self) -> ComponentHealth:
-        observation = self._lag_health
-        if (observation.sampled_at is not None
-                and _monotonic_now() - observation.sampled_at > _LAG_SAMPLE_INTERVAL_S + self._active_lag_threshold):
-            observation = ComponentHealth(None, "the watchdog has no current event-loop sample")
         return observe_scheduled_check(
-            self._task, expected_to_run=self._running, enabled=True, observation=observation,
+            self._task, expected_to_run=self._running, enabled=True, observation=self._lag_health,
+            interval_s=_LAG_SAMPLE_INTERVAL_S + self._active_lag_threshold,
         )
 
     def _note_starvation(

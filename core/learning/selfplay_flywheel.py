@@ -50,6 +50,7 @@ logger = logging.getLogger("Aura.SelfPlayFlywheel")
 _RECOVERABLE = (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError)
 
 SERVICE_NAME = "selfplay_flywheel"
+_CHECK_INTERVAL_S = 60.0
 EVAL_SEED_FLOOR = 1000          # seeds at/above are reserved for gate batteries
 SEED_SPAN = 997                 # rotate task seeds 3..999 (prime span, full coverage)
 
@@ -142,7 +143,7 @@ class SelfPlayFlywheel:
                     action="skipped this practice burst; flywheel loop continues",
                     classification=FallbackClassification.SAFE_FALLBACK,
                 )
-            await asyncio.sleep(60.0)
+            await asyncio.sleep(_CHECK_INTERVAL_S)
 
     async def _check_scheduled_practice(self) -> ComponentHealth:
         if not self._burst_allowed():
@@ -359,6 +360,7 @@ class SelfPlayFlywheel:
         return observe_scheduled_check(
             self._task, expected_to_run=self._active,
             enabled=_env_flag("AURA_SELFPLAY_FLYWHEEL", True), observation=self._scheduled_health,
+            interval_s=_CHECK_INTERVAL_S,
         )
 
     def get_status(self) -> dict[str, Any]:

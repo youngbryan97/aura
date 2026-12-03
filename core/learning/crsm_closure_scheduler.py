@@ -847,6 +847,7 @@ class CRSMClosureScheduler:
         return observe_scheduled_check(
             self._task, expected_to_run=self._active,
             enabled=self.enabled(), observation=self._scheduled_health,
+            interval_s=self.check_interval_s,
         )
 
     def get_status(self) -> dict[str, Any]:

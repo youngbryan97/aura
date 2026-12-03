@@ -16,6 +16,7 @@ class ComponentHealth:
     score: float | None
     reason: str = ""
     sampled_at: float | None = None
+    valid_until: float | None = None
 
     def __post_init__(self) -> None:
         if self.score is None:
@@ -25,10 +26,22 @@ class ComponentHealth:
             raise ValueError("a health observation requires a finite score in [0, 1]")
         if self.sampled_at is not None and not isfinite(self.sampled_at):
             raise ValueError("a health observation requires a finite sample time")
+        if self.valid_until is not None and (
+            self.sampled_at is None or not isfinite(self.valid_until) or self.valid_until < self.sampled_at
+        ):
+            raise ValueError("a health observation must expire at or after its sample time")
 
     def at_sample(self) -> ComponentHealth:
         """Mark a completed measurement before keeping it for other callers."""
-        return replace(self, sampled_at=monotonic())
+        return self if self.sampled_at is not None else replace(self, sampled_at=monotonic())
+
+    def current(self, *, now: float | None = None) -> ComponentHealth:
+        """Read the observation within its owner's declared validity window."""
+        if self.score is None or self.valid_until is None:
+            return self
+        if (monotonic() if now is None else now) < self.valid_until:
+            return self
+        return replace(self, score=None, reason="the latest health measurement has expired")
 
     @classmethod
     def from_score(cls, score: object) -> ComponentHealth:
@@ -41,6 +54,7 @@ class ComponentHealth:
 
 def observe_scheduled_check(
     task: Task | None, *, expected_to_run: bool, enabled: bool, observation: ComponentHealth,
+    interval_s: float | None = None,
 ) -> ComponentHealth:
     """Read an owner's latest check without inferring progress from task liveness."""
     if not enabled:
@@ -49,4 +63,7 @@ def observe_scheduled_check(
         return ComponentHealth(None, "the scheduler is not running")
     if task.done():
         return ComponentHealth(0.0, "the scheduled task stopped while still expected to run")
-    return observation
+    if interval_s is None or observation.sampled_at is None or observation.valid_until is not None:
+        return observation.current()
+    expiry = observation.sampled_at + max(0.0, interval_s)
+    return replace(observation, valid_until=expiry).current()

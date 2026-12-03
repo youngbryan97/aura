@@ -175,7 +175,10 @@ async def test_stop_cancels_cleanly(flywheel, monkeypatch):
 
 async def test_health_probe_reports_check_results_without_loading_state(flywheel, monkeypatch):
     from core.adaptation.autonomous_resilience import IntegrationAuditor
+    from core.runtime import component_health
 
+    now = 100.0
+    monkeypatch.setattr(component_health, "monotonic", lambda: now)
     monkeypatch.setenv("AURA_SELFPLAY_FLYWHEEL", "1")
     await flywheel.start()
     task = flywheel._task
@@ -188,13 +191,19 @@ async def test_health_probe_reports_check_results_without_loading_state(flywheel
     try:
         assert probe().score is None
         monkeypatch.setattr(flywheel, "_burst_allowed", lambda: True)
-        flywheel._scheduled_health = await flywheel._check_scheduled_practice()
+        flywheel._scheduled_health = (await flywheel._check_scheduled_practice()).at_sample()
         assert probe().score == 0.0
         assert "no_llm_router" in probe().reason
 
         monkeypatch.setattr(flywheel, "_burst_allowed", lambda: False)
-        flywheel._scheduled_health = await flywheel._check_scheduled_practice()
+        flywheel._scheduled_health = (await flywheel._check_scheduled_practice()).at_sample()
         assert probe().score == 1.0
+        assert probe().valid_until == 160.0
+        now = 160.0
+        missed = probe()
+        assert missed.score is None
+        assert missed.sampled_at == 100.0
+        assert "expired" in missed.reason
 
         task.cancel()
         with pytest.raises(asyncio.CancelledError):

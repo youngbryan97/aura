@@ -127,9 +127,11 @@ class CompoundingScheduler:
 
     async def _maybe_cycle(self) -> None:
         if self._running_cycle:
+            self._check_health = ComponentHealth(None, "another compounding cycle is in progress")
             return
         if not _env_flag("AURA_WEIGHT_COMPOUNDING", True):
             return
+        self._check_health = ComponentHealth(None, "the admission check is in progress")
 
         state = await asyncio.to_thread(self._load_state)
         if state is None:
@@ -423,6 +425,7 @@ class CompoundingScheduler:
         return observe_scheduled_check(
             self._task, expected_to_run=self._active, enabled=_env_flag("AURA_WEIGHT_COMPOUNDING", True),
             observation=self._check_health,
+            interval_s=self.check_interval_s,
         )
 
     def get_status(self) -> dict[str, Any]:

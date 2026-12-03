@@ -28,6 +28,45 @@ async def test_unobservable_components_clear_the_last_vitality_measurement():
 
 
 @pytest.mark.asyncio
+async def test_expired_component_sample_cannot_grade_health_or_repair(monkeypatch):
+    from types import SimpleNamespace
+
+    from core.cognitive import autopoiesis
+    from core.runtime import component_health
+
+    now = 100.0
+    monkeypatch.setattr(component_health, "monotonic", lambda: now)
+    monkeypatch.setattr(autopoiesis, "time", SimpleNamespace(monotonic=lambda: now, time=lambda: 1000 + now))
+    engine = AutopoiesisEngine()
+    reading = ComponentHealth(0.8, "scheduled check succeeded", sampled_at=100.0, valid_until=110.0)
+    engine.register_component("checks", lambda: reading)
+    engine.register_component("live", lambda: 0.6)
+    await engine.tick()
+    assert engine.get_vitality() is not None
+    assert engine.get_status()["component_health_observations"]["checks"] == {
+        "reason": "scheduled check succeeded", "age_s": 0.0,
+    }
+
+    now = 110.0
+    assert engine.get_component_health("checks") is None
+    assert engine.get_vitality() is None
+    status = engine.get_status()
+    assert status["components"] == {"checks": None, "live": 0.6}
+    assert status["component_health_coverage"] == {"observed": 1, "registered": 2}
+    assert "expired" in status["component_health_gaps"]["checks"]
+    assert status["component_health_observations"]["checks"]["age_s"] == 10.0
+    assert await engine._observe_repair_health(lambda: reading, "checks", RepairStrategy.HEAL) is None
+    await engine.tick()
+    assert engine.get_vitality() is not None
+
+    now = 111.0
+    reading = ComponentHealth(0.9, "new check succeeded", sampled_at=111.0, valid_until=121.0)
+    await engine.tick()
+    assert engine.get_component_health("checks") == 0.9
+    assert not engine.get_status()["component_health_gaps"]
+
+
+@pytest.mark.asyncio
 async def test_a_slow_health_provider_does_not_starve_other_probes_or_restart_its_worker():
     from threading import Event
 

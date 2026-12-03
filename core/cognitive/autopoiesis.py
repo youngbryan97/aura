@@ -273,7 +273,7 @@ class AutopoiesisEngine:
         self._health_fns: dict[str, Callable[[], float | ComponentHealth]] = {}
         self._probe_reads = SharedRead(capacity=self._PROBE_CAPACITY, retention_s=0)
         self._probe_workers = asyncio.Semaphore(self._PROBE_WORKERS)
-        self._component_health_gaps: dict[str, str] = {}
+        self._component_observations: dict[str, ComponentHealth] = {}
         #: For a component nothing monitors, what a repair of it is judged by, read before and after the repair only.
         self._repair_measures: dict[tuple[RepairStrategy, str], Callable[[], float]] = {}
         self._component_snapshots: dict[str, deque[ComponentSnapshot]] = defaultdict(
@@ -316,6 +316,7 @@ class AutopoiesisEngine:
 
         # -- Vitality --
         self._vitality: float | None = None
+        self._vitality_valid_until: float | None = None
 
         # -- Background loop --
         self._tick_interval = tick_interval or self._TICK_INTERVAL
@@ -347,7 +348,7 @@ class AutopoiesisEngine:
             health_fn: A cheap provider of a measured score or an unavailable observation.
         """
         self._health_fns[name] = health_fn
-        self._component_health_gaps[name] = "awaiting the first health observation"
+        self._component_observations[name] = ComponentHealth(None, "awaiting the first health observation")
         self._component_snapshots.pop(name, None)
         logger.info("Registered component for health monitoring: %s", name)
 
@@ -391,7 +392,7 @@ class AutopoiesisEngine:
         if self._health_fns.get(name) is not expected:
             return False
         self._health_fns.pop(name)
-        self._component_health_gaps.pop(name, None)
+        self._component_observations.pop(name, None)
         self._component_snapshots.pop(name, None)
         self._last_repair_time.pop(name, None)
         self._repair_attempts.pop(name, None)
@@ -476,17 +477,15 @@ class AutopoiesisEngine:
         return self._requested_tick
 
     def get_vitality(self) -> float | None:
-        """Return the last measured vitality, or None without component observations."""
+        """Return the last vitality measurement while its component evidence is current."""
+        if self._vitality_valid_until is not None and time.monotonic() >= self._vitality_valid_until:
+            return None
         return self._vitality
 
     def get_component_health(self, name: str) -> float | None:
         """Return the latest observed health score, or None while it is unavailable."""
-        if name in self._component_health_gaps:
-            return None
-        snapshots = self._component_snapshots.get(name)
-        if not snapshots:
-            return None
-        return snapshots[-1].health
+        observation = self._component_observations.get(name)
+        return observation.current().score if observation is not None else None
 
     def get_energy(self) -> float:
         """Return the current energy level (0.0 to ENERGY_MAX)."""
@@ -600,7 +599,7 @@ class AutopoiesisEngine:
         if isinstance(reading, ComponentHealth):
             if after is not None and reading.sampled_at is not None and reading.sampled_at <= after:
                 return None
-            return reading.score
+            return reading.current().score
         _record_autopoiesis_degradation(
             reading,
             action="left the repair health observation unavailable",
@@ -638,16 +637,31 @@ class AutopoiesisEngine:
 
     def get_status(self) -> dict[str, Any]:
         """Return a comprehensive status snapshot for dashboards or logging."""
-        scores = {name: self.get_component_health(name) for name in tuple(self._health_fns)}
-        observed = sum(score is not None for score in scores.values())
+        now = time.monotonic()
+        observations = {
+            name: observation.current(now=now)
+            for name, observation in self._component_observations.copy().items()
+        }
+        observed = sum(observation.score is not None for observation in observations.values())
+        vitality = self.get_vitality()
         return {
-            "vitality": round(self._vitality, 3) if observed and self._vitality is not None else None,
+            "vitality": round(vitality, 3) if observed and vitality is not None else None,
             "energy": round(self._energy, 1),
             "components": {
-                name: round(score, 3) if score is not None else None for name, score in scores.items()
+                name: round(observation.score, 3) if observation.score is not None else None
+                for name, observation in observations.items()
             },
-            "component_health_coverage": {"observed": observed, "registered": len(scores)},
-            "component_health_gaps": dict(self._component_health_gaps),
+            "component_health_coverage": {"observed": observed, "registered": len(observations)},
+            "component_health_gaps": {
+                name: observation.reason for name, observation in observations.items() if observation.score is None
+            },
+            "component_health_observations": {
+                name: {
+                    "reason": observation.reason,
+                    "age_s": round(now - observation.sampled_at, 3) if observation.sampled_at is not None else None,
+                }
+                for name, observation in observations.items()
+            },
             "hibernated": sorted(self._hibernated_components),
             "immune_memory_size": len(self._immune_memory),
             "repair_history_size": len(self._repair_history),
@@ -773,12 +787,18 @@ class AutopoiesisEngine:
                     extra={"component": name},
                 )
                 observation = ComponentHealth(None, f"health provider raised {type(exc).__name__}")
+            previous = self._component_observations.get(name)
+            if (
+                previous is not None and previous.sampled_at is not None and observation.sampled_at is not None
+                and observation.sampled_at < previous.sampled_at
+            ):
+                continue
+            observation = observation.current()
+            self._component_observations[name] = observation
             health = observation.score
             if health is None:
-                self._component_health_gaps[name] = observation.reason
                 self._component_snapshots.pop(name, None)
                 continue
-            self._component_health_gaps.pop(name, None)
             history = self._component_snapshots[name]
             if (observation.sampled_at is not None and history and history[-1].sampled_at is not None
                     and observation.sampled_at <= history[-1].sampled_at):
@@ -1340,7 +1360,16 @@ class AutopoiesisEngine:
         Vitality requires at least one measured component.
         """
         # Average component health.
-        healths = [score for name in self._health_fns if (score := self.get_component_health(name)) is not None]
+        now = time.monotonic()
+        healths = []
+        expiries = []
+        for observation in self._component_observations.copy().values():
+            score = observation.current(now=now).score
+            if score is not None:
+                healths.append(score)
+                if observation.valid_until is not None:
+                    expiries.append(observation.valid_until)
+        self._vitality_valid_until = min(expiries, default=None)
         if not healths:
             self._vitality = None
             return
