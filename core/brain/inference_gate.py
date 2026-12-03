@@ -6353,22 +6353,23 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
     @staticmethod
     def _background_memory_pressure_active() -> bool:
         try:
-            vm = InferenceGate._recent_virtual_memory()
-            total_gb = vm.total / float(1024**3)
-            available_gb = vm.available / float(1024**3)
-            max_pressure = float(
-                os.environ.get(
-                    "AURA_BACKGROUND_LOCAL_MAX_PRESSURE_PCT",
-                    "82" if total_gb >= 60.0 else "78",
-                )
+            from core.utils.memory_monitor import get_memory_pressure_snapshot
+
+            memory = get_memory_pressure_snapshot()
+            max_pressure = InferenceGate._env_float(
+                "AURA_BACKGROUND_LOCAL_MAX_PRESSURE_PCT",
+                82.0 if memory.total_gb >= 60.0 else 78.0,
             )
-            min_available_gb = float(
-                os.environ.get(
-                    "AURA_BACKGROUND_LOCAL_MIN_AVAILABLE_GB",
-                    "12" if total_gb >= 60.0 else "10",
-                )
+            min_available_gb = InferenceGate._env_float(
+                "AURA_BACKGROUND_LOCAL_MIN_AVAILABLE_GB",
+                12.0 if memory.total_gb >= 60.0 else 10.0,
             )
-            return bool(vm.percent >= max_pressure or available_gb <= min_available_gb)
+            return (
+                not memory.observation_available
+                or memory.refuse_heavy_local_generation
+                or memory.pressure_pct >= max_pressure
+                or memory.available_gb <= min_available_gb
+            )
         except _INFERENCE_RECOVERABLE_ERRORS as exc:
             _record_inference_degradation(
                 exc,
@@ -6489,36 +6490,25 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
             return
 
         protected_foreground = str(reason or "") == "protected_foreground_shed"
-        if protected_foreground and self._primary_lane_ready():
-            # A load reserve answers whether a cold model may be admitted. It is
-            # not capacity that an already-resident model needs again. Applying
-            # the load threshold to every protected turn fabricated a warning
-            # and could evict the fallback ladder while the 32B was serving.
-            self._last_background_memory_shed_at = now
-            logger.debug(
-                "InferenceGate: primary lane is resident; protected foreground "
-                "shed is unnecessary."
-            )
-            return
-
-        # Never shed the small fallback models when memory is abundant. They
-        # are the guaranteed fast-answer path while the cortex warms; with
-        # the router now routing AROUND a not-ready cortex, shedding them left
-        # nothing resident to answer and cascaded into a no-reply death spiral
-        # (2026-07-15 soak: 7B >56s, 1.5B >14.7s, all thrashing to reload
-        # despite 42GB free). Only shed when free memory genuinely cannot hold
-        # the cortex alongside them. `force=True` callers still respect this —
-        # a warmup deferred for admission/routing reasons is NOT a memory
-        # problem, and killing the fallback makes it strictly worse.
+        # A cold model needs a load reserve. A resident model needs the
+        # remaining space inside the same envelope enforced during generation.
+        # System free memory alone can be ample while our process tree is full.
         try:
+            from core.brain.llm_background_deferral import what_the_cortex_still_needs_gb
             from core.utils.memory_monitor import get_memory_pressure_snapshot
 
-            available_gb = float(get_memory_pressure_snapshot().available_gb)
-            from core.brain.llm_background_deferral import what_the_cortex_still_needs_gb
+            memory = get_memory_pressure_snapshot()
+            if not memory.observation_available:
+                raise RuntimeError(memory.reason)
+            generation_blocked = memory.refuse_heavy_local_generation
+            if protected_foreground and self._primary_lane_ready() and not generation_blocked:
+                self._last_background_memory_shed_at = now
+                return
 
+            available_gb = float(memory.available_gb)
             cortex_reserve_gb = what_the_cortex_still_needs_gb(self)
             fallback_reserve_gb = self._env_float("AURA_FALLBACK_RESIDENT_RESERVE_GB", 8.0)
-            if available_gb >= cortex_reserve_gb + fallback_reserve_gb:
+            if not generation_blocked and available_gb >= cortex_reserve_gb + fallback_reserve_gb:
                 logger.info(
                     "InferenceGate: keeping fallback workers resident "
                     "(%.1fGB free ≥ %.1fGB cortex + %.1fGB fallback); shed skipped.",
@@ -6583,7 +6573,7 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
         # cortex that can never load costs the session.
         preserve_ladder = protected_foreground
         primary_load_blocked = preserve_ladder and self._memory_blocks_primary_load()
-        if primary_load_blocked:
+        if primary_load_blocked or generation_blocked:
             preserve_ladder = False
         configured_ladder_paths = self._fallback_ladder_paths()
         ladder_paths = configured_ladder_paths if preserve_ladder else frozenset()
@@ -6641,12 +6631,21 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
         shed_count = 0
         shed_ladder_count = 0
         unverified_sheds: list[str] = []
+        attempted_count = 0
+        # Release optional workers before spending the fallback ladder.
+        eligible.sort(key=lambda item: item[0] in configured_ladder_paths)
         for client_path, client in eligible:
             try:
-                await client.reboot_worker(
-                    reason=reason,
-                    mark_failed=False,
-                )
+                unload_idle = getattr(client, "unload_idle_worker", None)
+                if callable(unload_idle):
+                    if not await unload_idle(reason):
+                        continue
+                else:
+                    working = getattr(client, "generation_in_flight", None)
+                    if callable(working) and working():
+                        continue
+                    await client.reboot_worker(reason=reason, mark_failed=False)
+                attempted_count += 1
                 # A shed is only a shed if the worker actually went away.
                 # The count used to increment on the CALL, so a reboot that
                 # returned without unloading anything — or that brought the
@@ -6682,6 +6681,21 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                     action="continued memory-pressure shedding with remaining available workers",
                 )
                 logger.debug("Background worker shed failed for %s: %s", client_path, exc)
+                continue
+            if generation_blocked:
+                # The next eviction requires fresh proof that releasing the
+                # last worker left the generation envelope blocked.
+                try:
+                    current = await asyncio.to_thread(
+                        get_memory_pressure_snapshot, force_refresh=True
+                    )
+                except _INFERENCE_RECOVERABLE_ERRORS as exc:
+                    _record_inference_degradation(
+                        exc, action="paused memory-pressure shedding after remeasurement failed"
+                    )
+                    break
+                if not current.observation_available or not current.refuse_heavy_local_generation:
+                    break
 
         if primary_load_blocked and shed_ladder_count:
             # This warning describes a completed action, not merely a low-memory
@@ -6703,7 +6717,7 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
             )
         self._last_shed_receipt = {
             "reason": str(reason),
-            "attempted": len(eligible),
+            "attempted": attempted_count,
             "shed": shed_count,
             "unverified": sorted(unverified_sheds),
             "ladder_shed": shed_ladder_count,

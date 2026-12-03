@@ -4659,7 +4659,7 @@ def test_eager_cortex_warmup_fails_closed_when_policy_probe_raises(monkeypatch):
 
 def test_background_memory_pressure_probe_failure_defers_background_inference(monkeypatch):
     memory_probe = CallProbe(side_effect=OSError("vm statistics unavailable"))
-    monkeypatch.setattr("core.brain.inference_gate.psutil.virtual_memory", memory_probe)
+    monkeypatch.setattr("core.utils.memory_monitor.get_memory_pressure_snapshot", memory_probe)
 
     assert InferenceGate._background_memory_pressure_active() is True
     memory_probe.assert_called_once()

@@ -18,6 +18,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from types import SimpleNamespace
+
 import pytest
 
 from core.brain.inference_gate import InferenceGate
@@ -45,7 +47,11 @@ def _gate_that_will_shed(monkeypatch: pytest.MonkeyPatch, registry: dict[str, An
     gate._mlx_client = None
     monkeypatch.setattr(
         "core.utils.memory_monitor.get_memory_pressure_snapshot",
-        lambda: type("S", (), {"available_gb": 1.0})(),
+        lambda: SimpleNamespace(
+            available_gb=1.0,
+            observation_available=True,
+            refuse_heavy_local_generation=False,
+        ),
         raising=False,
     )
     monkeypatch.setattr(

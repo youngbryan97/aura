@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import asyncio
 
+from types import SimpleNamespace
+
 import pytest
 
 from core.brain.inference_gate import InferenceGate
@@ -64,7 +66,11 @@ def gate(monkeypatch: pytest.MonkeyPatch) -> InferenceGate:
     g._last_background_memory_shed_at = 0.0
     monkeypatch.setattr(
         "core.utils.memory_monitor.get_memory_pressure_snapshot",
-        lambda: type("S", (), {"available_gb": 12.0})(),
+        lambda: SimpleNamespace(
+            available_gb=12.0,
+            observation_available=True,
+            refuse_heavy_local_generation=False,
+        ),
         raising=False,
     )
     return g
@@ -163,7 +169,11 @@ def test_a_worker_that_did_not_unload_is_not_held() -> None:
         with pytest.MonkeyPatch.context() as mp:
             mp.setattr(
                 "core.utils.memory_monitor.get_memory_pressure_snapshot",
-                lambda: type("S", (), {"available_gb": 12.0})(),
+                lambda: SimpleNamespace(
+                    available_gb=12.0,
+                    observation_available=True,
+                    refuse_heavy_local_generation=False,
+                ),
                 raising=False,
             )
             asyncio.run(

@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import asyncio
 
+from types import SimpleNamespace
+
 import pytest
 
 from core.brain.inference_gate import InferenceGate
@@ -64,7 +66,11 @@ def gate(monkeypatch):
     # That window is precisely where preserving the ladder is the right call.
     monkeypatch.setattr(
         "core.utils.memory_monitor.get_memory_pressure_snapshot",
-        lambda: type("S", (), {"available_gb": 28.0})(),
+        lambda: SimpleNamespace(
+            available_gb=28.0,
+            observation_available=True,
+            refuse_heavy_local_generation=False,
+        ),
         raising=False,
     )
     return g
@@ -163,7 +169,11 @@ class TestTheLadderYieldsWhenItBlocksTheCortex:
     def test_the_ladder_is_shed_when_the_cortex_cannot_load(self, gate, monkeypatch):
         monkeypatch.setattr(
             "core.utils.memory_monitor.get_memory_pressure_snapshot",
-            lambda: type("S", (), {"available_gb": 15.6})(),
+            lambda: SimpleNamespace(
+                available_gb=15.6,
+                observation_available=True,
+                refuse_heavy_local_generation=False,
+            ),
             raising=False,
         )
         brainstem = gate._brainstem_client
@@ -180,7 +190,11 @@ class TestTheLadderYieldsWhenItBlocksTheCortex:
     def test_the_ladder_is_kept_when_the_cortex_could_load(self, gate, monkeypatch):
         monkeypatch.setattr(
             "core.utils.memory_monitor.get_memory_pressure_snapshot",
-            lambda: type("S", (), {"available_gb": 40.0})(),
+            lambda: SimpleNamespace(
+                available_gb=40.0,
+                observation_available=True,
+                refuse_heavy_local_generation=False,
+            ),
             raising=False,
         )
         brainstem = gate._brainstem_client
@@ -211,7 +225,11 @@ class TestTheLadderYieldsWhenItBlocksTheCortex:
         gate._mlx_client = primary
         monkeypatch.setattr(
             "core.utils.memory_monitor.get_memory_pressure_snapshot",
-            lambda: type("S", (), {"available_gb": 10.0})(),
+            lambda: SimpleNamespace(
+                available_gb=10.0,
+                observation_available=True,
+                refuse_heavy_local_generation=False,
+            ),
             raising=False,
         )
 
@@ -233,7 +251,11 @@ class TestTheLadderYieldsWhenItBlocksTheCortex:
         gate._mlx_client = FakeClient("/models/Aura-32B-cortex", alive=False)
         monkeypatch.setattr(
             "core.utils.memory_monitor.get_memory_pressure_snapshot",
-            lambda: type("S", (), {"available_gb": 19.0})(),
+            lambda: SimpleNamespace(
+                available_gb=19.0,
+                observation_available=True,
+                refuse_heavy_local_generation=False,
+            ),
             raising=False,
         )
         monkeypatch.setattr(
@@ -245,7 +267,11 @@ class TestTheLadderYieldsWhenItBlocksTheCortex:
 
         monkeypatch.setattr(
             "core.utils.memory_monitor.get_memory_pressure_snapshot",
-            lambda: type("S", (), {"available_gb": 17.0})(),
+            lambda: SimpleNamespace(
+                available_gb=17.0,
+                observation_available=True,
+                refuse_heavy_local_generation=False,
+            ),
             raising=False,
         )
         assert gate._memory_blocks_primary_load() is True
@@ -260,7 +286,11 @@ class TestTheLadderYieldsWhenItBlocksTheCortex:
         gate._brainstem_client = dead_fallback
         monkeypatch.setattr(
             "core.utils.memory_monitor.get_memory_pressure_snapshot",
-            lambda: type("S", (), {"available_gb": 10.0})(),
+            lambda: SimpleNamespace(
+                available_gb=10.0,
+                observation_available=True,
+                refuse_heavy_local_generation=False,
+            ),
             raising=False,
         )
 
@@ -281,7 +311,11 @@ class TestTheLadderYieldsWhenItBlocksTheCortex:
         fallback = gate._brainstem_client
         monkeypatch.setattr(
             "core.utils.memory_monitor.get_memory_pressure_snapshot",
-            lambda: type("S", (), {"available_gb": 10.0})(),
+            lambda: SimpleNamespace(
+                available_gb=10.0,
+                observation_available=True,
+                refuse_heavy_local_generation=False,
+            ),
             raising=False,
         )
 
@@ -308,7 +342,11 @@ class TestAShedOnlyCountsWhenTheWorkerWentAway:
         gate._mlx_client = FakeClient("/models/Aura-32B-cortex", alive=False)
         monkeypatch.setattr(
             "core.utils.memory_monitor.get_memory_pressure_snapshot",
-            lambda: type("S", (), {"available_gb": 10.0})(),
+            lambda: SimpleNamespace(
+                available_gb=10.0,
+                observation_available=True,
+                refuse_heavy_local_generation=False,
+            ),
             raising=False,
         )
 

@@ -23,7 +23,7 @@ class _FakeClient:
         self.rebooted = False
 
     def is_alive(self):
-        return True
+        return not self.rebooted
 
     async def reboot_worker(self, reason="", mark_failed=False):
         self.rebooted = True
@@ -40,7 +40,7 @@ async def test_shed_skips_when_memory_is_abundant(monkeypatch):
     # 50GB free — far above the 24GB cortex + 8GB fallback reserve.
     monkeypatch.setattr(
         "core.utils.memory_monitor.get_memory_pressure_snapshot",
-        lambda *a, **k: SimpleNamespace(available_gb=50.0),
+        lambda *a, **k: pressure_snapshot(50.0),
     )
 
     await gate._shed_background_workers_for_memory_pressure(force=True)
@@ -58,8 +58,75 @@ async def test_shed_proceeds_under_real_pressure(monkeypatch):
     # 10GB free — below the cortex requirement; shedding is correct.
     monkeypatch.setattr(
         "core.utils.memory_monitor.get_memory_pressure_snapshot",
-        lambda *a, **k: SimpleNamespace(available_gb=10.0),
+        lambda *a, **k: pressure_snapshot(10.0),
     )
 
     await gate._shed_background_workers_for_memory_pressure(force=True)
     assert fake.rebooted is True, "fallback worker must be shed under real pressure"
+
+
+def pressure_snapshot(available_gb, *, blocked=False):
+    return SimpleNamespace(
+        total_gb=64.0,
+        pressure_pct=70.0,
+        available_gb=available_gb,
+        observation_available=True,
+        refuse_heavy_local_generation=blocked,
+    )
+
+
+@pytest.mark.asyncio
+async def test_resident_cortex_reclaims_process_headroom_before_sacrificing_fallback(monkeypatch):
+    gate = ig.InferenceGate.__new__(ig.InferenceGate)
+    gate._last_background_memory_shed_at = 0.0
+    primary = _FakeClient()
+    fallback = _FakeClient()
+    optional = _FakeClient()
+    gate._mlx_client = primary
+    gate._brainstem_client = fallback
+    fallback.model_path = "/m/fallback"
+    monkeypatch.setattr(
+        "core.brain.llm.mlx_client.clients_snapshot",
+        lambda: {fallback.model_path: fallback, "/m/optional": optional, "/m/primary": primary},
+    )
+    sample_refreshes = []
+
+    def observe(*, force_refresh=False):
+        sample_refreshes.append(force_refresh)
+        return pressure_snapshot(19.0, blocked=not optional.rebooted)
+
+    monkeypatch.setattr("core.utils.memory_monitor.get_memory_pressure_snapshot", observe)
+
+    assert gate._background_memory_pressure_active()
+    await gate._shed_background_workers_for_memory_pressure(reason="protected_foreground_shed")
+
+    assert optional.rebooted
+    assert not fallback.rebooted
+    assert not primary.rebooted
+    assert sample_refreshes == [False, False, True]
+    assert gate.last_shed_receipt()["shed"] == 1
+
+
+@pytest.mark.asyncio
+async def test_unload_fences_request_lane_until_reboot_finishes(monkeypatch):
+    from core.brain.llm.mlx_client import MLXLocalClient
+
+    client = MLXLocalClient(model_path="/m/idle-unload-test")
+    monkeypatch.setattr(client, "is_alive", lambda: True)
+    released = []
+
+    async def reboot(*, reason, mark_failed):
+        assert not client._try_acquire_request_lock(owner_label="new request")
+        released.append(reason)
+
+    monkeypatch.setattr(client, "reboot_worker", reboot)
+    assert client._try_acquire_request_lock(owner_label="existing request")
+    try:
+        assert not await client.unload_idle_worker("memory_pressure")
+        assert released == []
+    finally:
+        client._release_request_lock()
+
+    assert await client.unload_idle_worker("memory_pressure")
+    assert released == ["memory_pressure"]
+    assert not client._request_lock.locked()

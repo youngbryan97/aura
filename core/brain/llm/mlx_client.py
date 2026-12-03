@@ -9341,6 +9341,20 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
         except (AttributeError, TypeError, ValueError):
             return None  # not a failure: psutil without these fields
 
+    async def unload_idle_worker(self, reason: str) -> bool:
+        """Fence the request lane and start a reclaim only while it is idle."""
+        label = f"idle_worker_unload:{reason}"
+        token = uuid.uuid4().hex
+        if not self._try_acquire_request_lock(owner_label=label, owner_token=token):
+            return False
+        try:
+            if _lane_owner_is_working(self) or not self.is_alive():
+                return False
+            await self.reboot_worker(reason=reason, mark_failed=False)
+            return True
+        finally:
+            self._release_request_lock_if_owned(owner_label=label, owner_token=token)
+
     def generation_in_flight(self) -> bool:
         """Whether this worker is producing an answer right now.
 
