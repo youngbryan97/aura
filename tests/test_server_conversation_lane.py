@@ -14436,6 +14436,8 @@ async def test_pending_conversation_timeout_retains_write_custody(monkeypatch):
     started = threading.Event()
     release = threading.Event()
     calls = []
+    degradations = []
+    monkeypatch.setattr(_chat_preflight, "record_degradation", lambda *args, **kwargs: degradations.append(args))
 
     class _SlowPersistence:
         def record_turn(self, role, content, **kwargs):
@@ -14475,6 +14477,8 @@ async def test_pending_conversation_timeout_retains_write_custody(monkeypatch):
     settled = chat_routes._durable_conversation_write_snapshot(f"{exchange_id}:user")
     assert settled is not None
     assert settled["state"] == "committed"
+    assert set(settled["timings"]) == {"queued_ms", "writer_ms", "settle_ms"}
+    assert degradations == []
     assert len(calls) == 1
     async with chat_routes._get_convo_lock():
         entry = next(row for row in chat_routes._conversation_log if row["id"] == exchange_id)

@@ -17,7 +17,7 @@ import sqlite3
 import time
 import uuid
 from collections.abc import Callable
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
 from datetime import UTC, datetime
 from typing import Any
 
@@ -31,6 +31,7 @@ from core.runtime.desktop_objective_intent import (
     looks_like_desktop_objective as _shared_looks_like_desktop_objective,
 )
 from core.runtime.errors import record_degradation
+from core.runtime.executors import run_durable_receipt_io
 from core.runtime.flags import FlagKind, declare
 from core.runtime.lockdep import checked_async_lock, checked_lock
 from core.runtime.service_access import resolve_orchestrator
@@ -351,13 +352,24 @@ _DURABLE_CONVERSATION_WRITE_HISTORY_MAX = 1024
 class _DurableConversationWrite:
     operation_id: str
     payload_sha256: str
-    task: asyncio.Task[Any]
+    task: asyncio.Task[Any] | None = None
     state: str = "pending"
     attempt: int = 1
     error: str = ""
     failure_observed: bool = False
     started_at: float = dataclasses.field(default_factory=time.monotonic)
     finished_at: float | None = None
+    writer_started_at: float | None = None
+    writer_finished_at: float | None = None
+    wait_budget_exceeded: bool = False
+
+    def timings(self) -> dict[str, float]:
+        marks = (self.started_at, self.writer_started_at, self.writer_finished_at, self.finished_at)
+        return {
+            name: round(1000.0 * (end - start), 2)
+            for name, start, end in zip(("queued_ms", "writer_ms", "settle_ms"), marks[:-1], marks[1:], strict=True)
+            if start is not None and end is not None
+        }
 
 
 _DURABLE_CONVERSATION_WRITES: dict[str, _DurableConversationWrite] = {}
@@ -415,6 +427,17 @@ def _settle_durable_conversation_write(
                 record.state = "committed"
                 record.error = ""
         terminal_state = record.state
+        record.task = None
+        timings = record.timings()
+        was_delayed = record.wait_budget_exceeded
+        _prune_durable_conversation_writes_locked()
+
+    if was_delayed:
+        if terminal_state == "committed":
+            logger.info("Durable conversation write committed after its response wait: %s %s", operation_id, timings)
+        else:
+            logger.warning("Durable conversation write failed after its response wait: %s %s %s",
+                           operation_id, record.error, timings)
 
     exchange_id, separator, operation_kind = operation_id.rpartition(":")
     if not separator or operation_kind not in {"user", "exchange"}:
@@ -445,7 +468,8 @@ def _prune_durable_conversation_writes_locked() -> None:
     if overflow <= 0:
         return
     terminal = sorted(
-        (record for record in _DURABLE_CONVERSATION_WRITES.values() if record.state != "pending"),
+        (record for record in _DURABLE_CONVERSATION_WRITES.values()
+         if record.state in {"committed", "superseded"} or record.failure_observed),
         key=lambda record: record.finished_at or record.started_at,
     )
     for record in terminal[:overflow]:
@@ -458,7 +482,7 @@ async def _drain_durable_conversation_writes() -> None:
         pending = {
             record.task
             for record in _DURABLE_CONVERSATION_WRITES.values()
-            if record.state == "pending" and not record.task.done()
+            if record.task is not None and not record.task.done()
         }
     if pending:
         _, remaining = await asyncio.wait(
@@ -473,8 +497,9 @@ async def _drain_durable_conversation_writes() -> None:
     with _DURABLE_CONVERSATION_WRITES_LOCK:
         records = list(_DURABLE_CONVERSATION_WRITES.values())
     for record in records:
-        if record.task.done():
-            _settle_durable_conversation_write(record.operation_id, record.task)
+        task = record.task
+        if task is not None and task.done():
+            _settle_durable_conversation_write(record.operation_id, task)
     failed = [
         record
         for record in records
@@ -531,16 +556,28 @@ def _start_durable_conversation_write(
         else:
             attempt = 1
 
-        task = _chat_memory_state._start_bounded_chat_blocking_task(
-            operation,
-            operation_name=f"conversation_persistence:{safe_operation_id}:attempt-{attempt}",
-        )
         record = _DurableConversationWrite(
             operation_id=safe_operation_id,
             payload_sha256=payload_sha256,
-            task=task,
             attempt=attempt,
         )
+        writer_context = copy_context()
+
+        def commit() -> None:
+            with _DURABLE_CONVERSATION_WRITES_LOCK:
+                record.writer_started_at = time.monotonic()
+            try:
+                operation()
+            finally:
+                with _DURABLE_CONVERSATION_WRITES_LOCK:
+                    record.writer_finished_at = time.monotonic()
+
+        task = get_task_tracker().track(
+            run_durable_receipt_io(writer_context.run, commit, timeout_s=None, label=safe_operation_id),
+            name=f"ConversationWriter:{safe_operation_id}:attempt-{attempt}",
+            owner="interface.routes.chat",
+        )
+        record.task = task
         _DURABLE_CONVERSATION_WRITES[safe_operation_id] = record
         _prune_durable_conversation_writes_locked()
         task.add_done_callback(
@@ -556,16 +593,24 @@ async def _await_durable_conversation_write(
     *,
     timeout_s: float | None = None,
 ) -> str:
-    if record.state != "pending":
-        return record.state
-    wait_budget = _DURABLE_CONVERSATION_WRITE_TIMEOUT_S if timeout_s is None else float(timeout_s)
-    await asyncio.wait({record.task}, timeout=max(0.01, wait_budget))
-    if record.task.done():
-        _settle_durable_conversation_write(record.operation_id, record.task)
-    if record.state == "failed":
-        with _DURABLE_CONVERSATION_WRITES_LOCK:
+    task = record.task
+    if task is not None:
+        wait_budget = _DURABLE_CONVERSATION_WRITE_TIMEOUT_S if timeout_s is None else float(timeout_s)
+        await asyncio.wait({task}, timeout=max(0.01, wait_budget))
+        if task.done():
+            _settle_durable_conversation_write(record.operation_id, task)
+    with _DURABLE_CONVERSATION_WRITES_LOCK:
+        state = record.state
+        if state == "failed":
             record.failure_observed = True
-    return record.state
+        elif state == "pending" and not record.wait_budget_exceeded:
+            record.wait_budget_exceeded = True
+            phase = "queued" if record.writer_started_at is None else (
+                "writing" if record.writer_finished_at is None else "settling"
+            )
+            logger.info("Conversation write still supervised after response wait: %s attempt %d phase=%s",
+                        record.operation_id, record.attempt, phase)
+    return state
 
 
 def _durable_conversation_write_snapshot(operation_id: str) -> dict[str, Any] | None:
@@ -580,7 +625,8 @@ def _durable_conversation_write_snapshot(operation_id: str) -> dict[str, Any] | 
             "attempt": record.attempt,
             "error": record.error,
             "failure_observed": record.failure_observed,
-            "task_done": record.task.done(),
+            "task_done": record.task is None or record.task.done(),
+            "timings": record.timings(),
         }
 
 
@@ -620,23 +666,7 @@ async def _persist_pending_conversation_user(
             ),
         )
         state = await _await_durable_conversation_write(record)
-        if state == "pending":
-            timeout_error = TimeoutError(
-                f"pending conversation write retained after "
-                f"{_DURABLE_CONVERSATION_WRITE_TIMEOUT_S:.2f}s response budget"
-            )
-            record_degradation(
-                "chat.conversation_persistence",
-                timeout_error,
-                severity="warning",
-                action="retained late pending user-turn write under durable custody",
-                extra={"operation_id": record.operation_id, "attempt": record.attempt},
-            )
-            logger.warning(
-                "Durable pending user-turn write remains supervised: %s",
-                record.operation_id,
-            )
-        elif state == "failed":
+        if state == "failed":
             raise RuntimeError(record.error or "pending user-turn write failed")
         return state
     except asyncio.CancelledError:
@@ -687,8 +717,9 @@ async def _begin_logged_exchange(user_msg: str, *, session_id: str = "") -> str:
     async with _chat_memory_state._get_convo_lock():
         for entry in reversed(_conversation_log):
             if str(entry.get("id") or "") == exchange_id:
-                entry["user_persistence_state"] = user_persistence_state
-                entry["user_persisted"] = user_persistence_state == "committed"
+                if entry.get("user_persistence_state") == "pending":
+                    entry["user_persistence_state"] = user_persistence_state
+                    entry["user_persisted"] = user_persistence_state == "committed"
                 break
     return exchange_id
 
@@ -776,11 +807,13 @@ async def _complete_logged_exchange(
         # The journal retains this turn for retry. Do not run learning ahead
         # of a transcript commit that failed.
         learning_owned_by_outbox = False
-    user_write = _durable_conversation_write_snapshot(
-        f"{str(target.get('id') or exchange_id or '')[:64]}:user"
-    )
     async with _chat_memory_state._get_convo_lock():
-        target["durability_state"] = durability_state
+        if target.get("durability_state") == "pending":
+            target["durability_state"] = durability_state
+        durability_state = str(target["durability_state"])
+        user_write = _durable_conversation_write_snapshot(
+            f"{str(target.get('id') or exchange_id or '')[:64]}:user"
+        )
         if user_write is not None:
             target["user_persistence_state"] = str(user_write.get("state") or "failed")
             target["user_persisted"] = user_write.get("state") == "committed"
@@ -1333,23 +1366,7 @@ async def _persist_completed_conversation_exchange(
             operation=_commit,
         )
         state = await _await_durable_conversation_write(record)
-        if state == "pending":
-            timeout_error = TimeoutError(
-                f"completed conversation write retained after "
-                f"{_DURABLE_CONVERSATION_WRITE_TIMEOUT_S:.2f}s response budget"
-            )
-            record_degradation(
-                "chat.conversation_persistence",
-                timeout_error,
-                severity="warning",
-                action="retained late completed exchange write under durable custody",
-                extra={"operation_id": record.operation_id, "attempt": record.attempt},
-            )
-            logger.warning(
-                "Durable completed exchange write remains supervised: %s",
-                record.operation_id,
-            )
-        elif state == "failed":
+        if state == "failed":
             raise RuntimeError(record.error or "completed exchange write failed")
         return state
     except asyncio.CancelledError:
