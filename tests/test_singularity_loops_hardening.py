@@ -23,12 +23,11 @@ def test_singularity_tick_records_failed_loop_and_preserves_siblings(monkeypatch
     monkeypatch.setattr(loops, "_loop_goal_advancement", healthy_loop)
     monkeypatch.setattr(loops, "_loop_profile_injection", healthy_loop)
     monkeypatch.setattr(loops, "_loop_distillation_trigger", healthy_loop)
-    monkeypatch.setattr(loops, "_loop_affect_to_exploration", healthy_loop)
 
     asyncio.run(loops._tick())
 
     status = loops.get_status()
-    assert ran == ["healthy", "healthy", "healthy", "healthy", "healthy"]
+    assert ran == ["healthy", "healthy", "healthy", "healthy"]
     assert status["consecutive_failures"]["metacognition_to_self_model"] == 1
     assert "RuntimeError" in status["last_loop_error"]["metacognition_to_self_model"]
     assert get_degradation_tracker().count("singularity_loops", "degraded") >= 1
@@ -51,7 +50,6 @@ def test_singularity_tick_propagates_cancellation(monkeypatch):
     monkeypatch.setattr(loops, "_loop_goal_advancement", healthy_loop)
     monkeypatch.setattr(loops, "_loop_profile_injection", healthy_loop)
     monkeypatch.setattr(loops, "_loop_distillation_trigger", healthy_loop)
-    monkeypatch.setattr(loops, "_loop_affect_to_exploration", healthy_loop)
 
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(loops._tick())

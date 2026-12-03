@@ -13,7 +13,8 @@ from typing import Any
 
 from core.cognition.asking_her_sources import read_local_sources
 from core.config import config
-from core.epistemics.checked_answer import AnswerEvidence, checked_answer
+from core.epistemics.checked_answer import AnswerEvidence, Reading, checked_answer
+from core.epistemics.what_she_has_verified import her_verified_facts
 from core.runtime.atomic_writer import atomic_write_text
 from core.runtime.background_policy import background_activity_allowed, background_loop_start_allowed
 from core.runtime.errors import FallbackClassification, Severity, record_degradation
@@ -21,6 +22,9 @@ from core.runtime.executors import off_the_loop
 from core.runtime.service_access import resolve_orchestrator
 from core.utils.concurrency import cancel_and_join
 from core.utils.task_tracker import get_task_tracker
+
+_DISPUTE_ID_PREFIX = "fact-dispute:"
+
 
 logger = logging.getLogger("Aura.InquiryEngine")
 
@@ -89,6 +93,7 @@ class OpenQuestion:
     answer_evidence: AnswerEvidence | None = None
     local_reads: list[dict[str, Any]] = field(default_factory=list)
     last_research_at: float = 0.0
+    opposing_readings: tuple[Reading, ...] = ()
 
     def age_days(self) -> float:
         return (time.time() - self.opened_at) / 86400
@@ -275,14 +280,64 @@ class InquiryEngine:
         while self.running:
             await asyncio.sleep(self.RESEARCH_INTERVAL)
             if self.running and background_activity_allowed(resolve_orchestrator()):
-                q = min(
-                    (q for q in self._questions if q.status == "open"
-                     and q.research_attempts < self.MAX_RESEARCH_ATTEMPTS),
-                    key=lambda item: (item.last_research_at, -item.urgency),
-                    default=None,
-                )
-                if q is not None:
-                    await self._research_question(q)
+                try:
+                    await self._research_once()
+                except (OSError, RuntimeError, TypeError, ValueError) as exc:
+                    _record_inquiry_degradation(
+                        exc, action="kept the inquiry scheduler active after a failed research pass",
+                    )
+
+    async def _research_once(self) -> None:
+        await self._reconcile_verified_disputes()
+        q = min(
+            (q for q in self._questions if q.status == "open"
+             and q.research_attempts < self.MAX_RESEARCH_ATTEMPTS),
+            key=lambda item: (item.last_research_at, -item.urgency),
+            default=None,
+        )
+        if q is not None:
+            await self._research_question(q)
+
+    async def _reconcile_verified_disputes(self) -> None:
+        """Open a local investigation for the exact proposition that lacks consensus."""
+        current = {f"{_DISPUTE_ID_PREFIX}{row.claim_identity}": row
+                   for row in await off_the_loop(lambda: her_verified_facts().disputes())}
+        changed = False
+        readings = {
+            identity: tuple(Reading(row.url, row.source_digest, row.quote, row.read_at)
+                            for row in (dispute.supports, dispute.contradicts))
+            for identity, dispute in current.items()
+        }
+        for q in tuple(self._questions):
+            if not q.id.startswith(_DISPUTE_ID_PREFIX):
+                continue
+            if q.id in current and q.question == current[q.id].claim:
+                if q.opposing_readings != readings[q.id]:
+                    q.opposing_readings = readings[q.id]
+                    q.research_attempts = 0
+                    changed = True
+                continue
+            answer = await off_the_loop(checked_answer, q.question)
+            if self._get_by_id(q.id) is not q:
+                continue
+            if answer is not None and answer.matches(q.question):
+                self._settle_checked_question(q, answer)
+            else:
+                self._questions.remove(q)
+            changed = True
+
+        existing = {q.id for q in self._questions}
+        now = time.time()
+        for identity, dispute in current.items():
+            if len(self._questions) >= self.MAX_ACTIVE:
+                break
+            if identity in existing or len(dispute.claim) > 500:
+                continue
+            self._questions.append(OpenQuestion(identity, dispute.claim, "verified_claim",
+                                               0.0, now, now, opposing_readings=readings[identity]))
+            changed = True
+        if changed:
+            await off_the_loop(self._save)
 
     async def _research_question(self, q: OpenQuestion) -> None:
         question = q.question
@@ -425,6 +480,12 @@ class InquiryEngine:
         local_reads = payload.get("local_reads", [])
         if isinstance(local_reads, list):
             question.local_reads = [item for item in local_reads if isinstance(item, dict)]
+        opposition = payload.get("opposing_readings")
+        if isinstance(opposition, list) and len(opposition) == 2:
+            try:
+                question.opposing_readings = tuple(Reading(**row) for row in opposition)
+            except (TypeError, ValueError):
+                logger.warning("Could not read the conflicting sources for inquiry %s", question.id)
         if question.answer_evidence is None:
             if question.provisional_answer:
                 question.evidence.append(Evidence(question.provisional_answer, "historical", 0.0, confidence=0.0))

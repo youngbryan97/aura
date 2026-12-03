@@ -188,3 +188,46 @@ def test_registered_service_lifecycle_starts_and_stops_local_research(monkeypatc
     assert question.answer_evidence.matches(question.question)
     assert engine._research_task.done()
     assert engine.running is False
+
+
+def test_verified_dispute_supplies_an_exact_local_inquiry(monkeypatch, tmp_path):
+    from core.epistemics import inquiry_engine, what_she_has_verified
+    from core.epistemics.what_she_has_verified import CONTRADICTED, SUPPORTED, VerifiedFacts, source_text_digest
+
+    store = VerifiedFacts(tmp_path / "facts.json")
+    for module in (inquiry_engine, what_she_has_verified):
+        monkeypatch.setattr(module, "her_verified_facts", lambda: store)
+    elder = _blank_engine(tmp_path)
+    reads = []
+
+    async def read_local(question):
+        reads.append(question)
+        return ()
+
+    monkeypatch.setattr(inquiry_engine, "read_local_sources", read_local)
+    claim = "The capital of  Australia is Canberra."
+
+    def record(url, verdict, material):
+        store.attest(claim, url, verdict, quote=material, source_digest=source_text_digest(material))
+
+    record("https://www.reuters.com/a", SUPPORTED, "Report A supports that proposition.")
+    asyncio.run(elder._research_once())
+    assert reads == []
+    record("https://www.bbc.com/b", CONTRADICTED, "Report B contradicts that proposition.")
+    asyncio.run(elder._research_once())
+    assert reads == [claim]
+    (q,) = elder._questions
+    assert q.question == claim and q.answer_evidence is None
+    assert [reading.address for reading in q.opposing_readings] == [
+        "https://www.reuters.com/a", "https://www.bbc.com/b",
+    ]
+
+    restored = _blank_engine(tmp_path)
+    restored._load()
+    assert restored._questions[0].opposing_readings == q.opposing_readings
+    record("https://www.australia.gov.au/c", SUPPORTED, "A public record independently supports it.")
+    asyncio.run(restored._research_once())
+    assert restored._questions == []
+    (settled,) = restored._settled
+    assert settled.answer_evidence.matches(claim)
+    assert reads == [claim]

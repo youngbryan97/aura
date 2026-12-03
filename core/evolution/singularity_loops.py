@@ -11,7 +11,6 @@ Loops implemented:
   4. Goal maintenance (deadlines and undecomposed requirements)
   5. Conversational Profile → Response Generation (profiles always injected)
   6. Distillation Auto-Trigger (low confidence triggers cloud teacher)
-  7. Affect → Exploration (high curiosity drives discovery)
   8. Self-Repair → Apply (code fixes actually get applied with safeguards)
 
 Runs as a background service at 30-second intervals.
@@ -19,7 +18,6 @@ Runs as a background service at 30-second intervals.
 from __future__ import annotations
 
 import asyncio
-import inspect
 import logging
 import time
 from collections import defaultdict
@@ -123,7 +121,6 @@ class SingularityLoops:
             ("goal_advancement", self._loop_goal_advancement()),
             ("profile_injection", self._loop_profile_injection()),
             ("distillation_trigger", self._loop_distillation_trigger()),
-            ("affect_to_exploration", self._loop_affect_to_exploration()),
         ]
         results = await asyncio.gather(*(coro for _, coro in loops), return_exceptions=True)
         for (loop_name, _), result in zip(loops, results, strict=True):
@@ -395,83 +392,6 @@ class SingularityLoops:
                 )
                 logger.debug("Distillation failed: %s", exc)
 
-    # ── Loop 6: Affect → Exploration ─────────────────────────────────────
-    # High curiosity/anticipation drives the curiosity explorer.
-    # Boredom (low arousal + low valence) triggers novel stimulation.
-
-    async def _loop_affect_to_exploration(self) -> None:
-        affect = ServiceContainer.get("affect_engine", default=None)
-        curiosity_engine = ServiceContainer.get("curiosity_explorer", default=None)
-        if not affect or not curiosity_engine:
-            return
-
-        try:
-            # Get current emotional state
-            state_method = getattr(affect, "get_state_sync", None) or getattr(affect, "get_state", None)
-            if not state_method:
-                return
-
-            state = state_method() if not inspect.iscoroutinefunction(state_method) else await state_method()
-            if not state:
-                return
-
-            # Extract curiosity/anticipation level
-            emotions = {}
-            if isinstance(state, dict):
-                emotions = state.get("emotions", state)
-            elif hasattr(state, "emotions"):
-                emotions = state.emotions if isinstance(state.emotions, dict) else {}
-
-            curiosity_level = 0.0
-            for key in ("anticipation", "curiosity", "interest"):
-                if key in emotions:
-                    val = emotions[key]
-                    curiosity_level = max(curiosity_level, float(val) if isinstance(val, (int, float)) else 0.0)
-
-            # Detect boredom (low everything)
-            valence = float(emotions.get("valence", 0.5)) if isinstance(emotions.get("valence"), (int, float)) else 0.5
-            arousal = float(emotions.get("arousal", 0.5)) if isinstance(emotions.get("arousal"), (int, float)) else 0.5
-
-            if valence < 0.3 and arousal < 0.3:
-                # Boredom detected → boost curiosity
-                curiosity_level = max(curiosity_level, 0.75)
-                logger.debug("Affect→Exploration: Boredom detected, boosting curiosity to %.2f", curiosity_level)
-
-            if curiosity_level > 0.5:
-                # Get current topic from working memory
-                repo = ServiceContainer.get("state_repository", default=None)
-                topic = None
-                if repo:
-                    current = await repo.get_current()
-                    if current and current.cognition.current_objective:
-                        topic = current.cognition.current_objective[:60]
-
-                if not topic:
-                    # No objective means there is nothing to be curious ABOUT.
-                    # The old fallback substituted the literal string "something
-                    # new", which became the question "What do I not know about
-                    # something new?" — web-searched nine times in one idle hour
-                    # on 2026-07-25, returning Windows release notes she then
-                    # tried to file as learning. Feeling curious with no object
-                    # is boredom, not a research question.
-                    logger.debug(
-                        "Affect→Exploration: curiosity %.2f with no active "
-                        "objective; not inventing a topic.", curiosity_level,
-                    )
-                    return
-
-                curiosity_engine.tick(
-                    curiosity=curiosity_level,
-                    active_topic=topic,
-                )
-        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
-            self._record_loop_failure(
-                "affect_to_exploration",
-                exc,
-                action="kept affect-driven exploration idle after state read failed",
-                severity="warning",
-            )
-            logger.debug("Affect→Exploration loop failed: %s", exc)
 
 
 # ── Singleton ───────────────────────────────────────────────────────────────
