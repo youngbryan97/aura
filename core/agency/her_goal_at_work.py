@@ -150,6 +150,11 @@ class GoalRecord:
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
+    def observed_progress_since(self, steps: int) -> int:
+        """Count recorded successful observations from the newly completed work."""
+        observations = (step.get("observed") for step in self.steps[steps:])
+        return sum(isinstance(observed, dict) and observed.get("ok") is True for observed in observations)
+
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> GoalRecord:
         known = {name: data[name] for name in cls.__dataclass_fields__ if name in data}
@@ -421,8 +426,10 @@ async def work_a_while(goal: str, *, works: Callable[[GoalRecord], Awaitable[dic
     record = await asyncio.to_thread(load, slug, require_readable=True) or record
     record.case = dict((result or {}).get("case") or record.case)
     for call in calls:
+        observed = call.get("observed")
         record.steps.append({"id": call.get("id"), "tool": call.get("tool"), "args": call.get("args") or {},
-                             "result": str(call.get("result") or ""), "at": now})
+                             "result": str(call.get("result") or ""), "at": now,
+                             **({"observed": dict(observed)} if isinstance(observed, dict) else {})})
     record.said += [{"words": said, "at": now} for said in (words, done, needs) if said]
     record.passes += 1
     record.quiet_passes = 0 if calls else record.quiet_passes + 1

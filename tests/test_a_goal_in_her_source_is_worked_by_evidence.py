@@ -168,6 +168,10 @@ def test_it_is_followed_through_what_it_rests_on_to_a_fault_which_is_mended(her)
     assert "Whether it was what this goal is about is for what comes next to show" in record.came_of_it["words"]
     assert [step["tool"] for step in record.steps] == ["followed_her_code", "mended_a_fault"]
     assert json.loads(record.steps[1]["result"])["commit"] == "abcdef1234567"
+    restored = goals.load(record.slug, require_readable=True)
+    assert restored.observed_progress_since(0) == 2
+    assert restored.observed_progress_since(1) == 1
+    assert restored.observed_progress_since(2) == 0
     assert not record.workspace.exists(), "a pass that drafts nothing makes no workspace"
     assert _pass().passes == 1, "and it is not worked again"
 

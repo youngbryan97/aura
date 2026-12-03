@@ -510,9 +510,9 @@ async def act_of_a_goal(goal: str, *, hers: HerOwnTime, asks: Asks, looks: Looks
 
     async def works(steps: int = len(record.steps)) -> CameOf:
         after = await goals.work_a_while(goal)
-        done = [s for s in after.steps[steps:] if "error" not in str(s.get("result") or "")[:80].lower()]
-        got = 1.0 if after.status not in {goals.WORKING, goals.STALLED} else len(done) / max(1, goals.CALLS_A_PASS)
-        return CameOf(got=min(1.0, got), what=f"{len(done)} steps further; it is {after.status}")
+        observed = after.observed_progress_since(steps)
+        got = min(1.0, observed / goals.CALLS_A_PASS)
+        return CameOf(got=got, what=f"{observed} observed steps further. The record is {after.status}.")
 
     return Option(f"goal:{slug}", "goal", f"work on her own goal: {_short(goal)}", f"{record.passes} passes at it, {len(record.steps)} steps",
                   known={"tried": record.passes / (record.passes + 4.0), "quiet": record.quiet_passes / (record.quiet_passes + 1.0), "stalled": float(record.status == goals.STALLED)},

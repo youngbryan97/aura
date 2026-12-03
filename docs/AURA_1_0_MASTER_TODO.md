@@ -9578,6 +9578,8 @@ needs her 27B free (her app down, or her app's own influence trials).
     tool clients still need migration.
     Own-time sharing gives the voice the retained finding or reflection and its recorded outcome. It keeps
     the recorded source and uses one speech generation. Evidence gathering runs before the find is offered for sharing.
+    The own-time scheduler counts newly observed progress from source-work receipts. Older prose-only entries and
+    a terminal work state alone supply no progress measurement.
     Screen action deliberation submits the available acts and their predictive and observed evidence to the
     whole-mind arbiter. The selected action and its existing verification predicate are fixed before language
     generation. The model has no vote, and its words do not set the expectation used to learn from an action.
@@ -9626,6 +9628,8 @@ needs her 27B free (her app down, or her app's own influence trials).
     metered floor. The caller supplies the specific request span and a grounded IR. Operands are recovered by original
     token identity and the result carries its own request scope and floor receipt. Tests cover a reading range and
     an instrument calibration sequence. An ordinary request still needs grounding of its expressions, roles and effects.
+    Computed answers belong to their exact conversation turn and survive overlapping turns. The terminal chat gates
+    can include those answers and current-turn tool results in a runtime notice when a draft is withheld.
 - [ ] F26 Her imagination is at work when nobody has asked anything, and some of what it makes becomes what she does.
   Added 30 November. The same core as F25 lets her combine what different faculties hold, appraise what she imagines
   and try an idea in the world. Closed when an idea she had on her own led to an act

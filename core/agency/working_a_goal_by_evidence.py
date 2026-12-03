@@ -317,7 +317,8 @@ async def by_evidence(record: Any) -> dict[str, Any]:
         return {"tool_calls": calls, "content": "", "turns": 1, "case": {**case, "ahead": [asdict(place) for place in ahead], "looked": sorted(looked)}, **more}
 
     def did(tool: str, args: dict[str, Any], came: dict[str, Any]) -> None:
-        calls.append({"id": f"pass_{record.passes + 1}_{len(calls)}", "tool": tool, "args": args, "result": json.dumps(came)})
+        calls.append({"id": f"pass_{record.passes + 1}_{len(calls)}", "tool": tool, "args": args,
+                      "result": json.dumps(came), "observed": came})
 
     until, tried = monotonic_time() + FOLLOWS_FOR_S, False
     while ahead and not tried and monotonic_time() < until:

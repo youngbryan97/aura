@@ -441,7 +441,13 @@ def test_a_goal_is_done_by_what_it_asks_for(tmp_path, monkeypatch):
 
     async def work(goal, **_how):
         worked.append(goal)
-        return goals.GoalRecord(goal=goal, slug=goals.slug_of(goal), steps=[{"result": "read"}] * 3)
+        return goals.GoalRecord(goal=goal, slug=goals.slug_of(goal), status=goals.DONE, steps=[
+            {"result": "Read the timeout error record", "observed": {"ok": True}},
+            {"result": "Indexed a call", "observed": {"ok": True}},
+            {"result": "Verified a repair", "observed": {"ok": True}},
+            {"result": "Waiting for the precondition", "observed": {"ok": False}},
+            {"result": "Done, according to the old record"},
+        ])
 
     monkeypatch.setattr(goals, "work_a_while", work)
     monkeypatch.setattr(ServiceContainer, "get", staticmethod(lambda name, default=None: Engine() if name == "goal_engine" else hers if name == "her_own_time" else default))
