@@ -116,6 +116,48 @@ async def test_background_admission_fails_closed_under_memory_pressure(tmp_path)
 
 
 @pytest.mark.asyncio
+async def test_default_admission_requires_observed_memory_for_background_work(
+    tmp_path, monkeypatch,
+):
+    from core.runtime import runtime_pressure
+
+    class Reader:
+        fields = {"memory_pct": 0.0, "memory_observation_available": False}
+
+        def runtime_pressure_snapshot(self):
+            return self.fields
+
+    reader = Reader()
+    monkeypatch.setattr(runtime_pressure, "get_unified_runtime_pressure", lambda: reader)
+    controller = ResourceAdmissionController(receipt_store=ReceiptStore(tmp_path / "receipts"))
+    controller._pressure_cache_s = 0.0
+
+    request = AdmissionRequest(
+        owner="background.probe", work_class=WorkClass.BACKGROUND,
+        priority=AdmissionPriority.BACKGROUND, timeout_s=0,
+    )
+    decision = await controller.acquire(request)
+    assert decision.outcome is AdmissionOutcome.DEFERRED
+    assert decision.reason == "pressure_provider_unavailable"
+
+    foreground = await controller.acquire(AdmissionRequest(
+        owner="chat", work_class=WorkClass.INFERENCE,
+        priority=AdmissionPriority.FOREGROUND, timeout_s=0,
+    ))
+    assert foreground.admitted
+    await controller.release(foreground.lease_id)
+
+    reader.fields = {"memory_pct": 41.0, "memory_observation_available": True}
+    recovered = await controller.acquire(AdmissionRequest(
+        owner=request.owner, work_class=request.work_class, priority=request.priority,
+        timeout_s=0,
+    ))
+    assert recovered.admitted
+    assert controller.pressure_snapshot().memory_percent == 41.0
+    await controller.release(recovered.lease_id)
+
+
+@pytest.mark.asyncio
 async def test_background_admission_recovers_after_fresh_healthy_loop_sample():
     pressure = {
         "loop_lag_s": 0.0,
@@ -989,6 +1031,13 @@ def test_pressure_snapshot_normalizes_mapping_values():
     assert snapshot.thermal_level == 2
     assert snapshot.red_zones == ("memory",)
     assert snapshot.to_dict()["red_zones"] == ["memory"]
+
+
+def test_nonfinite_memory_cannot_be_a_measured_low_pressure_sample():
+    snapshot = PressureSnapshot.from_mapping({
+        "memory_pct": float("nan"), "memory_observation_available": True,
+    })
+    assert snapshot.memory_observation_available is False
 
 
 def test_service_observation_timestamps_are_real():

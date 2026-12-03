@@ -204,10 +204,11 @@ class UnifiedRuntimePressure:
             memory_pct = float(memory.percent)
             memory_rss_mb = float(memory.process_rss_bytes) / float(1024**2)
             process_tree_rss_mb = float(memory.process_tree_rss_bytes) / float(1024**2)
-            observation_available = bool(memory.available)
+            observation_available = bool(memory.available) and 0.0 <= memory_pct <= 100.0
         except (AttributeError, RuntimeError, OSError, TypeError, ValueError) as exc:
             logger.debug("Pressure snapshot: memory source unavailable: %s", exc)
         snapshot["memory_pct"] = memory_pct
+        snapshot["memory_observation_available"] = observation_available
         snapshot["memory_rss_mb"] = round(memory_rss_mb, 3)
         snapshot["process_tree_rss_mb"] = round(process_tree_rss_mb, 3)
         model_lifecycle = _model_resource_lifecycle_snapshot()

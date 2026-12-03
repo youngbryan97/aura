@@ -267,7 +267,7 @@ class ResourceAdmissionController:
                 if isinstance(raw, PressureSnapshot)
                 else PressureSnapshot.from_mapping(raw)
             )
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
+        except (ImportError, OSError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
             record_degradation(
                 "runtime_control_plane",
                 exc,
@@ -294,7 +294,10 @@ class ResourceAdmissionController:
             )
 
             conditions = get_component_conditions("resource_admission")
-            unavailable = "pressure_provider_unavailable" in snapshot.red_zones
+            unavailable = (
+                snapshot.memory_observation_available is False
+                or "pressure_provider_unavailable" in snapshot.red_zones
+            )
             loop_signal_unavailable = (
                 snapshot.loop_monitor_running is False
                 or not snapshot.loop_lag_sample_fresh
@@ -453,7 +456,10 @@ class ResourceAdmissionController:
             and request.priority >= AdmissionPriority.MAINTENANCE
         ):
             return f"event_loop_lag_{pressure.loop_lag_s:.3f}s", False
-        if "pressure_provider_unavailable" in pressure.red_zones and request.priority > AdmissionPriority.FOREGROUND:
+        if (
+            pressure.memory_observation_available is False
+            or "pressure_provider_unavailable" in pressure.red_zones
+        ) and not is_foreground:
             return "pressure_provider_unavailable", False
         return None
 

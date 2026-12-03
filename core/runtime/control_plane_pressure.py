@@ -7,6 +7,7 @@ take from that module is imported at CALL time, for the same reason.
 from __future__ import annotations
 
 import time
+from math import isfinite
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from typing import Any
@@ -20,6 +21,7 @@ class PressureSnapshot:
     host_observed: bool = False
     qualifies_as_live_pressure: bool = False
     resource_observation_available: bool = False
+    memory_observation_available: bool | None = None
     memory_percent: float = 0.0
     memory_rss_mb: float = 0.0
     process_tree_rss_mb: float = 0.0
@@ -41,6 +43,11 @@ class PressureSnapshot:
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any] | None) -> PressureSnapshot:
         raw = dict(value or {})
+        memory_available = raw.get("memory_observation_available")
+        memory_percent = float(raw.get("memory_percent", raw.get("memory_pct", 0.0)))
+        if not isfinite(memory_percent) or not 0.0 <= memory_percent <= 100.0:
+            memory_available = False
+            memory_percent = 0.0
         return cls(
             captured_at=float(raw.get("captured_at") or raw.get("at_unix") or time.time()),
             observation_source=str(raw.get("observation_source") or "unavailable"),
@@ -50,10 +57,8 @@ class PressureSnapshot:
             resource_observation_available=bool(
                 raw.get("resource_observation_available", False)
             ),
-            memory_percent=max(
-                0.0,
-                float(raw.get("memory_percent") or raw.get("memory_pct") or 0.0),
-            ),
+            memory_observation_available=memory_available if type(memory_available) is bool else None,
+            memory_percent=memory_percent,
             memory_rss_mb=max(0.0, float(raw.get("memory_rss_mb") or 0.0)),
             process_tree_rss_mb=max(
                 0.0,
@@ -116,23 +121,11 @@ def _default_pressure_provider() -> PressureSnapshot:
         logger,
     )
 
-    raw: dict[str, Any] = {}
-    try:
-        from core.runtime.runtime_pressure import get_unified_runtime_pressure
+    from core.runtime.runtime_pressure import get_unified_runtime_pressure
 
-        raw.update(get_unified_runtime_pressure().runtime_pressure_snapshot())
-    except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
-        logger.debug("runtime pressure provider unavailable: %s", exc)
-
-    try:
-        from core.resource.resource_governor import get_resource_governor
-
-        resource = get_resource_governor().get_snapshot()
-        if resource is not None:
-            raw["memory_percent"] = float(resource.memory_percent)
-            raw["memory_rss_mb"] = float(resource.memory_rss_mb)
-    except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
-        logger.debug("resource sampler unavailable: %s", exc)
+    raw = dict(get_unified_runtime_pressure().runtime_pressure_snapshot())
+    if raw.get("memory_observation_available") is not True:
+        raw["memory_observation_available"] = False
 
     try:
         from core.runtime.shutdown_coordinator import is_shutdown_requested
