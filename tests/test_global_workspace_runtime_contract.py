@@ -313,8 +313,10 @@ async def test_workspace_inhibition_timeout_rejects_without_late_admission(
         instance_id = "inhibition-wedged"
 
         async def is_inhibited(self, _source):
-            await asyncio.sleep(0.2)
-            return False
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                return False  # A provider that returns a stale permit on cancellation.
 
     monkeypatch.setenv("AURA_WORKSPACE_INHIBITION_GATE_TIMEOUT_S", "0.01")
     _install_services(monkeypatch, inhibition=WedgedInhibition())
@@ -391,41 +393,29 @@ async def test_workspace_policy_inhibition_is_a_receipted_rejection(
 
 @pytest.mark.asyncio
 async def test_the_inhibition_gate_closes_the_checks_it_never_ran(monkeypatch):
-    """A check the gate builds and never runs is a coroutine holding another one.
-
-    `gather` wraps them the moment it is called, so the only way past it is
-    that it was never called: a loop closing under the gate during shutdown.
-    The live log carried seventeen "coroutine is_inhibited was never awaited"
-    warnings from that, each one a real inhibition question nothing answered.
-    """
+    """Scheduling failure does not create any unowned provider coroutines."""
     import inspect
 
     import core.consciousness.global_workspace as workspace_module
     from core.consciousness.global_workspace import CognitiveCandidate, GlobalWorkspace
 
-    built: list[object] = []
+    queried: list[str] = []
+    checks: list[object] = []
 
     class ClosingLoop:
         instance_id = "inhibition-shutdown"
 
-        async def is_inhibited(self, _source):  # pragma: no cover - never awaited
+        def is_inhibited(self, source):
+            queried.append(source)
+            return self.decision()
+
+        async def decision(self):
             return False
-
-        def __getattribute__(self, name):
-            attribute = object.__getattribute__(self, name)
-            if name != "is_inhibited":
-                return attribute
-
-            def remember(source):
-                coroutine = attribute(source)
-                built.append(coroutine)
-                return coroutine
-
-            return remember
 
     _install_services(monkeypatch, inhibition=ClosingLoop())
 
-    def _closed_loop(*_args, **_kwargs):
+    def _closed_loop(*pending, **_kwargs):
+        checks.extend(pending)
         raise RuntimeError("Event loop is closed")
 
     monkeypatch.setattr(workspace_module.asyncio, "gather", _closed_loop)
@@ -436,6 +426,53 @@ async def test_the_inhibition_gate_closes_the_checks_it_never_ran(monkeypatch):
     with pytest.raises(RuntimeError):
         await workspace._check_candidates_for_competition(candidates)
 
-    assert len(built) == len(candidates)
-    for coroutine in built:
+    assert queried == []
+    assert len(checks) == len(candidates)
+    for coroutine in checks:
         assert inspect.getcoroutinestate(coroutine) == inspect.CORO_CLOSED
+
+
+@pytest.mark.asyncio
+async def test_cancelled_revalidation_releases_running_checks_and_rejects_bids(
+    monkeypatch, tmp_path, receipt_store_factory
+):
+    import asyncio
+
+    from core.consciousness.global_workspace import CognitiveCandidate, GlobalWorkspace
+
+    started = asyncio.Event()
+    running = set()
+    candidates = [CognitiveCandidate("content", source, 0.8) for source in ("memory", "drive")]
+
+    class BlockingInhibition:
+        instance_id = "inhibition-cancelled"
+
+        async def is_inhibited(self, source):
+            running.add(source)
+            if len(running) == len(candidates):
+                started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                running.remove(source)
+
+    monkeypatch.setenv("AURA_WORKSPACE_INHIBITION_GATE_TIMEOUT_S", "10")
+    _install_services(monkeypatch, inhibition=BlockingInhibition())
+    store = _install_gate_receipt_store(monkeypatch, tmp_path, receipt_store_factory)
+    workspace = GlobalWorkspace()
+    workspace._candidates = list(candidates)
+    check = asyncio.create_task(workspace._check_candidates_for_competition(candidates))
+    await asyncio.wait_for(started.wait(), timeout=2)
+    check.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await check
+
+    assert running == set()
+    assert workspace._candidates == []
+    assert workspace._global_inhibition is None
+    receipts = store.query_recent_persisted("workspace_gate", limit=10)
+    assert {(receipt.candidate_source, receipt.reason) for receipt in receipts} == {
+        (candidate.source, "gate_revalidation_cancelled:CancelledError")
+        for candidate in candidates
+    }

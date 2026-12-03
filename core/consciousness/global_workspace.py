@@ -10,7 +10,6 @@ import random
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
-from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, cast
 
@@ -978,6 +977,18 @@ class GlobalWorkspace:
     def _manager_instance_id(manager: Any) -> str:
         return str(getattr(manager, "instance_id", "") or "")[:160]
 
+    @staticmethod
+    async def _read_inhibition(
+        check: Callable[[str], Awaitable[bool]], source: str, timeout: float
+    ) -> bool:
+        loop = asyncio.get_running_loop()
+        expires_at = loop.time() + timeout
+        async with asyncio.timeout_at(expires_at):
+            inhibited = await check(source)
+        if loop.time() >= expires_at:
+            raise TimeoutError("inhibition decision arrived after its deadline")
+        return inhibited
+
     async def _check_candidates_for_competition(
         self,
         candidates: list[CognitiveCandidate],
@@ -1009,12 +1020,9 @@ class GlobalWorkspace:
             return []
 
         timeout = max(0.01, float(_INHIBITION_GATE_TIMEOUT_FLAG.value()))
-        questions = [manager.is_inhibited(candidate.source) for candidate in candidates]
-        checks = [asyncio.wait_for(question, timeout=timeout) for question in questions]
-        gathered = False
+        checks = [self._read_inhibition(check, candidate.source, timeout) for candidate in candidates]
         try:
             results = await asyncio.gather(*checks, return_exceptions=True)
-            gathered = True
         except asyncio.CancelledError as exc:
             for candidate in candidates:
                 await asyncio.shield(
@@ -1029,19 +1037,11 @@ class GlobalWorkspace:
             self._global_inhibition = None
             raise
         finally:
-            if not gathered:
-                # A check that never ran is a coroutine holding another one.
-                # `gather` wraps them the moment it is called, so the only way
-                # here is that it never was: a loop closing under the gate
-                # during shutdown raised before the wrapping, and the live log
-                # carried seventeen "coroutine is_inhibited was never awaited"
-                # warnings from exactly that. Closing them says so once, in the
-                # place that made them.
-                # Both layers: a `wait_for` that never started holds its
-                # question as an argument and closing it does not reach it.
-                for coroutine in (*checks, *questions):
-                    with suppress(RuntimeError):
-                        coroutine.close()
+            # If scheduling failed, the untouched wrappers own no provider
+            # coroutines. Scheduled checks unwind in their own tasks.
+            for coroutine in checks:
+                if inspect.getcoroutinestate(coroutine) == inspect.CORO_CREATED:
+                    coroutine.close()
 
         accepted: list[CognitiveCandidate] = []
         gate_fault = False
@@ -1127,9 +1127,8 @@ class GlobalWorkspace:
                     )
             try:
                 gate_timeout = max(0.01, float(_INHIBITION_GATE_TIMEOUT_FLAG.value()))
-                inhibited = await asyncio.wait_for(
-                    self._global_inhibition.is_inhibited(candidate.source),
-                    timeout=gate_timeout,
+                inhibited = await self._read_inhibition(
+                    self._global_inhibition.is_inhibited, candidate.source, gate_timeout
                 )
             except asyncio.CancelledError as exc:
                 await asyncio.shield(
