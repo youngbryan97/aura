@@ -362,9 +362,10 @@ class CheckRequest:
     asked: bool
     claim: str = ""
     points_back: bool = False
+    only_explicit_claim: bool = False
 
 
-def asks_to_check(text: str) -> CheckRequest:
+def asks_to_check(text: str, *, explicit_only: bool = False) -> CheckRequest:
     """Whether ``text`` asks her to check whether something is true, and what."""
     message = re.sub(r"https?://\S+", " ", str(text or "")).strip()
     # Each sentence with its own end, so a question is still a question; a figure's comma or point does not end one.
@@ -381,12 +382,13 @@ def asks_to_check(text: str) -> CheckRequest:
             asked, points_back = True, True
         elif not sentence.endswith("?"):
             statements.append(sentence.rstrip(" .!"))
-    if not asked and message and _ASKS_TO_CHECK.decide_without_waiting(message):
+    if not asked and message and not explicit_only and _ASKS_TO_CHECK.decide_without_waiting(message):
         asked, points_back = True, True
     if asked and not claim and statements:
         # "The speed of light is exactly c. Can you check that?": what it points at is said in the request itself.
         claim, points_back = " ".join(statements), False
-    return CheckRequest(asked, _REPORTED.sub("", claim), points_back and not claim)
+    only_explicit_claim = bool(claim and not points_back and len(sentences) == 1 and message == str(text or "").strip())
+    return CheckRequest(asked, _REPORTED.sub("", claim), points_back and not claim, only_explicit_claim)
 
 
 def only_points_back(text: str) -> bool:

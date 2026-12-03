@@ -60,6 +60,7 @@ logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from core.conversation.answer_provenance import AnswerProvenance
+    from core.epistemics.epistemic_reach import ReachVerdict
 
 #: A web address as people paste them.
 URL_RE = re.compile(r"https?://[^\s<>\"'`)\]]+", re.IGNORECASE)
@@ -623,6 +624,31 @@ async def gather_world_evidence(
 CHECK_ASKED_S = 45.0
 
 
+def _computed_source(verdict: ReachVerdict) -> WorldSource:
+    from core.epistemics.epistemic_reach import VERDICT_SUPPORTED
+
+    standing = "verified" if verdict.verdict == VERDICT_SUPPORTED else "refuted"
+    return WorldSource(f"computed by exact arithmetic. Claim standing: {standing}", "Arithmetic",
+                       verdict.source_url, verdict.evidence_excerpt)
+
+
+def explicit_arithmetic_read(request: str) -> WorldSource | None:
+    """Compute the entirety of an explicit arithmetic claim check on this turn."""
+    from core.conversation.session_scope import record_solved_answer
+    from core.epistemics.epistemic_reach import VERDICT_SUPPORTED, check_arithmetic_claim
+    from core.language.search_request import asks_to_check
+
+    asked = asks_to_check(request, explicit_only=True)
+    if not asked.only_explicit_claim:
+        return None
+    verdict = check_arithmetic_claim(asked.claim)
+    if verdict is None:
+        return None
+    answer = "The equality holds." if verdict.verdict == VERDICT_SUPPORTED else "The equality does not hold."
+    record_solved_answer("exact arithmetic", f"{answer} {verdict.evidence_excerpt}")
+    return _computed_source(verdict)
+
+
 async def her_check_reads(request: str, previous_reply: str = "", *, timeout_s: float = CHECK_ASKED_S) -> list[WorldSource]:
     """What her check read of a claim the person asked her to check, as sources for her answer (L10).
 
@@ -652,8 +678,7 @@ async def her_check_reads(request: str, previous_reply: str = "", *, timeout_s: 
                 ", ".join(f"{v.verdict.lower()} by {publisher(v.source_url)}" for v in read) or "nothing read")
     # Fetched from the web, and when: LIVE 10 November 2026 a page read live for her check was labelled only "read for
     # her check", and she answered that she had no live web search and could not pull the page fresh.
-    return [WorldSource("computed by exact arithmetic. Claim standing: " + standing, "Arithmetic",
-                        v.source_url, v.evidence_excerpt)
+    return [_computed_source(v)
             if v.source_url == "program:arithmetic" else
             WorldSource(f"fetched from the web at {time.strftime('%H:%M on %d %B %Y', time.localtime(v.timestamp))} "
                         f"for her check of \"{claim[:160]}\", which it {v.verdict.lower().replace('_', ' ')} "

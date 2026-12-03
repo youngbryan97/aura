@@ -90,6 +90,30 @@ def test_explicit_numeric_claim_check_reaches_chat_as_a_local_computation(monkey
     assert proof.text == "The two sides evaluate exactly to 9007199254740994 and 9007199254740992."
 
 
+@pytest.mark.asyncio
+async def test_desktop_arithmetic_check_records_the_answer_before_any_external_read(monkeypatch):
+    from core.conversation import what_the_world_says as world
+    from core.conversation.session_scope import solved_answers
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody, turn_world_sources
+    from interface.routes import chat_desktop_evidence as route
+
+    async def web(*args, **kwargs):
+        pytest.fail("arithmetic preflight reached external retrieval")
+
+    monkeypatch.setattr(world, "gather_world_evidence", web)
+    monkeypatch.setattr(route, "_collect_desktop_required_search_evidence", web)
+    monkeypatch.setattr(route, "asked_by", lambda _: None)
+
+    question = "Is it true that (0.1 + 0.2) / 0.3 = 1?"
+    with bind_turn_evidence_custody(session_id="exact", turn_id="check"):
+        assert await route._what_the_world_says_for_the_turn(question, question, session_id="exact") == (None, question)
+        assert turn_world_sources()[0]["location"] == "program:arithmetic"
+        assert solved_answers()["exact arithmetic"] == "The equality holds. The two sides evaluate exactly to 1 and 1."
+
+    assert world.explicit_arithmetic_read(question + " Look up the Eiffel Tower too.") is None
+    assert world.explicit_arithmetic_read(question + " https://example.org/other") is None
+
+
 def test_copied_material_is_one_source_and_stays_one_after_reopening(monkeypatch, tmp_path):
     from core.epistemics.epistemic_reach import check_asked
     from core.epistemics import what_she_has_verified as verified

@@ -1178,7 +1178,12 @@ async def _what_the_world_says_for_the_turn(
     completed-search evidence when a web search ran.
     """
     from core.conversation.answer_provenance import select_prior_delivered_answer
-    from core.conversation.what_the_world_says import answer_from_earlier_reading, gather_world_evidence
+    from core.conversation.what_the_world_says import (
+        WorldEvidence,
+        answer_from_earlier_reading,
+        explicit_arithmetic_read,
+        gather_world_evidence,
+    )
     from core.verify.turn_receipt import current_receipt, record_latency
 
     if _only_hands_her_something_to_keep(user_message):
@@ -1195,6 +1200,19 @@ async def _what_the_world_says_for_the_turn(
         # Read as asking for nothing from outside: what she says of it, makes of it or reads of it is not on the web.
         logger.info("Nothing is looked up for this turn: it was read as %s.", read.effect)
         return None, effective_user_message
+    looking_began = time.monotonic()
+    try:
+        local_check = await asyncio.to_thread(explicit_arithmetic_read, user_message)
+    except _CHAT_RECOVERABLE_ERRORS as exc:
+        record_degradation("chat.world_evidence", exc, severity="warning", action="continued without a local arithmetic reading")
+    else:
+        if local_check is not None:
+            from core.conversation.turn_evidence_custody import record_turn_world_source
+
+            record_turn_world_source(local_check)
+            _beside_the_turn(WorldEvidence(sources=[local_check]).render())
+            record_latency("retrieval", time.monotonic() - looking_began)
+            return None, effective_user_message
     turn_began = time.time()
     # This is the turn's retrieval on her desktop lane, which runs no retrieval phase: LIVE 10 November 2026 every
     # turn's split said "unmeasured: retrieval" with nine to thirteen seconds unattributed, two of them her web check.

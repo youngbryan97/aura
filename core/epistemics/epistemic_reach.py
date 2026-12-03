@@ -435,7 +435,7 @@ def _settled_before(claim: str, fingerprint: str) -> ReachVerdict | None:
                         reason=f"{fact.status} before, from {len(fact.attestations)} reading(s) kept")
 
 
-def _checked_arithmetic(claim: str, fingerprint: str) -> ReachVerdict | None:
+def check_arithmetic_claim(claim: str, fingerprint: str = "") -> ReachVerdict | None:
     try:
         from core.epistemics.what_she_has_verified import her_verified_facts
 
@@ -843,7 +843,7 @@ class EpistemicReachEngine:
                         claim[:80])
             return None
         fingerprint = str(getattr(felt, "fingerprint", "") or "")
-        computed = await asyncio.to_thread(_checked_arithmetic, claim, fingerprint)
+        computed = await asyncio.to_thread(check_arithmetic_claim, claim, fingerprint)
         if computed is not None:
             return computed
         settled = _settled_before(claim, fingerprint)
@@ -1271,7 +1271,7 @@ def check_asked(claim: str, *, timeout_s: float, reach: EpistemicReachEngine | N
     with reach._lock:
         if reach._closed:
             return []
-    computed = _checked_arithmetic(claim, "")
+    computed = check_arithmetic_claim(claim)
     if computed is not None:
         return [computed]
     claim = claim[:300]
