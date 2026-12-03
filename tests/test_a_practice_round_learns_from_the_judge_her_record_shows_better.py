@@ -389,3 +389,70 @@ def test_her_choices_are_judged_as_the_chance_each_leaves_the_side_that_chose(mo
     differences = better.learning.testing["outside"].differences
     assert len(differences) == 2 and all(0.5 < d <= 1.0 for d in differences)
     assert differences[0] == pytest.approx(differences[1], abs=0.1)
+
+
+def _positions_reached(count: int, seed: int) -> list:
+    """Positions a few random moves into a game, each its own."""
+    from core.agency.pieces_by_their_kind import after, moves
+
+    rng, reached = random.Random(seed), []
+    while len(reached) < count:
+        position = CHESS.the_start()
+        for _ in range(rng.randint(2, 12)):
+            legal = moves(CHESS, position)
+            if not legal:
+                break
+            position = after(CHESS, position, rng.choice(legal))
+        if moves(CHESS, position):
+            reached.append(board._place(position))
+    return reached
+
+
+def test_a_judgement_the_same_as_hers_is_never_found_better_nor_worse(monkeypatch):
+    """MEASURED 3 December 2026: searched by time one after another, each from where the last left her kept table, a
+    judgement the same as hers chose otherwise in about one situation in eight and was found better than hers, +0.00117
+    +- 0.00050 of a chance over 2,001 situations. Each from a table of its own, as many positions each, it chooses as she
+    does."""
+    import zlib
+
+    pytest.importorskip("aura_board_search")
+    monkeypatch.setattr(board, "A_MOVE_S", 0.01)
+    weights = first_weights(CHESS)
+    better = _a_record_of("outside")
+    better.learning.teachers, better.learning.units = ["outside"], {"outside": 1.0}
+    better.learning.to_be_tested({"outside": weights.learned})
+
+    def ask(place):
+        return float(zlib.crc32(repr(place).encode()) % 400) - 200.0
+
+    assert board._test_some(better, CHESS, weights, _positions_reached(200, 5), "outside", ask, threads=1,
+                            seconds=600.0) is None
+    choices = better.learning.testing["outside"]
+    assert len(choices.differences) == choices.alike == 200
+
+
+def test_each_judgement_on_test_looks_at_what_half_a_second_affords_her_at_its_own_pace(monkeypatch):
+    """Her own look is timed once, for how many positions half a second affords her now; then every choice is searched
+    by a count of positions, hers at that count and a judgement learned at its own pace, so that a slower one pays for
+    its time as it would in a game."""
+    from types import SimpleNamespace
+
+    from core.agency.pieces_by_their_kind import moves
+
+    better = _a_record_of("outside")
+    better.learning.teachers, better.learning.units = ["outside"], {"outside": 1.0}
+    learned = {"hidden": 8}
+    better.learning.to_be_tested({"outside": learned})
+    asked: list[tuple[bool, int]] = []
+
+    def stand_in(_f, position, *, weights, nodes=0, **_o):
+        asked.append((weights.learned == learned, nodes))
+        return SimpleNamespace(move=moves(CHESS, position)[0], nodes=40_000)
+
+    monkeypatch.setattr(board, "search", stand_in)
+    monkeypatch.setattr(board, "_engine", lambda: object())
+    monkeypatch.setattr(board, "_pace", lambda _e, _d, _b, candidate, current, _n: 0.5)
+    board._test_some(better, CHESS, first_weights(CHESS), _positions_reached(3, 6), "outside", lambda _p: 0.0,
+                     threads=1, seconds=60.0)
+    assert asked[0] == (False, 0)
+    assert sorted(set(asked[1:])) == [(False, 40_000), (True, 20_000)]

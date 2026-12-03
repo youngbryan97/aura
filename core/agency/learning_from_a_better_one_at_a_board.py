@@ -50,6 +50,7 @@ from core.agency.what_a_kind_is_worth import (
     RANDOM_PLIES,
     LookedAtLonger,
     _engine,
+    _pace,
     calibrated_scale,
 )
 from core.cognition.learning_from_a_better_one import ChoicesJudged, LearningFromABetterOne
@@ -244,12 +245,29 @@ def _test_some(better: ABetterOne, family: Family, weights: Any, places: list, e
         choices.by = examiner
     on_test = {judge: replace(weights, learned=learning.candidates[judge]) for judge in learning.testing}
     began = time.monotonic()
+    if not places:
+        return None
+    # Each judgement chooses from a table of its own, looking at as many positions as half a second affords her now,
+    # at its own pace. MEASURED 3 December 2026: chosen by time one after another, each search began where the one
+    # before it left her kept table, and a judgement the same as hers was found better than hers by 0.00117 +- 0.00050 of
+    # a chance over 2,001 situations, about what the judgements learned from 76k and 152k positions were found better
+    # by. Searched by a count of positions, a search starts from nothing.
+    first = _position(places[0])
+    afforded = max(1, int(getattr(search(family, first, seconds=A_MOVE_S, weights=weights, threads=1,
+                                         wary=first.turn), "nodes", 0) or 0))
+    engine, description, begin = _engine(), described(family), placed(family.the_start())
+    paces = {judge: 1.0 if engine is None else _pace(engine, description, begin, with_it.as_json(),
+                                                      weights.as_json(), max(1, afforded // 10))
+             for judge, with_it in on_test.items()}
 
     def chosen(place: Any) -> tuple[Position, Any, dict[str, Any]]:
+        # A search of a count of positions is never stopped by time before the test it is part of would be.
         position = _position(place)
-        mine = search(family, position, seconds=A_MOVE_S, weights=weights, threads=1, wary=position.turn)
-        learned = {judge: search(family, position, seconds=A_MOVE_S, weights=with_it, threads=1,
-                                 wary=position.turn).move for judge, with_it in on_test.items()}
+        mine = search(family, position, seconds=seconds, nodes=afforded, weights=weights, threads=1,
+                      wary=position.turn)
+        learned = {judge: search(family, position, seconds=seconds, nodes=max(1, round(afforded * paces[judge])),
+                                 weights=with_it, threads=1, wary=position.turn).move
+                   for judge, with_it in on_test.items()}
         return position, mine.move, learned
 
     # Each judgement is read as the chance the examiner's judgements have turned out worth in her games, so that a
