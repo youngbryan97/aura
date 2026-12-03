@@ -217,17 +217,20 @@ def test_hypervisor_lifecycle_probe_distinguishes_running_from_recovered():
         assert hypervisor.is_running() is False
         await hypervisor.start()
         try:
+            assert hypervisor.observe_health().score is None
             hypervisor._last_severe_lag_at = time.time()
             assert hypervisor.is_running() is True
             assert hypervisor.is_alive() is False
             hypervisor._task.cancel()
             await asyncio.gather(hypervisor._task, return_exceptions=True)
             assert hypervisor.is_running() is False
+            assert hypervisor.observe_health().score == 0.0
             dead_task = hypervisor._task
             await hypervisor.start()
             assert hypervisor._task is not dead_task
             assert hypervisor.is_running() is True
             assert hypervisor.is_alive() is False
+            assert hypervisor.observe_health().score is None
         finally:
             await hypervisor.stop()
 

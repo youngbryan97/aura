@@ -11,6 +11,7 @@ import threading
 import time
 
 from core.observability.metrics import get_metrics
+from core.runtime.component_health import ComponentHealth, observe_scheduled_check
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import LOOP_BLOCKED_CEILING_FRACTION, LOOP_HOLD_STARVED_FRACTION
 from core.runtime.resource_observation import get_resource_observer
@@ -29,6 +30,7 @@ _HYPERVISOR_PROBE_ERRORS = (
     TypeError,
     ValueError,
 )
+_LAG_SAMPLE_INTERVAL_S = 1.0
 
 
 def _monotonic_now() -> float:
@@ -43,6 +45,7 @@ class Hypervisor:
         self._task: asyncio.Task | None = None
         self._last_tick = time.time()
         self._last_lag = 0.0
+        self._lag_health = ComponentHealth(None, "the first watchdog sample has not run")
         self._last_severe_lag_at = 0.0
         self._last_failure_reason = ""
         self._severe_lag_streak = 0
@@ -83,6 +86,7 @@ class Hypervisor:
             return
         self._running = True
         self._start_time = time.time()
+        self._lag_health = ComponentHealth(None, "the first watchdog sample has not run")
         self._task = get_task_tracker().create_task(self._watchdog_loop())
         mark_task_protected(self._task, owner="hypervisor")
         logger.info("Hypervisor Watchdog active (Threshold: %.2fs)", self._lag_threshold)
@@ -159,6 +163,15 @@ class Hypervisor:
             "required_recovery_samples": self._required_recovery_samples,
             "recovery_window_s": self._failure_recovery_window_s,
         }
+
+    def observe_health(self) -> ComponentHealth:
+        observation = self._lag_health
+        if (observation.sampled_at is not None
+                and _monotonic_now() - observation.sampled_at > _LAG_SAMPLE_INTERVAL_S + self._active_lag_threshold):
+            observation = ComponentHealth(None, "the watchdog has no current event-loop sample")
+        return observe_scheduled_check(
+            self._task, expected_to_run=self._running, enabled=True, observation=observation,
+        )
 
     def _note_starvation(
         self, lag: float, loop_share: float, *, process_cores: float | None = None, ran_meanwhile: str = ""
@@ -272,7 +285,7 @@ class Hypervisor:
             process_cpu_start = time.process_time()
             threads_at_start = every_thread_cpu()
             # Simple async sleep to measure lag
-            await asyncio.sleep(1.0)
+            await asyncio.sleep(_LAG_SAMPLE_INTERVAL_S)
             actual_sleep = _monotonic_now() - start
             # This runs on the loop thread: its own CPU clock over the sleep
             # says whether the lag was the loop working, the loop blocked, or
@@ -281,7 +294,7 @@ class Hypervisor:
             # criticals in 22 minutes on a loop getting a fifth of a core.
             loop_share = (time.thread_time() - cpu_start) / max(actual_sleep, 1e-9)
             starved = LOOP_BLOCKED_CEILING_FRACTION <= loop_share < LOOP_HOLD_STARVED_FRACTION
-            lag, announced_by_monitor = self._lag_reading(actual_sleep - 1.0)
+            lag, announced_by_monitor = self._lag_reading(actual_sleep - _LAG_SAMPLE_INTERVAL_S)
             self._last_lag = lag
 
             self._last_tick = time.time()
@@ -406,6 +419,10 @@ class Hypervisor:
             warning_threshold = max(12288.0, total_ram_mb * 0.85)
             if mem > warning_threshold:
                 logger.warning("HIGH MEMORY USAGE: %.1f MB (threshold: %.1f MB)", mem, warning_threshold)
+            if self.is_alive():
+                self._lag_health = ComponentHealth(1.0, "watchdog measured event-loop lag").at_sample()
+            else:
+                self._lag_health = ComponentHealth(0.0, self.liveness_failure_reason()).at_sample()
 
 
 _hypervisor: Hypervisor | None = None

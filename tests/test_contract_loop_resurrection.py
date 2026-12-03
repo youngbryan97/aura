@@ -20,6 +20,28 @@ from core.runtime.runtime_pressure import UnifiedRuntimePressure
 
 
 class TestUnifiedRuntimePressure:
+    def test_health_requires_live_current_observations(self, monkeypatch):
+        snapshot = {
+            "qualifies_as_live_pressure": False,
+            "resource_observation_available": True,
+            "accelerator": {},
+            "loop_monitor_running": True,
+            "loop_lag_sample_metadata_available": True,
+            "loop_lag_sample_fresh": True,
+            "red_zones": [],
+        }
+        pressure = UnifiedRuntimePressure()
+        monkeypatch.setattr(pressure, "runtime_pressure_snapshot", lambda: dict(snapshot))
+        assert pressure.observe_health().score is None
+        snapshot["qualifies_as_live_pressure"] = True
+        assert pressure.observe_health().score == 1.0
+        snapshot["red_zones"] = ["memory_97pct"]
+        assert pressure.observe_health().score == 0.0
+        snapshot["loop_lag_sample_fresh"] = False
+        assert pressure.observe_health().score is None
+        snapshot["loop_monitor_running"] = False
+        assert pressure.observe_health().score == 0.0
+
     def test_snapshot_shape_and_nominal_alive(self, monkeypatch):
         pressure = UnifiedRuntimePressure()
         snap = pressure.runtime_pressure_snapshot()

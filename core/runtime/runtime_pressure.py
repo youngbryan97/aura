@@ -25,6 +25,7 @@ import sys
 import time
 from typing import Any
 
+from core.runtime.component_health import ComponentHealth
 from core.runtime.resource_observation import ResourceObserver, get_resource_observer
 
 logger = logging.getLogger("Aura.Runtime.Pressure")
@@ -305,6 +306,23 @@ class UnifiedRuntimePressure:
 
     def get_status(self) -> dict[str, Any]:
         return dict(self._last_snapshot)
+
+    def observe_health(self) -> ComponentHealth:
+        snapshot = self.runtime_pressure_snapshot()
+        if not snapshot["qualifies_as_live_pressure"]:
+            return ComponentHealth(None, "current pressure has no live host observation")
+        if not snapshot["resource_observation_available"]:
+            return ComponentHealth(None, "a required host pressure reading is unavailable")
+        if snapshot["accelerator"].get("error"):
+            return ComponentHealth(None, "the accelerator pressure reading failed")
+        if snapshot["loop_monitor_running"] is False:
+            return ComponentHealth(0.0, "the event-loop monitor stopped").at_sample()
+        if (not snapshot["loop_lag_sample_metadata_available"]
+                or not snapshot["loop_lag_sample_fresh"]):
+            return ComponentHealth(None, "the event loop has no current lag reading")
+        if snapshot["red_zones"]:
+            return ComponentHealth(0.0, ", ".join(snapshot["red_zones"])).at_sample()
+        return ComponentHealth(1.0, "current host pressure is inside its operating limits").at_sample()
 
 
 _instance: UnifiedRuntimePressure | None = None

@@ -143,7 +143,9 @@ class ExperienceConsolidator:
             from core.consciousness.crsm import get_crsm
 
             if not get_crsm().restore_home_vector(self._narrative.home_vector):
-                self._cycle_health = ComponentHealth(0.0, "saved consolidation vector does not match the self model")
+                self._cycle_health = ComponentHealth(
+                    0.0, "saved consolidation vector does not match the self model",
+                ).at_sample()
         self._running = True
         self._task = get_task_tracker().create_task(
             self._consolidation_loop(),
@@ -244,7 +246,7 @@ class ExperienceConsolidator:
             raise
 
     def _handle_consolidation_failure(self, error: BaseException) -> float:
-        self._cycle_health = ComponentHealth(0.0, f"consolidation cycle failed: {type(error).__name__}")
+        self._cycle_health = ComponentHealth(0.0, f"consolidation cycle failed: {type(error).__name__}").at_sample()
         self._consecutive_failures += 1
         backoff = _BACKOFF_BASE_SECS * (
             2 ** min(self._consecutive_failures - 1, MAX_CONSECUTIVE_FAILURES - 1)
@@ -301,7 +303,7 @@ class ExperienceConsolidator:
         self._narrative = narrative
         if crsm is not None and vector is not None:
             crsm.restore_home_vector(vector)
-        self._cycle_health = ComponentHealth(1.0, "consolidation measurements saved")
+        self._cycle_health = ComponentHealth(1.0, "consolidation measurements saved").at_sample()
         self._consecutive_failures = 0
         self._next_allowed_run = 0.0
         await self._log_consolidation(narrative, material)

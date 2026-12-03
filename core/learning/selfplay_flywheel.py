@@ -131,11 +131,11 @@ class SelfPlayFlywheel:
         while self._active:
             try:
                 self._scheduled_health = ComponentHealth(None, "the practice check is in progress")
-                self._scheduled_health = await self._check_scheduled_practice()
+                self._scheduled_health = (await self._check_scheduled_practice()).at_sample()
             except asyncio.CancelledError:
                 raise
             except _RECOVERABLE as exc:
-                self._scheduled_health = ComponentHealth(0.0, f"practice check failed: {type(exc).__name__}")
+                self._scheduled_health = ComponentHealth(0.0, f"practice check failed: {type(exc).__name__}").at_sample()
                 record_degradation(
                     SERVICE_NAME,
                     exc,

@@ -9,6 +9,7 @@ from core.cognitive.autopoiesis import (
     ComponentSnapshot,
     RepairStrategy,
 )
+from core.runtime.component_health import ComponentHealth
 
 
 def test_governance_unavailable_denies_repair(monkeypatch):
@@ -90,6 +91,28 @@ async def test_successful_repair_requires_actual_health_improvement():
     assert result.health_before == 0.2
     assert result.health_after == 0.9
     assert engine._repair_attempts["memory"] == 0
+
+
+@pytest.mark.asyncio
+async def test_cached_measurement_cannot_enter_history_twice_or_grade_a_repair():
+    engine = AutopoiesisEngine()
+    engine._request_governance_approval = lambda _component, _strategy: True
+    reading = ComponentHealth(0.4).at_sample()
+    engine.register_component("memory", lambda: reading)
+    engine.register_repair_handler(RepairStrategy.HEAL, "memory", lambda: True)
+
+    assert engine._collect_snapshots()["memory"].health == 0.4
+    assert engine._collect_snapshots() == {}
+    result = await engine.request_repair("memory", RepairStrategy.HEAL)
+    assert result.health_before == 0.4
+    assert result.health_after is None
+    assert result.error_message == "repair effect could not be measured"
+    assert not engine._strategy_success[RepairStrategy.HEAL]
+    assert engine._repair_attempts.get("memory", 0) == 0
+
+    reading = ComponentHealth(0.8).at_sample()
+    assert engine._collect_snapshots()["memory"].health == 0.8
+    assert engine.get_component_health("memory") == 0.8
 
 
 @pytest.mark.asyncio

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from asyncio import Task
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import isfinite
 from numbers import Real
+from time import monotonic
 
 
 @dataclass(frozen=True, slots=True)
@@ -14,6 +15,7 @@ class ComponentHealth:
 
     score: float | None
     reason: str = ""
+    sampled_at: float | None = None
 
     def __post_init__(self) -> None:
         if self.score is None:
@@ -21,6 +23,12 @@ class ComponentHealth:
                 raise ValueError("an unavailable health observation requires a reason")
         elif isinstance(self.score, bool) or not isfinite(self.score) or not 0.0 <= self.score <= 1.0:
             raise ValueError("a health observation requires a finite score in [0, 1]")
+        if self.sampled_at is not None and not isfinite(self.sampled_at):
+            raise ValueError("a health observation requires a finite sample time")
+
+    def at_sample(self) -> ComponentHealth:
+        """Mark a completed measurement before keeping it for other callers."""
+        return replace(self, sampled_at=monotonic())
 
     @classmethod
     def from_score(cls, score: object) -> ComponentHealth:

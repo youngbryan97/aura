@@ -135,6 +135,7 @@ class ComponentSnapshot:
     health: float           # 0.0 (dead) to 1.0 (perfect)
     error_count: int        # errors logged since last snapshot
     timestamp: float = field(default_factory=lambda: time.time())
+    sampled_at: float | None = None
 
 
 @dataclass
@@ -548,12 +549,14 @@ class AutopoiesisEngine:
 
     async def _observe_repair_health(
         self, probe: Callable[[], float | ComponentHealth] | None,
-        component: str, strategy: RepairStrategy,
+        component: str, strategy: RepairStrategy, *, after: float | None = None,
     ) -> float | None:
         if probe is None:
             return None
         reading = (await asyncio.to_thread(_read_health, {component: probe}))[component]
         if isinstance(reading, ComponentHealth):
+            if after is not None and reading.sampled_at is not None and reading.sampled_at <= after:
+                return None
             return reading.score
         _record_autopoiesis_degradation(
             reading,
@@ -702,6 +705,10 @@ class AutopoiesisEngine:
                 self._component_snapshots.pop(name, None)
                 continue
             self._component_health_gaps.pop(name, None)
+            history = self._component_snapshots[name]
+            if (observation.sampled_at is not None and history and history[-1].sampled_at is not None
+                    and observation.sampled_at <= history[-1].sampled_at):
+                continue
 
             # Count recent errors for this component.
             cutoff = now - self._tick_interval
@@ -715,8 +722,9 @@ class AutopoiesisEngine:
                 health=health,
                 error_count=error_count,
                 timestamp=now,
+                sampled_at=observation.sampled_at,
             )
-            self._component_snapshots[name].append(snap)
+            history.append(snap)
             snapshots[name] = snap
 
         return snapshots
@@ -1014,7 +1022,11 @@ class AutopoiesisEngine:
             error_msg = f"{type(exc).__name__}: {exc}"
             logger.error("Repair handler failed: %s / %s -- %s", strategy.value, component, error_msg)
 
-        health_after = await self._observe_repair_health(probe, component, strategy) if probe_is_current() else None
+        handler_completed_at = time.monotonic()
+        health_after = (
+            await self._observe_repair_health(probe, component, strategy, after=handler_completed_at)
+            if probe_is_current() else None
+        )
         if not probe_is_current():
             health_after = None
             if not error_msg:

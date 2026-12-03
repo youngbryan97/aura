@@ -146,11 +146,11 @@ class CRSMClosureScheduler:
         while self._active:
             try:
                 self._scheduled_health = ComponentHealth(None, "the closure check is in progress")
-                self._scheduled_health = await self._maybe_close()
+                self._scheduled_health = (await self._maybe_close()).at_sample()
             except asyncio.CancelledError:
                 raise
             except _RECOVERABLE as exc:
-                self._scheduled_health = ComponentHealth(0.0, f"closure check failed: {type(exc).__name__}")
+                self._scheduled_health = ComponentHealth(0.0, f"closure check failed: {type(exc).__name__}").at_sample()
                 record_degradation(
                     SERVICE_NAME,
                     exc,
