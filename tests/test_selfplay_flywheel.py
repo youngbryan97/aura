@@ -187,20 +187,24 @@ async def test_health_probe_reports_check_results_without_loading_state(flywheel
     assert task is not None
     probe = IntegrationAuditor._health_probe_for(flywheel)
     assert probe is not None
-    monkeypatch.setattr(flywheel, "_load_state", lambda: pytest.fail("health probe read disk"))
+    def read_probe():
+        with monkeypatch.context() as patch:
+            patch.setattr(flywheel, "_load_state", lambda: pytest.fail("health probe read disk"))
+            return probe()
+
     try:
-        assert probe().score is None
+        assert read_probe().score is None
         monkeypatch.setattr(flywheel, "_burst_allowed", lambda: True)
         flywheel._scheduled_health = (await flywheel._check_scheduled_practice()).at_sample()
-        assert probe().score == 0.0
+        assert read_probe().score == 0.0
         assert "no_llm_router" in probe().reason
 
         monkeypatch.setattr(flywheel, "_burst_allowed", lambda: False)
         flywheel._scheduled_health = (await flywheel._check_scheduled_practice()).at_sample()
-        assert probe().score == 1.0
-        assert probe().valid_until == 160.0
+        assert read_probe().score == 1.0
+        assert read_probe().valid_until == 160.0
         now = 160.0
-        missed = probe()
+        missed = read_probe()
         assert missed.score is None
         assert missed.sampled_at == 100.0
         assert "expired" in missed.reason
@@ -208,10 +212,10 @@ async def test_health_probe_reports_check_results_without_loading_state(flywheel
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-        assert probe().score == 0.0
+        assert read_probe().score == 0.0
     finally:
         await flywheel.stop()
-    assert probe().score is None
+    assert read_probe().score is None
 
 
 async def test_correct_rate_ema_tracks_across_bursts(flywheel):

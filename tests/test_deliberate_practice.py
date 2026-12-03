@@ -480,3 +480,72 @@ class TestPersistenceAndSelfKnowledge:
         director = _director(tmp_path)
         set_practice_director_for_test(director)
         assert get_practice_director() is director
+
+
+@pytest.mark.asyncio
+async def test_practice_replay_acknowledges_one_committed_burst_after_restart(tmp_path, monkeypatch):
+    import json
+
+    from core.learning import selfplay_flywheel
+    from core.learning.selfplay_flywheel import SelfPlayFlywheel
+    from core.runtime.receipts import PracticeCurriculumStore
+
+    director = _director(tmp_path)
+    monkeypatch.setattr(selfplay_flywheel, "_resolve_practice_director", lambda: director)
+    persist = PracticeCurriculumStore.persist
+    fail_curriculum_write = True
+
+    def controlled_persist(self, **kwargs):
+        if fail_curriculum_write:
+            raise OSError("curriculum filesystem unavailable")
+        return persist(self, **kwargs)
+
+    monkeypatch.setattr(PracticeCurriculumStore, "persist", controlled_persist)
+    calls = []
+
+    class Router:
+        async def think(self, prompt, **kwargs):
+            calls.append(prompt)
+            return "Answer: 0"
+
+    monkeypatch.setattr("core.runtime.service_access.resolve_llm_router", lambda **_: Router() if not calls else None)
+    flywheel = SelfPlayFlywheel()
+    path = tmp_path / "fw.json"
+    monkeypatch.setattr(flywheel, "_state_path", lambda: path)
+    monkeypatch.setattr(flywheel, "_still_allowed", lambda: True)
+    flywheel.burst_tasks = 1
+    flywheel.attempts_per_task = 1
+
+    save = flywheel._save_state
+    monkeypatch.setattr(flywheel, "_save_state", lambda _state: False)
+    assert (await flywheel._burst())["state_recorded"] is False
+    assert director.get_status()["observations"] == 0
+    assert not path.exists()
+
+    calls.clear()
+    monkeypatch.setattr(flywheel, "_save_state", save)
+    first = await flywheel._burst()
+    assert first["state_recorded"] and not first["curriculum_recorded"]
+    pending = json.loads(path.read_text())["curriculum_outbox"]
+    assert director.get_status()["observations"] == 1
+    assert await flywheel._burst() == {"skipped": "curriculum_checkpoint_pending"}
+    assert len(calls) == 1 and director.get_status()["observations"] == 1
+
+    fail_curriculum_write = False
+    restarted = SelfPlayFlywheel()
+    director = _director(tmp_path)
+    monkeypatch.setattr(restarted, "_state_path", lambda: path)
+    monkeypatch.setattr(restarted, "_save_state", lambda _state: False)
+    assert await restarted._burst() == {"skipped": "curriculum_checkpoint_pending"}
+    assert director.get_status()["observations"] == 1
+
+    reopened = SelfPlayFlywheel()
+    director = _director(tmp_path)
+    monkeypatch.setattr(reopened, "_state_path", lambda: path)
+    assert await reopened._burst() == {"skipped": "no_llm_router"}
+    state = json.loads(path.read_text())
+    assert state["seed_cursor"] == 1 and "curriculum_outbox" not in state
+    assert director.get_status()["observations"] == 1
+    snapshot = (tmp_path / "practice_curriculum.jsonl").read_text()
+    assert pending["receipt"] in snapshot
+    assert len(calls) == 1

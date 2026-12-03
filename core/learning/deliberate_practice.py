@@ -279,16 +279,27 @@ class PracticeDirector:
         *,
         source: str,
         receipt: str,
-    ) -> None:
-        """Batch intake for a practice burst: {domain: (attempts, correct)}."""
-        for domain, (attempts, correct) in sorted(domain_results.items()):
-            self.observe(
-                domain=domain,
-                attempts=attempts,
-                correct=correct,
-                source=source,
-                receipt=receipt,
-            )
+        observed_at: float,
+    ) -> bool:
+        """Commit every domain once and acknowledge only a durable checkpoint."""
+        observations = [
+            _Observation(at=observed_at, domain=domain, attempts=attempts, correct=correct,
+                         source=source, receipt=receipt)
+            for domain, (attempts, correct) in sorted(domain_results.items())
+        ]
+        if not observations or not receipt or not source or not self._ensure_loaded():
+            return False
+        with self._harvest_lane:
+            with self._lock:
+                replay = receipt in self._seen_receipts
+                if replay:
+                    retained = {row.domain: (row.attempts, row.correct)
+                                for row in self._observations if row.receipt == receipt and row.source == source}
+                    if retained != domain_results:
+                        raise ValueError("practice receipt was reused for different outcomes")
+            if not replay:
+                self._record_harvest(receipt, observations)
+            return self.flush()
 
     # ── harvest: sweep external receipts ─────────────────────────────────
 
@@ -594,17 +605,17 @@ class PracticeDirector:
 
     # ── persistence ──────────────────────────────────────────────────────
 
-    def flush(self) -> None:
+    def flush(self) -> bool:
         """Persist pending observations. Blocking; call off the event loop."""
         with self._write_lane:
-            self._flush_checkpoint()
+            return self._flush_checkpoint()
 
-    def _flush_checkpoint(self) -> None:
+    def _flush_checkpoint(self) -> bool:
         with self._lock:
             pending = len(self._pending)
             cursor_revision = self._cursor_revision
             if not pending and cursor_revision == self._saved_cursor_revision:
-                return
+                return True
             count = len(self._observations)
             dropped = count - _LEDGER_MAX_LINES // 2 if count >= _LEDGER_MAX_LINES else 0
             observations = tuple(self._observations[dropped:])
@@ -624,7 +635,7 @@ class PracticeDirector:
                 PracticeCurriculumStore(self._dir).persist(ledger_body="\n".join(rows) + "\n")
         except _RECOVERABLE as exc:
             self._record_storage_error(exc, "the practice curriculum checkpoint could not be committed")
-            return
+            return False
 
         with self._lock:
             del self._pending[:pending]
@@ -633,6 +644,7 @@ class PracticeDirector:
             if self._cursor_revision == cursor_revision:
                 self._seen_receipts = seen
             self._health = ComponentHealth(1.0, "practice curriculum checkpoint committed").at_sample()
+        return True
 
     async def flush_async(self) -> None:
         import asyncio

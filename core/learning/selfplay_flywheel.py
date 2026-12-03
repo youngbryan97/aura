@@ -35,6 +35,7 @@ import json
 import logging
 import os
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -91,6 +92,8 @@ class SelfPlayFlywheel:
         self._task: asyncio.Task | None = None
         self._active = False
         self._practice_requested = asyncio.Event()
+        self._burst_lane = asyncio.Lock()
+        self._checkpoint_task: asyncio.Task[bool] | None = None
         self.burst_tasks = _env_int("AURA_SELFPLAY_BURST_TASKS", 4)
         self.attempts_per_task = _env_int("AURA_SELFPLAY_ATTEMPTS", 3)
         self.burst_interval_s = float(_env_int("AURA_SELFPLAY_INTERVAL_S", 600))
@@ -170,6 +173,8 @@ class SelfPlayFlywheel:
             return ComponentHealth(0.0, f"practice did not run: {outcome['skipped']}")
         if not outcome["state_recorded"]:
             return ComponentHealth(0.0, "the practice state could not be saved")
+        if outcome.get("curriculum_recorded") is False:
+            return ComponentHealth(0.0, "practice outcomes await curriculum custody")
         if not outcome["attempts"] and not outcome["aborted"]:
             return ComponentHealth(0.0, "practice ran without a verifiable attempt")
         return ComponentHealth(1.0, "practice recorded its result or yielded to foreground activity")
@@ -182,12 +187,24 @@ class SelfPlayFlywheel:
     # ── the burst ────────────────────────────────────────────────────────────
 
     async def _burst(self) -> dict[str, Any]:
+        async with self._burst_lane:
+            if self._checkpoint_task is not None:
+                await asyncio.shield(self._checkpoint_task)
+                self._checkpoint_task = None
+            return await self._run_burst()
+
+    async def _run_burst(self) -> dict[str, Any]:
         from core.learning.verifiable_preference_harness import (
             Attempt,
             get_verifiable_preference_harness,
         )
         from core.runtime.service_access import resolve_llm_router
 
+        state = await off_the_loop(self._load_state)
+        if state is None:
+            return {"skipped": "practice_state_unreadable"}
+        if not await self._deliver_curriculum_outcomes(state):
+            return {"skipped": "curriculum_checkpoint_pending"}
         llm_router = resolve_llm_router(default=None)
         if llm_router is None or not hasattr(llm_router, "think"):
             record_degradation(
@@ -198,7 +215,6 @@ class SelfPlayFlywheel:
             )
             return {"skipped": "no_llm_router"}
 
-        state = self._load_state()
         seed = 3 + (int(state.get("seed_cursor", 0)) % SEED_SPAN)
         tasks = self._practice_tasks(seed)
         harness = get_verifiable_preference_harness()
@@ -257,28 +273,15 @@ class SelfPlayFlywheel:
             rate = burst_stats["correct"] / burst_stats["attempts"]
             prior = float(state.get("correct_rate_ema", rate))
             state["correct_rate_ema"] = round(0.8 * prior + 0.2 * rate, 4)
-        burst_stats["state_recorded"] = await off_the_loop(self._save_state, state)
-
-        # Feed the Practice Director: every verified outcome, per domain,
-        # becomes curriculum evidence with this burst's state file + seed as
-        # its receipt. Best-effort — direction must never break practice.
-        director = _resolve_practice_director() if domain_results else None
-        if director is not None:
-            try:
-                director.observe_burst(
-                    {d: (t[0], t[1]) for d, t in domain_results.items()},
-                    source=SERVICE_NAME,
-                    receipt=f"{self._state_path()}#seed{seed}",
-                )
-                await director.flush_async()
-            except _RECOVERABLE as exc:
-                record_degradation(
-                    SERVICE_NAME,
-                    exc,
-                    action="continued burst without curriculum feedback",
-                    classification=FallbackClassification.SAFE_FALLBACK,
-                    severity="debug",
-                )
+        if domain_results and _resolve_practice_director() is not None:
+            state["curriculum_outbox"] = {
+                "results": domain_results,
+                "receipt": f"{self._state_path()}#seed{seed}:{uuid.uuid4().hex}",
+                "observed_at": state["last_burst"]["at"],
+            }
+        burst_stats["state_recorded"] = await self._commit_state(state)
+        if burst_stats["state_recorded"]:
+            burst_stats["curriculum_recorded"] = await self._deliver_curriculum_outcomes(state)
 
         if burst_stats["attempts"]:
             logger.info(
@@ -287,6 +290,30 @@ class SelfPlayFlywheel:
                 burst_stats["pairs"], " (yielded early)" if burst_stats["aborted"] else "",
             )
         return burst_stats
+
+    async def _deliver_curriculum_outcomes(self, state: dict[str, Any]) -> bool:
+        if "curriculum_outbox" not in state:
+            return True
+        outbox = state["curriculum_outbox"]
+        director = _resolve_practice_director()
+        if director is None:
+            return False
+        try:
+            recorded = await off_the_loop(
+                director.observe_burst, {domain: tuple(counts) for domain, counts in outbox["results"].items()},
+                source=SERVICE_NAME, receipt=outbox["receipt"], observed_at=outbox["observed_at"],
+            )
+        except (*_RECOVERABLE, KeyError) as exc:
+            record_degradation(SERVICE_NAME, exc, action="retained undelivered practice evidence")
+            return False
+        if not recorded:
+            return False
+        acknowledged = dict(state)
+        del acknowledged["curriculum_outbox"]
+        if not await self._commit_state(acknowledged):
+            return False
+        del state["curriculum_outbox"]
+        return True
 
     def _practice_tasks(self, seed: int) -> list:
         """The burst's task set. The Practice Director concentrates it on the
@@ -336,22 +363,28 @@ class SelfPlayFlywheel:
         root.mkdir(parents=True, exist_ok=True)
         return root / "selfplay_flywheel.json"
 
-    def _load_state(self) -> dict[str, Any]:
+    def _load_state(self) -> dict[str, Any] | None:
         try:
-            path = self._state_path()
-            if path.exists():
-                data = json.loads(path.read_text(encoding="utf-8"))
-                if isinstance(data, dict):
-                    return data
+            data = json.loads(self._state_path().read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("practice state requires an object")
+            return data
+        except FileNotFoundError:
+            return {}
         except _RECOVERABLE as exc:
             record_degradation(
-                SERVICE_NAME,
-                exc,
-                action="treated flywheel state as empty after read failure",
+                SERVICE_NAME, exc, action="retained unreadable practice state for recovery",
                 classification=FallbackClassification.SAFE_FALLBACK,
-                severity="debug",
             )
-        return {}
+            return None
+
+    async def _commit_state(self, state: dict[str, Any]) -> bool:
+        # An interrupted caller must leave the write under custody so its
+        # successor starts from the actual committed state.
+        self._checkpoint_task = asyncio.create_task(off_the_loop(self._save_state, state))
+        saved = await asyncio.shield(self._checkpoint_task)
+        self._checkpoint_task = None
+        return saved
 
     def _save_state(self, state: dict[str, Any]) -> bool:
         try:
@@ -378,7 +411,7 @@ class SelfPlayFlywheel:
         )
 
     def get_status(self) -> dict[str, Any]:
-        state = self._load_state()
+        state = self._load_state() or {}
         return {
             "service": SERVICE_NAME,
             "active": self._active,
