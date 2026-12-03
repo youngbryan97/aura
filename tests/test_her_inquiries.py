@@ -93,13 +93,28 @@ def test_what_is_asked_next_is_written_from_what_was_found_out_and_nothing_is_as
     assert [q.question for q in inquiry.questions[1:]] == [ASKED[1].question] and not inquiry.is_done
 
 
-def test_part_of_an_answer_is_gone_on_with_once_and_stands():
-    inquiry = Inquiry("limpets", [Question("How long do limpets live?", "limpet lifespan")])
-    ask, _ = _model(says={PRICES.url: Says(answers="partly", answer="Some are old.", quote="nine euros")})
-    first, _ = _pass(inquiry, ask, _of(PRICES)[0])
+def test_part_of_an_answer_stays_partial_when_retries_end():
+    inquiry = Inquiry("limpets", [Question("Where and how far does a limpet go?", "limpet homing range")])
+    ask, _ = _model(says={HOMING.url: Says(answers="partly", answer="It returns to its own scar.",
+                                         quote="returns to its own scar")})
+    first, _ = _pass(inquiry, ask, _of(HOMING)[0])
     assert first.got == 0.5 and inquiry.next() is inquiry.questions[0]
-    _pass(inquiry, ask, _of(PRICES)[0])
-    assert inquiry.next() is None and inquiry.is_done
+    second, _ = _pass(inquiry, ask, _of(HOMING)[0])
+    assert second.got == 0.0 and inquiry.next() is None
+    assert not inquiry.is_done and inquiry.met == 0.5
+    assert inquiry.known() == ["Where and how far does a limpet go? Partial answer. It returns to its own scar."]
+    restored = Inquiry.of(inquiry.kept())
+    assert restored is not None and restored.next() is None
+    assert restored.met == 0.5 and not restored.is_done
+
+
+def test_a_mixed_inquiry_cannot_complete_from_one_answer_and_one_exhausted_question():
+    inquiry = Inquiry("limpets", [
+        Question("Where does one go?", "homing", "answered", "Its scar."),
+        Question("How far does it go?", "range", "let go", tries=LET_GO_AFTER),
+    ])
+    assert inquiry.next() is None
+    assert inquiry.met == 0.5 and not inquiry.is_done
 
 
 def test_a_page_that_cannot_be_read_is_passed_over_and_one_with_nothing_to_ask_comes_to_nothing():

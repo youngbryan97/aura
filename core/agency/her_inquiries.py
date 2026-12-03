@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Awaitable, Callable, Iterable, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import InitVar, asdict, dataclass, field
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -73,6 +73,14 @@ class Question:
     where: str = ""
     tries: int = 0
 
+    @property
+    def can_retry(self) -> bool:
+        return self.stands in (OPEN, PARTLY) and self.tries < LET_GO_AFTER
+
+    @property
+    def credit(self) -> float:
+        return 1.0 if self.stands == ANSWERED else 0.5 if self.stands == PARTLY else 0.0
+
 
 @dataclass(frozen=True)
 class Answered:
@@ -80,10 +88,11 @@ class Answered:
 
     question: Question
     read: tuple[str, ...] = ()
+    credit_before: InitVar[float] = 0.0
+    got: float = field(init=False)
 
-    @property
-    def got(self) -> float:
-        return {ANSWERED: 1.0, PARTLY: 0.5}.get(self.question.stands, 0.0)
+    def __post_init__(self, credit_before: float) -> None:
+        object.__setattr__(self, "got", max(0.0, self.question.credit - credit_before))
 
 
 @dataclass
@@ -108,20 +117,21 @@ class Inquiry:
 
     def next(self) -> Question | None:
         """The question to take up: the first open one, those tried before last."""
-        return min((q for q in self.questions if q.stands in (OPEN, PARTLY)), key=lambda q: q.tries, default=None)
+        return min((q for q in self.questions if q.can_retry), key=lambda q: q.tries, default=None)
 
     @property
     def is_done(self) -> bool:
-        """Every question it came to has been answered, or let go, and one at least was answered."""
-        return bool(self.questions) and self.next() is None and any(q.stands == ANSWERED for q in self.questions)
+        """Every question it came to has an answer."""
+        return bool(self.questions) and all(q.stands == ANSWERED for q in self.questions)
 
     @property
     def met(self) -> float:
         """How much of what it came to has been answered."""
-        return sum({ANSWERED: 1.0, PARTLY: 0.5}.get(q.stands, 0.0) for q in self.questions) / len(self.questions) if self.questions else 0.0
+        return sum(q.credit for q in self.questions) / len(self.questions) if self.questions else 0.0
 
     def known(self) -> list[str]:
-        return [f"{q.question} {q.answer}" for q in self.questions if q.answer]
+        return [f"{q.question} {'Partial answer. ' if q.stands == PARTLY else ''}{q.answer}"
+                for q in self.questions if q.answer]
 
     async def ask_what_next(self, ask: Ask) -> bool:
         """What there is to find out, written from what has been; whether there is anything."""
@@ -165,6 +175,7 @@ async def look_into_one(inquiry: Inquiry, *, ask: Ask, pages: Pages, seen: Calla
         question = inquiry.next()
     if question is None:
         return None
+    credit_before = question.credit
     question.tries += 1
     inquiry.changed_at = time.time()
     read: list[str] = []
@@ -187,7 +198,7 @@ async def look_into_one(inquiry: Inquiry, *, ask: Ask, pages: Pages, seen: Calla
         rank, said, page = best
         question.stands = ANSWERED if rank == 2 else PARTLY
         question.answer, question.quote, question.where = said.answer.strip()[:600], said.quote.strip()[:400], page.url
-    if question.stands != ANSWERED and question.tries >= LET_GO_AFTER:
-        question.stands = LET_GO if question.stands == OPEN else ANSWERED
+    if question.stands == OPEN and not question.can_retry:
+        question.stands = LET_GO
     logger.info("She asked %r: %s, from %d pages%s", question.question[:160], question.stands, len(read), f" ({question.where[:120]})" if question.where else "")
-    return Answered(question, tuple(read))
+    return Answered(question, tuple(read), credit_before)

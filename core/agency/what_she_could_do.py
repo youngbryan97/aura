@@ -184,8 +184,9 @@ async def _look_into(hers: HerOwnTime, looks: LooksInto, of: str, about: str) ->
     if one is None:
         return CameOf(got=0.0, what=f"there was nothing to ask about {about}"), inquiry
     question = one.question
-    if question.answer:
-        hers.finds(question.question, question.answer, question.where)
+    if question.answer and one.got > 0.0:
+        answer = question.answer if question.stands == "answered" else f"Partial answer. {question.answer}"
+        hers.finds(question.question, answer, question.where)
     unread = 0.1 * len(new) / len(one.read) if one.read else 0.0
     came = f"asked “{_short(question.question)}”, and {'it is answered' if question.stands == 'answered' else 'it is answered in part' if question.answer else 'nothing read answers it'}"
     return CameOf(got=min(1.0, max(one.got, unread)), what=f"{came}; {len(one.read)} pages read"), inquiry
@@ -527,7 +528,7 @@ async def _is_so_far(goal_id: str, inquiry: Inquiry) -> None:
         return
     told = " ".join(f"{q.question} {q.answer}" for q in inquiry.questions if q.answer)
     await engine.update_goal_status(goal_id, status="completed" if inquiry.is_done else "in_progress", summary=_short(told, 600),
-                                    progress=round(1.0 if inquiry.is_done else inquiry.met, 3), evidence=[q.where for q in inquiry.questions if q.where][:12])
+                                    progress=round(inquiry.met, 3), evidence=[q.where for q in inquiry.questions if q.where][:12])
 
 
 async def goals_of_hers(hers: HerOwnTime, asks: Asks, looks: LooksInto,

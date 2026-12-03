@@ -9588,6 +9588,7 @@ needs her 27B free (her app down, or her app's own influence trials).
     measured development above its threshold and the existing background admission. The evolution phase no longer
     submits model-written impulses. Own-time curiosity options come from the wants ledger and enter the ordinary
     scheduler. The inquiry reader still needs independent question and answer grounding.
+    A partial inquiry stays partial after its last retry. Repeating the same reading earns no additional progress.
     The own-time scheduler counts newly observed progress from source-work receipts. Older prose-only entries and
     a terminal work state alone supply no progress measurement.
     Screen action deliberation submits the available acts and their predictive and observed evidence to the
