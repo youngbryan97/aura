@@ -942,6 +942,12 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 deferred_reason=planning_deferred_reason,
             )
 
+        unbound = plan.context.get("unbound_result")
+        if not plan.steps and unbound:
+            return TaskResult(
+                plan_id=plan.plan_id, goal=plan.goal, succeeded=False, trace_id=trace_id,
+                summary=str(unbound), steps_completed=0, steps_total=0,
+            )
         if not plan.steps and plan.context.get("not_planned") and _her_own_goal(context) and HER_GOALS_WORKED_BY_HER.value():
             return await _worked_by_her(goal, plan.plan_id, trace_id)
 

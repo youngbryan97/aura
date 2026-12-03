@@ -274,7 +274,7 @@ def test_a_forwarding_adapter_retains_the_declared_binding_contract():
 
 
 def test_task_engine_does_not_treat_write_topic_as_file_output():
-    engine = AutonomousTaskEngine.__new__(AutonomousTaskEngine)
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
 
     plan = AutonomousTaskEngine._build_tool_chain_fallback_plan(
         engine,
@@ -286,6 +286,27 @@ def test_task_engine_does_not_treat_write_topic_as_file_output():
     assert plan is not None
     assert [step.tool for step in plan.steps] == ["web_search", "remember"]
     assert plan.steps[0].args["query"] == "how to write durable autonomous agents"
+
+
+@pytest.mark.asyncio
+async def test_native_chain_compiles_the_declared_port_and_refuses_ambiguous_dependencies():
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
+    engine._invoke_tool = AsyncCallRecorder()
+    ports = engine._tool_registry["web_search"].result_ports
+    reading = ports.pop("source_text")
+    ports["material"] = reading
+    ports["count"] = ResultPort(int, lambda result: len(result["sources"]))
+    goal = "Search the web for field experiments and save the result to report.md."
+
+    plan = await engine._decompose_goal(goal, "declared", None)
+    assert plan.steps[1].result_bindings == {"content": ResultBinding("declared_s0", "material")}
+
+    ports["another_material"] = reading
+    result = await engine.execute_goal(goal)
+    assert not result.succeeded
+    assert "no unique compatible output" in result.summary
+    engine._invoke_tool.assert_not_awaited()
 
 
 @pytest.mark.asyncio

@@ -17,7 +17,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from core.agency.task_result_bindings import ResultBinding
+from core.agency.task_result_bindings import unique_result_binding
 from core.config import config
 from core.conversation.word_markers import names_any
 
@@ -434,7 +434,6 @@ class _BuildsAPlanWithoutTheModel:
 
         steps: list[TaskStep] = []
         search_step_id = f"{plan_id}_s0"
-        found_text = ResultBinding(search_step_id, "source_text")
         query = self._extract_search_query(goal)
         steps.append(
             TaskStep(
@@ -457,7 +456,6 @@ class _BuildsAPlanWithoutTheModel:
                     args={
                         "path": output_path,
                     },
-                    result_bindings={"content": found_text},
                     success_criterion="step completes without error",
                     depends_on=[search_step_id],
                 )
@@ -479,11 +477,29 @@ class _BuildsAPlanWithoutTheModel:
                             "goal": str(goal or "")[:240],
                         },
                     },
-                    result_bindings={"content": found_text},
                     success_criterion="result contains 'Remembered:'",
                     depends_on=[search_step_id],
                 )
             )
+
+        registry = self._tool_registry
+        by_id = {step.step_id: step for step in steps}
+        for step in steps[1:]:
+            expected = getattr(registry.get(step.tool), "result_input_types", {}).get("content")
+            ports = (
+                (source_id, getattr(registry.get(by_id[source_id].tool), "result_ports", {}))
+                for source_id in step.depends_on
+            )
+            binding = unique_result_binding(expected, ports) if expected is not None else None
+            if binding is None:
+                return TaskPlan(
+                    plan_id=plan_id, goal=goal, steps=[], trace_id="",
+                    context={
+                        **dict(context or {}),
+                        "unbound_result": f"{step.tool}.content has no unique compatible output from its dependencies.",
+                    },
+                )
+            step.result_bindings["content"] = binding
 
         return TaskPlan(
             plan_id=plan_id,

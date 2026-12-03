@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -43,6 +43,19 @@ class ResultPort:
         return TypeAdapter(self.annotation).validate_json(
             json.dumps(value, ensure_ascii=False, allow_nan=False), strict=True,
         )
+
+
+def unique_result_binding(
+    annotation: Any, sources: Iterable[tuple[str, Mapping[str, ResultPort]]],
+) -> ResultBinding | None:
+    """Connect a requested input to its single compatible declared dependency output."""
+    compatible = {
+        ResultBinding(step_id, name)
+        for step_id, ports in sources
+        for name, port in ports.items()
+        if isinstance(port, ResultPort) and port.annotation == annotation
+    }
+    return next(iter(compatible)) if len(compatible) == 1 else None
 
 
 def output_digest(plan_id: str, step_id: str, tool: str, outputs: Mapping[str, Any]) -> str:
