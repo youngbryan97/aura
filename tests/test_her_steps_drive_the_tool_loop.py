@@ -74,7 +74,7 @@ def test_what_came_back_says_whether_it_was_done() -> None:
 
     assert came_back_done({"ok": True}) and not came_back_done({"ok": False})
     assert came_back_done({"status": "completed"}) and not came_back_done({"status": "error"})
-    assert not came_back_done({"ok": "false"})
+    assert not came_back_done({"ok": "false"}) and not came_back_done("result without a receipt")
     assert not came_back_done({"ok": True, "status": "running"})
     assert not came_back_done({"ok": True, "manual_reconciliation_required": True})
     assert not came_back_done(SkillExecutionResult("test capability", SkillStatus.SUCCESS_UNVERIFIED))
@@ -130,6 +130,19 @@ def test_steps_let_go_in_this_piece_of_work_are_not_offered_again() -> None:
     assert steps.next() == "change"
     steps.not_filled("change")
     assert steps.let_go() == ["find", "change"]
+
+
+def test_a_tool_return_cannot_establish_an_effect_without_readback():
+    from core.brain.llm.mlx_client import _tool_effect_observed, _tool_turn_outcome
+    from core.runtime.durable_workflow import WorkflowStatus
+    from core.runtime.skill_contract import SkillStatus
+
+    assert _tool_turn_outcome({"ok": True}) == "ok"
+    assert not _tool_effect_observed({"ok": True})
+    assert _tool_effect_observed({"ok": True, "effect_verified": True})
+    assert not _tool_effect_observed({"ok": True, "effect_verified": True, "status": WorkflowStatus.RUNNING})
+    assert _tool_turn_outcome({"ok": True, "status": SkillStatus.SUCCESS_UNVERIFIED}) == "unknown:success_unverified"
+    assert _tool_turn_outcome("received a result") == "unknown"
 
 
 def test_an_unconfirmed_tool_effect_leaves_only_the_answer_pass(monkeypatch):

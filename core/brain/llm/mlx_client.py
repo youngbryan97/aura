@@ -95,6 +95,7 @@ from core.runtime.state_ownership import state_root
 from core.runtime.subprocess_gateway import (
     get_subprocess_gateway,
 )
+from core.runtime.tool_result_contracts import tool_execution_outcome as _tool_turn_outcome
 from core.runtime.wall_clock import monotonic_time
 from core.runtime.what_stops_it import interruptible_operation
 from core.utils.concurrency import run_io_bound
@@ -12143,13 +12144,15 @@ def _record_tool_receipt_for_this_turn(
         # receipt carries the readable part of the result itself, which is
         # what the fallback wants to serve.
         observed = _what_a_tool_returned(raw_result) or str(serialized or "")
+        outcome = _tool_turn_outcome(raw_result)
         record_tool_receipt(
             str(tool_name or "tool"),
-            ok=bool(_tool_turn_outcome(raw_result) == "ok"),
+            ok=outcome == "ok",
             action="execute",
             object_ref=str(tool_args or "")[:200],
             effect_observed=_tool_effect_observed(raw_result),
-            verification="the tool returned a result during this turn", observed_content=observed[:2000],
+            verification=outcome, observed_content=observed[:2000],
+            input_dispatched=raw_result.get("input_dispatched") if isinstance(raw_result, Mapping) else None,
             as_made={"id": str(call_id), "arguments": dict(tool_args or {}), "returned": str(serialized or observed)},
         )
     except Exception as exc:  # noqa: BLE001 - a receipt must never end a turn
@@ -12161,7 +12164,8 @@ def _record_tool_receipt_for_this_turn(
 def _tool_effect_observed(raw_result: Any) -> bool:
     from core.epistemics.turn_effects import receipt_verifies_effect
 
-    return receipt_verifies_effect({"ok": _tool_turn_outcome(raw_result) == "ok", "result": raw_result})
+    return (isinstance(raw_result, Mapping) and _tool_turn_outcome(raw_result) == "ok"
+            and receipt_verifies_effect(raw_result, adapter_output=True))
 
 
 def _takes_anything(definition: Any) -> bool:
@@ -12388,35 +12392,6 @@ def _tool_arguments_schema_error(definition: Any, args: Any) -> str:
         if isinstance(enum, list) and enum and value not in enum:
             return f"argument '{name}' is not one of its allowed values"
     return ""
-
-
-def _tool_turn_outcome(raw_result: Any) -> str:
-    """Classify a tool result for telemetry, including an unresolved effect.
-
-    Denial is kept DISTINCT from error on purpose. A capability refusing an
-    action is the governance layer working, and folding it into "error" hides
-    exactly the signal an operator needs to see when Aura is being stopped from
-    acting — while folding it into "ok" claims an action happened that did not.
-    """
-    from core.runtime.tool_result_contracts import tool_requires_reconciliation
-
-    if tool_requires_reconciliation(raw_result):
-        return "unknown:effect_requires_reconciliation"
-    if not isinstance(raw_result, Mapping):
-        # A bare value carries no outcome contract; say so rather than guess.
-        return "ok" if raw_result else "unknown"
-
-    status = str(raw_result.get("status", "") or "").strip().lower()
-    ok = raw_result.get("ok")
-
-    if status in {"denied", "refused", "blocked", "forbidden", "unauthorized"}:
-        return f"denied:{status}"
-    if ok is False or status in {"error", "failed", "failure"}:
-        reason = str(raw_result.get("error", "") or status or "unspecified")
-        return f"error:{reason[:80]}"
-    if ok is True or status in {"ok", "success", "succeeded", "completed"}:
-        return "ok"
-    return "unknown"
 
 
 def _json_with_control_characters_escaped(text: str) -> str:

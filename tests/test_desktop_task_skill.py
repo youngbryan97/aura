@@ -812,6 +812,57 @@ async def test_desktop_task_does_not_retry_unsafe_text_entry(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("timeout", [False, True])
+async def test_desktop_task_stops_at_an_unreconciled_effect(monkeypatch, timeout, tmp_path):
+    from core.container import ServiceContainer
+    from core.runtime.receipts import get_receipt_store, reset_receipt_store
+
+    calls = []
+
+    class FakeCapabilityEngine:
+        async def execute(self, skill_name, params, context=None):
+            calls.append(params["action"])
+            if timeout:
+                raise TimeoutError("the execution receipt did not return")
+            return {
+                "ok": True,
+                "result": {"effect_verified": True, "manual_reconciliation_required": True},
+            }
+
+    monkeypatch.setattr(
+        ServiceContainer,
+        "get",
+        lambda name, default=None: FakeCapabilityEngine() if name == "capability_engine" else default,
+    )
+
+    reset_receipt_store()
+    store = get_receipt_store(tmp_path / "receipts")
+    try:
+        result = await DesktopTaskSkill().execute(
+            {
+                "objective": "Open an application and inspect its screen.",
+                "steps": [
+                    DesktopTaskStep(action="open_app", target="TextEdit", critical=False),
+                    DesktopTaskStep(action="read_screen_text"),
+                ],
+                "stop_on_error": False,
+            },
+            {"origin": "desktop_ui"},
+        )
+
+        assert calls == ["open_app"]
+        assert result["status"] == "awaiting_reconciliation"
+        assert result["retryable"] is False and result["manual_reconciliation_required"] is True
+        assert result["steps_completed"] == 0 and result["receipts"][0]["attempts"] == 1
+        assert result["ok"] is False
+        durable = store.get(result["receipts"][0]["durable_receipt_id"])
+        assert durable is not None and durable.status == "awaiting_reconciliation"
+        assert durable.verification_evidence["manual_reconciliation_required"] is True
+    finally:
+        reset_receipt_store()
+
+
+@pytest.mark.asyncio
 async def test_desktop_task_noncritical_failure_continues_with_warning(monkeypatch):
     from core.container import ServiceContainer
 

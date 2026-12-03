@@ -39,6 +39,7 @@ from core.runtime.os_automation_effects import (
     extract_target_apps,
     extract_target_paths,
 )
+from core.runtime.tool_result_contracts import tool_requires_reconciliation
 from core.runtime.watched_goal import read_watched_goal
 from core.skills.base_skill import BaseSkill
 from core.skills.file_modification_intent import requested_file_modification
@@ -2463,6 +2464,8 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
             from core.runtime.receipts import ToolExecutionReceipt, get_receipt_store
 
             store = get_receipt_store()
+            unsettled = tool_requires_reconciliation(receipt)
+            status = "awaiting_reconciliation" if unsettled else "success_verified" if receipt.get("ok") is True else "failed"
             durable = ToolExecutionReceipt(
                 cause=str(objective or "desktop_task")[:240],
                 tool=tool,
@@ -2476,7 +2479,7 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
                     (receipt.get("result") or {}).get("capability_receipt_id") or ""
                 )
                 or None,
-                status="success_verified" if receipt.get("ok") else "failed",
+                status=status,
                 output_digest=cls._digest_payload(receipt.get("result") or {}),
                 verification_evidence={
                     "step_index": receipt.get("index"),
@@ -2484,6 +2487,7 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
                     "critical": receipt.get("critical", True),
                     "effect_verified": receipt.get("effect_verified"),
                     "effect_evidence": receipt.get("effect_evidence"),
+                    "manual_reconciliation_required": unsettled,
                     "planner": planner,
                     "attempts": receipt.get("attempts", 0),
                 },
@@ -2518,7 +2522,9 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
     def _verify_step_effect(cls, step: DesktopTaskStep, result: dict[str, Any]) -> tuple[bool, str]:
         from core.epistemics.turn_effects import receipt_verifies_effect
 
-        if not result.get("ok"):
+        if tool_requires_reconciliation(result):
+            return False, "the action's effect could not be confirmed and needs reconciliation"
+        if result.get("ok") is not True:
             return False, str(result.get("error") or result.get("status") or "child action reported failure")
         if not receipt_verifies_effect(result):
             return False, str(result.get("verification") or "the adapter did not confirm an effect for this action")
@@ -5146,16 +5152,21 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
                 "status": "computer_use_exception",
                 "error": str(exc),
             }
+            if isinstance(exc, TimeoutError):
+                result.update(manual_reconciliation_required=True, retry_safe=False)
         if not isinstance(result, dict):
-            result = {"ok": bool(result), "result": result}
+            result = {"ok": False, "result": result, "status": "unstructured_action_result"}
         return attempt, result
 
     def _execute_critical_failures(self, document_provenance, failures, objective, planner, receipts, research_context, steps, task_context):
         critical_failures = [receipt for receipt in failures if receipt.get("critical", True)]
         completed_all_steps = len(receipts) == len(steps)
-        ok = not critical_failures and completed_all_steps
+        awaiting_reconciliation = next((r for r in receipts if tool_requires_reconciliation(r)), None)
+        ok = not critical_failures and completed_all_steps and awaiting_reconciliation is None
         status = (
-            "completed_with_warnings"
+            "awaiting_reconciliation"
+            if awaiting_reconciliation is not None
+            else "completed_with_warnings"
             if ok and failures
             else "completed"
             if ok
@@ -5173,7 +5184,10 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
             "ok": ok,
             "status": status,
             **(
-                {}
+                {"manual_reconciliation_required": True, "retryable": False, "retry_safe": False,
+                 "error": str(awaiting_reconciliation["effect_evidence"])}
+                if awaiting_reconciliation is not None
+                else {}
                 if ok
                 else {
                     "error": self._failure_cause(
@@ -5230,7 +5244,9 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
                 # "what do you see?" reports that the looking happened without
                 # ever saying what was there. This is the FALLBACK; the
                 # reasoning above forms the real answer.
-                self._describe_screen_observation(receipts)
+                f"Desktop task paused at {awaiting_reconciliation['action']} while its effect is unconfirmed."
+                if awaiting_reconciliation is not None
+                else self._describe_screen_observation(receipts)
                 or f"Desktop task completed {completed_count}/{len(steps)} governed "
                 f"computer-use steps through {planner or 'unknown'} planning."
             ),
@@ -5663,9 +5679,10 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
                     resolved_step,
                     result,
                 )
-                if bool(result.get("ok")) and effect_verified:
+                if result.get("ok") is True and effect_verified:
                     break
-                if result.get("retryable") is False:
+                if (tool_requires_reconciliation(result) or result.get("retry_safe") is False
+                        or result.get("retryable") is False):
                     break
                 if attempt < attempt_limit:
                     game = result.get("handed_over")
@@ -5688,7 +5705,7 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
                 "reason": resolved_step.reason,
                 "expect": resolved_step.expect,
                 "critical": resolved_step.critical,
-                "ok": bool(result.get("ok")) and effect_verified,
+                "ok": result.get("ok") is True and effect_verified,
                 "effect_verified": effect_verified,
                 "effect_evidence": effect_evidence,
                 "attempts": attempt,
@@ -5736,15 +5753,16 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
                     ).strip()
             if not receipt["ok"]:
                 failures.append(receipt)
+                unsettled = tool_requires_reconciliation(result)
                 self._emit_progress(
                     index=index,
                     total=len(steps),
                     action=resolved_step.action,
-                    state="failed",
+                    state="awaiting_reconciliation" if unsettled else "failed",
                     detail=effect_evidence,
                     level="warning",
                 )
-                if resolved_step.critical and params.stop_on_error:
+                if unsettled or (resolved_step.critical and params.stop_on_error):
                     break
             else:
                 self._emit_progress(

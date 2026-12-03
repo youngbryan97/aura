@@ -61,8 +61,8 @@ async def _call_the_one(
         raw = await engine.execute(
             name, args, _agent_execution_context(loop_context, objective=text, tool_name=name, tool_call_id=call_id, model_path="")
         )
-    ok = _tool_turn_outcome(raw) == "ok"
-    effect_observed = isinstance(raw, dict) and raw.get("effect_verified") is True and _tool_effect_observed(raw)
+    outcome = _tool_turn_outcome(raw)
+    ok = outcome == "ok"
     # What the capability says, refused, failed or done, goes back as her call's result, and the reply is hers to
     # write. LIVE 2026-10-28 (seed 89's reports run) a refusal ("'file_operation' with action 'unspecified' needs
     # state_mutation authority ... Ask for it explicitly") was served as her reply to "Write today's plan into
@@ -79,7 +79,8 @@ async def _call_the_one(
         "content": "",
         "tool_calls": [{
             "id": call_id, "tool": name, "args": args, "ok": ok,
-            "effect_observed": effect_observed,
+            "effect_observed": _tool_effect_observed(raw),
+            "outcome": outcome,
             "input_dispatched": raw.get("input_dispatched") if isinstance(raw, dict) else None,
             "observed_content": _what_a_tool_returned(raw),
             "result": _serialize_tool_result_for_model(name, raw),
@@ -427,12 +428,12 @@ class _BuildsTheLivingContext:
             observed = str(call.get("observed_content") or _what_a_tool_returned(call.get("result")))
             record_tool_receipt(
                 str(call.get("tool") or call.get("name") or "tool"),
-                ok=bool(call.get("ok", True)),
+                ok=call.get("ok") is True,
                 action="execute",
                 object_ref=str(call.get("args") or "")[:200],
                 effect_observed=call.get("effect_observed") is True,
                 input_dispatched=call.get("input_dispatched"),
-                verification="runtime capability returned a result for this turn",
+                verification=str(call.get("outcome") or "runtime capability returned a result for this turn"),
                 observed_content=observed[:2000],
                 as_made={"id": str(call.get("id") or ""), "arguments": dict(call.get("args") or {}),
                          "returned": str(call.get("result") or "")},

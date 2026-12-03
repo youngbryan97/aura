@@ -24,7 +24,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from core.runtime.tool_result_contracts import tool_requires_reconciliation
+from core.runtime.tool_result_contracts import tool_execution_outcome
 
 logger = logging.getLogger("Aura.HerSteps")
 
@@ -38,33 +38,7 @@ UNWRITTEN_TRIES = 1
 
 def came_back_done(result: Any) -> bool:
     """Use the tool's typed completion or its explicit outcome flag."""
-    from core.runtime.durable_workflow import WorkflowStatus
-    from core.runtime.skill_contract import SkillExecutionResult, SkillStatus
-
-    if isinstance(result, SkillExecutionResult):
-        return result.ok
-    if isinstance(result, Mapping):
-        if tool_requires_reconciliation(result) or result.get("deferred") is True:
-            return False
-        status = result.get("status")
-        if isinstance(status, str):
-            status = status.strip().casefold()
-            try:
-                skill_status = SkillStatus(status)
-            except ValueError:
-                skill_status = None
-            if skill_status is not None:
-                return skill_status is SkillStatus.SUCCESS_VERIFIED and result.get("ok", True) is True
-            try:
-                workflow_status = WorkflowStatus(status)
-            except ValueError:
-                workflow_status = None
-            if workflow_status is not None:
-                return workflow_status is WorkflowStatus.COMPLETED and result.get("ok", True) is True
-        if "ok" in result:
-            return result["ok"] is True
-        return False
-    return result is not None
+    return tool_execution_outcome(result) == "ok"
 
 
 @dataclass

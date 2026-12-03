@@ -33,8 +33,10 @@ completion claim is catchable at all.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from typing import Any
 
+from core.runtime.tool_result_contracts import tool_requires_reconciliation
 from core.runtime.turn_outcome import VerificationGrade, current_turn
 
 __all__ = [
@@ -48,13 +50,15 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 
-def receipt_verifies_effect(receipt: dict[str, Any]) -> bool:
-    """Check the verified step result against any explicit evidence from its adapter."""
-    if not receipt.get("ok"):
+def receipt_verifies_effect(receipt: Mapping[str, Any], *, adapter_output: bool = False) -> bool:
+    """Check a verified step receipt or an adapter's explicit observation."""
+    if receipt.get("ok") is not True or (adapter_output and receipt.get("effect_verified") is not True):
+        return False
+    if tool_requires_reconciliation(receipt):
         return False
     layer: Any = receipt
     seen: set[int] = set()
-    while isinstance(layer, dict):
+    while isinstance(layer, Mapping):
         if (id(layer) in seen or layer.get("ok") is False or layer.get("effect_verified") is False
                 or layer.get("input_dispatched") is False or layer.get("simulated") is True
                 or layer.get("dry_run") is True or layer.get("already_true_at_the_start")):
@@ -88,6 +92,7 @@ def record_verified_effects(receipts: Any, *, lane: str = "desktop_task") -> int
             continue
         name = f"{lane}:{action}:{receipt.get('index', index)}"
         evidence = str(receipt.get("effect_evidence") or "").strip()
+        unsettled = tool_requires_reconciliation(receipt)
         verified = receipt_verifies_effect(receipt)
         result = receipt.get("result") if isinstance(receipt.get("result"), dict) else {}
         try:
@@ -130,7 +135,7 @@ def record_verified_effects(receipts: Any, *, lane: str = "desktop_task") -> int
                 ok=verified,
                 effect_observed=verified,
                 input_dispatched=receipt.get("input_dispatched", result.get("input_dispatched")),
-                verification="postcondition_verified" if verified else "failed",
+                verification="postcondition_verified" if verified else "unconfirmed" if unsettled else "failed",
                 evidence=evidence or failure_detail,
                 observed_content=observed_content,
                 # This function records the effect on the ledger itself, below,
@@ -164,10 +169,11 @@ def record_verified_effects(receipts: Any, *, lane: str = "desktop_task") -> int
                 # finalizer reports a known failure instead of "never
                 # observed". Missing retryability remains retryable: another
                 # attempt may succeed unless the child contract says it cannot.
-                outcome.record_error(
-                    failure_detail,
-                    retryable=result.get("retryable") is not False,
-                )
+                if not unsettled:
+                    outcome.record_error(
+                        failure_detail,
+                        retryable=result.get("retryable") is not False,
+                    )
         except RuntimeError:
             # The turn finalized underneath us. Late evidence cannot change a
             # decided turn, and refusing it is the ledger working as designed.

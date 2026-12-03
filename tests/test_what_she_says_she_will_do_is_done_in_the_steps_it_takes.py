@@ -13,6 +13,7 @@ import pytest
 from pydantic import BaseModel
 
 from core.cognition import invoking_herself as invoking
+from core.cognition.worked_apart import Worked
 from core.cognition.invoking_herself import AWay, Concern, Invoked
 from core.rebuilding.her_model import HerModelIsAwayError
 from core.skills.where_it_goes import Place
@@ -182,11 +183,12 @@ def _carry(her, request):
 
 OK = {"ok": True, "summary": "low tide is at 14:10"}
 THREE = _read(("Find the next low tide",), ("Work out when to leave", 1), ("Remind them", 2))
+WHEN_TO_LEAVE = Worked("mathematics", "departure time", "leave at 13:40", "subtract 30 minutes from 14:10")
 
 
 def test_each_step_is_given_what_those_before_it_came_to_and_it_is_done_when_all_are(her):
     her.steps = THREE
-    her.does = {"Find the next low tide": [("search", OK)], "Work out when to leave": [("sums", "leave at 13:40")],
+    her.does = {"Find the next low tide": [("search", OK)], "Work out when to leave": [("sums", WHEN_TO_LEAVE)],
                 "Remind them": [("reminder", {"ok": True, "summary": "it is set"})]}
     request = _carry(her, _request(her))
     assert request.stands == MET and [part.what for part in request.parts] == ["Find the next low tide", "Work out when to leave", "Remind them"]
@@ -229,7 +231,7 @@ def test_after_a_restart_what_was_done_is_not_done_again_and_the_rest_is(her):
     request = again.get("r1")
     assert [step.stands for step in request.steps] == [DONE, OPEN, OPEN] and request.steps[1].goes_on_from == [0]
     her.ledger, her.asked = again, []
-    her.does = {"Work out when to leave": [("sums", "leave at 13:40")], "Remind them": [("reminder", OK)]}
+    her.does = {"Work out when to leave": [("sums", WHEN_TO_LEAVE)], "Remind them": [("reminder", OK)]}
     assert _carry(her, request).stands == MET and her.read == 1, "the steps are read once"
     assert [concern.what.split("\n")[0] for concern, _out in her.asked] == ["Work out when to leave", "Remind them"]
 

@@ -69,8 +69,11 @@ def _came_back(found: Any) -> tuple[bool, str]:
     """Whether what she turned to came back done, by its own word for it, and what it says."""
     from core.brain.inference_gate import _what_a_tool_returned
     from core.brain.llm.her_steps import came_back_done
+    from core.cognition.worked_apart import Worked
 
     says = _what_a_tool_returned(found)
+    if isinstance(found, Worked):
+        return bool(found.answer.strip()), says
     return came_back_done(found) and bool(says), says
 
 

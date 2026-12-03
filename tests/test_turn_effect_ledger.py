@@ -101,6 +101,15 @@ def test_a_contradictory_step_cannot_supply_a_completed_effect(result) -> None:
         assert render_effect_claims(receipts) == ""
 
 
+def test_nested_unconfirmed_effect_is_not_a_retryable_failure():
+    receipt = {"action": "write_text_file", "ok": True,
+               "result": {"ok": True, "path": "/tmp/x", "manual_reconciliation_required": True}}
+    with bind_turn(TurnOutcome("unknown-effect", origin="test")) as outcome:
+        assert record_verified_effects([receipt]) == 0
+        assert render_effect_claims([receipt]) == ""
+        assert outcome.finalize(subsystem="test").status is OutcomeStatus.UNKNOWN
+
+
 def test_retryable_failed_receipt_is_known_and_retryable() -> None:
     with bind_turn(TurnOutcome("t-retryable", origin="test")) as outcome:
         record_verified_effects(

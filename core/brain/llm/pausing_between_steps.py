@@ -85,13 +85,21 @@ async def what_came_between(course: InSteps, step: str, done: bool, brought_back
         return None
     from core.brain.llm.her_steps import came_back_done
     from core.cognition.her_ways_of_thinking import Advised
+    from core.cognition.worked_apart import Worked
 
     way, found = came
-    if not came_back_done(found):
-        return None
     advised = isinstance(found, Advised)
+    computed = isinstance(found, Worked) and bool(found.answer.strip())
+    if not advised and not computed and not came_back_done(found):
+        return None
     name = re.sub(r"\W+", "_", way).strip("_") or "a_part_of_herself"
-    result = serialize(name, found if isinstance(found, Mapping) else {"ok": True, "result": str(found)})
+    if isinstance(found, Mapping):
+        payload = found
+    elif advised:
+        payload = {"advice": str(found)}
+    else:
+        payload = {"ok": True, "result": str(found)}
+    result = serialize(name, payload)
     made = f"call_{uuid.uuid4().hex[:12]}"
     logger.info("between two steps she turned to %s, which came back in %.1f s%s", way, time.monotonic() - began,
                 " with advice" if advised else "")

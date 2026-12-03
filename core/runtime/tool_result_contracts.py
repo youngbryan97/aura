@@ -6,12 +6,55 @@ from typing import Any
 
 def tool_requires_reconciliation(result: object) -> bool:
     """Read the executor's explicit uncertainty about an already attempted effect."""
-    return isinstance(result, Mapping) and result.get("manual_reconciliation_required") is True
+    visited: set[int] = set()
+    while isinstance(result, Mapping) and id(result) not in visited:
+        if result.get("manual_reconciliation_required") is True:
+            return True
+        visited.add(id(result))
+        result = result.get("result")
+    return False
 
 
 def tool_result_for_expression(result: Any) -> Any:
     """Preserve the recorded transport outcome while exposing unresolved effect status."""
-    return {**result, "ok": False} if tool_requires_reconciliation(result) else result
+    if tool_requires_reconciliation(result):
+        return {**result, "ok": False, "manual_reconciliation_required": True}
+    return result
+
+
+def tool_execution_outcome(raw_result: object) -> str:
+    """Classify the execution envelope for scheduling and receipts."""
+    from core.runtime.durable_workflow import WorkflowStatus
+    from core.runtime.skill_contract import SkillExecutionResult, SkillStatus
+
+    if tool_requires_reconciliation(raw_result):
+        return "unknown:effect_requires_reconciliation"
+    if isinstance(raw_result, SkillExecutionResult):
+        raw_result = {"status": raw_result.status.value, "ok": raw_result.ok}
+    if not isinstance(raw_result, Mapping):
+        return "unknown"
+
+    declared = raw_result.get("status")
+    status = str(getattr(declared, "value", declared) or "").strip().casefold()
+    ok = raw_result.get("ok")
+
+    if status in {"denied", "refused", "blocked", "forbidden", "unauthorized", SkillStatus.BLOCKED_BY_POLICY}:
+        return f"denied:{status}"
+    if raw_result.get("deferred") is True or status in {
+        WorkflowStatus.PENDING.value, WorkflowStatus.RUNNING.value, WorkflowStatus.PAUSED_FOR_APPROVAL.value,
+        SkillStatus.NEEDS_HUMAN_APPROVAL, SkillStatus.SUCCESS_UNVERIFIED, SkillStatus.PARTIAL_SUCCESS,
+    }:
+        return f"unknown:{status or 'deferred'}"
+    if ok is False or status in {"error", "failed", "failure", WorkflowStatus.CANCELED.value,
+                                 SkillStatus.FAILED_RECOVERABLE, SkillStatus.FAILED_FATAL}:
+        reason = str(raw_result.get("error", "") or status or "unspecified")
+        return f"error:{reason[:80]}"
+    if ok is True:
+        return "ok"
+    if "ok" not in raw_result and status in {WorkflowStatus.COMPLETED.value, SkillStatus.SUCCESS_VERIFIED}:
+        return "ok"
+    return "unknown"
+
 
 
 def tool_result_is_deferred(result: object) -> bool:
