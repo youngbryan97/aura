@@ -336,12 +336,12 @@ class Faculty(ABC):
         scale = 0.0 if clamped <= 0.0 else capped / clamped
 
         receipt = {
+            **dict(raw.receipt),
             "checks_read": list(read),
             "provenance": weakest(ctx.frame[n] for n in read).label if read else "absent",
             "ceiling": ceiling,
             "raw_intensity": clamped,
             "confidence": ctx.frame.confidence(*read) if read else 0.0,
-            **dict(raw.receipt),
         }
         return replace(
             raw,

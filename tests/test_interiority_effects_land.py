@@ -38,11 +38,12 @@ from core.interiority.effects import (
     AttentionBias,
     BudgetDelta,
     Effects,
+    EmotionImpulse,
     GoalDelta,
     RetentionClaim,
     SomaticMarker,
 )
-from core.interiority.event import EventKind, InteriorEvent
+from core.interiority.event import EventKind, GoalOpportunity, InteriorEvent
 from core.interiority.faculty import Activation
 from core.interiority.ledger import RelationalLedger
 from core.interiority.service import InteriorityService
@@ -220,6 +221,67 @@ def test_deferred_affect_push_keeps_the_evidence_of_its_own_event(wired):
         "provenance": ["measured"],
         "checks_read": ["certainty"],
     }
+
+
+@pytest.mark.asyncio
+async def test_verified_goal_opportunity_reaches_named_anticipation(wired, monkeypatch):
+    from core.affect.damasio_v2 import AffectEngineV2
+    from core.interiority import arbitration
+
+    cleft = SimpleNamespace(release=lambda _faculty, intensity, _dt: SimpleNamespace(
+        postsynaptic=intensity * 0.1, quanta_attempted=1, quanta_released=1,
+    ))
+    monkeypatch.setattr(arbitration, "get_cleft", lambda: cleft)
+    engine = AffectEngineV2()
+    ServiceContainer.register_instance("affect_engine", engine)
+    service = InteriorityService()
+    before = dict(engine.markers.emotions)
+    event = InteriorEvent(
+        EventKind.GOAL, event_id="prerequisite-observed", source="mission_verification",
+        goal_opportunity=GoalOpportunity("read", "execution-123", frozenset(), frozenset({"verify"})),
+    )
+
+    state = service.tick(event)
+    await service.apply(state)
+
+    (impulse,) = engine.get_snapshot()["last_stimulus_receipt"]["emotion_impulses"]
+    assert impulse["faculty"] == "f13_anticipatory_joy"
+    assert impulse["evidence_ref"] == "execution-123"
+    assert impulse["event_id"] == event.event_id
+    assert impulse["strength"] == pytest.approx(0.1)
+    assert engine.markers.emotions["anticipation"] > before["anticipation"]
+    assert engine.markers.emotions["trust"] == before["trust"]
+
+    after = dict(engine.markers.emotions)
+    await service.apply(state)
+    assert engine.markers.emotions == after
+    await engine.shutdown()
+
+
+def test_named_emotion_admits_each_transmitted_observation_once():
+    cleft = SimpleNamespace(release=lambda faculty, intensity, dt: SimpleNamespace(
+        postsynaptic=0.0 if faculty == "blocked" else intensity,
+        quanta_attempted=1, quanta_released=int(faculty != "blocked"),
+    ))
+    activations = [
+        Activation(faculty, 0.5, effects=Effects(
+            emotion_impulses=(EmotionImpulse("amusement", strength, evidence),),
+        ), receipt={"provenance": provenance, "checks_read": ("certainty",)})
+        for faculty, evidence, provenance, strength in (
+            ("measured", "root-1", "measured", 0.4),
+            ("same-observation", "root-1", "measured", 0.2),
+            ("blocked", "root-2", "measured", 0.5),
+            ("assumed", "root-3", "assumed", 0.6),
+        )
+    ]
+
+    state = arbitrate(activations, cleft=cleft, event_id="event")
+
+    assert state.affect.empty
+    (record,) = state.emotion_impulses
+    assert record.impulse.strength == 0.4
+    assert record.impulse.evidence_ref == "root-1"
+    assert record.basis.source == "measured"
 
 
 @pytest.mark.asyncio

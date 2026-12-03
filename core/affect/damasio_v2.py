@@ -16,6 +16,7 @@ import numpy as np
 
 from core.affect import AffectState
 from core.autonomic.iot_bridge import PhysicalActuator
+from core.interiority.arbitration import TransmittedEmotion
 from core.runtime.errors import record_degradation
 from core.utils.concurrency import RobustLock
 from core.utils.task_tracker import get_task_tracker
@@ -151,6 +152,7 @@ class AffectStimulusReceipt:
     intensity: float
     appraisal: Mapping[str, float]
     timestamp: float
+    emotion_impulses: tuple[TransmittedEmotion, ...] = ()
 
 
 class DamasioMarkers:
@@ -354,6 +356,7 @@ class DamasioMarkers:
         *,
         appraisal: Mapping[str, float] | None = None,
         evidence_status: str = "unverified_legacy",
+        emotion_impulses: tuple[TransmittedEmotion, ...] = (),
     ) -> None:
         """Apply a bounded appraisal, never infer a relationship from a label alone."""
         event = str(event_type or "unknown")[:80]
@@ -380,7 +383,6 @@ class DamasioMarkers:
         # never fabricated from silence or a caller-controlled event name.
         if valence >= 0.0:
             self._nudge("joy", valence * 0.35)
-            self._nudge("trust", valence * 0.15)
         else:
             self._nudge("sadness", -valence * 0.25)
             self._nudge("fear", -valence * arousal * 0.2)
@@ -394,6 +396,9 @@ class DamasioMarkers:
             self._nudge("confused", engagement * 0.08)
         elif event in {"novel_stimulus", "discovery"}:
             self._nudge("wonder", engagement * 0.18)
+
+        for contribution in emotion_impulses:
+            self._nudge(contribution.impulse.emotion, contribution.impulse.strength)
 
         self._recompute_somatic_indices()
 
@@ -642,6 +647,16 @@ class AffectEngineV2(_AppraisesWhatHappened):
             wheel["stimulus_receipt"] = self._receipt_payload(self._last_stimulus_receipt)
             return wheel
 
+        emotion_impulses: tuple[TransmittedEmotion, ...] = ()
+        if source == "interiority" and isinstance(context, dict):
+            candidates = context.get("emotion_impulses")
+            if isinstance(candidates, tuple):
+                emotion_impulses = tuple(
+                    item for item in candidates
+                    if isinstance(item, TransmittedEmotion) and item.grounded_for(event_id)
+                    and item.impulse.emotion in self.markers.emotions
+                )
+
         supplied_appraisal = (context or {}).get("appraisal") if isinstance(context, dict) else None
         if isinstance(supplied_appraisal, Mapping) and (
             evidence_status == "observed" or source == "interiority"
@@ -683,6 +698,7 @@ class AffectEngineV2(_AppraisesWhatHappened):
                 intensity,
                 appraisal=appraisal,
                 evidence_status=evidence_status,
+                emotion_impulses=emotion_impulses,
             )
             self._check_for_despair_spiral()
 
@@ -706,6 +722,7 @@ class AffectEngineV2(_AppraisesWhatHappened):
                 ),
                 appraisal=MappingProxyType(dict(appraisal)),
                 timestamp=time.time(),
+                emotion_impulses=emotion_impulses,
             )
             wheel["stimulus_receipt"] = self._receipt_payload(self._last_stimulus_receipt)
             self._stimuli_appraised += 1
@@ -740,6 +757,7 @@ class AffectEngineV2(_AppraisesWhatHappened):
             "intensity": receipt.intensity,
             "appraisal": dict(receipt.appraisal),
             "timestamp": receipt.timestamp,
+            "emotion_impulses": [impulse.to_dict() for impulse in receipt.emotion_impulses],
         }
 
     async def pulse(self):

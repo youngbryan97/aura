@@ -51,6 +51,7 @@ from core.interiority.effects import (
     BudgetDelta,
     ConstraintForce,
     Effects,
+    EmotionImpulse,
     GoalDelta,
     LedgerWrite,
     RetentionClaim,
@@ -69,6 +70,31 @@ class AffectBasis:
     source: str
     provenance: str
     checks_read: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class TransmittedEmotion:
+    """A named contribution after transmission through the cleft."""
+
+    event_id: str
+    impulse: EmotionImpulse
+    basis: AffectBasis
+
+    def grounded_for(self, event_id: str) -> bool:
+        return bool(
+            event_id and self.event_id == event_id and self.basis.checks_read
+            and self.basis.provenance in {"measured", "inferred"}
+            and self.impulse.strength > 0.0
+        )
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            **self.impulse.to_dict(),
+            "event_id": self.event_id,
+            "faculty": self.basis.source,
+            "provenance": self.basis.provenance,
+            "checks_read": list(self.basis.checks_read),
+        }
 
 
 @dataclass(frozen=True)
@@ -103,6 +129,7 @@ class Arbitrated:
     intended: Mapping[str, float] = field(default_factory=dict)
     affect_basis: tuple[AffectBasis, ...] = ()
     appraisal_affect: AffectDelta = field(default_factory=AffectDelta)
+    emotion_impulses: tuple[TransmittedEmotion, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -121,6 +148,7 @@ class Arbitrated:
             "failed_to_cross": list(self.failed_to_cross),
             "declines": dict(self.declines),
             "event_id": self.event_id,
+            "emotion_impulses": [impulse.to_dict() for impulse in self.emotion_impulses],
         }
 
 
@@ -228,6 +256,7 @@ def arbitrate(
     failed: list[str] = []
     declines: dict[str, str] = {}
     affect_basis: list[AffectBasis] = []
+    emotion_impulses: dict[tuple[str, str], TransmittedEmotion] = {}
 
     for activation in activations:
         if activation.declined:
@@ -251,12 +280,21 @@ def arbitrate(
         graded = effects.scaled(scale)
 
         affect = affect + graded.affect
-        if not graded.affect.empty:
-            affect_basis.append(AffectBasis(
+        if not graded.affect.empty or graded.emotion_impulses:
+            basis = AffectBasis(
                 activation.faculty,
                 str(activation.receipt.get("provenance", "assumed")),
                 tuple(activation.receipt.get("checks_read", ())),
-            ))
+            )
+            if not graded.affect.empty:
+                affect_basis.append(basis)
+            for impulse in graded.emotion_impulses:
+                contribution = TransmittedEmotion(event_id, impulse, basis)
+                if contribution.grounded_for(event_id):
+                    key = (impulse.emotion, impulse.evidence_ref)
+                    previous = emotion_impulses.get(key)
+                    if previous is None or previous.impulse.strength < impulse.strength:
+                        emotion_impulses[key] = contribution
         somatic.extend(graded.somatic)
         attention.extend(graded.attention)
         goals.extend(graded.goals)
@@ -313,6 +351,7 @@ def arbitrate(
         event_id=event_id,
         intended=intended,
         affect_basis=tuple(affect_basis),
+        emotion_impulses=tuple(emotion_impulses.values()),
     )
 
 

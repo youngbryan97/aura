@@ -80,6 +80,26 @@ class AffectDelta:
 
 
 @dataclass(frozen=True)
+class EmotionImpulse:
+    """A faculty's named emotion contribution from a particular observation."""
+
+    emotion: str
+    strength: float
+    evidence_ref: str
+
+    def __post_init__(self) -> None:
+        if not self.emotion or not self.evidence_ref:
+            raise ValueError("emotion impulses need a name and an observation reference")
+        object.__setattr__(self, "strength", _f(self.strength, 0.0, 1.0))
+
+    def scaled(self, factor: float) -> "EmotionImpulse":
+        return EmotionImpulse(self.emotion, self.strength * factor, self.evidence_ref)
+
+    def to_dict(self) -> dict[str, object]:
+        return {"emotion": self.emotion, "strength": self.strength, "evidence_ref": self.evidence_ref}
+
+
+@dataclass(frozen=True)
 class SomaticMarker:
     """A bias attached to an option before it is evaluated.
 
@@ -260,6 +280,7 @@ class Effects:
     goals: tuple[GoalDelta, ...] = ()
     ledger: tuple[LedgerWrite, ...] = ()
     retention: tuple[RetentionClaim, ...] = ()
+    emotion_impulses: tuple[EmotionImpulse, ...] = ()
 
     @property
     def empty(self) -> bool:
@@ -272,6 +293,7 @@ class Effects:
             and not self.goals
             and not self.ledger
             and not self.retention
+            and not self.emotion_impulses
         )
 
     def scaled(self, factor: float) -> "Effects":
@@ -295,6 +317,7 @@ class Effects:
             goals=tuple(GoalDelta(g.goal, g.delta * factor, g.reason) for g in self.goals),
             ledger=self.ledger,
             retention=self.retention,
+            emotion_impulses=tuple(impulse.scaled(factor) for impulse in self.emotion_impulses),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -307,6 +330,7 @@ class Effects:
             "goals": [g.to_dict() for g in self.goals],
             "ledger": [w.to_dict() for w in self.ledger],
             "retention": [r.to_dict() for r in self.retention],
+            "emotion_impulses": [impulse.to_dict() for impulse in self.emotion_impulses],
         }
 
 
@@ -317,6 +341,7 @@ __all__ = [
     "BudgetDelta",
     "ConstraintForce",
     "Effects",
+    "EmotionImpulse",
     "GoalDelta",
     "LedgerWrite",
     "RetentionClaim",

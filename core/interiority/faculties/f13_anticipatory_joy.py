@@ -8,7 +8,7 @@ continuations remains to be established by their own observations.
 
 from __future__ import annotations
 
-from core.interiority.effects import AffectDelta, Effects, GoalDelta
+from core.interiority.effects import Effects, EmotionImpulse, GoalDelta
 from core.interiority.event import EventKind, GoalOpportunity, InteriorEvent
 from core.interiority.faculty import (
     Activation,
@@ -76,7 +76,7 @@ class AnticipatoryJoy(Faculty):
             intensity=gain,
             tendency="approach",
             effects=Effects(
-                affect=AffectDelta(valence=0.8 * gain, arousal=0.35 * gain, engagement=0.5 * gain),
+                emotion_impulses=(EmotionImpulse("anticipation", gain, opportunity.execution_receipt),),
                 goals=tuple(GoalDelta(
                     goal=goal,
                     delta=gain / len(opened),

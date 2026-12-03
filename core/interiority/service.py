@@ -487,7 +487,7 @@ class InteriorityService:
         return True
 
     async def _push_affect(self, state: Arbitrated) -> dict[str, Any]:
-        if state.affect.empty:
+        if state.affect.empty and not state.emotion_impulses:
             return {"moved": False}
         try:
 
@@ -530,7 +530,11 @@ class InteriorityService:
                 }
                 if evidence is not None:
                     payload["evidence"] = evidence
+                if state.emotion_impulses:
+                    payload["emotion_impulses"] = state.emotion_impulses
                 result = react("interior appraisal", payload)
+            elif state.affect.empty:
+                return {"moved": False, "reason": "affect engine has no named emotion input"}
             else:
                 result = modify(
                     state.affect.valence,
@@ -546,8 +550,9 @@ class InteriorityService:
                     return {"moved": False, "reason": result.get("reason") or "affect not applied"}
                 if isinstance(receipt, Mapping) and receipt.get("applied") is False:
                     return {"moved": False, "reason": "the affect engine did not apply this event"}
-            self.interoception.note_affect(state.affect.valence)
-            _estimate_canonical(state, evidence is not None)
+            if not state.affect.empty:
+                self.interoception.note_affect(state.affect.valence)
+                _estimate_canonical(state, evidence is not None)
             return {"moved": True, "delta": state.affect.to_dict()}
         except (ImportError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
             record_degradation("interiority.service", exc, action="affect delta not applied")
