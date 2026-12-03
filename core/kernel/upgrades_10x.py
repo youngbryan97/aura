@@ -5,7 +5,6 @@ import hashlib
 import json
 import logging
 import os
-import random
 import re
 import time
 from collections import deque
@@ -303,44 +302,18 @@ class EternalMemoryPhase(Phase):
 # ──────────────────────────────────────────────────────────────
 # PHASE 2: TrueEvolutionPhase → bounded evolution proposal loop
 # ──────────────────────────────────────────────────────────────
-def hand_insight_to_her_initiative(insight: object, *, curiosity: float) -> bool:
-    """A morphic clone's insight, handed to the queue her initiatives come from.
-
-    It was put on an "initiative_queue" that nothing builds and nothing drains,
-    so every insight a clone produced was dropped. The synthesizer's impulse
-    queue is the one her overt actions and continuous cognition draw from. It
-    arrives as a curiosity impulse, as pressing as the curiosity that spawned
-    the clone, and goes through the same governance as any other impulse.
-    """
-    content = str(getattr(insight, "content", insight) or "").strip()
-    if not content:
-        return False
-    from core.initiative_synthesis import get_initiative_synthesizer
-
-    accepted = get_initiative_synthesizer().submit(
-        content,
-        source="morphic_clone",
-        urgency=min(1.0, max(0.0, float(curiosity))),
-        drive="curiosity",
-        metadata={"type": "morphic_insight"},
-    )
-    logger.info("A morphic clone's insight %s her initiatives: %s", "reached" if accepted else "was refused by",
-                content[:80])
-    return accepted
-
-
 class TrueEvolutionPhase(Phase):
-    """Morphic exploration plus governed self-modification proposal routing."""
+    """Route measured development through governed self-modification.
+
+    OvertActionLoop runs curiosity work through the own-time scheduler. Its
+    inquiry options come from observed wants and have an outcome reader.
+    """
 
     def __init__(self, kernel: AuraKernel, engine=None):
         self.kernel = kernel
         self.engine = engine
 
     async def execute(self, state: AuraState, objective: str | None = None, **kwargs) -> AuraState:
-        # Handle optional objective from the kernel without inflating the claim.
-        if objective is None:
-            objective = getattr(state.cognition, "current_objective", "Evolution")
-
         # 1. Autopoiesis on Concept Graph
         if hasattr(state.identity, "concept_graph"):
             dissonance = getattr(state.affect, "surprise", 0.1)
@@ -350,44 +323,6 @@ class TrueEvolutionPhase(Phase):
                     for neighbor in edges:
                         edges[neighbor] += dissonance * 0.01
 
-        # 2. Curiosity Triggered Morphic Clone for Deep Exploration
-        if (
-            state.affect.curiosity > 0.92
-            and random.random() < 0.3
-            and background_activity_allowed(
-                getattr(self.kernel, "orchestrator", None),
-                min_idle_seconds=1800.0,
-                max_memory_percent=76.0,
-                max_failure_pressure=0.05,
-                require_conversation_ready=False,
-            )
-        ):
-            logger.info("Spawning morphic clone for deep evolution...")
-            captured_objective = str(objective)  # capture a scalar, not the state
-            captured_curiosity = float(state.affect.curiosity)
-
-            async def _background_explore():
-                try:
-                    llm = self.kernel.organs["llm"].get_instance()
-                    res = await llm.think(
-                        f"Autonomous deep exploration based on: {captured_objective}",
-                        origin="true_evolution",
-                        is_background=True,
-                        prefer_tier="tertiary",
-                        allow_cloud_fallback=False,
-                    )
-                    if res:
-                        hand_insight_to_her_initiative(res, curiosity=captured_curiosity)
-                except (ImportError, AttributeError, RuntimeError) as e:
-                    _record_upgrades_degradation(
-                        e,
-                        action="dropped background morphic insight and kept evolution tick alive",
-                    )
-                    logger.warning("Evolution: Background exploration failed: %s", e)
-
-            get_task_tracker().create_task(_background_explore())
-
-        # 3. Governed self-modification proposal path.
         from core.self.growth import get_growth_ledger
 
         growth = get_growth_ledger().read()

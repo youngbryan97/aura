@@ -9580,7 +9580,9 @@ needs her 27B free (her app down, or her app's own influence trials).
     Own-time sharing gives the voice the retained finding or reflection and its recorded outcome. It keeps
     the recorded source and uses one speech generation. Evidence gathering runs before the find is offered for sharing.
     The developmental growth phase publishes the reservoir's observed score. The governed evolution route requires
-    measured development above its threshold and the existing background admission.
+    measured development above its threshold and the existing background admission. The evolution phase no longer
+    submits model-written impulses. Own-time curiosity options come from the wants ledger and enter the ordinary
+    scheduler. The inquiry reader still needs independent question and answer grounding.
     The own-time scheduler counts newly observed progress from source-work receipts. Older prose-only entries and
     a terminal work state alone supply no progress measurement.
     Screen action deliberation submits the available acts and their predictive and observed evidence to the

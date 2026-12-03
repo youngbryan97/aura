@@ -55,17 +55,6 @@ def test_the_kernel_and_the_supervisor_reach_the_same_governor(quiet_host) -> No
     assert _the_governor() is substrate_governor.get_substrate_governor()
 
 
-def test_a_morphic_insight_becomes_one_of_her_impulses(monkeypatch) -> None:
-    import core.initiative_synthesis as synthesis
-    from core.kernel.upgrades_10x import hand_insight_to_her_initiative
-
-    monkeypatch.setattr(synthesis, "_synth_instance", None)
-    assert hand_insight_to_her_initiative(SimpleNamespace(content="Tides follow the moon."), curiosity=0.95)
-    (impulse,) = synthesis.get_initiative_synthesizer()._impulse_queue
-    assert (impulse.source, impulse.drive, impulse.urgency) == ("morphic_clone", "curiosity", pytest.approx(0.95))
-    assert not hand_insight_to_her_initiative("", curiosity=0.95)
-
-
 def test_watching_a_person_is_what_she_then_knows_about_them() -> None:
     who = "watch-test-person"
     for _ in range(3):

@@ -61,11 +61,14 @@ async def test_evolution_requires_a_measurement_and_preserves_background_admissi
     for _ in range(samples):
         growth.note(movement)
     state = AuraState()
-    state.affect.curiosity = 0.0
+    state.affect.curiosity = 1.0
     state.identity.evolution_score = score
     phase = TrueEvolutionPhase(SimpleNamespace(organs={}))
     phase._safe_self_modify = AsyncMock()
     monkeypatch.setattr("core.kernel.upgrades_10x.background_activity_allowed", lambda *_a, **_kw: allowed)
+    monkeypatch.setattr("core.kernel.upgrades_10x.get_task_tracker",
+                        lambda: pytest.fail("the evolution phase started separate background work"))
+    monkeypatch.setattr("random.random", lambda: 0.0)
 
     await phase.execute(state)
 
