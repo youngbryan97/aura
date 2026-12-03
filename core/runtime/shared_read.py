@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Hashable
+from copy import deepcopy
 from dataclasses import dataclass
 import logging
 import time
@@ -31,6 +32,7 @@ class SharedRead:
     The caller owns authorization and includes its full scope in the key.
     Only completed entries can be evicted. A timed-out or cancelled waiter
     cannot create replacement work while the original loader is running.
+    Each reader gets an isolated snapshot with the loader's observed roots.
     """
 
     def __init__(self, *, capacity: int=16, retention_s: float=30.0) -> None:
@@ -65,7 +67,7 @@ class SharedRead:
                 try:
                     # The initiator may leave and other callers may still use the result.
                     with observe_evidence(propagate=False) as reads:
-                        value = await loader()
+                        value = deepcopy(await loader())
                 except BaseException as exc:
                     entries.pop(key, None)
                     if isinstance(exc, Exception):
@@ -84,7 +86,7 @@ class SharedRead:
             task.add_done_callback(lambda done: None if done.cancelled() else done.exception())
             if task.done():
                 entry.task = None
-                value = task.result()
+                value = deepcopy(task.result())
                 note_evidence(entry.roots)
                 return value
         else:
@@ -94,5 +96,6 @@ class SharedRead:
             value = entry.value
         else:
             value = await asyncio.wait_for(asyncio.shield(pending), timeout=wait_s)
+        snapshot = deepcopy(value)
         note_evidence(entry.roots)
-        return value
+        return snapshot

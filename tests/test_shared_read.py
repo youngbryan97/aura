@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from core.runtime.evidence_ancestry import MODEL_ROOT, note_model_evidence, observe_evidence
+from core.runtime.evidence_ancestry import MODEL_ROOT, note_evidence, note_model_evidence, observe_evidence
 from core.runtime.shared_read import SharedRead
 from tests.clock_patch import patch_module_clock
 
@@ -84,6 +84,30 @@ async def test_shared_evidence_follows_only_delivered_values():
         assert initiating_trace.snapshot() == frozenset()
 
     assert await consume() == frozenset({MODEL_ROOT})
+
+
+@pytest.mark.asyncio
+async def test_shared_read_values_stay_bound_to_their_original_evidence():
+    reads = SharedRead()
+    source = {"rows": [{"value": "observed"}]}
+
+    async def load():
+        note_evidence(frozenset({"independent observation"}))
+        await asyncio.sleep(0)
+        return source
+
+    async def consume():
+        with observe_evidence(propagate=False) as trace:
+            value = await reads.read("record", load, wait_s=1)
+        return value, trace.snapshot()
+
+    (first, first_roots), (second, second_roots) = await asyncio.gather(consume(), consume())
+    first["rows"][0]["value"] = "consumer's interpretation"
+    source["rows"].clear()
+    third, third_roots = await consume()
+
+    assert second == third == {"rows": [{"value": "observed"}]}
+    assert first_roots == second_roots == third_roots == frozenset({"independent observation"})
 
 
 @pytest.mark.asyncio
