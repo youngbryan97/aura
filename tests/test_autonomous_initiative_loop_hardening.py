@@ -255,6 +255,7 @@ async def test_event_listener_survives_malformed_envelope_then_processes_next(mo
 @pytest.mark.asyncio
 async def test_mission_watcher_advances_bounded_ready_missions(monkeypatch):
     from core.planning.mission_state import MissionStatus
+    from core.planning.task_graph import TaskNode, TaskStatus
 
     class MissionState:
         def __init__(self) -> None:
@@ -264,7 +265,7 @@ async def test_mission_watcher_advances_bounded_ready_missions(monkeypatch):
                     mission_id=f"mission-{idx}",
                     objective=f"objective {idx}",
                     status=MissionStatus.ACTIVE,
-                    graph=SimpleNamespace(is_complete=False),
+                    graph=SimpleNamespace(nodes={}),
                 )
                 for idx in range(_MAX_MISSION_ADVANCES_PER_CYCLE + 2)
             ]
@@ -274,7 +275,7 @@ async def test_mission_watcher_advances_bounded_ready_missions(monkeypatch):
 
         async def advance_mission(self, mission_id):
             self.advanced.append(mission_id)
-            return SimpleNamespace(description="next step", action="open_app")
+            return TaskNode("next", "open_app", status=TaskStatus.SUCCEEDED)
 
     mission_state = MissionState()
     ServiceContainer.register_instance("mission_state", mission_state, required=False)

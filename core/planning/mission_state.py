@@ -1094,6 +1094,9 @@ class MissionState:
         if not mission.graph:
             return
 
+        previous_status = mission.status
+        previous_error = mission.error_summary
+        previous_completion = mission.completed_at
         if mission.graph.is_successful:
             mission.status = MissionStatus.COMPLETED
             mission.narration_log.append("✓ Mission completed successfully")
@@ -1103,7 +1106,14 @@ class MissionState:
             mission.narration_log.append(f"✗ Mission failed: {mission.error_summary[:100]}")
 
         mission.completed_at = time.time()
-        self._persist_mission(mission)
+        try:
+            self._persist_mission(mission)
+        except (sqlite3.Error, RuntimeError, OSError, TypeError, ValueError):
+            mission.status = previous_status
+            mission.error_summary = previous_error
+            mission.completed_at = previous_completion
+            mission.narration_log.pop()
+            raise
 
         # Log to LifeTrace
         event_type = "mission_complete" if mission.status == MissionStatus.COMPLETED else "mission_failed"

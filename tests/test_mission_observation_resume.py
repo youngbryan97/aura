@@ -70,7 +70,7 @@ async def test_real_file_verification_survives_restart_without_repeating_effect(
 
 
 @pytest.mark.asyncio
-async def test_measured_mismatch_still_reaches_recovery(state, tmp_path, monkeypatch):
+async def test_measured_mismatch_pauses_for_reconciliation(state, tmp_path, monkeypatch):
     target = tmp_path / "file.txt"
     node = TaskNode("write", "create_text_file", params={"path": str(target), "content": "actual"},
                     verification="file_has_content", verification_args={"path": str(target), "contains": "expected"})
@@ -79,10 +79,13 @@ async def test_measured_mismatch_still_reaches_recovery(state, tmp_path, monkeyp
     monkeypatch.setattr(ServiceContainer, "get", lambda name, default=None: verifier if name == "post_action_verifier" else default)
     state._try_recovery = AsyncMock(return_value=False)
     await state.advance_mission(mission.mission_id)
-    assert node.status == TaskStatus.FAILED
+    assert node.status is TaskStatus.AWAITING_RECONCILIATION
+    assert mission.status is MissionStatus.PAUSED
     assert node.verification_result["checked"] is True
     assert node.verification_result["outcome"] == "measured_mismatch"
-    state._try_recovery.assert_awaited_once()
+    assert await state.advance_mission(mission.mission_id) is None
+    assert target.read_text() == "actual"
+    state._try_recovery.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -274,3 +277,60 @@ def test_registered_observation_and_record_invariants():
     from core.planning.task_graph import _task_record_roundtrip
     _verification_observation()
     _task_record_roundtrip()
+
+
+@pytest.mark.asyncio
+async def test_watcher_verifies_once_and_retries_only_failed_mission_commit(state, tmp_path, monkeypatch):
+    from core.agency import proactive_agency
+    from core.autonomy.autonomous_initiative_loop import AutonomousInitiativeLoop
+
+    target = tmp_path / "verified.txt"
+    content = "independently read by the verifier"
+    node = TaskNode("write", "create_text_file", params={"path": str(target), "content": content},
+                    verification="file_has_content", verification_args={"path": str(target), "contains": content})
+    mission = install(state, node)
+    state._execute_node = AsyncMock(wraps=state._execute_node)
+    voice = SimpleNamespace(is_active=True, narrate_progress=AsyncMock())
+    services = {
+        "mission_state": state,
+        "post_action_verifier": SimpleNamespace(verify=AsyncMock(side_effect=RuntimeError("observer offline"))),
+        "voice_session": voice,
+    }
+    monkeypatch.setattr(ServiceContainer, "get", lambda name, default=None: services.get(name, default))
+    redirected = AsyncMock()
+    monkeypatch.setattr(proactive_agency, "get_proactive_agency",
+                        lambda: SimpleNamespace(enabled=True, pursue_goal=redirected))
+    watcher = AutonomousInitiativeLoop(orchestrator=SimpleNamespace())
+    feed = []
+    monkeypatch.setattr(watcher, "_emit_feed", lambda title, body, **_: feed.append((title, body)))
+
+    assert await watcher._advance_active_missions_once() == 1
+    assert target.read_text() == content
+    assert node.status is TaskStatus.AWAITING_VERIFICATION
+    assert feed[-1][1].endswith("(awaiting verification)")
+    voice.narrate_progress.assert_not_awaited()
+    assert await watcher._advance_active_missions_once() == 1
+    assert len(feed) == 1
+    redirected.assert_not_awaited()
+
+    persist = state._persist_mission
+
+    def fail_first_completion(mission):
+        if mission.status is MissionStatus.COMPLETED:
+            raise sqlite3.OperationalError("disk full")
+        persist(mission)
+
+    services["post_action_verifier"] = PostActionVerifier()
+    monkeypatch.setattr(state, "_persist_mission", fail_first_completion)
+    with pytest.raises(sqlite3.OperationalError, match="disk full"):
+        await watcher._advance_active_missions_once()
+    assert mission.status is MissionStatus.ACTIVE
+    assert node.status is TaskStatus.SUCCEEDED and mission.graph.is_complete
+
+    monkeypatch.setattr(state, "_persist_mission", persist)
+    assert await watcher._advance_active_missions_once() == 1
+    assert mission.status is MissionStatus.COMPLETED
+    assert feed[-1][1].endswith("(completed)")
+    assert await watcher._advance_active_missions_once() == 0
+    state._execute_node.assert_awaited_once()
+    redirected.assert_not_awaited()

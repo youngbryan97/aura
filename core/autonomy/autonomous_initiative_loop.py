@@ -522,6 +522,7 @@ class AutonomousInitiativeLoop(_StartsSomethingSocial):
             return 0
 
         from core.planning.mission_state import MissionStatus
+        from core.planning.task_graph import TaskStatus
 
         active = mission_state.list_active_missions()
         advanced = 0
@@ -529,57 +530,31 @@ class AutonomousInitiativeLoop(_StartsSomethingSocial):
         for mission in active:
             if advanced >= _MAX_MISSION_ADVANCES_PER_CYCLE:
                 break
-            if not (
-                mission.status == MissionStatus.ACTIVE
-                and mission.graph
-                and not mission.graph.is_complete
-            ):
+            if mission.status is not MissionStatus.ACTIVE or mission.graph is None:
                 continue
-
+            previous = {task_id: node.status for task_id, node in mission.graph.nodes.items()}
             node = await mission_state.advance_mission(mission.mission_id)
-            if not node:
+            if node is None:
+                # The last node is durable before the terminal mission commit.
+                if mission.status is not MissionStatus.ACTIVE:
+                    advanced += 1
+                    self._emit_feed("Mission Status", f"{mission.objective[:50]} ({mission.status.value})",
+                                    category="Mission")
                 continue
             advanced += 1
+            if previous.get(node.task_id) is node.status:
+                continue
             step_label = node.description or node.action
-            logger.info(
-                "[MissionWatcher] Advanced mission %s step: %s",
-                mission.mission_id, step_label,
-            )
             self._emit_feed(
-                "Mission Advance",
-                (
-                    f"Autonomously advanced mission '{mission.objective[:50]}' "
-                    f"step: {step_label}"
-                ),
+                "Mission Step",
+                f"{mission.objective[:50]} · {step_label} ({node.status.value.replace('_', ' ')})",
                 category="Mission",
             )
-            if voice_session and voice_session.is_active:
+            verification = node.verification_result or {}
+            if (node.status is TaskStatus.SUCCEEDED and node.receipt_id
+                    and verification.get("conclusive_success") is True
+                    and voice_session and voice_session.is_active):
                 await voice_session.narrate_progress(step_label)
-
-            # Proactive execution arm: drive this mission step through the full capability
-            # stack (fluid/parallel execution under the timing gate). CRITICAL: this is
-            # FIRE-AND-FORGET with a hard timeout — never awaited inline, so background
-            # deliberation (model inference) can never stall the watcher cycle or the event
-            # loop. The single-flight guard in ProactiveAgency stops tasks piling up.
-            try:
-                from core.agency.proactive_agency import get_proactive_agency
-
-                pa = get_proactive_agency()
-                node_goal = (node.action or node.description or "") if pa.enabled else ""
-                if node_goal:
-                    async def _pursue_bg(goal: str = node_goal, agency=pa) -> None:
-                        try:
-                            await asyncio.wait_for(agency.pursue_goal(goal), timeout=90.0)
-                        except (TimeoutError, *_INITIATIVE_RECOVERABLE_ERRORS) as bg_exc:
-                            _record_initiative_degradation(
-                                bg_exc, action="bounded background proactive pursuit ended"
-                            )
-
-                    task_tracker.create_task(_pursue_bg(), name="proactive-mission-pursuit")
-            except _INITIATIVE_RECOVERABLE_ERRORS as exc:
-                _record_initiative_degradation(
-                    exc, action="continued after scheduling proactive pursuit on a mission step"
-                )
         return advanced
 
 
