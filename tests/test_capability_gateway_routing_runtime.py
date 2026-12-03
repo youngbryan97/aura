@@ -89,6 +89,15 @@ class FakeSubprocessGateway:
         self.returncode = returncode
         self.calls: list[dict[str, object]] = []
 
+    async def run_async(self, argv, **kwargs):
+        from subprocess import CompletedProcess
+
+        self.calls.append({"argv": list(argv), **kwargs})
+        process = CompletedProcess(argv, self.returncode, self.stdout.decode("utf-8"), "")
+        if kwargs.get("check"):
+            process.check_returncode()
+        return process
+
     async def spawn_async(self, argv, **kwargs):
         self.calls.append({"argv": list(argv), **kwargs})
         return FakeProcess(stdout=self.stdout, returncode=self.returncode)
@@ -356,6 +365,57 @@ async def test_clipboard_set_uses_subprocess_gateway(monkeypatch) -> None:
     assert gateway.calls[0]["read_only"] is True
     assert gateway.calls[1]["argv"] == ["pbcopy"]
     assert gateway.calls[1]["source"] == "clipboard_manager.set"
+
+
+@pytest.mark.asyncio
+async def test_clipboard_distinguishes_empty_from_read_failure_and_can_undo(monkeypatch):
+    from subprocess import CalledProcessError, CompletedProcess
+    from core.capabilities import clipboard_manager as module
+
+    manager = ClipboardManager()
+    assert manager.observe_health().score is None
+    current = ""
+    read_fails = True
+    write_fails = False
+
+    class Gateway:
+        async def run_async(self, argv, **kwargs):
+            nonlocal current
+            assert kwargs["check"] is True
+            if argv == ["pbpaste"]:
+                if read_fails:
+                    raise CalledProcessError(1, argv, output="private clipboard bytes")
+                return CompletedProcess(argv, 0, current, "")
+            if write_fails:
+                raise CalledProcessError(1, argv)
+            current = kwargs["input"]
+            return CompletedProcess(argv, 0, "", "")
+
+    gateway = Gateway()
+    monkeypatch.setattr(module, "get_subprocess_gateway", lambda: gateway)
+    errors = []
+    monkeypatch.setattr(module, "record_degradation", lambda _operation, error: errors.append(str(error)))
+    assert await manager.get() is None
+    assert manager.observe_health().score == 0
+    assert errors == ["CalledProcessError"]
+
+    read_fails = False
+    assert await manager.get() == ""
+    assert manager.observe_health().score == 1
+    assert await manager.set("own text")
+    assert manager.get_status()["history_size"] == 1
+    current = "someone else's text"
+    assert not await manager.restore_previous()
+    assert current == "someone else's text"
+
+    current = "own text"
+    write_fails = True
+    assert not await manager.restore_previous()
+    assert manager.get_status()["history_size"] == 1
+    write_fails = False
+    assert await manager.restore_previous()
+    assert current == ""
+    assert manager.get_status()["history_size"] == 0
 
 
 @pytest.mark.asyncio

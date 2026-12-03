@@ -953,14 +953,13 @@ class OSAutomationCompilerSkill(BaseSkill):  # type: ignore[misc]
             try:
                 from core.capabilities.clipboard_manager import get_clipboard_manager
 
-                clip_text = str(
-                    await asyncio.wait_for(
-                        get_clipboard_manager().get(),
-                        timeout=_SNAPSHOT_SECONDARY_PROBE_TIMEOUT_S,
-                    )
-                    or ""
+                clip_text = await asyncio.wait_for(
+                    get_clipboard_manager().get(), timeout=_SNAPSHOT_SECONDARY_PROBE_TIMEOUT_S,
                 )
-                values["clipboard_excerpt"] = clip_text[:1200]
+                if clip_text is None:
+                    errors.append("clipboard_snapshot_unavailable")
+                else:
+                    values["clipboard_excerpt"] = clip_text[:1200]
             except TimeoutError:
                 errors.append("clipboard_snapshot_timeout")
             except _OS_AUTOMATION_ERRORS as exc:

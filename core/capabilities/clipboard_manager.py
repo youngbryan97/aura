@@ -6,9 +6,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import subprocess
 from collections import deque
 from typing import Any, Deque, Dict, Optional
 
+from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import record_degradation
 from core.runtime.service_registry import register_runtime_service
 from core.runtime.subprocess_gateway import get_subprocess_gateway
@@ -20,8 +22,10 @@ class ClipboardManager:
     """Clipboard operations with history and undo."""
 
     def __init__(self, max_history: int = 20) -> None:
-        self._history: Deque[str] = deque(maxlen=max_history)
+        self._history: Deque[tuple[str, str]] = deque(maxlen=max_history)
         self._started = False
+        self._mutation_lane = asyncio.Lock()
+        self._health = ComponentHealth(None, "no clipboard operation has been observed")
 
     async def start(self) -> None:
         if self._started:
@@ -30,74 +34,89 @@ class ClipboardManager:
         self._started = True
         logger.info("ClipboardManager ONLINE")
 
-    async def get(self) -> str:
-        """Get current clipboard content."""
+    async def get(self) -> str | None:
+        """Read text, preserving the difference between empty and unavailable."""
         try:
-            proc = await get_subprocess_gateway().spawn_async(
-                ["pbpaste"],
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                read_only=True,
-                source="clipboard_manager.get",
-                accelerator_capability="none",
+            result = await get_subprocess_gateway().run_async(
+                ["pbpaste"], read_only=True, check=True, timeout=2.0,
+                source="clipboard_manager.get", accelerator_capability="none",
             )
-            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=2.0)
-            return stdout.decode("utf-8", errors="replace") if stdout else ""
-        except (OSError, asyncio.TimeoutError, RuntimeError) as exc:
-            record_degradation("clipboard.get", exc)
-            return ""
+        except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
+            self._observe_failure("read", exc)
+            return None
+        self._health = ComponentHealth(1.0, "clipboard text read completed").at_sample()
+        return result.stdout
+
+    async def _write(self, text: str) -> bool:
+        try:
+            await get_subprocess_gateway().run_async(
+                ["pbcopy"], input=text, check=True, timeout=2.0,
+                source="clipboard_manager.set", accelerator_capability="none",
+            )
+        except (OSError, subprocess.SubprocessError, RuntimeError, UnicodeError) as exc:
+            self._observe_failure("write", exc)
+            return False
+        self._health = ComponentHealth(1.0, "clipboard text write completed").at_sample()
+        return True
 
     async def set(self, text: str) -> bool:
-        """Set clipboard content, saving current for undo."""
-        try:
-            # Save current to history
-            current = await self.get()
-            if current:
-                self._history.append(current)
+        """Set clipboard content and remember the previous observed value."""
+        async with self._mutation_lane:
+            return await self._set(text)
 
-            proc = await get_subprocess_gateway().spawn_async(
-                ["pbcopy"],
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                source="clipboard_manager.set",
-                accelerator_capability="none",
-            )
-            await asyncio.wait_for(
-                proc.communicate(input=text.encode("utf-8")),
-                timeout=2.0,
-            )
-            return proc.returncode == 0
-        except (OSError, asyncio.TimeoutError, RuntimeError) as e:
-            record_degradation("clipboard.set", e)
+    async def _set(self, text: str) -> bool:
+        previous = await self.get()
+        if not await self._write(text):
             return False
+        if previous is not None and previous != text:
+            self._history.append((previous, text))
+        return True
 
     async def paste(self) -> bool:
-        """Simulate Cmd+V paste."""
+        """Deliver the host's paste keystroke."""
+        async with self._mutation_lane:
+            return await self._paste()
+
+    async def _paste(self) -> bool:
         try:
             from core.capabilities.host_automation import AppleScriptRunner
+
             receipt = await AppleScriptRunner.run(
                 'tell application "System Events" to keystroke "v" using command down',
                 timeout=3.0,
             )
-            return receipt.success
         except (ImportError, RuntimeError) as exc:
-            record_degradation("clipboard.paste", exc)
+            self._observe_failure("paste", exc)
             return False
+        self._health = (
+            ComponentHealth(1.0, "clipboard paste shortcut was accepted")
+            if receipt.success else ComponentHealth(0.0, "clipboard paste shortcut failed")
+        ).at_sample()
+        return receipt.success
 
     async def set_and_paste(self, text: str) -> bool:
-        """Set clipboard and immediately paste."""
-        if not await self.set(text):
-            return False
-        await asyncio.sleep(0.1)
-        return await self.paste()
+        async with self._mutation_lane:
+            return await self._set(text) and await self._paste()
 
     async def restore_previous(self) -> bool:
-        """Restore the previous clipboard content."""
-        if not self._history:
-            return False
-        previous = self._history.pop()
-        return await self.set(previous)
+        """Undo our latest write while its observed value is still present."""
+        async with self._mutation_lane:
+            if not self._history:
+                return False
+            previous, written = self._history[-1]
+            current = await self.get()
+            if current != written or not await self._write(previous):
+                return False
+            self._history.pop()
+            return True
+
+    def _observe_failure(self, operation: str, error: BaseException) -> None:
+        self._health = ComponentHealth(0.0, f"clipboard {operation} failed: {type(error).__name__}").at_sample()
+        # The gateway's exception can carry captured clipboard contents.
+        record_degradation(f"clipboard.{operation}", RuntimeError(type(error).__name__))
+
+    def observe_health(self) -> ComponentHealth:
+        return self._health
 
     def get_status(self) -> Dict[str, Any]:
         return {

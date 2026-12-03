@@ -116,3 +116,14 @@ def test_a_failing_read_yields_no_block(monkeypatch) -> None:
     )
 
     assert asyncio.run(clipboard_block("what's on my clipboard?")) == ""
+
+
+def test_an_unmeasured_clipboard_is_not_claimed_empty(monkeypatch) -> None:
+    class _Manager:
+        async def get(self):
+            return None
+
+    monkeypatch.setattr(
+        "core.capabilities.clipboard_manager.get_clipboard_manager", lambda: _Manager()
+    )
+    assert asyncio.run(clipboard_block("what's on my clipboard?")) == ""

@@ -75,8 +75,10 @@ async def clipboard_block(user_prompt: Any, *, timeout_s: float = 2.5) -> str:
         )
     except (ImportError, AttributeError, OSError, RuntimeError, TimeoutError):
         return ""
-    text = str(content or "")
-    if not text.strip():
+    if content is None:
+        return ""
+    text = content
+    if not text:
         return f"{CLIPBOARD_HEADER}\nThe clipboard is empty."
     truncated = len(text) > CLIPBOARD_CHAR_BUDGET
     body = text[:CLIPBOARD_CHAR_BUDGET]
