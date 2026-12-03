@@ -12,6 +12,7 @@ from core.cognition.procedure import (
     ProceduralValue,
     ProcedureRegistry,
     Signature,
+    compose,
 )
 from core.cognition.procedure_execution import BackendResult
 from core.cognition.procedure_planning import execute_procedure_plan, plan_procedure
@@ -49,6 +50,38 @@ def test_constant_goal_rejects_a_more_valuable_opposite_effect():
     enable = _register(registry, "enable", writes=(Effect("enabled", "boolean", True),))
     plan = _plan(registry, {"enabled": False}, (Precondition("enabled", "boolean", True),))
     assert plan.procedure_ids == (enable.procedure_id,)
+
+
+def test_concrete_output_type_refines_the_composition_port():
+    registry = ProcedureRegistry()
+    measure = _register(registry, "measure", writes=(Effect("value", "number", 2),))
+    count = _register(registry, "count", reads=(Precondition("value", "integer"),),
+        writes=(Effect("answer", "integer"),), backend=Backend.RLC)
+    plan = _plan(registry, {}, (Precondition("answer", "integer", 3),))
+    assert plan.procedure_ids == (measure.procedure_id, count.procedure_id)
+    assert count.signature.follows(measure.signature)
+    result = execute_procedure_plan(registry, plan, {}, backends={
+        Backend.TOOL: lambda p, s, c: BackendResult({"value": 2}),
+        Backend.RLC: lambda p, s, c: BackendResult({"answer": s["value"] + 1}),
+    })
+    assert result.completed
+
+
+def test_nested_typed_constants_cannot_authorize_each_other():
+    registry = ProcedureRegistry()
+    measure = _register(registry, "measure", writes=(Effect("value", "mapping", {"ready": 1}),))
+    consume = _register(registry, "consume", reads=(Precondition("value", "mapping", {"ready": True}),),
+        writes=(Effect("answer", "integer"),), backend=Backend.RLC)
+    requirement = Precondition("answer", "integer")
+    assert not _plan(registry, {}, (requirement,)).found
+    assert not consume.signature.follows(measure.signature)
+    with pytest.raises(ValueError, match="cannot meet"):
+        compose(registry, (measure, consume))
+    plan = _plan(registry, {}, (Precondition("value", "mapping"),))
+    run = execute_procedure_plan(registry, plan, {}, backends={
+        Backend.TOOL: lambda p, s, c: BackendResult({"value": {"ready": True}}),
+    })
+    assert not run.completed and not run.requirements_met
 
 
 def test_computed_output_is_not_a_prediction_of_its_exact_value():

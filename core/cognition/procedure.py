@@ -140,6 +140,21 @@ def _kinds_compose(produced: str, required: str) -> bool:
     )
 
 
+def _same_constant(actual: Any, expected: Any) -> bool:
+    """Exact equality for declared values, including values inside containers."""
+    if type(actual) is not type(expected):
+        return False
+    if isinstance(expected, (tuple, list)):
+        return len(actual) == len(expected) and all(
+            _same_constant(value, target) for value, target in zip(actual, expected, strict=True)
+        )
+    if isinstance(expected, Mapping):
+        return actual.keys() == expected.keys() and all(
+            _same_constant(actual[key], target) for key, target in expected.items()
+        )
+    return actual == expected
+
+
 class Backend(StrEnum):
     """Which learner made this, and therefore what executes it."""
 
@@ -185,7 +200,7 @@ class Precondition:
         if not present:
             return False
         return _kind_accepts_value(self.kind, value) and (
-            self.equals is None or value == self.equals
+            self.equals is None or _same_constant(value, self.equals)
         )
 
 
@@ -201,6 +216,21 @@ class Effect:
         out = dict(state)
         out[self.key] = True if self.value is None else self.value
         return out
+
+
+def _effect_may_meet(effect: Effect, requirement: Precondition) -> bool:
+    if effect.key != requirement.key:
+        return False
+    if effect.value is not None:
+        return _kind_accepts_value(effect.kind, effect.value) and requirement.satisfied_by(
+            {effect.key: effect.value},
+        )
+    # A computed output can carry an equality obligation, to be checked when observed.
+    return (
+        not requirement.negated
+        and _kinds_compose(effect.kind, requirement.kind)
+        and (requirement.equals is None or _kind_accepts_value(effect.kind, requirement.equals))
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -232,11 +262,11 @@ class Signature:
 
     def follows(self, other: Signature) -> bool:
         """Whether this can run after ``other`` — its effects meet these needs."""
-        produced = {effect.key: effect.kind for effect in other.effects}
+        produced = {effect.key: effect for effect in other.effects}
         return (
             any(
                 precondition.key in produced
-                and _kinds_compose(produced[precondition.key], precondition.kind)
+                and _effect_may_meet(produced[precondition.key], precondition)
                 for precondition in self.preconditions
             )
             or not self.preconditions
@@ -976,7 +1006,7 @@ def compose(
     """
     if not parts:
         raise ValueError("nothing to compose")
-    produced: dict[str, str] = {}
+    produced: dict[str, Effect] = {}
     preconditions: list[Precondition] = []
     effects: list[Effect] = []
     p_success = 1.0
@@ -988,14 +1018,14 @@ def compose(
         for precondition in part.signature.preconditions:
             if precondition.key not in produced:
                 preconditions.append(precondition)
-            elif not _kinds_compose(produced[precondition.key], precondition.kind):
+            elif not _effect_may_meet(produced[precondition.key], precondition):
                 raise ValueError(
                     f"procedure composition writes {precondition.key!r} as "
-                    f"{produced[precondition.key]!r} before it is read as "
-                    f"{precondition.kind!r}"
+                    f"{produced[precondition.key].kind!r} before it is read as "
+                    f"{precondition.kind!r}: the write cannot meet the input requirement"
                 )
         for effect in part.signature.effects:
-            produced[effect.key] = effect.kind
+            produced[effect.key] = effect
             effects = [e for e in effects if e.key != effect.key] + [effect]
         p_success *= part.value.p_success
         total_value += part.value.value_when_it_works

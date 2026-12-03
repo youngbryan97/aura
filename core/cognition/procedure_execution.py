@@ -21,6 +21,7 @@ from core.cognition.procedure import (
     Procedure,
     ProcedureRegistry,
     _kind_accepts_value,
+    _same_constant,
 )
 from core.cognition.tool_plan import Execution, Executor, Op, Plan, PlanFailed, Step
 from core.cognition.procedure_trace import ObservedProcedureInputs, ProcedureTrace
@@ -115,7 +116,7 @@ def _check_effects(procedure: Procedure, outputs: Mapping[str, Any]) -> None:
         actual = outputs[effect.key]
         if not _kind_accepts_value(effect.kind, actual):
             raise PlanFailed(f"{procedure.procedure_id}: wrong output type for {effect.key!r}")
-        if effect.value is not None and actual != effect.value:
+        if effect.value is not None and not _same_constant(actual, effect.value):
             raise PlanFailed(f"{procedure.procedure_id}: wrong output value for {effect.key!r}")
 
 

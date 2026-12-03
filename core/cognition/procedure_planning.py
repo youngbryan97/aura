@@ -19,8 +19,7 @@ from core.cognition.procedure import (
     Precondition,
     Procedure,
     ProcedureRegistry,
-    _kind_accepts_value,
-    _kinds_compose,
+    _effect_may_meet,
     compose,
     validate_structural_declaration,
 )
@@ -89,21 +88,6 @@ def _constant_identity(value: Any) -> Any:
 
 def _canonical(requirements: Sequence[Precondition]) -> tuple[tuple[str, Precondition], ...]:
     return tuple(sorted({_requirement_key(item): item for item in requirements}.items()))
-
-
-def _effect_may_meet(effect: Effect, requirement: Precondition) -> bool:
-    if effect.key != requirement.key:
-        return False
-    if effect.value is not None:
-        return _kind_accepts_value(effect.kind, effect.value) and requirement.satisfied_by(
-            {effect.key: effect.value},
-        )
-    # Search may propose a computed value. Only execution can discharge equality.
-    return (
-        not requirement.negated
-        and _kinds_compose(effect.kind, requirement.kind)
-        and (requirement.equals is None or _kind_accepts_value(effect.kind, requirement.equals))
-    )
 
 
 def _regress(
