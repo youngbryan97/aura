@@ -5317,6 +5317,7 @@ from .chat_own_source import (
 from .chat_refusals import (
     _a_proof_that_says_the_answer_is_unfinished,  # noqa: F401
     _anything_better_than_giving_up,
+    _can_deliver_with_missing_bookkeeping,
     _fail_closed_on_an_unproven_full_mind_contract,
     _fail_closed_on_an_unproven_output_contract,
     _in_plain_words,  # noqa: F401
@@ -11122,6 +11123,19 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             response_confidence = "bounded"
             _final_status = grounded_path
             reply_source = grounded_path
+            final_live_turn_contract = _live_turn_contract(
+                lane_status=lane_status,
+                response_confidence=response_confidence,
+                status=_final_status,
+                reply_source=reply_source,
+            )
+            _full_mind_unproven = False
+        if (_full_mind_unproven and not is_benchmark
+                and _can_deliver_with_missing_bookkeeping(_final_reply, final_live_turn_contract)):
+            # Use the same transcript and output-custody path as every completed reply.
+            # Changing the certificate does not change the reply or its measured origin.
+            response_confidence = "bounded"
+            _final_status = "full_mind_contract_unproven_served"
             final_live_turn_contract = _live_turn_contract(
                 lane_status=lane_status,
                 response_confidence=response_confidence,

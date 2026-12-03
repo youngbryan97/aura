@@ -77,20 +77,14 @@ def test_no_missing_proof_at_all_is_not_a_reason_to_serve() -> None:
 
 
 def test_the_route_consults_it_before_replacing_the_reply() -> None:
-    """The unfinished-answer check runs before the reply is replaced.
-
-    Read out of `interface/routes/chat.py` by two markers. The gate moved to
-    `chat_refusals`, so the first `index` raised ValueError rather than
-    failing an assertion — the ordering it holds was never checked again.
-    The function is the unit, and `in_order` has no opinion about distance.
-    """
-    from interface.routes import chat_refusals
+    """An authored reply enters the normal transcript and output receipt path."""
+    from interface.routes import chat
     from tests.source_contract import function_containing, in_order
 
-    _name, body = function_containing(
-        chat_refusals, "def _fail_closed_on_an_unproven_full_mind_contract("
-    )
-    in_order(body, "_a_proof_that_says_the_answer_is_unfinished", "failing ")
+    _name, body = function_containing(chat, "and _can_deliver_with_missing_bookkeeping(")
+    in_order(body, "_can_deliver_with_missing_bookkeeping",
+             "_fail_closed_on_an_unproven_full_mind_contract",
+             "_complete_logged_exchange", "await _api_chat_turn_part_12")
 
 
 @pytest.mark.parametrize("gate", ["full_mind", "output_form"])
@@ -131,16 +125,14 @@ def test_a_withheld_draft_keeps_current_turn_evidence_in_the_runtime_notice(monk
 
 
 @pytest.mark.parametrize("authored", [True, False])
-def test_missing_bookkeeping_cannot_confer_authorship(monkeypatch, authored):
-    from interface.routes import chat_no_reply, chat_refusals
+def test_missing_bookkeeping_cannot_confer_authorship(authored):
+    from interface.routes.chat_refusals import _can_deliver_with_missing_bookkeeping
 
-    monkeypatch.setattr(chat_no_reply, "what_the_runtime_held", lambda *_a, **_k: "")
     draft = "Here is what I worked out."
-    response, _ = chat_refusals._fail_closed_on_an_unproven_full_mind_contract(
-        _final_reply=draft, _full_mind_unproven=True,
-        _live_turn_contract=lambda **fields: fields, _live_turn_trace={},
-        final_live_turn_contract={"engine_authored_the_text": authored,
-                                  "full_mind_missing_proofs": ["architecture_context_unbound"]},
-        is_benchmark=False, lane_status={}, semantic_message="What did you work out?", session_id="s",
-    )
-    assert json.loads(response.body)["response"] == (draft if authored else "")
+    contract = {"engine_authored_the_text": authored,
+                "full_mind_missing_proofs": ["architecture_context_unbound"]}
+    assert _can_deliver_with_missing_bookkeeping(draft, contract) is authored
+    assert not _can_deliver_with_missing_bookkeeping(
+        draft, {**contract, "authorship_replacement_applied": True})
+    assert not _can_deliver_with_missing_bookkeeping(
+        draft, {**contract, "full_mind_missing_proofs": ["authored_answer_incomplete:generation_cut_off"]})

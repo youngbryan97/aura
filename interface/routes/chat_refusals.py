@@ -378,6 +378,18 @@ def _a_proof_that_says_the_answer_is_unfinished(missing: tuple[str, ...]) -> boo
     return bool(not missing)
 
 
+def _can_deliver_with_missing_bookkeeping(reply: str, contract: dict[str, Any]) -> bool:
+    """An authored reply can leave through ordinary delivery with reduced confidence."""
+    return bool(
+        reply.strip()
+        and contract.get("engine_authored_the_text") is True
+        and not contract.get("authorship_replacement_applied")
+        and not _a_proof_that_says_the_answer_is_unfinished(
+            tuple(map(str, contract.get("full_mind_missing_proofs") or ()))
+        )
+    )
+
+
 def _fail_closed_on_an_unproven_full_mind_contract(
     *,
     _final_reply: Any,
@@ -408,47 +420,6 @@ def _fail_closed_on_an_unproven_full_mind_contract(
             candidate = final_live_turn_contract
             missing = tuple(map(str, candidate.get("full_mind_missing_proofs") or ()))
             written = str(_final_reply or "").strip()
-            if (written and candidate.get("engine_authored_the_text") is True
-                    and not _a_proof_that_says_the_answer_is_unfinished(missing)):
-                # Missing bookkeeping is not evidence the answer is wrong.
-                #
-                # `chat_turn_contract` already separates the proofs that say the
-                # TEXT is unfinished — cut off mid-clause, semantically short —
-                # from the ones that say a receipt was never bound. Only the
-                # first kind is a reason to withhold what she wrote. LIVE
-                # 2026-09-07: an on-topic, high-confidence, 175-character answer
-                # to "what was the first thing I said" was replaced by "I
-                # couldn't get my full attention onto that one" under
-                # `retry_exhausted`, which is a fact about the retry counter.
-                logger.warning(
-                    "Full-mind contract unproven on bookkeeping alone "
-                    "(missing=%s); serving the answer she wrote, disclosed as "
-                    "bounded rather than replaced.",
-                    ",".join(missing) or "unrecorded",
-                )
-                _live_turn_trace.update(
-                    {
-                        "cognitive_engine_reply_accepted": True,
-                        "response_path": "full_mind_contract_unproven_served",
-                    }
-                )
-                final_live_turn_contract = _live_turn_contract(
-                    lane_status=lane_status,
-                    response_confidence="bounded",
-                    status="full_mind_contract_unproven_served",
-                    reply_source="full_mind_contract_unproven_served",
-                )
-                return JSONResponse(
-                    {
-                        "response": written,
-                        "status": "full_mind_contract_unproven_served",
-                        "reason": "full_mind_contract_unproven_on_bookkeeping",
-                        "conversation_lane": lane_status,
-                        "response_confidence": "bounded",
-                        "live_turn_contract": final_live_turn_contract,
-                    },
-                    status_code=503 if is_benchmark else 200,
-                )
             logger.warning(
                 "Required desktop full-mind contract was not proven; failing "
                 "closed instead of serving partial/raw speech (path=%s, missing=%s).",
