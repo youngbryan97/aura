@@ -64,7 +64,7 @@ from core.language.what_she_is_asked_to_do import (
     the_verbs_asked_of_her,
 )
 from core.language.words_of_the_language import is_a_word
-from core.runtime.argument_types import ArgumentType
+from core.runtime.argument_types import ArgumentType, OperationField
 from core.runtime.evidence_ancestry import MODEL_ROOT, UNKNOWN_ROOT
 
 __all__ = ["AHEAD", "FITS", "FITS_HER_WORDS", "Held", "Inputs", "ReferenceFrame", "ReferenceObservation",
@@ -843,6 +843,11 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
 
     still_open = {name: why.get(name, "nothing she was told or has found is it")
                   for name, info in fields.items() if info.is_required() and name not in given and name not in hers}
+    for name, info in fields.items():
+        if name in given or name in hers:
+            continue
+        if any(isinstance(rule, OperationField) and given.get(rule.selector) in rule.required for rule in info.metadata):
+            still_open[name] = why.get(name, "the selected operation requires this input")
     still_open.update((name, why[name]) for name in unresolved_references)
     return Inputs(given, came_from, tuple(name for name in fields if name in hers and name not in given), still_open,
                   to_find_out, unresolved_references)
@@ -899,6 +904,15 @@ def _served_by(fields: Mapping[str, Any], info: Any, given: Iterable[str]) -> se
     """Which of a set every input that was given serves, by what the form says each input is for: "content for write,
     append, or patch actions" serves those three. An input that names none of them serves them all."""
     serves = set(_what_each_does(info, _set_of(info.annotation)))
+    rules = {
+        name: rule for name, field in fields.items() for rule in field.metadata
+        if isinstance(rule, OperationField) and fields.get(rule.selector) is info
+    }
+    if rules:
+        for name in given:
+            if name in rules:
+                serves &= {value.casefold().replace("_", " ") for value in rules[name].active}
+        return serves
     for name in given:
         said_of = str(fields[name].description or "").casefold().replace("_", " ")
         named = {one for one in serves if re.search(rf"(?<!\w){re.escape(one)}(?!\w)", said_of)}

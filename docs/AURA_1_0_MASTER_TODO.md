@@ -9620,6 +9620,10 @@ needs her 27B free (her app down, or her app's own influence trials).
     The offline operation solver uses the existing G03 context binder under each supplied operation's argument
     contract. It retains the nearest alternative within or across operations and distinguishes an inactive field
     from an unresolved field. File, calendar and instrument controls supplied grounded evidence to exercise it.
+    File and HTTP input schemas declare which arguments each operation uses. The offline binder reads those
+    declarations. The file skill checks the same required inputs before opening any path.
+    The option solver checks grounded requirements, prohibitions and preservation against the procedure forecast.
+    A missing or computed effect leaves a constraint open unless the forecast establishes its exact state.
     The language-to-effect representation and independently authored qualification cases still need to be connected.
     The repeated 52-case CPU replay found exact typed candidates for 66 of 72 scored argument fields. The binder placed
     45 of the 72 exactly and selected 7 of 17 enumerated fields exactly. Seven inexact requests reported no gap.

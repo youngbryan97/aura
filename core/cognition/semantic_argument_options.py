@@ -43,19 +43,7 @@ from core.learning.semantic_program_floor import (
 )
 from core.learning.semantic_program_ir import SemanticProgramIR, SemanticValue
 from core.learning.semantic_public_inputs import semantic_public_token_inputs
-
-
-@dataclass(frozen=True, slots=True)
-class OptionArguments:
-    required: frozenset[str] = frozenset()
-    inactive: frozenset[str] = frozenset()
-
-    def __post_init__(self) -> None:
-        required, inactive = frozenset(self.required), frozenset(self.inactive)
-        if required & inactive:
-            raise ValueError("an option cannot require and deactivate the same argument")
-        object.__setattr__(self, "required", required)
-        object.__setattr__(self, "inactive", inactive)
+from core.runtime.argument_types import OptionArguments
 
 
 @dataclass(frozen=True, slots=True)
@@ -220,7 +208,7 @@ def bind_argument_options(
         raise ValueError("the request requires an unknown argument role")
     sources = {item.key: item for item in context.referents}
     if (contracts.keys() - sources.keys()
-            or any((option.required | option.inactive) - argument_names for option in contracts.values())):
+            or any((option.required | option.inactive | option.optional) - argument_names for option in contracts.values())):
         raise ValueError("option contract references an unknown operation or argument")
 
     deadline = time.monotonic() + time_limit_s
@@ -271,7 +259,7 @@ def bind_argument_options(
     tolerance = 1e-7 * (1.0 + abs(best.energy))
     if best.status == "ambiguous" or (gap is not None and gap <= minimum_margin + tolerance):
         status = "ambiguous"
-    elif any(source is None and role not in option.inactive for role, source in best.bindings):
+    elif any(source is None and role not in (option.inactive | option.optional) for role, source in best.bindings):
         status = "partial"
     else:
         status = "bound"

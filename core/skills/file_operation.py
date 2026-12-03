@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 
 from core.governance.action_domain import ActionDomain
 from core.runtime.action_executor import ActionExecutor
-from core.runtime.argument_types import ArgumentType, FilesystemPath
+from core.runtime.argument_types import ArgumentType, FilesystemPath, OperationField, operation_argument_contracts
 from core.runtime.errors import record_degradation
 from core.skills.base_skill import BaseSkill
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
@@ -23,6 +23,10 @@ logger = logging.getLogger(__name__)
 FILE_ACTIONS: tuple[str, ...] = (
     "read", "list", "exists", "write", "append", "patch", "move", "copy", "delete",
 )
+
+_DESTINATION_ACTIONS = frozenset({"move", "copy"})
+_RANGE_ACTIONS = frozenset({"read", "patch"})
+_PATCH = frozenset({"patch"})
 
 
 class FileOpInput(BaseModel):
@@ -44,10 +48,15 @@ class FileOpInput(BaseModel):
         "Removes a file or folder.",
     ]})
     path: FilesystemPath = Field(..., description="Target file or directory path.")
-    content: Optional[str] = Field(None, description="Content for write, append, or patch actions.")
-    destination: Annotated[str | None, ArgumentType.FILESYSTEM_PATH] = Field(None, description="Destination path for move or copy actions.")
-    start_line: Optional[int] = Field(None, description="Starting line number for 'read' and 'patch' actions (inclusive, 1-indexed). For 'read', bounds the lines returned.")
-    end_line: Optional[int] = Field(None, description="Ending line number for 'read' and 'patch' actions (inclusive, 1-indexed). For 'read', bounds the lines returned.")
+    content: Annotated[Optional[str], OperationField("action", frozenset({"write", "append", "patch"}), _PATCH)] = Field(
+        None, description="Content for write, append, or patch actions.")
+    destination: Annotated[
+        str | None, ArgumentType.FILESYSTEM_PATH, OperationField("action", _DESTINATION_ACTIONS, _DESTINATION_ACTIONS),
+    ] = Field(None, description="Destination path for move or copy actions.")
+    start_line: Annotated[Optional[int], OperationField("action", _RANGE_ACTIONS, _PATCH)] = Field(
+        None, description="Starting line number for 'read' and 'patch' actions (inclusive, 1-indexed). For 'read', bounds the lines returned.")
+    end_line: Annotated[Optional[int], OperationField("action", _RANGE_ACTIONS, _PATCH)] = Field(
+        None, description="Ending line number for 'read' and 'patch' actions (inclusive, 1-indexed). For 'read', bounds the lines returned.")
 
 #: Actions that observe and change nothing.
 _READING_ACTIONS = frozenset({"read", "list", "exists", "stat", "head", "tail"})
@@ -235,6 +244,13 @@ class FileOperationSkill(BaseSkill):
 
         if not action:
             return {"ok": False, "error": "Missing 'action' parameter (read, write, list, exists, delete, append, move, copy, patch)"}
+        contract = operation_argument_contracts(FileOpInput, "action").get(action)
+        if contract is None:
+            return {"ok": False, "error": "Unknown file operation"}
+        missing = sorted(name for name in contract.required if getattr(params, name) is None)
+        if missing:
+            names = ", ".join(repr(name) for name in missing)
+            return {"ok": False, "error": f"Missing {names} for {action} action"}
 
         # Only the actions that change nothing may reach outside the
         # workspace, and only for a path the person typed themselves.
@@ -410,7 +426,7 @@ class FileOperationSkill(BaseSkill):
                     }
                 return {"ok": False, "error": "File not found", "path": path}
 
-            elif action in {"move", "copy"}:
+            elif action in _DESTINATION_ACTIONS:
                 dest_path = params.destination
                 if not dest_path:
                     return {"ok": False, "error": f"Missing 'destination' for {action} action"}
@@ -459,8 +475,6 @@ class FileOperationSkill(BaseSkill):
                 start_line = params.start_line
                 end_line = params.end_line
                 replacement = params.content
-                if start_line is None or end_line is None or replacement is None:
-                    return {"ok": False, "error": "Missing 'start_line', 'end_line', or 'content' for patch action"}
                 
                 def _patch():
                     with open(full_path, "r", encoding='utf-8', errors='ignore') as f:

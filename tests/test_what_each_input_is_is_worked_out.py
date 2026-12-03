@@ -61,6 +61,14 @@ def test_candidate_coverage_counts_questions_only_for_reading_abilities():
     assert binding_stages(case, form, (question,), result, read_only=True)["exact_typed_candidate_available"] == 1
 
 
+def test_file_operation_reports_a_missing_conditional_argument():
+    file = form_of(Case("file", "Copy /tmp/original", {"action": "copy"}))
+    result = what_each_input_is(file, (), said="Copy /tmp/original", near=lambda *_: {})
+    assert result.given == {"action": "copy"}
+    assert result.open["destination"] == "the selected operation requires this input"
+    assert "start_line" not in result.open
+
+
 ROOT = Path(__file__).resolve().parents[1]
 
 

@@ -25,12 +25,12 @@ import ipaddress
 import json
 import logging
 import socket
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import urlencode, urlparse, urlsplit, urlunsplit
 
 from pydantic import BaseModel, Field
 
-from core.runtime.argument_types import WebAddress
+from core.runtime.argument_types import OperationField, WebAddress
 from core.runtime.errors import record_degradation
 from core.runtime.public_http_transport import request_public_http
 from core.skills.base_skill import BaseSkill
@@ -71,7 +71,7 @@ class HttpRequestInput(BaseModel):
         None, description="Query-string parameters, appended to the URL."
     )
     headers: dict[str, str] | None = Field(None, description="Request headers.")
-    json_body: dict[str, Any] | list[Any] | None = Field(
+    json_body: Annotated[dict[str, Any] | list[Any] | None, OperationField("method", frozenset(WRITE_METHODS))] = Field(
         None, description="JSON request body, for methods that take one."
     )
     timeout_seconds: float | None = Field(

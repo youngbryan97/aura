@@ -15,6 +15,7 @@ from core.cognition.semantic_argument_options import (
 from core.cognition.the_floor_she_stands_on import OutOfFuel
 from core.learning.semantic_context_binding import BindingContext, BindingRole, ContextReferent
 from core.learning.semantic_program_ir import SemanticIRInstruction, SemanticProgramIR, TokenSpan
+from core.runtime.argument_types import operation_argument_contracts
 
 
 @pytest.mark.parametrize(
@@ -139,6 +140,60 @@ def test_a_forecast_uses_the_bound_referent_before_accepting_the_operation():
     )
     assert outcome.binding.executable
     assert dict(outcome.binding.bindings)["target"] == open_slot.key
+
+
+@pytest.mark.parametrize(
+    ("ability", "selector", "active_operation", "inactive_operation", "required_name", "explicit_name"),
+    [
+        ("file", "action", "copy", "exists", "path", "destination"),
+        ("http", "method", "POST", "GET", "url", "json_body"),
+    ],
+)
+def test_real_input_schema_supplies_operation_argument_contracts(
+    ability, selector, active_operation, inactive_operation, required_name, explicit_name,
+):
+    from core.skills.file_operation import FileOpInput
+    from core.skills.http_request import HttpRequestInput
+
+    form = FileOpInput if ability == "file" else HttpRequestInput
+    declared = operation_argument_contracts(form, selector)
+    first, second = (
+        ContextReferent("operation", value, "Operation", f"{form.__name__}:{selector}")
+        for value in (active_operation, inactive_operation)
+    )
+    roles = tuple(BindingRole(name, name, name, unbound_cost=0.0) for name in form.model_fields if name != selector)
+    common, explicit = (
+        ContextReferent("request", name, name, f"request:evidence:{name}") for name in (required_name, explicit_name)
+    )
+    context = BindingContext((first, second, common, explicit), {name: None for name in (
+        "Operation", *(role.type_name for role in roles),
+    )})
+    contracts = {item.key: declared[item.identity] for item in (first, second)}
+    costs = {(selector, first.key): 1.0, (selector, second.key): 0.0, (required_name, common.key): 0.0}
+    chosen = bind_argument_options(context, BindingRole(selector, "operation", "Operation"), roles, contracts, costs=costs)
+    assert chosen.binding.executable and dict(chosen.binding.bindings)[selector] == second.key
+    assert explicit_name in chosen.inactive_roles
+    constrained = bind_argument_options(
+        context, BindingRole(selector, "operation", "Operation"), roles, contracts,
+        costs={**costs, (explicit_name, explicit.key): -1.0}, required_by_request=frozenset({explicit_name}),
+    )
+    assert constrained.binding.executable and dict(constrained.binding.bindings)[selector] == first.key
+    assert dict(constrained.binding.bindings)[explicit_name] == explicit.key
+
+
+@pytest.mark.asyncio
+async def test_file_executor_enforces_the_same_required_fields_before_touching_a_path(monkeypatch):
+    from core.skills.file_operation import FileOperationSkill
+
+    def unexpected_resolution(*args, **kwargs):
+        pytest.fail("an incomplete operation reached the path resolver")
+
+    skill = FileOperationSkill()
+    monkeypatch.setattr(skill, "_safe_resolve", unexpected_resolution)
+    copied = await skill.execute({"action": "copy", "path": "/unused"})
+    patched = await skill.execute({"action": "patch", "path": "/unused", "start_line": 1})
+    assert copied == {"ok": False, "error": "Missing 'destination' for copy action"}
+    assert patched == {"ok": False, "error": "Missing 'content', 'end_line' for patch action"}
 
 
 @pytest.mark.parametrize(
