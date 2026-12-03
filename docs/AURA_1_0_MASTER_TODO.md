@@ -29,8 +29,9 @@ No percentage is meaningful until that inventory is reconciled.
   paths and distinguishes organ reads from state reads. The randomness audit resolves constructor imports through
   Python's lexical scopes. Track successive local-dict lifetimes through forwarding and mutation.
 - Operational proofs. The legacy box watchdog delegates to the runtime's singleton child supervisor, which waits for
-  child exit before restarting. The separate desktop keepalive still needs recovery verification. Bind release evidence
-  to its source revision and producing artifact. Derive the browser proof from the selected image source, pair canvases
+  child exit before restarting. The separate desktop keepalive still needs recovery verification. Release evidence now
+  requires a trusted signature and a matching producer artifact digest, and keeps smoke evidence distinct from a
+  hermetic-shard proof. Derive the browser proof from the selected image source, pair canvases
   by identity in the motion audit, and execute a restore check in the closeout rubric.
 - Cognitive authority. Track F25 and F26 across option formation, transitive provenance, the weight of observed
   outcomes, capability composition and imagination. Historical success and a proof of impossibility require distinct

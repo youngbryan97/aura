@@ -207,3 +207,81 @@ def test_the_envelope_covers_more_than_the_test_suite():
         "learning_evidence",
     ):
         assert expected in keys
+
+
+@pytest.fixture
+def signed_gate_receipt(tmp_path):
+    import hashlib
+    import json
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from core.architecture_quality.attestation import attest_payload
+    from tools.build_release_certificate import EVIDENCE_SCHEMA
+
+    key = Ed25519PrivateKey.generate()
+    trust = key.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+    signer = tmp_path / "signer.pem"
+    signer.write_bytes(key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption(),
+    ))
+    artifact = tmp_path / "soak.log"
+    artifact.write_bytes(b"Measured 200 turns; recorded 200 completed replies.\n")
+    data = attest_payload({
+        "schema": EVIDENCE_SCHEMA,
+        "commit": "a" * 40,
+        "requirement": "conversation_soak",
+        "passed": True,
+        "producer": "isolated conversation soak",
+        "measurements": {"completed_turns": 200},
+        "artifact": artifact.name,
+        "artifact_sha256": hashlib.sha256(artifact.read_bytes()).hexdigest(),
+    }, digest_field="receipt_sha256", signing_key_path=signer)
+    receipt = tmp_path / "soak.json"
+    receipt.write_text(json.dumps(data))
+    return receipt, artifact, trust
+
+
+def test_release_evidence_requires_both_signer_and_artifact(signed_gate_receipt):
+    import json
+
+    from tools.build_release_certificate import _read_evidence
+
+    receipt, artifact, trust = signed_gate_receipt
+    assert _read_evidence(receipt, trust)["measurements"] == {"completed_turns": 200}
+    data = json.loads(receipt.read_text())
+    receipt.write_text(json.dumps({**data, "commit": "b" * 40}))
+    with pytest.raises(ValueError, match="attestation mismatch"):
+        _read_evidence(receipt, trust)
+    receipt.write_text(json.dumps(data))
+    artifact.write_bytes(b"Substituted unverified artifact.")
+    with pytest.raises(ValueError, match="artifact digest mismatch"):
+        _read_evidence(receipt, trust)
+
+
+def test_release_cli_keeps_smoke_separate_and_binds_the_receipt_revision(tmp_path, monkeypatch, signed_gate_receipt):
+    import json
+    import sys
+
+    from tools import build_release_certificate as cli
+
+    receipt, _artifact, trust = signed_gate_receipt
+    trust_path = tmp_path / "trust.pem"
+    trust_path.write_bytes(trust)
+    monkeypatch.setenv("AURA_RELEASE_EVIDENCE_TRUST_ROOT", str(trust_path))
+    monkeypatch.setattr(cli, "current_commit", lambda: "b" * 40)
+    monkeypatch.setattr(cli, "_run_gate", lambda *_args: (True, {"returncode": 0}))
+    out = tmp_path / "certificate.json"
+    monkeypatch.setattr(sys, "argv", ["certify", "--run-gates", "--evidence", str(receipt), "--out", str(out)])
+    assert cli.main() == 1
+    payload = json.loads(out.read_text())
+    assert payload["supporting_checks"]["smoke"]["passed"]
+    assert not payload["certified"]
+    results = {v["key"]: v for v in payload["requirements"]}
+    assert results["hermetic_shards"]["status"] == "missing"
+    assert results["conversation_soak"]["status"] == "stale"
+    assert results["conversation_soak"]["evidence_commit"] == "a" * 40
+    assert results["conversation_soak"]["detail"]["artifact_sha256"]
+    monkeypatch.setattr(sys, "argv", ["certify", "--evidence", "memory_ceiling=pass:peak_gb=10"])
+    assert cli.main() == 2
