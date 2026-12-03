@@ -23,6 +23,14 @@ def test_a_sum_written_in_a_question_is_worked_out():
     assert play._worked_out("LEVEL 3") == ""
 
 
+def test_arithmetic_keeps_full_expressions_and_exact_numbers():
+    assert play._worked_out("What is 9,007,199,254,740,993 + 2?") == "9007199254740995"
+    assert play._worked_out("What is −(3 + 4) × (2 + 1)?") == "-21"
+    assert play._worked_out("Compute 0.1 + 0.2") == "3/10"
+    assert play._worked_out("Which is larger, 17 + 44 or 1 + 1?") == ""
+    assert play._worked_out("(2 + 3 * 4") == ""
+
+
 def _her_sources(monkeypatch, answer: str, verdict: str, asked: list[str]):
     async def asking(question, **_how):
         asked.append(question)

@@ -36,10 +36,10 @@ def _reads(monkeypatch, how: str | None) -> None:
     monkeypatch.setattr(record, "reading_of", lambda premise, hypothesis: how)
 
 
-def _told(words: str):
+def _told(words: str, question: str = "What is it for?"):
     from core.epistemics.what_she_has_verified import source_text_digest
 
-    return [sources.Told("Lander", sources.WEB, "a page", words, time.time(),
+    return [sources.Told(question, sources.WEB, "a page", words, time.time(),
                          "https://www.nasa.gov/lander", source_text_digest(words))]
 
 
@@ -48,7 +48,8 @@ def _told(words: str):
 def test_what_her_sources_make_of_its_answer_is_what_it_comes_to(monkeypatch, reading, came_to):
     _model_says(monkeypatch, "You land the craft on the pad.")
     _reads(monkeypatch, reading)
-    answer, said = asyncio.run(sources.consulted("What is a person there to do?", told=_told("Land on the pad.")))
+    question = "What is a person there to do?"
+    answer, said = asyncio.run(sources.consulted(question, told=_told("Land on the pad.", question)))
     assert said == came_to and (answer == "") == (came_to == sources.THROWN_OUT)
 
 
@@ -77,12 +78,22 @@ def test_outdated_or_unattributed_sources_cannot_corroborate_a_current_answer(mo
     answer = "Thursday."
     _model_says(monkeypatch, answer)
     _reads(monkeypatch, "entailment")
-    first, = _told("The meeting is on Thursday.")
+    first, = _told("The meeting is on Thursday.", "When is the meeting this year?")
     second = replace(first, address="https://www.esa.int/training",
                      material_digest=source_text_digest("An old calendar says Thursday."), at=first.at - 2 * 86400)
     third = replace(first, source=sources.LIBRARY, address="library:document/3",
                     material_digest=source_text_digest("An archived reading says Thursday."))
     assert asyncio.run(sources.consulted("When is the meeting this year?", told=[first, second, third])) == (
+        answer, sources.UNCHECKED,
+    )
+
+
+def test_readings_of_a_different_question_cannot_settle_the_consultation(monkeypatch):
+    answer = "Thursday."
+    _model_says(monkeypatch, answer)
+    _reads(monkeypatch, "contradiction")
+    unrelated = _told("The meeting is on Wednesday.", "When is the planning meeting?")
+    assert asyncio.run(sources.consulted("When is the review meeting?", told=unrelated)) == (
         answer, sources.UNCHECKED,
     )
 

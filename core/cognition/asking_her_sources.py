@@ -225,6 +225,7 @@ async def consulted(question: str, *, knowing: str = "", told: Sequence[Told] = 
     from core.rebuilding.her_model import ask_her_model
     from core.security.prompt_fencing import fence
 
+    question = " ".join(question.split())
     sources = [t for t in told if t.source in SOURCES and str(t.words).strip()]
     context = "\n".join(fence(t.words, label=t.source, limit=300) for t in sources)
     prompt = "\n".join(p for p in (knowing.strip(), context, f"Question: {question}") if p)
@@ -238,7 +239,7 @@ async def consulted(question: str, *, knowing: str = "", told: Sequence[Told] = 
     for source in sources:
         # A saved memory, document locator or old snippet has no publisher
         # ancestry here. They may inform the consultation.
-        if (source.source != WEB or type(source.at) not in (int, float)
+        if (source.question != question or source.source != WEB or type(source.at) not in (int, float)
                 or not math.isfinite(source.at) or not 0 < source.at <= time.time()):
             continue
         digest = source.material_digest

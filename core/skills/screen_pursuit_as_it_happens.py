@@ -1896,32 +1896,12 @@ def _time_to_answer() -> float:
     return ANSWER_WHILE_IT_WAITS_S
 
 
-#: A sum written in a question: numbers joined by the signs of arithmetic, as notation writes them ("What is 12 x 7?").
-_A_WRITTEN_SUM = re.compile(r"\(?\s*\d[\d.,]*\s*\)?(?:\s*[-+*/×÷x^]\s*\(?\s*\d[\d.,]*\s*\)?)+")
-
-
 def _worked_out(question: str) -> str:
-    """What a sum written in ``question`` comes to, worked out exactly (core/reasoning/symbolic_bridge.py); "" where it
-    holds none, or none that can be worked out."""
-    from core.reasoning.symbolic_bridge import (
-        SymbolicBridge,
-        _format_arithmetic_value,
-        _normalize_arithmetic_expression,
-    )
+    """Give the exact value of the question's single complete calculation."""
+    from core.reasoning.mechanisms import arithmetic_question_value
 
-    written = max(_A_WRITTEN_SUM.findall(str(question or "")), key=len, default="")
-    if not written:
-        return ""
-    expression = _normalize_arithmetic_expression(written).replace("÷", "/").replace("^", "**")
-    result = SymbolicBridge().evaluate(expression)
-    if not result.ok:
-        return ""
-    value = result.result
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return str(value)
-    return _format_arithmetic_value(number)
+    value = arithmetic_question_value(str(question or ""))
+    return str(value) if value is not None else ""
 
 
 async def _an_answer_she_has(question: str) -> str | None:

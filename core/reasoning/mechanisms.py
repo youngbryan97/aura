@@ -252,47 +252,87 @@ def arithmetic_equality_terms(statement: str) -> tuple[str, str] | None:
     return first, second
 
 
+def _numeric_value(expression: str, *, require_operation: bool = False) -> Fraction:
+    """Evaluate a full term, preserving the original spelling of numeric literals."""
+    if len(expression) > 4096:
+        raise ValueError("numeric term exceeds the syntax budget")
+    tree = ast.parse(expression, mode="eval")
+    nodes = list(ast.walk(tree))
+    if len(nodes) > 128:
+        raise ValueError("numeric term exceeds the syntax budget")
+    if require_operation and not any(isinstance(node, ast.BinOp) for node in nodes):
+        raise ValueError("a computed expression requires an operation")
+    literals: dict[str, Fraction] = {}
+
+    class LiteralValues(ast.NodeTransformer):
+        def visit_Constant(self, node: ast.Constant) -> ast.Name:
+            if type(node.value) not in (int, float):
+                raise ValueError("a numeric literal is required")
+            name = f"literal_{len(literals)}"
+            if type(node.value) is int:
+                value = Fraction(node.value)
+            else:
+                spelling = ast.get_source_segment(expression, node)
+                if spelling is None:
+                    raise ValueError("numeric literal has no retained spelling")
+                decimal = Decimal(spelling.replace("_", ""))
+                if abs(decimal.as_tuple().exponent) > 4096:
+                    raise ValueError("numeric literal exceeds the precision budget")
+                value = Fraction(decimal)
+            literals[name] = value
+            return ast.copy_location(ast.Name(id=name, ctx=ast.Load()), node)
+
+    if any(not isinstance(node, (ast.Expression, ast.Constant, ast.BinOp, ast.UnaryOp,
+                                 ast.operator, ast.unaryop)) for node in nodes):
+        raise ValueError("a numeric expression is required")
+    value = Fraction(_value(LiteralValues().visit(tree), literals))
+    if max(value.numerator.bit_length(), value.denominator.bit_length()) > 12000:
+        raise ValueError("numeric result exceeds the precision budget")
+    return value
+
+
 def arithmetic_equality_values(terms: tuple[str, str]) -> tuple[Fraction, Fraction] | None:
     """Evaluate both full terms with exact literals and the shared arithmetic evaluator."""
-    def evaluate(expression: str) -> Fraction:
-        if len(expression) > 4096:
-            raise ValueError("numeric term exceeds the syntax budget")
-        tree = ast.parse(expression, mode="eval")
-        nodes = list(ast.walk(tree))
-        if len(nodes) > 128:
-            raise ValueError("numeric term exceeds the syntax budget")
-        literals: dict[str, Fraction] = {}
-
-        class LiteralValues(ast.NodeTransformer):
-            def visit_Constant(self, node: ast.Constant) -> ast.Name:
-                if type(node.value) not in (int, float):
-                    raise ValueError("a numeric literal is required")
-                name = f"literal_{len(literals)}"
-                if type(node.value) is int:
-                    value = Fraction(node.value)
-                else:
-                    spelling = ast.get_source_segment(expression, node)
-                    if spelling is None:
-                        raise ValueError("numeric literal has no retained spelling")
-                    decimal = Decimal(spelling.replace("_", ""))
-                    if abs(decimal.as_tuple().exponent) > 4096:
-                        raise ValueError("numeric literal exceeds the precision budget")
-                    value = Fraction(decimal)
-                literals[name] = value
-                return ast.copy_location(ast.Name(id=name, ctx=ast.Load()), node)
-
-        if any(not isinstance(node, (ast.Expression, ast.Constant, ast.BinOp, ast.UnaryOp,
-                                     ast.operator, ast.unaryop)) for node in nodes):
-            raise ValueError("a numeric expression is required")
-        value = Fraction(_value(LiteralValues().visit(tree), literals))
-        if max(value.numerator.bit_length(), value.denominator.bit_length()) > 12000:
-            raise ValueError("numeric result exceeds the precision budget")
-        return value
-
     try:
-        return evaluate(terms[0]), evaluate(terms[1])
+        return _numeric_value(terms[0]), _numeric_value(terms[1])
     except (SyntaxError, ValueError, ArithmeticError, RecursionError):
         return None
+
+
+_QUERY_NOTATION = re.compile(
+    r"(?P<number>(?:(?:[0-9][0-9_]*(?:\.[0-9_]*)?)|(?:\.[0-9][0-9_]*))(?:[Ee][+-]?[0-9][0-9_]*)?)"
+    r"|(?P<operator>[()+/%*\-]|(?<=[0-9]),(?=[0-9]))|(?P<space>\s+)|(?P<other>\w+|.)",
+    re.DOTALL,
+)
+
+
+def arithmetic_question_value(question: str) -> Fraction | None:
+    """Evaluate the single complete numeric expression observed in a question."""
+    if len(question) > 4096:
+        return None
+    notation = question.translate(str.maketrans("−×÷", "-*/")).replace("^", "**")
+    notation = _GROUPED_INTEGER.sub(lambda match: match[0].replace(",", ""), notation)
+    notation = _MULTIPLICATION.sub("*", notation)
+    spans: list[str] = []
+    start = end = None
+    for token in _QUERY_NOTATION.finditer(notation):
+        if token.lastgroup in ("number", "operator"):
+            if start is None:
+                start = token.start()
+            end = token.end()
+        elif token.lastgroup == "other" and start is not None:
+            spans.append(notation[start:end])
+            start = end = None
+    if start is not None:
+        spans.append(notation[start:end])
+
+    values = []
+    for term in spans:
+        try:
+            values.append(_numeric_value(term, require_operation=True))
+        except (SyntaxError, ValueError, ArithmeticError, RecursionError):
+            continue
+    return values[0] if len(values) == 1 else None
 
 
 def holds(expression: str, names: dict[str, Any] | None = None) -> bool:
