@@ -35,6 +35,7 @@ from core.brain.llm.latent_cortex.recurrence_adapter import (  # noqa: E402
     recurrence_adapter_disabled,
     recurrence_adapter_scope,
 )
+from core.brain.llm.latent_cortex.sampling_rng import draw_key_seed  # noqa: E402
 from core.learning.recurrence_curriculum import khop_reachability  # noqa: E402
 from core.learning.recurrence_native_objective_v2 import (  # noqa: E402
     ExactAdjointInterventionConfig,
@@ -686,6 +687,12 @@ def test_flat_transaction_tensors_reproduce_live_policy_identity() -> None:
     ) != recurrent_policy_sha256(model, spec)
 
 
+def test_seed_and_draw_separately_reach_the_mlx_random_key():
+    for seed in (117, 117 | (1 << 31), (1 << 32) - 1):
+        for draw in (0, 1, 8191):
+            assert mx.random.key(draw_key_seed(seed, draw)).tolist() == [seed, draw]
+
+
 def test_causal_pair_decodes_one_frozen_edge_under_matched_randomness():
     model = _prepared(seed=927)
     _set_adapter_delta(model, 0.02)
@@ -698,12 +705,13 @@ def test_causal_pair_decodes_one_frozen_edge_under_matched_randomness():
         max_tokens=3,
         max_clipped_token_fraction=1.0,
     )
+    seed = 117 | (1 << 31)
     pair = sample_final_recurrent_transition_pair(
         model,
         [5, 9, 17],
         spec=spec,
         branch_index=1,
-        seed=117,
+        seed=seed,
         sampling=sampling,
         episode_id="causal-edge-test-117",
     )
@@ -717,7 +725,7 @@ def test_causal_pair_decodes_one_frozen_edge_under_matched_randomness():
     assert pair.transition.transition_index == 2
     assert pair.parent.depth == 2
     assert pair.child.depth == 3
-    assert pair.parent.seed == pair.child.seed == 117
+    assert pair.parent.seed == pair.child.seed == seed
     assert len(pair.parent.tokens) == len(pair.child.tokens) == 3
     assert pair.parent.state_sha256 == pair.transition.parent_branch_sha256s[1]
     assert pair.child.state_sha256 == pair.transition.child_branch_sha256s[1]

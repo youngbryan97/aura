@@ -23,6 +23,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from core.brain.llm.latent_cortex.execution_spec import RLCExecutionSpec
+from core.brain.llm.latent_cortex.sampling_rng import SAMPLING_RNG_ALGORITHM, draw_key_seed
 from core.learning.grpo import group_advantages
 from core.learning.recurrence_native_objective_v2 import (
     EXACT_ADJOINT_TRAJECTORY_RECEIPT_SCHEMA,
@@ -361,7 +362,7 @@ def recurrent_sampling_rng_root_sha256(
 
     return _seal_receipt(
         {
-            "schema": "aura.recurrent_sampling_rng_root.v1",
+            "schema": "aura.recurrent_sampling_rng_root.v2",
             "episode_id": episode_id,
             "prompt_tokens_sha256": prompt_tokens_sha256,
             "policy_sha256": policy_sha256,
@@ -369,7 +370,7 @@ def recurrent_sampling_rng_root_sha256(
             "branch_index": branch_index,
             "seed": seed,
             "sampling_config": sampling_config.to_dict(),
-            "algorithm": "mlx_categorical_seed_plus_golden_ratio_draw_v1",
+            "algorithm": SAMPLING_RNG_ALGORITHM,
         }
     )
 
@@ -860,7 +861,7 @@ def _decode_frozen_recurrent_state(
     tokens: list[int] = []
     logprobs: list[float] = []
     for draw in range(token_budget):
-        key = mx.random.key((seed + draw * 0x9E3779B1) & 0x7FFFFFFF)
+        key = mx.random.key(draw_key_seed(seed, draw))
         token = int(mx.random.categorical(logits, key=key))
         logprob = logits[token].astype(mx.float32) - mx.logsumexp(logits.astype(mx.float32))
         mx.eval(logprob)

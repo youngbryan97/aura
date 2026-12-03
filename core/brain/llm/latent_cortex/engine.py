@@ -74,6 +74,7 @@ from core.brain.llm.latent_cortex.resource_accounting import (
     policy_sha256,
     triangular_attention_pairs,
 )
+from core.brain.llm.latent_cortex.sampling_rng import draw_key_seed
 from core.brain.llm.latent_cortex.schedules import LayerSchedule, ScheduleLibrary
 from core.brain.llm.latent_cortex.semantic_plasticity import (
     build_contrastive_semantic_seeds,
@@ -2717,9 +2718,7 @@ class LatentCortexEngine(_ReasonsThroughAnEpisode):
                 logits = _mask_token_logits(logits, eos_ids)
             random_key = None
             if sample_seed is not None and temp > 0.0:
-                random_key = mx.random.key(
-                    (sample_seed + stochastic_draw * 0x9E3779B1) & 0x7FFFFFFF
-                )
+                random_key = mx.random.key(draw_key_seed(sample_seed, stochastic_draw))
                 stochastic_draw += 1
             token = self._sample(
                 logits,
@@ -2741,9 +2740,7 @@ class LatentCortexEngine(_ReasonsThroughAnEpisode):
             masked = _mask_token_logits(logits, ids)
             random_key = None
             if sample_seed is not None and temp > 0.0:
-                random_key = mx.random.key(
-                    (sample_seed + stochastic_draw * 0x9E3779B1) & 0x7FFFFFFF
-                )
+                random_key = mx.random.key(draw_key_seed(sample_seed, stochastic_draw))
                 stochastic_draw += 1
             token = self._sample(
                 masked,
