@@ -17,11 +17,11 @@ positions and a wider layer (see WIDTHS_TAUGHT).
 
 What she learned is tested on the next rounds' positions, which it was not fitted on: her search chooses a move with
 the judgement she has and with each one learned, each in the time she gives a move, and a judge examines where each
-move leads. The examiner is the judge outside her that her record shows best of those better than her first look,
-and her longer look only where her world keeps none: LIVE 26-27 November 2026 her own search approved weights that a
-stronger player beat more easily. The one kept is the judgement she plays by, and it goes on trial in her games
-against the world's other player (core/agency/where_her_results_vary.py), to be put back where her games there were
-better before it.
+move leads. The examiner is the judge outside her that her record shows best of those better than her first look.
+Where her world keeps none, nothing is fitted or tested, for nothing of her own tells a better judgement from a worse
+one (see _the_examiner). The one kept is the judgement she plays by, and it goes on trial in her games against the
+world's other player (core/agency/where_her_results_vary.py), to be put back where her games there were better before
+it.
 
 Nothing here knows a game or what a judge is: a judge is a name and a way to ask it about a position, which says what
 the position is worth to the side to move in units of its own.
@@ -40,7 +40,7 @@ from typing import Any
 
 import numpy as np
 
-from core.agency.pieces_by_their_kind import Family, Position, after, outcome
+from core.agency.pieces_by_their_kind import Family, Position, after
 from core.agency.searching_by_kind import described, placed, search
 from core.agency.what_a_kind_is_worth import (
     GAME_PLIES_AT_MOST,
@@ -197,29 +197,21 @@ def _held_within(better: ABetterOne) -> None:
     del store.scales[:-max(1, rounds)]
 
 
-def _the_examiner(record: WhoJudgesBetter, outside: Collection[str]) -> str:
+def _the_examiner(record: WhoJudgesBetter, outside: Collection[str]) -> str | None:
     """Who judges her choices in the test of what she learned: of the judges ``outside`` her, the one her record shows
-    foretells her games best of those better than her first look; her longer look where none is."""
-    return next((judge for judge, _ in record.better_than(HER_FIRST_LOOK) if judge in outside), HER_LONGER_LOOK)
+    foretells her games best of those better than her first look. None where none is: then nothing is tested.
 
-
-def _her_longer_look(family: Family, weights: Any, *, seconds: float) -> Callable[[Any], float | None]:
-    """Her longer look asked of a position: her search at her longer look's nodes with the judgement she has, as her
-    practice takes it, for the side to move, in no more than ``seconds``. A game over is a forced end, as her search
-    says of one it finds."""
-
-    def ask(place: Any) -> float | None:
-        position = _position(place)
-        ended = outcome(family, position)
-        if ended:
-            if not ended.startswith("won:"):
-                return 0.0
-            return A_FORCED_END - 1 if ended == f"won:{position.turn}" else 1 - A_FORCED_END
-        found = search(family, position, seconds=seconds, nodes=LONGER_LOOK_NODES, weights=weights, threads=1,
-                       wary=position.turn)
-        return None if found.move is None else float(found.score)
-
-    return ask
+    Her own search cannot examine. MEASURED 3 December 2026 on the same 1,699 positions of her games, the moves her
+    search chose with the judgement she keeps and with two learned from teachers, which 240 games each against
+    Stockfish showed better than hers (+0.150 and +0.085 a game, 4.2 and 2.4 standard errors), were examined as the
+    test examines. Stockfish looking to depth 14 judged both better (4.1 and 2.75 standard errors). Every examiner made
+    of her own search judged both worse: her longer look with the judgement she keeps (10.2 and 3.2 standard errors
+    worse), with no learned layer (6.1 and 1.8), and the judgement she keeps looking ten times as long (8.0 and 1.9).
+    With the learned judgement in it, her longer look judged that one better (8.3 and 2.0). Her search rates how far a
+    choice agrees with the judgement it searches with, and an examiner made of it refuses every change. LIVE 26-27
+    November 2026 the same held of her practice against herself, which preferred weights a stronger player beat more
+    easily."""
+    return next((judge for judge, _ in record.better_than(HER_FIRST_LOOK) if judge in outside), None)
 
 
 def _worth_to_the_mover(family: Family, ask: Callable[[Any], float | None], chance: Callable[[float], float | None],
@@ -372,13 +364,13 @@ def a_round(family: Family, rehearsal: Any, better: ABetterOne, judges: Mapping[
         learning.record.came_to(first_game + game, result)
     better.games += games
     teachers = learning.choose(HER_FIRST_LOOK, {HER_LONGER_LOOK, *judges})
-    did: dict[str, Any] = {"games": games, "positions": len(places), "teachers": teachers, "judges": sorted(judges)}
-    if learning.testing is not None:
+    examiner = _the_examiner(learning.record, judges)
+    did: dict[str, Any] = {"games": games, "positions": len(places), "teachers": teachers, "judges": sorted(judges),
+                           "examiner": examiner}
+    if learning.testing is not None and examiner is not None:
         on_test = len(learning.testing)
-        examiner = _the_examiner(learning.record, judges)
-        examine = judges[examiner] if examiner in judges else _her_longer_look(family, weights, seconds=seconds)
-        did["examiner"] = examiner
-        verdict = _test_some(better, family, weights, places, examiner, examine, threads=threads, seconds=seconds)
+        verdict = _test_some(better, family, weights, places, examiner, judges[examiner], threads=threads,
+                             seconds=seconds)
         did["tested"] = verdict or len(next(iter(learning.testing.values())).differences)
         if verdict == "kept":
             from core.agency.where_her_results_vary import open_a_trial
@@ -410,7 +402,8 @@ def a_round(family: Family, rehearsal: Any, better: ABetterOne, judges: Mapping[
         _held_within(better)
         learning.told(told)
     did["told"] = told
-    if learning.testing is None and learning.a_fit_is_due(FIT_AT_LEAST):
+    # With no examiner what each teacher said is kept and her record goes on, and the fit waits for one.
+    if learning.testing is None and examiner is not None and learning.a_fit_is_due(FIT_AT_LEAST):
         fitted_by: dict[str, Any] = {}
         did["fitted"] = {}
         for teacher in learning.teachers:

@@ -200,8 +200,8 @@ def _learn_from_a_better_one(name: str, written: tuple[int, int]) -> dict[str, A
     """A round of learning from a better one at the board kept as ``name``: her practice games judged by her own looks
     and by every judge the world she played it in keeps, her record of which foretold them best, and what each better
     one teaches (core/agency/learning_from_a_better_one_at_a_board.py). What the round did; None
-    where the world keeps no judge she can ask, for then her rehearsal learns from her longer look already. Blocks;
-    run it in a thread."""
+    where the world keeps no judge she can ask, for then nothing could examine what she learned. Blocks; run it in a
+    thread."""
     from core.agency.learning_from_a_better_one_at_a_board import A_FORCED_END, ABetterOne, a_round
     from core.agency.playing_pieces_by_kind import _Rehearsing
     from core.agency.what_a_kind_is_worth import LONGER_LOOK_NODES, royal_kinds

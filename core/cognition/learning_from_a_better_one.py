@@ -26,8 +26,10 @@ Every step is hers, and none is a model's:
   same amount at each doubling, from 18,700 to 153,000, and did not level off.
 - What she learned is kept only where an examiner, judging the situation each of her choices leads to, finds the
   choices she makes with it better than those she makes without it, paired situation by situation. The examiner is
-  the judge outside her that her record shows best of those better than her quick judgement, and her own longer look
-  only where her world keeps none, whoever taught. Each judgement is read as the chance her record shows the
+  the judge outside her that her record shows best of those better than her quick judgement, whoever taught. Where
+  her world keeps none, nothing is tested and nothing kept: measured 3 December 2026, every examiner made of her own
+  judgement and search refused judgements that games showed better (_the_examiner in
+  core/agency/learning_from_a_better_one_at_a_board.py). Each judgement is read as the chance her record shows the
   examiner's judgements worth, so that a choice counts by how much it changed what came of the undertaking. The pairs
   are looked at four times, at each doubling from 250 to 2,000, against a bound worked out for those looks and for
   how many judgements are on test (core/cognition/looking_more_than_once.py), so that neither looking more than once
