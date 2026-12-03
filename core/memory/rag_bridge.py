@@ -53,6 +53,8 @@ async def fetch_deep_context(
     *,
     principal_id: str = "",
     principal_surface: str = "",
+    conversation_session_id: str = "",
+    desktop_transcript_host: str | None = None,
     sitting_began_at: float | None = None,
     leave_out: "Callable[[dict], bool] | None" = None,
 ) -> str:
@@ -102,6 +104,9 @@ async def fetch_deep_context(
             if principal_id and principal_surface
             else {}
         )
+        if conversation_session_id:
+            scope_kwargs.update(conversation_session_id=conversation_session_id,
+                                desktop_transcript_host=desktop_transcript_host)
         if asyncio.iscoroutinefunction(search):
             raw_results = await search(query=user_query, limit=10, **scope_kwargs)
         else:

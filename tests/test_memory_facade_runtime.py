@@ -215,6 +215,26 @@ async def test_memory_facade_scopes_personal_recall_but_keeps_general_knowledge(
 
 
 @pytest.mark.asyncio
+async def test_conversation_recall_requires_a_matching_transcript_before_ranking():
+    facade = MemoryFacade()
+    session = "127.0.0.1:00000001:00000003"
+    older = "127.0.0.1:00000001:00000002"
+    rows = [
+        {"id": name, "content": f"recalled fact {name}",
+         "metadata": {"conversation_lane": True, "principal_id": "bryan",
+                      "principal_surface": "owner", "session_id": origin}}
+        for name, origin in (("current", session), ("desktop", older), ("isolated", "another-chat"), ("legacy", ""))
+    ]
+    rows.append({"id": "shared", "content": "independent knowledge", "metadata": {"source": "encyclopedia"}})
+    facade._vector = SimpleNamespace(search_similar=lambda _query, limit: rows[:limit])
+    own = {"principal_id": "bryan", "principal_surface": "owner", "conversation_session_id": session}
+    exact = await facade.search("recalled fact", limit=10, **own)
+    assert {row["id"] for row in exact} == {"current", "shared"}
+    continuing = await facade.search("recalled fact", limit=10, desktop_transcript_host="127.0.0.1", **own)
+    assert {row["id"] for row in continuing} == {"current", "desktop", "shared"}
+
+
+@pytest.mark.asyncio
 async def test_scoped_memory_search_overfetches_past_foreign_ranked_results():
     observed_limits = []
     foreign = [

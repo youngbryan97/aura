@@ -1375,7 +1375,9 @@ def _paired_chat_response_boundary(handler: Callable[..., Any]) -> Callable[...,
             _run_chat_delivery_commit_hooks(request, payload)
             try:
                 async with _chat_preflight._TERMINAL_HISTORY_LOCK:
-                    committed = await _chat_preflight.finalize_terminal_exchanges(terminal_exchanges, payload)
+                    committed = await _chat_preflight.finalize_terminal_exchanges(
+                        terminal_exchanges, payload, prepare_next=terminal_state == "completed",
+                    )
                     if committed and terminal_exchanges.exchanges:
                         await journal.acknowledge_history(terminal_record)
                 if not committed:

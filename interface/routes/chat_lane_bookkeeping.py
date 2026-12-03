@@ -19,6 +19,7 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 
 from core.container import ServiceContainer
+from core.conversation.our_shared_past import SharedPastScope, current_shared_past_scope
 from core.conversation.session_scope import (
     conversation_session_var as _CHAT_REQUEST_SESSION,  # noqa: N812
 )
@@ -326,16 +327,25 @@ def _still_contradicts_the_runtime(
         return False
 
 
-def _this_sitting_began_at() -> float:
+def _recall_exchanges(scope: SharedPastScope, *, before: float) -> list[dict[str, Any]]:
+    from core.conversation.sitting import when
+
+    return [
+        entry for entry in list(_chat_memory_state._conversation_log)
+        if isinstance(entry, dict) and entry.get("session_id") == scope.session_id
+        and entry.get("status") == "complete"
+        and _chat_memory_state._conversation_record_visible_to_principal(
+            entry, principal_id=scope.principal_id, principal_surface=scope.principal_surface,
+        )
+        and (completed_at := when(entry.get("completed_at"))) is not None and completed_at <= before
+    ]
+
+
+def _this_sitting_began_at(exchanges: list[dict[str, Any]], *, now: float) -> float:
     """When the sitting going on began: its first exchange, or now, where this turn is the first after a break
     (core/conversation/sitting.py)."""
     from core.conversation.sitting import sitting_begins, when
 
-    now = time.time()
-    exchanges = [
-        entry for entry in list(_chat_memory_state._conversation_log)
-        if isinstance(entry, dict) and str(entry.get("status") or "complete").strip().lower() == "complete"
-    ]
     last_active = [
         max(
             [when(entry.get("completed_at") or entry.get("timestamp")) or 0.0]
@@ -364,9 +374,12 @@ async def _her_earlier_answers_to(request: str, began: float) -> Any:
     from core.conversation.asked_again import asks_the_same
     from core.conversation.sitting import when
 
+    scope = current_shared_past_scope()
+    bounds = ({"session_id": scope.session_id, "allow_cross_session": scope.desktop_host is not None,
+               "desktop_host": scope.desktop_host} if scope is not None else {})
     try:
         exchanges = await asyncio.to_thread(
-            _chat_memory_state._load_durable_conversation_exchanges_sync, limit=40
+            _chat_memory_state._load_durable_conversation_exchanges_sync, limit=40, **bounds,
         )
     except (OSError, RuntimeError, TypeError, ValueError) as exc:
         record_degradation("rag_bridge", exc, severity="warning", action="recalled without her earlier answers set aside")
@@ -388,8 +401,7 @@ async def _her_earlier_answers_to(request: str, began: float) -> Any:
     return mostly_one_of_them
 
 
-#: What she gets ready on a person's time for the turn they are likely to take next
-#: (core/cognition/ready_for_their_turn.py), and what each person last said, by person.
+#: Work prepared for the next turn in a particular conversation.
 _READY: dict[str, Any] = {}
 
 
@@ -398,41 +410,41 @@ def _ready_for_their_turn() -> Any:
         from core.cognition.ready_for_their_turn import ReadyForTheirTurn
 
         _READY["ready"] = ReadyForTheirTurn()
-        _READY["theirs"] = {}
     return _READY["ready"]
 
 
-def _listening_for_her_answers() -> None:
-    """Begin listening, once, for her answers as the conversation store records them: each is the moment the turn
-    becomes theirs, and she gets ready for it."""
-    task = _READY.get("listening")
-    if task is not None and not task.done():
-        return
-    _READY["listening"] = get_task_tracker().create_task(_on_her_answers(), name="chat.ready_for_their_turn")
+def _prepared_recall_key(scope: SharedPastScope, exchange: dict[str, Any]) -> tuple[str, ...]:
+    return (scope.session_id, scope.principal_id, scope.principal_surface,
+            str(exchange.get("id") or ""), str(exchange.get("aura_sha256") or ""))
 
 
-async def _on_her_answers() -> None:
-    from core.event_bus import get_event_bus
+def _prepare_recall_after_delivery(scope: SharedPastScope, exchange: dict[str, Any]) -> None:
+    """Prepare once from the completed exchange at the delivery boundary."""
+    from core.conversation.sitting import when
     from core.memory.rag_bridge import fetch_deep_context
 
-    queue = await get_event_bus().subscribe("turn_recorded")
-    while True:
-        _priority, _sequence, event = await queue.get()
-        data = (event or {}).get("data") or {} if isinstance(event, dict) else {}
-        if str(data.get("role") or "").lower() not in {"aura", "assistant"}:
-            continue
-        principal_id, principal_surface = _chat_memory_state._chat_memory_identity()
-        who = principal_id or "someone"
-        theirs = _READY.get("theirs", {}).get(who, "")
-        if not theirs:
-            continue
-        # The exchange as it stands, their words and her answer: what the turn they take next most often goes on with.
-        exchange = f"{theirs} {str(data.get('content') or '')}"[:2000]
-        began = _this_sitting_began_at()
-        _ready_for_their_turn().get_ready(who, lambda exchange=exchange, began=began, pid=principal_id,
-                                          surface=principal_surface: fetch_deep_context(
-                                              exchange, principal_id=pid, principal_surface=surface,
-                                              sitting_began_at=began))
+    if not (scope.session_id and scope.principal_id and scope.principal_surface):
+        return
+    if (exchange.get("session_id"), exchange.get("principal_id"), exchange.get("principal_surface")) != (
+        scope.session_id, scope.principal_id, scope.principal_surface,
+    ):
+        return
+    completed_at = when(exchange.get("completed_at"))
+    if not exchange.get("id") or not exchange.get("aura_sha256") or completed_at is None:
+        return
+    began = _this_sitting_began_at(_recall_exchanges(scope, before=completed_at), now=completed_at)
+    words = f"{exchange.get('user') or ''} {exchange.get('aura') or ''}"[:2000]
+
+    async def prepare() -> str:
+        return await asyncio.wait_for(
+            fetch_deep_context(words, principal_id=scope.principal_id,
+                               principal_surface=scope.principal_surface, sitting_began_at=began,
+                               conversation_session_id=scope.session_id,
+                               desktop_transcript_host=scope.desktop_host),
+            timeout=2.5,
+        )
+
+    _ready_for_their_turn().get_ready(_prepared_recall_key(scope, exchange), prepare)
 
 
 async def _fetch_deep_memory_context(user_message: str) -> str:
@@ -446,17 +458,17 @@ async def _fetch_deep_memory_context(user_message: str) -> str:
     the exchange they are carrying on stands in for it
     (core/cognition/ready_for_their_turn.py).
     """
+    scope = current_shared_past_scope()
     principal_id, principal_surface = _chat_memory_state._chat_memory_identity()
-    who = principal_id or "someone"
-    ready = _ready_for_their_turn()
-    # Their turn has come: what she was still getting ready for it stops, so it takes nothing from this turn.
-    ready.their_turn_came(who)
-    _READY["theirs"][who] = str(user_message or "")
-    try:
-        _listening_for_her_answers()
-    except (ImportError, RuntimeError, AttributeError) as exc:
-        logger.info("she is not listening for her answers to get ready for the next turn (%s)", exc)
-    began = _this_sitting_began_at()
+    admitted_at = scope.admitted_at if scope is not None else time.time()
+    exchanges = _recall_exchanges(scope, before=admitted_at) if scope is not None else []
+    began = _this_sitting_began_at(exchanges, now=admitted_at)
+    got_ready = None
+    if scope is not None and exchanges:
+        key = _prepared_recall_key(scope, exchanges[-1])
+        ready = _ready_for_their_turn()
+        ready.their_turn_came(key)
+        got_ready = ready.take(key, since=began)
     recalled = ""
     try:
         from core.memory.rag_bridge import fetch_deep_context
@@ -467,6 +479,8 @@ async def _fetch_deep_memory_context(user_message: str) -> str:
                     user_message,
                     principal_id=principal_id,
                     principal_surface=principal_surface,
+                    conversation_session_id=scope.session_id if scope is not None else "",
+                    desktop_transcript_host=scope.desktop_host if scope is not None else None,
                     sitting_began_at=began,
                     leave_out=await _her_earlier_answers_to(user_message, began),
                 ),
@@ -485,7 +499,6 @@ async def _fetch_deep_memory_context(user_message: str) -> str:
         )
     if recalled:
         return recalled
-    got_ready = ready.take(who, since=began or 0.0)
     if got_ready:
         logger.info("this turn's recall came back empty: what she recalled on their time for the exchange stands in")
         return str(got_ready)

@@ -129,12 +129,35 @@ async def test_real_transcript_and_learning_outbox_survive_replayed_history_comm
 
 
 @pytest.mark.asyncio
+async def test_prepared_recall_begins_only_after_a_current_reply_is_committed(custody, monkeypatch):
+    from interface.routes import chat_lane_bookkeeping
+
+    _journal, writes = custody
+    prepared = []
+    monkeypatch.setattr(chat_lane_bookkeeping, "_prepare_recall_after_delivery",
+                        lambda scope, exchange: prepared.append((scope, exchange.copy())))
+    capture = chat_preflight.TerminalExchangeCapture(exchanges={
+        "recent": {"user": "Current question", "session": "session-1", "principal": "owner-1", "surface": "owner"},
+    })
+    payload = {"response": "Sealed answer", "status": "ok", "turn_id": "terminal-1"}
+
+    assert await chat_preflight.finalize_terminal_exchanges(capture, payload)
+    assert prepared == []
+    assert await chat_preflight.finalize_terminal_exchanges(capture, payload, prepare_next=True)
+    assert len(prepared) == 1
+    scope, exchange = prepared[0]
+    assert (scope.session_id, scope.principal_id, scope.principal_surface) == ("session-1", "owner-1", "owner")
+    assert exchange["id"] == "recent" and exchange["aura"] == payload["response"]
+    assert exchange["durability_state"] == "committed" and writes
+
+
+@pytest.mark.asyncio
 async def test_replay_repairs_history_after_process_memory_is_lost(custody, monkeypatch):
     journal, writes = custody
     monkeypatch.setattr(chat_preflight, "_schedule_chat_turn_memory_log", lambda **kwargs: None)
     original = chat_preflight.finalize_terminal_exchanges
 
-    async def crash_before_transcript(*args):
+    async def crash_before_transcript(*args, **kwargs):
         raise RuntimeError("simulated crash after seal")
 
     monkeypatch.setattr(chat_preflight, "finalize_terminal_exchanges", crash_before_transcript)

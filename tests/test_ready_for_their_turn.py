@@ -62,38 +62,54 @@ def test_what_was_got_ready_before_the_sitting_began_is_not_used() -> None:
 
 
 def test_a_turns_recall_that_comes_back_empty_is_stood_in_for_and_one_that_does_not_is_not(monkeypatch) -> None:
+    from datetime import datetime, timezone
+    from time import time
+
     import core.memory.rag_bridge as rag_bridge
     import interface.routes.chat_lane_bookkeeping as bookkeeping
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
 
     monkeypatch.setattr(bookkeeping, "_READY", {})
-    monkeypatch.setattr(bookkeeping, "_listening_for_her_answers", lambda: None)
-    monkeypatch.setattr(bookkeeping._chat_memory_state, "_chat_memory_identity", lambda: ("bryan", "desktop"))
-    monkeypatch.setattr(bookkeeping, "_this_sitting_began_at", lambda: 0.0)
+    monkeypatch.setattr(bookkeeping._chat_memory_state, "_chat_memory_identity", lambda: ("bryan", "owner"))
+    now = datetime.fromtimestamp(time() - 5, timezone.utc).isoformat()
+    exchange = {"id": "delivered", "user": "first user", "aura": "first answer", "status": "complete",
+                "principal_id": "bryan", "principal_surface": "owner", "session_id": "first",
+                "aura_sha256": "original", "timestamp": now, "completed_at": now}
+    other = {**exchange, "session_id": "second", "user": "second user", "aura": "second answer"}
+    monkeypatch.setattr(bookkeeping._chat_memory_state, "_conversation_log", [exchange, other])
 
     async def no_earlier(_message, _began):
         return None
 
     monkeypatch.setattr(bookkeeping, "_her_earlier_answers_to", no_earlier)
     live = {"recalled": ""}
+    current = "and what about the second one?"
 
     async def fetch(query, **_how):
-        return live["recalled"]
+        return live["recalled"] if query == current else "prepared for " + query
 
     monkeypatch.setattr(rag_bridge, "fetch_deep_context", fetch)
 
     async def run():
-        ready = bookkeeping._ready_for_their_turn()
+        first = SharedPastScope("first", "bryan", "owner")
+        second = SharedPastScope("second", "bryan", "owner")
+        with bind_shared_past_scope(first):
+            bookkeeping._prepare_recall_after_delivery(first, exchange)
+            await asyncio.sleep(0.01)
+        with bind_shared_past_scope(second):
+            assert await bookkeeping._fetch_deep_memory_context(current) == ""
+            bookkeeping._prepare_recall_after_delivery(second, other)
+            await asyncio.sleep(0.01)
+            other["aura_sha256"] = "revised"
+            assert await bookkeeping._fetch_deep_memory_context(current) == ""
+        with bind_shared_past_scope(first):
+            assert await bookkeeping._fetch_deep_memory_context(current) == "prepared for first user first answer"
+            assert await bookkeeping._fetch_deep_memory_context(current) == ""
+            bookkeeping._prepare_recall_after_delivery(first, exchange)
+            await asyncio.sleep(0.01)
+            live["recalled"] = "recalled for their words"
+            assert await bookkeeping._fetch_deep_memory_context(current) == "recalled for their words"
+            live["recalled"] = ""
+            assert await bookkeeping._fetch_deep_memory_context(current) == ""
 
-        async def got_ready():
-            return "recalled on their time"
-
-        ready.get_ready("bryan", got_ready)
-        await asyncio.sleep(0.01)
-        empty = await bookkeeping._fetch_deep_memory_context("and what about the second one?")
-        ready.get_ready("bryan", got_ready)
-        await asyncio.sleep(0.01)
-        live["recalled"] = "recalled for their words"
-        full = await bookkeeping._fetch_deep_memory_context("and what about the second one?")
-        return empty, full
-
-    assert asyncio.run(run()) == ("recalled on their time", "recalled for their words")
+    asyncio.run(run())

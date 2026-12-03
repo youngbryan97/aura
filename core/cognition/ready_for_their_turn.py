@@ -20,7 +20,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Hashable
 from dataclasses import dataclass
 from typing import Any
 
@@ -39,12 +39,20 @@ class _Getting:
 class ReadyForTheirTurn:
     """For each party whose turn it is, the work she is doing, or has done, toward the turn they are likely to take."""
 
-    def __init__(self) -> None:
-        self._for: dict[str, _Getting] = {}
+    def __init__(self, *, capacity: int = 64) -> None:
+        if capacity < 1:
+            raise ValueError("prepared work requires a positive capacity")
+        self._capacity = capacity
+        self._for: dict[Hashable, _Getting] = {}
 
-    def get_ready(self, who: str, work: Callable[[], Awaitable[Any]]) -> None:
+    def get_ready(self, who: Hashable, work: Callable[[], Awaitable[Any]]) -> None:
         """Begin the work for ``who``'s next turn, in place of any begun before."""
         self.their_turn_came(who)
+        self._for.pop(who, None)
+        if len(self._for) == self._capacity:
+            oldest = next(iter(self._for))
+            self.their_turn_came(oldest)
+            self._for.pop(oldest, None)
         getting = _Getting(task=None, began=time.time())
 
         async def doing() -> None:
@@ -54,22 +62,24 @@ class ReadyForTheirTurn:
                 raise
             # not a failure: what she could not get ready, she does not have, and their turn goes on as before.
             except Exception as why:  # noqa: BLE001 - getting ready is never the turn itself
-                logger.info("what she was getting ready for %s's turn was not got ready (%s)", who, type(why).__name__)
+                logger.info("preparing for the next turn failed (%s)", type(why).__name__)
 
-        getting.task = asyncio.get_running_loop().create_task(doing(), name="ready_for_their_turn")
-        self._for[str(who)] = getting
+        from core.utils.task_tracker import get_task_tracker
 
-    def their_turn_came(self, who: str) -> None:
+        getting.task = get_task_tracker().create_task(doing(), name="ready_for_their_turn")
+        self._for[who] = getting
+
+    def their_turn_came(self, who: Hashable) -> None:
         """Their turn has come: work still under way for it stops; what is done is kept for it to use."""
-        getting = self._for.get(str(who))
+        getting = self._for.get(who)
         if getting is not None and getting.task is not None and not getting.task.done():
             getting.task.cancel()
-            self._for.pop(str(who), None)
+            self._for.pop(who, None)
 
-    def take(self, who: str, *, since: float = 0.0) -> Any:
+    def take(self, who: Hashable, *, since: float = 0.0) -> Any:
         """What was got ready for ``who``'s turn, got ready no earlier than ``since``, once; None where nothing was."""
-        getting = self._for.get(str(who))
-        if getting is None or getting.task is None or not getting.task.done() or getting.began < since:
+        getting = self._for.get(who)
+        if getting is None or getting.task is None or not getting.task.done():
             return None
-        self._for.pop(str(who), None)
-        return getting.result
+        self._for.pop(who, None)
+        return getting.result if getting.began >= since else None

@@ -109,7 +109,9 @@ def reset_terminal_exchanges(token) -> None:
     _TERMINAL_EXCHANGES.reset(token)
 
 
-async def finalize_terminal_exchanges(capture: TerminalExchangeCapture, payload: dict[str, Any]) -> bool:
+async def finalize_terminal_exchanges(
+    capture: TerminalExchangeCapture, payload: dict[str, Any], *, prepare_next: bool = False,
+) -> bool:
     """Persist the exact sealed answer, including early returns and cancellation."""
     reply = str(payload.get("response") or "")
     if not reply.strip():
@@ -140,6 +142,8 @@ async def finalize_terminal_exchanges(capture: TerminalExchangeCapture, payload:
                 committed = committed and state == "committed"
                 if state == "committed" and payload.get("status") != "cancelled_by_user":
                     _keep_what_she_said_of_herself(entry["user"], reply, str(entry.get("principal") or ""))
+                    if prepare_next:
+                        _prepare_next_exchange_recall(exchange_id)
             finally:
                 _CHAT_REQUEST_SESSION.reset(session_token)
                 _CHAT_REQUEST_SURFACE.reset(surface_token)
@@ -147,6 +151,21 @@ async def finalize_terminal_exchanges(capture: TerminalExchangeCapture, payload:
     finally:
         _TERMINAL_EXCHANGES.reset(token)
     return committed
+
+
+def _prepare_next_exchange_recall(exchange_id: str) -> None:
+    try:
+        from core.conversation.our_shared_past import SharedPastScope
+        from interface.routes.chat_lane_bookkeeping import _prepare_recall_after_delivery
+
+        principal, surface = _chat_memory_state._chat_memory_identity()
+        scope = SharedPastScope(str(_CHAT_REQUEST_SESSION.get() or ""), principal, surface,
+                                desktop_continuity=surface == "owner")
+        exchange = next((entry for entry in reversed(_conversation_log) if entry.get("id") == exchange_id), None)
+        if exchange is not None:
+            _prepare_recall_after_delivery(scope, exchange)
+    except _CHAT_RECOVERABLE_ERRORS as exc:
+        record_degradation("chat", exc, action="retained the completed reply without preparing the next recall")
 
 
 def _keep_what_she_said_of_herself(asked: str, answered: str, who: str) -> None:

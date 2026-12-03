@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from core.container import ServiceContainer
+from core.conversation.transcript_scope import same_transcript
 from core.runtime.errors import record_degradation
 from core.runtime.state_ownership import state_root
 from core.utils.task_tracker import get_task_tracker
@@ -1188,11 +1189,13 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
         principal_id: str = "",
         principal_surface: str = "",
         shared_only: bool = False,
+        conversation_session_id: str = "",
+        desktop_transcript_host: str | None = None,
         **_: Any,
     ) -> list[Any]:
         """Search memory systems with the caller's personal-recall boundary."""
         limit = self._normalize_search_limit(limit, top_k=top_k)
-        scoped = shared_only or bool(principal_id and principal_surface)
+        scoped = shared_only or bool(principal_id and principal_surface) or bool(conversation_session_id)
         # Backends rank before the principal boundary can discard foreign
         # personal records. Overfetch within a fixed cap so another principal's
         # high-scoring history cannot starve the caller's own lower-ranked
@@ -1214,13 +1217,24 @@ class MemoryFacade(_NormalisesWhatItReturns, _ChecksMemoriesAboutCode):
             else:
                 normalized = self._normalize_memory_result(content=str(item or "").strip())
 
+            metadata = self._safe_metadata(normalized.get("metadata"))
             if not self._memory_visible_to_principal(
-                self._safe_metadata(normalized.get("metadata")),
+                metadata,
                 principal_id=principal_id,
                 principal_surface=principal_surface,
                 shared_only=shared_only,
             ):
                 return
+            if conversation_session_id:
+                session = str(metadata.get("session_id") or metadata.get("chat_session_id") or "")
+                conversation_record = (
+                    session or metadata.get("conversation_lane") or metadata.get("exchange_id")
+                    or metadata.get("memory_type") == "conversation"
+                )
+                if conversation_record and not same_transcript(
+                    session, conversation_session_id, desktop_host=desktop_transcript_host,
+                ):
+                    return
             key = f"{normalized.get('id', '')}::{normalized['content']}".lower()
             if not normalized["content"] or key in seen:
                 return

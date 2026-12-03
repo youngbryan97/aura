@@ -27,3 +27,12 @@ def desktop_transcript_host(session_id: str) -> str | None:
     except ValueError:
         return None
     return session_id
+
+
+def same_transcript(record_session: str, session_id: str, *, desktop_host: str | None = None) -> bool:
+    """Compare a record's actual origin with an admitted conversation boundary."""
+    if not record_session or not session_id:
+        return False
+    return record_session == session_id or (
+        desktop_host is not None and desktop_transcript_host(record_session) == desktop_host
+    )
