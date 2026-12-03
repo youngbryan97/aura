@@ -281,7 +281,7 @@ def test_memory_governor_feeds_the_detector():
 
     from core.resilience.memory_governor import MemoryGovernor
 
-    src = inspect.getsource(MemoryGovernor._enforce_policy)
+    src = inspect.getsource(MemoryGovernor._enforce_policy_once)
     assert "self._observe_trend(" in src
     src = inspect.getsource(MemoryGovernor._observe_trend)
     assert "_runaway.observe" in src, (

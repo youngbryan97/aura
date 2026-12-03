@@ -137,74 +137,82 @@ async def test_absolute_critical_cleanup_remains_active_during_model_load(monkey
     assert governor._last_policy_sample["runaway"]["state"] == "provisional"
 
 
-class _Worker:
-    """A managed MLX worker as the governor's sweep sees one: idle, and killed only if chosen."""
-
-    def __init__(self, pid: int, killed: list[int]):
-        self.info = {"pid": pid, "name": "python", "cmdline": ["python", "mlx_worker.py"]}
-        self._killed = killed
-
-    def cpu_percent(self, interval=None):
-        return 0.0
-
-    def kill(self):
-        self._killed.append(self.info["pid"])
-
-
 @pytest.mark.asyncio
-async def test_the_idle_sweep_sheds_the_others_and_keeps_her_own_model(monkeypatch):
-    """LIVE 2026-10-21: memory went critical while she watched a video with Bryan; the idle sweep killed her model
-    (0% CPU between two remarks) and the full cleanup ran without looking again, so the watching had nothing to speak
-    with. The brainstem goes; hers stays when that was enough."""
-    killed: list[int] = []
+async def test_critical_pressure_uses_idle_ownership_and_rechecks_after_release(monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+
+    from core.resilience import memory_governor
+
+    def worker(pid, *, busy=False):
+        process = SimpleNamespace(pid=pid, is_alive=Mock(return_value=True), kill=Mock())
+
+        async def unload(_reason):
+            if busy:
+                return False
+            process.is_alive.return_value = False
+            return True
+
+        return SimpleNamespace(_process=process, unload_idle_worker=AsyncMock(side_effect=unload))
+
+    primary, ladder, active, idle, second_idle = (
+        worker(10), worker(20), worker(30, busy=True), worker(40), worker(50),
+    )
+    module = SimpleNamespace(clients_snapshot=lambda: [
+        ("primary", primary), ("fallback", ladder), ("active", active), ("idle", idle), ("second", second_idle),
+    ])
+    monkeypatch.setitem(sys.modules, "core.brain.llm.mlx_client", module)
+    gate = SimpleNamespace(_mlx_client=primary, _fallback_ladder_paths=lambda: frozenset({"fallback"}))
+    monkeypatch.setattr(memory_governor, "resolve_inference_gate", lambda **_: gate)
     governor = MemoryGovernor(SimpleNamespace())
     governor._sample_rss_sync = lambda: (1000.0, governor.threshold_critical + 1.0)
-    governor._iter_managed_runtime_processes = lambda: iter([_Worker(10, killed), _Worker(20, killed)])
+    governor._system_pressure_percent = lambda: 88.0
+    governor._last_critical_action_time = -governor.critical_cooldown_s
     governor._her_own_model_pids = lambda: {10}
-    cleanups: list[str] = []
-
-    async def _cleanup(reason="pressure"):
-        cleanups.append(reason)
-
-    async def _enough_shed():
-        return False, 80.0, 1000.0
-
-    governor._critical_cleanup = _cleanup
-    governor._still_critical = _enough_shed
-    monkeypatch.setattr("core.utils.memory_monitor.AppleSiliconMemoryMonitor._get_pressure_sysctl", lambda _s: 88.0)
-
+    governor._critical_cleanup = AsyncMock()
+    governor._still_critical = AsyncMock(return_value=(False, 80.0, 1000.0))
     await governor._enforce_policy()
 
-    assert killed == [20]
-    assert cleanups == []
+    active.unload_idle_worker.assert_awaited_once()
+    idle.unload_idle_worker.assert_awaited_once()
+    assert not idle._process.is_alive()
+    governor._still_critical.assert_awaited_once()
+    governor._critical_cleanup.assert_not_awaited()
+    for protected in (primary, ladder, second_idle):
+        protected.unload_idle_worker.assert_not_awaited()
+    for client in (primary, ladder, idle, active, second_idle):
+        client._process.kill.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_the_full_cleanup_takes_her_own_model_last_and_only_if_still_critical(monkeypatch):
-    killed: list[int] = []
-    governor = MemoryGovernor(SimpleNamespace())
-    governor._iter_managed_runtime_processes = lambda: iter([_Worker(10, killed), _Worker(20, killed)])
-    governor._her_own_model_pids = lambda: {10}
+async def test_critical_pressure_reclaims_cache_without_killing_an_unowned_worker(monkeypatch):
+    from unittest.mock import AsyncMock, Mock
 
-    async def _nothing(*_a, **_k):
-        return {}
+    from core.resilience import memory_governor
 
-    governor._unload_models = _nothing
-    governor._prune_memory = _nothing
-    looks = iter([(False, 80.0, 1000.0)])
-
-    async def _looked_again():
-        return next(looks)
-
-    governor._still_critical = _looked_again
+    router = SimpleNamespace(unload_models=AsyncMock())
+    nucleus = SimpleNamespace(unload_models=AsyncMock())
+    governor = MemoryGovernor(SimpleNamespace(llm_router=router, cognitive_engine=SimpleNamespace(nucleus=nucleus)))
+    worker = SimpleNamespace(kill=Mock())
+    governor._iter_managed_runtime_processes = lambda: iter((worker,))
+    governor._prune_memory = AsyncMock(return_value={})
+    gate = SimpleNamespace(
+        _shed_background_workers_for_memory_pressure=AsyncMock(),
+        last_shed_receipt=Mock(side_effect=[{}, {"reason": "protected_foreground_shed", "shed": 1}]),
+    )
+    reclaim = Mock(return_value=True)
+    monkeypatch.setattr("core.runtime.mlx_memory_guard.reclaim_resident_mlx_cache", reclaim)
+    monkeypatch.setattr(memory_governor, "resolve_inference_gate", lambda **_: gate)
     await governor._critical_cleanup()
-    assert killed == [20]
+    worker.kill.assert_not_called()
+    router.unload_models.assert_not_awaited()
+    nucleus.unload_models.assert_not_awaited()
+    reclaim.assert_called_once()
+    governor._prune_memory.assert_awaited_once()
+    gate._shed_background_workers_for_memory_pressure.assert_awaited_once_with(reason="protected_foreground_shed")
+    assert "'background_workers_shed': 1" in governor._cleanup_events[-1]["detail"]
 
-    killed.clear()
-    governor._iter_managed_runtime_processes = lambda: iter([_Worker(10, killed), _Worker(20, killed)])
-    looks = iter([(True, 97.0, 60000.0)])
-    await governor._critical_cleanup()
-    assert killed == [20, 10]
+    await governor._critical_cleanup(reason="shutdown")
+    worker.kill.assert_called_once()
 
 
 @pytest.mark.asyncio

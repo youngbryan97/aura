@@ -73,6 +73,7 @@ class MemoryGovernor:
         self.orchestrator = orchestrator
         self.is_running = False
         self._task: asyncio.Task | None = None
+        self._policy_lane = asyncio.Lock()
         self._proc = psutil.Process(os.getpid())
 
         # Thresholds in MB. These intentionally sit below the out-of-band
@@ -243,17 +244,49 @@ class MemoryGovernor:
                 pids.add(pid)
         return pids
 
-    async def _still_critical(self) -> tuple[bool, float, float]:
-        """Whether memory is still past the critical line once what was shed has gone: sampled again, not assumed."""
-        await asyncio.sleep(2.0)  # a killed worker's pages take a moment to come back to the system
-        rss_mb, runtime_rss_mb = await asyncio.to_thread(self._sample_rss_sync)
+    @staticmethod
+    def _system_pressure_percent() -> float:
         try:
             from core.utils.memory_monitor import AppleSiliconMemoryMonitor
-            sys_percent = AppleSiliconMemoryMonitor()._get_pressure_sysctl()
+
+            return float(AppleSiliconMemoryMonitor()._get_pressure_sysctl())
         except (ImportError, AttributeError, RuntimeError):
-            sys_percent = psutil.virtual_memory().percent
+            return float(psutil.virtual_memory().percent)
+
+    async def _still_critical(self) -> tuple[bool, float, float]:
+        """Read pressure again after an observed worker shutdown."""
+        await asyncio.sleep(2.0)
+        rss_mb, runtime_rss_mb = await asyncio.to_thread(self._sample_rss_sync)
+        sys_percent = await asyncio.to_thread(self._system_pressure_percent)
         managed = rss_mb + runtime_rss_mb
-        return (sys_percent > 98.0 or managed > self.threshold_critical), float(sys_percent), managed
+        return (sys_percent > 98.0 or managed > self.threshold_critical), sys_percent, managed
+
+    async def _shed_idle_worker_owner(self) -> bool:
+        """Reclaim one optional worker under its own idle-only lease."""
+        registry = _mlx_registry_snapshot(sys.modules.get("core.brain.llm.mlx_client"))
+        primary = self._her_own_model_pids()
+        state = resolve_inference_gate(default=None)
+        primary_client = getattr(state, "_mlx_client", None)
+        ladder = getattr(state, "_fallback_ladder_paths", None)
+        protected = ladder() if callable(ladder) else frozenset()
+        seen = set()
+        for path, client in registry.items():
+            process = getattr(client, "_process", None)
+            pid = getattr(process, "pid", None)
+            unload = getattr(client, "unload_idle_worker", None)
+            if (path in protected or client is primary_client or type(pid) is not int or pid <= 0 or pid in primary
+                    or pid in seen or not callable(unload)):
+                continue
+            seen.add(pid)
+            try:
+                if await unload("governor_critical_pressure") and not await asyncio.to_thread(process.is_alive):
+                    return True
+            except _MODEL_UNLOAD_ERRORS as exc:
+                self._record_degradation(
+                    exc, action="continued after the worker could not prove safe reclamation",
+                    severity="warning",
+                )
+        return False
 
     def _iter_managed_runtime_processes(self):
         """Yield heavyweight MLX runtime processes owned by Aura.
@@ -544,7 +577,7 @@ class MemoryGovernor:
                 )
                 logger.error("Memory Governor loop error: %s", e)
                 if self._loop_failure_count >= 3:
-                    reclaimed = gc.collect()
+                    reclaimed = await asyncio.to_thread(gc.collect)
                     self._remember_cleanup_event(
                         "loop_failure_gc",
                         "ok",
@@ -588,7 +621,11 @@ class MemoryGovernor:
         return rss_mb, max(0.0, process_tree_mb - rss_mb)
 
     async def _enforce_policy(self):
-        """Check RSS memory and system-wide RAM to trigger cleanup actions."""
+        """Serialize asynchronous callers through one pressure decision and effect."""
+        async with self._policy_lane:
+            await self._enforce_policy_once()
+
+    async def _enforce_policy_once(self):
         now = time.monotonic()
         # 1. Check Process Memory (sampled off-loop: child-tree RSS walks
         # hit the disk/kernel hard during swap pressure and must never
@@ -602,13 +639,7 @@ class MemoryGovernor:
             managed_rss_mb,
         )
 
-        # 2. Check Global System Memory (Neural Purge Trigger)
-        try:
-            from core.utils.memory_monitor import AppleSiliconMemoryMonitor
-            sys_percent = AppleSiliconMemoryMonitor()._get_pressure_sysctl()
-        except (ImportError, AttributeError, RuntimeError):
-            vm = psutil.virtual_memory()
-            sys_percent = vm.percent
+        sys_percent = await asyncio.to_thread(self._system_pressure_percent)
         self._last_policy_sample = {
             "core_rss_mb": rss_mb,
             "runtime_rss_mb": runtime_rss_mb,
@@ -655,50 +686,19 @@ class MemoryGovernor:
                 float(self.threshold_critical),
             )
 
-            # v8.0.1: Neural Purge of idle workers
-            idle_purged = 0
-            hers = self._her_own_model_pids()
-            for proc in self._iter_managed_runtime_processes():
-                try:
-                    cmdline = proc.info.get('cmdline') or []
-                    cmd_str = " ".join(cmdline)
-                    if int(proc.info.get("pid") or 0) in hers:
-                        continue
-                    cpu = proc.cpu_percent(interval=0.1)
-                    if cpu < 1.0:
-                        logger.warning(
-                            "NEURAL PURGE: Terminating idle runtime worker (PID: %d, CPU: %.1f%%, CMD: %s) to reclaim RAM.",
-                            proc.info['pid'],
-                            cpu,
-                            cmd_str[:180],
-                        )
-                        proc.kill()
-                        idle_purged += 1
-                except _PROCESS_INSPECTION_ERRORS as exc:
-                    self._record_degradation(
-                        exc,
-                        severity="warning",
-                        action="continued neural purge after idle runtime worker disappeared or was denied",
-                    )
-                    continue
-
-            if idle_purged > 0:
-                logger.info("NEURAL PURGE: Reclaimed RAM from %d idle workers.", idle_purged)
-                # The full cleanup said "memory remains critical" without looking again, and took her model with it.
-                critical, sys_percent, managed_rss_mb = await self._still_critical()
-                if not critical:
-                    logger.info("Memory is back under the critical line (system %.1f%%, managed %.0fMB) once idle "
-                                "workers were shed; her own model kept.", sys_percent, managed_rss_mb)
-                    return
-
             if (now - self._last_critical_action_time) >= self.critical_cooldown_s:
+                self._last_critical_action_time = now
+                if await self._shed_idle_worker_owner():
+                    self._remember_cleanup_event("idle_worker_release", "ok", "one worker stopped")
+                    critical, sys_percent, managed_rss_mb = await self._still_critical()
+                    if not critical:
+                        return
                 logger.critical(
                     "EMERGENCY: memory remains critical (system %.1f%%, managed %.0fMB). Triggering FULL cleanup.",
                     sys_percent,
                     managed_rss_mb,
                 )
                 await self._critical_cleanup()
-                self._last_critical_action_time = now
             else:
                 logger.debug("Memory Governor: critical cleanup cooldown active.")
         elif sys_percent >= 88.0 or managed_rss_mb > self.threshold_unload:
@@ -714,7 +714,7 @@ class MemoryGovernor:
                     rss_mb,
                     runtime_rss_mb,
                 )
-                await self._unload_models()
+                await self._unload_models(protect_chat=True)
                 self._last_unload_action_time = now
                 self._last_unload_rss_mb = managed_rss_mb
             else:
@@ -789,7 +789,7 @@ class MemoryGovernor:
         )
         return result
 
-    async def _unload_models(self) -> dict[str, int]:
+    async def _unload_models(self, *, protect_chat: bool = False) -> dict[str, int]:
         """Unload LLM models from VRAM/RAM while keeping each recovery lane independent."""
         result = {
             "router_unloaded": 0,
@@ -800,7 +800,7 @@ class MemoryGovernor:
         }
 
         llm_router = getattr(self.orchestrator, "llm_router", None)
-        if llm_router and hasattr(llm_router, "unload_models"):
+        if not protect_chat and llm_router and hasattr(llm_router, "unload_models"):
             try:
                 await llm_router.unload_models()
                 result["router_unloaded"] = 1
@@ -816,8 +816,15 @@ class MemoryGovernor:
 
             gate = resolve_inference_gate()
             if gate and hasattr(gate, "_shed_background_workers_for_memory_pressure"):
-                await gate._shed_background_workers_for_memory_pressure()
-                result["background_workers_shed"] = 1
+                if protect_chat:
+                    before = gate.last_shed_receipt()
+                    await gate._shed_background_workers_for_memory_pressure(reason="protected_foreground_shed")
+                    receipt = gate.last_shed_receipt()
+                    if receipt != before and receipt.get("reason") == "protected_foreground_shed":
+                        result["background_workers_shed"] = int(receipt.get("shed") or 0)
+                else:
+                    await gate._shed_background_workers_for_memory_pressure()
+                    result["background_workers_shed"] = 1
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as e:
             self._record_degradation(
                 e,
@@ -841,7 +848,7 @@ class MemoryGovernor:
 
         ce = getattr(self.orchestrator, "cognitive_engine", None)
         nucleus = getattr(ce, "nucleus", None) if ce else None
-        if nucleus and hasattr(nucleus, "unload_models"):
+        if not protect_chat and nucleus and hasattr(nucleus, "unload_models"):
             try:
                 await nucleus.unload_models()
                 result["cognitive_nucleus_unloaded"] = 1
@@ -888,56 +895,25 @@ class MemoryGovernor:
             )
             logger.error("Periodic vector prune failed: %s", e)
 
-    async def _critical_cleanup(self, *, reason: str = "pressure"):
-        """Maximum effort cleanup."""
-        if reason == "shutdown":
-            logger.info("Releasing heavy MLX runtime workers during orderly shutdown.")
-        else:
-            logger.critical("NEURAL PURGE: Killing heavy MLX runtime workers to recover system RAM.")
-        
-        unload_result = await self._unload_models()
-
-        # v7.2.3: Force kill heavy runtime processes if they are hanging/heavy. Under pressure, hers last: the others
-        # first, and hers only if memory is still critical once they have gone.
+    def _terminate_shutdown_workers(self) -> int:
         killed = 0
-        hers = set() if reason == "shutdown" else self._her_own_model_pids()
-        try:
-            processes = sorted(self._iter_managed_runtime_processes(),
-                               key=lambda proc: int(proc.info.get("pid") or 0) in hers)
-            looked_again = False
-            for proc in processes:
-                try:
-                    cmdline = proc.info.get('cmdline') or []
-                    cmd_str = " ".join(cmdline)
-                    if int(proc.info.get("pid") or 0) in hers and not looked_again:
-                        looked_again = True
-                        if not (await self._still_critical())[0]:
-                            logger.info("Memory is back under the critical line once the other workers were shed; "
-                                        "her own model kept.")
-                            break
-                    if "mlx_worker.py" in cmd_str or "MTLCompilerService" in cmd_str:
-                        log = logger.info if reason == "shutdown" else logger.warning
-                        log(
-                            "%s heavy MLX/Metal process (PID: %d, Name: %s)",
-                            "Stopping" if reason == "shutdown" else "NEURAL PURGE: Forcibly terminating",
-                            proc.info["pid"],
-                            proc.info["name"],
-                        )
-                        proc.kill()
-                        killed += 1
-                except _PROCESS_TERMINATION_ERRORS as e:
-                    self._record_degradation(
-                        e,
-                        severity="warning",
-                        action="continued critical cleanup after runtime process termination failed",
-                    )
-                    logger.debug("Failed to kill managed runtime process: %s", e)
-        except (OSError, ConnectionError, TimeoutError, RuntimeError, AttributeError, TypeError) as e:
-            self._record_degradation(
-                e,
-                action="continued critical cleanup after runtime process sweep failed",
-            )
-            logger.error("Failed to kill heavy processes: %s", e)
+        for process in self._iter_managed_runtime_processes():
+            try:
+                process.kill()
+                killed += 1
+            except _PROCESS_TERMINATION_ERRORS as exc:
+                self._record_degradation(
+                    exc, action="continued orderly shutdown after worker termination failed",
+                    severity="warning",
+                )
+        return killed
+
+    async def _critical_cleanup(self, *, reason: str = "pressure"):
+        """Reclaim owned memory, reserving process termination for shutdown."""
+        unload_result = await self._unload_models(protect_chat=(reason != "shutdown"))
+        killed = 0
+        if reason == "shutdown":
+            killed = await asyncio.to_thread(self._terminate_shutdown_workers)
 
         # Integrated Adrenaline Surge: Signal distress to AffectEngine
         if reason != "shutdown":
@@ -967,7 +943,7 @@ class MemoryGovernor:
         prune_result = await self._prune_memory()
 
         # Trigger explicit GC
-        collected = gc.collect()
+        collected = await asyncio.to_thread(gc.collect)
 
         # Signal metabolism engine to slow down
         try:
