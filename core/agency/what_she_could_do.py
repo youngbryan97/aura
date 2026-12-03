@@ -304,24 +304,10 @@ def _available_interests(ledger: Any) -> list[Any]:
     return [want for want in get_what_she_wants().wants() if want.thing not in used]
 
 
-async def _new_experiment(ledger: Any, what: str, *, basis: str = "", purpose: str = "") -> Any:
-    from core.understanding.project_lifecycle import ProjectConflictError, require_experiment_room
-
-    # The scheduler reserves a slot without suspending between the check
-    # and recording the request.
-    require_experiment_room(ledger, new=True)
-    if basis and any(item.experiment_basis == basis for item in ledger.all()):
-        raise ProjectConflictError("This interest already has an experiment record.")
-    request = ledger.asked(what, effect=HER_PROGRAM, conversation=HERSELF)
-    request.experiment, request.experiment_basis, request.purpose = True, basis, purpose
-    await ledger.keep()
-    return request
-
-
 async def _make_something(make: Callable[[Any], Awaitable[None]], want: Any) -> CameOf:
     """Execute a software experiment selected from a measured interest."""
     from core.runtime.disk_budget import DiskBudgetRefusal
-    from core.understanding.project_lifecycle import ProjectConflictError
+    from core.understanding.project_lifecycle import ProjectConflictError, start_experiment
     from core.understanding.requests_of_her import get_requests_of_her
 
     ledger = get_requests_of_her()
@@ -329,7 +315,7 @@ async def _make_something(make: Callable[[Any], Awaitable[None]], want: Any) -> 
         return CameOf(put_down=True, what="this interest no longer has an open experiment")
     what = f"Build a self-contained offline browser experiment to explore {want.label}."
     try:
-        request = await _new_experiment(ledger, what, basis=want.thing, purpose=want.why)
+        request = await start_experiment(ledger, what, effect=HER_PROGRAM, basis=want.thing, purpose=want.why)
     except (ProjectConflictError, DiskBudgetRefusal, OSError) as exc:
         return CameOf(put_down=True, what=str(exc))
     return await _made(request, make, began=True)
@@ -587,16 +573,19 @@ def doers_of_her_objectives(hers: HerOwnTime, looks: LooksInto, make: Callable[[
         request = ledger.get(key) if key else None
         if request is None:
             from core.runtime.disk_budget import DiskBudgetRefusal
-            from core.understanding.project_lifecycle import ProjectConflictError, expire
+            from core.understanding.project_lifecycle import (
+                ProjectConflictError,
+                expire,
+                start_experiment,
+            )
 
             await expire(ledger)
             try:
-                request = await _new_experiment(ledger, what)
+                request = await start_experiment(
+                    ledger, what, effect=HER_PROGRAM, made={OBJECTIVE: True}, added=given,
+                )
             except (ProjectConflictError, DiskBudgetRefusal, OSError) as exc:
                 return "", CameOf(put_down=True, what=str(exc))
-            request.made[OBJECTIVE] = True
-            request.added.extend(given)
-            await ledger.keep()
             return request.id, await _made(request, make, began=True)
         if not request.experiment or request.removed_at or request.retained_at:
             return key, CameOf(put_down=True, what="this work is outside autonomous experiment custody")

@@ -205,6 +205,7 @@ class RequestsOfHer:
         self._path = path
         self._lock = checked_lock("understanding.requests_of_her")
         self._held: dict[str, Request] = {}
+        self._reserved_ids: set[str] = set()
         #: For each conversation, what was given in it, in order: the words it came with and the files.
         self._gave: dict[str, list[dict[str, Any]]] = {}
         self._loaded = False
@@ -244,18 +245,61 @@ class RequestsOfHer:
             record_degradation("requests_of_her", exc, severity="warning",
                                action="what was asked before this start is not held")
 
-    async def keep(self) -> None:
-        """Write what is held."""
+    def _snapshot(self, extra: Request | None = None) -> dict[str, Any]:
+        self._load()
+        requests = [asdict(request) for request in self._held.values()]
+        if extra is not None:
+            requests.append(asdict(extra))
+        return {
+            "requests": requests,
+            "gave": {c: given[-KEPT_GIVEN:] for c, given in list(self._gave.items())[-KEPT:]},
+        }
+
+    async def _write_snapshot(self, kept: dict[str, Any]) -> None:
         from core.governance_context import local_internal_governed_scope
         from core.runtime.file_write_gateway import get_file_write_gateway
 
+        with local_internal_governed_scope("understanding.requests", domain="file_write"):
+            await get_file_write_gateway().write_text_async(
+                self._where(), json.dumps(kept, ensure_ascii=False), source="understanding.requests",
+            )
+
+    async def keep(self) -> None:
+        """Write what is held."""
         async with self._writing:
             with self._lock:
-                kept = {"requests": [asdict(request) for request in list(self._held.values())],
-                        "gave": {c: given[-KEPT_GIVEN:] for c, given in list(self._gave.items())[-KEPT:]}}
-            with local_internal_governed_scope("understanding.requests", domain="file_write"):
-                await get_file_write_gateway().write_text_async(self._where(), json.dumps(kept, ensure_ascii=False),
-                                                                source="understanding.requests")
+                kept = self._snapshot()
+            await self._write_snapshot(kept)
+
+    def _unused_id(self) -> str:
+        while (request_id := secrets.token_hex(4)) in self._held or request_id in self._reserved_ids:
+            pass
+        return request_id
+
+    async def keep_experiment(
+        self, said: str, *, effect: str, basis: str, purpose: str,
+        made: dict[str, Any] | None = None, added: list[str] | None = None,
+    ) -> Request:
+        """Publish the new request only after its complete ownership record is written."""
+        async with self._writing:
+            with self._lock:
+                self._load()
+                now = time.time()
+                request = Request(
+                    id=self._unused_id(), conversation=HERSELF, said=said, effect=effect,
+                    experiment=True, experiment_basis=basis, purpose=purpose, opened_at=now,
+                    changed_at=now, made=dict(made or {}), added=list(added or []),
+                )
+                kept = self._snapshot(request)
+                self._reserved_ids.add(request.id)
+            try:
+                await self._write_snapshot(kept)
+                with self._lock:
+                    self._held[request.id] = request
+            finally:
+                with self._lock:
+                    self._reserved_ids.discard(request.id)
+            return request
 
     def gave(self, conversation: str, said: str, files: list[str]) -> None:
         """What a person gave with a turn, held for the turns after it."""
@@ -277,10 +321,13 @@ class RequestsOfHer:
         return list(held[-1].get("files") or []) if held else []
 
     def asked(self, said: str, *, effect: str, conversation: str, materials: list[str] | None = None, known_as: str = "") -> Request:
-        request = Request(id=known_as or secrets.token_hex(4), conversation=line_of(conversation), said=str(said), effect=effect,
-                          materials=list(materials or ()), opened_at=time.time(), changed_at=time.time())
         with self._lock:
             self._load()
+            previous = self._held.get(known_as)
+            if known_as in self._reserved_ids or (previous is not None and previous.experiment):
+                raise ValueError(f"request ID {known_as} already belongs to an experiment")
+            request = Request(id=known_as or self._unused_id(), conversation=line_of(conversation), said=str(said),
+                              effect=effect, materials=list(materials or ()), opened_at=time.time(), changed_at=time.time())
             self._held[request.id] = request
             # Project ownership outlives the conversation request window.
             ordinary = [key for key, item in self._held.items()

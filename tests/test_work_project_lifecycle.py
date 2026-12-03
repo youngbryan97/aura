@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import time
 from pathlib import Path
 
@@ -32,6 +33,66 @@ def _write(root: Path) -> Path:
     page.write_text("<!doctype html>")
     (root / "program.json").write_text("{}")
     return page
+
+
+@pytest.mark.asyncio
+async def test_failed_experiment_admission_does_not_use_a_slot(ledger, tmp_path, monkeypatch):
+    from core.runtime.file_write_gateway import get_file_write_gateway
+
+    gateway = get_file_write_gateway()
+
+    async def fail(*args, **kwargs):
+        raise OSError("storage unavailable")
+
+    with monkeypatch.context() as override:
+        override.setattr(gateway, "write_text_async", fail)
+        with pytest.raises(OSError, match="storage unavailable"):
+            await projects.start_experiment(ledger, "An experiment", effect="program", basis="interest")
+
+    assert ledger.all() == []
+    assert projects.experiment_budget(ledger)["slots"] == 0
+    result = await projects.start_experiment(
+        ledger, "An experiment", effect="program", basis="interest", purpose="Test the relation",
+        made={"objective": True}, added=["Measure the result"],
+    )
+    restored = RequestsOfHer(tmp_path / "requests.json").get(result.id)
+    assert restored is not None
+    assert restored.experiment and restored.experiment_basis == "interest"
+    assert restored.purpose == "Test the relation"
+    assert restored.made == {"objective": True}
+    assert restored.added == ["Measure the result"]
+
+
+@pytest.mark.asyncio
+async def test_cancelled_experiment_admission_keeps_slot_until_the_write_finishes(ledger, monkeypatch):
+    from core.runtime.file_write_gateway import get_file_write_gateway
+
+    gateway = get_file_write_gateway()
+    write_text = gateway.write_text_async
+    entered = asyncio.Event()
+    finish = asyncio.Event()
+    monkeypatch.setattr(projects, "EXPERIMENT_LIMIT", 1)
+
+    async def wait_for_commit(*args, **kwargs):
+        entered.set()
+        await finish.wait()
+        return await write_text(*args, **kwargs)
+
+    monkeypatch.setattr(gateway, "write_text_async", wait_for_commit)
+    first = asyncio.create_task(projects.start_experiment(ledger, "First", effect="program"))
+    await asyncio.wait_for(entered.wait(), timeout=5)
+    second = asyncio.create_task(projects.start_experiment(ledger, "Second", effect="program"))
+    first.cancel()
+    await asyncio.sleep(0)
+    first.cancel()
+    await asyncio.sleep(0)
+    assert not first.done() and not second.done() and ledger.all() == []
+    finish.set()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    with pytest.raises(projects.ProjectConflictError, match="slots"):
+        await second
+    assert [request.said for request in ledger.all()] == ["First"]
 
 
 @pytest.mark.asyncio

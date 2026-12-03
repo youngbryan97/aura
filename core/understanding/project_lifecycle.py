@@ -6,8 +6,9 @@ import os
 import plistlib
 import re
 import time
+from collections.abc import Coroutine
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from core.runtime.lockdep import checked_async_lock
 
@@ -250,15 +251,36 @@ def _assert_idle(request: Request) -> None:
         raise ProjectConflictError("Stop the work and wait for it to finish before changing its retention.")
 
 
-async def _persist_binding(ledger: RequestsOfHer) -> None:
+async def _persist_binding[T](write: Coroutine[Any, Any, T]) -> T:
     # Keep the lifecycle lock across the durable write even if a client
     # disconnects while the file gateway is completing it.
-    task = asyncio.create_task(ledger.keep())
-    try:
-        await asyncio.shield(task)
-    except asyncio.CancelledError:
-        await task
-        raise
+    task = asyncio.create_task(write)
+    cancelled = False
+    while True:
+        try:
+            result = await asyncio.shield(task)
+            break
+        except asyncio.CancelledError:
+            if task.cancelled():
+                raise
+            cancelled = True
+    if cancelled:
+        raise asyncio.CancelledError
+    return result
+
+
+async def start_experiment(
+    ledger: RequestsOfHer, what: str, *, effect: str, basis: str = "", purpose: str = "",
+    made: dict[str, Any] | None = None, added: list[str] | None = None,
+) -> Request:
+    """Admit and durably book one experiment under the same lock as retention."""
+    async with _lock:
+        await asyncio.to_thread(require_experiment_room, ledger, new=True)
+        if basis and any(request.experiment_basis == basis for request in ledger.all()):
+            raise ProjectConflictError("This interest already has an experiment record.")
+        return await _persist_binding(
+            ledger.keep_experiment(what, effect=effect, basis=basis, purpose=purpose, made=made, added=added)
+        )
 
 
 async def retain(request: Request, ledger: RequestsOfHer) -> None:
@@ -269,7 +291,7 @@ async def retain(request: Request, ledger: RequestsOfHer) -> None:
         if not request.retained_at:
             request.retained_at = time.time()
             try:
-                await _persist_binding(ledger)
+                await _persist_binding(ledger.keep())
             except Exception:
                 request.retained_at = 0.0
                 raise
@@ -305,7 +327,7 @@ async def remove(request: Request, ledger: RequestsOfHer, *, expired: bool = Fal
             request.removed_at = time.time()
             for item in aliases:
                 item.removed_at, item.removed_with = request.removed_at, request.id
-        await _persist_binding(ledger)
+        await _persist_binding(ledger.keep())
         # Revalidate custody before a retry. Never delete a path acquired by a
         # different work while a prior attempt was incomplete.
         for raw, identity in request.removal_paths.items():
@@ -315,7 +337,7 @@ async def remove(request: Request, ledger: RequestsOfHer, *, expired: bool = Fal
             with local_internal_governed_scope("work.delete", domain="file_write"):
                 await get_file_write_gateway().delete_path_async(path, recursive=True, source="work.delete")
         request.removal_paths = {}
-        await _persist_binding(ledger)
+        await _persist_binding(ledger.keep())
         return request.installed_copy_left
 
 
