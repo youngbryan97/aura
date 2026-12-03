@@ -3736,6 +3736,43 @@ async def test_memory_governor_unload_lanes_continue_after_router_failure(monkey
     )
 
 
+@pytest.mark.asyncio
+async def test_memory_governor_reclaims_mlx_under_one_worker_owned_lease(monkeypatch):
+    from core.resilience.memory_governor import MemoryGovernor
+
+    caller = threading.get_ident()
+    entered = threading.Event()
+    available = threading.Event()
+    calls = []
+
+    def record(name):
+        calls.append((name, threading.get_ident()))
+
+    def acquire(**_kwargs):
+        record("acquire")
+        entered.set()
+        return available.wait(timeout=3)
+
+    sentinel = SimpleNamespace(acquire=acquire, release=lambda: record("release"))
+    monkeypatch.setattr("core.utils.gpu_sentinel.get_gpu_sentinel", lambda: sentinel)
+    monkeypatch.setitem(sys.modules, "mlx.core", SimpleNamespace(
+        synchronize=lambda: record("sync"), clear_cache=lambda: record("clear"),
+    ))
+    governor = MemoryGovernor(SimpleNamespace())
+    task = asyncio.create_task(governor._unload_models())
+    try:
+        assert await asyncio.to_thread(entered.wait, 3)
+        assert not task.done()
+    finally:
+        available.set()
+
+    result = await task
+    assert result["mlx_cache_cleared"] == 1
+    assert [name for name, _ in calls] == ["acquire", "sync", "clear", "sync", "release"]
+    assert len({thread for _, thread in calls}) == 1
+    assert calls[0][1] != caller
+
+
 def test_stability_guardian_treats_single_slow_tick_as_non_degraded_signal():
     guardian = StabilityGuardian(SimpleNamespace(start_time=time.time()))
     guardian._tick_times.append((time.time() - 1.0, 19097.0))

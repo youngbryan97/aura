@@ -787,12 +787,6 @@ class MemoryGovernor:
         )
         return result
 
-    def _clear_mlx_cache(self, mx: Any) -> None:
-        if hasattr(mx, "metal") and hasattr(mx.metal, "clear_cache"):
-            mx.metal.clear_cache()
-        else:
-            mx.clear_cache()
-
     async def _unload_models(self) -> dict[str, int]:
         """Unload LLM models from VRAM/RAM while keeping each recovery lane independent."""
         result = {
@@ -831,53 +825,17 @@ class MemoryGovernor:
             logger.debug("InferenceGate background shed skipped: %s", e)
 
         try:
-            import mlx.core as mx
-        except ImportError as e:
-            logger.debug("MLX cache clear skipped because mlx is unavailable: %s", e)
-        else:
-            sentinel = None
-            acquired = False
-            try:
-                from core.utils.gpu_sentinel import GPUPriority, get_gpu_sentinel
+            from core.runtime.mlx_memory_guard import reclaim_resident_mlx_cache
 
-                sentinel = get_gpu_sentinel()
-                acquired = sentinel.acquire(priority=GPUPriority.REFLEX, timeout=5.0)
-                if not acquired:
-                    raise TimeoutError("GPU sentinel was busy during memory pressure cleanup")
-                self._clear_mlx_cache(mx)
+            if await asyncio.to_thread(reclaim_resident_mlx_cache):
                 result["mlx_cache_cleared"] = 1
-                logger.info("[MLX] Metal cache cleared aggressively.")
-            except (ImportError, AttributeError) as e:
-                self._record_degradation(
-                    e,
-                    severity="warning",
-                    action="cleared MLX cache without GPU sentinel because sentinel was unavailable",
-                )
-                try:
-                    self._clear_mlx_cache(mx)
-                    result["mlx_cache_cleared"] = 1
-                except _MODEL_UNLOAD_ERRORS as cache_exc:
-                    self._record_degradation(
-                        cache_exc,
-                        action="continued model unload sweep after direct MLX cache clear failed",
-                    )
-                    logger.debug("[MLX] Direct cache clear failed: %s", cache_exc)
-            except _MODEL_UNLOAD_ERRORS as e:
-                self._record_degradation(
-                    e,
-                    action="continued model unload sweep after MLX cache clear failed",
-                )
-                logger.debug("[MLX] Cache clear skipped: %s", e)
-            finally:
-                if acquired and sentinel is not None:
-                    try:
-                        sentinel.release()
-                    except RuntimeError as e:
-                        self._record_degradation(
-                            e,
-                            severity="warning",
-                            action="completed MLX cache cleanup after GPU sentinel release failed",
-                        )
+                logger.info("Released the resident process's MLX buffer cache.")
+        except _MODEL_UNLOAD_ERRORS as e:
+            self._record_degradation(
+                e,
+                action="continued model unload sweep after MLX cache reclamation failed",
+            )
+            logger.debug("MLX cache reclaim skipped: %s", e)
 
         ce = getattr(self.orchestrator, "cognitive_engine", None)
         nucleus = getattr(ce, "nucleus", None) if ce else None

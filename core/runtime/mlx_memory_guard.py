@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import logging
 import re
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -80,7 +81,7 @@ def _pressure_reasons(
     return tuple(reasons)
 
 
-def _synchronize_and_reclaim() -> None:
+def _synchronize_and_reclaim(mx: Any = None) -> None:
     """Finish queued Metal work before releasing allocator buffers.
 
     MLX execution is asynchronous. Clearing its allocator cache while a stream
@@ -88,11 +89,30 @@ def _synchronize_and_reclaim() -> None:
     cannot catch. The second barrier makes the reclaim itself observable before
     a caller starts the next generation.
     """
-    import mlx.core as mx
+    if mx is None:
+        import mlx.core as mx
 
     mx.synchronize()
     mx.clear_cache()
     mx.synchronize()
+
+
+def reclaim_resident_mlx_cache(*, timeout_s: float = 5.0) -> bool:
+    """Clear this process's cache under a GPU lease, on the same worker thread."""
+    mx = sys.modules.get("mlx.core")
+    if mx is None:
+        return False
+
+    from core.utils.gpu_sentinel import GPUPriority, get_gpu_sentinel
+
+    sentinel = get_gpu_sentinel()
+    if not sentinel.acquire(priority=GPUPriority.REFLEX, timeout=timeout_s):
+        raise TimeoutError("GPU sentinel unavailable during MLX cache reclamation")
+    try:
+        _synchronize_and_reclaim(mx)
+        return True
+    finally:
+        sentinel.release()
 
 
 def host_memory_bytes() -> int:

@@ -1385,32 +1385,9 @@ class NucleusManager(LLMProvider):
             await self._unload_model_entry(name, reason="unload_all")
         
         try:
-            import mlx.core as mx
+            from core.runtime.mlx_memory_guard import reclaim_resident_mlx_cache
 
-            from core.utils.gpu_sentinel import GPUPriority, get_gpu_sentinel
-            sentinel = get_gpu_sentinel()
-            if sentinel.acquire(priority=GPUPriority.REFLEX, timeout=5.0):
-                try:
-                    if hasattr(mx, 'metal') and hasattr(mx.metal, 'clear_cache'):
-                        mx.metal.clear_cache()
-                    else:
-                        mx.clear_cache()
-                finally:
-                    sentinel.release()
-            else:
-                # References were cleared, the sentinel was not acquired, and
-                # the function returned as though unload had completed. The
-                # weights can still be resident; a caller that unloads to free
-                # memory and is told nothing has no way to know it did not.
-                _record_nucleus_degradation(
-                    TimeoutError("GPU sentinel unavailable during unload"),
-                    severity="warning",
-                    action=(
-                        "cleared model references but could not reclaim the MLX cache; "
-                        "memory may still be resident"
-                    ),
-                    extra={"phase": "unload_models", "cache_reclaimed": False},
-                )
+            await asyncio.to_thread(reclaim_resident_mlx_cache)
         except _NUCLEUS_RECOVERABLE_ERRORS as e:
             _record_nucleus_degradation(
                 e,
