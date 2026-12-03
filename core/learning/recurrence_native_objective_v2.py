@@ -28,6 +28,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
+from core.brain.llm.decoder_topology import decoder_backbone_owner, decoder_layer_masks
 from core.brain.llm.latent_cortex.branch_exchange import private_exchange_slots
 from core.brain.llm.latent_cortex.execution_spec import RLCExecutionSpec
 from core.brain.llm.latent_cortex.loop_core import (
@@ -51,6 +52,7 @@ from core.learning.role_conditioned_lora import (
     current_branch_index,
     recurrent_branch_index,
 )
+from core.runtime.model_layers import require_model_layers
 
 RECURRENCE_NATIVE_SCHEMA_V2 = "aura.recurrence_native_objective.v2"
 RECURRENT_TRANSITION_STATE_SCHEMA = "aura.recurrent_transition_state.v1"
@@ -1092,7 +1094,7 @@ class PreparedRecurrentTransitionInput:
 
 
 def _boundaries(model: Any, spec: RLCExecutionSpec) -> tuple[int, int, int]:
-    n_layers = len(model.model.layers)
+    n_layers = len(require_model_layers(model).layers)
     prelude_end = max(1, int(n_layers * spec.prelude_frac))
     coda_start = min(n_layers - 1, n_layers - int(n_layers * spec.coda_frac))
     if coda_start - prelude_end < 1:
@@ -1101,9 +1103,10 @@ def _boundaries(model: Any, spec: RLCExecutionSpec) -> tuple[int, int, int]:
 
 
 def _logits(model: Any, hidden: Any) -> Any:
-    inner = model.model
+    owner = decoder_backbone_owner(model)
+    inner = owner.model
     hidden = inner.norm(hidden)
-    head = getattr(model, "lm_head", None)
+    head = getattr(owner, "lm_head", None)
     if head is not None and not isinstance(head, type(inner.embed_tokens)):
         return head(hidden)
     return inner.embed_tokens.as_linear(hidden)
@@ -1118,7 +1121,7 @@ def transformer_layer_group_checkpointing(
 ) -> Iterator[None]:
     """Rematerialize bounded layer groups while preserving graph semantics."""
 
-    layers = tuple(model.model.layers)
+    layers = tuple(require_model_layers(model).layers)
     if not layers:
         raise ValueError("model has no transformer layers")
     if type(group_size) is not int or not 1 <= group_size <= len(layers):
@@ -1139,16 +1142,16 @@ def transformer_layer_group_checkpointing(
         _LAYER_CHECKPOINTS.reset(token)
 
 
-def _causal_layers(layers: Sequence[Any], hidden: Any) -> Any:
-    from mlx_lm.models.base import create_attention_mask
-
-    layer_sequence = tuple(layers)
-    if not layer_sequence:
-        return hidden
+def _causal_layers(
+    model: Any, hidden: Any, *, start: int = 0, end: int | None = None,
+) -> Any:
+    view = require_model_layers(model)
+    masks = decoder_layer_masks(view.owner, hidden, start=start, end=end)
+    layer_sequence = tuple(view.layers[start:end])
     checkpointed = _LAYER_CHECKPOINTS.get()
-    if checkpointed is None:
-        for layer in layer_sequence:
-            hidden = layer(hidden, create_attention_mask(hidden, None), None)
+    if checkpointed is None or checkpointed.model is not model:
+        for layer, mask in zip(layer_sequence, masks, strict=True):
+            hidden = layer(hidden, mask, None)
         return hidden
     activation = current_recurrence_adapter_scope()
     start = activation.start if activation is not None else None
@@ -1159,6 +1162,7 @@ def _causal_layers(layers: Sequence[Any], hidden: Any) -> Any:
 
     for offset in range(0, len(layer_sequence), checkpointed.group_size):
         group = layer_sequence[offset : offset + checkpointed.group_size]
+        group_masks = masks[offset : offset + checkpointed.group_size]
         key = (
             tuple(id(layer) for layer in group),
             start,
@@ -1172,6 +1176,7 @@ def _causal_layers(layers: Sequence[Any], hidden: Any) -> Any:
             def layer_group_call(
                 all_parameters: Any,
                 value: Any,
+                current_masks: tuple[Any, ...],
                 _group: tuple[Any, ...] = group,
                 _start: int | None = start,
                 _stop: int | None = stop,
@@ -1181,12 +1186,8 @@ def _causal_layers(layers: Sequence[Any], hidden: Any) -> Any:
                 checkpointed.model.update(all_parameters)
 
                 def run(current: Any) -> Any:
-                    for member in _group:
-                        current = member(
-                            current,
-                            create_attention_mask(current, None),
-                            None,
-                        )
+                    for member, mask in zip(_group, current_masks, strict=True):
+                        current = member(current, mask, None)
                     return current
 
                 adapter_scope = (
@@ -1204,7 +1205,7 @@ def _causal_layers(layers: Sequence[Any], hidden: Any) -> Any:
 
             call = mx.checkpoint(layer_group_call)
             checkpointed.wrappers[key] = call
-        hidden = call(checkpointed.parameters, hidden)
+        hidden = call(checkpointed.parameters, hidden, group_masks)
     return hidden
 
 
@@ -1216,22 +1217,21 @@ def _cached_causal_layers(
     start: int = 0,
     end: int | None = None,
 ) -> Any:
-    """Run the exact cached kernel with explicit rematerializable KV state."""
+    """Run native cached layers with their state threaded through rematerialization."""
 
-    from mlx_lm.models.base import create_attention_mask
-
-    stop = len(model.model.layers) if end is None else end
-    if not 0 <= start < stop <= len(model.model.layers) or len(cache) != len(model.model.layers):
+    view = require_model_layers(model)
+    stop = len(view.layers) if end is None else end
+    if len(cache) != len(view.layers):
         raise ValueError("cached layer window is invalid")
+    masks = decoder_layer_masks(view.owner, hidden, cache, start=start, end=stop)
     checkpointed = _LAYER_CHECKPOINTS.get()
-    mask = create_attention_mask(hidden, cache[start:stop])
-    if checkpointed is None:
-        for index in range(start, stop):
-            hidden = model.model.layers[index](hidden, mask, cache[index])
+    if checkpointed is None or checkpointed.model is not model:
+        for index, mask in enumerate(masks, start):
+            hidden = view.layers[index](hidden, mask, cache[index])
         return hidden
 
     import mlx.core as mx
-    from mlx_lm.models.cache import KVCache
+    from mlx_lm.models.cache import ArraysCache, KVCache
 
     activation = current_recurrence_adapter_scope()
     adapter_active = activation is not None
@@ -1239,13 +1239,22 @@ def _cached_causal_layers(
     scope_stop = activation.stop if activation is not None else None
     branch_index = current_branch_index()
     depth_index = current_depth_index()
-    for index in range(start, stop):
-        layer = model.model.layers[index]
-        prior = None if cache[index].empty() else cache[index].state
+    for index, mask in enumerate(masks, start):
+        layer = view.layers[index]
+        layer_cache = cache[index]
+        cache_type = type(layer_cache)
+        if cache_type is ArraysCache:
+            prior_state = tuple(layer_cache.state)
+            padding = layer_cache.left_padding
+            lengths = layer_cache.lengths
+        elif cache_type is KVCache:
+            prior_state = () if layer_cache.empty() else layer_cache.state
+            padding = lengths = None
+        else:
+            raise TypeError(f"cached rematerialization does not support {cache_type.__name__}")
         key = (
-            "cached",
             id(layer),
-            prior is not None,
+            cache_type,
             adapter_active,
             scope_start,
             scope_stop,
@@ -1258,19 +1267,28 @@ def _cached_causal_layers(
             def cached_layer_call(
                 all_parameters: Any,
                 value: Any,
-                *cache_state: Any,
+                current_mask: Any,
+                prior: tuple[Any, ...],
+                left_padding: Any,
+                remaining_lengths: Any,
                 _layer: Any = layer,
+                _cache_type: type = cache_type,
                 _adapter_active: bool = adapter_active,
                 _scope_start: int | None = scope_start,
                 _scope_stop: int | None = scope_stop,
                 _branch_index: int | None = branch_index,
                 _depth_index: int = depth_index,
-                _mask: Any = mask,
-            ) -> tuple[Any, Any, Any]:
+            ) -> tuple[Any, tuple[Any, ...], Any, Any]:
                 checkpointed.model.update(all_parameters)
-                local_cache = KVCache()
-                if cache_state:
-                    local_cache.state = (cache_state[0], cache_state[1])
+                if _cache_type is ArraysCache:
+                    local_cache = ArraysCache(size=len(prior))
+                    local_cache.state = list(prior)
+                    local_cache.left_padding = left_padding
+                    local_cache.lengths = remaining_lengths
+                else:
+                    local_cache = KVCache()
+                    if prior:
+                        local_cache.state = prior
                 if not _adapter_active:
                     adapter_scope = nullcontext()
                 elif _scope_start is None or _scope_stop is None:
@@ -1286,19 +1304,22 @@ def _cached_causal_layers(
                     else recurrent_branch_index(_branch_index)
                 )
                 with adapter_scope, branch_scope, recurrent_depth_index(_depth_index):
-                    output = _layer(value, _mask, local_cache)
-                keys, values = local_cache.state
-                return output, keys, values
+                    output = _layer(value, current_mask, local_cache)
+                if _cache_type is ArraysCache:
+                    return output, tuple(local_cache.state), local_cache.left_padding, local_cache.lengths
+                return output, local_cache.state, None, None
 
             call = mx.checkpoint(cached_layer_call)
             checkpointed.cached_wrappers[key] = call
-        output = call(
-            checkpointed.parameters,
-            hidden,
-            *(prior or ()),
+        hidden, state, padding, lengths = call(
+            checkpointed.parameters, hidden, mask, prior_state, padding, lengths,
         )
-        hidden, keys, values = output
-        cache[index].state = (keys, values)
+        if cache_type is ArraysCache:
+            layer_cache.state = list(state)
+            layer_cache.left_padding = padding
+            layer_cache.lengths = lengths
+        else:
+            layer_cache.state = state
     return hidden
 
 
@@ -1330,7 +1351,7 @@ def _prelude_prompt_and_slots(
 
     prompt_length = int(prompt_embeddings.shape[1])
     hidden = mx.concatenate([prompt_embeddings, slot_seed], axis=1)
-    hidden = _causal_layers(model.model.layers[:prelude_end], hidden)
+    hidden = _causal_layers(model, hidden, end=prelude_end)
     return hidden[:, :prompt_length, :], hidden[:, prompt_length:, :]
 
 
@@ -1387,7 +1408,7 @@ def _window_pass(
         stop=prompt_length + slot_count,
     ):
         joined = mx.concatenate([prompt_hidden, slot_hidden], axis=1)
-        joined = _causal_layers(model.model.layers[prelude_end:coda_start], joined)
+        joined = _causal_layers(model, joined, start=prelude_end, end=coda_start)
         prompt_hidden = joined[:, :prompt_length, :]
         slot_hidden = joined[:, prompt_length:, :]
     return slot_hidden
@@ -1599,7 +1620,7 @@ def _persist_and_score(
     prompt_length = int(prompt_embeddings.shape[1])
     slot_count = int(slot_seed.shape[1])
     hidden = mx.concatenate([prompt_embeddings, slot_seed, tail_embeddings], axis=1)
-    hidden = _causal_layers(model.model.layers[:prelude_end], hidden)
+    hidden = _causal_layers(model, hidden, end=prelude_end)
     slot_start = prompt_length
     slot_stop = prompt_length + slot_count
     hidden = mx.concatenate(
@@ -1613,9 +1634,9 @@ def _persist_and_score(
             stop=slot_stop,
         ),
     ):
-        hidden = _causal_layers(model.model.layers[prelude_end:coda_start], hidden)
+        hidden = _causal_layers(model, hidden, start=prelude_end, end=coda_start)
     with coda_adapter_scope(start=slot_start, stop=int(hidden.shape[1])):
-        hidden = _causal_layers(model.model.layers[coda_start:], hidden)
+        hidden = _causal_layers(model, hidden, start=coda_start)
     all_logits = _logits(model, hidden)
     answer_start = prompt_length + slot_count + bridge_count
     prediction_start = answer_start - 1
@@ -1688,7 +1709,7 @@ def _prepare_recurrent_prefix(
     if not prompt or any(type(token) is not int or token < 0 for token in prompt):
         raise ValueError("prompt_tokens must contain non-negative integers")
     _n_layers, prelude_end, coda_start = _boundaries(model, spec)
-    prompt_embeddings = model.model.embed_tokens(mx.array([prompt]))
+    prompt_embeddings = require_model_layers(model).owner.embed_tokens(mx.array([prompt]))
     seeds: list[Any] = []
     prompts_at_window: list[Any] = []
     states: list[Any] = []
@@ -1747,7 +1768,7 @@ def _prepare_live_path(
         prelude_end,
         coda_start,
     ) = _prepare_recurrent_prefix(model, prompt, spec=spec)
-    tail_embeddings = model.model.embed_tokens(mx.array([bridge + answer]))
+    tail_embeddings = require_model_layers(model).owner.embed_tokens(mx.array([bridge + answer]))
     return _PreparedLivePath(
         prompt_embeddings=prompt_embeddings,
         tail_embeddings=tail_embeddings,
@@ -2318,7 +2339,7 @@ def cached_live_path_token_logprobs(
     if spec.decode_bridge_policy != "none" and not bridge:
         raise ValueError("execution spec requires decode bridge tokens")
 
-    layers, cache, logits = _cached_live_path_initial_logits(
+    cache, logits = _cached_live_path_initial_logits(
         model,
         prompt_tokens,
         spec=spec,
@@ -2335,7 +2356,7 @@ def cached_live_path_token_logprobs(
             answer_logprobs.append(logprob)
         if position + 1 == len(targets):
             continue
-        hidden = model.model.embed_tokens(mx.array([[decoder_input]]))
+        hidden = require_model_layers(model).owner.embed_tokens(mx.array([[decoder_input]]))
         with coda_adapter_scope():
             hidden = _cached_causal_layers(model, hidden, cache)
         logits = _logits(model, hidden)[0, -1]
@@ -2352,11 +2373,10 @@ def _cached_live_path_initial_logits(
     branch_index: int,
     decode_token_budget: int,
     adapters_on: bool,
-) -> tuple[tuple[Any, ...], list[Any], Any]:
+) -> tuple[list[Any], Any]:
     """Create the exact resident cache and first lexical distribution."""
 
 
-    from core.brain.llm.decoder_topology import decoder_layers
     from core.brain.llm.latent_cortex.recurrence import WindowRunner
     from core.brain.llm.latent_cortex.types import ComputeBudget
     from core.learning.intrinsic_recurrence import model_layer_caches
@@ -2391,7 +2411,8 @@ def _cached_live_path_initial_logits(
                 coda_start,
             )
 
-        layers = tuple(decoder_layers(model))
+        view = require_model_layers(model)
+        layers = tuple(view.layers)
         cache = model_layer_caches(model)
         _cached_causal_layers(model, prompt_embeddings, cache)
 
@@ -2404,7 +2425,7 @@ def _cached_live_path_initial_logits(
             wall_clock_s=600.0,
         )
         if _LAYER_CHECKPOINTS.get() is None:
-            runner = WindowRunner(model.model, budget)
+            runner = WindowRunner(view.owner, budget)
             runner.run(seeds[branch_index], cache, 0, prelude_end, persist=True)
             persisted = runner.run(
                 states[branch_index],
@@ -2446,7 +2467,7 @@ def _cached_live_path_initial_logits(
                         end=len(layers),
                     )
         logits = _logits(model, output)[0, -1]
-    return layers, cache, logits
+    return cache, logits
 
 
 def generate_cached_live_path_rollin(
@@ -2463,7 +2484,6 @@ def generate_cached_live_path_rollin(
     """Generate a deterministic branch-local roll-in on the resident backend."""
 
     import mlx.core as mx
-    from mlx_lm.models.base import create_attention_mask
 
     bridge = tuple(bridge_tokens)
     if type(token_count) is not int or not 1 <= token_count <= 32_768:
@@ -2484,7 +2504,7 @@ def generate_cached_live_path_rollin(
     if spec.decode_bridge_policy != "none" and not bridge:
         raise ValueError("execution spec requires decode bridge tokens")
 
-    layers, cache, logits = _cached_live_path_initial_logits(
+    cache, logits = _cached_live_path_initial_logits(
         model,
         prompt_tokens,
         spec=spec,
@@ -2493,11 +2513,9 @@ def generate_cached_live_path_rollin(
         adapters_on=True,
     )
     for token in bridge:
-        hidden = model.model.embed_tokens(mx.array([[token]]))
-        mask = create_attention_mask(hidden, cache)
+        hidden = require_model_layers(model).owner.embed_tokens(mx.array([[token]]))
         with coda_adapter_scope():
-            for index, layer in enumerate(layers):
-                hidden = layer(hidden, mask, cache[index])
+            hidden = _cached_causal_layers(model, hidden, cache)
         logits = _logits(model, hidden)[0, -1]
 
     tokens: list[int] = []
@@ -2517,11 +2535,9 @@ def generate_cached_live_path_rollin(
         behavior_logprobs.append(float(logprob))
         if draw + 1 == token_count:
             continue
-        hidden = model.model.embed_tokens(mx.array([[token]]))
-        mask = create_attention_mask(hidden, cache)
+        hidden = require_model_layers(model).owner.embed_tokens(mx.array([[token]]))
         with coda_adapter_scope():
-            for index, layer in enumerate(layers):
-                hidden = layer(hidden, mask, cache[index])
+            hidden = _cached_causal_layers(model, hidden, cache)
         logits = _logits(model, hidden)[0, -1]
     normalized = tuple(tokens)
     result = CachedLivePathRollin(
@@ -2540,7 +2556,7 @@ def generate_cached_live_path_rollin(
             role="rollin_tokens",
         ),
     )
-    del layers, cache, logits
+    del cache, logits
     mx.clear_cache()
     return result
 
@@ -2903,8 +2919,9 @@ def _exact_adjoint_live_path_result(
         spec=spec,
         bridge_tokens=bridge_tokens,
     )
-    layer_pattern = re.compile(r"model\.layers\.(\d+)\.")
-    layer_count = len(model.model.layers)
+    view = require_model_layers(model)
+    layer_pattern = re.compile(rf"{re.escape(view.path)}\.(\d+)\.")
+    layer_count = len(view.layers)
     for path, _value in tree_flatten(parameters):
         match = layer_pattern.match(path)
         if match is None or not (

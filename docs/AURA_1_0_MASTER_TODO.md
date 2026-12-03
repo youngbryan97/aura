@@ -24,8 +24,10 @@ No percentage is meaningful until that inventory is reconciled.
 - Recurrent experiments. Separate Python-compiled prompts and program states from latent reasoning evidence.
   Recurrent and coda attachment, warm-start metadata and integrity measurements now cover the hybrid projection
   inventory. A small MLX hybrid model verified matching factor names and shapes, including a gated query projection
-  and linear-attention output, and caught an altered adapter in the integrity digest. Qualify the full cached update
-  path and checkpoint replay before running a 27B campaign. Both seeded decoders preserve the full seed and draw number. The no-execution behavior canary
+  and linear-attention output, and caught an altered adapter in the integrity digest. The small model also verified
+  native and rematerialized cache replay across variable chunk sizes, sampled-token log probabilities, and gradients
+  through attention, recurrent and coda projections. A production-size 27B campaign still needs qualification.
+  Both seeded decoders preserve the full seed and draw number. The no-execution behavior canary
   checks the affected object and negation in its grammatical relation.
 - Static audits. The exception and unconditional-loop checks inspect control flow. The state audit checks qualified
   paths and distinguishes organ reads from state reads. The randomness audit resolves constructor imports through

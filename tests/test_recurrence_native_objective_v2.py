@@ -46,6 +46,7 @@ from core.learning.recurrence_native_objective_v2 import (  # noqa: E402
     ExactAdjointInterventionConfig,
     ExactAdjointTrajectoryConfig,
     _advance_recurrent_states,
+    _cached_causal_layers,
     _exchange_and_decorrelate,
     _persist_and_score,
     _prepare_live_path,
@@ -63,6 +64,7 @@ from core.learning.recurrence_native_objective_v2 import (  # noqa: E402
     live_path_loss,
     prepare_final_recurrent_transition,
     prepare_recurrent_state_trail,
+    transformer_layer_group_checkpointing,
     validate_exact_adjoint_live_path_receipt,
     validate_final_recurrent_transition_receipt,
     validate_recurrent_state_trail_receipt,
@@ -111,6 +113,84 @@ def _spec(**changes) -> RLCExecutionSpec:
     ).to_dict()
     values.update(changes)
     return RLCExecutionSpec.from_dict(values)
+
+
+def _hybrid_model():
+    from mlx_lm.models.qwen3_5 import Model as HybridModel
+    from mlx_lm.models.qwen3_5 import ModelArgs as HybridArgs
+
+    return HybridModel(HybridArgs.from_dict({
+        "model_type": "qwen3_5",
+        "text_config": {
+            "model_type": "qwen3_5_text",
+            "num_hidden_layers": 6,
+            "hidden_size": 32,
+            "intermediate_size": 64,
+            "num_attention_heads": 4,
+            "num_key_value_heads": 2,
+            "head_dim": 8,
+            "vocab_size": 64,
+            "linear_num_key_heads": 2,
+            "linear_num_value_heads": 4,
+            "linear_key_head_dim": 8,
+            "linear_value_head_dim": 8,
+            "full_attention_interval": 2,
+        },
+    }))
+
+
+def test_hybrid_cache_replay_matches_native_layers_through_changed_chunk_shapes():
+    model = _hybrid_model()
+    decoder = model.language_model.model
+    native_cache = model.make_cache()
+    replay_cache = model.make_cache()
+    for cache in (native_cache, replay_cache):
+        for layer, layer_cache in zip(decoder.layers, cache, strict=True):
+            if layer.is_linear:
+                layer_cache.left_padding = mx.array([1])
+
+    with transformer_layer_group_checkpointing(model, model.parameters()):
+        for tokens in (PROMPT, ANSWER[:2], ANSWER[2:]):
+            chunk = mx.array([tokens])
+            expected = decoder(chunk, cache=native_cache)
+            hidden = _cached_causal_layers(model, decoder.embed_tokens(chunk), replay_cache)
+            assert bool(mx.allclose(decoder.norm(hidden), expected, atol=2e-6, rtol=2e-6))
+            for native, replay in zip(native_cache, replay_cache, strict=True):
+                for expected_state, actual_state in zip(native.state, replay.state, strict=True):
+                    assert bool(mx.allclose(actual_state, expected_state, atol=2e-6, rtol=2e-6))
+
+
+def test_hybrid_supervised_and_sampled_objectives_share_native_policy_and_gradients():
+    model = _hybrid_model()
+    spec = _spec()
+    attach_recurrent_policy_adapters(
+        model,
+        spec,
+        lora_rank=2,
+        lora_layers=3,
+        lora_targets=("out_proj", "o_proj"),
+        initialization_seed=17,
+        coda_lora_layers=1,
+        coda_lora_targets=("down_proj",),
+    )
+    rollin = generate_cached_live_path_rollin(
+        model, PROMPT, spec=spec, branch_index=0, token_count=3, seed=5,
+    )
+    replayed = cached_live_path_token_logprobs(model, PROMPT, rollin.tokens, spec=spec, branch_index=0)
+    assert replayed.tolist() == pytest.approx(rollin.behavior_logprobs, abs=2e-6)
+
+    def eager_loss():
+        return -mx.mean(cached_live_path_token_logprobs(model, PROMPT, ANSWER, spec=spec, branch_index=0))
+
+    expected, eager_gradients = nn.value_and_grad(model, eager_loss)()
+    result = cached_supervised_live_path_value_and_grad(model, PROMPT, ANSWER, spec=spec)
+    actual = dict(tree_flatten(result.gradients))
+    assert result.value == pytest.approx(float(expected), abs=2e-6)
+    assert actual.keys() == dict(tree_flatten(eager_gradients)).keys()
+    for name, value in tree_flatten(eager_gradients):
+        assert bool(mx.allclose(actual[name], value, atol=2e-5, rtol=2e-5)), name
+    for projection in ("linear_attn.out_proj", "self_attn.o_proj", "mlp.down_proj"):
+        assert any(projection in key and bool(mx.any(value != 0)) for key, value in actual.items())
 
 
 def _live_cache_logits(model: Model, spec: RLCExecutionSpec):
@@ -695,7 +775,9 @@ def test_trajectory_auxiliary_measures_terminal_ce_without_training_it():
     assert receipt["terminal_objective_weight"] == 0.0
     assert auxiliary.terminal_value > 0.0
     assert measured.value == pytest.approx(auxiliary.value, abs=1e-6)
-    assert measured.step_losses == pytest.approx(auxiliary.step_losses, abs=1e-6)
+    assert measured.step_losses.keys() == auxiliary.step_losses.keys()
+    for step, losses in measured.step_losses.items():
+        assert losses == pytest.approx(auxiliary.step_losses[step], abs=1e-6)
     assert validate_exact_adjoint_live_path_receipt(measured.receipt()) == measured.receipt()
     assert auxiliary.value == pytest.approx(
         sum(auxiliary.trajectory_values.values()),
