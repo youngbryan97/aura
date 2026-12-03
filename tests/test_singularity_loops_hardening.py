@@ -55,3 +55,28 @@ def test_singularity_tick_propagates_cancellation(monkeypatch):
 
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(loops._tick())
+
+
+@pytest.mark.asyncio
+async def test_background_goals_enforce_deadlines_without_model_work(tmp_path, monkeypatch):
+    import time
+
+    from core.agi.hierarchical_planner import GoalLevel, GoalStatus, HierarchicalPlanner
+    from core.container import ServiceContainer
+
+    planner = HierarchicalPlanner(persist_path=tmp_path / "goals.json")
+    needs_requirements = planner.add_goal("Organize the report", "Prepare the report", GoalLevel.STRATEGIC)
+    due = planner.add_goal("Run the audit", "Review the balances", GoalLevel.OPERATIONAL)
+    due.deadline = time.time() - 1
+
+    def get(name, default=None):
+        if name == "llm_router":
+            pytest.fail("the goal maintenance loop consulted the language model")
+        return planner if name == "hierarchical_planner" else default
+
+    monkeypatch.setattr(ServiceContainer, "get", get)
+    await SingularityLoops()._loop_goal_advancement()
+    assert planner.pending_decomposition() == [needs_requirements.id]
+    assert needs_requirements.child_ids == []
+    assert due.status is GoalStatus.OVERDUE
+    assert due.progress == 0.0

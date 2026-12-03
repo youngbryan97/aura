@@ -8,7 +8,7 @@ Loops implemented:
   1. Metacognition → Self-Model (knowledge gaps update beliefs)
   2. Belief Challenge → Learning Pipeline (ethical corrections persist)
   3. Curiosity → Autonomous Exploration (knowledge gaps trigger searches)
-  4. Goal Advancement (stalled goals get autonomously worked on)
+  4. Goal maintenance (deadlines and undecomposed requirements)
   5. Conversational Profile → Response Generation (profiles always injected)
   6. Distillation Auto-Trigger (low confidence triggers cloud teacher)
   7. Affect → Exploration (high curiosity drives discovery)
@@ -28,6 +28,7 @@ from typing import Any
 
 from core.container import ServiceContainer
 from core.runtime.errors import FallbackClassification, Severity, record_degradation
+from core.runtime.executors import off_the_loop
 from core.runtime.service_access import resolve_orchestrator
 from core.utils.concurrency import cancel_and_join
 from core.utils.task_tracker import get_task_tracker
@@ -269,128 +270,16 @@ class SingularityLoops:
             )
             logger.debug("Curiosity exploration timed out: %s", _exc)
 
-    # ── Loop 3: Goal Advancement ─────────────────────────────────────────
-    # Autonomously advance stalled goals by decomposing them and
-    # executing operational steps.
+    # ── Loop 3: Goal Maintenance ─────────────────────────────────────────
 
     async def _loop_goal_advancement(self) -> None:
         now = time.time()
-        if now - self._last_goal_advance < 300.0:  # Every 5 minutes
+        if now - self._last_goal_advance < 300.0:
             return
-        self._last_goal_advance = now
-
         planner = ServiceContainer.get("hierarchical_planner", default=None)
-        if not planner:
-            return
-
-        router = ServiceContainer.get("llm_router", default=None)
-        orchestrator = resolve_orchestrator()
-
-        # 1. Decompose strategic goals with no children
-        try:
-            from core.agi.hierarchical_planner import GoalLevel
-            strategic = planner.get_active_goals(GoalLevel.STRATEGIC)
-            for goal in strategic[:2]:
-                if not goal.child_ids and router:
-                    await asyncio.wait_for(
-                        planner.decompose_goal(goal.id, router),
-                        timeout=20.0,
-                    )
-        except (ImportError, AttributeError, RuntimeError) as exc:
-            self._record_loop_failure(
-                "goal_advancement.decomposition",
-                exc,
-                action="deferred strategic goal decomposition after planner handoff failed",
-                severity="warning",
-            )
-            logger.debug("Goal decomposition failed: %s", exc)
-
-        # 2. Advance operational goals by executing them
-        try:
-            from core.agi.hierarchical_planner import GoalLevel
-            operational = planner.get_active_goals(GoalLevel.OPERATIONAL)
-            for goal in operational[:3]:
-                if goal.progress < 0.5 and router:
-                    # Ask the LLM what the next concrete step is
-                    try:
-                        step_prompt = (
-                            f"You are Aura. You have an active goal:\n"
-                            f"Title: {goal.title}\n"
-                            f"Description: {goal.description}\n"
-                            f"Current progress: {goal.progress:.0%}\n\n"
-                            f"What is ONE concrete action you can take right now "
-                            f"to advance this goal? Be specific. If it requires "
-                            f"web search, say 'SEARCH: <query>'. If it requires "
-                            f"reflection, say 'REFLECT: <topic>'. If it requires "
-                            f"coding, say 'CODE: <task>'. Keep it to one sentence."
-                        )
-                        raw = await asyncio.wait_for(
-                            router.think(
-                                step_prompt,
-                                is_background=True,
-                                prefer_tier="tertiary",
-                            ),
-                            timeout=10.0,
-                        )
-                        if raw and raw.strip():
-                            action = raw.strip()
-                            logger.info("Goal advancement: '%s' → %s",
-                                       goal.title[:30], action[:60])
-
-                            # Execute the action
-                            if action.upper().startswith("SEARCH:"):
-                                query = action[7:].strip()
-                                if orchestrator and hasattr(orchestrator, "agency"):
-                                    try:
-                                        await asyncio.wait_for(
-                                            orchestrator.agency.execute_skill(
-                                                "sovereign_browser",
-                                                {"query": query, "mode": "search"},
-                                                {},
-                                            ),
-                                            timeout=15.0,
-                                        )
-                                        planner.update_progress(
-                                            goal.id, min(goal.progress + 0.2, 0.9),
-                                            f"Searched: {query[:40]}",
-                                        )
-                                    except asyncio.CancelledError:
-                                        raise
-                                    except _SINGULARITY_RECOVERABLE_ERRORS as _exc:
-                                        self._record_loop_failure(
-                                            "goal_advancement.search",
-                                            _exc,
-                                            action="deferred search-backed goal advancement after skill execution failed",
-                                            severity="warning",
-                                        )
-                                        logger.debug("Goal search execution failed: %s", _exc)
-                            elif action.upper().startswith("REFLECT:"):
-                                # Store the reflection as progress
-                                planner.update_progress(
-                                    goal.id, min(goal.progress + 0.1, 0.9),
-                                    f"Reflected: {action[8:60]}",
-                                )
-                            else:
-                                # Log the action as partial progress
-                                planner.update_progress(
-                                    goal.id, min(goal.progress + 0.05, 0.9),
-                                    f"Planned: {action[:60]}",
-                                )
-                    except TimeoutError as _exc:
-                        self._record_loop_failure(
-                            "goal_advancement.planning",
-                            _exc,
-                            action="bounded LLM-backed goal planning after timeout",
-                            severity="warning",
-                        )
-                        logger.debug("Goal planning timed out: %s", _exc)
-        except (ImportError, AttributeError, RuntimeError) as exc:
-            self._record_loop_failure(
-                "goal_advancement",
-                exc,
-                action="kept existing goal progress after advancement loop failed",
-            )
-            logger.debug("Goal advancement failed: %s", exc)
+        if planner is not None:
+            self._last_goal_advance = now
+            await off_the_loop(planner.tick)
 
     # ── Loop 4: Profile Injection ────────────────────────────────────────
     # Ensure conversational profiles are always fresh in the orchestrator's
