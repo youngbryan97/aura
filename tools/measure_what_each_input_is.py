@@ -13,6 +13,7 @@ is wrong. What is wrong counts first, since an ability is run on it. What is sho
 from __future__ import annotations
 
 import argparse
+import enum
 import importlib
 import sys
 from collections.abc import Iterable, Mapping
@@ -23,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from core.cognition import what_each_input_is as inputs  # noqa: E402
+from core.cognition.procedure import _same_constant  # noqa: E402
 from tests.fixtures.inputs_to_work_out import (  # noqa: E402
     BLIND,
     FORMS,
@@ -54,11 +56,11 @@ def form_of(case: Case) -> Any:
 
 
 def _same(given: Any, meant: Any) -> bool:
-    def plain(value: Any) -> Any:
-        value = getattr(value, "value", value)
-        return " ".join(value.split()).casefold() if isinstance(value, str) else value
+    def payload(value: Any) -> Any:
+        return value.value if isinstance(value, enum.Enum) else value
 
-    return any(plain(given) == plain(one) for one in (meant if isinstance(meant, list) else [meant]))
+    alternatives = meant if isinstance(meant, list) else [meant]
+    return any(_same_constant(payload(given), payload(expected)) for expected in alternatives)
 
 
 def judged(case: Case, given: Mapping[str, Any]) -> tuple[str, list[str]]:
@@ -66,7 +68,8 @@ def judged(case: Case, given: Mapping[str, Any]) -> tuple[str, list[str]]:
     fields = form_of(case).model_fields
     aside = NOT_JUDGED.get(case.ability, frozenset())
     said = {name: value for name, value in given.items() if name not in aside and (
-        name in case.given or fields[name].is_required() or value != fields[name].get_default(call_default_factory=True))}
+        name in case.given or name in case.open or name not in fields or fields[name].is_required()
+        or not _same(value, [fields[name].get_default(call_default_factory=True)]))}
     wrong = [f"{name}={value!r}" for name, value in said.items() if name not in case.given or not _same(value, case.given[name])]
     if wrong:
         return WRONG, wrong

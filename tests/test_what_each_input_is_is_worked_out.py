@@ -20,6 +20,20 @@ from tools.what_her_model_is_asked_for import asks_in
 
 pytestmark = pytest.mark.unit
 
+
+def test_exact_binding_measure_does_not_fold_paths_quotes_or_value_types():
+    from tests.fixtures.inputs_to_work_out import Case
+    from tools.measure_what_each_input_is import EXACT, WRONG, judged
+
+    file = Case("file", "Write to the observed path", {"action": "write", "path": "/tmp/Report", "content": "A  B"})
+    assert judged(file, dict(file.given))[0] == EXACT
+    assert judged(file, {**file.given, "path": "/tmp/report"})[0] == WRONG
+    assert judged(file, {**file.given, "content": "A B"})[0] == WRONG
+    search = Case("search", "Find one result", {"num_results": 1})
+    assert judged(search, {"num_results": True})[0] == WRONG
+    unresolved = Case("file", "Put it there", open=frozenset({"destination"}))
+    assert judged(unresolved, {"destination": None})[0] == WRONG
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
