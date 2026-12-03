@@ -4,8 +4,11 @@ import hashlib
 
 import pytest
 
+from core.cognition.procedure import Effect, Precondition, Signature
 from core.cognition.semantic_argument_options import (
+    EffectForecast,
     OptionArguments,
+    RequestedEffects,
     bind_argument_options,
     evaluate_argument_expression,
 )
@@ -66,29 +69,76 @@ def test_declaring_an_operation_does_not_supply_evidence_that_it_was_requested()
     assert outcome.binding.status == "unsupported"
 
 
-def test_whole_interpretation_must_satisfy_an_independent_effect_constraint():
-    from core.cognition.procedure import Effect, Precondition
-
-    copy = ContextReferent("operation", "copy", "Action", "procedure:copy")
-    move = ContextReferent("operation", "move", "Action", "procedure:move")
-    state = {"original_present": True}
-    preservation = Precondition("original_present", "boolean", True)
-    effects = {copy.key: Effect("copy_present", "boolean", True),
-               move.key: Effect("original_present", "boolean", False)}
-
-    def still_has_original(bindings):
-        effect = effects[dict(bindings)["operation"]]
-        return preservation.satisfied_by(effect.applied_to(state))
-
-    context = BindingContext((copy, move), {"Action": None})
-    outcome = bind_argument_options(
-        context, BindingRole("operation", "wanted effect", "Action"), (),
-        {copy.key: OptionArguments(), move.key: OptionArguments()},
-        costs={("operation", copy.key): 1.0, ("operation", move.key): 0.0},
-        accepts=still_has_original,
+@pytest.mark.parametrize(("keep", "replace", "original", "result", "side_effect"), [
+    ("copy", "move", "library:original", "library:archive", "library:folder_shared"),
+    ("add_hold", "reschedule", "calendar:existing", "calendar:hold", "calendar:people_notified"),
+    ("capture_trial", "overwrite_setup", "instrument:setup", "instrument:trial", "instrument:heater_on"),
+])
+def test_whole_interpretation_must_satisfy_independent_effects(keep, replace, original, result, side_effect):
+    kept = ContextReferent("operation", keep, "Action", f"procedure:{keep}")
+    changed = ContextReferent("operation", replace, "Action", f"procedure:{replace}")
+    scope = BindingContext((kept, changed), {"Action": None})
+    before = {original: "previous setting", side_effect: False}
+    requested = RequestedEffects(
+        required=(Precondition(result, "boolean", True),),
+        prohibited=(Precondition(side_effect, "boolean", True),),
+        preserved=frozenset({original}),
     )
-    assert outcome.binding.bindings == (("operation", copy.key),)
+    goal = Effect(result, "boolean", True)
+    forecasts = {
+        kept.key: EffectForecast(Signature(effects=(goal,)), frozenset(before)),
+        changed.key: EffectForecast(Signature(effects=(goal, Effect(original, "string", "new setting"),
+                                                        Effect(side_effect, "boolean", True)))),
+    }
+    outcome = bind_argument_options(
+        scope, BindingRole("operation", "wanted effect", "Action"), (),
+        {kept.key: OptionArguments(), changed.key: OptionArguments()},
+        costs={("operation", kept.key): 1.0, ("operation", changed.key): 0.0},
+        effects=requested, before=before, forecast=lambda bindings: forecasts[dict(bindings)["operation"]],
+    )
+    assert outcome.binding.bindings == (("operation", kept.key),)
     assert outcome.binding.executable and not outcome.binding.alternatives
+
+
+def test_unknown_effects_cannot_settle_prohibitions_or_preservation():
+    before = {"original": 10, "shared": False}
+    preserve = RequestedEffects(preserved=frozenset({"original"}))
+    forbid = RequestedEffects(prohibited=(Precondition("shared", "boolean", True),))
+    ambiguous = EffectForecast(Signature(effects=(Effect("original", "integer"), Effect("shared", "boolean"))))
+    blank = EffectForecast(Signature())
+    unaffected = EffectForecast(Signature(), unchanged=frozenset({"original", "shared"}))
+    assert not ambiguous.satisfies(preserve, before)
+    assert not ambiguous.satisfies(forbid, before)
+    assert not blank.satisfies(preserve, before)
+    assert not blank.satisfies(forbid, before)
+    assert unaffected.satisfies(preserve, before) and unaffected.satisfies(forbid, before)
+    assert not unaffected.satisfies(forbid, {"original": 10})
+    assert not unaffected.satisfies(forbid, {"original": 10, "shared": "invalid observation"})
+
+
+def test_a_forecast_uses_the_bound_referent_before_accepting_the_operation():
+    operation = ContextReferent("operation", "apply", "Action", "contract:apply")
+    protected = ContextReferent("location", "protected", "Location", "world:protected")
+    open_slot = ContextReferent("location", "open", "Location", "world:open")
+    context = BindingContext((operation, protected, open_slot), {"Action": None, "Location": None})
+    before = {protected.identity: 4, open_slot.identity: 0}
+
+    def forecast(bindings):
+        _, target = dict(bindings)["target"]
+        return EffectForecast(
+            Signature(effects=(Effect(target, "integer", 12),)),
+            unchanged=frozenset(before.keys() - {target}),
+        )
+
+    outcome = bind_argument_options(
+        context, BindingRole("operation", "operation", "Action"),
+        (BindingRole("target", "where to apply it", "Location"),),
+        {operation.key: OptionArguments(required=frozenset({"target"}))},
+        costs={("operation", operation.key): 0.0, ("target", protected.key): 0.0, ("target", open_slot.key): 1.0},
+        effects=RequestedEffects(preserved=frozenset({protected.identity})), before=before, forecast=forecast,
+    )
+    assert outcome.binding.executable
+    assert dict(outcome.binding.bindings)["target"] == open_slot.key
 
 
 @pytest.mark.parametrize(

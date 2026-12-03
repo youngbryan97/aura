@@ -13,8 +13,17 @@ import json
 import math
 import time
 from collections.abc import Callable, Mapping, Sequence
+from copy import deepcopy
 from dataclasses import dataclass, replace
+from typing import Any
 
+from core.cognition.procedure import (
+    Precondition,
+    Signature,
+    _kind_accepts_value,
+    _same_constant,
+    validate_structural_declaration,
+)
 from core.learning.semantic_argument_optimization import ArgumentOptimizationIncompleteError
 from core.learning.semantic_context_binding import (
     BindingContext,
@@ -122,6 +131,56 @@ def evaluate_argument_expression(
 type BoundRoles = tuple[tuple[str, SourceKey | None], ...]
 
 
+@dataclass(frozen=True, slots=True)
+class RequestedEffects:
+    """Final-state requirements already grounded in the request."""
+
+    required: tuple[Precondition, ...] = ()
+    prohibited: tuple[Precondition, ...] = ()
+    preserved: frozenset[str] = frozenset()
+
+    def __post_init__(self) -> None:
+        for assertion in (*self.required, *self.prohibited):
+            validate_structural_declaration(assertion.kind, assertion.equals)
+            if not assertion.key or (assertion.negated and assertion.equals is not None):
+                raise ValueError("invalid grounded effect requirement")
+        if any(not isinstance(key, str) or not key for key in self.preserved):
+            raise ValueError("a preservation requirement needs a state key")
+
+
+@dataclass(frozen=True, slots=True)
+class EffectForecast:
+    """A grounded procedure signature and its explicitly preserved state keys."""
+
+    signature: Signature
+    unchanged: frozenset[str] = frozenset()
+
+    def __post_init__(self) -> None:
+        self.signature.validate_structural_types()
+        outputs = {effect.key for effect in self.signature.effects}
+        if len(outputs) != len(self.signature.effects) or outputs & self.unchanged:
+            raise ValueError("the effect forecast has conflicting output declarations")
+
+    def satisfies(self, request: RequestedEffects, before: Mapping[str, Any]) -> bool:
+        if not self.signature.matches(before):
+            return False
+        # A procedure can forecast the exact constants it produces and the
+        # observations it declares unchanged. A computed output needs an
+        # independent evaluation before it can settle a request constraint.
+        after = {key: before[key] for key in self.unchanged if key in before}
+        after.update((effect.key, effect.value) for effect in self.signature.effects if effect.value is not None)
+        return (
+            all(required.satisfied_by(after) for required in request.required)
+            and all(
+                forbidden.key in after
+                and (after[forbidden.key] is None or _kind_accepts_value(forbidden.kind, after[forbidden.key]))
+                and not forbidden.satisfied_by(after)
+                for forbidden in request.prohibited
+            )
+            and all(key in before and key in after and _same_constant(before[key], after[key]) for key in request.preserved)
+        )
+
+
 def bind_argument_options(
     context: BindingContext,
     selector: BindingRole,
@@ -132,6 +191,9 @@ def bind_argument_options(
     relations: Sequence[BindingRelation] = (),
     required_by_request: frozenset[str] = frozenset(),
     accepts: Callable[[BoundRoles], bool] | None = None,
+    effects: RequestedEffects | None = None,
+    before: Mapping[str, Any] | None = None,
+    forecast: Callable[[BoundRoles], EffectForecast | None] | None = None,
     minimum_margin: float = 0.0,
     time_limit_s: float = 5.0,
 ) -> ArgumentInterpretation:
@@ -140,6 +202,17 @@ def bind_argument_options(
             or not math.isfinite(minimum_margin) or minimum_margin < 0
             or (accepts is not None and not callable(accepts))):
         raise ValueError("invalid binding options budget, margin or acceptance check")
+    if effects is not None and (before is None or not callable(forecast)):
+        raise ValueError("grounded effects require observed state and a forecast")
+    if effects is not None:
+        observed = deepcopy(dict(before))
+
+        def admissible(bindings: BoundRoles) -> bool:
+            predicted = forecast(bindings)
+            return (predicted is not None and predicted.satisfies(effects, observed)
+                    and (accepts is None or accepts(bindings)))
+    else:
+        admissible = accepts
     argument_names = {role.identity for role in arguments}
     if selector.identity in argument_names or len(argument_names) != len(arguments):
         raise ValueError("operation and argument roles must be distinct")
@@ -175,7 +248,7 @@ def bind_argument_options(
             conditioned.append(role)
         found = bind_context_roles(
             context, conditioned, costs={**costs, (selector.identity, option_key): choice_cost},
-            relations=relations, time_limit_s=remaining, assignment_filter=accepts,
+            relations=relations, time_limit_s=remaining, assignment_filter=admissible,
         )
         if time.monotonic() > deadline:
             raise ArgumentOptimizationIncompleteError("operation_binding_budget_exhausted")
