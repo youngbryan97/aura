@@ -1083,6 +1083,7 @@ class AmbientPresence(_CarriesTheBubble):
         describe her own window. What she drew herself is not something to
         remark on.
         """
+        from core.conversation.sitting import bind_desk_conversation, current_desk_conversation
         from core.together.a_with import get_together
 
         held = get_together().current()
@@ -1093,6 +1094,7 @@ class AmbientPresence(_CarriesTheBubble):
         with self._lock:
             if self._pending_utterance:
                 return
+        conversation = current_desk_conversation()
         try:
             from core.perception.ambient_utterance import compose_at_the_desk, latest_screen
             from core.together.remarks import remark_in_a_with
@@ -1100,19 +1102,19 @@ class AmbientPresence(_CarriesTheBubble):
             seen = latest_screen()
             if (getattr(seen, "detail", None) or {}).get("drawn_by_her"):
                 return
-            if held.what == KEEPING_COMPANY:
-                # Her own turn at the desk writes it, on her cortex, with what she can do on the screen offered to
-                # it; the with decides when, weighing a look against what usually crosses the person's screen.
-                thought = await remark_in_a_with(held, seen, against_usual=True, compose=compose_at_the_desk)
-            else:
-                thought = await remark_in_a_with(held, seen)
+            with bind_desk_conversation(conversation):
+                if held.what == KEEPING_COMPANY:
+                    thought = await remark_in_a_with(held, seen, against_usual=True, compose=compose_at_the_desk)
+                else:
+                    thought = await remark_in_a_with(held, seen)
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
             record_degradation(
                 "ambient_presence", exc, severity="debug",
                 action="ambient tick observed but did not consider speaking",
             )
             return
-        offered = bool(thought) and self.offer_utterance(thought)
+        offered = (bool(thought) and conversation == current_desk_conversation()
+                   and self.offer_utterance(thought))
         if thought:
             import logging
 
@@ -1122,7 +1124,8 @@ class AmbientPresence(_CarriesTheBubble):
         if offered:
             with self._lock:
                 self._last_spoke_at = time.time()
-            await _keep_it_in_her_conversation(thought)
+            with bind_desk_conversation(conversation):
+                await _keep_it_in_her_conversation(thought)
 
     # ── what the UI reads ────────────────────────────────────────────────
 

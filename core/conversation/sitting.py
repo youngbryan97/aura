@@ -11,16 +11,78 @@ bore on all seven by meaning, and the earlier answers came with it.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import math
+import time
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import datetime
+from threading import Lock
 from typing import Any
 
-__all__ = ["A_SITTING_BREAKS_AFTER_S", "sitting_begins", "when"]
+__all__ = [
+    "A_SITTING_BREAKS_AFTER_S", "DeskConversation", "bind_desk_conversation",
+    "current_desk_conversation", "desk_context", "record_desk_conversation", "sitting_begins", "when",
+]
 
 #: A quiet this long ends a sitting: the inactivity timeout that has divided sessions of use since Catledge and Pitkow
 #: (1995) put it at 25.5 minutes, rounded up as it is everywhere it is used. On 7 November 2026 the rehearsals were 41
 #: to 47 minutes apart, and within one, her remarks and the person's requests left no quiet over five minutes.
 A_SITTING_BREAKS_AFTER_S = 30 * 60.0
+
+
+@dataclass(frozen=True, slots=True)
+class DeskConversation:
+    session_id: str
+    principal: str
+    exchange_id: str
+    delivered_at: float
+
+    def __post_init__(self) -> None:
+        if not (self.session_id and self.principal and self.exchange_id
+                and math.isfinite(self.delivered_at) and self.delivered_at > 0):
+            raise ValueError("a desk conversation needs a delivered exchange in an authenticated session")
+
+
+@dataclass(frozen=True, slots=True)
+class DeskContext:
+    conversation: DeskConversation | None
+
+
+_DESK_LOCK = Lock()
+_LAST_DESK_CONVERSATION: DeskConversation | None = None
+_DESK_CONTEXT: ContextVar[DeskContext | None] = ContextVar("aura_desk_conversation", default=None)
+
+
+def record_desk_conversation(conversation: DeskConversation) -> None:
+    """Carry forward the owner conversation that the desktop just received."""
+    global _LAST_DESK_CONVERSATION
+    with _DESK_LOCK:
+        current = _LAST_DESK_CONVERSATION
+        if current is None or conversation.delivered_at > current.delivered_at:
+            _LAST_DESK_CONVERSATION = conversation
+
+
+def current_desk_conversation() -> DeskConversation | None:
+    with _DESK_LOCK:
+        conversation = _LAST_DESK_CONVERSATION
+    if conversation is None or time.time() - conversation.delivered_at > A_SITTING_BREAKS_AFTER_S:
+        return None
+    return conversation
+
+
+def desk_context() -> DeskContext | None:
+    return _DESK_CONTEXT.get()
+
+
+@contextmanager
+def bind_desk_conversation(conversation: DeskConversation | None) -> Iterator[None]:
+    token = _DESK_CONTEXT.set(DeskContext(conversation))
+    try:
+        yield
+    finally:
+        _DESK_CONTEXT.reset(token)
 
 
 def when(value: Any) -> float | None:

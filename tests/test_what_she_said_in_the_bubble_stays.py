@@ -8,6 +8,7 @@ exchange.
 from __future__ import annotations
 
 import asyncio
+import time
 from pathlib import Path
 
 import pytest
@@ -94,3 +95,45 @@ def test_an_open_obligation_does_not_hold_what_she_does_at_the_desk():
 
     assert not held(DESK_COMPANY_ORIGIN)
     assert held("autonomous_initiative_loop")
+
+
+@pytest.mark.asyncio
+async def test_desk_reads_and_stores_only_its_delivered_owner_conversation(monkeypatch, tmp_path):
+    from core.brain.her_unprompted_turn import her_conversation_now_with
+    from core.conversation import persistence, sitting
+    from interface.routes import chat_memory_state
+
+    store = persistence.ConversationPersistence(tmp_path / "desk-history.db")
+    monkeypatch.setattr(persistence, "get_persistence", lambda: store)
+    monkeypatch.setattr(chat_memory_state.ServiceContainer, "get",
+                        lambda name, default=None: store if name == "persistence" else default)
+    for exchange, session, principal, surface in (
+        ("at-desk", "owner-desk", "bryan", "owner"),
+        ("away", "paired-chat", "someone-else", "paired"),
+        ("different", "owner-other", "bryan", "owner"),
+    ):
+        store.record_turn(
+            "user", exchange, cid=f"{exchange}:user", session_id=session,
+            principal_id=principal, principal_surface=surface,
+        )
+        store.record_turn(
+            "aura", f"Replied to {exchange}.", cid=f"{exchange}:aura", session_id=session,
+            principal_id=principal, principal_surface=surface,
+        )
+    now = time.time()
+    active = sitting.DeskConversation("owner-desk", "bryan", "at-desk", now)
+    monkeypatch.setattr(sitting, "_LAST_DESK_CONVERSATION", active)
+    async with chat_memory_state._get_convo_lock():
+        chat_memory_state._conversation_log.clear()
+
+    read = her_conversation_now_with("SCREEN", "Observed text", runtime_evidence=True)
+    content = [item["content"] for item in read[:-1]]
+    assert content == ["at-desk", "Replied to at-desk."]
+
+    with sitting.bind_desk_conversation(active):
+        assert await chat_memory_state._keep_what_she_said_unasked("A remark.", "ambient_remark", now)
+    assert store.get_session_history("owner-desk")[-1]["cid"] == "at-desk:after:1"
+    assert store.get_session_history("owner-other")[-1]["cid"] == "different:aura"
+
+    with sitting.bind_desk_conversation(None):
+        assert not await chat_memory_state._keep_what_she_said_unasked("Screen-only remark.", "ambient_remark", now)

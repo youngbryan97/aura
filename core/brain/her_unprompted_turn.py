@@ -61,11 +61,20 @@ def her_conversation_now_with(heading: str, reading: str, *,
     """
     import time
 
-    from core.conversation.sitting import sitting_begins
+    from core.conversation.sitting import (
+        bind_desk_conversation,
+        current_desk_conversation,
+        desk_context,
+        sitting_begins,
+    )
     from core.together.remarks import said_since
     from core.utils.injected_blocks import RUNTIME_EVIDENCE_ROLE, stamp_grounding
 
-    said = said_since(0.0)
+    if desk_context() is None:
+        with bind_desk_conversation(current_desk_conversation()):
+            said = said_since(0.0)
+    else:
+        said = said_since(0.0)
     now = said[sitting_begins([at for at, _role, _content in said], time.time()):][-CONVERSATION_TURNS:]
     messages = [{"role": role, "content": content} for _at, role, content in now]
     waiting = bool(messages) and messages[-1]["role"] == "user"

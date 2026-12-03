@@ -11,6 +11,7 @@ import asyncio
 from typing import Any
 
 from core.container import ServiceContainer
+from core.conversation.sitting import desk_context
 from core.conversation.transcript_scope import desktop_transcript_host
 from core.runtime.errors import record_degradation
 from interface.routes.chat_common import _CHAT_RECOVERABLE_ERRORS
@@ -26,17 +27,24 @@ async def _keep_what_she_said_unasked(words: str, origin: str, at: float) -> boo
     """
     from interface.routes import chat_memory_state as state
 
+    context = desk_context()
+    conversation = context.conversation if context is not None else None
+    if context is not None and conversation is None:
+        return False
+
+    def matches(entry: dict[str, Any]) -> bool:
+        if str(entry.get("status") or "complete").strip().lower() != "complete":
+            return False
+        if conversation is None:
+            return (desktop_transcript_host(str(entry.get("session_id") or "")) is not None
+                    and str(entry.get("principal_surface") or "owner") == "owner")
+        return (entry.get("id") == conversation.exchange_id
+                and entry.get("session_id") == conversation.session_id
+                and entry.get("principal_id") == conversation.principal
+                and entry.get("principal_surface") == "owner")
+
     async with state._get_convo_lock():
-        target = next(
-            (
-                entry
-                for entry in reversed(state._conversation_log)
-                if str(entry.get("status") or "complete").strip().lower() == "complete"
-                and desktop_transcript_host(str(entry.get("session_id") or "")) is not None
-                and str(entry.get("principal_surface") or "owner") == "owner"
-            ),
-            None,
-        )
+        target = next((entry for entry in reversed(state._conversation_log) if matches(entry)), None)
         if target is not None:
             said_after = target.setdefault("said_after", [])
             said_after.append({"words": words, "at": float(at), "origin": origin})
@@ -50,9 +58,16 @@ async def _keep_what_she_said_unasked(words: str, origin: str, at: float) -> boo
         # window shows what follows it. LIVE 16 November 2026, 08:32 local: "said unasked, and no conversation kept
         # it", and the companion panel opened on nothing. Read as the owner, whose desk it is.
         surface_token = state._CHAT_REQUEST_SURFACE.set("owner")
+        principal_token = state._CHAT_REQUEST_PRINCIPAL.set(conversation.principal if conversation else "")
         try:
-            durable = await state._load_durable_conversation_exchanges(limit=1, desktop_host="127.0.0.1")
+            if conversation is None:
+                durable = await state._load_durable_conversation_exchanges(limit=1, desktop_host="127.0.0.1")
+            else:
+                durable = await state._load_durable_conversation_exchanges(
+                    limit=1, session_id=conversation.session_id, allow_cross_session=False,
+                )
         finally:
+            state._CHAT_REQUEST_PRINCIPAL.reset(principal_token)
             state._CHAT_REQUEST_SURFACE.reset(surface_token)
         if not durable:
             return False
@@ -60,7 +75,12 @@ async def _keep_what_she_said_unasked(words: str, origin: str, at: float) -> boo
         nth = len(list(last.get("said_after") or [])) + 1
         exchange_id = str(last.get("exchange_id") or "")[:64]
         session_id = str(last.get("session_id") or "")[:64]
-        principal_id = principal_surface = ""
+        if conversation is None:
+            principal_id = principal_surface = ""
+        else:
+            if exchange_id != conversation.exchange_id or session_id != conversation.session_id:
+                return False
+            principal_id, principal_surface = conversation.principal, "owner"
     persistence = ServiceContainer.get("persistence", default=None)
     record_turn = getattr(persistence, "record_turn", None)
     if exchange_id and callable(record_turn):

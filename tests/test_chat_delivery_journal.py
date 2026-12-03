@@ -650,6 +650,54 @@ async def test_pending_answer_claim_released_when_response_receipt_cannot_attach
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("surface, committed", [("owner", True), ("paired_device", True), ("owner", False)])
+async def test_desk_context_changes_only_after_local_owner_delivery(monkeypatch, journal, surface, committed):
+    from core.conversation import sitting
+    from interface.routes import chat as chat_mod, chat_preflight
+
+    patch_chat_lane(monkeypatch, "get_chat_delivery_journal", lambda: journal)
+    monkeypatch.setattr(_chat_delivery, "_authenticated_chat_principal", lambda _request: "bryan")
+    monkeypatch.setattr(_chat_delivery, "_observe_authenticated_chat_turn", lambda *_args: "bryan")
+    monkeypatch.setattr(_chat_delivery, "request_access_profile",
+                        lambda _request: {"surface": surface, "conversation_only": surface != "owner"})
+    monkeypatch.setattr(_chat_delivery, "request_has_allowed_local_browser_origin", lambda _request: True)
+    monkeypatch.setattr(sitting, "_LAST_DESK_CONVERSATION", None)
+
+    async def settle(*_args, **_kwargs):
+        return committed
+
+    async def record(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(chat_preflight, "finalize_terminal_exchanges", settle)
+    monkeypatch.setattr(chat_preflight, "_schedule_chat_turn_memory_log", lambda **_kwargs: None)
+    monkeypatch.setattr(_chat_delivery, "_record_http_chat_delivery", record)
+
+    @chat_mod._paired_chat_response_boundary
+    async def handler(*, body, request):
+        capture = chat_preflight._TERMINAL_EXCHANGES.get()
+        capture.primary_exchange_id = "exchange"
+        capture.exchanges["exchange"] = {"session": body.session_id, "principal": "bryan", "surface": surface}
+        return JSONResponse({"response": "Sent from this conversation.", "status": "ok"})
+
+    scope = dict(_request("desk-context").scope)
+    scope["headers"] = [*scope["headers"], (b"x-aura-surface", b"desktop-ui")]
+    response = await handler(
+        body=chat_mod.ChatRequest(message="Next", session_id="desk-session"),
+        request=Request(scope),
+    )
+    assert sitting.current_desk_conversation() is None
+    assert response.background is not None
+    await response.background()
+    active = sitting.current_desk_conversation()
+    if surface == "owner" and committed:
+        assert active is not None
+        assert (active.session_id, active.principal, active.exchange_id) == ("desk-session", "bryan", "exchange")
+    else:
+        assert active is None
+
+
+@pytest.mark.asyncio
 async def test_route_concurrent_duplicate_runs_handler_once(
     monkeypatch: pytest.MonkeyPatch,
     journal: ChatDeliveryJournal,

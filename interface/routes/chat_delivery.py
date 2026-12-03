@@ -28,6 +28,7 @@ from core.conversation.runtime_notice import NO_REPLY_FORMED, RUNTIME, is_no_rep
 from core.conversation.session_scope import (
     conversation_turn_var as _CHAT_DELIVERY_TURN_ID,  # noqa: N812
 )
+from core.conversation.sitting import DeskConversation, record_desk_conversation
 from core.runtime.chat_delivery_journal import (
     AdmissionKind,
     ChatDeliveryFenceLost,
@@ -66,6 +67,7 @@ from interface.auth import (
     paired_device_session_id,
     relational_principal_id_for_request,
     request_access_profile,
+    request_has_allowed_local_browser_origin,
     validate_runtime_security_request,
 )
 from interface.routes import chat_preflight as _chat_preflight
@@ -735,6 +737,7 @@ def _attach_http_chat_delivery_receipt(
     body: Any,
     payload: dict[str, Any],
     record: DeliveryRecord | None = None,
+    desk_conversation: DeskConversation | None = None,
 ) -> None:
     response_text = str(payload.get("response") or "").strip()
     principal = _authenticated_chat_principal(request)
@@ -762,6 +765,8 @@ def _attach_http_chat_delivery_receipt(
             if existing_background is not None:
                 await existing_background()
         finally:
+            if desk_conversation is not None:
+                record_desk_conversation(desk_conversation)
             await _record_http_chat_delivery(
                 response_text,
                 principal=principal,
@@ -1373,6 +1378,7 @@ def _paired_chat_response_boundary(handler: Callable[..., Any]) -> Callable[...,
                 )
 
             _run_chat_delivery_commit_hooks(request, payload)
+            committed = False
             try:
                 async with _chat_preflight._TERMINAL_HISTORY_LOCK:
                     committed = await _chat_preflight.finalize_terminal_exchanges(
@@ -1394,12 +1400,25 @@ def _paired_chat_response_boundary(handler: Callable[..., Any]) -> Callable[...,
             response.headers["Cache-Control"] = "no-store"
             response.headers["X-Aura-Turn-ID"] = admission.record.turn_id
             response.headers["X-Aura-Idempotency-Key"] = admission.record.identity.idempotency_key
+            desk_conversation = None
+            exchange = terminal_exchanges.exchanges.get(terminal_exchanges.primary_exchange_id)
+            if (committed and terminal_state is DeliveryState.COMPLETED and exact_principal
+                    and request is not None and request_has_allowed_local_browser_origin(request)
+                    and str(request.headers.get("X-Aura-Surface") or "").strip().casefold() == "desktop-ui"
+                    and terminal_record.terminal_at is not None
+                    and exchange and exchange.get("session") and exchange.get("principal") == exact_principal
+                    and exchange.get("surface") == "owner"):
+                desk_conversation = DeskConversation(
+                    exchange["session"], exact_principal, terminal_exchanges.primary_exchange_id,
+                    terminal_record.terminal_at,
+                )
             _attach_http_chat_delivery_receipt(
                 response,
                 request=request,
                 body=body,
                 payload=payload,
                 record=terminal_record,
+                desk_conversation=desk_conversation,
             )
             pending_owner, pending_ids = _CHAT_PENDING_DELIVERY_CLAIM.get()
             if terminal_state is DeliveryState.COMPLETED and pending_owner and pending_ids:

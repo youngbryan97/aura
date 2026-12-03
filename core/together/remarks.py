@@ -64,8 +64,18 @@ def said_since(began: float) -> list[tuple[float, str, str]]:
     """The conversation since ``began``, from the one she keeps: when, ``user`` or ``assistant``, and what was said."""
     try:
         from core.conversation.persistence import get_persistence
+        from core.conversation.sitting import desk_context
 
-        stored = get_persistence().get_recent_history(limit=256)
+        scope = desk_context()
+        if scope is None:
+            stored = get_persistence().get_recent_history(limit=256)
+        elif scope.conversation is None:
+            return []
+        else:
+            conversation = scope.conversation
+            stored = get_persistence().get_session_history(
+                conversation.session_id, limit=256, principal_id=conversation.principal, principal_surface="owner",
+            )
     except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
         record_degradation("together", exc, severity="warning", action="a remark was composed without the with's talk")
         return []
