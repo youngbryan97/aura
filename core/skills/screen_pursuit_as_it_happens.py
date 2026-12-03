@@ -1927,8 +1927,8 @@ def _worked_out(question: str) -> str:
 async def _an_answer_she_has(question: str) -> str | None:
     """Her answer to a question a screen asks, within the time the place gives her: what a sum written in it comes to,
     worked out; else what her memories, her library and the web say, with her model asked last, as a consultant, given
-    what they said (core/cognition/asking_her_sources.py consulted). Its answer is typed only where a source of hers bears
-    it out: one that nothing of hers bears out is kept as what she thinks (the guide's ``unchecked``), and nothing is
+    what they said (core/cognition/asking_her_sources.py consulted). Its answer is typed only with independent published
+    corroboration. An unchecked answer is kept as what she thinks (the guide's ``unchecked``), and nothing is
     typed. Her model answered every such question alone until 2 December 2026, and what it said was typed."""
     worked = _worked_out(question)
     if worked:

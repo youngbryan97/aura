@@ -22,10 +22,12 @@ import asyncio
 import hashlib
 import json
 import logging
+import math
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any, Literal
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field
 
@@ -207,21 +209,19 @@ class _OneAnswer(BaseModel):
     answer: str = Field(default="", description="One sentence that answers the question; empty if you do not know.")
 
 
-#: What her sources made of her model's answer: one agreed with it, one said otherwise, or none could tell.
 CHECKED, THROWN_OUT, UNCHECKED = "checked", "thrown out", "unchecked"
 
 
 async def consulted(question: str, *, knowing: str = "", told: Sequence[Told] = ()) -> tuple[str, str]:
-    """Her own model, asked last and as a consultant: after her sources, and after what can be worked out or answered by
-    her whole mind, which the caller has asked first. One small question, with what she knows and what her sources
-    said, for one sentence. What it says is compared with web and library evidence by an inference model
-    (core/epistemics/what_her_record_refutes.py reading_of): a source that contradicts it throws it out; one that entails
-    it checks it; else it stays unchecked, something she thinks may be so and has not checked. Never the deciding word:
-    (what it said, which of the three), ("", THROWN_OUT) where it said nothing or was thrown out.
+    """Ask for contextual wording after retrieval and computation.
 
-    Bryan, 1 December 2026: her model is "a last resort and consultant whose answer can get thrown out if legit sources
-    disagree with it", asked "smaller, more manageable, more targeted ... objective contextual questions"."""
+    A model answer stays attributed to the model. A current source may
+    refute it. Only independent published readings establish corroboration.
+    """
     from core.epistemics.what_her_record_refutes import reading_of
+    from core.epistemics.what_she_has_verified import (
+        SUPPORTED, VERIFIED, Attestation, Fact, counts, dated,
+    )
     from core.rebuilding.her_model import ask_her_model
     from core.security.prompt_fencing import fence
 
@@ -232,11 +232,38 @@ async def consulted(question: str, *, knowing: str = "", told: Sequence[Told] = 
     answer = " ".join(str(getattr(said, "answer", "") or "").split()) if said is not None else ""
     if not answer:
         return "", THROWN_OUT
-    readings = [await asyncio.to_thread(reading_of, t.words, answer) for t in sources if t.source in (WEB, LIBRARY)]
-    if "contradiction" in readings:
-        logger.info("her model's answer to %r was thrown out: a source says otherwise", question[:120])
-        return "", THROWN_OUT
-    return answer, (CHECKED if "entailment" in readings else UNCHECKED)
+    readings: list[Attestation] = []
+    today = time.strftime("%Y-%m-%d")
+    requires_current = dated(question) or dated(answer)
+    for source in sources:
+        # A saved memory, document locator or old snippet has no publisher
+        # ancestry here. They may inform the consultation.
+        if (source.source != WEB or type(source.at) not in (int, float)
+                or not math.isfinite(source.at) or not 0 < source.at <= time.time()):
+            continue
+        digest = source.material_digest
+        if not isinstance(digest, str) or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+            continue
+        try:
+            address = urlsplit(source.address)
+            if address.scheme not in {"http", "https"} or not address.hostname:
+                continue
+            read_at = time.strftime("%Y-%m-%d", time.localtime(source.at))
+        except (OverflowError, OSError, ValueError):
+            continue
+        if requires_current and read_at != today:
+            continue
+        reading = Attestation(source.address, SUPPORTED, source.words, read_at, digest)
+        if not counts(reading.tier):
+            continue
+        relation = await asyncio.to_thread(reading_of, source.words, answer)
+        if relation == "contradiction":
+            logger.info("a published source contradicts the consultation answer")
+            return "", THROWN_OUT
+        if relation == "entailment":
+            readings.append(reading)
+    assessment = Fact(answer, readings).assessment(today)
+    return answer, (CHECKED if assessment.status == VERIFIED else UNCHECKED)
 
 
 async def _her_memories(question: str, about: str) -> list[Told]:

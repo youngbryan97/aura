@@ -11,9 +11,9 @@ outranks it.
 
 Her model comes last, as a consultant, and only where her own reading of the place's words and of what her sources
 said found nothing that says what a person is there to do. It is asked that one small question, with what she knows
-and what her sources said (asking_her_sources.consulted). A source that says otherwise throws its answer out; one
-that agrees checks it; else it is kept as what she thinks may be so, unchecked, to be checked. Either way it is only
-borne in mind, said as what it is: it is never read for goals, things, controls or how a round goes.
+and what her sources said (asking_her_sources.consulted). A credible contradiction rejects its answer. A pair of
+independent published readings can corroborate it. The guide keeps a consultation as context, outside its record
+of goals, objects, controls and how a round goes.
 
 Her model wrote a manual of the place from what it remembered until 1 December 2026: what it is for, how it is won,
 what loses, what to get and to keep clear of, and who is on whose side, all taken into her guide as known. Bryan: her

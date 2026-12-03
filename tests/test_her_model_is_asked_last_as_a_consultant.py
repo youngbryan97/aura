@@ -8,6 +8,8 @@ it comes after what can be worked out or answered by her whole mind.
 from __future__ import annotations
 
 import asyncio
+import time
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -35,16 +37,54 @@ def _reads(monkeypatch, how: str | None) -> None:
 
 
 def _told(words: str):
-    return [sources.Told("Lander", sources.WEB, "a page", words, 0.0)]
+    from core.epistemics.what_she_has_verified import source_text_digest
+
+    return [sources.Told("Lander", sources.WEB, "a page", words, time.time(),
+                         "https://www.nasa.gov/lander", source_text_digest(words))]
 
 
-@pytest.mark.parametrize("reading, came_to", [("contradiction", sources.THROWN_OUT), ("entailment", sources.CHECKED),
+@pytest.mark.parametrize("reading, came_to", [("contradiction", sources.THROWN_OUT), ("entailment", sources.UNCHECKED),
                                               ("neutral", sources.UNCHECKED), (None, sources.UNCHECKED)])
 def test_what_her_sources_make_of_its_answer_is_what_it_comes_to(monkeypatch, reading, came_to):
     _model_says(monkeypatch, "You land the craft on the pad.")
     _reads(monkeypatch, reading)
     answer, said = asyncio.run(sources.consulted("What is a person there to do?", told=_told("Land on the pad.")))
     assert said == came_to and (answer == "") == (came_to == sources.THROWN_OUT)
+
+
+def test_consultation_requires_independent_material_and_publishers(monkeypatch):
+    from core.epistemics.what_she_has_verified import source_text_digest
+
+    answer = "You land the craft on the pad."
+    _model_says(monkeypatch, answer)
+    _reads(monkeypatch, "entailment")
+    first, = _told("Land on the pad.")
+    second = replace(first, address="https://www.esa.int/training",
+                     words="A descent ends on the landing pad.")
+    cases = (
+        (second, sources.UNCHECKED),
+        (replace(second, address="https://science.nasa.gov/training",
+                 material_digest=source_text_digest(second.words)), sources.UNCHECKED),
+        (replace(second, material_digest=source_text_digest(second.words)), sources.CHECKED),
+    )
+    for reading, verdict in cases:
+        assert asyncio.run(sources.consulted("What is it for?", told=[first, reading])) == (answer, verdict)
+
+
+def test_outdated_or_unattributed_sources_cannot_corroborate_a_current_answer(monkeypatch):
+    from core.epistemics.what_she_has_verified import source_text_digest
+
+    answer = "Thursday."
+    _model_says(monkeypatch, answer)
+    _reads(monkeypatch, "entailment")
+    first, = _told("The meeting is on Thursday.")
+    second = replace(first, address="https://www.esa.int/training",
+                     material_digest=source_text_digest("An old calendar says Thursday."), at=first.at - 2 * 86400)
+    third = replace(first, source=sources.LIBRARY, address="library:document/3",
+                    material_digest=source_text_digest("An archived reading says Thursday."))
+    assert asyncio.run(sources.consulted("When is the meeting this year?", told=[first, second, third])) == (
+        answer, sources.UNCHECKED,
+    )
 
 
 def test_a_memory_echo_can_inform_consultation_without_corroborating_it(monkeypatch):
