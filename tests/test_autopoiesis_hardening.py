@@ -27,6 +27,41 @@ async def test_unobservable_components_clear_the_last_vitality_measurement():
     assert engine.get_status()["component_health_gaps"] == {"catalog": reading.reason}
 
 
+@pytest.mark.asyncio
+async def test_a_slow_health_provider_does_not_starve_other_probes_or_restart_its_worker():
+    from threading import Event
+
+    loop = asyncio.get_running_loop()
+    entered = asyncio.Event()
+    release = Event()
+    calls = 0
+
+    def blocked():
+        nonlocal calls
+        calls += 1
+        loop.call_soon_threadsafe(entered.set)
+        release.wait(3.0)
+        return 0.9
+
+    engine = AutopoiesisEngine(tick_interval=0.1)
+    engine.register_component("blocked", blocked)
+    engine.register_component("working", lambda: 0.8)
+    try:
+        first = asyncio.create_task(engine.tick())
+        await asyncio.wait_for(entered.wait(), timeout=1.0)
+        await asyncio.wait_for(first, timeout=1.0)
+        assert engine.get_component_health("working") == 0.8
+        assert engine.get_component_health("blocked") is None
+        assert "exceeded" in engine.get_status()["component_health_gaps"]["blocked"]
+        await asyncio.wait_for(engine.tick(), timeout=1.0)
+        assert calls == 1
+        release.set()
+        await asyncio.wait_for(engine.tick(), timeout=1.0)
+        assert engine.get_component_health("blocked") == 0.9
+    finally:
+        release.set()
+
+
 def test_governance_unavailable_denies_repair(monkeypatch):
     import core.will as will_module
 
