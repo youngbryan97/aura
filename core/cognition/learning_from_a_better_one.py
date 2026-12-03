@@ -1,6 +1,7 @@
 """Learning from a better one: where her record shows another judge foretells what her situations come to better than
 her quick judgement does, she asks it about situations of her own, learns her quick judgement from what it said, and
-keeps what she learned only where the better one judges the choices it leads her to as better.
+keeps what she learned only where a judge better than her quick judgement, one outside her where her world keeps one,
+finds the choices it leads her to better.
 
 Bryan, 2 December 2026: "Hey, this thing is better than me. Let me use its own judgement to teach me how to be better",
 and that it should apply everywhere, with her holding the authority over it and starting it herself. A stronger
@@ -21,10 +22,11 @@ Every step is hers, and none is a model's:
 - She fits again each time the situations she was told about have doubled since the last fit. Measured on the outside
   judge's scores, 2 December 2026, the error of what she learned against situations it had not seen fell by about the
   same amount at each doubling, from 18,700 to 153,000, and did not level off.
-- What she learned is kept only where the teacher, judging the situation each of her choices leads to, finds the
-  choices she makes with it better than those she makes without it, paired situation by situation. Each judgement is
-  read as the chance her record shows the teacher's judgements worth, so that a choice counts by how much it changed
-  what came of the undertaking. The pairs are looked at four times, at each doubling from 250 to 2,000, against
+- What she learned is kept only where an examiner, judging the situation each of her choices leads to, finds the
+  choices she makes with it better than those she makes without it, paired situation by situation. The examiner is
+  the judge outside her that her record shows best of those better than her quick judgement, and her own longer look
+  only where her world keeps none, whoever taught. Each judgement is read as the chance her record shows the
+  examiner's judgements worth, so that a choice counts by how much it changed what came of the undertaking. The pairs are looked at four times, at each doubling from 250 to 2,000, against
   Pocock's bound for four looks (1977), so that looking more than once does not make keeping something no better
   likelier than one time in forty. Her practice against herself does not decide it:
   LIVE 26-27 November 2026 everything built from her own search preferred weights that a stronger player beat more
@@ -66,13 +68,15 @@ def the_teacher(record: WhoJudgesBetter, hers: str, askable: Collection[str]) ->
 
 @dataclass
 class ChoicesJudged:
-    """The teacher's judgement of the situation each of her choices led to, with what she learned and with the
+    """The examiner's judgement of the situation each of her choices led to, with what she learned and with the
     judgement she has, situation by situation, each from the side that chose and read as the chance it has turned out
     worth."""
 
     differences: list[float] = field(default_factory=list)
     #: Situations where both choices were the same: nothing to tell them apart there, counted as no difference.
     alike: int = 0
+    #: The judge that examines her choices; none until the first is judged.
+    by: str | None = None
 
     def judged(self, with_learned: float, with_hers: float) -> None:
         if with_learned == with_hers:
@@ -147,7 +151,7 @@ class LearningFromABetterOne:
         self.candidate, self.testing = candidate, ChoicesJudged()
 
     def judged(self, with_learned: float, with_hers: float) -> str | None:
-        """The teacher's judgement of one situation's choices, with the judgement on test and with hers. "kept" or
+        """The examiner's judgement of one situation's choices, with the judgement on test and with hers. "kept" or
         "not kept" where the test is decided, None while it goes on."""
         if self.testing is None:
             return None
@@ -163,8 +167,9 @@ class LearningFromABetterOne:
             said = "not kept"
         else:
             return None
-        self.tried.append({"teacher": self.teacher, "situations": self.fitted_at, "difference": compared.difference,
-                           "error": compared.error, "judged": n, "alike": self.testing.alike, "said": said})
+        self.tried.append({"teacher": self.teacher, "examiner": self.testing.by, "situations": self.fitted_at,
+                           "difference": compared.difference, "error": compared.error, "judged": n,
+                           "alike": self.testing.alike, "said": said})
         self.testing = None
         if said == "not kept":
             self.candidate = None
@@ -179,7 +184,7 @@ class LearningFromABetterOne:
         return {"record": self.record.as_dict(), "teacher": self.teacher, "units": self.units, "asked": self.asked,
                 "fitted_at": self.fitted_at, "tried": list(self.tried), "candidate": self.candidate,
                 "testing": None if self.testing is None else {"differences": self.testing.differences,
-                                                               "alike": self.testing.alike}}
+                                                               "alike": self.testing.alike, "by": self.testing.by}}
 
     @classmethod
     def from_dict(cls, held: Any) -> LearningFromABetterOne:
@@ -193,4 +198,4 @@ class LearningFromABetterOne:
                    candidate=held.get("candidate"),
                    testing=None if not isinstance(testing, dict) else ChoicesJudged(
                        differences=[float(x) for x in testing.get("differences") or []],
-                       alike=int(testing.get("alike") or 0)))
+                       alike=int(testing.get("alike") or 0), by=testing.get("by")))
