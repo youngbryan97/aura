@@ -34,6 +34,7 @@ components declare what they are holding. Then:
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 from collections.abc import Callable
@@ -64,6 +65,7 @@ class AllocatorDump:
     size_bytes: int
     object_count: int = 0
     detail: dict[str, Any] = field(default_factory=dict)
+    included_in: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -103,18 +105,23 @@ class GlobalDump:
     dumps: dict[str, AllocatorDump]
     process_rss_bytes: int
     edges: tuple[OwnershipEdge, ...] = ()
+    process_footprint_bytes: int | None = None
+
+    @property
+    def process_accounted_bytes(self) -> int:
+        return self.process_footprint_bytes if self.process_footprint_bytes is not None else self.process_rss_bytes
 
     @property
     def attributed_bytes(self) -> int:
         """Sum of claims, with owned duplicates removed."""
-        discounted = {edge.target for edge in self.edges}
+        discounted = {edge.target for edge in self.edges if edge.owner in self.dumps}
         return sum(
             dump.size_bytes for name, dump in self.dumps.items() if name not in discounted
         )
 
     @property
     def unattributed_bytes(self) -> int:
-        return max(0, self.process_rss_bytes - self.attributed_bytes)
+        return max(0, self.process_accounted_bytes - self.attributed_bytes)
 
     def to_dict(self) -> dict[str, Any]:
         attributed = self.attributed_bytes
@@ -122,11 +129,13 @@ class GlobalDump:
             "at": self.at,
             "level": str(self.level),
             "process_rss_mb": round(self.process_rss_bytes / 1e6, 2),
+            "process_footprint_mb": (round(self.process_footprint_bytes / 1e6, 2)
+                                     if self.process_footprint_bytes is not None else None),
             "attributed_mb": round(attributed / 1e6, 2),
             "unattributed_mb": round(self.unattributed_bytes / 1e6, 2),
             "attributed_fraction": (
-                round(attributed / self.process_rss_bytes, 4)
-                if self.process_rss_bytes
+                round(attributed / self.process_accounted_bytes, 4)
+                if self.process_accounted_bytes
                 else 0.0
             ),
             "components": {
@@ -151,6 +160,8 @@ class DumpDiff:
     process_growth_bytes: int
     growth_by_component: dict[str, int]
     unattributed_growth_bytes: int
+    process_basis: str = "resident_set"
+    unavailable_components: tuple[str, ...] = ()
 
     @property
     def elapsed_s(self) -> float:
@@ -167,6 +178,8 @@ class DumpDiff:
         return {
             "elapsed_s": round(self.elapsed_s, 1),
             "process_growth_mb": round(self.process_growth_bytes / 1e6, 2),
+            "process_basis": self.process_basis,
+            "unavailable_components": list(self.unavailable_components),
             "rate_mb_per_hour": round(self.rate_mb_per_hour, 2),
             "unattributed_growth_mb": round(self.unattributed_growth_bytes / 1e6, 2),
             "top_growers": [
@@ -205,7 +218,7 @@ class DumpDiff:
         if not top:
             return f"no growth over {window}: process and every component held steady"
         return (
-            f"process RSS did not grow over {window}, but attributed components did "
+            f"the process measurement did not grow over {window}, but attributed components did "
             f"({self.component_growth_bytes / 1e6:.0f}MB: {attribution}) — either "
             "something unattributed shrank by the same amount, or an attribution is wrong"
         )
@@ -279,7 +292,9 @@ class MemoryInfra:
             level=level,
             dumps=dumps,
             process_rss_bytes=_process_rss_bytes(),
-            edges=edges,
+            edges=(*edges, *(OwnershipEdge(dump.included_in, name)
+                             for name, dump in dumps.items() if dump.included_in and dump.included_in != name)),
+            process_footprint_bytes=_process_footprint_bytes(),
         )
         with self._lock:
             self._history.append(global_dump)
@@ -289,18 +304,19 @@ class MemoryInfra:
         return global_dump
 
     def diff(self, earlier: GlobalDump, later: GlobalDump) -> DumpDiff:
-        growth: dict[str, int] = {}
-        for name, dump in later.dumps.items():
-            before = earlier.dumps.get(name)
-            growth[name] = dump.size_bytes - (before.size_bytes if before else 0)
-        for name, dump in earlier.dumps.items():
-            growth.setdefault(name, -dump.size_bytes)
+        shared = earlier.dumps.keys() & later.dumps.keys()
+        growth = {name: later.dumps[name].size_bytes - earlier.dumps[name].size_bytes for name in sorted(shared)}
+        use_footprint = earlier.process_footprint_bytes is not None and later.process_footprint_bytes is not None
+        before = earlier.process_accounted_bytes if use_footprint else earlier.process_rss_bytes
+        after = later.process_accounted_bytes if use_footprint else later.process_rss_bytes
         return DumpDiff(
             earlier_at=earlier.at,
             later_at=later.at,
-            process_growth_bytes=later.process_rss_bytes - earlier.process_rss_bytes,
+            process_growth_bytes=after - before,
             growth_by_component=growth,
-            unattributed_growth_bytes=later.unattributed_bytes - earlier.unattributed_bytes,
+            unattributed_growth_bytes=max(0, after - later.attributed_bytes) - max(0, before - earlier.attributed_bytes),
+            process_basis="physical_footprint" if use_footprint else "resident_set",
+            unavailable_components=tuple(sorted(earlier.dumps.keys() ^ later.dumps.keys())),
         )
 
     def diff_since(self, seconds: float) -> DumpDiff | None:
@@ -378,6 +394,12 @@ def _process_rss_bytes() -> int:
     except Exception:  # noqa: BLE001
         logger.debug("process RSS probe failed", exc_info=True)
         return 0
+
+
+def _process_footprint_bytes() -> int | None:
+    from core.runtime.process_footprint import darwin_phys_footprint_bytes
+
+    return darwin_phys_footprint_bytes(os.getpid(), fallback_to_resident=False) or None
 
 
 _INFRA = MemoryInfra()

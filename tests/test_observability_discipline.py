@@ -323,6 +323,7 @@ def test_narrative_flags_component_growth_that_rss_does_not_show():
     sizes["cache"] = 900_000_000
     second = infra.dump()
     second.process_rss_bytes = first.process_rss_bytes  # RSS flat
+    second.process_footprint_bytes = first.process_footprint_bytes
     narrative = infra.diff(first, second).narrative()
     assert "did not grow" in narrative and "cache" in narrative
     assert "attribution is wrong" in narrative
@@ -334,11 +335,13 @@ def test_narrative_says_so_when_nothing_grew():
     first = infra.dump()
     second = infra.dump()
     second.process_rss_bytes = first.process_rss_bytes
+    second.process_footprint_bytes = first.process_footprint_bytes
     assert "no growth" in infra.diff(first, second).narrative()
 
 
 def test_unattributed_bytes_are_reported_explicitly(monkeypatch):
     monkeypatch.setattr(mem_mod, "_process_rss_bytes", lambda: 1_000_000_000)
+    monkeypatch.setattr(mem_mod, "_process_footprint_bytes", lambda: None)
     infra = MemoryInfra()
     infra.register("small", lambda _l: AllocatorDump("small", 50_000_000))
     dump = infra.dump()
@@ -408,8 +411,30 @@ def test_growth_rate_is_expressed_per_hour():
     second = infra.dump()
     object.__setattr__(second, "at", first.at + 3600.0)
     second.process_rss_bytes = first.process_rss_bytes + 242_000_000
+    second.process_footprint_bytes = None
     diff = infra.diff(first, second)
     assert diff.rate_mb_per_hour == pytest.approx(242.0, rel=0.01)
+
+
+def test_memory_growth_diffs_measure_like_for_like(monkeypatch):
+    footprint = iter([1_000_000_000, 2_000_000_000, None])
+    monkeypatch.setattr(mem_mod, "_process_rss_bytes", lambda: 500_000_000)
+    monkeypatch.setattr(mem_mod, "_process_footprint_bytes", lambda: next(footprint))
+    infra = MemoryInfra()
+    allocator = iter([200_000_000, 800_000_000, 900_000_000])
+    infra.register("allocator", lambda _: AllocatorDump("allocator", next(allocator)))
+    infra.register("encoder", lambda _: AllocatorDump("encoder", 100_000_000, included_in="allocator"))
+    old = infra.dump()
+    infra.register("later", lambda _: AllocatorDump("later", 50_000_000))
+    current = infra.dump()
+    without_footprint = infra.dump()
+    gap = infra.diff(old, current)
+    assert old.attributed_bytes == 200_000_000
+    assert gap.process_basis == "physical_footprint"
+    assert gap.process_growth_bytes == 1_000_000_000
+    assert gap.growth_by_component == {"allocator": 600_000_000, "encoder": 0}
+    assert gap.unavailable_components == ("later",)
+    assert infra.diff(current, without_footprint).process_growth_bytes == 0
 
 
 # ── field trials ──────────────────────────────────────────────────────

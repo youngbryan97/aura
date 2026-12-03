@@ -39,7 +39,7 @@ class _Engine:
 def test_the_encoder_is_attributed_by_its_parameters_exactly(monkeypatch) -> None:
     model = torch.nn.Linear(256, 128)
     monkeypatch.setattr(
-        ServiceContainer, "get", classmethod(lambda cls, name, default=None: _Engine(model) if name == "vector_memory_engine" else default)
+        ServiceContainer, "peek", classmethod(lambda cls, name, default=None: _Engine(model) if name == "vector_memory_engine" else default)
     )
     dump = get_memory_infra().dump()
     claimed = dump.dumps["memory.embedding_model"]
@@ -50,7 +50,7 @@ def test_the_encoder_is_attributed_by_its_parameters_exactly(monkeypatch) -> Non
 
 
 def test_no_encoder_is_zero_and_says_so(monkeypatch) -> None:
-    monkeypatch.setattr(ServiceContainer, "get", classmethod(lambda cls, name, default=None: default))
+    monkeypatch.setattr(ServiceContainer, "peek", classmethod(lambda cls, name, default=None: default))
     claimed = get_memory_infra().dump().dumps["memory.embedding_model"]
     assert claimed.size_bytes == 0
     assert claimed.detail == {"loaded": False}

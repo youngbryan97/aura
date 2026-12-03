@@ -472,6 +472,17 @@ class MemoryGovernor:
             parts[-1][2],
             ", ".join(f"{name or 'pid ' + str(pid)} {mb:.0f} MB" for mb, pid, name in held) or "none",
         )
+        if parts[-1][1] > began[1]:
+            from core.runtime.memory_infra import DetailLevel, get_memory_infra
+
+            infra = get_memory_infra()
+            infra.dump(DetailLevel.LIGHT)
+            report = infra.leak_report(window_s=parts[-1][0] - began[0])
+            if report.get("available"):
+                logger.info(
+                    "Runaway main process attribution (%s, %.0fs): %s",
+                    report["process_basis"], report["elapsed_s"], report["narrative"],
+                )
 
     async def start(self):
         """Start the governor loop."""

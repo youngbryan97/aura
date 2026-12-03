@@ -107,7 +107,7 @@ def _load_libproc() -> Any | None:
     return _LIBPROC
 
 
-def darwin_phys_footprint_bytes(pid: int) -> int:
+def darwin_phys_footprint_bytes(pid: int, *, fallback_to_resident: bool = True) -> int:
     """Return current Darwin physical footprint, or zero when unavailable."""
 
     global _LIBPROC_UNAVAILABLE
@@ -123,7 +123,9 @@ def darwin_phys_footprint_bytes(pid: int) -> int:
             _RUSAGE_INFO_V4,
             ctypes.byref(info),
         )
-        return 0 if rc != 0 else current_darwin_footprint_bytes(info)
+        if rc != 0:
+            return 0
+        return current_darwin_footprint_bytes(info) if fallback_to_resident else int(info.ri_phys_footprint)
     except (
         AttributeError,
         OSError,

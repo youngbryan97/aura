@@ -9,6 +9,8 @@ exact.
 
 from __future__ import annotations
 
+import sys
+
 from core.runtime.memory_infra import AllocatorDump, DetailLevel, register_provider
 
 __all__ = ["install_runtime_providers"]
@@ -129,7 +131,7 @@ def install_runtime_providers() -> list[str]:
         """
         from core.container import ServiceContainer
 
-        engine = ServiceContainer.get("vector_memory_engine", default=None)
+        engine = ServiceContainer.peek("vector_memory_engine", default=None)
         model = getattr(engine, "_model", None)
         if model is None or not callable(getattr(model, "parameters", None)):
             return AllocatorDump(
@@ -140,12 +142,11 @@ def install_runtime_providers() -> list[str]:
             )
         total = 0
         tensors = 0
-        device = ""
+        devices: set[str] = set()
         for parameter in model.parameters():
             total += int(parameter.numel()) * int(parameter.element_size())
             tensors += 1
-            if not device:
-                device = str(getattr(parameter, "device", "") or "")
+            devices.add(str(getattr(parameter, "device", "") or ""))
         return AllocatorDump(
             name="memory.embedding_model",
             size_bytes=total,
@@ -153,17 +154,17 @@ def install_runtime_providers() -> list[str]:
             detail={
                 "loaded": True,
                 "model": str(getattr(engine, "PREFERRED_MODEL", "") or ""),
-                "device": device,
+                "device": ", ".join(sorted(devices)),
             },
+            included_in="torch.device_memory" if devices and all(dev.split(":", 1)[0] == "mps" for dev in devices) else "",
         )
 
     def torch_device_memory(_level: DetailLevel) -> AllocatorDump:
         """What torch holds on the GPU beyond the parameters: activations,
         the allocator's cache. Exact, from the allocator; zero when torch is
         not loaded here, which is a fact and not a failure."""
-        try:
-            import torch
-        except ImportError:
+        torch = sys.modules.get("torch")
+        if torch is None:
             return AllocatorDump(name="torch.device_memory", size_bytes=0, detail={"loaded": False})
         mps = getattr(torch, "mps", None)
         if mps is None or not torch.backends.mps.is_available():
@@ -180,9 +181,8 @@ def install_runtime_providers() -> list[str]:
         """MLX arrays held in THIS process. The resident cortex lives in the
         worker and is not here; anything that is — a reflex model, a probe —
         is exact from MLX's own accounting."""
-        try:
-            import mlx.core as mx
-        except ImportError:
+        mx = sys.modules.get("mlx.core")
+        if mx is None:
             return AllocatorDump(name="mlx.device_memory", size_bytes=0, detail={"loaded": False})
         active = int(mx.get_active_memory())
         cache = int(mx.get_cache_memory())
