@@ -49,6 +49,65 @@ class PropositionEvidence:
         return asdict(self)
 
 
+def reports_effect_absent(text: str, effect: str) -> PropositionEvidence | None:
+    """Prove a scoped denial of the effect described by a transitive event.
+
+    The event fixes the affected entity and predicate. A completed assertion
+    about that entity whose relation cannot be equated to the expected event
+    leaves the report unresolved. This matters when a reply denies one effect
+    and then describes a possible way it did occur.
+    """
+    from core.language.english_grammar import parse
+
+    contract = parse(effect)
+    response = parse(text)
+    if contract is None or response is None:
+        return None
+    sentences = list(contract.sents)
+    if len(sentences) != 1:
+        return None
+    expected = sentences[0].root
+    target = next((child for child in expected.children if child.dep_ == "dobj"), None)
+    if expected.pos_ != "VERB" or target is None:
+        return None
+    denial = None
+    for predicate in response:
+        if predicate.pos_ != "VERB" or predicate.dep_ not in {"ROOT", "conj"}:
+            continue
+        head = predicate
+        while head.dep_ == "conj":
+            head = head.head
+        if head.dep_ != "ROOT":
+            continue
+        children = tuple(predicate.children)
+        auxiliaries = tuple(child for child in children if child.pos_ == "AUX")
+        if any(aux.tag_ == "MD" for aux in auxiliaries):
+            continue
+        if not any("Past" in token.morph.get("Tense") for token in (predicate, *auxiliaries)):
+            continue
+        negative = any(token.dep_ == "neg" or (token.dep_ == "advmod" and "Neg" in token.morph.get("Polarity"))
+                       for token in children)
+        affected = next((child for child in children if child.dep_ in {"dobj", "nsubjpass"}), None)
+        same_action = predicate.lemma_ == expected.lemma_
+        if affected is None:
+            if same_action and not negative:
+                return None
+            continue
+        names_target = affected.lemma_.casefold() == target.lemma_.casefold()
+        could_refer = affected.pos_ == "PRON" and "3" in affected.morph.get("Person")
+        if not (names_target or could_refer):
+            continue
+        # The shared parser does not supply a Polarity feature for English's
+        # negative determiner. Its scope is the affected noun phrase.
+        negative |= any(token.dep_ == "det" and token.lemma_ == "no" for token in affected.children)
+        if not negative:
+            return None
+        if names_target and same_action and not predicate.sent.text.rstrip().endswith("?"):
+            denial = PropositionEvidence("effect_absent", predicate.sent.text, affected.text, predicate.lemma_,
+                                         target.lemma_)
+    return denial
+
+
 def _normalize(text: str) -> str:
     value = unicodedata.normalize("NFKC", str(text or "")).casefold()
     value = value.replace("’", "'").replace("`", "'")
