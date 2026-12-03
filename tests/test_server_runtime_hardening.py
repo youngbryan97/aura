@@ -3516,7 +3516,7 @@ async def test_managed_process_health_monitor_uses_supervised_nonblocking_loop()
 
 @pytest.mark.asyncio
 async def test_memory_governor_skips_repeated_prune_on_stable_high_rss(monkeypatch):
-    from core.resilience.memory_governor import MemoryGovernor
+    from core.resilience.memory_governor import MemoryGovernor, ProcessMemorySample
 
     governor = MemoryGovernor(SimpleNamespace())
     current_rss_mb = governor.threshold_prune + 256.0
@@ -3524,15 +3524,9 @@ async def test_memory_governor_skips_repeated_prune_on_stable_high_rss(monkeypat
     governor._last_prune_rss_mb = current_rss_mb
     governor._prune_memory = _AsyncCallRecorder()
 
-    monkeypatch.setattr(
-        governor,
-        "_proc",
-        SimpleNamespace(memory_info=lambda: SimpleNamespace(rss=current_rss_mb * 1024 * 1024)),
-    )
-    monkeypatch.setattr(
-        "core.resilience.memory_governor.psutil.virtual_memory",
-        lambda: SimpleNamespace(percent=50.0),
-    )
+    monkeypatch.setattr(governor, "_sample_rss_sync",
+                        lambda: ProcessMemorySample(current_rss_mb, 0.0, current_rss_mb))
+    monkeypatch.setattr(governor, "_system_pressure_percent", lambda: 50.0)
 
     await governor._enforce_policy()
 
@@ -3541,7 +3535,7 @@ async def test_memory_governor_skips_repeated_prune_on_stable_high_rss(monkeypat
 
 @pytest.mark.asyncio
 async def test_memory_governor_prunes_when_rss_growth_crosses_hysteresis(monkeypatch):
-    from core.resilience.memory_governor import MemoryGovernor
+    from core.resilience.memory_governor import MemoryGovernor, ProcessMemorySample
 
     governor = MemoryGovernor(SimpleNamespace())
     current_rss_mb = governor.threshold_prune + governor.prune_hysteresis_mb + 256.0
@@ -3549,24 +3543,9 @@ async def test_memory_governor_prunes_when_rss_growth_crosses_hysteresis(monkeyp
     governor._last_prune_rss_mb = governor.threshold_prune
     governor._prune_memory = _AsyncCallRecorder()
 
-    # The governor samples through memory_monitor.process_memory_bytes
-    # (RSS vs phys_footprint max) since ea2cfba9, not _proc.memory_info.
-    monkeypatch.setattr(
-        governor,
-        "_proc",
-        SimpleNamespace(
-            pid=4242,
-            memory_info=lambda: SimpleNamespace(rss=current_rss_mb * 1024 * 1024),
-        ),
-    )
-    monkeypatch.setattr(
-        "core.resilience.memory_governor.process_memory_bytes",
-        lambda pid: current_rss_mb * 1024 * 1024,
-    )
-    monkeypatch.setattr(
-        "core.resilience.memory_governor.psutil.virtual_memory",
-        lambda: SimpleNamespace(percent=50.0),
-    )
+    monkeypatch.setattr(governor, "_sample_rss_sync",
+                        lambda: ProcessMemorySample(current_rss_mb, 0.0, current_rss_mb))
+    monkeypatch.setattr(governor, "_system_pressure_percent", lambda: 50.0)
 
     await governor._enforce_policy()
 

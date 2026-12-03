@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.resilience.memory_governor import MemoryGovernor
+from core.resilience.memory_governor import MemoryGovernor, ProcessMemorySample
 
 
 class _Process:
@@ -62,23 +62,89 @@ def test_registered_spawn_main_worker_is_counted_exactly_once(monkeypatch):
     assert [process.info["pid"] for process in managed] == [111]
 
 
-def test_canonical_process_tree_includes_root_exactly_once(monkeypatch):
+def test_process_tree_reports_missing_members_and_keeps_its_measured_lower_bound(monkeypatch):
+    from core.resilience import memory_governor
+
     governor = MemoryGovernor(SimpleNamespace())
-    governor._proc = SimpleNamespace(pid=42)
-    monkeypatch.setattr(
-        "core.resilience.memory_governor.process_memory_bytes",
-        lambda _pid: 2 * 1024**3,
-    )
-    monkeypatch.setattr(
-        "core.resilience.memory_governor.get_memory_pressure_snapshot",
-        lambda force_refresh=True: SimpleNamespace(process_rss_gb=22.0),
-    )
+    children = [_Process(42), _Process(1), _Process(1), _Process(2)]
+    governor._proc = SimpleNamespace(pid=42, children=lambda recursive: children)
+    calls = []
+    readings = {42: 2, 1: 11, 2: 9}
 
-    core_mb, runtime_mb = governor._sample_rss_sync()
+    def measure(pid):
+        calls.append(pid)
+        if pid not in readings:
+            raise PermissionError("process sampling denied")
+        return readings[pid] * 1024**3
 
-    assert core_mb == 2048.0
-    assert runtime_mb == 20 * 1024.0
-    assert core_mb + runtime_mb == 22 * 1024.0
+    monkeypatch.setattr(memory_governor, "process_memory_bytes", measure)
+    sample = governor._sample_rss_sync()
+    assert calls == [42, 1, 2]
+    assert sample == ProcessMemorySample(2048.0, 20 * 1024.0, 22 * 1024.0)
+    assert sample.complete
+
+    del readings[2]
+    partial = governor._sample_rss_sync()
+    assert not partial.complete
+    assert partial == ProcessMemorySample(2048.0, None, 13 * 1024.0)
+
+
+def test_unavailable_process_inventory_preserves_last_observed_worker_set(monkeypatch):
+    from core.resilience import memory_governor
+
+    governor = MemoryGovernor(SimpleNamespace())
+    worker = _Process(1)
+    inventory = [worker]
+
+    def children(recursive):
+        if inventory is None:
+            raise PermissionError("process inventory denied")
+        return inventory
+
+    governor._proc = SimpleNamespace(pid=42, children=children)
+    governor._worker_pids_in_the_tree = lambda children: frozenset(p.pid for p in children)
+    monkeypatch.setattr(memory_governor, "process_memory_bytes", lambda pid: 2**30)
+    assert governor._sample_rss_sync().complete
+    assert governor._sampled_worker_pids == {worker.pid}
+
+    inventory = None
+    assert not governor._sample_rss_sync().complete
+    assert governor._sampled_worker_pids == {worker.pid}
+
+    inventory = []
+    assert governor._sample_rss_sync().complete
+    assert governor._sampled_worker_pids == set()
+
+
+@pytest.mark.asyncio
+async def test_missing_sensors_cannot_create_pressure_or_a_trend_but_lower_bound_can(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from core.resilience import memory_governor
+
+    governor = MemoryGovernor(SimpleNamespace())
+    governor._model_lifecycle_snapshot = lambda: {"state": "steady", "allocation_identity": ()}
+    governor._sample_rss_sync = lambda: ProcessMemorySample(None, None, 0.0)
+    governor._shed_idle_worker_owner = AsyncMock(return_value=False)
+    governor._critical_cleanup = AsyncMock()
+    unavailable = SimpleNamespace(available=False)
+    monkeypatch.setattr(memory_governor, "get_resource_observer",
+                        lambda: SimpleNamespace(memory=lambda **_: unavailable))
+    await governor._enforce_policy()
+
+    assert governor._last_policy_sample["system_percent"] is None
+    assert governor._last_policy_sample["managed_rss_mb"] is None
+    assert governor._last_policy_sample["runaway"]["state"] == "unknown"
+    assert governor._runaway.assess().samples == 0
+    governor._critical_cleanup.assert_not_awaited()
+
+    measured = governor.threshold_critical + 1.0
+    governor._sample_rss_sync = lambda: ProcessMemorySample(measured, None, measured)
+    governor._last_critical_action_time = -governor.critical_cooldown_s
+    await governor._enforce_policy()
+    assert governor._last_policy_sample["managed_rss_lower_bound_mb"] == measured
+    assert governor._last_policy_sample["runaway"]["state"] == "unknown"
+    governor._critical_cleanup.assert_awaited_once()
 
 
 def test_model_lifecycle_resets_and_settles_before_new_trend_epoch(monkeypatch):
@@ -113,7 +179,8 @@ def test_model_lifecycle_resets_and_settles_before_new_trend_epoch(monkeypatch):
 @pytest.mark.asyncio
 async def test_absolute_critical_cleanup_remains_active_during_model_load(monkeypatch):
     governor = MemoryGovernor(SimpleNamespace())
-    governor._sample_rss_sync = lambda: (1000.0, governor.threshold_critical + 1.0)
+    measured = governor.threshold_critical + 1.0
+    governor._sample_rss_sync = lambda: ProcessMemorySample(1000.0, measured - 1000.0, measured)
     governor._model_lifecycle_snapshot = lambda: {
         "state": "model_loading",
         "allocation_identity": (("/models/32b", 111, "warming", False),),
@@ -125,10 +192,7 @@ async def test_absolute_critical_cleanup_remains_active_during_model_load(monkey
         calls.append(reason)
 
     governor._critical_cleanup = _cleanup
-    monkeypatch.setattr(
-        "core.utils.memory_monitor.AppleSiliconMemoryMonitor._get_pressure_sysctl",
-        lambda _self: 50.0,
-    )
+    governor._system_pressure_percent = lambda: 50.0
 
     await governor._enforce_policy()
 
@@ -164,7 +228,8 @@ async def test_critical_pressure_uses_idle_ownership_and_rechecks_after_release(
     gate = SimpleNamespace(_mlx_client=primary, _fallback_ladder_paths=lambda: frozenset({"fallback"}))
     monkeypatch.setattr(memory_governor, "resolve_inference_gate", lambda **_: gate)
     governor = MemoryGovernor(SimpleNamespace())
-    governor._sample_rss_sync = lambda: (1000.0, governor.threshold_critical + 1.0)
+    measured = governor.threshold_critical + 1.0
+    governor._sample_rss_sync = lambda: ProcessMemorySample(1000.0, measured - 1000.0, measured)
     governor._system_pressure_percent = lambda: 88.0
     governor._last_critical_action_time = -governor.critical_cooldown_s
     governor._her_own_model_pids = lambda: {10}

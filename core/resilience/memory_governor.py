@@ -1,19 +1,22 @@
 import asyncio
 import gc
 import logging
+import math
 import os
 import sqlite3
 import sys
 import time
 from collections import deque
+from dataclasses import dataclass
 from typing import Any
 
 from core.resilience.runaway_budget import RunawayPolicy, RunawayVerdict, get_runaway_budget
 from core.runtime import resource_psutil as psutil
 from core.runtime.errors import record_degradation
+from core.runtime.resource_observation import get_resource_observer
 from core.runtime.service_access import resolve_inference_gate
 from core.utils.exceptions import capture_and_log
-from core.utils.memory_monitor import get_memory_pressure_snapshot, process_memory_bytes
+from core.utils.memory_monitor import process_memory_bytes
 from core.utils.task_tracker import get_task_tracker
 
 logger = logging.getLogger("Aura.Resilience.MemoryGovernor")
@@ -61,6 +64,17 @@ def _env_float(name: str, default: float) -> float:
         return float(os.environ.get(name, str(default)) or default)
     except (TypeError, ValueError, OverflowError):
         return float(default)
+
+
+@dataclass(frozen=True, slots=True)
+class ProcessMemorySample:
+    core_mb: float | None
+    children_mb: float | None
+    measured_lower_bound_mb: float
+
+    @property
+    def complete(self) -> bool:
+        return self.core_mb is not None and self.children_mb is not None
 
 
 class MemoryGovernor:
@@ -124,6 +138,7 @@ class MemoryGovernor:
             0.0, _env_float("AURA_RUNAWAY_MODEL_SETTLING_S", 180.0)
         )
         self._trend_provisional = True
+        self._trend_has_gap = False
 
         # Watches the RSS *trend* and whether our own cleanup is achieving
         # anything. The thresholds above answer "how bad is it now"; this
@@ -245,21 +260,24 @@ class MemoryGovernor:
         return pids
 
     @staticmethod
-    def _system_pressure_percent() -> float:
+    def _system_pressure_percent() -> float | None:
         try:
-            from core.utils.memory_monitor import AppleSiliconMemoryMonitor
+            reading = get_resource_observer().memory(include_process_tree=False)
+            if (reading.available and reading.provenance.host_observed and reading.total_bytes > 0
+                    and math.isfinite(reading.percent) and 0 <= reading.percent <= 100):
+                return reading.percent
+        except _RSS_SAMPLE_ERRORS as exc:
+            logger.debug("System memory observation unavailable: %s", type(exc).__name__)
+        return None
 
-            return float(AppleSiliconMemoryMonitor()._get_pressure_sysctl())
-        except (ImportError, AttributeError, RuntimeError):
-            return float(psutil.virtual_memory().percent)
-
-    async def _still_critical(self) -> tuple[bool, float, float]:
+    async def _still_critical(self) -> tuple[bool, float | None, float]:
         """Read pressure again after an observed worker shutdown."""
         await asyncio.sleep(2.0)
-        rss_mb, runtime_rss_mb = await asyncio.to_thread(self._sample_rss_sync)
+        sample = await asyncio.to_thread(self._sample_rss_sync)
         sys_percent = await asyncio.to_thread(self._system_pressure_percent)
-        managed = rss_mb + runtime_rss_mb
-        return (sys_percent > 98.0 or managed > self.threshold_critical), sys_percent, managed
+        measured = sample.measured_lower_bound_mb
+        return (sys_percent is not None and sys_percent > 98 or measured > self.threshold_critical,
+                sys_percent, measured)
 
     async def _shed_idle_worker_owner(self) -> bool:
         """Reclaim one optional worker under its own idle-only lease."""
@@ -322,16 +340,24 @@ class MemoryGovernor:
             except _RSS_SAMPLE_ERRORS:
                 continue
 
-    def _worker_pids_in_the_tree(self) -> frozenset[int]:
+    def _worker_pids_in_the_tree(self, children=None) -> frozenset[int]:
         """Her model workers in her process tree, by pid: those her registry holds or that run her worker's file, and
         every child started by multiprocessing's spawn, which is how her model workers start. Her brainstem's worker
         is the last of those alone: its command line is "spawn_main(...)" and her registry does not hold it (LIVE 27
         November 2026, 19:5x, its 13 GB load called a runaway again)."""
-        pids = {int(proc.info.get("pid") or 0) for proc in self._iter_managed_runtime_processes()}
-        for proc in self._proc.children(recursive=True):
+        if children is None:
+            children = self._proc.children(recursive=True)
+        registered = self._registered_mlx_worker_pids()
+        pids = set()
+        for proc in children:
             try:
-                if "spawn_main" in " ".join(proc.cmdline() or []):
-                    pids.add(int(proc.pid))
+                pid = int(proc.pid)
+                if pid in registered:
+                    pids.add(pid)
+                    continue
+                command = " ".join(proc.cmdline() or [])
+                if "spawn_main" in command or "mlx_worker.py" in command:
+                    pids.add(pid)
             except _RSS_SAMPLE_ERRORS:
                 continue
         return frozenset(pid for pid in pids if pid > 0)
@@ -585,40 +611,50 @@ class MemoryGovernor:
                     )
                 await asyncio.sleep(10)
 
-    def _sample_rss_sync(self) -> tuple[float, float]:
-        """Sample the canonical process tree exactly once, off the event loop."""
+    def _sample_rss_sync(self) -> ProcessMemorySample:
+        """Read each member of one process tree. Missing members remain missing."""
+        core_mb = None
+        root_pid = self._proc.pid
         try:
-            rss_mb = process_memory_bytes(self._proc.pid) / (1024 * 1024)
+            observed = process_memory_bytes(root_pid)
+            if observed > 0:
+                core_mb = observed / 2**20
         except _RSS_SAMPLE_ERRORS as exc:
-            self._record_degradation(
-                exc,
-                severity="warning",
-                action="continued memory policy with zero core RSS after process sample failed",
-            )
-            rss_mb = 0.0
+            logger.debug("Core memory observation unavailable: %s", type(exc).__name__)
+
+        children_mb = 0.0
+        complete = True
+        seen = {root_pid}
         try:
-            snapshot = get_memory_pressure_snapshot(force_refresh=True)
-            process_tree_mb = max(
-                rss_mb,
-                float(snapshot.process_rss_gb) * 1024.0,
-            )
+            children = tuple(self._proc.children(recursive=True))
         except _RSS_SAMPLE_ERRORS as exc:
-            self._record_degradation(
-                exc,
-                severity="warning",
-                action="continued memory policy with core-only RSS after canonical tree sample failed",
-            )
-            process_tree_mb = rss_mb
-        # Which workers that tree holds, read here off the loop. LIVE 27 November 2026 her brainstem's worker, started
-        # by a client her registry does not hold, loaded 12.9 GB with no lifecycle boundary here, and its load was
-        # called a runaway: a CRITICAL incident, 16 times that day.
-        try:
-            self._sampled_worker_pids = self._worker_pids_in_the_tree()
-        except _RSS_SAMPLE_ERRORS as exc:
-            logger.debug("Memory Governor: could not read which workers the tree holds: %s", exc)
-        # The canonical tree already includes the root. Runtime is the residual,
-        # not another tree total to add on top of it.
-        return rss_mb, max(0.0, process_tree_mb - rss_mb)
+            logger.debug("Child process inventory unavailable: %s", type(exc).__name__)
+            children = ()
+            complete = False
+        else:
+            try:
+                self._sampled_worker_pids = self._worker_pids_in_the_tree(children)
+            except _RSS_SAMPLE_ERRORS as exc:
+                logger.debug("Worker inventory unavailable: %s", type(exc).__name__)
+
+        for child in children:
+            if child.pid in seen:
+                continue
+            seen.add(child.pid)
+            try:
+                child_bytes = process_memory_bytes(child.pid)
+                if child_bytes <= 0:
+                    complete = False
+                else:
+                    children_mb += child_bytes / 2**20
+            except psutil.NoSuchProcess:
+                # The process exited during the walk, so it has no resident pages.
+                continue
+            except _RSS_SAMPLE_ERRORS as exc:
+                complete = False
+                logger.debug("Child memory observation unavailable: %s", type(exc).__name__)
+
+        return ProcessMemorySample(core_mb, children_mb if complete else None, (core_mb or 0.) + children_mb)
 
     async def _enforce_policy(self):
         """Serialize asynchronous callers through one pressure decision and effect."""
@@ -630,21 +666,16 @@ class MemoryGovernor:
         # 1. Check Process Memory (sampled off-loop: child-tree RSS walks
         # hit the disk/kernel hard during swap pressure and must never
         # block the event loop).
-        rss_mb, runtime_rss_mb = await asyncio.to_thread(self._sample_rss_sync)
-        managed_rss_mb = rss_mb + runtime_rss_mb
-        logger.debug(
-            "Managed RSS: core=%.2f MB runtime=%.2f MB total=%.2f MB",
-            rss_mb,
-            runtime_rss_mb,
-            managed_rss_mb,
-        )
-
+        sample = await asyncio.to_thread(self._sample_rss_sync)
+        rss_mb, runtime_rss_mb = sample.core_mb, sample.children_mb
+        measured_mb = sample.measured_lower_bound_mb
         sys_percent = await asyncio.to_thread(self._system_pressure_percent)
         self._last_policy_sample = {
             "core_rss_mb": rss_mb,
             "runtime_rss_mb": runtime_rss_mb,
-            "managed_rss_mb": managed_rss_mb,
-            "system_percent": float(sys_percent),
+            "managed_rss_mb": measured_mb if sample.complete else None,
+            "managed_rss_lower_bound_mb": measured_mb,
+            "system_percent": sys_percent,
             "sampled_at": time.time(),
         }
 
@@ -659,7 +690,11 @@ class MemoryGovernor:
         # just prunes again forever, emitting a receipt each time saying it
         # handled things. This is what turns "the mitigation is not working"
         # into an actual hard failure instead of a nicer log line.
-        if trend_provisional:
+        if not sample.complete:
+            self._trend_has_gap = True
+            runaway_status = self._runaway.assess().to_dict()
+            runaway_status.update(state="unknown", reason="complete process-tree memory observation unavailable")
+        elif trend_provisional:
             verdict = self._runaway.assess()
             runaway_status = verdict.to_dict()
             runaway_status.update(
@@ -669,71 +704,65 @@ class MemoryGovernor:
                 }
             )
         else:
+            if self._trend_has_gap:
+                self._reset_trend()
+                self._trend_has_gap = False
+            assert rss_mb is not None and runtime_rss_mb is not None
             verdict = await self._observe_trend(rss_mb, runtime_rss_mb)
             runaway_status = verdict.to_dict()
         self._last_policy_sample["runaway"] = runaway_status
 
-        if sys_percent > 98.0 or managed_rss_mb > self.threshold_critical:
-            # The managed-RSS condition must live at this level: the old
-            # structure only reached the critical cleanup when system-wide
-            # RAM crossed 98%, which macOS memory compression can prevent
-            # even while this process tree balloons toward host freeze.
-            logger.critical(
-                "CRITICAL MEMORY: system %.1f%%, managed RSS %.0fMB "
-                "(threshold %.0fMB). Checking for idle MLX runtime workers.",
-                sys_percent,
-                managed_rss_mb,
-                float(self.threshold_critical),
-            )
+        pressure = sys_percent if sys_percent is not None else -math.inf
+        if pressure > 98.0 or measured_mb > self.threshold_critical:
+            logger.critical("Critical memory observed (host percent %s, process tree at least %.0f MB).",
+                            sys_percent, measured_mb)
 
             if (now - self._last_critical_action_time) >= self.critical_cooldown_s:
                 self._last_critical_action_time = now
                 if await self._shed_idle_worker_owner():
                     self._remember_cleanup_event("idle_worker_release", "ok", "one worker stopped")
-                    critical, sys_percent, managed_rss_mb = await self._still_critical()
+                    critical, sys_percent, measured_mb = await self._still_critical()
                     if not critical:
                         return
                 logger.critical(
-                    "EMERGENCY: memory remains critical (system %.1f%%, managed %.0fMB). Triggering FULL cleanup.",
+                    "Emergency memory cleanup (host percent %s, process tree at least %.0f MB).",
                     sys_percent,
-                    managed_rss_mb,
+                    measured_mb,
                 )
                 await self._critical_cleanup()
             else:
                 logger.debug("Memory Governor: critical cleanup cooldown active.")
-        elif sys_percent >= 88.0 or managed_rss_mb > self.threshold_unload:
+        elif pressure >= 88.0 or measured_mb > self.threshold_unload:
             should_unload = (
-                sys_percent >= 88.0
-                or managed_rss_mb >= (self._last_unload_rss_mb + self.unload_hysteresis_mb)
+                pressure >= 88.0
+                or measured_mb >= (self._last_unload_rss_mb + self.unload_hysteresis_mb)
                 or self._last_unload_rss_mb == 0.0
             )
             if (now - self._last_unload_action_time) >= self.unload_cooldown_s and should_unload:
                 logger.warning(
-                    "High Memory: total managed runtime %.2f MB (core %.2f + runtime %.2f). Unloading idle local models.",
-                    managed_rss_mb,
-                    rss_mb,
-                    runtime_rss_mb,
+                    "High memory: process tree at least %.2f MB. Reclaiming optional model resources.",
+                    measured_mb,
                 )
                 await self._unload_models(protect_chat=True)
                 self._last_unload_action_time = now
-                self._last_unload_rss_mb = managed_rss_mb
+                self._last_unload_rss_mb = measured_mb
             else:
                 logger.debug("Memory Governor: unload skipped (cooldown or stable baseline).")
-        elif sys_percent >= 84.0 or managed_rss_mb > self.threshold_prune:
+        elif pressure >= 84.0 or measured_mb > self.threshold_prune:
             should_prune = (
-                sys_percent >= 84.0
-                or managed_rss_mb >= (self._last_prune_rss_mb + self.prune_hysteresis_mb)
+                pressure >= 84.0
+                or measured_mb >= (self._last_prune_rss_mb + self.prune_hysteresis_mb)
                 or self._last_prune_rss_mb == 0.0
             )
             if (now - self._last_prune_action_time) >= self.prune_cooldown_s and should_prune:
                 logger.info(
-                    "Low Salience Pruning Triggered: managed total %.2f MB (system %.1f%%)",
-                    managed_rss_mb,
+                    "Memory pruning triggered (host percent %s, process tree at least %.0f MB).",
                     sys_percent,
+                    measured_mb,
                 )
                 await self._prune_memory()
                 self._last_prune_action_time = now
-                self._last_prune_rss_mb = managed_rss_mb
+                self._last_prune_rss_mb = measured_mb
             else:
                 logger.debug("Memory Governor: prune skipped (cooldown or stable baseline).")
 
