@@ -9634,7 +9634,8 @@ needs her 27B free (her app down, or her app's own influence trials).
     contract. It retains the nearest alternative within or across operations and distinguishes an inactive field
     from an unresolved field. File, calendar and instrument controls supplied grounded evidence to exercise it.
     File and HTTP input schemas declare which arguments each operation uses. The offline binder reads those
-    declarations. The file skill checks the same required inputs before opening any path.
+    declarations. The serving schemas check required inputs and reject arguments for a different operation before
+    opening a path or resolving a host.
     The option solver checks grounded requirements, prohibitions and preservation against the procedure forecast.
     It distinguishes an explicitly absent outcome from an unknown effect, so a transfer that removes the original
     and a copy that preserves it can satisfy different contracts.

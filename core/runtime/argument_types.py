@@ -11,7 +11,10 @@ from dataclasses import dataclass
 from enum import Enum
 from functools import lru_cache
 from types import MappingProxyType
-from typing import Annotated, Literal, get_args, get_origin
+from typing import Annotated, Literal, Self, get_args, get_origin
+
+from pydantic import BaseModel
+from pydantic_core import PydanticCustomError
 
 
 class ArgumentType(Enum):
@@ -92,3 +95,27 @@ def operation_argument_contracts(form: type, selector: str) -> Mapping[str, Opti
         return OptionArguments(frozenset(required), frozenset(inactive), frozenset(optional))
 
     return MappingProxyType({operation: roles(operation) for operation in operations})
+
+
+class OperationInput(BaseModel):
+    """Validate an instance against the operation contract used by the binder."""
+
+    def validate_operation(self, selector: str) -> Self:
+        operation = getattr(self, selector)
+        contract = operation_argument_contracts(type(self), selector).get(operation)
+        if contract is None:
+            raise ValueError(f"Unknown {selector}")
+        missing = sorted(name for name in contract.required if getattr(self, name) is None)
+        inactive = sorted(name for name in contract.inactive if name in self.model_fields_set
+                          and getattr(self, name) is not None)
+        if missing:
+            raise PydanticCustomError(
+                "operation_arguments_missing", "Missing {names} for {operation} {selector}",
+                {"names": ", ".join(map(repr, missing)), "operation": operation, "selector": selector},
+            )
+        if inactive:
+            raise PydanticCustomError(
+                "operation_arguments_inactive", "{operation} {selector} does not take {names}",
+                {"names": ", ".join(map(repr, inactive)), "operation": operation, "selector": selector},
+            )
+        return self

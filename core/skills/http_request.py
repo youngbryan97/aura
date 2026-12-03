@@ -28,9 +28,9 @@ import socket
 from typing import Annotated, Any, Literal
 from urllib.parse import urlencode, urlparse, urlsplit, urlunsplit
 
-from pydantic import BaseModel, Field
+from pydantic import Field, ValidationError, model_validator
 
-from core.runtime.argument_types import OperationField, WebAddress
+from core.runtime.argument_types import OperationField, OperationInput, WebAddress
 from core.runtime.errors import record_degradation
 from core.runtime.public_http_transport import request_public_http
 from core.skills.base_skill import BaseSkill
@@ -53,7 +53,7 @@ MAX_TIMEOUT_SECONDS = 45.0
 _METADATA_HOSTS = frozenset({"169.254.169.254", "metadata.google.internal", "metadata.goog"})
 
 
-class HttpRequestInput(BaseModel):
+class HttpRequestInput(OperationInput):
     url: WebAddress = Field(..., description="Absolute http:// or https:// URL to request.")
     method: Literal["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"] = Field(
         "GET", description="HTTP method. GET and HEAD only read; the rest change server state.",
@@ -77,6 +77,10 @@ class HttpRequestInput(BaseModel):
     timeout_seconds: float | None = Field(
         None, description=f"Seconds to wait, up to {MAX_TIMEOUT_SECONDS}."
     )
+
+    @model_validator(mode="after")
+    def _requirements_for_operation(self) -> HttpRequestInput:
+        return self.validate_operation("method")
 
 
 def _resolved_addresses(host: str) -> list[str]:
@@ -170,6 +174,8 @@ class HttpRequestSkill(BaseSkill):
         if isinstance(params, dict):
             try:
                 params = HttpRequestInput(**params)
+            except ValidationError as exc:
+                return {"ok": False, "error": "; ".join(error["msg"] for error in exc.errors(include_input=False))}
             except (TypeError, ValueError) as exc:
                 record_degradation("http_request", exc, severity="debug")
                 return {"ok": False, "error": f"Invalid input: {exc}"}

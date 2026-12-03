@@ -6,12 +6,11 @@ import tempfile
 from pathlib import Path
 from typing import Annotated, Any, Dict, Literal, Optional
 
-from pydantic import BaseModel, Field, ValidationError, model_validator
-from pydantic_core import PydanticCustomError
+from pydantic import Field, ValidationError, model_validator
 
 from core.governance.action_domain import ActionDomain
 from core.runtime.action_executor import ActionExecutor
-from core.runtime.argument_types import ArgumentType, FilesystemPath, OperationField, operation_argument_contracts
+from core.runtime.argument_types import ArgumentType, FilesystemPath, OperationField, OperationInput
 from core.runtime.errors import record_degradation
 from core.skills.base_skill import BaseSkill
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
@@ -30,7 +29,7 @@ _RANGE_ACTIONS = frozenset({"read", "patch"})
 _PATCH = frozenset({"patch"})
 
 
-class FileOpInput(BaseModel):
+class FileOpInput(OperationInput):
     # An unenumerated required string makes the caller guess. These nine were
     # named only inside a description, so the generated tool schema carried
     # `type: string, enum: None` and the model had to invent an action name.
@@ -61,16 +60,7 @@ class FileOpInput(BaseModel):
 
     @model_validator(mode="after")
     def _requirements_for_operation(self) -> "FileOpInput":
-        contract = operation_argument_contracts(type(self), "action").get(self.action)
-        if contract is None:
-            raise ValueError("Unknown file operation")
-        missing = sorted(name for name in contract.required if getattr(self, name) is None)
-        if missing:
-            raise PydanticCustomError(
-                "operation_arguments_missing", "Missing {names} for {action} action",
-                {"names": ", ".join(repr(name) for name in missing), "action": self.action},
-            )
-        return self
+        return self.validate_operation("action")
 
 #: Actions that observe and change nothing.
 _READING_ACTIONS = frozenset({"read", "list", "exists", "stat", "head", "tail"})
@@ -249,7 +239,7 @@ class FileOperationSkill(BaseSkill):
             params = FileOpInput.model_validate(params)
         except ValidationError as exc:
             errors = exc.errors(include_url=False, include_input=False)
-            if len(errors) == 1 and errors[0]["type"] == "operation_arguments_missing":
+            if len(errors) == 1 and errors[0]["type"] in {"operation_arguments_missing", "operation_arguments_inactive"}:
                 return {"ok": False, "error": errors[0]["msg"]}
             record_degradation("file_operation", exc)
             return {"ok": False, "error": f"Invalid input: {exc}"}

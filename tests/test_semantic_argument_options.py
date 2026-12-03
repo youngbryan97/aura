@@ -140,6 +140,29 @@ def test_an_effect_can_establish_absence_as_a_grounded_result():
         EffectForecast(signature, unchanged=frozenset({removed}), absent=frozenset({removed}))
 
 
+@pytest.mark.asyncio
+async def test_declared_inactive_arguments_stop_file_and_http_dispatch(monkeypatch):
+    from core.skills import file_operation, http_request
+
+    def attempted(*args, **kwargs):
+        pytest.fail("an unresolved operation reached its resource")
+
+    monkeypatch.setattr(file_operation.FileOperationSkill, "_safe_resolve", attempted)
+    monkeypatch.setattr(http_request, "check_url", attempted)
+
+    read = await file_operation.FileOperationSkill().execute(
+        {"action": "read", "path": "/tmp/report.txt", "destination": "/tmp/other.txt"},
+    )
+    get = await http_request.HttpRequestSkill().execute(
+        {"url": "https://example.org/data", "json_body": {"record": "new"}},
+    )
+    assert read["ok"] is False and "does not take 'destination'" in read["error"]
+    assert get["ok"] is False and "does not take 'json_body'" in get["error"]
+    assert "record" not in get["error"]
+    assert file_operation.FileOpInput(action="read", path="/tmp/report.txt", destination=None).destination is None
+    assert http_request.HttpRequestInput(url="https://example.org/data", json_body=None).method == "GET"
+
+
 def test_a_forecast_uses_the_bound_referent_before_accepting_the_operation():
     operation = ContextReferent("operation", "apply", "Action", "contract:apply")
     protected = ContextReferent("location", "protected", "Location", "world:protected")
