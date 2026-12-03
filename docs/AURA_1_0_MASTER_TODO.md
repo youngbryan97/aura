@@ -9547,7 +9547,10 @@ needs her 27B free (her app down, or her app's own influence trials).
     in other words than an option's name, a pronoun that stands for an earlier thing, and paths checked on disk. Add
     semantic field types to capability contracts and use them in slot scoring. The first offline type checks reject
     incompatible candidates before scoring and remove the length preference for typed fields. On the same CPU replay,
-    the 52 cases moved from 24 exact, 22 incomplete and 6 wrong to 25 exact, 22 incomplete and 5 wrong. Compare typed
+    the 52 cases moved from 24 exact, 22 incomplete and 6 wrong to 25 exact, 22 incomplete and 5 wrong. A second
+    offline change reoptimizes competing assignments across overlapping source spans, including spans assigned to
+    different slots. Repeated mentions of the same typed value do not count as conflicting values. Focused tests
+    exercise both cases. The paired 52-case replay stayed at 25 exact, 22 incomplete and 5 wrong. Compare typed
     bindings and abstentions against the previous dispatch path on fresh blind cases before enabling live dispatch.
 - [ ] F26 Her imagination is at work when nobody has asked anything, and some of what it makes becomes what she does.
   Added 30 November. The same core as F25 lets her combine what different faculties hold, appraise what she imagines

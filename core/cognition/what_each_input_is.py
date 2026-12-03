@@ -15,8 +15,8 @@ It is worked out in four steps:
    thoughts come to it (what_fits.py). That tells one sort of thing from another, and hardly tells two of one sort
    apart. Where each of two could go where the other does, which goes where is read by her reader of what follows from
    what was said, and learned from other subjects where that reader is not there (which_goes_where.py). All of them are
-   placed together, and no words are used twice. One is given only where anything else there, or it anywhere else, comes
-   to clearly less (``AHEAD``). Of two readings of one thing, the one that leaves out less of what was said is taken, but
+   placed together, and no words are used twice. One is given only where competing assignments of values and spans
+   come to clearly less (``AHEAD``). Of two readings of one thing, the one that leaves out less of what was said is taken, but
    nothing is added to a name. One of a set is the one an act asked of her names, or the one a question put to her is
    clearly nearest by what each does, of those the inputs given are for (``_one_of``).
 4. What is left. An input an ability cannot do without, and that this does not settle, is left open with why. A question
@@ -548,19 +548,51 @@ def _placed(worth: np.ndarray, apart: Collection[tuple[int, int]] = ()) -> tuple
     return float(sum(worth[at, to] for at, to in placed.items())), placed
 
 
-def _otherwise(worth: np.ndarray, apart: Collection[tuple[int, int]], row: int, column: int, same: Collection[int] = ()) -> float:
-    """What the best way comes to that has something else where one is placed, or has it somewhere else; that it is
-    placed nowhere is no other way of placing it. ``same`` are other readings of the same thing, and are nothing else."""
+def _same_value(one: Any, other: Any) -> bool:
+    if one is other:
+        return True
+    if type(one) is not type(other):
+        return False
+    try:
+        return bool(one == other)
+    except (TypeError, ValueError):
+        return False
+
+
+def _otherwise(
+    worth: np.ndarray,
+    apart: Collection[tuple[int, int]],
+    row: int,
+    column: int,
+    same: Collection[int],
+) -> float:
+    """Best competing assignment that uses the slot or occupies the selected evidence.
+
+    An intersecting span can displace a value even when it goes into an
+    unrelated slot. Test each competing edge with the whole assignment
+    reoptimized and exclude equivalent bindings for the original slot.
+    """
+    occupied = {row}
+    for first, last in apart:
+        if first == row:
+            occupied.add(last)
+        elif last == row:
+            occupied.add(first)
+
+    without = worth.copy()
+    without[list(same), column] = _NEVER
     best = -np.inf
-    others = [(other, column) for other in range(worth.shape[0]) if other not in (row, *same) and worth[other, column] > 0]
-    others += [(row, other) for other in range(worth.shape[1]) if other != column and worth[row, other] > 0]
-    for thing, to in others:
-        so = worth.copy()
-        so[thing, :], so[:, to] = _NEVER, _NEVER
-        for one, other in apart:
-            if thing in (one, other):
-                so[other if thing == one else one, :] = _NEVER
-        best = max(best, float(worth[thing, to]) + _placed(so, apart)[0])
+    for thing, to in zip(*np.nonzero(without > 0), strict=True):
+        if to != column and thing not in occupied:
+            continue
+        rest = without.copy()
+        rest[thing, :], rest[:, to] = _NEVER, _NEVER
+        for first, last in apart:
+            if first == thing:
+                rest[last, :] = _NEVER
+            elif last == thing:
+                rest[first, :] = _NEVER
+        best = max(best, float(without[thing, to]) + _placed(rest, apart)[0])
     return best
 
 
@@ -654,8 +686,14 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
         best, placed = _placed(worth, apart)
         for row, column in placed.items():
             name = names[column]
-            same = [other for other, one in enumerate(has)
-                    if other != row and one.part == has[row].part and _share(one, has[row])]
+            selected = has[row]
+            value = as_taken[row, column]
+            same = [
+                other for other, one in enumerate(has)
+                if (other, column) in as_taken and one.asks == selected.asks and one.outside == selected.outside
+                and (_same_value(value, as_taken[other, column])
+                     or (one.part == selected.part and _share(one, selected)))
+            ]
             if best - _otherwise(worth, apart, row, column, same) < AHEAD:
                 why[name] = "what she has could be put there in more than one way"
             elif has[row].asks and not finds_out:

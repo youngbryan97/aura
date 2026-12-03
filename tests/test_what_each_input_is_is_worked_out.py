@@ -231,6 +231,28 @@ def test_no_words_are_used_twice_and_where_they_are_is_where_they_were_said() ->
     assert len({"what", "into"} & set(got.given)) <= 1
 
 
+def test_overlapping_spans_can_compete_across_disjoint_slots() -> None:
+    evidence = [
+        Held("signal", "words", "payload", "user", (7, 13)),
+        Held("amber signal", "words", "destination", "user", (1, 13)),
+    ]
+    near = _nearness({("payload", "what there is now"): 5.1, ("destination", "where it is to go"): 5.0})
+    got = what_each_input_is(_Moves, evidence, near=near)
+    assert got.given == {}
+    assert "more than one way" in got.open["what"]
+
+
+def test_two_mentions_of_the_same_typed_value_support_one_binding() -> None:
+    evidence = [
+        Held("/tmp/a", "file path", "payload", "user", (1, 7)),
+        Held("/tmp/a", "file path", "payload", "user", (17, 23)),
+    ]
+    near = _nearness({("payload", "what there is now"): 5.0})
+    got = what_each_input_is(_Moves, evidence, near=near)
+    assert got.given == {"what": "/tmp/a"}
+    assert got.came_from["what"] in evidence
+
+
 def test_what_could_be_placed_two_ways_is_left_open_with_why() -> None:
     has = [Held("/tmp/a", "file path", "a", "what was said"), Held("/tmp/b", "file path", "b", "what was said")]
     got = what_each_input_is(_Moves, has, near=_nearness({(" ", ""): 5.0}))
