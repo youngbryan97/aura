@@ -7,9 +7,24 @@ ranking, the same fetch, and every page's whole text.
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
-__all__ = ["pages_about"]
+__all__ = ["pages_about", "pages_from_browser_results"]
+
+
+async def pages_from_browser_results(results: Sequence[tuple[str, str, str]], *, pipeline: Any = None) -> list[Any]:
+    """Read the source pages in search result order through the public network gateway."""
+    from core.search.research_pipeline import ResearchSearchPipeline, SearchHit
+
+    if not results:
+        return []
+    pipeline = pipeline or ResearchSearchPipeline()
+    hits = [
+        SearchHit(url=url, title=title, source_engine="her_browser", position=position)
+        for position, (url, title, _) in enumerate(results, 1)
+    ]
+    return await pipeline._fetch_pages(hits, deep=False)
 
 
 async def pages_about(query: str, *, at_most: int = 4, deep: bool = False, pipeline: Any = None) -> list[Any]:

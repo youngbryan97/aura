@@ -114,7 +114,8 @@ def test_a_question_asked_in_other_words_is_found_by_meaning_or_not_at_all(monke
 
     kept = [f"question {i}" for i in range(12)]
     sources._kept(lambda record: {**record, "questions": [
-        {"question": q, "told": [{"question": q, "source": WEB, "where": "w", "words": f"answer {i}", "at": 0.0}]}
+        {"question": q, "schema": sources._SOURCE_SCHEMA,
+         "told": [{"question": q, "source": WEB, "where": "w", "words": f"answer {i}", "at": 0.0}]}
         for i, q in enumerate(kept)]})
     rng = np.random.default_rng(0)
     base = rng.standard_normal((12, 16))
@@ -277,7 +278,11 @@ def test_only_failed_sources_are_retried_on_an_identical_lookup(her_sources, mon
 
 
 def test_unavailable_browser_and_corpus_are_retried_through_their_adapters(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from core.epistemics.what_she_has_verified import source_text_digest
     from core.knowledge.local_corpus import LocalCorpusStore
+    from core.search.research_pipeline import ResearchSearchPipeline, SearchArtifactStore
 
     question = "photosynthesis"
     store = LocalCorpusStore(tmp_path / "library.db")
@@ -289,6 +294,23 @@ def test_unavailable_browser_and_corpus_are_retried_through_their_adapters(tmp_p
         web_calls.extend(queries)
         return {question: web_rows}
 
+    material = "Plants capture energy through photosynthesis. " * 8
+    page_status = 503
+    fetched = []
+    address = "https://example.org/biology"
+    resolved = "https://example.org/plants"
+    mirror = "https://example.com/mirror"
+
+    def get(method, url, **kwargs):
+        assert method == "GET" and kwargs["public_network_only"] and kwargs["read_only"]
+        fetched.append(url)
+        return {"ok": page_status == 200, "status_code": page_status, "url": resolved if url == address else url,
+                "content": f"<html><body><p>{material}</p></body></html>".encode()}
+
+    pipeline_class = ResearchSearchPipeline
+    monkeypatch.setattr("core.search.research_pipeline.ResearchSearchPipeline",
+                        lambda: pipeline_class(SearchArtifactStore(tmp_path / "web.jsonl")))
+    monkeypatch.setattr("core.search.research_pipeline.get_network_gateway", lambda: SimpleNamespace(request=get))
     monkeypatch.setattr("core.search.engines_in_her_browser.search_in_her_browser", search)
     sources._kept(lambda record: {**record, "questions": [{
         "schema": "aura.source_lookup.v3", "question": question, "query_scope": sources._query_scope(""),
@@ -300,10 +322,38 @@ def test_unavailable_browser_and_corpus_are_retried_through_their_adapters(tmp_p
     assert receipt["sources"] == []
     assert [read["status"] for read in receipt["readings"]] == ["unavailable", "unavailable"]
 
-    web_rows.append(("https://example.org/biology", "Plant energy", "How photosynthesis stores energy."))
+    web_rows.append((address, "Plant energy", "This claim appears on the search page only."))
     store.add_documents([("Plant energy", "Plants capture energy through photosynthesis.", "wikipedia")])
-    assert [item.source for item in asyncio.run(asked(question, sources=(WEB, LIBRARY)))] == [WEB, LIBRARY]
-    assert web_calls == [question, question]
+    assert [item.source for item in asyncio.run(asked(question, sources=(WEB, LIBRARY)))] == [LIBRARY]
+    assert told_about(question, require_coverage=True, sources=(WEB, LIBRARY)) == []
+
+    page_status = 200
+    web_rows.append((mirror, "Plant energy copy", "A different search snippet."))
+    web, library = asyncio.run(asked(question, sources=(WEB, LIBRARY)))
+    assert (web.source, library.source) == (WEB, LIBRARY)
+    assert web.address == resolved
+    assert "Plants capture energy" in web.words and "search page only" not in web.words
+    assert web.material_digest == source_text_digest(material)
+    assert told_about(question, require_coverage=True, sources=(WEB, LIBRARY)) == [web, library]
+    assert web_calls == [question, question, question]
+    assert fetched[0] == address and sorted(fetched[1:]) == sorted([address, mirror])
+
+
+def test_historical_web_snippets_are_refetched_while_independent_local_reads_are_reused(her_sources):
+    question = "Where do puffins nest?"
+    original = [Told(question, WEB, "search page", "A search snippet.", 1.0),
+                Told(question, LIBRARY, "encyclopedia", "A retained passage.", 1.0)]
+    sources._kept(lambda record: {**record, "questions": [{
+        "schema": "aura.source_lookup.v4", "question": question, "query_scope": sources._query_scope(""),
+        "requested_sources": [WEB, LIBRARY], "sources": [WEB, LIBRARY],
+        "told": [vars(item) for item in original],
+        "readings": [{"source": name, "status": "complete", "at": 1.0} for name in (WEB, LIBRARY)],
+    }]})
+    assert told_about(question, sources=(WEB, LIBRARY)) == original[1:]
+    assert told_about(question, sources=(WEB, LIBRARY), require_coverage=True) == []
+    refreshed = asyncio.run(asked(question, sources=(WEB, LIBRARY)))
+    assert [item.source for item in refreshed] == [WEB, LIBRARY]
+    assert refreshed[1] == original[1] and her_sources == [(WEB, question)]
 
 
 def test_same_question_in_a_different_context_does_not_reuse_a_lookup(her_sources):

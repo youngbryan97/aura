@@ -9526,8 +9526,10 @@ needs her 27B free (her app down, or her app's own influence trials).
     agreeing with itself is none. Where they differ, or one alone speaks, she says so.
     Explicit web and Wikipedia checks retain the digest of the retrieved text before selecting a passage. Identical
     retrieved text at different publishers counts once. A check reads past the first agreement within its time
-    allowance and gives the reply the recorded standing. Older excerpt digests, rewritten copies, and ordinary
-    lookups still need independent corroboration.
+    allowance and gives the reply the recorded standing. Ordinary source consultation now reads the search results'
+    pages, keeps their final addresses and material digests, and suppresses identical material in the same lookup.
+    Ordinary answers still need independent corroboration across source types. Older excerpt digests and rewritten
+    copies also need further provenance.
   - What can be worked out or tested is. What cannot is said to be untested. Model consultation provides contextual
     words after independent sources and computation. Unresolved decisions receive source receipts outside the option
     ledger.

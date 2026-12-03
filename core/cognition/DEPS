@@ -44,6 +44,7 @@ include_rules = [
     "+core.rebuilding.her_model",
     "+core.runtime",
     "+core.search.engines_in_her_browser",
+    "+core.search.pages_read_whole",
     "+core.security",
     "+core.sim",
     "+core.skills",

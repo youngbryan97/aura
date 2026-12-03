@@ -316,6 +316,7 @@ class SearchPage:
     #: How much text the page had before its prose was taken; deep search
     #: asks the browser for a page only when this, not the prose, was short.
     read_chars: int = 0
+    resolved_url: str = ""
 
 
 @dataclass(slots=True)
@@ -1054,6 +1055,7 @@ class ResearchSearchPipeline:
                 timeout=timeout_val,
                 source="research_pipeline.fetch_page",
                 read_only=True,
+                public_network_only=True,
             )
             status = int(response.get("status_code") or 0)
             if status >= 400 or not response.get("ok"):
@@ -1098,6 +1100,7 @@ class ResearchSearchPipeline:
             source_engine=hit.source_engine,
             position=hit.position,
             read_chars=len(read),
+            resolved_url=str(response.get("url") or hit.url),
         )
 
     async def _fetch_page_with_browser(self, hit: SearchHit) -> SearchPage | None:

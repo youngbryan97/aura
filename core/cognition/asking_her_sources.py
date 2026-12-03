@@ -49,8 +49,9 @@ SOURCES = (WEB, LIBRARY, MEMORY)
 WITHIN_S = {MEMORY: 10.0, LIBRARY: 10.0, WEB: 90.0}
 #: Answers of a source kept for a question, and how much of each is read.
 OF_EACH, AN_ANSWER = 2, 600
-_SOURCE_SCHEMA = "aura.source_lookup.v4"
-_SCOPED_SCHEMAS = {"aura.source_lookup.v2", "aura.source_lookup.v3", _SOURCE_SCHEMA}
+_ATTEMPT_SCHEMA = "aura.source_lookup.v4"
+_SOURCE_SCHEMA = "aura.source_lookup.v5"
+_SCOPED_SCHEMAS = {"aura.source_lookup.v2", "aura.source_lookup.v3", _ATTEMPT_SCHEMA, _SOURCE_SCHEMA}
 
 
 @dataclass(frozen=True)
@@ -60,6 +61,8 @@ class Told:
     where: str
     words: str
     at: float
+    address: str = ""
+    material_digest: str = ""
 
 
 @dataclass(frozen=True)
@@ -133,13 +136,17 @@ def told_about(
         if str(row.get("query_scope") or "") != scope:
             continue
         scoped_memory = row.get("schema") in _SCOPED_SCHEMAS
+        read_pages = row.get("schema") == _SOURCE_SCHEMA
         evidence = [told for told in row.get("told") or [] if isinstance(told, dict)
                     and told.get("source") in requested and told.get("words")
-                    and (told["source"] != MEMORY or scoped_memory)]
-        coverage = (set(row.get("sources") or ()) if row.get("schema") == _SOURCE_SCHEMA
+                    and (told["source"] != MEMORY or scoped_memory)
+                    and (told["source"] != WEB or read_pages)]
+        coverage = (set(row.get("sources") or ()) if row.get("schema") in {_ATTEMPT_SCHEMA, _SOURCE_SCHEMA}
                     else {item["source"] for item in evidence})
         if not scoped_memory:
             coverage.discard(MEMORY)
+        if not read_pages:
+            coverage.discard(WEB)
         if not evidence or (require_coverage and not requested.issubset(coverage)):
             continue
         kept.append({"question": row.get("question"), "told": evidence})
@@ -202,9 +209,10 @@ async def consulted(question: str, *, knowing: str = "", told: Sequence[Told] = 
     disagree with it", asked "smaller, more manageable, more targeted ... objective contextual questions"."""
     from core.epistemics.what_her_record_refutes import reading_of
     from core.rebuilding.her_model import ask_her_model
+    from core.security.prompt_fencing import fence
 
     sources = [t for t in told if t.source in SOURCES and str(t.words).strip()]
-    context = "\n".join(f"{t.source} says: {_short(t.words, 300)}" for t in sources)
+    context = "\n".join(fence(t.words, label=t.source, limit=300) for t in sources)
     prompt = "\n".join(p for p in (knowing.strip(), context, f"Question: {question}") if p)
     said = await ask_her_model(prompt, _OneAnswer, 120)
     answer = " ".join(str(getattr(said, "answer", "") or "").split()) if said is not None else ""
@@ -230,14 +238,24 @@ async def _her_memories(question: str, about: str) -> list[Told]:
 
 
 async def _the_web(question: str, about: str) -> list[Told]:
+    from core.epistemics.what_she_has_verified import source_text_digest
     from core.search.engines_in_her_browser import search_in_her_browser
+    from core.search.pages_read_whole import pages_from_browser_results
 
     found = await search_in_her_browser([question], at_most=OF_EACH, principal="research_pipeline")
-    told = [Told(question, WEB, f"{_short(title, 90)} <{url}>", _short(around), time.time())
-            for url, title, around in (found.get(question) or [])[:OF_EACH] if str(around).strip()]
+    pages = await pages_from_browser_results((found.get(question) or [])[:OF_EACH])
+    told: list[Told] = []
+    seen: set[str] = set()
+    for page in pages:
+        digest = source_text_digest(page.text)
+        if not digest or digest in seen:
+            continue
+        seen.add(digest)
+        address = page.resolved_url or page.url
+        told.append(Told(question, WEB, f"{_short(page.title, 90)} <{address}>", _short(page.text),
+                         page.fetched_at, address=address, material_digest=digest))
     if not told:
-        # The browser adapter has no provider-issued empty-result receipt.
-        raise LookupError("browser search could not establish coverage")
+        raise LookupError("no result page could be read from the browser search")
     return told
 
 
@@ -271,11 +289,14 @@ def _prior_readings(question: str, scope: str, selected: tuple[str, ...]) -> dic
     """Reuse completed attempts for the exact same source request."""
     for row in reversed(_recalled().get("questions") or []):
         if (
-            not isinstance(row, dict) or row.get("schema") != _SOURCE_SCHEMA
+            not isinstance(row, dict) or row.get("schema") not in {_ATTEMPT_SCHEMA, _SOURCE_SCHEMA}
             or (row.get("question"), row.get("query_scope"), row.get("requested_sources")) != (question, scope, list(selected))
         ):
             continue
-        return _completed_readings(row, "told")
+        prior = _completed_readings(row, "told")
+        if row.get("schema") != _SOURCE_SCHEMA:
+            prior.pop(WEB, None)
+        return prior
     return {}
 
 
@@ -345,7 +366,7 @@ async def _lookup(question: str, about: str, scope: str, selected: tuple[str, ..
     await asyncio.to_thread(_kept, keep)
     logger.info("Evidence retrieval: %s", ", ".join(f"{read.source} {read.status}" for read in readings))
     _publish("asked", {"question": question,
-                       "told": [{"source": t.source, "where": t.where, "words": t.words} for t in told],
+                       "told": [asdict(piece) for piece in told],
                        "attempts": [read.receipt() for read in readings]})
     return told
 
@@ -358,7 +379,7 @@ def _identity(asked: Asked) -> str:
     return f"{asked.kind}|{where}"
 
 
-_CONTEXT_SCHEMA = "aura.decision_context.v4"
+_CONTEXT_SCHEMA = "aura.decision_context.v5"
 # Retry empty lookups later so an unavailable source cannot monopolize the background lane.
 _EMPTY_RETRY_S = 300.0
 
