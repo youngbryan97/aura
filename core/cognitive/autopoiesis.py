@@ -305,11 +305,13 @@ class AutopoiesisEngine:
         self._hibernated_components: set[str] = set()
 
         # -- Vitality --
-        self._vitality: float = 1.0
+        self._vitality: float | None = None
 
         # -- Background loop --
         self._tick_interval = tick_interval or self._TICK_INTERVAL
         self._task: asyncio.Task | None = None
+        self._requested_tick: asyncio.Task | None = None
+        self._next_tick_at = 0.0
         self._lock = asyncio.Lock()
         self._running = False
 
@@ -430,16 +432,14 @@ class AutopoiesisEngine:
         logger.info("Autopoiesis background loop STARTED")
 
     async def stop(self) -> None:
-        """Gracefully stop the background loop.
-
-        Waits for the current tick to finish before returning.
-        """
-        if not self._running:
-            return
+        """Stop the periodic driver and any pending on-demand tick."""
         self._running = False
         if self._task is not None:
             await cancel_and_join(self._task, owner="core.cognitive.autopoiesis")
             self._task = None
+        if self._requested_tick is not None:
+            await cancel_and_join(self._requested_tick, owner="core.cognitive.autopoiesis")
+            self._requested_tick = None
         logger.info("Autopoiesis background loop STOPPED")
 
     # ------------------------------------------------------------------
@@ -454,14 +454,19 @@ class AutopoiesisEngine:
         """
         await self._do_tick()
 
-    def get_vitality(self) -> float:
-        """Return the system's overall self-assessed health (0.0 to 1.0).
+    def request_tick(self) -> asyncio.Task | None:
+        """Schedule at most one due monitoring cycle and return immediately."""
+        if self._requested_tick is not None and not self._requested_tick.done():
+            return self._requested_tick
+        if self._running or self._lock.locked() or time.monotonic() < self._next_tick_at:
+            return None
+        self._requested_tick = get_task_tracker().create_task(
+            self._monitor_once(), name="autopoiesis-requested-tick", owner="core.cognitive.autopoiesis",
+        )
+        return self._requested_tick
 
-        This is a weighted average of all component health scores, adjusted
-        for energy level and recent repair success.  A vitality of 1.0 means
-        every subsystem is perfectly healthy and the energy budget is full.
-        A vitality below 0.3 is cause for concern.
-        """
+    def get_vitality(self) -> float | None:
+        """Return the last measured vitality, or None without component observations."""
         return self._vitality
 
     def get_component_health(self, name: str) -> float | None:
@@ -606,7 +611,7 @@ class AutopoiesisEngine:
         scores = {name: self.get_component_health(name) for name in tuple(self._health_fns)}
         observed = sum(score is not None for score in scores.values())
         return {
-            "vitality": round(self._vitality, 3) if observed else None,
+            "vitality": round(self._vitality, 3) if observed and self._vitality is not None else None,
             "energy": round(self._energy, 1),
             "components": {
                 name: round(score, 3) if score is not None else None for name, score in scores.items()
@@ -631,20 +636,30 @@ class AutopoiesisEngine:
     async def _run_loop(self) -> None:
         """The background loop.  Runs until stop() is called."""
         logger.debug("Autopoiesis loop entered")
+        if self._requested_tick is not None and not self._requested_tick.done():
+            await asyncio.shield(self._requested_tick)
         while self._running:
-            try:
-                await self._do_tick()
-            except asyncio.CancelledError:
-                break
-            except _AUTOPOIESIS_RECOVERABLE_ERRORS as exc:
-                # The immune system itself must not crash.
-                _record_autopoiesis_degradation(
-                    exc,
-                    action="kept autopoiesis loop alive after a failed monitoring tick",
-                    severity="degraded",
-                )
-                logger.exception("Autopoiesis tick failed (self-healing continues)")
-            await asyncio.sleep(self._tick_interval)
+            await asyncio.sleep(max(0.0, self._next_tick_at - time.monotonic()))
+            if self._running:
+                await self._monitor_once()
+
+    async def _monitor_once(self) -> None:
+        previous = self._vitality
+        try:
+            await self.tick()
+            vitality = self._vitality
+            if vitality is not None and vitality < 0.3 and (previous is None or previous >= 0.3):
+                logger.warning("Autopoiesis: vitality critically low (%.2f) after a repair cycle.", vitality)
+        except _AUTOPOIESIS_RECOVERABLE_ERRORS as exc:
+            self._vitality = None
+            _record_autopoiesis_degradation(
+                exc,
+                action="left vitality unavailable and kept monitoring available for another cycle",
+                severity="degraded",
+            )
+            logger.exception("Autopoiesis monitoring cycle failed")
+        finally:
+            self._next_tick_at = time.monotonic() + self._tick_interval
 
     async def _do_tick(self) -> None:
         """One full monitoring cycle."""
@@ -685,7 +700,7 @@ class AutopoiesisEngine:
             self._recompute_vitality()
 
         logger.debug(
-            "Autopoiesis tick complete: vitality=%.3f energy=%.1f components=%d",
+            "Autopoiesis tick complete: vitality=%s energy=%.1f components=%d",
             self._vitality,
             self._energy,
             len(self._health_fns),
@@ -1291,16 +1306,12 @@ class AutopoiesisEngine:
             - Energy level as a fraction of max (20% weight)
             - Recent repair success rate (20% weight)
 
-        If no components are registered, vitality defaults to 1.0 (we have
-        nothing to monitor, so we assume everything is fine).
+        Vitality requires at least one measured component.
         """
-        if not self._health_fns:
-            self._vitality = 1.0
-            return
-
         # Average component health.
         healths = [score for name in self._health_fns if (score := self.get_component_health(name)) is not None]
         if not healths:
+            self._vitality = None
             return
         avg_health = sum(healths) / len(healths)
 

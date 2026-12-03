@@ -275,7 +275,7 @@ class TestAutopoiesis:
 
     def test_instantiation(self):
         engine = self._make_engine()
-        assert engine.get_vitality() > 0.0
+        assert engine.get_vitality() is None
 
     def test_register_component(self):
         engine = self._make_engine()

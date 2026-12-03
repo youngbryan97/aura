@@ -12,6 +12,21 @@ from core.cognitive.autopoiesis import (
 from core.runtime.component_health import ComponentHealth
 
 
+@pytest.mark.asyncio
+async def test_unobservable_components_clear_the_last_vitality_measurement():
+    engine = AutopoiesisEngine()
+    reading = ComponentHealth(0.8)
+    engine.register_component("catalog", lambda: reading)
+    await engine.tick()
+    assert engine.get_vitality() is not None
+
+    reading = ComponentHealth(None, "catalog measurement unavailable")
+    await engine.tick()
+    assert engine.get_vitality() is None
+    assert engine.get_status()["vitality"] is None
+    assert engine.get_status()["component_health_gaps"] == {"catalog": reading.reason}
+
+
 def test_governance_unavailable_denies_repair(monkeypatch):
     import core.will as will_module
 

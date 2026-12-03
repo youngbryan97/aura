@@ -71,8 +71,8 @@ ORGANS: tuple[Organ, ...] = (
     Organ(
         "autopoiesis",
         "core/cognitive/autopoiesis.py",
-        "tick",
-        "without a tick, get_vitality() returns the constructor's number forever",
+        "request_tick",
+        "a foreground turn requests maintenance and reads its latest measured result",
         ("core.cognitive.autopoiesis", "autopoiesis"),
     ),
     Organ(

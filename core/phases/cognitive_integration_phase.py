@@ -336,8 +336,7 @@ class CognitiveIntegrationPhase(Phase):
         await self._organ(new_state, "_run_topology_evolution", self._run_topology_evolution(new_state))
 
         # ── 8. Autopoiesis ──────────────────────────────────────────────
-        # Quick health check — detect degrading subsystems and schedule
-        # repairs if needed.
+        # Use the latest maintenance observation while the next cycle runs independently.
         await self._organ(new_state, "_run_autopoiesis", self._run_autopoiesis(new_state))
         self._run_survival_watch(new_state)
 
@@ -445,13 +444,15 @@ class CognitiveIntegrationPhase(Phase):
         return result
 
     def _launch(self, coroutine: Any) -> None:
-        task = get_task_tracker().create_task(coroutine)
-        if isinstance(task, asyncio.Task):
+        self._track_background(get_task_tracker().create_task(coroutine))
+
+    def _track_background(self, task: asyncio.Task | None) -> None:
+        if isinstance(task, asyncio.Task) and task not in self._background:
             self._background.add(task)
             task.add_done_callback(self._background.discard)
 
     async def settle_background(self) -> int:
-        """Wait for the ALife tasks this phase launched. Returns how many it waited for.
+        """Wait for the tasks launched by the phase before taking or restoring a checkpoint.
 
         They run beside the tick on purpose, so her live tick never waits for the
         Lenia step. A run that forks her between turns has to: a task launched in
@@ -809,33 +810,8 @@ class CognitiveIntegrationPhase(Phase):
     async def _run_autopoiesis(self, state: AuraState) -> None:
         if not self._autopoiesis:
             return
-        try:
-            # Advance it before reading it.
-            #
-            # `get_autopoiesis_engine()` says in its own docstring that it does
-            # not start the background loop, and nothing in the tree called
-            # `start()`. So `_recompute_vitality` never ran: this read returned
-            # the constructor's number for the life of the process, and the
-            # warning below announced a repair cycle that could not happen.
-            # Driving one cycle from the phase that reads it means the number
-            # is fresh by construction, with no second loop to drift.
-            await self._autopoiesis.tick()
-            vitality = self._autopoiesis.get_vitality()
-            state.response_modifiers["autopoiesis_vitality"] = vitality
-            if vitality < 0.3:
-                logger.warning(
-                    "Autopoiesis: vitality critically low (%.2f) after a repair cycle.",
-                    vitality,
-                )
-        except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
-            _record_cognitive_degradation(
-                exc,
-                method="_run_autopoiesis",
-                action="continued tick without autopoiesis vitality update",
-                severity="degraded",
-                state=state,
-            )
-            logger.error("Autopoiesis failed: %s", exc, exc_info=True)
+        self._track_background(self._autopoiesis.request_tick())
+        state.response_modifiers["autopoiesis_vitality"] = self._autopoiesis.get_vitality()
 
     # ── ALife System Runners ─────────────────────────────────────────────
 

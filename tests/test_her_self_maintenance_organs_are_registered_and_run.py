@@ -155,7 +155,7 @@ def test_her_organs_run_in_the_phase_and_change_her_mesh(service_container):
     modifiers = state.response_modifiers
     for key in (
         "homeostatic_energy",  # homeostatic RL
-        "autopoiesis_vitality",  # the repair cycle ran
+        "autopoiesis_vitality",  # the phase carried the maintenance observation
         "phenomenal_weight",  # the strange loop
         "anomaly_threat_level",  # the anomaly detector
         "survival_watch",  # endogenous fitness
@@ -169,6 +169,45 @@ def test_her_organs_run_in_the_phase_and_change_her_mesh(service_container):
     assert not np.allclose(coupling_before, mesh.inter_column_weights), (
         "the Lenia coupling was computed and her mesh did not change"
     )
+
+
+@pytest.mark.asyncio
+async def test_foreground_reads_autopoiesis_without_waiting_for_its_pending_cycle(monkeypatch):
+    from core.cognitive.autopoiesis import AutopoiesisEngine
+    from core.state.aura_state import AuraState
+
+    phase = CognitiveIntegrationPhase(SimpleNamespace(cycle_count=0))
+    engine = AutopoiesisEngine()
+    engine.register_component("observed", lambda: 0.8)
+    phase._autopoiesis = engine
+    started, release = asyncio.Event(), asyncio.Event()
+    original_tick = engine.tick
+    calls = 0
+
+    async def blocked_tick():
+        nonlocal calls
+        calls += 1
+        started.set()
+        await release.wait()
+        await original_tick()
+
+    monkeypatch.setattr(engine, "tick", blocked_tick)
+    state = AuraState()
+    try:
+        await asyncio.wait_for(phase._run_autopoiesis(state), timeout=1.0)
+        await asyncio.wait_for(started.wait(), timeout=1.0)
+        assert state.response_modifiers["autopoiesis_vitality"] is None
+        await asyncio.wait_for(phase._run_autopoiesis(state), timeout=1.0)
+        assert len(phase._background) == 1
+        release.set()
+        assert await asyncio.wait_for(phase.settle_background(), timeout=2.0) == 1
+        await phase._run_autopoiesis(state)
+        assert calls == 1
+        assert state.response_modifiers["autopoiesis_vitality"] == engine.get_vitality()
+        assert engine.get_vitality() is not None
+    finally:
+        release.set()
+        await engine.stop()
 
 
 def test_no_repair_that_could_erase_her_is_wired_by_method_name():
