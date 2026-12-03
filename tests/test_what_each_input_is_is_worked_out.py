@@ -130,6 +130,27 @@ def test_file_operation_reports_a_missing_conditional_argument():
     assert "start_line" not in result.open
 
 
+def test_named_operation_disambiguates_roles_without_discarding_extra_values():
+    form = form_of(Case("file", "Read /tmp/first", {"action": "read"}))
+    first = Held("/tmp/first", "filesystem path", "first location", "request", at=(5, 15))
+    second = Held("/tmp/second", "filesystem path", "second location", "request", at=(20, 31))
+
+    def near(part, fields):
+        return {name: (8.0 if name == "destination" else 6.0)
+                for name in fields if name in {"path", "destination"}}
+
+    read = what_each_input_is(form, [first], said="Read /tmp/first", near=near)
+    assert read.ready
+    assert read.given == {"action": "read", "path": "/tmp/first"}
+    assert read.came_from["path"] == first
+
+    conflict = what_each_input_is(
+        form, [first, second], said="Read /tmp/first at /tmp/second", near=near,
+    )
+    assert not conflict.ready and "action" in conflict.open
+    assert "action" not in conflict.given
+
+
 def test_the_operation_default_cannot_ignore_a_supplied_inactive_argument():
     from core.skills.http_request import HttpRequestInput
 

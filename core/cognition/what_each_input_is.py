@@ -700,7 +700,8 @@ _Assignment = tuple[float, dict[int, int]]
 
 
 def _placed(worth: np.ndarray, apart: Collection[tuple[int, int]] = (), *,
-            deadline: float, require_one_of: Collection[tuple[int, int]] = ()) -> _Assignment:
+            deadline: float, require_one_of: Collection[tuple[int, int]] = (),
+            require_rows: frozenset[int] = frozenset()) -> _Assignment:
     """Maximize the joint score subject to exclusive roles and evidence spans."""
     from scipy.optimize import Bounds, LinearConstraint, linear_sum_assignment, milp
     from scipy.sparse import coo_matrix
@@ -712,7 +713,8 @@ def _placed(worth: np.ndarray, apart: Collection[tuple[int, int]] = (), *,
     rows, columns = linear_sum_assignment(whole, maximize=True)
     placed = {int(at): int(to) for at, to in zip(rows, columns, strict=True) if to < inputs and worth[at, to] > 0}
     clashes = any(one in placed and other in placed for one, other in apart)
-    if not clashes and (not require_one_of or any(placed.get(row) == column for row, column in require_one_of)):
+    if (not clashes and require_rows.issubset(placed)
+            and (not require_one_of or any(placed.get(row) == column for row, column in require_one_of))):
         return float(sum(worth[at, to] for at, to in placed.items())), placed
 
     edge_rows, edge_columns = np.nonzero(np.isfinite(worth) & (worth > 0))
@@ -726,6 +728,11 @@ def _placed(worth: np.ndarray, apart: Collection[tuple[int, int]] = (), *,
     groups = [group for group in (*by_thing, *by_input) if len(group) > 1]
     groups.extend([*by_thing[a], *by_thing[b]] for a, b in apart if by_thing[a] and by_thing[b])
     lows, highs = np.zeros(len(groups)), np.ones(len(groups))
+    for row in sorted(require_rows):
+        if not by_thing[row]:
+            return -np.inf, {}
+        groups.append(by_thing[row])
+        lows, highs = np.append(lows, 1), np.append(highs, 1)
     if require_one_of:
         required = [keep[edge] for edge in require_one_of if edge in keep]
         if not required:
@@ -942,6 +949,13 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
     ambiguous: dict[str, str] = {}
 
     names = [name for name, info in fields.items() if not _set_of(info.annotation)]
+    selectors = {rule.selector for info in fields.values() for rule in info.metadata if isinstance(rule, OperationField)}
+    operations = {name: operation_argument_contracts(form, name) for name in sorted(selectors)}
+    named_operations = {name: _one_of(said, fields[name], near, named_only=True)[0] for name in operations}
+    excluded_fields = {
+        field_name for name, option in named_operations.items() if option is not None
+        for field_name in operations[name][option].inactive
+    }
     types = {name: _semantic_type(fields[name]) for name in names}
     quantity_slots = {name for name in names if any(isinstance(entry, QuantityInput)
                       for entry in _argument_metadata(fields[name]))}
@@ -953,6 +967,7 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
     unbound = object()
     incompatible_quantities: list[tuple[Held, str]] = []
     incompatible_computations: list[tuple[Held, str]] = []
+    incompatible_operation_fields: frozenset[str] = frozenset()
     observations = {kind: references.resolve(kind, finds_out=finds_out)
                     for kind in set(types.values()) if kind is not None} if references else {}
     # One thing quoted, and one input for her own words: what it could be is settled by both being the only ones of
@@ -1004,19 +1019,28 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
     if len(has) and len(names):
         apart = [(one, other) for one in range(len(has)) for other in range(one + 1, len(has)) if _share(has[one], has[other])]
         remaining = _ASSIGNMENT_BUDGET_S
+        required_rows = frozenset()
 
-        def solve(matrix: np.ndarray, *, require_one_of: Collection[tuple[int, int]] = ()) -> _Assignment:
+        def solve(
+            matrix: np.ndarray, *, require_one_of: Collection[tuple[int, int]] = (),
+            pin_rows: frozenset[int] | None = None,
+        ) -> _Assignment:
             # Charge this budget only for constraint solving. Semantic role
             # observations may be awaited between two solver calls.
             nonlocal remaining
             began = time.monotonic()
-            result = _placed(matrix, apart, deadline=began + remaining, require_one_of=require_one_of)
+            result = _placed(matrix, apart, deadline=began + remaining, require_one_of=require_one_of,
+                             require_rows=required_rows if pin_rows is None else pin_rows)
             remaining -= time.monotonic() - began
             if remaining < 0:
                 raise ArgumentOptimizationIncompleteError("argument_assignment_budget_exhausted")
             return result
 
         worth = _the_right_way_round(worth, apart, has, [for_what[name] for name in names], order, as_taken.keys(), solve)
+        if excluded_fields:
+            worth, required_rows, incompatible_operation_fields = _with_operation_constraints(
+                worth, names, excluded_fields, solve,
+            )
         best, placed = solve(worth)
         placed_obligations: set[int] = set()
         for row, column in placed.items():
@@ -1074,8 +1098,8 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
         if name not in given and name not in why and near(one.part, {name: for_what[name]}).get(name, -np.inf) > FITS:
             why[name] = ambiguous[name] = "the computed value does not fit the input's type or limits"
 
-    requested = (given.keys() | ambiguous.keys() | to_find_out.keys() | unresolved_references.keys()).intersection(names)
-    selectors = {rule.selector for info in fields.values() for rule in info.metadata if isinstance(rule, OperationField)}
+    requested = (given.keys() | ambiguous.keys() | to_find_out.keys() | unresolved_references.keys()
+                 | incompatible_operation_fields).intersection(names)
     operation_gaps: dict[str, str] = {}
     required_arguments: set[str] = set()
     for name, info in fields.items():
@@ -1087,9 +1111,8 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
             came_from[name] = Held(chosen, "one of a set", said, "what was said")
         if name not in selectors:
             continue
-        operations = operation_argument_contracts(form, name)
         default_name = info.default if may_default and not info.is_required() else None
-        effective = operations.get(chosen if chosen is not None else default_name)
+        effective = operations[name].get(chosen if chosen is not None else default_name)
         if effective is not None and not (requested & effective.inactive):
             required_arguments.update(effective.required)
         elif chosen is None:
@@ -1112,6 +1135,28 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
     still_open.update((name, why[name]) for name in to_find_out)
     return Inputs(given, came_from, tuple(name for name in fields if name in hers and name not in given), still_open,
                   to_find_out, unresolved_references)
+
+
+def _with_operation_constraints(
+    worth: np.ndarray, names: Sequence[str], excluded: set[str], solve: Callable[..., _Assignment],
+) -> tuple[np.ndarray, frozenset[int], frozenset[str]]:
+    """Apply the named operation if its valid assignments can retain the expressed values."""
+    inactive = [column for column, name in enumerate(names) if name in excluded]
+    if not np.any(worth[:, inactive] > 0):
+        return worth, frozenset(), frozenset()
+
+    _, unconstrained = solve(worth)
+    displaced = frozenset(row for row, column in unconstrained.items() if column in inactive)
+    constrained = worth.copy()
+    constrained[:, inactive] = _NEVER
+    if not displaced:
+        return constrained, displaced, frozenset()
+
+    required = frozenset(unconstrained)
+    score, _ = solve(constrained, pin_rows=required)
+    if not math.isfinite(score):
+        return worth, frozenset(), frozenset(names[unconstrained[row]] for row in displaced)
+    return constrained, required, frozenset()
 
 
 def _share(one: Held, other: Held) -> bool:
@@ -1188,7 +1233,9 @@ def _clearly_nearest(what: str, does: Mapping[str, str], near: Near) -> str | No
     return fits[0][0]
 
 
-def _one_of(said: str, info: Any, near: Near, served: Collection[str] | None = None) -> tuple[Any | None, bool]:
+def _one_of(
+    said: str, info: Any, near: Near, served: Collection[str] | None = None, *, named_only: bool = False,
+) -> tuple[Any | None, bool]:
     """Which of a set what was asked says: the one that is an act asked of her, by its grammar, else the one her encoder
     finds clearly nearest what each act asked of her does. Where nothing is asked, a question put to her is read in its
     place: "is there a file at /tmp/lock?". None where none says, where they say different ones, or where more than one is
@@ -1223,7 +1270,7 @@ def _one_of(said: str, info: Any, near: Near, served: Collection[str] | None = N
             return None, False
     if len(named) == 1:
         return written[named.pop()], False
-    if named:
+    if named or named_only:
         return None, False
     # What a form does where nothing says otherwise is what it is given, and an act being like another of the set does
     # not say otherwise. An act asked in other words than any of their names is left to be asked about: read by how near
