@@ -23,6 +23,7 @@ import inspect
 import pytest
 
 from interface.routes.chat import (
+    _admitted_draft_can_reach_delivery,
     _authored_answer_can_serve,
     _authored_answer_can_serve_unfinished,
 )
@@ -69,6 +70,30 @@ def test_a_finished_answer_goes_the_ordinary_way():
     """This is the last-resort site, not a shortcut past the full test."""
     finished = {"answer_delivery_proven": True, "authentic_cognitive_reply": True}
     assert _authored_answer_can_serve(finished) is True
+
+
+def test_the_terminal_gate_preserves_a_checked_partial_reply():
+    contract = hers(
+        authored_answer_completion_proven=False,
+        full_mind_missing_proofs=("authored_answer_incomplete:semantically_short",),
+    )
+    trace = {"authored_answer_unfinished": True, "semantic_completion_incomplete": True}
+    final_text = "I kept a question about what makes an experiment worth continuing."
+    assert not _authored_answer_can_serve(contract)
+    assert _admitted_draft_can_reach_delivery(trace, contract, final_text, is_benchmark=False)
+
+
+@pytest.mark.parametrize(("trace", "contract", "text", "benchmark"), [
+    ({}, {}, "Useful.", False),
+    ({"reply_generation_incomplete": True}, {}, "There was a", False),
+    ({"authored_answer_unfinished": True}, {"authorship_replacement_applied": True}, "Replaced.", False),
+    ({"authored_answer_unfinished": True}, {"final_requested_output_contract_proven": False}, "Wrong shape.", False),
+    ({"authored_answer_unfinished": True}, {"latent_cortex_succeeded": True}, "Unproven latent output.", False),
+    ({"authored_answer_unfinished": True}, {}, " ", False),
+    ({"authored_answer_unfinished": True}, {}, "Useful.", True),
+])
+def test_terminal_draft_admission_rechecks_the_delivery_boundary(trace, contract, text, benchmark):
+    assert not _admitted_draft_can_reach_delivery(trace, hers(**contract), text, is_benchmark=benchmark)
 
 
 # ── and every exit consults it ───────────────────────────────────────────

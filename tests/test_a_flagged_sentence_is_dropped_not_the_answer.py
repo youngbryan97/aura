@@ -61,6 +61,15 @@ def test_without_sentences_closes_the_gap():
     assert chat_reply_shaping._without_sentences("Only this.", ["Only this."]) == ""
 
 
+def test_a_reply_with_no_supported_sentences_left_stays_empty(monkeypatch):
+    monkeypatch.setattr(response_reliability, "shared_history_violations", lambda *_args: [OFFENDING])
+    trace: dict = {}
+    assert chat_reply_shaping._drop_sentences_that_put_words_in_his_mouth(
+        trace, user_message="What do you remember?", reply_text=OFFENDING,
+    ) == ""
+    assert trace["text_mutations"][-1]["method"] == "measured_sentence_excision"
+
+
 def test_delivery_gets_shared_history_evidence_from_conversation_reliability(monkeypatch):
     monkeypatch.setattr(shared_history, "fabricated_shared_history",
                         lambda reply, user: [reply + user])

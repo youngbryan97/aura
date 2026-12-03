@@ -663,6 +663,23 @@ def _authored_answer_can_serve_unfinished(contract: Any) -> bool:
     )
 
 
+def _admitted_draft_can_reach_delivery(
+    trace: dict[str, Any], contract: dict[str, Any], final_reply: str, *, is_benchmark: bool
+) -> bool:
+    """Recheck the route's draft admission against the exact output at delivery."""
+    return bool(
+        not is_benchmark
+        and trace.get("authored_answer_unfinished") is True
+        and trace.get("reply_generation_incomplete") is not True
+        and final_reply.strip()
+        and _authored_answer_can_serve_unfinished(contract)
+        and (
+            not contract.get("latent_cortex_succeeded")
+            or contract.get("latent_cortex_output_quality_proven") is True
+        )
+    )
+
+
 def _only_cue_words_stand_against_her(contract: Any, user_message: str, reply: str) -> bool:
     """Her own answer stands at the last exit when the one objection left is the check that reads cue words in the request.
 

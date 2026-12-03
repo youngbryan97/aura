@@ -331,7 +331,7 @@ def _drop_sentences_that_put_words_in_his_mouth(
         if not offending:
             return text
         excised = _without_sentences(text, offending)
-        if not excised or excised == text:
+        if excised == text:
             return text
         _append_turn_text_mutation(
             trace,

@@ -19,6 +19,24 @@ No percentage is meaningful until that inventory is reconciled.
 - Platform limits can suspend execution; continuation does not bypass them.
 - Unknown research outcomes are not deadline commitments or guaranteed wins.
 
+## Findings added on 2 December
+
+- Recurrent experiments. Separate Python-compiled prompts and program states from latent reasoning evidence.
+  Make recurrent and coda attachment, warm-start metadata and integrity measurements agree on hybrid projection
+  geometry. Both seeded decoders now preserve the full seed and draw number. The no-execution behavior canary
+  checks the affected object and negation in its grammatical relation.
+- Static audits. The exception and unconditional-loop checks now inspect control flow. Verify state declarations
+  by qualified field identity, resolve imported random constructors to their bindings, and track successive local-dict
+  lifetimes through forwarding and mutation.
+- Operational proofs. Reconcile watchdog process ownership and retry bounds with the active launcher. Bind release
+  evidence to its source revision and producing artifact. Derive the browser proof from the selected image source,
+  pair canvases by identity in the motion audit, and execute a restore check in the closeout rubric.
+- Cognitive authority. Track F25 and F26 across option formation, transitive provenance, the weight of observed
+  outcomes, capability composition and imagination. Historical success and a proof of impossibility require distinct
+  records. Verify use through production callers and measured outcomes.
+- Live regressions. Track unmeasured service health under R08 and withheld authored chat under R09. Keep the
+  autonomous project lifecycle and the earlier no-reply and number carryover investigations open until verified.
+
 ## Where the pass stands, 2026-09-08
 
 Twelve of sixty-one closed: I01 through I05, I07, R01, R02, R07, R10, G01 and G13. I06 is open with
@@ -1111,6 +1129,9 @@ Inherited ledgers (every unresolved child item is included, not just headings):
   wait budget" recurs.
 - [ ] R08 Resolve neural-feed warnings individually by cause; distinguish
   unrun evidence, missing telemetry, real failure, and historical observations.
+  On 2 December at 16:23, the resilience probe found no usable health readings for dozens of registered services.
+  Its generic status reader guesses from field names and turns an unknown sample into a numeric score.
+  Add service-owned measurements and carry unknown availability through the snapshot, aggregate and repair decisions.
   20 November: "WILL DEFERRED: subconscious_loop/tool_execution -- permission_model_requires_confirmation", 313
   times in her logs from 10 November, and her idle sandbox probe never ran once. Its checked-in script read
   `platform`, which can start a process, so it was rated high, and a high call from her subconscious waits for a
@@ -1715,6 +1736,10 @@ Inherited ledgers (every unresolved child item is included, not just headings):
   reads as well as a leak.
 - [x] R09 Verify complete streaming, durable reconnect, one final answer per
   turn, cancellation, follow-up semantics, and multi-turn context retention.
+  Regression on 2 December at 16:25. An authored draft was admitted with an incomplete coverage receipt.
+  The final gate discarded it even after the unsupported user attributions were excised. The terminal gate now
+  rechecks the admitted draft's final bytes and marks delivery as partial when the remaining output passes its contract.
+  A source-matched desktop replay remains open.
   CLOSED 2026-09-12. The full acceptance matrix now passes: ordinary, tool,
   and latent Stop followed by successful turns; pending-window and reload
   recovery; distinct repeated answers; complete multipart delivery; contextual

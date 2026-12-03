@@ -652,6 +652,7 @@ from .chat_reply_shaping import (  # noqa: E402
 # Lifted to chat_lane_bookkeeping.py. Imported by name so every existing reference —
 # including the tests that read this file as text — keeps resolving.
 from .chat_lane_bookkeeping import (  # noqa: E402
+    _admitted_draft_can_reach_delivery,
     _another_reader_owns_this_turn,
     _apply_aura_voice_shaping_compat,
     _asks_to_read_a_named_file,
@@ -9796,8 +9797,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                                 # apology is not more complete than a partial
                                 # answer. It carries nothing.
                                 logger.warning(
-                                    "Desktop turn served her own UNFINISHED answer rather "
-                                    "than an apology (missing: %s).",
+                                    "Desktop draft admitted for final delivery checks (missing: %s).",
                                     ",".join(
                                         candidate_contract.get("full_mind_missing_proofs") or ()
                                     ),
@@ -11037,6 +11037,20 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 or "unknown",
             )
             _full_mind_unproven = False
+        if _full_mind_unproven and _admitted_draft_can_reach_delivery(
+            _live_turn_trace, final_live_turn_contract, _final_reply, is_benchmark=is_benchmark,
+        ):
+            response_confidence = "bounded"
+            _final_status = "cognitive_engine_served_unfinished"
+            _live_turn_trace["authored_answer_unfinished_served"] = True
+            final_live_turn_contract = _live_turn_contract(
+                lane_status=lane_status,
+                response_confidence=response_confidence,
+                status=_final_status,
+                reply_source=reply_source,
+            )
+            _full_mind_unproven = False
+            logger.info("Delivered the admitted authored draft as a partial reply.")
         if _full_mind_unproven and _bounded_runtime_grounding_can_serve(final_live_turn_contract):
             # This is measured/canonical runtime evidence, not the model's
             # wording. Preserve the useful answer and downgrade its authorship

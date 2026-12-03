@@ -1258,6 +1258,7 @@ def _build_live_turn_contract_payload(
             protected_foreground_generation_proven
         ),
         "authored_answer_completion_proven": authored_answer_completion_proven,
+        "authored_answer_unfinished_served": trace.get("authored_answer_unfinished_served") is True,
         "answer_delivery_proven": answer_delivery_proven,
         "response_authority_kind": response_authority_kind,
         "response_authority_proven": response_authority_proven,
