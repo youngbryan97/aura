@@ -46,9 +46,11 @@ there; a word that stands for a thing said before ("install it") is not read as 
 from __future__ import annotations
 
 import enum
+import functools
 import logging
 import math
 import re
+import time
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Annotated, Any, Literal, get_args, get_origin
@@ -56,6 +58,7 @@ from typing import Annotated, Any, Literal, get_args, get_origin
 import numpy as np
 
 from core.language.english_grammar import parse
+from core.learning.semantic_argument_optimization import ArgumentOptimizationIncompleteError
 from core.language.named_paths import trim_sentence_punctuation
 from core.language.what_she_is_asked_to_do import (
     requested_predicates,
@@ -598,25 +601,65 @@ def _either_way(said: str) -> Order:
     return order
 
 
-def _placed(worth: np.ndarray, apart: Collection[tuple[int, int]] = ()) -> tuple[float, dict[int, int]]:
-    """The way of placing them that is worth most, where each can also be placed nowhere, for nothing, and no two of
-    ``apart`` are both placed."""
-    from scipy.optimize import linear_sum_assignment
+_ASSIGNMENT_BUDGET_S = 5.0
+_Assignment = tuple[float, dict[int, int]]
 
+
+def _placed(worth: np.ndarray, apart: Collection[tuple[int, int]] = (), *,
+            deadline: float, require_one_of: Collection[tuple[int, int]] = ()) -> _Assignment:
+    """Maximize the joint score subject to exclusive roles and evidence spans."""
+    from scipy.optimize import Bounds, LinearConstraint, linear_sum_assignment, milp
+    from scipy.sparse import coo_matrix
+
+    if time.monotonic() >= deadline:
+        raise ArgumentOptimizationIncompleteError("argument_assignment_budget_exhausted")
     things, inputs = worth.shape
-    # A column of its own for each thing to be placed nowhere, so leaving one out never costs another its place.
     whole = np.hstack([worth, np.zeros((things, things))])
     rows, columns = linear_sum_assignment(whole, maximize=True)
     placed = {int(at): int(to) for at, to in zip(rows, columns, strict=True) if to < inputs and worth[at, to] > 0}
-    for one, other in apart:
-        if one in placed and other in placed:
-            ways = []
-            for left_out in (one, other):
-                without = worth.copy()
-                without[left_out, :] = _NEVER
-                ways.append(_placed(without, apart))
-            return max(ways, key=lambda way: way[0])
-    return float(sum(worth[at, to] for at, to in placed.items())), placed
+    clashes = any(one in placed and other in placed for one, other in apart)
+    if not clashes and (not require_one_of or any(placed.get(row) == column for row, column in require_one_of)):
+        return float(sum(worth[at, to] for at, to in placed.items())), placed
+
+    edge_rows, edge_columns = np.nonzero(np.isfinite(worth) & (worth > 0))
+    edges = list(zip(edge_rows, edge_columns, strict=True))
+    keep = {edge: index for index, edge in enumerate(edges)}
+    by_thing: list[list[int]] = [[] for _ in range(things)]
+    by_input: list[list[int]] = [[] for _ in range(inputs)]
+    for edge, (row, column) in enumerate(edges):
+        by_thing[row].append(edge)
+        by_input[column].append(edge)
+    groups = [group for group in (*by_thing, *by_input) if len(group) > 1]
+    groups.extend([*by_thing[a], *by_thing[b]] for a, b in apart if by_thing[a] and by_thing[b])
+    lows, highs = np.zeros(len(groups)), np.ones(len(groups))
+    if require_one_of:
+        required = [keep[edge] for edge in require_one_of if edge in keep]
+        if not required:
+            return -np.inf, {}
+        groups.append(required)
+        lows, highs = np.append(lows, 1), np.append(highs, np.inf)
+    constraint_rows = np.repeat(np.arange(len(groups)), [len(group) for group in groups])
+    constraint_columns = [edge for group in groups for edge in group]
+    matrix = coo_matrix((np.ones(len(constraint_columns)), (constraint_rows, constraint_columns)),
+                        shape=(len(groups), len(keep))).tocsc()
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise ArgumentOptimizationIncompleteError("argument_assignment_budget_exhausted")
+    result = milp(-worth[edge_rows, edge_columns], integrality=np.ones(len(keep)), bounds=Bounds(0, 1),
+                  constraints=LinearConstraint(matrix, lows, highs),
+                  options={"time_limit": remaining, "mip_rel_gap": 0.0})
+    if result.status == 2:
+        return -np.inf, {}
+    if result.status != 0 or result.x is None or time.monotonic() >= deadline:
+        raise ArgumentOptimizationIncompleteError("argument_assignment_not_certified")
+    point = np.rint(result.x)
+    counts = matrix @ point
+    if (not np.all(np.isfinite(result.x)) or not np.allclose(result.x, point, rtol=0, atol=1e-6)
+            or np.any(point < 0) or np.any(point > 1) or np.any(counts < lows) or np.any(counts > highs)):
+        raise ArgumentOptimizationIncompleteError("argument_assignment_not_integral")
+    selected = np.flatnonzero(point)
+    chosen = dict(zip(edge_rows[selected].tolist(), edge_columns[selected].tolist(), strict=True))
+    return float(sum(worth[at, to] for at, to in chosen.items())), chosen
 
 
 def _same_value(one: Any, other: Any) -> bool:
@@ -636,6 +679,7 @@ def _otherwise(
     row: int,
     column: int,
     same: Collection[int],
+    solve: Callable[..., _Assignment],
 ) -> float:
     """Best competing assignment that uses the slot or occupies the selected evidence.
 
@@ -652,28 +696,18 @@ def _otherwise(
 
     without = worth.copy()
     without[list(same), column] = _NEVER
-    best = -np.inf
-    for thing, to in zip(*np.nonzero(without > 0), strict=True):
-        if to != column and thing not in occupied:
-            continue
-        best = max(best, _placed_with(without, apart, thing, to))
-    return best
+    alternatives = [(thing, to) for thing, to in zip(*np.nonzero(without > 0), strict=True)
+                    if to == column or thing in occupied]
+    return solve(without, require_one_of=alternatives)[0] if alternatives else -np.inf
 
 
-def _placed_with(worth: np.ndarray, apart: Collection[tuple[int, int]], row: int, column: int) -> float:
+def _placed_with(worth: np.ndarray, row: int, column: int, solve: Callable[..., _Assignment]) -> float:
     """Score the strongest complete assignment containing a particular binding."""
-    rest = worth.copy()
-    rest[row, :], rest[:, column] = _NEVER, _NEVER
-    for first, last in apart:
-        if first == row:
-            rest[last, :] = _NEVER
-        elif last == row:
-            rest[first, :] = _NEVER
-    return float(worth[row, column]) + _placed(rest, apart)[0]
+    return solve(worth, require_one_of=((row, column),))[0]
 
 
 def _the_right_way_round(worth: np.ndarray, apart: Collection[tuple[int, int]], has: Sequence[Held], purposes: Sequence[str],
-                         order: Order, could: Collection[tuple[int, int]] = ()) -> np.ndarray:
+                         order: Order, could: Collection[tuple[int, int]], solve: Callable[..., _Assignment]) -> np.ndarray:
     """``worth`` with the wrong way round ruled out, for each two things that could each go where the other does, where
     it is known which goes where.
 
@@ -681,13 +715,13 @@ def _the_right_way_round(worth: np.ndarray, apart: Collection[tuple[int, int]], 
     about where either could be placed in either, and not only where both could be placed in both: her encoder tells
     sorts apart and hardly two of one sort, so it can leave the right way round under FITS and the wrong way over it.
     Two that are placed and could each go where the other does are asked too, whatever sort they are."""
-    worth, asked = worth.copy(), set()
+    worth, asked, could = worth.copy(), set(), frozenset(could)
     for one, other in ((a, b) for a in range(len(has)) for b in range(a + 1, len(has))):
         if (has[one].reference or has[other].reference or has[one].sort != has[other].sort
                 or has[one].sort == "words" or (one, other) in apart):
             continue
         for to, there in ((a, b) for a in range(worth.shape[1]) for b in range(a + 1, worth.shape[1])):
-            if not {(one, to), (one, there), (other, to), (other, there)} <= set(could):
+            if not {(one, to), (one, there), (other, to), (other, there)} <= could:
                 continue
             if max(worth[one, to], worth[one, there], worth[other, to], worth[other, there]) <= 0:
                 continue
@@ -698,7 +732,7 @@ def _the_right_way_round(worth: np.ndarray, apart: Collection[tuple[int, int]], 
             ones, others = (to, there) if right else (there, to)
             worth[one, others] = worth[other, ones] = _NEVER
     while True:
-        placed = sorted(_placed(worth, apart)[1].items())
+        placed = sorted(solve(worth)[1].items())
         turned = False
         for (one, to), (other, there) in ((a, b) for n, a in enumerate(placed) for b in placed[n + 1:]):
             this = (one, other, *sorted((to, there)))
@@ -728,6 +762,16 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
     """What an ability whose form is ``form`` is to be given, of what she ``has``. ``hers`` are the inputs for her own
     words. ``said`` is what was asked, which one of a set can be told from. ``finds_out`` is that all the ability does is
     find things out, so a question can be what it is given."""
+    try:
+        return _bind_inputs(form, has, hers=hers, said=said, finds_out=finds_out, near=near, order=order,
+                            references=references)
+    except ArgumentOptimizationIncompleteError:
+        fields = getattr(form, "model_fields", None) or {}
+        return Inputs(open=dict.fromkeys(fields, "the competing argument assignments could not be resolved"))
+
+
+def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said: str, finds_out: bool,
+                 near: Near | None, order: Order | None, references: ReferenceFrame | None) -> Inputs:
     fields = dict(getattr(form, "model_fields", None) or {})
     near, order = near or _by_her_encoder, order or _either_way(said)
     everything = list(has)
@@ -737,6 +781,7 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
     why: dict[str, str] = {}
     to_find_out: dict[str, Held] = {}
     unresolved_references: dict[str, Held] = {}
+    ambiguous: dict[str, str] = {}
 
     names = [name for name, info in fields.items() if not _set_of(info.annotation)]
     types = {name: _semantic_type(fields[name]) for name in names}
@@ -783,15 +828,16 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
         for name, value in could.items():
             column = names.index(name)
             as_taken[row, column] = value
-            if name in fits:
+            if name in fits and math.isfinite(fits[name]):
                 worth[row, column] = fits[name] - (FITS_HER_WORDS if name in hers and only_quoted else FITS)
                 if worth[row, column] > 0 and one.sort == "words" and types[name] is None:
                     worth[row, column] += _A_WORD * len(str(one.value).split())
 
     if len(has) and len(names):
         apart = [(one, other) for one in range(len(has)) for other in range(one + 1, len(has)) if _share(has[one], has[other])]
-        worth = _the_right_way_round(worth, apart, has, [for_what[name] for name in names], order, set(as_taken))
-        best, placed = _placed(worth, apart)
+        solve = functools.partial(_placed, apart=apart, deadline=time.monotonic() + _ASSIGNMENT_BUDGET_S)
+        worth = _the_right_way_round(worth, apart, has, [for_what[name] for name in names], order, as_taken.keys(), solve)
+        best, placed = solve(worth)
         placed_obligations: set[int] = set()
         for row, column in placed.items():
             name = names[column]
@@ -805,8 +851,8 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
                 and (_same_value(value, as_taken[other, column])
                      or (one.part == selected.part and _share(one, selected)))
             ]
-            if best - _otherwise(worth, apart, row, column, same) < AHEAD:
-                why[name] = "what she has could be put there in more than one way"
+            if best - _otherwise(worth, apart, row, column, same, solve) < AHEAD:
+                why[name] = ambiguous[name] = "what she has could be put there in more than one way"
             elif value is unbound:
                 why[name] = "the reference has no unique observed referent in this conversation"
                 unresolved_references[name] = selected
@@ -828,7 +874,7 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
                 column = int(column)
                 if not (one.reference or (row, column) in deferred):
                     continue
-                if best - _placed_with(worth, apart, row, column) >= AHEAD:
+                if best - _placed_with(worth, row, column, solve) >= AHEAD:
                     continue
                 name = names[column]
                 if one.reference:
@@ -840,7 +886,7 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
                 given.pop(name, None)
                 came_from.pop(name, None)
 
-    requested = (given.keys() | to_find_out.keys() | unresolved_references.keys()).intersection(names)
+    requested = (given.keys() | ambiguous.keys() | to_find_out.keys() | unresolved_references.keys()).intersection(names)
     selectors = {rule.selector for info in fields.values() for rule in info.metadata if isinstance(rule, OperationField)}
     operation_gaps: dict[str, str] = {}
     required_arguments: set[str] = set()
@@ -872,6 +918,7 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
     for name in fields:
         if name in required_arguments and name not in given and name not in hers:
             still_open[name] = why.get(name, "the selected operation requires this input")
+    still_open.update(ambiguous)
     still_open.update(operation_gaps)
     still_open.update((name, why[name]) for name in unresolved_references)
     still_open.update((name, why[name]) for name in to_find_out)

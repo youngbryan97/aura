@@ -338,6 +338,55 @@ def test_overlapping_spans_can_compete_across_disjoint_slots() -> None:
     assert "more than one way" in got.open["what"]
 
 
+def test_joint_assignment_and_forced_alternative_match_exhaustive_results() -> None:
+    import itertools
+    import time
+
+    import numpy as np
+
+    rng = np.random.default_rng(85309)
+    for _trial in range(12):
+        worth = rng.integers(-2, 8, size=(5, 3))
+        apart = ((0, 1), (1, 3), (2, 4))
+        alternatives = ((0, 0), (3, 1))
+        all_scores = []
+        alternative_scores = []
+        for choices in itertools.product(range(-1, worth.shape[1]), repeat=worth.shape[0]):
+            selected = {row: col for row, col in enumerate(choices) if col >= 0}
+            if (len(set(selected.values())) != len(selected)
+                    or any(a in selected and b in selected for a, b in apart)
+                    or any(worth[edge] <= 0 for edge in selected.items())):
+                continue
+            score = sum(worth[edge] for edge in selected.items())
+            all_scores.append(score)
+            if any(selected.get(row) == col for row, col in alternatives):
+                alternative_scores.append(score)
+        deadline = time.monotonic() + 5.0
+        got, _assignment = inputs._placed(worth, apart, deadline=deadline)
+        rival, _assignment = inputs._placed(worth, apart, deadline=deadline, require_one_of=alternatives)
+        assert got == max(all_scores)
+        assert rival == max(alternative_scores, default=-np.inf)
+
+
+def test_uncertified_assignment_cannot_emit_a_binding(monkeypatch) -> None:
+    monkeypatch.setattr(inputs, "_ASSIGNMENT_BUDGET_S", 0.0)
+    result = what_each_input_is(_Moves, [Held("/tmp/a", "file path", "source", "user")],
+                               said="Move it.", near=_nearness({(" ", ""): 5.0}))
+    assert result.given == {} and not result.ready
+    assert set(result.open) == set(_Moves.model_fields)
+
+
+def test_an_ambiguous_optional_value_is_not_silently_replaced_by_its_default() -> None:
+    class Display(BaseModel):
+        format_name: str = Field("compact", description="name of the display format")
+
+    evidence = [Held(format_name, "words", "display format", "user") for format_name in ("grid", "table")]
+    result = what_each_input_is(Display, evidence, near=_nearness({("display format", "display format"): 6.0}))
+
+    assert result.given == {} and not result.ready
+    assert "format_name" in result.open
+
+
 def test_two_mentions_of_the_same_typed_value_support_one_binding() -> None:
     evidence = [
         Held("/tmp/a", "file path", "payload", "user", (1, 7)),
