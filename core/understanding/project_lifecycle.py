@@ -8,7 +8,7 @@ import re
 import time
 from collections.abc import Coroutine
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypedDict
 
 from core.runtime.lockdep import checked_async_lock
 
@@ -26,6 +26,14 @@ class ProjectConflictError(RuntimeError):
     """The project cannot be changed safely in its current state."""
 
 
+class ExperimentBudget(TypedDict):
+    slots: int
+    slot_limit: int
+    bytes: int | None
+    byte_limit: int
+    volume_free_bytes: int | None
+
+
 def experiment_root() -> Path:
     from core.runtime.state_ownership import state_root
 
@@ -40,6 +48,8 @@ def project_root(request: Request) -> Path:
 
 def _existing_directory(path: Path) -> Path:
     while not path.is_dir():
+        if path.parent == path:
+            raise OSError("the experiment volume could not be reached")
         path = path.parent
     return path
 
@@ -68,7 +78,8 @@ def _allocated(path: Path) -> int:
     return visit(path)
 
 
-def experiment_budget(ledger: RequestsOfHer) -> dict[str, int]:
+def experiment_budget(ledger: RequestsOfHer) -> ExperimentBudget:
+    """Observe storage without making the project inventory depend on it."""
     from core.runtime.disk_budget import free_space
 
     root = experiment_root()
@@ -84,8 +95,14 @@ def experiment_budget(ledger: RequestsOfHer) -> dict[str, int]:
         used = sum(_allocated(path) for path in root.iterdir() if path.name not in kept)
     except FileNotFoundError:
         used = 0
+    except OSError:
+        used = None
+    try:
+        free = free_space(_existing_directory(root)).free
+    except OSError:
+        free = None
     return {"slots": active, "slot_limit": EXPERIMENT_LIMIT, "bytes": used,
-            "byte_limit": EXPERIMENT_BYTES, "volume_free_bytes": free_space(_existing_directory(root)).free}
+            "byte_limit": EXPERIMENT_BYTES, "volume_free_bytes": free}
 
 
 def require_experiment_room(ledger: RequestsOfHer, *, new: bool, pending_bytes: int = 0) -> None:
@@ -94,7 +111,10 @@ def require_experiment_room(ledger: RequestsOfHer, *, new: bool, pending_bytes: 
     budget = experiment_budget(ledger)
     if new and budget["slots"] >= budget["slot_limit"]:
         raise ProjectConflictError("The experiment slots are full. Keep or delete an existing experiment to make room.")
-    available = budget["byte_limit"] - budget["bytes"]
+    used = budget["bytes"]
+    if used is None or budget["volume_free_bytes"] is None:
+        raise ProjectConflictError("Aura could not measure the storage available for experiments.")
+    available = EXPERIMENT_BYTES - used
     if available <= 0 or pending_bytes > available:
         raise ProjectConflictError("The experiments have reached their storage budget.")
     # A new experiment reserves the remainder of its pool against the
@@ -132,10 +152,10 @@ def _page_folder(request: Request) -> Path | None:
 
 
 def project_bytes(request: Request) -> int | None:
-    folder = project_root(request) if request.experiment else _page_folder(request)
     try:
+        folder = project_root(request) if request.experiment else _page_folder(request)
         return _allocated(folder) if folder is not None and folder.is_absolute() and folder.resolve() == folder else None
-    except OSError:
+    except (OSError, ProjectConflictError):
         return None
 
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from pathlib import Path
 
@@ -183,3 +184,25 @@ def test_slot_limit_and_storage_budget_are_admission_authority(ledger, monkeypat
     monkeypatch.setattr(projects, "EXPERIMENT_BYTES", projects.experiment_budget(ledger)["bytes"])
     with pytest.raises(projects.ProjectConflictError, match="storage"):
         projects.check_build_write(project, ledger, page, 100)
+
+
+@pytest.mark.asyncio
+async def test_unavailable_disk_measurement_leaves_projects_visible_and_deletable(ledger, monkeypatch):
+    monkeypatch.setattr(work, "request_access_profile", lambda _request: {"surface": "owner"})
+    project = _project(ledger)
+    root = projects.project_root(project)
+    project.made["page"] = str(_write(root))
+
+    def offline(_path):
+        raise OSError("volume reading is unavailable")
+
+    monkeypatch.setattr("core.runtime.disk_budget.free_space", offline)
+    inventory = json.loads((await work.works()).body)
+    assert any(row["id"] == project.id for row in inventory["works"])
+    assert inventory["experiments"]["bytes"] > 0
+    assert inventory["experiments"]["volume_free_bytes"] is None
+    with pytest.raises(projects.ProjectConflictError, match="could not measure"):
+        await projects.start_experiment(ledger, "Second experiment", effect="program")
+
+    response = await work.retention(project.id, "delete", None)
+    assert response.status_code == 200 and not root.exists()

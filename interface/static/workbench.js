@@ -351,7 +351,9 @@
         const snapshot = await get('/api/work');
         list = snapshot.works || [];
         const budget = snapshot.experiments;
-        const limits = budget ? `Experiments: ${budget.slots}/${budget.slot_limit} slots, ${space(budget.bytes)} of ${space(budget.byte_limit)}, ${space(budget.volume_free_bytes)} free on disk` : '';
+        const storage = Number.isFinite(budget?.bytes) ? `${space(budget.bytes)} of ${space(budget.byte_limit)}` : 'storage usage unavailable';
+        const free = Number.isFinite(budget?.volume_free_bytes) ? `${space(budget.volume_free_bytes)} free on disk` : 'free disk space unavailable';
+        const limits = budget ? `Experiments: ${budget.slots}/${budget.slot_limit} slots, ${storage}, ${free}` : '';
         const summary = $('.wb-budget');
         summary.textContent = limits;
         summary.hidden = !limits;

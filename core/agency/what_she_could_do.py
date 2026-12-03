@@ -325,7 +325,8 @@ async def _make_something(make: Callable[[Any], Awaitable[None]], want: Any) -> 
 def things_to_make(make: Callable[[Any], Awaitable[None]]) -> list[Option]:
     """Offer an admitted experiment or continuation backed by an existing work ID."""
     from core.understanding import carrying_out
-    from core.understanding.project_lifecycle import experiment_budget
+    from core.runtime.disk_budget import DiskBudgetRefusal
+    from core.understanding.project_lifecycle import ProjectConflictError, require_experiment_room
     from core.understanding.requests_of_her import CUT_SHORT, OPEN, PARTLY, UNMET, get_requests_of_her
 
     own = her_own_makes()
@@ -345,8 +346,9 @@ def things_to_make(make: Callable[[Any], Awaitable[None]]) -> list[Option]:
         if len(out) >= OF_A_SORT - 1:
             break
     ledger = get_requests_of_her()
-    budget = experiment_budget(ledger)
-    if budget["slots"] >= budget["slot_limit"] or budget["bytes"] >= budget["byte_limit"]:
+    try:
+        require_experiment_room(ledger, new=True)
+    except (ProjectConflictError, DiskBudgetRefusal, OSError):
         return out
     interests = _available_interests(ledger)[:OF_A_SORT - len(out)]
     if not interests:
@@ -526,7 +528,7 @@ async def _is_so_far(goal_id: str, inquiry: Inquiry) -> None:
     engine = ServiceContainer.get("goal_engine", default=None)
     if engine is None:
         return
-    told = " ".join(f"{q.question} {q.answer}" for q in inquiry.questions if q.answer)
+    told = " ".join(inquiry.known())
     await engine.update_goal_status(goal_id, status="completed" if inquiry.is_done else "in_progress", summary=_short(told, 600),
                                     progress=round(inquiry.met, 3), evidence=[q.where for q in inquiry.questions if q.where][:12])
 
