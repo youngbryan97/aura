@@ -9555,6 +9555,9 @@ needs her 27B free (her app down, or her app's own influence trials).
     with an unconfirmed effect stays open for reconciliation. The legacy model-authored planner has been retired.
     Native search chains carry attributable source text through a typed output port. The downstream step checks the
     port and the retained value before dispatch. The compact display summary is independent of that value.
+    File transfer receipts check the destination derived before dispatch and compare its contents with the source
+    snapshot. A copy also checks that the original still has the same identity and contents. The skill reports those
+    observations from the executor's receipt, including the actual child path when writing into a folder.
   - Kernel dispatch uses the capability registry and native argument paths. An unresolved capability or input stops
     before dispatch and feeds a turn-bound response. Skills without supported argument binding still need a general
     native path from an ordinary request. Exact reasoning engines accept typed problems and their supported notation.

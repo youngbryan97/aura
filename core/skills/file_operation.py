@@ -410,10 +410,10 @@ class FileOperationSkill(BaseSkill):
                     }
                 return {"ok": False, "error": "File not found", "path": path}
 
-            elif action == "move":
+            elif action in {"move", "copy"}:
                 dest_path = params.destination
                 if not dest_path:
-                    return {"ok": False, "error": "Missing 'destination' for move action"}
+                    return {"ok": False, "error": f"Missing 'destination' for {action} action"}
                 try:
                     full_dest = self._safe_resolve(dest_path)
                 except PermissionError as e:
@@ -421,57 +421,38 @@ class FileOperationSkill(BaseSkill):
 
                 result = await ActionExecutor.execute(
                     domain=ActionDomain.FILE_WRITE,
-                    action_name="file_operation.move",
-                    params={"op": "move", "path": full_path, "destination": full_dest},
+                    action_name=f"file_operation.{action}",
+                    params={"op": action, "path": full_path, "destination": full_dest},
                     source="file_operation",
                 )
-                if not result.get("ok"):
-                    return {"ok": False, "error": result.get("error", "move failed"), "path": path}
-                source_exists = await asyncio.to_thread(os.path.exists, full_path)
-                effect = await self._file_effect(full_dest)
-                effect_verified = bool(effect.get("effect_verified")) and not source_exists
+                evidence = result.get("verification_evidence") or {}
+                observed = evidence.get("observation") or {}
+                target = observed.get("destination_state") or {}
+                verified = (result.get("ok") is True and result.get("effect_verified") is True
+                            and observed.get("effect_verified") is True)
+                verb = "Moved" if action == "move" else "Copied"
+                criterion = f"path {verb.lower()}"
+                metadata = {"exists": target.get("exists"), "is_file": target.get("kind") == "file"}
+                if target.get("sha256"):
+                    metadata.update({"sha256": target["sha256"], "bytes": target["size"]})
+                if "source_absent" in observed:
+                    metadata["source_exists"] = not observed["source_absent"]
+                if action == "copy":
+                    metadata["source_sha256"] = target.get("sha256", "") if verified else ""
                 return {
-                    "ok": effect_verified,
-                    "summary": f"Moved {path} to {dest_path}",
+                    "ok": verified,
+                    **({"summary": f"{verb} {path} to {observed['destination']}"} if verified else {
+                        "error": result.get("error") or observed.get("reason") or f"Could not verify the {action} effect",
+                    }),
                     "path": path,
                     "destination": dest_path,
-                    "source_exists": source_exists,
-                    "criteria_results": {"path moved": effect_verified},
-                    **effect,
-                    "effect_verified": effect_verified,
-                }
-
-            elif action == "copy":
-                dest_path = params.destination
-                if not dest_path:
-                    return {"ok": False, "error": "Missing 'destination' for copy action"}
-                try:
-                    full_dest = self._safe_resolve(dest_path)
-                except PermissionError as e:
-                    return {"ok": False, "error": str(e)}
-
-                result = await ActionExecutor.execute(
-                    domain=ActionDomain.FILE_WRITE,
-                    action_name="file_operation.copy",
-                    params={"op": "copy", "path": full_path, "destination": full_dest},
-                    source="file_operation",
-                )
-                if not result.get("ok"):
-                    return {"ok": False, "error": result.get("error", "copy failed"), "path": path}
-                source_effect = await self._file_effect(full_path)
-                dest_effect = await self._file_effect(full_dest)
-                effect_verified = bool(dest_effect.get("effect_verified"))
-                if source_effect.get("sha256") and dest_effect.get("sha256"):
-                    effect_verified = source_effect["sha256"] == dest_effect["sha256"]
-                return {
-                    "ok": effect_verified,
-                    "summary": f"Copied {path} to {dest_path}",
-                    "path": path,
-                    "destination": dest_path,
-                    "source_sha256": source_effect.get("sha256", ""),
-                    "criteria_results": {"path copied": effect_verified},
-                    **dest_effect,
-                    "effect_verified": effect_verified,
+                    "actual_destination": observed.get("destination"),
+                    "criteria_results": {criterion: verified},
+                    "effect_verified": verified,
+                    **{key: result[key] for key in (
+                        "transport_succeeded", "retry_safe", "manual_reconciliation_required", "post_action_receipt_id",
+                    ) if key in result},
+                    **metadata,
                 }
 
             elif action == "patch":

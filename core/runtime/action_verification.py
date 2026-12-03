@@ -8,12 +8,15 @@ import inspect
 import json
 import logging
 import os
+import stat
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterator, Mapping
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
 from core.governance.action_domain import ActionDomain
+from core.runtime.file_read_gateway import StableFileIdentity, StableFileReadError, open_stable_readonly_binary
 from core.runtime.skill_contract import ActionExpectation
 
 logger = logging.getLogger(__name__)
@@ -60,7 +63,19 @@ async def capture_pre_action_state(
             _path_presence_snapshot,
             source,
         )
-    return await asyncio.to_thread(_path_snapshot, source)
+    destination = params.get("destination")
+    if destination is None:
+        return await asyncio.to_thread(_path_snapshot, source)
+    source_before, destination_is_directory = await asyncio.gather(
+        asyncio.to_thread(_path_snapshot, source),
+        asyncio.to_thread(lambda: _expanded_path(destination).is_dir()),
+    )
+    # The gateway places a move, or a file copy, inside a directory that
+    # already exists. A directory copy creates exactly the requested tree.
+    requested = _expanded_path(destination)
+    inside = destination_is_directory and (operation == "move" or source_before.get("kind") != "directory")
+    expected = requested / source.name if inside else requested
+    return {**source_before, "expected_destination": os.path.abspath(expected)}
 
 
 async def observe_action_effect(
@@ -230,7 +245,8 @@ async def _observe_file_effect(
     destination_raw = params.get("destination")
 
     if operation == "delete":
-        absent = not await asyncio.to_thread(os.path.lexists, source)
+        state = await asyncio.to_thread(_path_presence_snapshot, source)
+        absent = state.get("exists") is False
         existed_before = pre_state.get("exists") is True
         return {
             "effect_verified": absent,
@@ -248,16 +264,36 @@ async def _observe_file_effect(
                 "kind": f"file_{operation}_readback",
                 "reason": "destination_missing",
             }
-        actual_destination = result.get("destination") or destination_raw
+        expected_destination = pre_state.get("expected_destination")
+        actual_destination = result.get("destination") or expected_destination
+        if not expected_destination or not actual_destination:
+            return {
+                "effect_verified": False,
+                "kind": f"file_{operation}_readback",
+                "reason": "destination_was_not_observed_before_dispatch",
+            }
         destination, requested_destination = await asyncio.gather(
             asyncio.to_thread(_expanded_path, actual_destination),
             asyncio.to_thread(_expanded_path, destination_raw),
         )
-        destination_state = await asyncio.to_thread(_path_snapshot, destination)
-        expected_state = dict(pre_state)
-        equivalent = _snapshots_equivalent(expected_state, destination_state)
-        source_absent = not await asyncio.to_thread(os.path.lexists, source)
-        verified = equivalent and (operation != "move" or source_absent)
+        if os.path.abspath(destination) != expected_destination:
+            return {
+                "effect_verified": False,
+                "kind": f"file_{operation}_readback",
+                "reason": "dispatch_destination_differs_from_expected_location",
+                "expected_destination": expected_destination,
+            }
+        destination_state, source_state = await asyncio.gather(
+            asyncio.to_thread(_path_snapshot, destination),
+            asyncio.to_thread(_path_presence_snapshot if operation == "move" else _path_snapshot, source),
+        )
+        equivalent = _snapshots_equivalent(pre_state, destination_state)
+        source_absent = source_state.get("exists") is False
+        source_preserved = (
+            _snapshots_equivalent(pre_state, source_state) and pre_state.get("identity") == source_state.get("identity")
+            if operation == "copy" else None
+        )
+        verified = equivalent and (source_absent if operation == "move" else source_preserved is True)
         return {
             "effect_verified": verified,
             "kind": f"file_{operation}_readback",
@@ -265,6 +301,7 @@ async def _observe_file_effect(
             "destination": str(destination),
             "content_equivalent": equivalent,
             "source_absent": source_absent,
+            "source_preserved": source_preserved,
             "requested_destination": str(requested_destination),
             "destination_state": destination_state,
         }
@@ -351,20 +388,23 @@ async def _run_verifier(
 
 
 def _path_snapshot(path: Path) -> dict[str, Any]:
-    if not os.path.lexists(path):
-        return {"exists": False, "path": str(path)}
     try:
-        if path.is_symlink():
+        before = path.lstat()
+        identity = (before.st_dev, before.st_ino)
+        if stat.S_ISLNK(before.st_mode):
             target = os.readlink(path)
+            if StableFileIdentity.from_stat(path.lstat()) != StableFileIdentity.from_stat(before):
+                raise StableFileReadError("symlink_changed_during_snapshot", path)
             return {
                 "exists": True,
                 "kind": "symlink",
                 "path": str(path),
+                "identity": identity,
                 "target": target,
-                "fingerprint": hashlib.sha256(target.encode("utf-8")).hexdigest(),
+                "fingerprint": hashlib.sha256(os.fsencode(target)).hexdigest(),
             }
-        if path.is_file():
-            size = path.stat().st_size
+        if stat.S_ISREG(before.st_mode):
+            size = before.st_size
             if size > _MAX_HASHED_BYTES:
                 return {
                     "exists": True,
@@ -374,86 +414,132 @@ def _path_snapshot(path: Path) -> dict[str, Any]:
                     "truncated": True,
                     "fingerprint": "",
                 }
-            digest = _hash_file(path)
+            digest = _hash_file(path, before)
             return {
                 "exists": True,
                 "kind": "file",
                 "path": str(path),
+                "identity": identity,
                 "size": size,
                 "sha256": digest,
                 "fingerprint": f"file:{size}:{digest}",
             }
-        if path.is_dir():
+        if stat.S_ISDIR(before.st_mode):
             manifest: list[tuple[str, str, int, str]] = []
+            directories = {path: StableFileIdentity.from_stat(before)}
             hashed_bytes = 0
             truncated = False
-            for entry in sorted(path.rglob("*"), key=lambda item: item.as_posix()):
-                if len(manifest) >= _MAX_MANIFEST_ENTRIES:
-                    truncated = True
-                    break
-                relative = entry.relative_to(path).as_posix()
-                if entry.is_symlink():
-                    manifest.append((relative, "symlink", 0, os.readlink(entry)))
-                elif entry.is_dir():
-                    manifest.append((relative, "dir", 0, ""))
-                elif entry.is_file():
-                    size = entry.stat().st_size
-                    if hashed_bytes + size > _MAX_HASHED_BYTES:
+            with closing(_directory_entries(path, before)) as entries:
+                for entry, entry_state in entries:
+                    if len(manifest) >= _MAX_MANIFEST_ENTRIES:
                         truncated = True
                         break
-                    manifest.append((relative, "file", size, _hash_file(entry)))
-                    hashed_bytes += size
+                    relative = entry.relative_to(path).as_posix()
+                    if stat.S_ISLNK(entry_state.st_mode):
+                        manifest.append((relative, "symlink", 0, os.readlink(entry)))
+                    elif stat.S_ISDIR(entry_state.st_mode):
+                        directories[entry] = StableFileIdentity.from_stat(entry_state)
+                        manifest.append((relative, "dir", 0, ""))
+                    elif stat.S_ISREG(entry_state.st_mode):
+                        size = entry_state.st_size
+                        if hashed_bytes + size > _MAX_HASHED_BYTES:
+                            truncated = True
+                            break
+                        manifest.append((relative, "file", size, _hash_file(entry, entry_state)))
+                        hashed_bytes += size
+                    else:
+                        truncated = True
+                        break
             fingerprint = ""
             if not truncated:
+                if any(StableFileIdentity.from_stat(folder.lstat()) != stamp
+                       for folder, stamp in directories.items()):
+                    raise StableFileReadError("directory_changed_during_snapshot", path)
                 fingerprint = hashlib.sha256(
-                    json.dumps(manifest, separators=(",", ":")).encode("utf-8")
+                    json.dumps(sorted(manifest), separators=(",", ":")).encode("utf-8")
                 ).hexdigest()
             return {
                 "exists": True,
                 "kind": "directory",
                 "path": str(path),
+                "identity": identity,
                 "entries": len(manifest),
                 "hashed_bytes": hashed_bytes,
                 "truncated": truncated,
                 "fingerprint": fingerprint,
             }
         return {"exists": True, "kind": "other", "path": str(path)}
+    except FileNotFoundError:
+        # An entry in a directory may have disappeared while it was being
+        # observed. Only a fresh read of the root can establish root absence.
+        return _path_presence_snapshot(path)
     except OSError as exc:
         return {
-            "exists": True,
+            "exists": None,
             "path": str(path),
             "error_type": type(exc).__qualname__,
             "error": str(exc)[:320],
         }
 
 
+def _directory_entries(root: Path, root_state: os.stat_result) -> Iterator[tuple[Path, os.stat_result]]:
+    """Stream the tree and let any unreadable directory invalidate the observation."""
+    pending = [(root, root_state)]
+    while pending:
+        folder, expected = pending.pop()
+        descriptor = os.open(folder, os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY)
+        try:
+            if StableFileIdentity.from_stat(os.fstat(descriptor)) != StableFileIdentity.from_stat(expected):
+                raise StableFileReadError("directory_changed_before_read", folder)
+            with os.scandir(descriptor) as entries:
+                for entry in entries:
+                    path = folder / entry.name
+                    state = entry.stat(follow_symlinks=False)
+                    yield path, state
+                    if stat.S_ISDIR(state.st_mode):
+                        pending.append((path, state))
+        finally:
+            os.close(descriptor)
+
+
 def _path_presence_snapshot(path: Path) -> dict[str, Any]:
-    if not os.path.lexists(path):
-        return {"exists": False, "path": str(path)}
     try:
-        if path.is_symlink():
+        mode = path.lstat().st_mode
+        if stat.S_ISLNK(mode):
             kind = "symlink"
-        elif path.is_dir():
+        elif stat.S_ISDIR(mode):
             kind = "directory"
-        elif path.is_file():
+        elif stat.S_ISREG(mode):
             kind = "file"
         else:
             kind = "other"
         return {"exists": True, "kind": kind, "path": str(path)}
+    except FileNotFoundError:
+        return {"exists": False, "path": str(path)}
     except OSError as exc:
         return {
-            "exists": True,
+            "exists": None,
             "path": str(path),
             "error_type": type(exc).__qualname__,
             "error": str(exc)[:320],
         }
 
 
-def _hash_file(path: Path) -> str:
+def _hash_file(path: Path, before: os.stat_result) -> str:
     digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+    size = before.st_size
+    with open_stable_readonly_binary(path, max_bytes=size) as (handle, identity):
+        if identity != StableFileIdentity.from_stat(before):
+            raise StableFileReadError("file_changed_before_snapshot", path)
+        remaining = size
+        while remaining:
+            chunk = handle.read(min(remaining, 1024 * 1024))
+            if not chunk:
+                raise StableFileReadError("incomplete_snapshot", path)
             digest.update(chunk)
+            remaining -= len(chunk)
+        if handle.read(1) or StableFileIdentity.from_stat(path.lstat()) != identity:
+            raise StableFileReadError("path_changed_during_snapshot", path)
     return digest.hexdigest()
 
 

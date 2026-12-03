@@ -502,6 +502,104 @@ async def test_copy_verification_uses_gateway_final_destination(
     observation = result["verification_evidence"]["observation"]
     assert observation["destination"] == str(final_path)
     assert observation["requested_destination"] == str(destination_dir)
+    assert observation["source_preserved"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["copy", "move"])
+async def test_file_skill_reports_the_verified_child_inside_a_folder(
+    action_runtime: Any,
+    tmp_path: Path,
+    operation: str,
+) -> None:
+    from core.skills.file_operation import FileOperationSkill
+
+    source = tmp_path / "original.txt"
+    source.write_text("planned transfer", encoding="utf-8")
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    skill = FileOperationSkill()
+    skill.root_dir = str(tmp_path)
+
+    result = await skill.execute({"action": operation, "path": source.name, "destination": folder.name})
+
+    expected = folder / source.name
+    assert result["ok"] and result["effect_verified"]
+    assert result["actual_destination"] == str(expected)
+    assert result["is_file"] and result["sha256"]
+    assert expected.read_text(encoding="utf-8") == "planned transfer"
+    assert source.exists() == (operation == "copy")
+
+
+@pytest.mark.asyncio
+async def test_directory_copy_verifies_its_tree_and_preserves_the_original(
+    action_runtime: Any,
+    tmp_path: Path,
+) -> None:
+    executor, _fake_will, _store = action_runtime
+    source = tmp_path / "original"
+    nested = source / "nested"
+    nested.mkdir(parents=True)
+    (nested / "payload.txt").write_text("nested content", encoding="utf-8")
+    (source / "shortcut").symlink_to("nested/payload.txt")
+    destination = tmp_path / "copy"
+
+    result = await executor.ActionExecutor.execute(
+        domain="file_write", action_name="copy_tree",
+        params={"op": "copy", "path": str(source), "destination": str(destination)},
+        source="effect_test",
+    )
+
+    assert result["effect_verified"] is True
+    observed = result["verification_evidence"]["observation"]
+    assert observed["source_preserved"] is True
+    assert observed["destination_state"]["entries"] == 3
+    assert (destination / "shortcut").readlink() == Path("nested/payload.txt")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("violation", ["different_destination", "source_changed", "source_replaced"])
+async def test_copy_cannot_verify_from_one_matching_file_alone(
+    action_runtime: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    violation: str,
+) -> None:
+    executor, _fake_will, _store = action_runtime
+    source = tmp_path / "before"
+    destination = tmp_path / "desired"
+    source.write_text("original", encoding="utf-8")
+
+    async def routed_effect(original: Path, target: Path, *, source: str) -> str:
+        original, target = Path(original), Path(target)
+        if violation == "different_destination":
+            return str(original)
+        target.write_text("original", encoding="utf-8")
+        if violation == "source_replaced":
+            replacement = original.with_suffix(".replacement")
+            replacement.write_text("original", encoding="utf-8")
+            replacement.replace(original)
+        else:
+            original.write_text("changed", encoding="utf-8")
+        return str(target)
+
+    monkeypatch.setattr(executor, "get_file_write_gateway", lambda: SimpleNamespace(copy_path_async=routed_effect))
+    result = await executor.ActionExecutor.execute(
+        domain="file_write", action_name="copy_with_separate_readback",
+        params={"op": "copy", "path": str(source), "destination": str(destination)},
+        source="effect_test",
+    )
+
+    assert result["transport_succeeded"] is True
+    assert result["effect_verified"] is False
+    assert result["manual_reconciliation_required"] is True
+    assert result["retry_safe"] is False
+    observation = result["verification_evidence"]["observation"]
+    if violation == "different_destination":
+        assert observation["reason"] == "dispatch_destination_differs_from_expected_location"
+    else:
+        assert observation["content_equivalent"] is True
+        assert observation["source_preserved"] is False
 
 
 @pytest.mark.asyncio
