@@ -12,6 +12,7 @@ import types
 from collections import deque
 
 import numpy as np
+import pytest
 
 from core.consciousness import (
     affective_steering,
@@ -1680,58 +1681,57 @@ def test_experience_consolidator_collects_metacognition_and_reflections(monkeypa
     ]
 
 
-def test_experience_consolidator_sanitizes_llm_identity_payload(tmp_path, monkeypatch):
-    monkeypatch.setattr(
-        experience_consolidator,
-        "NARRATIVE_PATH",
-        tmp_path / "self_narrative.json",
-    )
-    consolidator = ExperienceConsolidator(cognitive_engine=None)
-    consolidator._narrative = experience_consolidator.IdentityNarrative(version=2)
+@pytest.mark.asyncio
+async def test_experience_consolidator_publishes_only_saved_measurements(tmp_path, monkeypatch):
+    monkeypatch.setattr(experience_consolidator, "NARRATIVE_PATH", tmp_path / "self_narrative.json")
+    monkeypatch.setattr(experience_consolidator, "CONSOL_LOG_PATH", tmp_path / "consolidation.jsonl")
+    consolidator = ExperienceConsolidator()
+    monkeypatch.setattr(consolidator, "_background_should_defer", lambda: False)
+    monkeypatch.setattr(consolidator, "_next_home_vector", lambda: (None, None))
+    monkeypatch.setattr(consolidator, "_gather_material", lambda: {"experiences": [
+        {"type": "crsm_moment", "surprise": 0.2},
+        {"type": "crsm_moment", "surprise": float("nan")},
+        {"type": "crsm_moment", "surprise": 0.4},
+        {"type": "felt_moment", "hedonic_delta": 0.1, "response": "I prefer astronomy now"},
+        {"type": "felt_moment", "hedonic_delta": -0.3},
+    ]})
 
-    narrative = consolidator._narrative_from_mapping(
-        {
-            "signature_phrase": "steady " * 80,
-            "stable_traits": ["curious", "curious", "", 42, "reflective"],
-            "learned_preferences": "quiet rooms",
-            "growth_edges": ["patience", None, "precision", "overflow"],
-        }
-    )
+    result = await consolidator.run_now()
+    assert result is not None
+    assert result.measurement_counts == {"crsm_moment": 3, "felt_moment": 2}
+    assert result.mean_prediction_error == pytest.approx(0.3)
+    assert result.mean_hedonic_change == pytest.approx(-0.1)
+    assert result.learned_preferences == [] and result.stable_traits == []
+    restarted = ExperienceConsolidator()
+    assert restarted.get_context_block() == consolidator.get_context_block()
+    assert "astronomy" not in restarted.get_context_block()
 
-    assert narrative.version == 3
-    assert len(narrative.signature_phrase) <= 280
-    assert narrative.stable_traits == ["curious", "42", "reflective"]
-    assert narrative.learned_preferences == ["quiet rooms"]
-    assert narrative.growth_edges == ["patience", "precision", "overflow"]
+    async def failed_save(narrative):
+        return False
+
+    monkeypatch.setattr(consolidator, "_save_narrative", failed_save)
+    assert await consolidator.run_now() is None
+    assert consolidator.narrative is result
+    assert consolidator._cycle_health.score == 0.0
 
 
-def test_experience_consolidator_home_vector_rejects_bad_hidden_states(tmp_path, monkeypatch):
-    monkeypatch.setattr(
-        experience_consolidator,
-        "NARRATIVE_PATH",
-        tmp_path / "self_narrative.json",
-    )
-    crsm = types.SimpleNamespace(
-        _history=deque(
-            [
-                {"hidden": [1.0, 2.0, 3.0], "prediction_error": 0.3},
-                {"hidden": [float("nan"), 2.0, 3.0], "prediction_error": 0.4},
-                {"hidden": [2.0, 3.0, 4.0], "prediction_error": 0.5},
-                {"hidden": [9.0, 9.0], "prediction_error": 0.6},
-                {"hidden": [3.0, 4.0, 5.0], "prediction_error": 0.7},
-            ]
-        ),
-        home_vector=np.ones(2),
-    )
-    crsm_module = types.ModuleType("core.consciousness.crsm")
-    crsm_module.get_crsm = lambda: crsm
-    monkeypatch.setitem(sys.modules, "core.consciousness.crsm", crsm_module)
+def test_crsm_consolidation_measures_fresh_full_width_states():
+    from core.consciousness.crsm import ContinuousRecurrentSelfModel
 
-    narrative = experience_consolidator.IdentityNarrative()
-    ExperienceConsolidator(cognitive_engine=None)._update_crsm_home_vector(narrative)
-
-    assert np.allclose(crsm.home_vector, np.array([0.2, 0.3, 0.4]))
-    assert narrative.home_vector_delta == [2.0, 3.0, 4.0]
+    model = ContinuousRecurrentSelfModel.__new__(ContinuousRecurrentSelfModel)
+    model._h = np.zeros(3)
+    model.home_vector = np.zeros(3)
+    model._history = [
+        {"hidden": [1.0, 2.0, 3.0], "timestamp": 2.0},
+        {"hidden": [float("nan"), 2.0, 3.0], "timestamp": 3.0},
+        {"hidden": [9.0, 9.0], "timestamp": 4.0},
+        {"hidden": [3.0, 4.0, 5.0], "timestamp": 5.0},
+    ]
+    states = model.consolidation_states(after=2.0)
+    assert len(states) == 1 and states[0].tolist() == [3.0, 4.0, 5.0]
+    assert not model.restore_home_vector([0.3, 0.4])
+    assert model.restore_home_vector(np.array([0.3, 0.4, 0.5]))
+    assert model.home_vector.tolist() == [0.3, 0.4, 0.5]
 
 
 def test_experience_consolidator_failure_backoff_records_recovery_action(tmp_path, monkeypatch):

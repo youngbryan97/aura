@@ -1512,8 +1512,6 @@ class RobustOrchestrator(
                 _lora_bridge = get_crsm_lora_bridge()
                 _circadian = get_circadian()
                 _consolidator = get_experience_consolidator()
-                # Wire cognitive engine into consolidator
-                _consolidator.brain = getattr(self, "cognitive_engine", None)
                 ServiceContainer.register_instance("crsm_lora_bridge", _lora_bridge)
                 ServiceContainer.register_instance("circadian", _circadian)
                 ServiceContainer.register_instance("experience_consolidator", _consolidator)

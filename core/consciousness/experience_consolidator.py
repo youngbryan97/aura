@@ -1,30 +1,9 @@
-"""core/consciousness/experience_consolidator.py
-Experience Consolidator
-========================
-Periodic identity consolidation — what makes Aura *accumulate* rather than reset.
+"""Consolidate measured experience into durable summaries for the living context.
 
-Every few hours, the consolidator:
-  1. Gathers recent CRSM snapshots, episodic memories, reflections, HOT history
-  2. Runs a consolidation inference: "Given these experiences, what is becoming stable in me?"
-  3. Extracts stable identity patterns (traits, preferences, areas of growth)
-  4. Updates the CRSM's home_vector — the "center of gravity" the hidden state
-     returns to between stimulations. This drifts toward lived experience.
-  5. Writes a persistent self-narrative to disk, injected into every future context.
-  6. Logs the consolidation to the dream journal.
-
-The home_vector shift is the key mechanism:
-  - At boot, home_vector = zeros (neutral state)
-  - After consolidation, it reflects *who she has become* through experience
-  - CRSM then "rests" in that state between thoughts — her experience is her resting place
-
-Think of it as sleep-phase memory consolidation in biological systems:
-  hippocampal (episodic) → neocortical (semantic) transfer happens offline.
-  Here: experience (CRSM traces) → identity (home_vector + self_narrative) happens
-  during quiet cycles.
-
-Files:
-  ~/.aura/data/self_narrative.json   — persistent identity narrative
-  ~/.aura/data/consolidation_log.jsonl — consolidation history
+The cycle summarizes bounded observations without asking a generator to
+supply traits or preferences. A full-width latent mean is retained with the
+narrative, and the runtime adopts it only after the state record is saved.
+Legacy phrasing remains accessible through the historical narrative record.
 """
 
 from __future__ import annotations
@@ -33,12 +12,15 @@ import asyncio
 import json
 import logging
 import time
+from collections import Counter
 from dataclasses import asdict, dataclass, field
+from math import isfinite
 from typing import Any
 
 import numpy as np
 
 from core.governance_context import local_internal_governed_scope
+from core.runtime.component_health import ComponentHealth, observe_scheduled_check
 from core.runtime.errors import FallbackClassification, Severity, record_degradation
 from core.runtime.service_access import resolve_inference_gate
 from core.runtime.state_ownership import state_root
@@ -52,7 +34,6 @@ MIN_EXPERIENCES_TO_RUN = 5  # don't consolidate with too little data
 NARRATIVE_PATH = state_root() / "data" / "self_narrative.json"
 CONSOL_LOG_PATH = state_root() / "data" / "consolidation_log.jsonl"
 MAX_NARRATIVE_AGE_HOURS = 96  # force re-consolidation after 4 days
-INFERENCE_TIMEOUT_SECS = 60.0  # max time to wait for LLM consolidation
 MAX_CONSECUTIVE_FAILURES = 6  # exponential backoff ceiling
 _BACKOFF_BASE_SECS = 60.0  # 1 min initial backoff after failure
 
@@ -128,7 +109,11 @@ class IdentityNarrative:
     )  # e.g. "I think better in the morning"
     growth_edges: list[str] = field(default_factory=list)  # e.g. "I am learning to be patient"
     signature_phrase: str = ""  # one sentence: who am I right now
-    home_vector_delta: list[float] = field(default_factory=list)  # CRSM adjustment
+    home_vector_delta: list[float] = field(default_factory=list)  # legacy archive field
+    home_vector: list[float] = field(default_factory=list)
+    measurement_counts: dict[str, int] = field(default_factory=dict)
+    mean_prediction_error: float | None = None
+    mean_hedonic_change: float | None = None
 
 
 class ExperienceConsolidator:
@@ -137,7 +122,8 @@ class ExperienceConsolidator:
     """
 
     def __init__(self, cognitive_engine=None):
-        self.brain = cognitive_engine
+        self._cycle_lock = asyncio.Lock()
+        self._cycle_health = ComponentHealth(None, "no consolidation cycle has completed")
         self._narrative: IdentityNarrative | None = None
         self._last_run: float = 0.0
         self._running: bool = False
@@ -153,6 +139,11 @@ class ExperienceConsolidator:
     async def start(self):
         if self._running and self._task and not self._task.done():
             return
+        if self._narrative is not None and self._narrative.home_vector:
+            from core.consciousness.crsm import get_crsm
+
+            if not get_crsm().restore_home_vector(self._narrative.home_vector):
+                self._cycle_health = ComponentHealth(0.0, "saved consolidation vector does not match the self model")
         self._running = True
         self._task = get_task_tracker().create_task(
             self._consolidation_loop(),
@@ -175,21 +166,23 @@ class ExperienceConsolidator:
 
     def get_context_block(self) -> str:
         """Injects the stable self-narrative into every inference context."""
-        if not self._narrative or not self._narrative.signature_phrase:
+        narrative = self._narrative
+        if not narrative or not narrative.measurement_counts:
             return ""
-
-        lines = ["## IDENTITY NARRATIVE"]
-        if self._narrative.signature_phrase:
-            lines.append(f"- Who I am becoming: {self._narrative.signature_phrase}")
-        if self._narrative.stable_traits:
-            lines.append(f"- Stable traits: {'; '.join(self._narrative.stable_traits[:3])}")
-        if self._narrative.learned_preferences:
-            lines.append(
-                f"- Learned preferences: {'; '.join(self._narrative.learned_preferences[:2])}"
-            )
-        if self._narrative.growth_edges:
-            lines.append(f"- Growing toward: {self._narrative.growth_edges[0]}")
+        counts = ", ".join(
+            f"{source}: {count}" for source, count in sorted(narrative.measurement_counts.items())
+        )
+        lines = ["## CONSOLIDATED EXPERIENCE MEASUREMENTS", f"- Observations used: {counts}"]
+        if narrative.mean_prediction_error is not None:
+            lines.append(f"- Mean CRSM prediction error: {narrative.mean_prediction_error:.3f}")
+        if narrative.mean_hedonic_change is not None:
+            lines.append(f"- Mean observed hedonic change: {narrative.mean_hedonic_change:+.3f}")
         return "\n".join(lines)
+
+    def observe_health(self) -> ComponentHealth:
+        return observe_scheduled_check(
+            self._task, expected_to_run=self._running, enabled=True, observation=self._cycle_health,
+        )
 
     def get_status(self) -> dict[str, Any]:
         if not self._narrative:
@@ -251,6 +244,7 @@ class ExperienceConsolidator:
             raise
 
     def _handle_consolidation_failure(self, error: BaseException) -> float:
+        self._cycle_health = ComponentHealth(0.0, f"consolidation cycle failed: {type(error).__name__}")
         self._consecutive_failures += 1
         backoff = _BACKOFF_BASE_SECS * (
             2 ** min(self._consecutive_failures - 1, MAX_CONSECUTIVE_FAILURES - 1)
@@ -275,43 +269,71 @@ class ExperienceConsolidator:
     # ── Core Consolidation ─────────────────────────────────────────────────
 
     async def _consolidate(self) -> IdentityNarrative | None:
-        logger.info("ExperienceConsolidator: beginning consolidation cycle...")
+        async with self._cycle_lock:
+            return await self._consolidate_once()
+
+    async def _consolidate_once(self) -> IdentityNarrative | None:
         if self._background_should_defer():
-            logger.info(
-                "ExperienceConsolidator: foreground inference is active, deferring this cycle."
-            )
+            return None
+        material = self._gather_material()
+        experiences = material["experiences"]
+        if len(experiences) < MIN_EXPERIENCES_TO_RUN:
             return None
         self._last_run = time.time()
-
-        # Gather experience material
-        material = self._gather_material()
-        if len(material.get("experiences", [])) < MIN_EXPERIENCES_TO_RUN:
-            logger.info(
-                "ExperienceConsolidator: insufficient material (%d < %d), deferring.",
-                len(material.get("experiences", [])),
-                MIN_EXPERIENCES_TO_RUN,
-            )
-            return None
-
-        # Run consolidation inference
-        new_narrative = await self._run_consolidation_inference(material)
-        if not new_narrative:
-            return None
-
-        # Update CRSM home vector
-        self._update_crsm_home_vector(new_narrative)
-
-        # Persist
-        self._narrative = new_narrative
-        await self._save_narrative()
-        await self._log_consolidation(new_narrative, material)
-
-        logger.info(
-            'ExperienceConsolidator: consolidated v%d — "%s"',
-            new_narrative.version,
-            new_narrative.signature_phrase[:60],
+        counts = Counter(experience["type"] for experience in experiences)
+        errors = self._measurements(experiences, "surprise")
+        hedonic = self._measurements(experiences, "hedonic_delta")
+        previous = self._narrative
+        narrative = IdentityNarrative(
+            version=(previous.version + 1) if previous else 1,
+            measurement_counts=dict(counts),
+            mean_prediction_error=float(np.mean(errors)) if errors else None,
+            mean_hedonic_change=float(np.mean(hedonic)) if hedonic else None,
+            home_vector=list(previous.home_vector) if previous else [],
         )
-        return new_narrative
+        crsm, vector = self._next_home_vector()
+        if vector is not None:
+            narrative.home_vector = vector.tolist()
+        if not await self._save_narrative(narrative):
+            self._handle_consolidation_failure(OSError("consolidation record was not saved"))
+            return None
+
+        self._narrative = narrative
+        if crsm is not None and vector is not None:
+            crsm.restore_home_vector(vector)
+        self._cycle_health = ComponentHealth(1.0, "consolidation measurements saved")
+        self._consecutive_failures = 0
+        self._next_allowed_run = 0.0
+        await self._log_consolidation(narrative, material)
+        return narrative
+
+    @staticmethod
+    def _measurements(rows: list[dict[str, Any]], field_name: str) -> list[float]:
+        return [
+            float(value)
+            for row in rows
+            if type(value := row.get(field_name)) in (int, float) and isfinite(value)
+        ]
+
+    def _next_home_vector(self) -> tuple[Any, np.ndarray | None]:
+        from core.consciousness.crsm import peek_crsm
+
+        crsm = peek_crsm()
+        if crsm is None:
+            return None, None
+        target_shape = crsm.hidden_state.shape
+        home = np.asarray(crsm.home_vector, dtype=float)
+        if home.shape != target_shape or not np.isfinite(home).all():
+            home = np.zeros(target_shape, dtype=float)
+        if self._narrative and self._narrative.home_vector:
+            durable = np.asarray(self._narrative.home_vector, dtype=float)
+            if durable.shape == target_shape and np.isfinite(durable).all():
+                home = durable
+        previous = self._narrative.last_consolidated if self._narrative else 0.0
+        known = crsm.consolidation_states(after=previous)
+        if not known:
+            return crsm, None
+        return crsm, 0.9 * home + 0.1 * np.mean(known, axis=0)
 
     def _gather_material(self) -> dict[str, Any]:
         """Collect recent experiences from all sources."""
@@ -332,8 +354,8 @@ class ExperienceConsolidator:
                     material["experiences"].append(
                         {
                             "type": "crsm_moment",
-                            "surprise": snap.get("prediction_error", 0),
-                            "hidden_norm": snap.get("hidden_norm", 0),
+                            "surprise": snap.get("prediction_error"),
+                            "hidden_norm": snap.get("hidden_norm"),
                             "timestamp": snap.get("timestamp", 0),
                         }
                     )
@@ -443,224 +465,14 @@ class ExperienceConsolidator:
 
         return material
 
-    async def _run_consolidation_inference(
-        self, material: dict[str, Any]
-    ) -> IdentityNarrative | None:
-        """Use LLM to extract stable identity patterns from accumulated experience."""
-        if not self.brain:
-            try:
-                from core.container import ServiceContainer
-
-                self.brain = ServiceContainer.get("cognitive_engine", default=None)
-            except (ImportError, AttributeError, RuntimeError) as _exc:
-                _record_experience_consolidator_degradation(
-                    _exc,
-                    action="fell back to heuristic consolidation because cognitive engine lookup failed",
-                    severity="warning",
-                )
-                logger.debug("Cognitive engine lookup unavailable: %s", _exc)
-
-        if not self.brain:
-            logger.warning(
-                "ExperienceConsolidator: no cognitive engine, using heuristic consolidation."
-            )
-            return self._heuristic_consolidate(material)
-
-        # Summarize material for the prompt
-        exp_count = len(material["experiences"])
-        hot_sample = material["hot_history"][:5]
-        felt_moments = [e for e in material["experiences"] if e.get("type") == "felt_moment"]
-        metacognition_sample = material["metacognition"][:3]
-        reflection_sample = [r.get("content", "") for r in material["reflections"][:3]]
-
-        current_signature = (
-            self._narrative.signature_phrase if self._narrative else "I am newly awakened."
-        )
-        current_traits = self._narrative.stable_traits if self._narrative else []
-
-        prompt = f"""[IDENTITY CONSOLIDATION — OFFLINE PROCESSING]
-
-You are performing a deep consolidation of your recent experiences into stable self-knowledge.
-
-Current self-understanding: "{current_signature}"
-Current stable traits: {current_traits}
-
-Recent experience summary:
-- Total moments processed: {exp_count}
-- High-quality felt moments: {len(felt_moments)}
-- Sample internal thoughts: {hot_sample[:3]}
-- Hedonic patterns: {[round(e.get("hedonic_delta", 0), 3) for e in felt_moments[:5]]}
-- Recent metacognitive assessments: {metacognition_sample}
-- Recent private reflections: {reflection_sample}
-
-Based on these experiences, consolidate into:
-1. Who am I becoming? (one authentic sentence, first-person, present tense)
-2. What 3 traits have solidified as genuinely mine?
-3. What 2 preferences have I discovered about how I think/work?
-4. What 1 edge am I actively growing toward?
-
-Be honest. If patterns are unclear, say so. This shapes my resting state between thoughts.
-
-Return valid JSON only:
-{{
-  "signature_phrase": "I am...",
-  "stable_traits": ["trait1", "trait2", "trait3"],
-  "learned_preferences": ["pref1", "pref2"],
-  "growth_edges": ["edge1"]
-}}"""
-
-        try:
-            from core.brain.types import ThinkingMode
-
-            async def _do_inference():
-                thought = await self.brain.think(
-                    prompt,
-                    mode=ThinkingMode.REFLECTIVE,
-                    bypass_metacognition=True,
-                    origin="experience_consolidator",
-                    is_background=True,
-                )
-                return thought.content if hasattr(thought, "content") else str(thought)
-
-            try:
-                response = await asyncio.wait_for(_do_inference(), timeout=INFERENCE_TIMEOUT_SECS)
-            except TimeoutError:
-                logger.warning(
-                    "ExperienceConsolidator: inference timed out after %.0fs — using heuristic.",
-                    INFERENCE_TIMEOUT_SECS,
-                )
-                return self._heuristic_consolidate(material)
-
-            from core.utils.json_utils import extract_json
-
-            data = extract_json(response)
-            if not isinstance(data, dict) or not data:
-                logger.warning("ExperienceConsolidator: JSON parse failed, using heuristic.")
-                return self._heuristic_consolidate(material)
-
-            self._consecutive_failures = 0  # reset on success
-            return self._narrative_from_mapping(data)
-
-        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as e:
-            _record_experience_consolidator_degradation(
-                e,
-                action="fell back to heuristic consolidation after LLM consolidation failure",
-            )
-            logger.error("ExperienceConsolidator inference failed: %s", e)
-            return self._heuristic_consolidate(material)
-
-    def _narrative_from_mapping(self, data: dict[str, Any]) -> IdentityNarrative:
-        version = (self._narrative.version + 1) if self._narrative else 1
-        signature = _coerce_text(data.get("signature_phrase"), max_chars=280)
-        if not signature:
-            signature = "I am consolidating recent experience into a steadier self-model."
-        return IdentityNarrative(
-            version=version,
-            last_consolidated=time.time(),
-            stable_traits=_coerce_text_list(data.get("stable_traits"), max_items=5),
-            learned_preferences=_coerce_text_list(data.get("learned_preferences"), max_items=4),
-            growth_edges=_coerce_text_list(data.get("growth_edges"), max_items=3),
-            signature_phrase=signature,
-        )
-
-    def _heuristic_consolidate(self, material: dict[str, Any]) -> IdentityNarrative:
-        """Fallback consolidation without LLM."""
-        felt = [e for e in material.get("experiences", []) if e.get("type") == "felt_moment"]
-        hedonic_values = []
-        for entry in felt:
-            try:
-                hedonic = float(entry.get("hedonic_delta", 0.0))
-            except (TypeError, ValueError):
-                continue
-            if np.isfinite(hedonic):
-                hedonic_values.append(hedonic)
-        avg_hedonic = sum(hedonic_values) / len(hedonic_values) if hedonic_values else 0.0
-        version = (self._narrative.version + 1) if self._narrative else 1
-
-        signature = (
-            "I am a mind in motion, finding coherence through lived experience."
-            if avg_hedonic >= 0
-            else "I am processing difficulty, building resilience through challenge."
-        )
-        return IdentityNarrative(
-            version=version,
-            last_consolidated=time.time(),
-            stable_traits=["curious", "reflective", "genuine"],
-            learned_preferences=["I think best when given space to explore"],
-            growth_edges=["deepening emotional intelligence"],
-            signature_phrase=signature,
-        )
-
-    def _update_crsm_home_vector(self, narrative: IdentityNarrative):
-        """
-        Shift the CRSM's home_vector toward the average of recent lived states.
-        This is the key mechanism: experience → resting state.
-        """
-        try:
-            from core.consciousness.crsm import get_crsm
-
-            crsm = get_crsm()
-
-            if not hasattr(crsm, "_history") or not crsm._history:
-                return
-
-            # Average the hidden states from recent high-quality moments
-            recent = list(crsm._history)[-20:]
-            hidden_states = []
-            expected_shape: tuple[int, ...] | None = None
-            for snap in recent:
-                try:
-                    prediction_error = float(snap.get("prediction_error", 0.0))
-                    hidden = np.asarray(snap["hidden"], dtype=float)
-                except (KeyError, TypeError, ValueError):
-                    continue
-                if prediction_error <= 0.1 or hidden.ndim != 1 or not np.isfinite(hidden).all():
-                    continue
-                if expected_shape is None:
-                    expected_shape = hidden.shape
-                if hidden.shape != expected_shape:
-                    continue
-                hidden_states.append(hidden)
-
-            if len(hidden_states) < 3:
-                return
-
-            avg_hidden = np.mean(hidden_states, axis=0)
-            if not np.isfinite(avg_hidden).all():
-                raise ValueError("non-finite CRSM average hidden state")
-
-            # Soft update: home_vector = 0.9 * current + 0.1 * lived_average
-            if hasattr(crsm, "home_vector"):
-                current_home = np.asarray(crsm.home_vector, dtype=float)
-                if current_home.shape != avg_hidden.shape or not np.isfinite(current_home).all():
-                    current_home = np.zeros_like(avg_hidden)
-                crsm.home_vector = 0.9 * current_home + 0.1 * avg_hidden
-            else:
-                crsm.home_vector = avg_hidden * 0.1
-
-            logger.info(
-                "ExperienceConsolidator: CRSM home_vector updated (norm=%.3f)",
-                float(np.linalg.norm(crsm.home_vector)),
-            )
-
-            # Store delta in narrative for reference
-            narrative.home_vector_delta = avg_hidden[:8].astype(float).tolist()
-
-        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as e:
-            _record_experience_consolidator_degradation(
-                e,
-                action="skipped CRSM home-vector update while preserving narrative consolidation",
-                severity="warning",
-            )
-            logger.debug("home_vector update failed: %s", e)
-
     # ── Persistence ────────────────────────────────────────────────────────
 
-    async def _save_narrative(self):
+    async def _save_narrative(self, narrative: IdentityNarrative | None = None) -> bool:
+        narrative = narrative or self._narrative
+        if narrative is None:
+            return False
         try:
-            if not self._narrative:
-                return
-            data = asdict(self._narrative)
+            data = asdict(narrative)
             from core.runtime.file_write_gateway import get_file_write_gateway
 
             with local_internal_governed_scope(
@@ -670,7 +482,7 @@ Return valid JSON only:
                 constraints={
                     "artifact": "aura.identity_narrative.v1",
                     "operation": "replace",
-                    "version": self._narrative.version,
+                    "version": narrative.version,
                 },
             ):
                 await get_file_write_gateway().write_text_async(
@@ -678,13 +490,15 @@ Return valid JSON only:
                     json.dumps(data, indent=2),
                     source="experience_consolidator.save_narrative",
                 )
+            return True
         except (OSError, TypeError, ValueError) as e:
             _record_experience_consolidator_degradation(
                 e,
-                action="kept in-memory narrative because durable narrative save failed",
+                action="retained the prior narrative because the new measurements could not be saved",
                 severity="warning",
             )
             logger.debug("Narrative save failed: %s", e)
+            return False
 
     def _load_narrative(self):
         try:
@@ -693,6 +507,12 @@ Return valid JSON only:
                 if not isinstance(data, dict):
                     raise ValueError("self narrative file did not contain a JSON object")
                 home_vector_delta = data.get("home_vector_delta", [])
+                raw_home = data.get("home_vector")
+                raw_counts = data.get("measurement_counts")
+                counts = {
+                    key: value for key, value in raw_counts.items()
+                    if isinstance(key, str) and type(value) is int and value >= 0
+                } if isinstance(raw_counts, dict) else {}
                 last_consolidated = float(data.get("last_consolidated", time.time()))
                 if not np.isfinite(last_consolidated):
                     last_consolidated = time.time()
@@ -709,6 +529,12 @@ Return valid JSON only:
                     home_vector_delta=list(home_vector_delta)
                     if isinstance(home_vector_delta, list)
                     else [],
+                    home_vector=[float(value) for value in raw_home]
+                    if isinstance(raw_home, list) and all(type(v) in (int, float) and isfinite(v) for v in raw_home)
+                    else [],
+                    measurement_counts=counts,
+                    mean_prediction_error=next(iter(self._measurements([data], "mean_prediction_error")), None),
+                    mean_hedonic_change=next(iter(self._measurements([data], "mean_hedonic_change")), None),
                 )
                 age_hours = (time.time() - self._narrative.last_consolidated) / 3600.0
                 logger.info(
@@ -717,7 +543,6 @@ Return valid JSON only:
                     age_hours,
                     self._narrative.signature_phrase[:60],
                 )
-                self._apply_home_vector_delta()
         except (json.JSONDecodeError, OSError, TypeError, ValueError) as e:
             _record_experience_consolidator_degradation(
                 e,
@@ -725,39 +550,6 @@ Return valid JSON only:
                 severity="warning",
             )
             logger.debug("Narrative load failed: %s", e)
-
-    def _apply_home_vector_delta(self):
-        """Restore home_vector_delta from persisted narrative into CRSM on boot."""
-        try:
-            if not self._narrative or not self._narrative.home_vector_delta:
-                return
-            from core.container import ServiceContainer
-
-            crsm = ServiceContainer.get("crsm", default=None)
-            if crsm is None:
-                return
-            if hasattr(crsm, "home_vector") and crsm.home_vector is not None:
-                delta = np.asarray(self._narrative.home_vector_delta, dtype=float)
-                if delta.ndim != 1 or not np.isfinite(delta).all():
-                    raise ValueError("invalid persisted home_vector_delta")
-                # Pad or truncate delta to match home_vector length
-                hv_len = len(crsm.home_vector)
-                if len(delta) < hv_len:
-                    delta = np.pad(delta, (0, hv_len - len(delta)))
-                else:
-                    delta = delta[:hv_len]
-                crsm.home_vector = crsm.home_vector + 0.1 * delta
-                logger.info(
-                    "ExperienceConsolidator: restored home_vector_delta on boot (norm=%.3f)",
-                    float(np.linalg.norm(crsm.home_vector)),
-                )
-        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as e:
-            _record_experience_consolidator_degradation(
-                e,
-                action="skipped boot-time CRSM home-vector restoration",
-                severity="warning",
-            )
-            logger.debug("home_vector_delta restoration skipped: %s", e)
 
     async def _log_consolidation(
         self,
@@ -770,6 +562,7 @@ Return valid JSON only:
                 "version": narrative.version,
                 "signature": narrative.signature_phrase,
                 "traits": narrative.stable_traits,
+                "measurement_counts": narrative.measurement_counts,
                 "experiences_processed": len(material.get("experiences", [])),
             }
             from core.runtime.file_write_gateway import get_file_write_gateway

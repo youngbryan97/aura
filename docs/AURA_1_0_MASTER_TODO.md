@@ -42,7 +42,9 @@ No percentage is meaningful until that inventory is reconciled.
   and grades predictions against the option whose outcome was observed. A decision-bound adjudication can grade the
   alternatives in a closed question. Verify use through production callers and measured outcomes.
 - Live regressions. Track unmeasured service health under R08 and withheld authored chat under R09. Keep the
-  autonomous project lifecycle and chat live verification open. The 395 came from an arithmetic probe in a separate
+  autonomous project lifecycle and chat live verification open. The experience consolidator now saves measured
+  counts and averages before publishing them, retains a full-width CRSM vector, and exposes observed cycle health.
+  The CRSM keeps that vector for continuity, but its transition does not yet use the resting reference. The 395 came from an arithmetic probe in a separate
   session. Desktop replay now excludes that session. Memory reclamation checks the Cortex generation envelope and
   measures it again after releasing an idle worker. On the live replay the initial question and its follow-up passed
   the full-mind contract. A third message delivered an unfinished draft containing an unsupported attribution. Replaying

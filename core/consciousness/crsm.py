@@ -221,7 +221,7 @@ class ContinuousRecurrentSelfModel:
         # Rolling history for consolidator and bridge
         self._history.append({
             "timestamp": time.time(),
-            "hidden": self._h[:8].tolist(),  # first 8 dims as compact summary
+            "hidden": self._h.tolist(),
             "hidden_norm": float(np.linalg.norm(self._h)),
             "prediction_error": self._prediction_error,
             "continuity": continuity,
@@ -233,6 +233,27 @@ class ContinuousRecurrentSelfModel:
         if self._tick_count % 200 == 0:
             self._save()
         return self._snapshot
+
+    def consolidation_states(self, *, after: float, limit: int = 30) -> tuple[np.ndarray, ...]:
+        """Read full-width state observations newer than a durable consolidation."""
+        states = []
+        for sample in list(self._history)[-limit:]:
+            try:
+                at = float(sample["timestamp"])
+                hidden = np.asarray(sample["hidden"], dtype=float)
+            except (KeyError, TypeError, ValueError):
+                continue
+            if np.isfinite(at) and at > after and hidden.shape == self._h.shape and np.isfinite(hidden).all():
+                states.append(hidden)
+        return tuple(states)
+
+    def restore_home_vector(self, values: list[float] | np.ndarray) -> bool:
+        """Adopt only a finite checkpoint in this model's full state space."""
+        restored = np.asarray(values, dtype=float)
+        if restored.shape != self._h.shape or not np.isfinite(restored).all():
+            return False
+        self.home_vector = restored.copy()
+        return True
 
     def post_inference_update(self, response_text: str):
         """Called after each LLM inference. Updates self-model based on output.
