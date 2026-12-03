@@ -123,3 +123,24 @@ def test_a_withheld_draft_keeps_current_turn_evidence_in_the_runtime_notice(monk
     assert payload["response"] == "" and payload["said_by"] == "runtime"
     assert "The file has 17 entries." in payload["notice"]
     assert "An unproven draft." not in payload["notice"]
+    if gate == "full_mind":
+        withheld = payload["live_turn_contract"]["withheld_candidate"]
+        assert withheld["missing_proofs"] == ["engine_reply_failed"]
+        assert withheld["candidate_chars"] == len("An unproven draft.")
+        assert withheld["engine_authored_the_text"] is False
+
+
+@pytest.mark.parametrize("authored", [True, False])
+def test_missing_bookkeeping_cannot_confer_authorship(monkeypatch, authored):
+    from interface.routes import chat_no_reply, chat_refusals
+
+    monkeypatch.setattr(chat_no_reply, "what_the_runtime_held", lambda *_a, **_k: "")
+    draft = "Here is what I worked out."
+    response, _ = chat_refusals._fail_closed_on_an_unproven_full_mind_contract(
+        _final_reply=draft, _full_mind_unproven=True,
+        _live_turn_contract=lambda **fields: fields, _live_turn_trace={},
+        final_live_turn_contract={"engine_authored_the_text": authored,
+                                  "full_mind_missing_proofs": ["architecture_context_unbound"]},
+        is_benchmark=False, lane_status={}, semantic_message="What did you work out?", session_id="s",
+    )
+    assert json.loads(response.body)["response"] == (draft if authored else "")

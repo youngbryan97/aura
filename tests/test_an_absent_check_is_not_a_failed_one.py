@@ -100,6 +100,19 @@ def test_the_contract_names_the_cause_it_found(monkeypatch, flag, named) -> None
     assert f"authored_answer_incomplete:{named}" in missing
 
 
+def test_exhausted_retries_cannot_hide_an_observed_incomplete_reply(monkeypatch) -> None:
+    from tests.test_full_mind_proof_degradation import _force_full_mind_runtime, _green_trace, _payload
+    from interface.routes import chat as chat_routes
+
+    _force_full_mind_runtime(monkeypatch, chat_routes)
+    trace = _green_trace()
+    trace.update(completion_retry_exhausted=True, semantic_completion_incomplete=True)
+    missing = _payload(chat_routes, trace)["full_mind_missing_proofs"]
+    assert "authored_answer_incomplete:retry_exhausted" in missing
+    assert "authored_answer_incomplete:semantically_short" in missing
+    assert chat_routes._a_proof_that_says_the_answer_is_unfinished(tuple(missing))
+
+
 class TestOnePolicyAtBothExits:
     """A proof disclosable at one exit and fatal at the next is not a policy.
 

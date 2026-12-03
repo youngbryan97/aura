@@ -405,14 +405,11 @@ def _fail_closed_on_an_unproven_full_mind_contract(
     def _block() -> Any:
         nonlocal final_live_turn_contract
         if _full_mind_unproven:
-            missing = tuple(
-                str(item)
-                for item in (
-                    final_live_turn_contract.get("full_mind_missing_proofs") or ()
-                )
-            )
+            candidate = final_live_turn_contract
+            missing = tuple(map(str, candidate.get("full_mind_missing_proofs") or ()))
             written = str(_final_reply or "").strip()
-            if written and not _a_proof_that_says_the_answer_is_unfinished(missing):
+            if (written and candidate.get("engine_authored_the_text") is True
+                    and not _a_proof_that_says_the_answer_is_unfinished(missing)):
                 # Missing bookkeeping is not evidence the answer is wrong.
                 #
                 # `chat_turn_contract` already separates the proofs that say the
@@ -492,6 +489,15 @@ def _fail_closed_on_an_unproven_full_mind_contract(
                 status="desktop_full_mind_contract_not_proven",
                 reply_source="desktop_full_mind_contract_not_proven",
             )
+            final_live_turn_contract["withheld_candidate"] = {
+                "response_path": candidate.get("response_path"),
+                "missing_proofs": missing,
+                "authored_draft_admitted": _live_turn_trace.get("authored_answer_unfinished") is True,
+                "engine_authored_the_text": candidate.get("engine_authored_the_text") is True,
+                "final_output_contract_proven": candidate.get("final_requested_output_contract_proven") is True,
+                "decoding_interrupted": _live_turn_trace.get("reply_generation_incomplete") is True,
+                "candidate_chars": len(written),
+            }
             return _chat_no_reply.no_reply_payload(
                 why="Her draft for this message was held back: it could not be shown to come from her whole turn.",
                 held=_chat_no_reply.what_the_runtime_held(semantic_message, session_id=session_id),

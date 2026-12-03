@@ -579,9 +579,10 @@ def _build_live_turn_contract_payload_part_5(
         # under this name with completion_retries=0. Nothing had been cut off.
         # Both missing proofs were one absent receipt, and the name sent the
         # investigation after a truncation that never happened.
-        if trace.get("completion_retry_exhausted"):
+        retry_exhausted = bool(trace.get("completion_retry_exhausted"))
+        if retry_exhausted:
             missing_proofs.append("authored_answer_incomplete:retry_exhausted")
-        elif trace.get("reply_generation_incomplete"):
+        if trace.get("reply_generation_incomplete"):
             missing_proofs.append("authored_answer_incomplete:generation_cut_off")
         elif trace.get("semantic_completion_incomplete"):
             missing_proofs.append("authored_answer_incomplete:semantically_short")
@@ -589,7 +590,7 @@ def _build_live_turn_contract_payload_part_5(
             missing_proofs.append("authored_answer_incomplete:nobody_checked")
         elif semantic_completion_expected and not semantic_completion_satisfied:
             missing_proofs.append("authored_answer_incomplete:semantic_contract_unmet")
-        else:
+        elif not retry_exhausted:
             missing_proofs.append("authored_answer_incomplete")
     if not architecture_context_bound:
         missing_proofs.append("architecture_context_unbound")
