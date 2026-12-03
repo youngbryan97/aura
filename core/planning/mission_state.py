@@ -473,7 +473,8 @@ class MissionState:
                 return service, state
 
             service, state = await asyncio.to_thread(appraised)
-            service.apply_soon(state)
+            if not service.apply_soon(state):
+                raise RuntimeError("the committed goal opportunity could not queue its effect")
         except (ImportError, AttributeError, RuntimeError, OSError, TypeError, ValueError) as exc:
             record_degradation(
                 "mission_state.goal_opportunity", exc,

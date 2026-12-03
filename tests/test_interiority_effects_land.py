@@ -488,6 +488,37 @@ def test_apply_refuses_to_re_enter_itself(wired):
     assert engine.max_depth == 1, "a consumer calling back in started a second push"
 
 
+@pytest.mark.asyncio
+async def test_concurrent_effect_deliveries_keep_both_appraisals(wired):
+    service = InteriorityService()
+    first_started = asyncio.Event()
+    release_first = asyncio.Event()
+    delivered = []
+
+    class SlowAffect:
+        async def react(self, trigger, context=None):
+            delivered.append(context["event_id"])
+            if delivered == ["first"]:
+                first_started.set()
+                await release_first.wait()
+            return {}
+
+    ServiceContainer.register_instance("affect_engine", SlowAffect())
+    first = asyncio.create_task(service.apply(_state(event_id="first")))
+    await first_started.wait()
+    second = asyncio.create_task(service.apply(_state(event_id="second")))
+    await asyncio.sleep(0)
+    try:
+        assert delivered == ["first"]
+        assert not second.done()
+    finally:
+        release_first.set()
+
+    results = await asyncio.gather(first, second)
+    assert delivered == ["first", "second"]
+    assert all(result["landed"]["affect"]["moved"] for result in results)
+
+
 def test_apply_soon_schedules_rather_than_blocking():
     """A turn must never wait on the interior push to finish."""
     ServiceContainer.clear()

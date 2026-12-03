@@ -40,6 +40,7 @@ import logging
 import threading
 import time
 from collections.abc import Iterable, Mapping
+from contextvars import ContextVar
 from dataclasses import replace
 from typing import Any
 
@@ -62,7 +63,7 @@ from core.interiority.receptors import get_receptor_bank
 from core.interiority.senses import availability, live_channels
 from core.interiority.stakes import StakeFeed
 from core.runtime.errors import record_degradation
-from core.runtime.lockdep import checked_lock
+from core.runtime.lockdep import checked_lock, checked_semaphore
 from core.runtime.service_access import optional_service
 from core.runtime.task_ownership import create_owned_asyncio_task
 
@@ -84,6 +85,7 @@ def _key_covers(claim_key: str, memory_key: str) -> bool:
 logger = logging.getLogger("Aura.Interiority")
 
 SERVICE_NAME = "interiority"
+_MAX_DEFERRED_APPLICATIONS = 64
 
 
 # Five functions that were methods and never touched `self`. A method that
@@ -236,9 +238,11 @@ class InteriorityService:
         #: Standing retention claims by memory key, with the wall time each
         #: lapses at. Survives the arbitration that raised it.
         self._retention: dict[str, tuple[RetentionClaim, float]] = {}
-        #: True while a push is in flight, so a consumer that calls back in
-        #: cannot start a second one.
-        self._applying = False
+        self._application_lane = checked_semaphore("interiority.effect_delivery")
+        self._application_context: ContextVar[object | None] = ContextVar(
+            "interiority.active_application", default=None,
+        )
+        self._active_application: object | None = None
         self.ledger = ledger or RelationalLedger()
         self.appraisal = AppraisalEngine(self.ledger)
         #: Fills the ledger from stores the runtime already keeps. Without it
@@ -435,19 +439,28 @@ class InteriorityService:
         if target is None:
             return {"applied": False, "reason": "nothing has been appraised yet"}
 
-        # The affect push calls the affect engine, whose own appraisal path
-        # calls back into this service. That loop terminates today because
-        # `tick` does not push, but the invariant is worth holding explicitly
-        # rather than depending on a caller three modules away not changing.
-        with self._lock:
-            if self._applying:
-                return {"applied": False, "reason": "already applying"}
-            self._applying = True
+        # Consumers can call back into interiority. Only descendants of this
+        # application are recursive; independent events wait for the lane.
+        active = self._active_application
+        if active is not None and self._application_context.get() is active:
+            return {"applied": False, "reason": "recursive effect delivery"}
         try:
-            return await self._apply_locked(target)
-        finally:
-            with self._lock:
-                self._applying = False
+            async with self._application_lane:
+                owner = object()
+                token = self._application_context.set(owner)
+                self._active_application = owner
+                try:
+                    return await self._apply_locked(target)
+                finally:
+                    self._active_application = None
+                    self._application_context.reset(token)
+        except TimeoutError as exc:
+            record_degradation(
+                "interiority.service", exc,
+                action="appraisal effect delivery did not finish within the lane budget",
+                extra={"event_id": target.event_id},
+            )
+            return {"applied": False, "reason": "effect delivery timed out"}
 
     async def _apply_locked(self, target: Arbitrated) -> dict[str, Any]:
         landed: dict[str, Any] = {}
@@ -473,15 +486,20 @@ class InteriorityService:
         and the caller continues.
         """
         try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError as exc:
-            logger.debug(
-                "no running loop here, so the interiority push is not scheduled (%s: %s)",
-                type(exc).__name__,
-                exc,
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return False
+        target = state or self.last()
+        if target is None:
+            return False
+        if len(self._pending) >= _MAX_DEFERRED_APPLICATIONS:
+            record_degradation(
+                "interiority.service", RuntimeError("appraisal delivery queue is full"),
+                action="could not queue another appraisal effect",
+                extra={"event_id": target.event_id},
             )
             return False
-        task = create_owned_asyncio_task(self.apply(state))
+        task = create_owned_asyncio_task(self.apply(target), name="interiority.effect_delivery")
         self._pending.add(task)
         task.add_done_callback(self._pending.discard)
         return True
