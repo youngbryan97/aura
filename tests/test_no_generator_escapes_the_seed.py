@@ -73,3 +73,74 @@ def test_two_subsystems_asking_for_the_seed_do_not_draw_the_same_numbers() -> No
         left = [seeded("one").random() for _ in range(3)]
         right = [seeded("two").random() for _ in range(3)]
     assert left != right
+
+
+def test_constructor_identity_survives_import_aliases_and_closure_capture() -> None:
+    from textwrap import dedent
+
+    from tools.audit_unseeded_randomness import unseeded_calls
+
+    source = dedent('''\
+        import random as rng
+        from numpy.random import default_rng as create
+        from random import Random
+        import numpy.random as np_random
+        rng.Random()
+        Random()
+        create()
+        np_random.RandomState()
+        def outer():
+            from random import Random as enclosed
+            def inner():
+                return enclosed()
+            return inner
+        def shadow(create):
+            return create()
+        def local():
+            create = lambda: object()
+            return create()
+        create(seed=11)
+        package = object()
+        package.Random()
+    ''')
+    assert unseeded_calls(source, "binding_example.py") == [
+        (5, "random.Random"),
+        (6, "random.Random"),
+        (7, "numpy.random.default_rng"),
+        (8, "numpy.random.RandomState"),
+        (12, "random.Random"),
+    ]
+
+
+def test_constructor_audit_respects_evaluation_scopes() -> None:
+    from textwrap import dedent
+
+    from tools.audit_unseeded_randomness import unseeded_calls
+
+    source = dedent('''\
+        from random import Random as make
+        def outer():
+            def uses_global(make=make()):
+                return make()
+            def unrelated():
+                from numpy.random import default_rng as create
+                return create(seed=4)
+            return create()
+        class Renderer:
+            from random import SystemRandom as new
+            value = new()
+            def unrelated(self):
+                return new()
+        [make() for make in make()]
+        (make() for make in make())
+        def generic[T](param: T, instance=make()):
+            return make()
+    ''')
+    assert unseeded_calls(source, "scope_example.py") == [
+        (3, "random.Random"),
+        (11, "random.SystemRandom"),
+        (14, "random.Random"),
+        (15, "random.Random"),
+        (16, "random.Random"),
+        (17, "random.Random"),
+    ]
