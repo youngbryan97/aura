@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import stat
 import urllib.parse
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -38,6 +40,9 @@ class EffectKind(StrEnum):
     # strong required check and was unverifiable by construction. The
     # observation already read the clipboard; nothing could ask about it.
     CLIPBOARD_CONTAINS = "clipboard_contains"
+
+
+_FILE_EFFECT_KINDS = frozenset({EffectKind.FILE_EXISTS, EffectKind.FILE_NONEMPTY, EffectKind.FILE_CONTAINS})
 
 
 _APP_ALIASES = {
@@ -160,10 +165,11 @@ class FileFact:
     """What is true of one path on disk, read without touching it."""
 
     path: str
-    exists: bool = False
+    exists: bool | None = None
     size: int = 0
     excerpt: str = ""
     error: str = ""
+    content_complete: bool = False
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -172,6 +178,7 @@ class FileFact:
             "size": self.size,
             "excerpt": self.excerpt[:400],
             "error": self.error,
+            "content_complete": self.content_complete,
         }
 
 
@@ -183,32 +190,48 @@ def observe_paths(paths: Sequence[str]) -> tuple[FileFact, ...]:
     content requirement can be checked without loading an arbitrary artifact
     into memory.
     """
-    import os
+    return tuple(_observe_path(path) for path in dict.fromkeys(str(item or "").strip() for item in paths) if path)
 
-    facts: list[FileFact] = []
-    for raw in dict.fromkeys(str(item or "").strip() for item in paths):
-        if not raw:
-            continue
-        try:
-            expanded = os.path.expanduser(raw)
-            if not os.path.exists(expanded):
-                facts.append(FileFact(path=raw, exists=False))
-                continue
-            size = int(os.path.getsize(expanded)) if os.path.isfile(expanded) else 0
-            excerpt = ""
-            if os.path.isfile(expanded) and size <= 4_000_000:
-                try:
-                    with open(expanded, encoding="utf-8", errors="replace") as handle:
-                        excerpt = handle.read(8000)
-                except OSError as exc:
-                    facts.append(
-                        FileFact(path=raw, exists=True, size=size, error=type(exc).__name__)
-                    )
-                    continue
-            facts.append(FileFact(path=raw, exists=True, size=size, excerpt=excerpt))
-        except (OSError, ValueError) as exc:
-            facts.append(FileFact(path=raw, error=type(exc).__name__))
-    return tuple(facts)
+
+def _file_identity(reading: os.stat_result) -> tuple[int, ...]:
+    return (reading.st_dev, reading.st_ino, reading.st_mode, reading.st_size,
+            reading.st_mtime_ns, reading.st_ctime_ns)
+
+
+def _open_file_for_observation(path: str, flags: int) -> int:
+    return os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK)
+
+
+def _observe_path(path: str) -> FileFact:
+    expanded = os.path.expanduser(path)
+    try:
+        captured = os.lstat(expanded)
+    except (FileNotFoundError, NotADirectoryError):
+        return FileFact(path, exists=False)
+    except (OSError, ValueError) as exc:
+        return FileFact(path, error=type(exc).__name__)
+    if not stat.S_ISREG(captured.st_mode):
+        return FileFact(path, exists=True)
+    size = captured.st_size
+    if size > 4_000_000:
+        return FileFact(path, exists=True, size=size)
+
+    identity = _file_identity(captured)
+    text, error = "", ""
+    try:
+        with open(expanded, encoding="utf-8", newline="", opener=_open_file_for_observation) as handle:
+            if _file_identity(os.fstat(handle.fileno())) != identity:
+                return FileFact(path, error="file_changed_during_observation")
+            text = handle.read(8001)
+    except (OSError, UnicodeError) as exc:
+        error = type(exc).__name__
+    try:
+        if _file_identity(os.lstat(expanded)) != identity:
+            return FileFact(path, error="file_changed_during_observation")
+    except OSError as exc:
+        return FileFact(path, error=type(exc).__name__)
+    return FileFact(path, exists=True, size=size, excerpt=text[:8000], error=error,
+                    content_complete=not error and len(text) <= 8000)
 
 
 @dataclass(frozen=True)
@@ -289,9 +312,6 @@ class DesktopSnapshot:
             "url": self.browser_url,
             "screen": _normalize_text(self.screen_text),
             "running": sorted(_normalize_app_name(app) for app in self.running_apps),
-            "files": sorted(
-                (fact.path, fact.exists, fact.size) for fact in self.files
-            ),
         }
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
@@ -305,9 +325,10 @@ class EffectRequirement:
     description: str
     required: bool = True
     strong: bool = True
+    path: str = ""
 
     def to_dict(self) -> dict[str, object]:
-        return {
+        data: dict[str, object] = {
             "requirement_id": self.requirement_id,
             "kind": self.kind.value,
             "expected": self.expected,
@@ -315,6 +336,18 @@ class EffectRequirement:
             "required": self.required,
             "strong": self.strong,
         }
+        if self.path:
+            data["path"] = self.path
+        return data
+
+    @property
+    def file_target(self) -> tuple[str, str]:
+        if self.kind is not EffectKind.FILE_CONTAINS:
+            return self.expected, ""
+        if self.path:
+            return self.path, self.expected
+        path, _, witness = self.expected.partition("::")
+        return path, witness
 
 
 @dataclass(frozen=True)
@@ -363,10 +396,9 @@ class EffectContract:
         """Paths whose on-disk state this contract is judged against."""
         return tuple(
             dict.fromkeys(
-                requirement.expected.split("::", 1)[0]
+                requirement.file_target[0]
                 for requirement in self.requirements
-                if requirement.kind
-                in {EffectKind.FILE_EXISTS, EffectKind.FILE_NONEMPTY, EffectKind.FILE_CONTAINS}
+                if requirement.kind in _FILE_EFFECT_KINDS
             )
         )
 
@@ -527,19 +559,21 @@ def build_effect_contract(
     lowered = normalized_goal.lower()
     requirements: list[EffectRequirement] = []
     unsupported: list[str] = []
-    seen: set[tuple[EffectKind, str]] = set()
+    seen: set[tuple[EffectKind, str, str]] = set()
 
-    def add(kind: EffectKind, expected: str, description: str) -> None:
-        key = (kind, _normalize_text(expected))
-        if not expected.strip() or key in seen:
+    def add(kind: EffectKind, expected: str, description: str, *, path: str = "") -> None:
+        value = expected if path else expected.strip()
+        key = (kind, path, value if kind in _FILE_EFFECT_KINDS else _normalize_text(value))
+        if not value or key in seen:
             return
         seen.add(key)
         requirements.append(
             EffectRequirement(
                 requirement_id=f"effect-{len(requirements) + 1}",
                 kind=kind,
-                expected=expected.strip(),
+                expected=value,
                 description=description,
+                path=path,
             )
         )
 
@@ -635,12 +669,13 @@ def build_effect_contract(
                 path,
                 f"{path} has content, not just an empty file.",
             )
-    witness_for_file = _text_witness(resolved_text) if target_paths and resolved_text else ""
-    if witness_for_file and len(witness_for_file) >= 4:
+    witness_for_file = str(text_payload or resolved_text)[:160]
+    if target_paths and witness_for_file:
         add(
             EffectKind.FILE_CONTAINS,
-            f"{target_paths[0]}::{witness_for_file}",
+            witness_for_file,
             f"{target_paths[0]} contains the requested text.",
+            path=target_paths[0],
         )
 
     # A clipboard objective names the text it wants there, so the acceptance
@@ -735,7 +770,7 @@ def evaluate_effect_contract(
         for requirement in contract.requirements
     )
     required_passed = all(
-        check.passed
+        check.passed and (requirement.kind is not EffectKind.FILE_CONTAINS or not requirement.strong or check.strong)
         for requirement, check in zip(contract.requirements, checks, strict=True)
         if requirement.required
     )
@@ -743,6 +778,12 @@ def evaluate_effect_contract(
     verified = contract.verifiable and required_passed and strong_passed
     failures = list(contract.unsupported_reasons)
     failures.extend(check.detail for check in checks if not check.passed)
+    failures.extend(
+        f"The earlier contents of {requirement.file_target[0]} do not prove the requested text was added."
+        for requirement, check in zip(contract.requirements, checks, strict=True)
+        if (requirement.kind is EffectKind.FILE_CONTAINS and requirement.required
+            and requirement.strong and check.passed and not check.strong)
+    )
     if not strong_passed and not failures:
         failures.append("no strong objective-specific effect was observed")
     return EffectVerdict(
@@ -764,46 +805,48 @@ def _evaluate_requirement(
     observed = ""
     detail = ""
 
-    if kind in {EffectKind.FILE_EXISTS, EffectKind.FILE_NONEMPTY, EffectKind.FILE_CONTAINS}:
-        path, _, witness = expected.partition("::")
+    if kind in _FILE_EFFECT_KINDS:
+        path, witness = requirement.file_target
         after_fact = after.file_fact(path)
         before_fact = before.file_fact(path)
-        if after_fact is None:
+        if after_fact is None or after_fact.exists is None:
+            error = after_fact.error if after_fact is not None else ""
             return EffectCheck(
                 requirement_id=requirement.requirement_id,
                 kind=kind,
                 passed=False,
                 expected=expected,
                 observed="",
-                detail=f"{path} was never observed",
+                detail=f"{path} could not be observed" + (f" ({error})" if error else ""),
                 required=requirement.required,
                 strong=False,
             )
         observed = f"exists={after_fact.exists};size={after_fact.size}"
+        appeared = before_fact is not None and before_fact.exists is False
+        changed = appeared
         if kind == EffectKind.FILE_EXISTS:
             passed = after_fact.exists
             detail = f"{path} exists" if passed else f"{path} does not exist"
         elif kind == EffectKind.FILE_NONEMPTY:
             passed = after_fact.exists and after_fact.size > 0
+            changed = appeared or (
+                before_fact is not None and before_fact.exists is True and before_fact.size != after_fact.size
+            )
             detail = (
                 f"{path} has {after_fact.size} bytes"
                 if passed
                 else f"{path} is missing or empty"
             )
         else:
-            passed = _normalize_text(witness) in _normalize_text(after_fact.excerpt)
+            passed = after_fact.exists and bool(witness) and witness in after_fact.excerpt
+            changed = appeared or (
+                before_fact is not None and before_fact.content_complete and witness not in before_fact.excerpt
+            )
             detail = (
                 f"{path} contains {witness!r}"
                 if passed
-                else f"{path} does not contain {witness!r}"
+                else f"{path} did not yield a reading containing {witness!r}"
             )
-        # Causal strength: the objective made this true, rather than finding it
-        # true. An unchanged file is honest evidence of nothing.
-        changed = before_fact is None or (
-            before_fact.exists != after_fact.exists
-            or before_fact.size != after_fact.size
-            or before_fact.excerpt != after_fact.excerpt
-        )
         return EffectCheck(
             requirement_id=requirement.requirement_id,
             kind=kind,

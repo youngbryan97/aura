@@ -2,12 +2,16 @@ from __future__ import annotations
 
 from core.runtime.os_automation_effects import (
     DesktopSnapshot,
+    EffectContract,
     EffectKind,
+    EffectRequirement,
+    FileFact,
     build_effect_contract,
     canonical_app_target,
     evaluate_effect_contract,
     extract_direct_application_targets,
     extract_target_apps,
+    observe_paths,
 )
 
 
@@ -26,6 +30,66 @@ def _snapshot(**overrides: object) -> DesktopSnapshot:
     }
     values.update(overrides)
     return DesktopSnapshot.from_mapping(values)
+
+
+def test_file_observations_distinguish_absence_from_an_unreadable_path(tmp_path, monkeypatch):
+    from core.runtime import os_automation_effects as effects
+
+    missing = str(tmp_path / "missing.txt")
+    unverified = str(tmp_path / "unreadable.txt")
+    link = tmp_path / "linked.txt"
+    link.symlink_to(missing)
+    lstat = effects.os.lstat
+
+    def read(path, *args, **kwargs):
+        if str(path) == unverified:
+            raise PermissionError(path)
+        return lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(effects.os, "lstat", read)
+    absent, unknown, link_entry = observe_paths((missing, unverified, str(link)))
+    assert absent.exists is False
+    assert unknown.exists is None and unknown.error == "PermissionError"
+    assert link_entry.exists is True and not link_entry.content_complete
+
+
+def test_file_effect_verifies_exact_text_against_a_measured_baseline(tmp_path):
+    path = str(tmp_path / "case::artifact.txt")
+    content = "Section A\n  Exact Value"
+    requirement = EffectRequirement("text", EffectKind.FILE_CONTAINS, content, "requested content", path=path)
+    contract = EffectContract("file", "write exact content", (requirement,))
+    assert contract.observed_paths == (path,)
+    missing = _snapshot(files=observe_paths((path,)))
+
+    artifact = tmp_path / "case::artifact.txt"
+    artifact.write_text("Section A exact value", encoding="utf-8")
+    assert not evaluate_effect_contract(contract, missing, _snapshot(files=observe_paths((path,)))).verified
+
+    artifact.write_text(content, encoding="utf-8")
+    after = _snapshot(files=observe_paths((path,)))
+    unknown = _snapshot(files=(FileFact(path, error="PermissionError"),))
+    assert evaluate_effect_contract(contract, missing, after).verified
+    assert not evaluate_effect_contract(contract, unknown, after).verified
+    assert not evaluate_effect_contract(contract, after, after).verified
+
+
+def test_a_changed_file_cannot_turn_an_already_present_witness_into_an_effect(tmp_path):
+    path = tmp_path / "report.txt"
+    target = str(path)
+    text = "requested text"
+    contract = EffectContract("file", "add text", (
+        EffectRequirement("body", EffectKind.FILE_CONTAINS, text, "content", path=target),
+        EffectRequirement("size", EffectKind.FILE_NONEMPTY, target, "size"),
+    ))
+    path.write_text(text)
+    before = _snapshot(files=observe_paths((target,)))
+    path.write_text(text + "\nA different change")
+    after = _snapshot(files=observe_paths((target,)))
+
+    verdict = evaluate_effect_contract(contract, before, after)
+    assert verdict.checks[0].passed and not verdict.checks[0].strong
+    assert verdict.checks[1].strong
+    assert not verdict.verified
 
 
 def test_window_contract_rejects_generic_foreground_state() -> None:

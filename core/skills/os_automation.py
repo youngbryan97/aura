@@ -869,7 +869,7 @@ class OSAutomationCompilerSkill(BaseSkill):  # type: ignore[misc]
         if not callable(inspect_script):
             # No UI inspection does not mean no evidence — disk is still readable.
             fallback = (
-                {"files": observe_paths(contract.observed_paths)}
+                {"files": await asyncio.to_thread(observe_paths, contract.observed_paths)}
                 if contract.observed_paths
                 else {}
             )
@@ -982,7 +982,7 @@ class OSAutomationCompilerSkill(BaseSkill):  # type: ignore[misc]
         observed_paths = contract.observed_paths
         if observed_paths:
             # A stat call is cheaper and far stronger evidence than any pixel.
-            values["files"] = observe_paths(observed_paths)
+            values["files"] = await asyncio.to_thread(observe_paths, observed_paths)
 
         return DesktopSnapshot.from_mapping(values), errors
 
