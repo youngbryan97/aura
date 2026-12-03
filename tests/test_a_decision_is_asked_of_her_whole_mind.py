@@ -159,6 +159,40 @@ def test_model_ancestry_survives_a_memory_transform_and_concurrent_faculties(fac
         assert heard.chosen == "b"
 
 
+def test_kept_and_restored_state_cannot_drop_observed_roots(faculties, monkeypatch, tmp_path):
+    from core.runtime import what_she_learned as learned
+    from core.runtime.evidence_ancestry import MODEL_ROOT, UNKNOWN_ROOT, note_model_evidence, observe_evidence
+
+    monkeypatch.setattr(learned, "_KEPT_IN", tmp_path)
+    with observe_evidence():
+        note_model_evidence()
+        assert learned.remember("knowledge", {"claim": "a"})
+        assert learned.remember_beside("knowledge", "capture", b"a")
+    assert learned.keep_as_it_held("knowledge")
+
+    @mind.answers("restored record reader", kinds=(KIND,))
+    def remembers(asked):
+        saved = learned.as_it_held("knowledge")
+        assert saved == {"claim": "a"}
+        option = learned.as_it_held_beside("knowledge", "capture").decode()
+        return Answer("restored record reader", {option: 1.0}, frozenset({"b"}))
+
+    heard = asyncio.run(ask_her_mind(Asked(kind=KIND, options=("a", "b"), asks_her_sources=False)))
+    retained = next(answer for answer in heard.answers if answer.faculty == "restored record reader")
+    assert {MODEL_ROOT, "retained:knowledge", "retained:knowledge.capture"} <= retained.rests_on
+    assert not retained.decides and heard.chosen == "b"
+
+    blob = tmp_path / "knowledge.capture"
+    blob.write_bytes(blob.read_bytes()[:-1] + b"b")
+    with observe_evidence() as trace:
+        assert learned.recall_beside("knowledge", "capture") == b"b"
+    assert UNKNOWN_ROOT in trace.snapshot()
+    assert learned.put_back_as_it_held("knowledge")
+    with observe_evidence() as trace:
+        assert learned.recall_beside("knowledge", "capture") == b"a"
+    assert MODEL_ROOT in trace.snapshot()
+
+
 def test_separate_faculties_agreeing_via_one_shared_record_count_once(faculties, monkeypatch, tmp_path):
     from core.runtime import what_she_learned as learned
 

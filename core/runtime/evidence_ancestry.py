@@ -74,17 +74,17 @@ def observed_roots() -> frozenset[str]:
     return reads.snapshot() if reads is not None else frozenset()
 
 
-def _digest(payload: Mapping[str, Any]) -> str:
-    encoded = json.dumps(payload, separators=(",", ":"), ensure_ascii=True).encode()
+def _digest(payload: Mapping[str, Any] | bytes) -> str:
+    encoded = payload if isinstance(payload, bytes) else json.dumps(payload, separators=(",", ":"), ensure_ascii=True).encode()
     return hashlib.sha256(encoded).hexdigest()
 
 
-def retained_ancestry(payload: Mapping[str, Any]) -> dict[str, Any] | None:
+def retained_ancestry(payload: Mapping[str, Any] | bytes) -> dict[str, Any] | None:
     roots = observed_roots()
     return {"sha256": _digest(payload), "roots": sorted(roots)} if roots else None
 
 
-def retained_roots(payload: Mapping[str, Any], ancestry: Any, *, record: str) -> frozenset[str]:
+def retained_roots(payload: Mapping[str, Any] | bytes, ancestry: Any, *, record: str) -> frozenset[str]:
     if not payload:
         return frozenset()
     root = f"retained:{record}"

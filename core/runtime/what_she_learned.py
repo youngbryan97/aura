@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import re
 from collections.abc import Callable, Mapping, Sequence
 from contextvars import copy_context
@@ -69,6 +70,7 @@ _MOST_KEPT = 60_000
 _CHANGING = checked_lock("what_she_learned.changing")
 _INDEXED_TABLES = "_indexed_tables"
 _EVIDENCE_ANCESTRY = "_retained_evidence_ancestry"
+_BINARY_ANCESTRY = b"\x00Aura binary evidence v1\n"
 _MISSING = object()
 
 
@@ -610,8 +612,19 @@ def remember(world: str, what: dict[str, Any], *, indexed_tables: Sequence[Mappi
 #: Records already read and checked, by where they are kept, when they were last written and how big, and the tables
 #: they were checked against: each one's checked state, as text to read afresh. Every decision looked across all she
 #: had kept and read and checked each again: offline 2026-10-12 a game's decisions spent a thirtieth of its play doing so.
-_RECALLED: dict[tuple[str, int, int, str], tuple[str, frozenset[str]]] = {}
+_RECALLED: dict[tuple[str, tuple[int, ...], str], tuple[str, frozenset[str]]] = {}
+_RECALL_CACHE_LOCK = checked_lock("what_she_learned.recall_cache")
 _MOST_RECALLED = 256
+
+
+def _record_contents(held: dict[str, Any], key: str) -> tuple[dict[str, Any], frozenset[str]]:
+    held.pop("_kept_for", None)
+    ancestry = held.pop(_EVIDENCE_ANCESTRY, None)
+    return held, retained_roots(held, ancestry, record=key)
+
+
+def _file_revision(stat: os.stat_result) -> tuple[int, ...]:
+    return stat.st_dev, stat.st_ino, stat.st_ctime_ns, stat.st_mtime_ns, stat.st_size
 
 
 def recall(world: str, *, indexed_tables: Sequence[Mapping[str, Any]] = ()) -> dict[str, Any]:
@@ -620,17 +633,23 @@ def recall(world: str, *, indexed_tables: Sequence[Mapping[str, Any]] = ()) -> d
     key = named(world)
     path = _kept_in() / f"{key}.json"
     try:
-        stat = path.stat()
+        revision = _file_revision(path.stat())
         tables = json.dumps(list(indexed_tables), sort_keys=True, default=str)
     except (OSError, ValueError, TypeError):
         return {}
-    known = (str(path), stat.st_mtime_ns, stat.st_size, tables)
-    if cached := _RECALLED.get(known):
+    known = (str(path), revision, tables)
+    with _RECALL_CACHE_LOCK:
+        cached = _RECALLED.get(known)
+    if cached is not None:
         encoded, roots = cached
         note_evidence(roots)
         return json.loads(encoded)
     try:
-        held = json.loads(path.read_text())
+        with path.open("rb") as record:
+            revision = _file_revision(os.fstat(record.fileno()))
+            held = json.load(record)
+            if _file_revision(os.fstat(record.fileno())) != revision:
+                return {}
     except (OSError, ValueError, TypeError):
         return {}
     if not isinstance(held, dict):
@@ -639,18 +658,17 @@ def recall(world: str, *, indexed_tables: Sequence[Mapping[str, Any]] = ()) -> d
     # pursuit calls the model of what the world does on its own. A name there
     # is not a model, and every reader of it already refuses a string, so it
     # is left alone rather than guessed at.
-    held.pop("_kept_for", None)
-    ancestry = held.pop(_EVIDENCE_ANCESTRY, None)
-    roots = retained_roots(held, ancestry, record=key)
+    held, roots = _record_contents(held, key)
     note_evidence(roots)
     checked = validate_indexed_state(held, indexed_tables=indexed_tables)
     try:
         encoded = json.dumps(checked)
-        _RECALLED[known] = (encoded, roots)
     except (TypeError, ValueError):
         return checked
-    while len(_RECALLED) > _MOST_RECALLED:
-        del _RECALLED[next(iter(_RECALLED))]
+    with _RECALL_CACHE_LOCK:
+        _RECALLED[(str(path), revision, tables)] = (encoded, roots)
+        while len(_RECALLED) > _MOST_RECALLED:
+            del _RECALLED[next(iter(_RECALLED))]
     return json.loads(encoded)
 
 
@@ -663,6 +681,10 @@ def remember_beside(world: str, what: str, payload: bytes) -> bool:
         from core.governance_context import local_internal_governed_scope
         from core.runtime.file_write_gateway import get_file_write_gateway
 
+        ancestry = retained_ancestry(payload)
+        if ancestry is not None or payload.startswith(_BINARY_ANCESTRY):
+            header = json.dumps(ancestry, separators=(",", ":")).encode()
+            payload = b"".join((_BINARY_ANCESTRY, header, b"\n", payload))
         with local_internal_governed_scope(
             "what_she_learned.remember_beside",
             domain="state_mutation",
@@ -680,13 +702,31 @@ def remember_beside(world: str, what: str, payload: bytes) -> bool:
 
 def recall_beside(world: str, what: str) -> bytes | None:
     """What was kept beside a thing's record under ``what``, or None where nothing was."""
+    return _read_binary(_kept_in(), world, what)
+
+
+def _read_binary(directory: Path, world: str, what: str) -> bytes | None:
     if not re.fullmatch(r"[a-z0-9-]+", what or ""):
         return None
+    key = f"{named(world)}.{what}"
     try:
-        return (_kept_in() / f"{named(world)}.{what}").read_bytes()
+        data = (directory / key).read_bytes()
     # not a failure: nothing kept beside the record is what a first visit has.
     except OSError:
         return None
+    ancestry = None
+    if data.startswith(_BINARY_ANCESTRY):
+        start = len(_BINARY_ANCESTRY)
+        end = data.find(b"\n", start)
+        if end < 0 or end + 1 == len(data):
+            return None
+        try:
+            ancestry = json.loads(data[start:end])
+        except ValueError:
+            ancestry = False
+        data = data[end + 1:]
+    note_evidence(retained_roots(data, ancestry, record=key))
+    return data
 
 
 def kept_worlds() -> list[str]:
@@ -806,19 +846,14 @@ def as_it_held(world: str) -> dict[str, Any]:
         return {}
     if not isinstance(held, dict):
         return {}
-    held.pop("_kept_for", None)
+    held, roots = _record_contents(held, named(world))
+    note_evidence(roots)
     return held
 
 
 def as_it_held_beside(world: str, what: str) -> bytes | None:
     """What was kept beside the record of ``world`` under ``what`` when it was last kept as it held, or None."""
-    if not re.fullmatch(r"[a-z0-9-]+", what or ""):
-        return None
-    try:
-        return (_kept_in() / _HELD / f"{named(world)}.{what}").read_bytes()
-    # not a failure: nothing kept beside the copy is what a record kept without it has.
-    except OSError:
-        return None
+    return _read_binary(_kept_in() / _HELD, world, what)
 
 
 def put_back_as_it_held(world: str) -> bool:

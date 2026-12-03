@@ -46,3 +46,20 @@ def test_a_record_read_once_is_not_read_again_until_it_is_written_and_each_reade
     written = len(reads)
     assert kept.recall("a world") == {"moves": {"right": [3]}} and len(reads) == written + 1
     assert kept.recall("a world") == {"moves": {"right": [3]}} and len(reads) == written + 1
+
+
+def test_equal_size_replacement_cannot_reuse_the_previous_file_versions_evidence(tmp_path, monkeypatch):
+    import os
+
+    kept = what_she_learned
+    monkeypatch.setattr(kept, "_KEPT_IN", tmp_path)
+    assert kept.remember("a world", {"claim": "a"})
+    assert kept.recall("a world") == {"claim": "a"}
+    path = tmp_path / "a-world.json"
+    before = path.stat()
+    replacement = tmp_path / "replacement"
+    replacement.write_bytes(path.read_bytes().replace(b'"claim": "a"', b'"claim": "b"'))
+    os.utime(replacement, ns=(before.st_atime_ns, before.st_mtime_ns))
+    os.replace(replacement, path)
+    assert path.stat().st_mtime_ns == before.st_mtime_ns and path.stat().st_size == before.st_size
+    assert kept.recall("a world") == {"claim": "b"}
