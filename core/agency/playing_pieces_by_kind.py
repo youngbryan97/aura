@@ -2492,11 +2492,17 @@ async def _the_end_as_her_mind_reads_it(game: _Game, situation: dict[str, Any]) 
 
 def _came_of_the_end(game: _Game, option: str) -> None:
     """How the game stood, once something showed it: each faculty that said otherwise is told so."""
-    from core.cognition.a_decision_asked_of_her_mind import came_of_it
+    from core.cognition.a_decision_asked_of_her_mind import DecisionAdjudication, came_of_it
 
     heard, game.heard_of_the_end = game.heard_of_the_end, None
-    if heard is not None:
-        came_of_it(heard, option, True)
+    if heard is None:
+        return
+    # Only the window read in this very decision settles its alternatives.
+    window = heard.asked.situation.get("window")
+    adjudication = None
+    if window and window[0] == option and window[1]:
+        adjudication = DecisionAdjudication(heard.asked.id, option, "game window", str(window[1]))
+    came_of_it(heard, option, True, adjudication=adjudication)
 
 
 async def _when_the_game_offers_no_move(game: _Game) -> str:

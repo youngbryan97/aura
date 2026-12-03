@@ -16,9 +16,8 @@ destroyed answer.
 from __future__ import annotations
 
 import asyncio
-from typing import Any
-
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 

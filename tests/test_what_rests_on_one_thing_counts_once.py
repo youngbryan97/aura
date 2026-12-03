@@ -225,7 +225,11 @@ def _decides(kept: dict, pick: random.Random, rates: list[float], sources: list[
         chosen, _why, standing = mind._weighed(asked, heard, kept)
         if chosen is None:
             chosen = pick.choice([one for one in options if standing[one] == max(standing.values())])
-        mind.came_of_it(Heard(asked, heard, chosen, ""), chosen, chosen == right)
+        # This simulation has an exact oracle for the selected trial. A
+        # successful trial establishes the answer to its closed question.
+        adjudication = (mind.DecisionAdjudication(asked.id, right, "simulation oracle", f"trial {at}")
+                        if chosen == right else None)
+        mind.came_of_it(Heard(asked, heard, chosen, ""), chosen, chosen == right, adjudication=adjudication)
         if at >= times // 2:
             votes = [said[source] for source in sources]
             hers += chosen == right

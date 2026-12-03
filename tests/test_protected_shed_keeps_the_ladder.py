@@ -16,7 +16,6 @@ single GPU slot, which is most of a 72s p50.
 from __future__ import annotations
 
 import asyncio
-
 from types import SimpleNamespace
 
 import pytest

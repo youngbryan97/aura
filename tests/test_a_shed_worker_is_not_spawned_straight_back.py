@@ -15,7 +15,6 @@ grows while the sheds repeat and clears on the next admission that succeeds.
 from __future__ import annotations
 
 import asyncio
-
 from types import SimpleNamespace
 
 import pytest

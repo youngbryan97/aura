@@ -31,8 +31,6 @@ PLAYING = "core/agency/playing_pieces_by_kind.py"
 #: Each function that can rule an option out, and how what it says is known. One that is added here says how.
 KNOWN = {
     (MIND, "_one"): "it passes on what a faculty said, and adds nothing",
-    (MIND, "_what_came_of_it_before"):
-        "one option is right here and another was it, or whoever asked said after how many failures one is given up",
     ("core/agency/bettering_herself.py", "_told_what_came_of_it"): "it reads back what was said, to tell how it came out",
     (PLAYING, "_the_window"): "the window shows how the game ended",
     (PLAYING, "_the_offers"): "the game offers a move, so it has not ended",
@@ -131,6 +129,32 @@ def test_another_decision_and_another_option_of_the_same_one_are_counted(kept):
     mind.came_of_it(heard, "b", False)
     mind.came_of_it(_heard(), "a", True)
     assert kept.held["a test"]["faculties"] == {"one": [2, 2], "other": [1, 1]}
+
+
+def test_an_outcome_only_updates_predictions_for_the_observed_option(kept):
+    asked = Asked(kind="a test", options=("a", "b"), key="here", one_right=True)
+    heard = Heard(asked, [Answer("other option", {"b": 1.0}), Answer("exclusion", rules_out=frozenset({"b"})),
+                          Answer("observed option", {"a": 1.0})], "a", "")
+    mind.came_of_it(heard, "a", True)
+    mind.came_of_it(heard, "b", False)
+    assert kept.held["a test"]["faculties"] == {"observed option": [1, 1], "other option": [0, 1]}
+
+
+def test_only_a_bound_adjudication_grades_alternatives(kept):
+    asked = Asked(kind="a test", options=("a", "b"), key="here", one_right=True)
+    heard = Heard(asked, [Answer("other option", {"b": 1.0})], "a", "")
+    elsewhere = mind.DecisionAdjudication("other decision", "a", "test oracle", "answer proof")
+    with pytest.raises(ValueError, match="exact decision"):
+        mind.came_of_it(heard, "a", True, adjudication=elsewhere)
+    assert kept.held == {}
+
+    proof = mind.DecisionAdjudication(asked.id, "a", "test oracle", "answer proof")
+    mind.came_of_it(heard, "a", True, adjudication=proof)
+    mind.came_of_it(heard, "a", True, adjudication=proof)
+    assert kept.held["a test"]["faculties"] == {"other option": [0, 1]}
+    assert kept.held["a test"]["adjudications"][asked.id] == {
+        "option": "a", "source": "test oracle", "receipt": "answer proof",
+    }
 
 
 def test_what_was_not_kept_is_told_to_nothing_else_and_can_be_told_again(kept):

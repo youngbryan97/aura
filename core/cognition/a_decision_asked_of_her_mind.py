@@ -59,6 +59,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from numbers import Real
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -70,7 +71,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("Aura.Cognition.ADecisionAsked")
 
-__all__ = ["Answer", "Asked", "HER_MODEL", "Heard", "WHAT_CAME_OF_IT", "answers", "ask_her_mind", "came_of_it", "counts_for",
+__all__ = ["Answer", "Asked", "DecisionAdjudication", "HER_MODEL", "Heard", "WHAT_CAME_OF_IT", "answers", "ask_her_mind", "came_of_it", "counts_for",
            "declare_whole_mind_faculty", "faculties_for", "worth_of"]
 
 #: What more than one faculty rests on: her language model, and what came of what she chose before.
@@ -91,9 +92,9 @@ _ONE_FACULTY_S = 1.0
 class Asked:
     """A decision as it is put: its kind, the options, and what makes two situations of it the same one.
 
-    ``one_right`` is that each situation has one right option: once one has come out well, the others are not it.
-    ``given_up_after`` is how many times an option may come out badly in a situation, and never well, before it is
-    not tried there again; none, where it is 0.
+    ``one_right`` declares that the offered options contain exactly one correct answer.
+    ``given_up_after`` is a retry limit on options with failures and no success in this situation.
+    Exhausting that limit makes an option ineligible to retry, without proving anything about the alternatives.
     """
 
     kind: str
@@ -113,6 +114,8 @@ class Asked:
     #: Whether the question and what was heard go into the workspace: not where the asker puts the decision there
     #: itself, as a task does each act it takes, so the stream does not carry one decision three times.
     in_the_stream: bool = True
+    #: Historical counts read by the arbiter for this exact decision snapshot.
+    prior_outcomes: Mapping[str, tuple[int, int]] = field(default_factory=dict, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -151,6 +154,17 @@ class Heard:
     chosen: str | None
     why: str
     standing: dict[str, float] = field(default_factory=dict)
+    retry_exhausted: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True)
+class DecisionAdjudication:
+    """A decision owner's observed answer to this exact closed question."""
+
+    decision_id: str
+    correct_option: str
+    source: str
+    receipt: str
 
 
 Answerer = Callable[[Asked], "Awaitable[Answer | None] | Answer | None"]
@@ -332,11 +346,37 @@ async def _one(faculty: str, answerer: Answerer, asked: Asked, within_s: float,
         return None
 
 
-def _weighed(asked: Asked, heard: list[Answer], kept: Mapping[str, Any]) -> tuple[str | None, str, dict[str, float]]:
+def _prior_outcomes(asked: Asked, kept: Mapping[str, Any]) -> Mapping[str, tuple[int, int]]:
+    history = ((kept.get(asked.kind) or {}).get("situations") or {}).get(asked.key) if asked.key else None
+    counts = {}
+    if isinstance(history, Mapping):
+        for option in asked.options:
+            pair = history.get(option)
+            if isinstance(pair, (list, tuple)) and len(pair) == 2:
+                successes, attempts = pair
+                if type(successes) is int and type(attempts) is int and 0 <= successes <= attempts:
+                    counts[option] = (successes, attempts)
+    return MappingProxyType(counts)
+
+
+def _exhausted_retries(asked: Asked) -> frozenset[str]:
+    if asked.given_up_after <= 0:
+        return frozenset()
+    return frozenset(
+        option for option, (successes, attempts) in asked.prior_outcomes.items()
+        if successes == 0 and attempts >= asked.given_up_after
+    )
+
+
+def _weighed(
+    asked: Asked, heard: list[Answer], kept: Mapping[str, Any],
+    *, retry_exhausted: frozenset[str] = frozenset(),
+) -> tuple[str | None, str, dict[str, float]]:
     """What a decision comes to, by what her model's judgement has no part in."""
     heard = [answer for answer in heard if answer.decides]
     out = set().union(*(a.rules_out for a in heard)) if heard else set()
-    standing = {o: 0.0 for o in asked.options if o not in out}
+    possible = set(asked.options) - out
+    standing = {option: 0.0 for option in asked.options if option in possible and option not in retry_exhausted}
     viewed = {option for answer in heard for option in answer.favours if option in standing}
     among = len(asked.options) if asked.one_right else 2
     for together in _resting_together(heard):
@@ -347,10 +387,12 @@ def _weighed(asked: Asked, heard: list[Answer], kept: Mapping[str, Any]) -> tupl
             if whole > 0.0:
                 # They count between them as much as the most borne out of them, for the mean of what they say.
                 standing[option] += max(weight for weight, _support in says) * sum(w * s for w, s in says) / whole
-    if not standing:
+    if not possible:
         return None, "every option was ruled out", standing
-    if asked.one_right and out and len(standing) == 1:
-        # Elimination is sufficient only when the caller declares one right option.
+    if not standing:
+        return None, "the remaining options exhausted their retry budgets", standing
+    if asked.one_right and out and len(possible) == 1:
+        # Only exclusions established by current evidence can prove an answer.
         return next(iter(standing)), "", standing
     ranked = sorted(standing.items(), key=lambda kv: -kv[1])
     best, score = ranked[0]
@@ -410,19 +452,21 @@ async def ask_her_mind(asked: Asked) -> Heard:
             kept, source_reads = await asyncio.to_thread(_decision_evidence, asked)
     except TimeoutError:
         kept, source_reads = {}, ()
-    asked = replace(asked, source_reads=source_reads)
+    asked = replace(asked, source_reads=source_reads, prior_outcomes=_prior_outcomes(asked, kept))
+    retry_exhausted = _exhausted_retries(asked)
     publish = _publish if asked.in_the_stream else _not_published
     publish("a_decision_asked", {"schema": "aura.decision_asked.v1", "kind": asked.kind, "id": asked.id,
                                  "options": list(asked.options)[:20], "key": asked.key},
             f"asked: {asked.kind}")
     heard = await _gather_faculties(registered, asked, costly=False, deadline=deadline)
-    chosen, why, standing = _weighed(asked, heard, kept)
+    chosen, why, standing = _weighed(asked, heard, kept, retry_exhausted=retry_exhausted)
     if chosen is None and standing:
         more = await _gather_faculties(registered, asked, costly=True, deadline=deadline)
         if more:
             heard += more
-            chosen, why, standing = _weighed(asked, heard, kept)
-    result = Heard(asked=asked, answers=heard, chosen=chosen, why=why, standing=standing)
+            chosen, why, standing = _weighed(asked, heard, kept, retry_exhausted=retry_exhausted)
+    result = Heard(asked=asked, answers=heard, chosen=chosen, why=why, standing=standing,
+                   retry_exhausted=retry_exhausted)
     if chosen is None and standing and asked.asks_her_sources:
         # Source receipts enter the workspace separately from the faculties' votes.
         from core.cognition.asking_her_sources import wonder_about_a_choice
@@ -438,6 +482,7 @@ async def ask_her_mind(asked: Asked) -> Heard:
     publish("a_decision_heard", {"schema": "aura.decision_heard.v1", "kind": asked.kind, "id": asked.id,
                                  "chosen": chosen, "why": why,
                                  "faculties": [a.faculty for a in heard],
+                                 "retry_exhausted": sorted(retry_exhausted),
                                  "source_reads": [read.receipt() for read in source_reads]},
             f"{asked.kind}: {chosen}")
     return result
@@ -455,7 +500,9 @@ TOLD = 500
 SITUATIONS_KEPT = 2000
 
 
-def came_of_it(heard: Heard, option: str, good: bool) -> None:
+def came_of_it(
+    heard: Heard, option: str, good: bool, *, adjudication: DecisionAdjudication | None = None,
+) -> None:
     """What came of taking ``option`` in ``heard``'s decision: kept for that situation, and each faculty that had a view
     on it scored by whether the outcome bore that view out. The grounding faculty's affordances are told too.
 
@@ -465,6 +512,13 @@ def came_of_it(heard: Heard, option: str, good: bool) -> None:
     from core.runtime.what_she_learned import change
 
     asked = heard.asked
+    if option not in asked.options:
+        raise ValueError("an outcome must name an offered option")
+    if adjudication is not None and (
+        not asked.one_right or not good or adjudication.decision_id != asked.id
+        or adjudication.correct_option != option or not adjudication.source.strip() or not adjudication.receipt.strip()
+    ):
+        raise ValueError("an adjudication must establish the correct option of this exact decision")
     this = f"{asked.id}|{option}"
 
     def counted(kept: dict[str, Any]) -> dict[str, Any] | None:
@@ -474,18 +528,23 @@ def came_of_it(heard: Heard, option: str, good: bool) -> None:
             logger.info("what came of %r was told already, so it is not counted again", asked.kind)
             return None
         kind["told"] = [*told, this][-TOLD:]
+        if adjudication is not None:
+            receipts = dict(kind.get("adjudications") or {})
+            if asked.id in receipts:
+                return None
+            receipts[asked.id] = {"option": option, "source": adjudication.source,
+                                  "receipt": adjudication.receipt}
+            kind["adjudications"] = dict(list(receipts.items())[-TOLD:])
         faculties = dict(kind.get("faculties") or {})
         for answer in heard.answers:
             support = answer.favours.get(option)
-            ruled = option in answer.rules_out
-            if support is None and not ruled:
-                # Where one option is the right one and this was it, a faculty that spoke for another was wrong.
-                if good and asked.one_right and any(v > 0 for o, v in answer.favours.items() if o != option):
-                    right, said = (faculties.get(_kept_by(asked.kind, answer)) or [0, 0])
-                    faculties[_kept_by(asked.kind, answer)] = [int(right), int(said) + 1]
-                continue
-            bore_out = (not good) if ruled else ((support > 0) == good if support else None)
-            if bore_out is None:
+            if support:
+                bore_out = (support > 0) == good
+            elif adjudication is not None and any(
+                view > 0.0 for other, view in answer.favours.items() if other != option
+            ):
+                bore_out = False
+            else:
                 continue
             right, said = (faculties.get(_kept_by(asked.kind, answer)) or [0, 0])
             faculties[_kept_by(asked.kind, answer)] = [int(right) + int(bore_out), int(said) + 1]
@@ -523,28 +582,13 @@ def _told_to_her_grounding(asked: Asked, option: str, good: bool) -> None:
 
 @answers("her memory of her own decisions", rests_on=(WHAT_CAME_OF_IT,))
 def _what_came_of_it_before(asked: Asked) -> Answer | None:
-    """Each option tried in this same situation before, held for or against by how it came out; where the situation
-    has one right option and one has come out well, the others ruled out."""
-    if not asked.key:
-        return None
-    here = (((_kept().get(asked.kind) or {}).get("situations") or {}).get(asked.key) or {})
-    if not here:
-        return None
-    favours = {o: 2 * (int(g) + 1) / (int(t) + 2) - 1 for o, (g, t) in here.items() if o in asked.options}
-    good = [o for o, (g, _t) in here.items() if int(g) > 0]
-    established = good[0] if asked.one_right and len(good) == 1 else None
-    given_up = {o for o, (g, t) in here.items()
-                if asked.given_up_after and int(g) == 0 and int(t) >= asked.given_up_after}
-    rules_out = frozenset(o for o in asked.options
-                          if (established is not None and o != established) or o in given_up)
-    if not favours and not rules_out:
-        return None
-    because = "what each option came to here before"
-    if established is not None:
-        because += f"; {established!r} is the one supported by prior outcomes"
-    if given_up:
-        because += f"; given up: {', '.join(sorted(given_up))}"
-    return Answer("her memory of her own decisions", favours, rules_out, because)
+    """Previous outcomes provide empirical support for options that were tried."""
+    favours = {
+        option: 2 * (successes + 1) / (attempts + 2) - 1
+        for option, (successes, attempts) in asked.prior_outcomes.items()
+    }
+    return Answer("her memory of her own decisions", favours,
+                  because="what each option came to here before") if favours else None
 
 
 @answers("her sense of what can be done", rests_on=(WHAT_CAME_OF_IT,))
@@ -557,7 +601,7 @@ def _what_can_be_done(asked: Asked) -> Answer | None:
     table = getattr(model, "affordances", None)
     if not isinstance(table, dict) or not asked.key:
         return None
-    remembered = (((_kept().get(asked.kind) or {}).get("situations") or {}).get(asked.key) or {})
+    remembered = asked.prior_outcomes
     favours = {}
     for option in asked.options:
         info = table.get((asked.kind, f"{asked.key}|{option}"))

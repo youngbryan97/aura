@@ -88,12 +88,24 @@ def test_each_faculty_counts_by_what_its_views_have_come_to(faculties) -> None:
     assert memory.favours["b"] < 0
 
 
-def test_where_a_situation_has_one_right_option_the_one_that_came_out_well_rules_out_the_others(faculties) -> None:
+def test_a_prior_success_cannot_rule_out_a_current_option(faculties) -> None:
     heard = asyncio.run(ask_her_mind(Asked(kind=KIND, options=("a", "b"), key="a form", one_right=True)))
     came_of_it(heard, "a", True)
-    # On another screen of the same situation, "a" is not offered: "b" is not what sets it, whatever likes it.
-    later = asyncio.run(ask_her_mind(Asked(kind=KIND, options=("b",), key="a form", one_right=True)))
-    assert later.chosen is None and later.why == "every option was ruled out"
+    later = asyncio.run(ask_her_mind(Asked(kind=KIND, options=("a", "b"), key="a form", one_right=True)))
+    memory = next(answer for answer in later.answers if answer.faculty == "her memory of her own decisions")
+    assert memory.favours["a"] > 0 and not memory.rules_out
+    assert later.chosen == "b" and set(later.standing) == {"a", "b"}
+
+
+def test_an_exhausted_retry_cannot_prove_the_sole_eligible_answer(faculties, monkeypatch) -> None:
+    kept = {KIND: {"situations": {"a form": {"b": [0, 2]}}}}
+    monkeypatch.setattr(mind, "_kept", lambda: kept)
+    asked = Asked(kind=KIND, options=("unknown", "b", "c"), key="a form", one_right=True,
+                  given_up_after=2, asks_her_sources=False)
+    heard = asyncio.run(ask_her_mind(asked))
+    assert heard.retry_exhausted == frozenset({"b"})
+    assert heard.standing == {"unknown": 0.0}
+    assert heard.chosen is None
 
 
 def test_a_faculty_that_fails_does_not_stop_the_others(faculties) -> None:
@@ -186,7 +198,8 @@ def test_a_way_on_that_led_nowhere_is_given_up_across_pursuits(monkeypatch) -> N
         assert "ways_on_heard" not in keep
     later = asyncio.run(way_on._which_leads_on("An App", act, texts, "BLACK Stockfish"))
     assert later.chosen is None
-    assert "BLACK Stockfish" in {o for a in later.answers for o in a.rules_out}
+    assert "BLACK Stockfish" in later.retry_exhausted
+    assert "BLACK Stockfish" not in {o for a in later.answers for o in a.rules_out}
     # Somewhere else, or for something else, it is not given up.
     elsewhere = asyncio.run(way_on._which_leads_on("Another App", act, texts, "BLACK Stockfish"))
     assert elsewhere.chosen == "BLACK Stockfish"

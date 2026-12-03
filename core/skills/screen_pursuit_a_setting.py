@@ -47,6 +47,7 @@ ACROSS_WITHIN = 0.15
 #: Steps a form is scrolled to find a setting not in view, at most; and how far a step goes, in lines. Short steps, so
 #: a row passes wholly into view: LIVE-like 27 November 2026 a row cut in half by the top of a form read "Depul" "44"
 #: for "Depth" "24", and wholly in view, right.
+SETTING_ATTEMPTS = 2
 SCROLLS_AT_MOST = 8
 SCROLL_LINES = 2
 #: The longest a window is given to show what a press or a typing did.
@@ -242,7 +243,8 @@ async def _the_label_for(target_app: str, name: str, labels: list[str]) -> int |
     from core.cognition.a_decision_asked_of_her_mind import Asked, ask_her_mind
 
     asked = Asked(kind=WHICH_CONTROL, options=tuple(labels), key=f"{target_app}|{name}",
-                  situation={"application": target_app, "setting": name}, one_right=True, within_s=SHOWS_IN_S * 20)
+                  situation={"application": target_app, "setting": name},
+                  given_up_after=SETTING_ATTEMPTS, within_s=SHOWS_IN_S * 20)
     heard = await ask_her_mind(asked)
     _HEARD.set(heard)
     return labels.index(heard.chosen) if heard.chosen in labels else None
@@ -300,7 +302,7 @@ async def set_what_the_goal_sets(target_app: str, goal: str, keep: dict[str, Any
         return False
     name, value = left[0]
     tried: dict[str, int] = keep.setdefault("settings_tried", {})
-    if tried.get(name, 0) >= 2:
+    if tried.get(name, 0) >= SETTING_ATTEMPTS:
         return False
     host = get_host_automation()
     bounds = list(reading.get("bounds") or [])
@@ -388,7 +390,7 @@ async def set_what_the_goal_sets(target_app: str, goal: str, keep: dict[str, Any
     logger.info("set %r to %s in %r, and the window shows %s", label, value, target_app, [n["text"] for n in shown])
     # Typed and not seen there: the window is looked at again before what the goal asks is pressed, as a person
     # looks again at a form before sending it. LIVE 27 November 2026 at 20:37 "Start game" was pressed next.
-    if tried[name] >= 2:
+    if tried[name] >= SETTING_ATTEMPTS:
         _came_of_it(label, False)
     return tried[name] < 2
 

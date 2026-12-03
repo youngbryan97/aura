@@ -33,9 +33,13 @@ No percentage is meaningful until that inventory is reconciled.
   pair canvases by identity in the motion audit, and execute a restore check in the closeout rubric.
 - Cognitive authority. Track F25 and F26 across option formation, transitive provenance, the weight of observed
   outcomes, capability composition and imagination. Historical success and a proof of impossibility require distinct
-  records. Verify use through production callers and measured outcomes.
+  records. The shared arbiter uses historical outcomes as weighted evidence, records exhausted retry budgets separately,
+  and grades predictions against the option whose outcome was observed. A decision-bound adjudication can grade the
+  alternatives in a closed question. Verify use through production callers and measured outcomes.
 - Live regressions. Track unmeasured service health under R08 and withheld authored chat under R09. Keep the
-  autonomous project lifecycle and the earlier no-reply and number carryover investigations open until verified.
+  autonomous project lifecycle and chat live verification open. The 395 came from an arithmetic probe in a separate
+  session. Desktop replay now excludes that session. Memory reclamation checks the Cortex generation envelope and
+  measures it again after releasing an idle worker.
 
 ## Where the pass stands, 2026-09-08
 
