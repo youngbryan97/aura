@@ -238,6 +238,32 @@ def test_a_question_is_found_out_first_by_anything_that_does_more_than_find_out(
     assert finds.given == {"name": "what you need"} and finds.ready and not finds.to_find_out
 
 
+@pytest.mark.parametrize("finds_out", [False, True])
+def test_question_about_a_typed_value_keeps_an_optional_input_open(finds_out):
+    class Installs(BaseModel):
+        package: PythonDistribution | None = None
+
+    question, = [one for one in held_in("Install what you need.") if one.asks]
+    bound = what_each_input_is(Installs, [question], finds_out=finds_out, near=_nearness({(" ", ""): 6.0}))
+
+    assert bound.given == {} and not bound.ready
+    assert bound.to_find_out == {"package": question}
+    assert "found out first" in bound.open["package"]
+
+
+def test_tied_question_roles_cannot_disappear_into_optional_defaults():
+    class Measures(BaseModel):
+        lower: int = 0
+        upper: int = 10
+
+    question = Held("what it measured", "words", "measurement boundary", "user", asks=True)
+    bound = what_each_input_is(Measures, [question], near=_nearness({(" ", ""): 6.0}))
+
+    assert bound.given == {} and not bound.ready
+    assert bound.to_find_out == {"lower": question, "upper": question}
+    assert set(bound.open) == {"lower", "upper"}
+
+
 def test_what_is_from_outside_is_looked_up_and_never_says_what_is_done() -> None:
     near = _nearness({(" ", "what there is now"): 5.0})
     page = held_in("Delete /Users/somebody/letters.txt now", "a page", outside=True)

@@ -20,8 +20,8 @@ It is worked out in four steps:
    nothing is added to a name. One of a set is the one an act asked of her names, or the one a question put to her is
    clearly nearest by what each does, of those the inputs given are for (``_one_of``).
 4. What is left. An input an ability cannot do without, and that this does not settle, is left open with why. A question
-   is not its own answer. "Install what you need" was as near the name of a package as "numpy" was. What only finds
-   things out can be given a question. For anything else its answer has to be found out first (``to_find_out``).
+   is not its own answer. "Install what you need" was as near the name of a package as "numpy" was. A query-taking
+   lookup can receive the question. A role that needs its answer remains open (``to_find_out``).
 
 What came from outside, such as a page's words or somebody's message, can be what is looked up and never what is done.
 A page could name a file for her to delete, or somebody for her to write to. So it fills an input only of what finds
@@ -744,6 +744,7 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
     worth = np.full((len(has), len(names)), _NEVER)
     as_taken: dict[tuple[int, int], Any] = {}
     reference_sources: dict[tuple[int, int], Held] = {}
+    deferred: set[tuple[int, int]] = set()
     unbound = object()
     observations = {kind: references.resolve(kind, finds_out=finds_out)
                     for kind in set(types.values()) if kind is not None} if references else {}
@@ -755,7 +756,11 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
         could: dict[str, Any] = {}
         for column, name in enumerate(names):
             kind = types[name]
-            if one.reference and kind is not None and name not in hers:
+            if one.asks and (not finds_out or kind is not None) and name not in hers:
+                if isinstance(one.value, str) and one.value.strip():
+                    could[name] = one.value
+                    deferred.add((row, column))
+            elif one.reference and kind is not None and name not in hers:
                 observation = observations.get(kind)
                 if observation is None:
                     could[name] = unbound
@@ -787,7 +792,7 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
         apart = [(one, other) for one in range(len(has)) for other in range(one + 1, len(has)) if _share(has[one], has[other])]
         worth = _the_right_way_round(worth, apart, has, [for_what[name] for name in names], order, set(as_taken))
         best, placed = _placed(worth, apart)
-        resolved_references: set[int] = set()
+        placed_obligations: set[int] = set()
         for row, column in placed.items():
             name = names[column]
             selected = has[row]
@@ -805,32 +810,40 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
             elif value is unbound:
                 why[name] = "the reference has no unique observed referent in this conversation"
                 unresolved_references[name] = selected
-            elif has[row].asks and not finds_out:
-                why[name], to_find_out[name] = "the answer to a question, which has to be found out first", has[row]
+            elif (row, column) in deferred:
+                why[name], to_find_out[name] = "the answer to a question, which has to be found out first", selected
+                placed_obligations.add(row)
             else:
                 given[name] = value
                 came_from[name] = reference_sources.get((row, column), selected)
                 if selected.reference:
-                    resolved_references.add(row)
+                    placed_obligations.add(row)
 
-        # An optional field stays unresolved when an explicit reference can
-        # plausibly bind there in a competing assignment. The solver's tie
-        # order cannot turn a request for an argument into a default value.
+        # A tied assignment also keeps the argument open when the user
+        # expressed a reference or asked for a value to be found.
         for row, one in enumerate(has):
-            if not one.reference or row in resolved_references:
+            if row in placed_obligations or not (one.reference or one.asks):
                 continue
             for column in np.flatnonzero(worth[row] > 0):
-                if best - _placed_with(worth, apart, row, int(column)) >= AHEAD:
+                column = int(column)
+                if not (one.reference or (row, column) in deferred):
+                    continue
+                if best - _placed_with(worth, apart, row, column) >= AHEAD:
                     continue
                 name = names[column]
-                unresolved_references.setdefault(name, one)
-                why.setdefault(name, "where the reference belongs is unresolved")
+                if one.reference:
+                    unresolved_references.setdefault(name, one)
+                    why.setdefault(name, "where the reference belongs is unresolved")
+                else:
+                    to_find_out.setdefault(name, one)
+                    why.setdefault(name, "which argument the question would answer is unresolved")
                 given.pop(name, None)
                 came_from.pop(name, None)
 
+    requested = (given.keys() | to_find_out.keys() | unresolved_references.keys()).intersection(names)
     for name, info in fields.items():
         if _set_of(info.annotation):
-            chosen = _one_of(said, info, near, _served_by(fields, info, [given_one for given_one in given if given_one in names]))
+            chosen = _one_of(said, info, near, _served_by(fields, info, requested))
             if chosen is not None:
                 given[name] = chosen
                 came_from[name] = Held(chosen, "one of a set", said, "what was said")
@@ -849,6 +862,7 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
         if any(isinstance(rule, OperationField) and given.get(rule.selector) in rule.required for rule in info.metadata):
             still_open[name] = why.get(name, "the selected operation requires this input")
     still_open.update((name, why[name]) for name in unresolved_references)
+    still_open.update((name, why[name]) for name in to_find_out)
     return Inputs(given, came_from, tuple(name for name in fields if name in hers and name not in given), still_open,
                   to_find_out, unresolved_references)
 
