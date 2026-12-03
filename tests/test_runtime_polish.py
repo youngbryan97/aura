@@ -1964,6 +1964,7 @@ async def test_initiative_synthesis_blocks_when_will_authorization_unavailable(m
     from core.agency.initiative_arbiter import ScoredInitiative
 
     synth = synthesis_module.InitiativeSynthesizer()
+    assert synth.observe_health().score is None
     synth.submit("inspect runtime drift", "test_source", urgency=0.9)
     scored = ScoredInitiative(
         initiative={
@@ -1996,6 +1997,8 @@ async def test_initiative_synthesis_blocks_when_will_authorization_unavailable(m
     assert result.approved is False
     assert result.winner is None
     assert "will_authorization_unavailable=RuntimeError" in result.rationale
+    assert synth.observe_health().score == 0.0
+    assert synth.get_status()["pending_impulses"] == 1
 
 
 @pytest.mark.asyncio
@@ -2046,6 +2049,8 @@ async def test_initiative_synthesis_uses_one_evidence_bound_canonical_admission(
 
     assert result.approved is True
     assert result.will_receipt_id == "initiative-will-receipt"
+    assert synth.observe_health().score == 1.0
+    assert synth.observe_health().sampled_at is not None
     assert len(decisions) == 1
     assert decisions[0]["source"] == "curiosity_engine"
     assert decisions[0]["priority"] == 0.9

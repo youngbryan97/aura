@@ -68,6 +68,16 @@ class TestInitiativeSynthesizer:
         assert imp.fingerprint  # non-empty
         assert len(imp.fingerprint) == 12
 
+    def test_deduplication_uses_the_entire_intention_and_only_admitted_impulses(self):
+        synth = InitiativeSynthesizer()
+        synth._MAX_IMPULSES_PER_CYCLE = 2
+        prefix = "Inspect the details of the pending work so I can "
+        assert synth.submit(prefix + "compare a", "test", urgency=0.5)
+        assert synth.submit(prefix + "compare b", "test", urgency=0.5)
+        assert not synth.submit(prefix + "compare c", "test", urgency=0.5)
+        assert synth.submit(prefix + "compare c", "test", urgency=0.8)
+        assert not synth.submit(prefix + "compare c", "test", urgency=0.9)
+
     def test_status(self):
         synth = InitiativeSynthesizer()
         synth.submit("test", "test")

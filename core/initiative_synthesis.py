@@ -41,7 +41,7 @@ import math
 import random
 import re
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -50,6 +50,7 @@ from core.autonomy.research_goal_filter import is_stale_or_prompt_scaffold_goal
 from core.container import ServiceContainer
 from core.conversation.word_markers import names_any
 from core.runtime.atomic_writer import atomic_write_text
+from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import record_degradation
 from core.runtime.state_ownership import state_root
 
@@ -118,7 +119,12 @@ class Impulse:
 
     @property
     def fingerprint(self) -> str:
-        return hashlib.sha256(f"{self.source}:{self.content[:50]}".encode()).hexdigest()[:12]
+        return self.identity_digest[:12]
+
+    @property
+    def identity_digest(self) -> str:
+        identity = json.dumps([self.source, self.drive, self.content], ensure_ascii=True, separators=(",", ":"))
+        return hashlib.sha256(identity.encode()).hexdigest()
 
 
 @dataclass
@@ -132,6 +138,7 @@ class SynthesisResult:
     will_receipt_id: str = ""
     approved: bool = False
     timestamp: float = field(default_factory=lambda: time.time())
+    health: ComponentHealth = field(default_factory=lambda: ComponentHealth(None, "no impulses reached arbitration"))
 
 
 @dataclass
@@ -180,10 +187,11 @@ class InitiativeSynthesizer:
 
     def __init__(self) -> None:
         self._impulse_queue: list[Impulse] = []
-        self._recent_fingerprints: dict[str, float] = {}
+        self._recent_fingerprints: OrderedDict[str, float] = OrderedDict()
         self._synthesis_history: deque[SynthesisResult] = deque(maxlen=self._MAX_HISTORY)
         self._started = False
         self._synthesis_lock = asyncio.Lock()
+        self._last_adjudication = ComponentHealth(None, "no impulse batch has been adjudicated")
 
         # ── Unresolved Tension Tracking ──────────────────────────────
         self._unresolved_tensions: list[UnresolvedTension] = []
@@ -213,16 +221,13 @@ class InitiativeSynthesizer:
 
         Returns True if accepted, False if deduplicated/rejected.
         """
-        now = time.time()
+        now = time.monotonic()
 
-        # Dedup: reject identical impulses within window
-        fp = impulse.fingerprint
-        last_seen = self._recent_fingerprints.get(fp, 0.0)
-        if (now - last_seen) < self._DEDUP_WINDOW_S:
+        self._cleanup_fingerprints(now)
+        fp = impulse.identity_digest
+        if fp in self._recent_fingerprints or any(active.identity_digest == fp for active in self._impulse_queue):
             logger.debug("Synth: deduplicated impulse from %s: %s", impulse.source, impulse.content[:40])
             return False
-
-        self._recent_fingerprints[fp] = now
 
         # Cap queue size
         if len(self._impulse_queue) >= self._MAX_IMPULSES_PER_CYCLE:
@@ -234,6 +239,9 @@ class InitiativeSynthesizer:
                 return False
 
         self._impulse_queue.append(impulse)
+        self._recent_fingerprints[fp] = now
+        if len(self._recent_fingerprints) > self._MAX_HISTORY * self._MAX_IMPULSES_PER_CYCLE:
+            self._recent_fingerprints.popitem(last=False)
         return True
 
     def submit(
@@ -921,7 +929,11 @@ class InitiativeSynthesizer:
     async def synthesize(self, state: Any) -> SynthesisResult:
         """Run one synthesis cycle with exclusive custody of its impulse batch."""
         async with self._synthesis_lock:
-            return await self._synthesize_once(state)
+            result = await self._synthesize_once(state)
+            if result.impulse_count:
+                self._last_adjudication = result.health
+                self._synthesis_history.append(result)
+            return result
 
     async def _synthesize_once(self, state: Any) -> SynthesisResult:
         # Gather from all sources
@@ -942,7 +954,7 @@ class InitiativeSynthesizer:
                 "timestamp": imp.timestamp,
                 "metadata": {
                     **imp.metadata,
-                    "synthesis_fingerprint": imp.fingerprint,
+                    "synthesis_fingerprint": imp.identity_digest,
                 },
             })
 
@@ -969,17 +981,20 @@ class InitiativeSynthesizer:
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as e:
             record_degradation('initiative_synthesis', e)
             logger.warning("Synth: arbiter failed: %s", e)
-            scored = None
+            return SynthesisResult(winner=None, impulse_count=impulse_count, rationale="arbitration unavailable",
+                                   health=ComponentHealth(0.0, "initiative arbitration failed").at_sample())
         finally:
             if not arbitration_completed:
                 self._requeue_impulses(drained)
 
         if scored is None:
-            return SynthesisResult(winner=None, impulse_count=impulse_count)
+            return SynthesisResult(winner=None, impulse_count=impulse_count, rationale="no eligible initiative",
+                                   health=ComponentHealth(1.0, "arbitration found no eligible initiative").at_sample())
 
         winner = scored.initiative
 
         # ── Simulate top candidates before final decision ──
+        simulation_failed = False
         try:
             simulator = ServiceContainer.get("internal_simulator", default=None)
             if simulator and hasattr(simulator, "evaluate"):
@@ -993,14 +1008,14 @@ class InitiativeSynthesizer:
                     return SynthesisResult(
                         winner=None, impulse_count=impulse_count,
                         rationale=f"simulator_veto: score={sim_score:.3f}",
+                        health=ComponentHealth(1.0, "simulation rejected the selected initiative").at_sample(),
                     )
         except (ImportError, AttributeError, RuntimeError) as e:
+            simulation_failed = True
             record_degradation('initiative_synthesis', e)
             logger.debug("Synth: simulation failed (degraded): %s", e)
 
         # ── Authorize via UnifiedWill ──
-        will_receipt = ""
-        approved = False
         approval_rationale = scored.rationale
         try:
             from core.runtime.action_executor import ActionExecutor
@@ -1039,7 +1054,9 @@ class InitiativeSynthesizer:
             approval_rationale = (
                 f"{scored.rationale}; will_authorization_unavailable={type(e).__name__}"
             )
-            approved = False
+            self._requeue_impulses(drained)
+            return SynthesisResult(winner=None, impulse_count=impulse_count, rationale=approval_rationale,
+                                   health=ComponentHealth(0.0, "initiative authorization failed").at_sample())
 
         if approved:
             # The one line that means work is about to happen.
@@ -1062,7 +1079,13 @@ class InitiativeSynthesizer:
                 note_initiative(winner)
             except (ImportError, AttributeError, TypeError, ValueError) as e:
                 record_degradation('initiative_synthesis', e)
-        result = SynthesisResult(
+        if simulation_failed:
+            health = ComponentHealth(0.0, "initiative simulation failed")
+        elif not will_receipt:
+            health = ComponentHealth(None, "initiative authorization returned no receipt")
+        else:
+            health = ComponentHealth(1.0, "initiative authorization returned a receipt")
+        return SynthesisResult(
             winner=winner if approved else None,
             impulse_count=impulse_count,
             winner_score=scored.final_score,
@@ -1070,34 +1093,36 @@ class InitiativeSynthesizer:
             rationale=approval_rationale,
             will_receipt_id=will_receipt,
             approved=approved,
+            health=health.at_sample(),
         )
-        self._synthesis_history.append(result)
-        return result
 
     # ------------------------------------------------------------------
     # Cleanup
     # ------------------------------------------------------------------
 
-    def _cleanup_fingerprints(self) -> None:
-        """Evict stale fingerprints."""
-        now = time.time()
-        stale = [fp for fp, ts in self._recent_fingerprints.items()
-                 if (now - ts) > self._DEDUP_WINDOW_S * 2]
-        for fp in stale:
-            del self._recent_fingerprints[fp]
+    def _cleanup_fingerprints(self, now: float) -> None:
+        """Expire admissions in timestamp order."""
+        recent = self._recent_fingerprints
+        while recent and now - next(iter(recent.values())) >= self._DEDUP_WINDOW_S:
+            recent.popitem(last=False)
 
     # ------------------------------------------------------------------
     # Status / Audit
     # ------------------------------------------------------------------
 
+    def observe_health(self) -> ComponentHealth:
+        """The last nonempty batch's adjudication evidence."""
+        return self._last_adjudication
+
     def get_status(self) -> dict[str, Any]:
         unresolved = [t for t in self._unresolved_tensions if not t.resolved]
+        history = tuple(self._synthesis_history)
         return {
             "pending_impulses": len(self._impulse_queue),
-            "synthesis_count": len(self._synthesis_history),
-            "recent_approved": sum(1 for r in self._synthesis_history if r.approved),
-            "recent_rejected": sum(1 for r in self._synthesis_history if not r.approved and r.winner is not None),
-            "last_result": self._synthesis_history[-1].rationale if self._synthesis_history else "",
+            "synthesis_count": len(history),
+            "recent_approved": sum(1 for r in history if r.approved),
+            "recent_rejected": sum(1 for r in history if not r.approved and r.will_receipt_id),
+            "last_result": history[-1].rationale if history else "",
             "unresolved_tensions": len(unresolved),
             "known_opportunities": len(self._known_event_hashes),
         }
