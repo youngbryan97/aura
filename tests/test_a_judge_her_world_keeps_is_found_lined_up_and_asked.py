@@ -1,0 +1,127 @@
+"""A judge her world keeps: a compiled program in an app's own folder, greeted in its protocol, her names lined up with
+its own by the position both begin from, and asked what it makes of a position of hers."""
+from __future__ import annotations
+
+import os
+import stat
+import sys
+import textwrap
+from pathlib import Path
+
+import pytest
+
+from core.skills.a_judge_her_world_keeps import AJudge, Notation, Said, programs_an_app_keeps
+
+pytestmark = pytest.mark.unit
+
+#: A world's start in her names: her sides 0 and 1, her kinds named by numbers, a board of four by four.
+HER_START = {(0, 0): (0, "a"), (0, 1): (0, "b"), (0, 2): (0, "c"), (0, 3): (0, "d"),
+             (3, 0): (1, "a"), (3, 1): (1, "b"), (3, 2): (1, "c"), (3, 3): (1, "d")}
+
+#: A program that speaks the protocol: it says how it sets its start, and judges a position by the count of its
+#: capitals less the rest, for the side to move.
+_PROGRAM = textwrap.dedent("""\
+    #!{python}
+    import sys
+    position = "rbnk/4/4/RBNK w - - 0 1"
+    for line in sys.stdin:
+        words = line.split()
+        if not words:
+            continue
+        if words[0] == "uci":
+            print("id name a judge", flush=True); print("uciok", flush=True)
+        elif words[0] == "isready":
+            print("readyok", flush=True)
+        elif words[0] == "d":
+            print("Fen: " + position, flush=True)
+        elif words[:2] == ["position", "fen"]:
+            position = " ".join(words[2:])
+        elif words[0] == "go":
+            board, turn = position.split()[0], position.split()[1]
+            score = sum(ch.isupper() for ch in board) - sum(ch.islower() for ch in board)
+            print(f"info depth 1 score cp {{(score if turn == 'w' else -score) * 100}} pv a1a2", flush=True)
+            print("bestmove a1a2", flush=True)
+        elif words[0] == "quit":
+            break
+    """)
+
+
+@pytest.fixture
+def program(tmp_path: Path) -> Path:
+    path = tmp_path / "judge"
+    path.write_text(_PROGRAM.format(python=sys.executable))
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    return path
+
+
+def test_only_compiled_programs_in_an_apps_folder_are_found(tmp_path: Path):
+    folder = tmp_path / "app"
+    (folder / "engines" / "one").mkdir(parents=True)
+    compiled = folder / "engines" / "one" / "judge"
+    compiled.write_bytes(b"\xcf\xfa\xed\xfe" + b"\0" * 60)
+    script = folder / "engines" / "one" / "build.sh"
+    script.write_text("#!/bin/sh\necho never run\n")
+    not_runnable = folder / "engines" / "lib.dylib"
+    not_runnable.write_bytes(b"\xcf\xfa\xed\xfe" + b"\0" * 60)
+    for path in (compiled, script):
+        path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    assert programs_an_app_keeps("anything", [folder]) == [compiled]
+
+
+def test_her_names_are_lined_up_with_the_programs_however_she_sees_the_board():
+    written = "rbnk/4/4/RBNK w - - 0 1"
+    notation = Notation.lined_up(HER_START, written, first=0, royal={"d"})
+    assert notation.letters == {"a": "R", "b": "B", "c": "N", "d": "K"} and notation.capitals == 0
+    assert not notation.flip_rows and not notation.flip_columns
+    # Seen from the other side, her rows and columns run the other way.
+    turned = {(3 - r, 3 - c): (side, kind) for (r, c), (side, kind) in HER_START.items()}
+    other = Notation.lined_up(turned, written, first=0, royal={"d"})
+    assert other.capitals == 0 and other.flip_rows and other.flip_columns
+    place = ([(r, c, side, kind) for (r, c), (side, kind) in turned.items()], 0, [], None, 0)
+    assert other.written(place) == written
+
+
+def test_which_side_moves_first_and_which_kind_is_royal_settle_a_start_that_lines_up_more_ways():
+    """Seen mirrored left to right, her start lines up as it stands with her royal kind named as another; her royal
+    kind settles it. Turned end to end, it lines up with her second side as the first; whose move it is settles that."""
+    written = "rbnk/4/4/RBNK w - - 0 1"
+    mirrored = {(r, 3 - c): (side, kind) for (r, c), (side, kind) in HER_START.items()}
+    assert Notation.lined_up(mirrored, written, first=0).letters["d"] == "R"
+    settled = Notation.lined_up(mirrored, written, first=0, royal={"d"})
+    assert settled.flip_columns and settled.letters["d"] == "K"
+    # Her second side moving first: the program's capitals are her side 1.
+    assert Notation.lined_up(HER_START, written, first=1, royal={"d"}).capitals == 1
+    assert Notation.lined_up(HER_START, written, first=0, royal={"b"}) is None
+
+
+def test_a_start_that_cannot_be_lined_up_is_not():
+    assert Notation.lined_up(HER_START, "rbnr/4/4/RBNK w - - 0 1") is None
+    assert Notation.lined_up(HER_START, "rbn1/4/4/RBNK w - - 0 1") is None
+
+
+def test_the_program_is_greeted_lined_up_and_asked(program: Path):
+    judge = AJudge.started(program)
+    assert judge is not None
+    try:
+        notation = Notation.lined_up(HER_START, judge.start_written(), first=0, royal={"d"})
+        place = ([(0, 0, 0, "a"), (0, 3, 0, "d"), (3, 3, 1, "d")], 1, [], None, 3)
+        written = notation.written(place)
+        assert written == "3k/4/4/R2K b - - 3 1"
+        assert judge.asked(written, 1000) == Said(score=-100.0)
+    finally:
+        judge.close()
+
+
+def test_a_program_that_does_not_answer_the_greeting_is_not_kept(tmp_path: Path):
+    silent = tmp_path / "silent"
+    silent.write_text(f"#!{sys.executable}\nimport sys\nfor line in sys.stdin:\n    pass\n")
+    silent.chmod(silent.stat().st_mode | stat.S_IXUSR)
+    import core.skills.a_judge_her_world_keeps as module
+
+    saved = module.GREETED_WITHIN_S
+    module.GREETED_WITHIN_S = 0.5
+    try:
+        assert AJudge.started(silent) is None
+    finally:
+        module.GREETED_WITHIN_S = saved
+    assert os.access(silent, os.X_OK)

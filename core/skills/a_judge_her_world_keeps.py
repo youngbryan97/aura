@@ -1,0 +1,367 @@
+"""A judge her world keeps: a program an app she plays in keeps on this machine, asked what it makes of a position.
+
+An app may keep programs of its own in its own folder, and the other player she meets in it may be one. Where such a
+program speaks the text protocol that programs judging board positions speak (the Universal Chess Interface, Kahlen
+and Huber 2000), it can be asked what it makes of a position, as anyone using the app can ask it. That makes it a judge
+she can ask. Whether it is a better one than hers is for her record to say (core/cognition/who_judges_better.py), and
+what it says teaches her only through core/cognition/learning_from_a_better_one.py.
+
+A position of hers is written in the program's notation by lining her own names for the kinds up with the program's,
+square by square, on the position both begin from: she learned the start from the world, and the program writes out
+how it sets the start when asked. A start can line up more ways than one: turned end to end, a board whose two sides
+begin alike lines up with either side as the first, and mirrored left to right, one whose royal piece and the piece
+beside it trade places lines up with their names traded. So two things she knows of the start settle it: which of her
+sides moves first, against whose move the program's start is, and which of her kinds she holds royal, against the
+kind the notation writes as royal.
+
+Only compiled programs are started, never a script, and only one that answers the protocol's greeting is kept: a
+program that does not is quit at once. It is asked with as many positions looked at as the caller gives, so that it
+can be compared with a look of hers taking as many.
+
+What is particular to this protocol and its notation is here and nowhere else; nothing outside this module knows it.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import plistlib
+import queue
+import subprocess
+import threading
+import time
+from collections.abc import Callable, Collection
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+logger = logging.getLogger("Aura.AJudgeHerWorldKeeps")
+
+__all__ = ["AJudge", "Notation", "Said", "judges_her_world_keeps", "programs_an_app_keeps"]
+
+#: How long the program is given to answer its greeting, and to answer a question, in seconds.
+GREETED_WITHIN_S = 5.0
+ANSWERED_WITHIN_S = 30.0
+#: Files looked at at most in an app's folder, and how deep: an app's folder may hold a great deal that is not a
+#: program.
+LOOKED_AT_MOST = 5000
+DEEPEST = 4
+#: The first bytes of a compiled program on this machine: 64-bit, either byte order, and a universal one.
+_COMPILED = (b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca")
+_FILES = "abcdefgh"
+#: The kind the notation writes as royal.
+_ROYAL = "K"
+
+
+def _support_folders(app: str) -> list[Path]:
+    """The folders an app named ``app`` keeps its own files in: under its bundle's identifier, and under its name."""
+    home = Path.home()
+    wanted = {app.lower(), app.lower().replace("-", " "), app.lower().replace(" ", "-")}
+    found: list[Path] = []
+    for applications in (Path("/Applications"), home / "Applications"):
+        try:
+            bundles = [b for b in applications.iterdir() if b.suffix == ".app" and b.stem.lower() in wanted]
+        except OSError:
+            continue
+        for bundle in bundles:
+            try:
+                with open(bundle / "Contents" / "Info.plist", "rb") as handle:
+                    identifier = plistlib.load(handle).get("CFBundleIdentifier")
+            except (OSError, plistlib.InvalidFileException, ValueError):
+                continue
+            if identifier:
+                found.append(home / "Library" / "Application Support" / str(identifier))
+    found.extend(home / "Library" / "Application Support" / name for name in wanted)
+    return [folder for folder in dict.fromkeys(found) if folder.is_dir()]
+
+
+def _compiled(path: Path) -> bool:
+    try:
+        with open(path, "rb") as handle:
+            return handle.read(4) in _COMPILED
+    except OSError:
+        return False
+
+
+def programs_an_app_keeps(app: str, folders: list[Path] | None = None) -> list[Path]:
+    """The compiled programs an app keeps in its own folders."""
+    programs, looked = [], 0
+    for folder in folders if folders is not None else _support_folders(app):
+        base = len(folder.parts)
+        for root, dirs, files in os.walk(folder):
+            if len(Path(root).parts) - base >= DEEPEST:
+                dirs[:] = []
+            for name in files:
+                looked += 1
+                if looked > LOOKED_AT_MOST:
+                    return programs
+                path = Path(root) / name
+                if os.access(path, os.X_OK) and _compiled(path):
+                    programs.append(path)
+    return programs
+
+
+@dataclass(frozen=True)
+class Said:
+    """What the program made of a position, for the side to move: a score in its own units, or the moves to a forced
+    end (positive where the side to move forces it)."""
+
+    score: float | None = None
+    forced_in: int | None = None
+
+
+@dataclass(frozen=True)
+class Notation:
+    """Her names for the kinds and sides lined up with the program's, and which way round she sees the board."""
+
+    letters: dict[str, str]
+    #: Her side that the program writes in capitals.
+    capitals: int
+    flip_rows: bool
+    flip_columns: bool
+    rows: int
+    columns: int
+
+    @classmethod
+    def lined_up(cls, hers: dict[tuple[int, int], tuple[int, str]], theirs_written: str, *, first: int = 0,
+                 royal: Collection[str] = ()) -> Notation | None:
+        """Her start (square: side, her name) against the program's start as it writes it, where her side ``first``
+        moves first and she holds the kinds of ``royal`` royal. None where no way of turning the board lines every
+        square up with one name of theirs for each of hers, her first side with the program's and her royal kinds
+        that stand at the start with its royal one. A kind of hers that does not stand at the start gets no name, and a
+        position with one is not written."""
+        theirs = _board_of(theirs_written)
+        if theirs is None or len(theirs) != len(hers):
+            return None
+        words = theirs_written.split()
+        capitals_first = len(words) < 2 or words[1] == "w"
+        wanted_capitals = first if capitals_first else 1 - first
+        rows = 1 + max(r for r, _c in theirs)
+        columns = 1 + max(c for _r, c in theirs)
+        for flip_rows in (False, True):
+            for flip_columns in (False, True):
+                letters: dict[str, str] = {}
+                capitals: int | None = None
+                fits = True
+                for (r, c), (side, mine) in hers.items():
+                    square = (rows - 1 - r if flip_rows else r, columns - 1 - c if flip_columns else c)
+                    written = theirs.get(square)
+                    if written is None:
+                        fits = False
+                        break
+                    letter, upper = written.upper(), written.isupper()
+                    if capitals is None:
+                        capitals = side if upper else 1 - side
+                    if (side == capitals) != upper or letters.setdefault(mine, letter) != letter:
+                        fits = False
+                        break
+                if (fits and capitals == wanted_capitals and len(set(letters.values())) == len(letters)
+                        and all(letters[kind] == _ROYAL for kind in royal if kind in letters)):
+                    return cls(letters, capitals, flip_rows, flip_columns, rows, columns)
+        return None
+
+    def _square(self, r: int, c: int) -> tuple[int, int]:
+        return (self.rows - 1 - r if self.flip_rows else r, self.columns - 1 - c if self.flip_columns else c)
+
+    def written(self, place: Any) -> str | None:
+        """A position of hers (cells as (row, column, side, kind), turn, unmoved squares, passable, count) in the
+        program's notation. None where a kind of hers has no name of theirs."""
+        cells, turn, unmoved, passable, count = place
+        board: dict[tuple[int, int], str] = {}
+        for r, c, side, mine in cells:
+            letter = self.letters.get(str(mine))
+            if letter is None:
+                return None
+            board[self._square(int(r), int(c))] = letter if int(side) == self.capitals else letter.lower()
+        rows = []
+        for r in range(self.rows - 1, -1, -1):
+            row, empty = "", 0
+            for c in range(self.columns):
+                piece = board.get((r, c))
+                if piece is None:
+                    empty += 1
+                    continue
+                row += (str(empty) if empty else "") + piece
+                empty = 0
+            rows.append(row + (str(empty) if empty else ""))
+        still = {self._square(int(r), int(c)) for r, c in unmoved}
+        rights = ""
+        for upper, home in ((True, 0), (False, self.rows - 1)):
+            royal = next((c for (r, c), p in board.items() if r == home and p == (_ROYAL if upper else _ROYAL.lower())),
+                         None)
+            if royal is None or (home, royal) not in still:
+                continue
+            rook = "R" if upper else "r"
+            for corner, mark in ((self.columns - 1, "K"), (0, "Q")):
+                if board.get((home, corner)) == rook and (home, corner) in still:
+                    rights += mark if upper else mark.lower()
+        passing = "-"
+        if passable:
+            (pr, pc), _by = passable
+            r, c = self._square(int(pr), int(pc))
+            passing = f"{_FILES[c]}{r + 1}"
+        to_move = "w" if int(turn) == self.capitals else "b"
+        return f"{'/'.join(rows)} {to_move} {rights or '-'} {passing} {int(count)} 1"
+
+
+def _board_of(written: str) -> dict[tuple[int, int], str] | None:
+    try:
+        ranks = written.split()[0].split("/")
+    except IndexError:
+        return None
+    board = {}
+    for i, rank in enumerate(ranks):
+        r, c = len(ranks) - 1 - i, 0
+        for ch in rank:
+            if ch.isdigit():
+                c += int(ch)
+            else:
+                board[(r, c)] = ch
+                c += 1
+    return board
+
+
+class AJudge:
+    """One program, started and greeted, asked about positions until it is closed."""
+
+    def __init__(self, program: Path, process: subprocess.Popen, lines: queue.Queue) -> None:
+        self.program = program
+        self._process = process
+        self._lines = lines
+
+    @classmethod
+    def started(cls, program: Path) -> AJudge | None:
+        """The program, where it answers the protocol's greeting; None where it does not, or will not start."""
+        from core.governance_context import GovernanceViolation
+        from core.runtime.subprocess_gateway import get_subprocess_gateway
+
+        # Read-only: the program is asked what it makes of positions and writes nothing of hers.
+        try:
+            process = get_subprocess_gateway().spawn(
+                [str(program)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                start_new_session=False, read_only=True, source="skills.a_judge_her_world_keeps",
+                accelerator_capability="none")
+        except (OSError, ValueError, GovernanceViolation) as exc:
+            logger.info("could not start %s: %s", program, exc)
+            return None
+        lines: queue.Queue = queue.Queue()
+
+        def read() -> None:
+            for line in process.stdout:
+                lines.put(line.rstrip("\n"))
+            lines.put(None)
+
+        threading.Thread(target=read, daemon=True, name="a-judge-her-world-keeps").start()
+        judge = cls(program, process, lines)
+        judge._say("uci")
+        if judge._until("uciok", GREETED_WITHIN_S) is None:
+            judge.close()
+            return None
+        for option in ("Threads value 1", "Hash value 16"):
+            judge._say("setoption name " + option)
+        judge._say("isready")
+        if judge._until("readyok", GREETED_WITHIN_S) is None:
+            judge.close()
+            return None
+        return judge
+
+    def _say(self, text: str) -> None:
+        try:
+            self._process.stdin.write(text + "\n")
+            self._process.stdin.flush()
+        except (OSError, ValueError):
+            pass
+
+    def _until(self, first_word: str, within: float) -> list[str] | None:
+        """Lines until one beginning with ``first_word``, that one last; None where it does not come in time."""
+        deadline, said = time.monotonic() + within, []
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return None
+            try:
+                line = self._lines.get(timeout=left)
+            except queue.Empty:
+                return None
+            if line is None:
+                return None
+            said.append(line)
+            if line.split(" ", 1)[0] == first_word:
+                return said
+
+    def start_written(self) -> str | None:
+        """How the program writes the position it begins from, where it will say."""
+        self._say("position startpos")
+        self._say("d")
+        self._say("isready")
+        said = self._until("readyok", GREETED_WITHIN_S) or []
+        for line in said:
+            if line.startswith("Fen: "):
+                return line[len("Fen: "):].strip()
+        return None
+
+    def asked(self, written: str, nodes: int) -> Said:
+        """What the program makes of a position written in its notation, looking at about ``nodes`` positions."""
+        self._say("position fen " + written)
+        self._say(f"go nodes {int(nodes)}")
+        said = self._until("bestmove", ANSWERED_WITHIN_S)
+        if said is None:
+            self._say("stop")
+            self._until("bestmove", GREETED_WITHIN_S)
+            return Said()
+        for line in reversed(said):
+            words = line.split()
+            if words[:1] == ["info"] and "score" in words:
+                at = words.index("score")
+                try:
+                    kind, value = words[at + 1], int(words[at + 2])
+                except (IndexError, ValueError):
+                    continue
+                return Said(score=float(value)) if kind == "cp" else Said(forced_in=value)
+        return Said()
+
+    def close(self) -> None:
+        self._say("quit")
+        try:
+            self._process.wait(timeout=GREETED_WITHIN_S)
+        except subprocess.TimeoutExpired:
+            self._process.kill()
+            self._process.wait()
+
+
+def judges_her_world_keeps(app: str, start: dict, *, first: int, royal: Collection[str], nodes: int,
+                           forced_end: float) -> tuple[dict[str, Callable[[Any], float | None]], Callable[[], None]]:
+    """Every judge the app keeps that answers its greeting and lines up with her start, each as a way to ask it about a
+    position of hers: what the position is worth to the side to move, in the judge's units, ``forced_end`` (turned to
+    the side it favours) where it sees the end forced, None where it cannot say. Each judge is named by its program and
+    how many positions it looks at, for a judge looking longer is another judge. With them, what closes them all."""
+    judges: dict[str, Callable[[Any], float | None]] = {}
+    opened: list[AJudge] = []
+    for program in programs_an_app_keeps(app):
+        judge = AJudge.started(program)
+        if judge is None:
+            continue
+        written = judge.start_written()
+        notation = Notation.lined_up(start, written, first=first, royal=royal) if written else None
+        if notation is None:
+            logger.info("%s keeps %s, whose start does not line up with hers", app, program.name)
+            judge.close()
+            continue
+        opened.append(judge)
+
+        def ask(place: Any, judge: AJudge = judge, notation: Notation = notation) -> float | None:
+            written = notation.written(place)
+            if written is None:
+                return None
+            said = judge.asked(written, nodes)
+            if said.forced_in is not None:
+                # Forced in nought or fewer moves is forced against the side to move.
+                return forced_end if said.forced_in > 0 else -forced_end
+            return said.score
+
+        judges[f"{program.name}, looking at {nodes} positions"] = ask
+
+    def close() -> None:
+        for judge in opened:
+            judge.close()
+
+    return judges, close

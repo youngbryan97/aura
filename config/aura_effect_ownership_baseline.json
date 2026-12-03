@@ -17089,6 +17089,14 @@
       "scope": "<module>.SovereignVoiceEngine._play_locally._play"
     },
     {
+      "callee": "core.runtime.subprocess_gateway.get_subprocess_gateway().spawn",
+      "canonical_owner": false,
+      "category": "subprocess_gateway",
+      "count": 1,
+      "path": "core/skills/a_judge_her_world_keeps.py",
+      "scope": "<module>.AJudge.started"
+    },
+    {
       "callee": "core.runtime.subprocess_gateway.get_subprocess_gateway().run",
       "canonical_owner": false,
       "category": "subprocess_gateway",
@@ -17778,6 +17786,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "5698a87a00d2034035107efd0e5b0bb55d463b442c9b0b4f32d25259596c00a8",
+  "inventory_sha256": "a52f9d22775534c2739905676f71359b453cf34f25c6d6073d6331226ff1b1c9",
   "schema_version": 1
 }

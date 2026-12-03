@@ -328,21 +328,81 @@ struct LearnedD {
     around: HashMap<String, Vec<Vec<f32>>>,
 }
 
-/// The learned judgement as the search reads it: weights by (kind, the mover's or not, square) into the hidden layer.
+/// The learned judgement as the search reads it: weights by (kind, the mover's or not, square) into the hidden layer,
+/// in thousandths of a unit (WEIGHT_UNIT). Practice writes them to three places, so whole thousandths hold them
+/// exactly, and sums of them come out the same in any order: a layer kept move by move and one worked out afresh
+/// agree to the last unit.
 struct Learned {
     hidden: usize,
-    first: Vec<f32>,
-    first_bias: Vec<f32>,
+    first: Vec<i32>,
+    first_bias: Vec<i32>,
     out: Vec<f32>,
     out_bias: f32,
     /// Rows by the number of pieces standing, one after another; none where there are none.
-    count: Vec<f32>,
+    count: Vec<i32>,
     /// Rows by (kind, theirs, whose royal, steps away), one after another; none where there are none.
-    around: Vec<f32>,
+    around: Vec<i32>,
 }
 
 /// The most hidden units a learned judgement may have.
 const HIDDEN_AT_MOST: usize = 256;
+
+/// The learned layer's weights are kept in whole parts of this many to one.
+const WEIGHT_UNIT: f32 = 1000.0;
+
+fn in_weight_units(row: &[f32]) -> Vec<i32> {
+    row.iter().map(|x| (x * WEIGHT_UNIT).round() as i32).collect()
+}
+
+/// Positions back along a line her search will bring a kept learned layer forward over, move by move, before working
+/// the position's out afresh instead. Each position brought forward over is kept, and every line through it after
+/// uses it: judgements are kept by position, so one asked for again is not worked out again, and most positions near
+/// the root are not. With the limit at eight, measured 2 December 2026, a layer 256 wide was nearly always worked out
+/// afresh from both sides' views, and searched no faster than adding every piece afresh from one.
+const BROUGHT_FORWARD_AT_MOST: usize = 128;
+
+/// What one move changed of the pieces standing, for bringing a kept learned layer forward over it: each square, the
+/// piece that left it (-1) or came to it (1).
+#[derive(Clone, Copy)]
+struct Changed {
+    /// Whether the learned layer of the position this move made has been worked out.
+    worked_out: bool,
+    n: u8,
+    squares: [u16; 16],
+    pieces: [u8; 16],
+    signs: [i8; 16],
+}
+
+impl Changed {
+    fn none() -> Changed {
+        Changed { worked_out: false, n: 0, squares: [0; 16], pieces: [0; 16], signs: [0; 16] }
+    }
+
+    fn add(&mut self, sq: usize, piece: u8, sign: i8) {
+        let n = self.n as usize;
+        self.squares[n] = sq as u16;
+        self.pieces[n] = piece;
+        self.signs[n] = sign;
+        self.n += 1;
+    }
+}
+
+/// A piece ``c`` on ``sq`` added to (``sign`` 1) or taken from (-1) a learned layer kept from each side's own view
+/// (``acc``: the first side's hidden units, then the second's).
+fn add_to_kept(g: &Game, l: &Learned, acc: &mut [i32], sq: usize, c: u8, sign: i32) {
+    let squares = (g.rows * g.cols) as usize;
+    let (r, col) = g.rc(sq);
+    for p in 0..2usize {
+        let rel = (side_of(c) != p) as usize;
+        let row = if p == 0 { r } else { g.rows - 1 - r };
+        let at = ((kind_of(c) * 2 + rel) * squares + (row * g.cols + col) as usize) * l.hidden;
+        let w = &l.first[at..at + l.hidden];
+        let h = &mut acc[p * l.hidden..(p + 1) * l.hidden];
+        for j in 0..l.hidden {
+            h[j] += sign * w[j];
+        }
+    }
+}
 
 #[derive(Clone)]
 struct Step {
@@ -719,8 +779,10 @@ impl Game {
                         }
                     }
                 }
-                Some(Learned { hidden: l.hidden, first, first_bias: l.first_bias.clone(), out: l.out.clone(),
-                               out_bias: l.out_bias, count, around })
+                let count: Vec<f32> = count;
+                Some(Learned { hidden: l.hidden, first: in_weight_units(&first), first_bias: in_weight_units(&l.first_bias),
+                               out: l.out.clone(), out_bias: l.out_bias, count: in_weight_units(&count),
+                               around: in_weight_units(&around) })
             }
         };
         Ok(Game {
@@ -886,9 +948,25 @@ struct Board {
     expected: Vec<(u16, u16, f64)>,
     /// How many pieces stand.
     standing: usize,
+    /// While a search keeps it: what each move made since the search began changed of the pieces standing, the
+    /// position the search began from first. A learned layer is worked out only for a position whose judgement is
+    /// asked for, by bringing forward the nearest one before it along the line that was.
+    line: Vec<Changed>,
+    /// The learned layer of each position along ``line``, before its rectifier, from each side's own view, where it
+    /// has been worked out.
+    kept_layer: Vec<i32>,
+    keeping: bool,
 }
 
 impl Board {
+    /// From here, what each move changes is kept for bringing a learned layer forward, and the layer kept so far is
+    /// let go: a search keeps it for the line it is on.
+    fn keep_from_here(&mut self) {
+        self.keeping = true;
+        self.line.clear();
+        self.line.push(Changed::none());
+    }
+
     fn from(g: &Game, p: &PosD) -> Result<Board, String> {
         let mut cells = vec![OFF; g.size];
         for &sq in &g.on_board {
@@ -908,7 +986,7 @@ impl Board {
                             wary, at_root: false, royal: [Vec::new(), Vec::new()],
                             expected: p.expected.iter()
                                 .map(|&(a, b, c, d, w)| (g.sq(a, b) as u16, g.sq(c, d) as u16, w)).collect(),
-                            standing: 0 };
+                            standing: 0, line: Vec::new(), kept_layer: Vec::new(), keeping: false };
         b.standing = g.on_board.iter().filter(|&&sq| b.cells[sq] != EMPTY).count();
         b.hash = b.full_hash(g);
         b.find_royals(g);
@@ -1545,6 +1623,24 @@ impl Board {
                 _ => {}
             }
         }
+        if self.keeping {
+            let mut changed = Changed::none();
+            changed.add(from, moved, -1);
+            if undo.captured != EMPTY {
+                changed.add(m.taken_at as usize, undo.captured, -1);
+            }
+            for i in 0..m.n_more as usize {
+                if undo.captured_more[i] != EMPTY {
+                    changed.add(m.more[i] as usize, undo.captured_more[i], -1);
+                }
+            }
+            if partner != EMPTY {
+                changed.add(m.partner_from as usize, partner, -1);
+                changed.add(m.partner_to as usize, partner, 1);
+            }
+            changed.add(to, placed, 1);
+            self.line.push(changed);
+        }
         undo
     }
 
@@ -1601,6 +1697,9 @@ impl Board {
         self.history.pop();
         self.standing += (u.captured != EMPTY) as usize
             + u.captured_more[..m.n_more as usize].iter().filter(|&&c| c != EMPTY).count();
+        if self.keeping && self.line.len() > 1 {
+            self.line.pop();
+        }
     }
 
     fn make_null(&mut self, g: &Game) -> (Option<(u16, u16)>, u64) {
@@ -2076,12 +2175,93 @@ impl<'a> Searcher<'a> {
         seen
     }
 
-    fn learned_judgement(&self) -> i32 {
+    /// Her learned judgement of the position for the side to move. While her search keeps the line (Board::keeping),
+    /// the layer is brought forward from the nearest position before it whose layer was worked out, by what each move
+    /// since changed; otherwise, and where the layer also weighs how far pieces stand from the royal ones (which every
+    /// royal move changes throughout), it is worked out afresh. Either way the sums are whole thousandths, so the two
+    /// agree exactly.
+    fn learned_judgement(&mut self) -> i32 {
+        let g = self.g;
+        let Some(l) = &g.learned else { return 0 };
+        if !l.around.is_empty() || !self.b.keeping || self.b.line.is_empty() {
+            return self.learned_judgement_afresh();
+        }
+        let both = 2 * l.hidden;
+        let top = self.b.line.len() - 1;
+        if self.b.kept_layer.len() < (top + 1) * both {
+            self.b.kept_layer.resize((top + 1) * both, 0);
+        }
+        if !self.b.line[top].worked_out {
+            let mut from = top;
+            while !self.b.line[from].worked_out && from > 0 && top - from < BROUGHT_FORWARD_AT_MOST {
+                from -= 1;
+            }
+            if !self.b.line[from].worked_out {
+                // Nothing worked out near enough before it: this position's layer afresh, from the pieces standing.
+                let layer = &mut self.b.kept_layer[top * both..(top + 1) * both];
+                for p in 0..2 {
+                    layer[p * l.hidden..(p + 1) * l.hidden].copy_from_slice(&l.first_bias);
+                }
+                for &sq in &g.on_board {
+                    let c = self.b.cells[sq];
+                    if c != EMPTY {
+                        add_to_kept(g, l, layer, sq, c, 1);
+                    }
+                }
+                self.b.line[top].worked_out = true;
+                from = top;
+            }
+            for i in from + 1..=top {
+                let (before, after) = self.b.kept_layer.split_at_mut(i * both);
+                let layer = &mut after[..both];
+                layer.copy_from_slice(&before[(i - 1) * both..i * both]);
+                let changed = self.b.line[i];
+                for n in 0..changed.n as usize {
+                    add_to_kept(g, l, layer, changed.squares[n] as usize, changed.pieces[n], changed.signs[n] as i32);
+                }
+                self.b.line[i].worked_out = true;
+            }
+        }
+        let me = self.b.turn;
+        let at = top * both + me * l.hidden;
+        let mut h = [0i32; HIDDEN_AT_MOST];
+        h[..l.hidden].copy_from_slice(&self.b.kept_layer[at..at + l.hidden]);
+        let counted = self.b.standing * l.hidden;
+        if counted + l.hidden <= l.count.len() {
+            for j in 0..l.hidden {
+                h[j] += l.count[counted + j];
+            }
+        }
+        let kept = self.learned_out(l, &h);
+        debug_assert_eq!(kept, self.learned_judgement_afresh(), "a learned layer brought forward and one afresh");
+        kept
+    }
+
+    /// The learned judgement from its hidden layer before the rectifier, in thousandths. Eight sums side by side and no
+    /// branch, so that the compiler does them at once, and one division by the unit at the end: a branch and a division
+    /// for each unit cost more, measured 2 December 2026, than bringing the hidden layer forward.
+    fn learned_out(&self, l: &Learned, h: &[i32; HIDDEN_AT_MOST]) -> i32 {
+        let mut sums = [0f32; 8];
+        let whole = l.hidden / 8 * 8;
+        for (hs, ws) in h[..whole].chunks_exact(8).zip(l.out[..whole].chunks_exact(8)) {
+            for k in 0..8 {
+                sums[k] += ws[k] * hs[k].max(0) as f32;
+            }
+        }
+        let mut sum: f32 = sums.iter().sum();
+        for j in whole..l.hidden {
+            sum += l.out[j] * h[j].max(0) as f32;
+        }
+        (l.out_bias + sum / WEIGHT_UNIT).round() as i32
+    }
+
+    /// Her learned judgement of the position, every piece added afresh.
+    fn learned_judgement_afresh(&self) -> i32 {
         let Some(l) = &self.g.learned else { return 0 };
         let g = self.g;
         let me = self.b.turn;
         let squares = (g.rows * g.cols) as usize;
-        let mut h = [0f32; HIDDEN_AT_MOST];
+        let mut h = [0i32; HIDDEN_AT_MOST];
         h[..l.hidden].copy_from_slice(&l.first_bias);
         let mut standing = 0usize;
         for &sq in &g.on_board {
@@ -2130,11 +2310,7 @@ impl<'a> Searcher<'a> {
                 }
             }
         }
-        let mut out = l.out_bias;
-        for j in 0..l.hidden {
-            out += l.out[j] * h[j].max(0.0);
-        }
-        out.round() as i32
+        self.learned_out(l, &h)
     }
 
     fn worth_of(&self, c: u8) -> i32 {
@@ -2979,6 +3155,7 @@ impl<'a> Searcher<'a> {
         if legal.is_empty() {
             return (None, 0, 0);
         }
+        self.b.keep_from_here();
         let mut best = legal[0];
         let mut best_score = 0;
         let mut done = 0;
@@ -3637,6 +3814,28 @@ fn search_result(py: Python<'_>, g: &Game, result: (Option<Move>, i32, i32, u64,
     Ok(d.into())
 }
 
+/// A position as it is given to her search: each piece (row, column, side, kind), whose turn, the squares of pieces
+/// not yet moved, where a piece may be taken in passing and the square of the piece that passed, and the count.
+type Place = (Vec<(i32, i32, i32, String)>, i32, Vec<(i32, i32)>, Option<((i32, i32), (i32, i32))>, i32);
+
+fn place_of(g: &Game, b: &Board) -> Place {
+    let mut cells = Vec::new();
+    let mut unmoved = Vec::new();
+    for &sq in &g.on_board {
+        let c = b.cells[sq];
+        if c == EMPTY {
+            continue;
+        }
+        let (r, col) = g.rc(sq);
+        cells.push((r, col, side_of(c) as i32, g.kinds[kind_of(c)].letter.clone()));
+        if b.unmoved[sq] {
+            unmoved.push((r, col));
+        }
+    }
+    let passable = b.passable.map(|(at, by)| (g.rc(at as usize), g.rc(by as usize)));
+    (cells, b.turn as i32, unmoved, passable, b.count)
+}
+
 /// Games played in the model between two sets of weights, colours swapped each game, the first ``random_plies``
 /// of each chosen at random for variety: the points the first weights won, and samples of quiet positions (features,
 /// and the game's result for the first side: 1, 0.5, 0) for fitting weights to what happened. With them, which game
@@ -3664,7 +3863,7 @@ fn self_play(
     let (ga, b0) = parse(description, start, weights_a)?;
     let (gb, _) = parse(description, start, weights_b)?;
     let (points, results, samples, lengths, sample_games, final_counts, sample_scores, sample_cells, sample_static,
-         sample_quiet, sample_turns) = py.allow_threads(|| {
+         sample_quiet, sample_turns, sample_places) = py.allow_threads(|| {
         let mut rng = Rng(seed.wrapping_mul(0x2545F4914F6CDD1D) | 1);
         let entries = (4 * 1024 * 1024) / std::mem::size_of::<Entry>();
         let mut points = 0.0f64;
@@ -3683,6 +3882,8 @@ fn self_play(
         let mut sample_static: Vec<i32> = Vec::new();
         let mut sample_quiet: Vec<bool> = Vec::new();
         let mut sample_turns: Vec<u8> = Vec::new();
+        // Each sample whole, as a position is given to her search: so that a judge outside her can be asked of it.
+        let mut sample_places: Vec<Place> = Vec::new();
         for game in 0..games {
             let a_is_first = game % 2 == 0;
             let (ta, tb) = (Table::new(entries), Table::new(entries));
@@ -3760,6 +3961,7 @@ fn self_play(
                     let quiet = (takes_settled - stands).abs() <= ga.margin.load(Ordering::Relaxed);
                     sample_quiet.push(quiet);
                     sample_turns.push(board.turn as u8);
+                    sample_places.push(place_of(&ga, &board));
                     // With ``deep_nodes``, what a much longer look of hers finds the position worth: her slow
                     // thinking, kept to teach her quick judgement what it would have found.
                     // With ``deep_quiet_only``, only a quiet position is given the longer look: what is gathered to
@@ -3797,7 +3999,7 @@ fn self_play(
             final_counts.push(sa.features()[..k].to_vec());
         }
         (points, results, samples, lengths, sample_games, final_counts, sample_scores, sample_cells, sample_static,
-         sample_quiet, sample_turns)
+         sample_quiet, sample_turns, sample_places)
     });
     let d = PyDict::new_bound(py);
     d.set_item("points", points)?;
@@ -3811,6 +4013,7 @@ fn self_play(
     d.set_item("sample_static", sample_static)?;
     d.set_item("sample_quiet", sample_quiet)?;
     d.set_item("sample_turns", sample_turns)?;
+    d.set_item("sample_places", sample_places)?;
     d.set_item("kind_order", ga.kinds.iter().map(|k| k.letter.clone()).collect::<Vec<_>>())?;
     Ok(d.into())
 }

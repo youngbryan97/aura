@@ -418,6 +418,9 @@ _TOGETHER = "how-the-pieces-stand-together"
 _LOOKED_AT_LONGER = "positions-looked-at-longer"
 _SHOWN_WRONG = "where-she-was-shown-wrong"
 _CAME_TO = "what-her-games-came-to"
+#: Her record of the judges of her positions, and what a better one taught her
+#: (core/agency/learning_from_a_better_one_at_a_board.py).
+_BETTER_ONE = "learning-from-a-better-one"
 _THEY_ANSWERED = "what-they-answered-where"
 #: Her answers, worked out ahead, to the situations she expects to meet (core/agency/thinking_before_it_comes.py).
 _PREPARED = "worked-out-ahead"
@@ -525,6 +528,11 @@ def _kept_under(record: str) -> dict[str, Any]:
                 from core.agency.what_lies_beyond_the_horizon import WhatGamesCameTo
 
                 rehearsal.came_to = WhatGamesCameTo.from_bytes(came_to)
+            better = recall_beside(record, _BETTER_ONE)
+            if better:
+                from core.agency.learning_from_a_better_one_at_a_board import ABetterOne
+
+                rehearsal.better_one = ABetterOne.from_bytes(better)
             kept["rehearsal"] = rehearsal
         except (TypeError, ValueError, KeyError, OSError) as why:
             logger.info("what she measured at this board could not be read back (%s)", why)
@@ -608,6 +616,7 @@ def _what_no_longer_holds_of_the_positions_she_looked_at_longer(world: str, _rec
     from core.runtime.what_she_learned import recall_beside
 
     wrong = _what_no_longer_holds_of_what_she_was_shown(world, _record)
+    wrong.extend(_what_no_longer_holds_of_what_a_better_one_taught(world))
     kept = recall_beside(world, _LOOKED_AT_LONGER)
     if not kept:
         return wrong
@@ -622,6 +631,31 @@ def _what_no_longer_holds_of_the_positions_she_looked_at_longer(world: str, _rec
     span = 2 * len(looked.kinds) * looked.squares
     if any(int(part.max(initial=0)) >= span or int(part.min(initial=0)) < 0 for part in looked.parts):
         wrong.append("a position names a part outside its kinds and squares")
+    return wrong
+
+
+def _what_no_longer_holds_of_what_a_better_one_taught(world: str) -> list[str]:
+    """Her record of judges and what a better one taught her, kept beside the record, as this code reads them back:
+    every undertaking judged has an ending, and the positions taught are as many as their first looks, the teacher's
+    judgements and their games, each part a piece of a kind it names on a square of the board."""
+    from core.agency.learning_from_a_better_one_at_a_board import ABetterOne
+    from core.runtime.what_she_learned import recall_beside
+
+    kept = recall_beside(world, _BETTER_ONE)
+    if not kept:
+        return []
+    better = ABetterOne.from_bytes(kept)
+    wrong = []
+    record = better.learning.record
+    if set(record.judged) - set(record.ended):
+        wrong.append("judges were heard of undertakings whose ending is not kept")
+    taught = better.taught
+    if not (len(taught.parts) == len(taught.glance) == len(taught.slow) == len(taught.game)):
+        wrong.append("the positions a better one judged, their first looks, its judgements and their games are not as "
+                     "many as each other")
+    span = 2 * len(taught.kinds) * taught.squares
+    if any(int(part.max(initial=0)) >= span or int(part.min(initial=0)) < 0 for part in taught.parts):
+        wrong.append("a position a better one judged names a part outside its kinds and squares")
     return wrong
 
 
@@ -779,6 +813,9 @@ def _keep_what_she_learned(target_app: str, looks: Any, learned: Any, rehearsal:
         came_to = getattr(rehearsal, "came_to", None)
         if came_to is not None and came_to.result:
             remember_beside(_her_record(target_app), _CAME_TO, came_to.as_bytes())
+        better = getattr(rehearsal, "better_one", None)
+        if better is not None:
+            remember_beside(_her_record(target_app), _BETTER_ONE, better.as_bytes())
         record["worth"] = {"weights": weights, "earned": list(rehearsal.earned),
                            "royal": rehearsal.royal, "tries": dict(rehearsal.tries),
                            "lengths": list(rehearsal.lengths)[-400:],

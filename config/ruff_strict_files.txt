@@ -54,6 +54,7 @@ core/agency/desktop_planner.py
 core/agency/environment_pipeline.py
 core/agency/hierarchical_agency.py
 core/agency/initiative_arbiter.py
+core/agency/learning_from_a_better_one_at_a_board.py
 core/agency/macro_skill.py
 core/agency/narrator.py
 core/agency/neural_intent_router.py
@@ -432,8 +433,10 @@ core/cognition/evidence_relevance.py
 core/cognition/expressive_affordances.py
 core/cognition/impasse.py
 core/cognition/knowledge_enrichment.py
+core/cognition/learning_from_a_better_one.py
 core/cognition/pre_linguistic.py
 core/cognition/procedural_generalization.py
+core/cognition/who_judges_better.py
 core/cognitive/autopoiesis.py
 core/cognitive/sentiment_tracker.py
 core/cognitive/spiking_active_inference.py
@@ -1382,6 +1385,7 @@ core/services/metabolism.py
 core/skill_management/forged_artifact.py
 core/skill_management/hephaestus.py
 core/skills/_self_repair_legacy.py
+core/skills/a_judge_her_world_keeps.py
 core/skills/action_gateway.py
 core/skills/action_scope.py
 core/skills/auto_refactor.py
@@ -1801,6 +1805,7 @@ tests/test_a_forced_tool_handoff_reaches_the_tools.py
 tests/test_a_goal_that_must_be_watched_can_be_planned.py
 tests/test_a_governance_token_is_not_always_authority.py
 tests/test_a_health_endpoint_is_not_a_window.py
+tests/test_a_judge_her_world_keeps_is_found_lined_up_and_asked.py
 tests/test_a_known_answer_survives_a_failed_lane.py
 tests/test_a_label_is_not_an_authorization.py
 tests/test_a_local_path_is_not_a_web_query.py
@@ -1814,6 +1819,7 @@ tests/test_a_novel_puzzle_earns_verification.py
 tests/test_a_page_can_be_acted_on_not_only_read.py
 tests/test_a_path_is_an_address_not_a_sentence.py
 tests/test_a_perception_never_reaches_the_prompt_as_a_blob.py
+tests/test_a_practice_round_learns_from_the_judge_her_record_shows_better.py
 tests/test_a_presupposed_agreement_is_checked.py
 tests/test_a_problem_to_work_out_gets_something_to_work_with.py
 tests/test_a_prohibition_is_not_an_instruction.py
@@ -2785,6 +2791,7 @@ tests/test_layering_covers_the_tree.py
 tests/test_learned_halting_bridge.py
 tests/test_learned_matcher.py
 tests/test_learned_world_model.py
+tests/test_learning_from_a_better_one_reaches_no_model.py
 tests/test_learning_phase_recovery.py
 tests/test_learning_phase_runtime.py
 tests/test_learning_status_endpoint.py
@@ -3567,6 +3574,7 @@ tests/test_she_cannot_invent_what_she_just_did.py
 tests/test_she_gets_herself_to_where_the_task_is.py
 tests/test_she_holds_an_app_like_a_person.py
 tests/test_she_knows_she_initiates.py
+tests/test_she_learns_from_a_better_one_by_her_record.py
 tests/test_she_reads_her_own_code.py
 tests/test_she_reasons_about_what_she_read.py
 tests/test_she_sees_the_whole_screen.py
@@ -3917,6 +3925,7 @@ tests/test_what_aura_remembers_is_enumerable.py
 tests/test_what_she_has_been_doing.py
 tests/test_what_the_prompt_authored_before_it_asked.py
 tests/test_which_app_is_a_screen_question.py
+tests/test_who_judges_better_is_read_off_her_record.py
 tests/test_whole_system_phi_live_artifact.py
 tests/test_will_governance_ablation.py
 tests/test_word_problem_tool_routing.py

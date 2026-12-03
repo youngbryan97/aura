@@ -228,14 +228,18 @@ class LookedAtLonger:
             return list(self.labelled)
         return [max(0, int(g) // 10_000) for g in self.game]
 
-    def judgement(self, *, seed: int = 0, royal: Sequence[str] = ()) -> dict[str, Any] | None:
+    def judgement(self, *, seed: int = 0, royal: Sequence[str] = (),
+                  widths: tuple[int, ...] | None = None) -> dict[str, Any] | None:
         """How the pieces stand together, learned from what her first look missed of what her longer look found, as
         weights her compiled search reads; None where nothing learned yet foretells positions it was not fitted on
         better than her first look. Where her rules hold some kinds ``royal``, a layer that also weighs how far each
         piece stands from each side's royal pieces (core/agency/standing_to_what_is_kept_safe.py) is learned beside
-        it, on the same positions with the same held back, and kept where it foretells those better."""
+        it, on the same positions with the same held back, and kept where it foretells those better. ``widths`` are
+        the widths of layer tried, where not the usual ones."""
         from core.agency.standing_to_what_is_kept_safe import parts_around, span
-        from core.cognition.a_quick_judgement_from_slow_ones import learned_from_slow_ones
+        from core.cognition.a_quick_judgement_from_slow_ones import WIDTHS, learned_from_slow_ones
+
+        widths = widths or WIDTHS
 
         if not self.parts or not self.scales or not self.squares:
             return None
@@ -250,7 +254,7 @@ class LookedAtLonger:
             parts[n, len(p)] = counted_at + min(len(p), self.squares)
         scale = float(np.median(self.scales))
         learned = learned_from_slow_ones(parts, np.array(self.glance), np.array(self.slow), np.array(self.game),
-                                         inputs=counted_at + self.squares + 1, scale=scale, seed=seed)
+                                         inputs=counted_at + self.squares + 1, scale=scale, seed=seed, widths=widths)
         slots = [k for k, letter in enumerate(self.kinds) if letter in set(royal)]
         around_at, around = counted_at + self.squares + 1, None
         if slots and self.columns:
@@ -263,7 +267,8 @@ class LookedAtLonger:
             for n, extra in enumerate(near):
                 wider[n, width:width + len(extra)] = extra
             with_royal = learned_from_slow_ones(wider, np.array(self.glance), np.array(self.slow), np.array(self.game),
-                                                inputs=around_at + len(self.kinds) * 4 * each, scale=scale, seed=seed)
+                                                inputs=around_at + len(self.kinds) * 4 * each, scale=scale, seed=seed,
+                                                widths=widths)
             if with_royal is not None and (learned is None or with_royal.held_out_after < learned.held_out_after):
                 logger.info("how far each piece stands from the royal pieces foretells her longer look better: %.6f "
                             "against %s held back", with_royal.held_out_after,
@@ -366,6 +371,9 @@ class Rehearsal:
     #: practice on trial there (core/agency/where_her_results_vary.py).
     results_vary: dict[str, list[float]] = field(default_factory=dict)
     on_trial: dict[str, Any] | None = None
+    #: Her record of the judges of her positions, and what a better one than her first look has taught her
+    #: (core/agency/learning_from_a_better_one_at_a_board.py).
+    better_one: Any = None
 
 
 def _engine() -> Any | None:

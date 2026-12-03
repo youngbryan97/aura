@@ -110,11 +110,13 @@ def _fit(parts: np.ndarray, glance: np.ndarray, target: np.ndarray, scale: float
 
 
 def learned_from_slow_ones(parts: np.ndarray, glance: np.ndarray, slow: np.ndarray, occasions: np.ndarray, *,
-                           inputs: int, scale: float, seed: int = 0) -> LearnedJudgement | None:
+                           inputs: int, scale: float, seed: int = 0,
+                           widths: tuple[int, ...] = WIDTHS) -> LearnedJudgement | None:
     """What a glance misses, learned: ``parts`` holds each thing's present parts as indices below ``inputs`` (padded
     with -1), ``glance`` and ``slow`` its two judgements in one unit, ``occasions`` which occasion it came from, and
-    ``scale`` the judgement that reads as about three chances in four. None where too few occasions to hold any back,
-    or where no layer foretells what it was not fitted on better than the glance alone."""
+    ``scale`` the judgement that reads as about three chances in four; ``widths`` are the layer's widths tried,
+    narrowest first. None where too few occasions to hold any back, or where no layer foretells what it was not fitted
+    on better than the glance alone."""
     occasions = np.asarray(occasions)
     distinct = np.unique(occasions)
     if len(distinct) < 2 or len(parts) < 2:
@@ -129,7 +131,7 @@ def learned_from_slow_ones(parts: np.ndarray, glance: np.ndarray, slow: np.ndarr
     target = 1 / (1 + np.exp(-np.clip(np.asarray(slow, dtype=np.float64), -30 * scale, 30 * scale) / scale))
     before = float(np.mean((1 / (1 + np.exp(-glance[held] / scale)) - target[held]) ** 2))
     best: tuple[float, list[np.ndarray]] | None = None
-    for hidden in WIDTHS:
+    for hidden in widths:
         tried = _fit(parts, glance, target, scale, fitted_on, held, inputs, hidden, rng)
         if best is not None and tried[0] >= best[0]:
             # A wider layer that foretells no better is not kept, and no wider one is tried.

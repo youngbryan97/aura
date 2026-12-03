@@ -36,10 +36,12 @@ _WAITING = ""
 #: come back.
 PREPARED_A_ROUND = 4
 PREPARES_TURNS = 20
-#: The kinds of round: rehearsing, preparing, looking into where a lost game went wrong, and working a small ending out
-#: to the end. Which comes next is whichever has lately paid best, with a margin for how little each has been tried
+#: The kinds of round: rehearsing, preparing, looking into where a lost game went wrong, working a small ending out
+#: to the end, and learning from a judge better than her (core/agency/learning_from_a_better_one_at_a_board.py). Which
+#: comes next is whichever has lately paid best, with a margin for how little each has been tried
 #: (core/cognition/where_practice_pays.py); a kind with nothing to do gives its turn to the next.
-_ROUNDS = ("rehearses", "prepares", "investigates", "looks back", "looks again", "works out an ending")
+_ROUNDS = ("rehearses", "prepares", "investigates", "looks back", "looks again", "works out an ending",
+           "learns from a better one")
 _PAYS: dict[str, Any] = {}
 
 
@@ -178,12 +180,67 @@ def _one_round_of(name: str, written: tuple[int, int]) -> dict[str, Any] | None:
             if _work_out_an_ending(name, written):
                 pays.came_to(kind, True, time.monotonic() - began)
                 return {"worked out an ending": True}
+        elif kind == "learns from a better one":
+            did = _learn_from_a_better_one(name, written)
+            if did:
+                # It pays where it changes what she will do or learns from: a judgement kept, a better one found, or
+                # positions it judged added to what she learns from.
+                pays.came_to(kind, bool(did.get("kept") or did.get("teacher changed") or did.get("told")),
+                             time.monotonic() - began)
+                return {"learned from a better one": did}
         else:
             last = _one_rehearsal(name, written)
             if last is not None:
                 pays.came_to(kind, bool(last.get("kept")), time.monotonic() - began)
             return last
     return None
+
+
+def _learn_from_a_better_one(name: str, written: tuple[int, int]) -> dict[str, Any] | None:
+    """A round of learning from a better one at the board kept as ``name``: her practice games judged by her own looks
+    and by every judge the world she played it in keeps, her record of which foretold them best, and what the best
+    teaches where it is not her own (core/agency/learning_from_a_better_one_at_a_board.py). What the round did; None
+    where the world keeps no judge she can ask, for then her rehearsal learns from her longer look already. Blocks;
+    run it in a thread."""
+    from core.agency.learning_from_a_better_one_at_a_board import A_FORCED_END, ABetterOne, a_round
+    from core.agency.playing_pieces_by_kind import _Rehearsing
+    from core.agency.what_a_kind_is_worth import LONGER_LOOK_NODES, royal_kinds
+    from core.skills.a_judge_her_world_keeps import judges_her_world_keeps
+    from core.skills.screen_pursuit_board_of_pieces import _keep_what_she_learned
+
+    if _held(name, written) is None:
+        return None
+    kept = _HELD["kept"]
+    rules = kept["rules"]
+    family = rules.family()
+    if not any(kind.steps for kind in family.kinds.values()):
+        return None
+    rehearsal = _HELD["rehearsal"] = _Rehearsing(_HELD["rehearsal"]).fitted_to(family)
+    # A judge is asked as long a look as her own longer look takes: the two are compared at the same effort.
+    judges, close = judges_her_world_keeps(kept.get("app") or name, dict(rules.start), first=family.the_start().turn,
+                                           royal=royal_kinds(family), nodes=LONGER_LOOK_NODES,
+                                           forced_end=A_FORCED_END)
+    if not judges:
+        close()
+        return None
+    if getattr(rehearsal, "better_one", None) is None:
+        rehearsal.better_one = ABetterOne()
+    began = time.monotonic()
+    try:
+        did = a_round(family, rehearsal, rehearsal.better_one, judges, seed=int(time.time()) % 100_000,
+                      threads=_cores_to_practise_with(), seconds=float(_HELD.get("round_s") or 120.0))
+    finally:
+        close()
+    if _PLAYING:
+        logger.info("learned from a better one at %s between games, a round not kept: a game began while it ran", name)
+        return did
+    _keep_what_she_learned(kept.get("app") or name, kept["looks"], rules, rehearsal, kept.get("went_wrong"))
+    held = _the_board_she_last_played()
+    if held is not None and held[0] == name:
+        _HELD["written"] = held[1]
+    logger.info("learned from a better one at %s between games, a round in %.0f s: %s", name,
+                time.monotonic() - began, did)
+    return did
 
 
 def _look_back_some(name: str, written: tuple[int, int]) -> tuple[int, int]:
