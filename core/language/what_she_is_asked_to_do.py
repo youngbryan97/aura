@@ -150,6 +150,36 @@ def _acts_in(doc: Any) -> Iterator[Any]:
             yield act
 
 
+def requested_predicates(document: Any) -> frozenset[int]:
+    """Dependency indices of predicates in direct acts or direct questions.
+
+    A subordinate report or an introductory noun cannot authorize what its
+    words happen to resemble. Negated predicates supply no direct act.
+    """
+    asked = {act.i for act in _acts_in(document)}
+    for sentence in document.sents:
+        # A comma can join an initial imperative to a direct question. The
+        # parser may attach that first clause as an adjunct of the question.
+        # Check whether the complete preceding constituent independently
+        # parses as an instruction, rather than treating adjuncts as acts.
+        for child in sentence.root.children:
+            if child.dep_ not in ("advcl", "parataxis") or child.left_edge.i != sentence.start:
+                continue
+            right = child.right_edge.i + 1
+            if right >= sentence.end or document[right].text != ",":
+                continue
+            clause = document[sentence.start:right]
+            parsed = _parse(clause.text)
+            if parsed is not None and any(act.idx == child.idx - clause.start_char for act in _acts_in(parsed)):
+                asked.add(child.i)
+    asked.update(
+        sentence.root.i
+        for sentence in document.sents
+        if _a_question(sentence) and not _told_not_to(sentence.root)
+    )
+    return frozenset(asked)
+
+
 def the_verbs_asked_of_her(text: str) -> list[str] | None:
     """The verb of each act ``text`` asks her for, as a dictionary has it, in order: "could you water the fern and not
     cut it" asks for "water". [] when it asks for none; None when it cannot be read."""

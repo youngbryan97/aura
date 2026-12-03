@@ -28,11 +28,15 @@ import logging
 import re
 from dataclasses import dataclass
 
+from core.language.english_grammar import parse
+from core.language.typography import quotation_spans
+from core.language.what_she_is_asked_to_do import requested_predicates, the_acts_asked_of_her
+
 logger = logging.getLogger(__name__)
 
 # Verbs of seeing, aimed at her. "Can you see", "look at", "watch me".
 _SEEING = (
-    r"\b(?:can you |could you |do you )?(?:see|look at|look|watch|check|read|"
+    r"\b(?:can you |could you |do you )?(?:see|look at|look|watch|read|"
     r"tell me what.{0,20}see|show me what.{0,20}see)\b"
 )
 
@@ -101,6 +105,9 @@ _CAMERA_OFF = re.compile(
     re.IGNORECASE,
 )
 
+_CONTROL_FRAGMENT = re.compile(r"(?:camera|webcam)\s+(?:on|off)[.!]?", re.IGNORECASE)
+_OFF_CHANGE = re.compile(r"\b(?:off|disable|stop|close)\b", re.IGNORECASE)
+
 # Talking *about* a camera rather than asking for one. A remark, a story, a
 # question about hardware — none of which should start a webcam.
 _ABOUT_CAMERAS = re.compile(
@@ -144,31 +151,51 @@ def classify(message: str) -> SightIntent:
     if _ABOUT_CAMERAS.search(text):
         return SightIntent("none", reason="the camera is the subject, not the request")
 
-    # Off before on: "turn the camera off" contains "turn the camera", and a
-    # request to stop being watched must never be read as a request to start.
-    if _CAMERA_OFF.search(text) and re.search(r"\boff|disable|stop|close\b", text, re.I):
-        return SightIntent("camera_off", reason="asked to switch the camera off")
+    # Read quoted spans as data. Only an unquoted request can authorize a
+    # capture, even when the quoted text contains a complete imperative.
+    spoken = list(text)
+    for start, end in quotation_spans(text):
+        spoken[start:end] = " " * (end - start)
+    direct = "".join(spoken).strip()
+    document = parse(direct)
+    if document is not None:
+        predicates = requested_predicates(document)
+        acts = the_acts_asked_of_her(direct) or ()
+        # Existing explicit control shorthand is supported only as a complete
+        # utterance. Longer requests must have an action-bearing predicate.
+        controls = (direct,) if _CONTROL_FRAGMENT.fullmatch(direct) else acts
+        if any(_CAMERA_OFF.search(act) and _OFF_CHANGE.search(act) for act in controls):
+            return SightIntent("camera_off", reason="asked to switch the camera off")
+        if any(_CAMERA_ON.search(act) for act in controls):
+            return SightIntent("camera_on", reason="asked to switch the camera on")
 
-    if _CAMERA_ON.search(text):
-        return SightIntent("camera_on", reason="asked to switch the camera on")
-
-    # A question that only makes sense about something being shown needs no
-    # further evidence — nobody asks "how many fingers am I holding up" about
-    # the world in general.
-    if _SHOWING.search(text):
-        return SightIntent("look", question=text, reason="a question about what is in frame")
-
-    # Looking at, or watching, what the message hands over or names is looking at that, on a screen: not at the room.
-    if _SEEING_RE.search(text) and _HANDED_OR_PLAYED.search(text) and not _AT_THE_PERSON.search(text):
-        return SightIntent("none", reason="what is to be seen is the link or what plays, not the room")
-
-    # A verb of seeing, anchored to the here and now. Both halves are
-    # required: "can you see the difference" is a figure of speech, and "what
-    # colour is a stop sign" is a memory question wearing a visual verb.
-    if _SEEING_RE.search(text) and _DEICTIC.search(text):
-        return SightIntent(
-            "look", question=text, reason="asked to look at something present"
-        )
+        for sentence in document.sents:
+            clause = sentence.text.strip()
+            if not clause or not any(token.i in predicates for token in sentence):
+                continue
+            if _SEEING_RE.search(clause) and _HANDED_OR_PLAYED.search(clause) and not _AT_THE_PERSON.search(clause):
+                continue
+            # A present-scene question may specify an object or quality to
+            # observe instead of directing an act with a perception verb.
+            if _SHOWING.match(clause) and sentence.root.i in predicates:
+                return SightIntent("look", question=clause, reason="direct question about the visible scene")
+            for match in _SEEING_RE.finditer(clause):
+                bound = sentence.doc.char_span(
+                    sentence.start_char + match.start(), sentence.start_char + match.end(), alignment_mode="expand",
+                )
+                if bound is None:
+                    continue
+                for token in bound:
+                    if token.i not in predicates or token.pos_ not in ("VERB", "AUX"):
+                        continue
+                    detached = {
+                        member.i for child in token.children
+                        if child.dep_ in ("conj", "parataxis", "advcl")
+                        for member in child.subtree
+                    }
+                    constituent = " ".join(member.text for member in token.subtree if member.i not in detached)
+                    if _DEICTIC.search(constituent):
+                        return SightIntent("look", question=clause, reason="direct perception request with a present target")
 
     # Language is not a finite trigger list. Requests such as "which of your
     # senses can actually tell whether anyone else is physically here?" do not

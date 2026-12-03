@@ -160,6 +160,30 @@ async def test_a_source_suggestion_cannot_authorize_capture(monkeypatch):
     assert body.message == prompt
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("message", [
+    "Quick chat check from Codex: what are you thinking about right now?",
+    "I will look at the report here. Can you explain your reasoning?",
+    "Can you check this claim right now?",
+    "I see why it matters, and tell me what you need right now.",
+    'He asked "can you see me here?" Do you know why?',
+    "Could you explain why someone would say 'open the camera'?",
+])
+async def test_detached_or_quoted_words_cannot_authorize_a_capture(message, monkeypatch):
+    from types import SimpleNamespace
+
+    from interface.routes.chat_preflight_senses import _run_chat_preflight_sight_how_many
+
+    async def unrequested(*args, **kwargs):
+        pytest.fail("prose about a check attempted to activate the camera")
+
+    monkeypatch.setattr("core.senses.sight.look", unrequested)
+    monkeypatch.setattr("interface.routes.chat_preflight._apply_camera_control", unrequested)
+    body = SimpleNamespace(message=message)
+    assert await _run_chat_preflight_sight_how_many(message, None, body) is None
+    assert body.message == message
+
+
 # ── operating the camera ─────────────────────────────────────────────────
 
 
