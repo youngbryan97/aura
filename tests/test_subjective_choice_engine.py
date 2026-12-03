@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -9,7 +10,11 @@ from core.agency.choice_game import (
     build_mixed_life_situation_bank,
     build_subjective_ending_game,
 )
-from core.agency.initiative_arbiter import InitiativeArbiter, ScoredInitiative
+from core.agency.initiative_arbiter import (
+    InitiativeArbiter,
+    ScoredInitiative,
+    _ArbitrationConditions,
+)
 from core.agency.subjective_choice import (
     ChoiceOption,
     SubjectiveChoiceEngine,
@@ -41,6 +46,37 @@ def test_subjective_choice_can_override_raw_drive_pressure(tmp_path):
     assert receipt.drive_top_id == "should"
     assert receipt.preference_override is True
     assert "intentionally overrode raw drive top" in receipt.rationale
+
+
+@pytest.mark.asyncio
+async def test_overlapping_arbitrations_keep_their_own_observations(monkeypatch):
+    arbiter = InitiativeArbiter()
+    first_state = SimpleNamespace(shift=0.2, cognition=SimpleNamespace(working_memory=[]))
+    second_state = SimpleNamespace(shift=-0.1, cognition=SimpleNamespace(working_memory=[]))
+    monkeypatch.setattr(arbiter, "_read_conditions", lambda state: _ArbitrationConditions(state.shift, 0.0, None))
+    monkeypatch.setattr(arbiter, "_record_choice_for_learning", lambda *args: None)
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    score = arbiter.score_initiative
+
+    async def delayed_score(initiative, state, *, conditions):
+        if state is first_state:
+            entered.set()
+            await release.wait()
+        return await score(initiative, state, conditions=conditions)
+
+    monkeypatch.setattr(arbiter, "score_initiative", delayed_score)
+    first = asyncio.create_task(arbiter.arbitrate(first_state, candidates=[{"goal": "review an outline", "urgency": 0.5}]))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        second = await arbiter.arbitrate(second_state, candidates=[{"goal": "review a diagram", "urgency": 0.5}])
+        release.set()
+        early = await asyncio.wait_for(first, timeout=2)
+    finally:
+        first.cancel()
+        await asyncio.gather(first, return_exceptions=True)
+    assert early.scores["urgency"] == pytest.approx(0.7)
+    assert second.scores["urgency"] == pytest.approx(0.4)
 
 
 def test_choice_recall_satisfaction_and_consistency_are_persistent(tmp_path):
@@ -154,7 +190,7 @@ async def test_initiative_arbiter_uses_subjective_choice_engine_for_valid_option
     monkeypatch.setattr(sce, "get_subjective_choice_engine", lambda: engine)
     arbiter = InitiativeArbiter()
 
-    async def fake_score(initiative, state):
+    async def fake_score(initiative, state, *, conditions):
         return ScoredInitiative(
             initiative=initiative,
             scores={

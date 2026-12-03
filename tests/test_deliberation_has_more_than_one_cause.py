@@ -68,8 +68,8 @@ def _settled(arbiter: InitiativeArbiter, engine: _FreeEnergy) -> None:
 def test_a_declared_urgency_stands_alone_when_nothing_measures_the_pressure():
     ServiceContainer.register("free_energy", None)
     arbiter = InitiativeArbiter()
-    arbiter._shift = arbiter._read_pressure_shift()
-    assert arbiter._score_urgency({"urgency": 0.6, "timestamp": 0}, None) == 0.6
+    shift = arbiter._read_pressure_shift()
+    assert arbiter._score_urgency({"urgency": 0.6, "timestamp": 0}, None, shift=shift) == 0.6
 
 
 def test_a_state_that_is_pressing_raises_what_she_intends():
@@ -80,12 +80,10 @@ def test_a_state_that_is_pressing_raises_what_she_intends():
     declared = {"urgency": 0.6, "timestamp": 0}
 
     engine.value = 0.9
-    arbiter._shift = arbiter._read_pressure_shift()
-    pressing = arbiter._score_urgency(declared, None)
+    pressing = arbiter._score_urgency(declared, None, shift=arbiter._read_pressure_shift())
 
     engine.value = 0.1
-    arbiter._shift = arbiter._read_pressure_shift()
-    at_rest = arbiter._score_urgency(declared, None)
+    at_rest = arbiter._score_urgency(declared, None, shift=arbiter._read_pressure_shift())
 
     assert pressing > 0.6 > at_rest, (pressing, at_rest)
 
@@ -104,9 +102,9 @@ def test_every_initiative_in_one_moment_moves_by_the_same_amount():
     high = {"urgency": 0.7, "timestamp": 0}
 
     engine.value = 0.9
-    arbiter._shift = arbiter._read_pressure_shift()
-    moved_low = arbiter._score_urgency(low, None)
-    moved_high = arbiter._score_urgency(high, None)
+    shift = arbiter._read_pressure_shift()
+    moved_low = arbiter._score_urgency(low, None, shift=shift)
+    moved_high = arbiter._score_urgency(high, None, shift=shift)
 
     assert moved_high > moved_low
     assert (moved_high - 0.7) == pytest.approx(moved_low - 0.3)
@@ -138,7 +136,6 @@ def test_what_decided_is_what_the_recorder_reads():
     arbiter = InitiativeArbiter()
     _settled(arbiter, engine)
     engine.value = 0.9
-    arbiter._shift = arbiter._read_pressure_shift()
 
     initiative = {"urgency": 0.6, "timestamp": 0}
     arbiter._score_urgency(initiative, None)
@@ -165,7 +162,6 @@ def test_the_proposal_is_never_overwritten_so_the_shift_cannot_compound():
     decided = []
     for _ in range(4):
         engine.value = 0.9
-        arbiter._shift = arbiter._read_pressure_shift()
         asyncio.run(arbiter.score_initiative(initiative, _MinimalState()))
         decided.append(initiative["decided_urgency"])
     assert initiative["urgency"] == 0.5

@@ -32,11 +32,14 @@ parameter names arriving in a metadata dict must be harmless.
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
+from core.container import ServiceContainer
 from core.initiative_synthesis import InitiativeSynthesizer
 
 
@@ -114,6 +117,48 @@ def test_both_metadata_forms_merge(synth: InitiativeSynthesizer) -> None:
     impulse = synth._impulse_queue[-1]
     assert impulse.metadata["goal_id"] == "g-1"
     assert impulse.metadata["skill"] == "system_proprioception"
+
+
+@pytest.mark.asyncio
+async def test_cancelled_arbitration_preserves_its_batch_and_concurrent_state_writes(synth, monkeypatch):
+    state = SimpleNamespace(cognition=SimpleNamespace(pending_initiatives=[{"goal": "open work"}]))
+    monkeypatch.setattr(synth, "_gather_system_impulses", AsyncMock())
+    entered = asyncio.Event()
+    batches = []
+
+    async def arbitrate(state_at_call, *, candidates):
+        assert state_at_call is state
+        batches.append([item["goal"] for item in candidates])
+        if len(batches) == 1:
+            entered.set()
+            await asyncio.Future()
+        return None
+
+    arbiter = SimpleNamespace(arbitrate=arbitrate)
+    monkeypatch.setattr(ServiceContainer, "get", lambda *args, **kwargs: arbiter)
+    synth.submit("check the dashboard", source="test")
+    first = asyncio.create_task(synth.synthesize(state))
+    second = None
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        assert state.cognition.pending_initiatives == [{"goal": "open work"}]
+        state.cognition.pending_initiatives = [{"goal": "new work"}]
+        synth.submit("review the report", source="test")
+        second = asyncio.create_task(synth.synthesize(state))
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        result = await asyncio.wait_for(second, timeout=2)
+    finally:
+        tasks = [first] if second is None else [first, second]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    assert batches[0] == ["check the dashboard"]
+    assert set(batches[1]) == {"check the dashboard", "review the report"}
+    assert result.impulse_count == 2
+    assert state.cognition.pending_initiatives == [{"goal": "new work"}]
 
 
 # ── Containment: one bad initiative is not a dead cycle ────────────────────

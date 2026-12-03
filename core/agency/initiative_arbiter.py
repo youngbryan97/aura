@@ -14,6 +14,7 @@ import math
 import re
 import time
 from collections import deque
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -82,6 +83,15 @@ class ScoredInitiative:
         }
 
 
+@dataclass(frozen=True, slots=True)
+class _ArbitrationConditions:
+    """Readings shared by all candidates in one scoring pass."""
+
+    shift: float
+    lightness: float
+    world: Any
+
+
 # ---------------------------------------------------------------------------
 # Arbiter
 # ---------------------------------------------------------------------------
@@ -118,11 +128,6 @@ class InitiativeArbiter:
         #: Measured pressures seen, so the shift below is centred on her own
         #: middle rather than on a number chosen here.
         self._pressures: deque[float] = deque(maxlen=_MAX_HISTORY)
-        #: The shift in force for the scoring pass under way. Read once at the
-        #: top of it so every initiative in one moment moves together.
-        self._shift: float = 0.0
-        # How far fresh good news is lifting her off what she was doing.
-        self._lightness: float = 0.0
         self._weights = dict(DEFAULT_WEIGHTS)
         self._last_log_signature: str | None = None
         self._last_log_at: float = 0.0
@@ -132,59 +137,34 @@ class InitiativeArbiter:
 
     # -- Public API -----------------------------------------------------------
 
-    async def arbitrate(self, state) -> ScoredInitiative | None:
-        """Score ALL pending initiatives and return the single best one.
+    async def arbitrate(
+        self, state: Any, *, candidates: Sequence[dict[str, Any]] | None = None,
+    ) -> ScoredInitiative | None:
+        """Score a submitted batch or the state's pending queue."""
 
-        Returns None if there are no pending initiatives or all score <= 0.
-        """
-        pending = list(getattr(state.cognition, "pending_initiatives", []) or [])
-        if not pending:
-            return None
-
+        pending = list(
+            (getattr(state.cognition, "pending_initiatives", None) or ())
+            if candidates is None else candidates
+        )
         filtered = [initiative for initiative in pending if not _is_quarantined_initiative(initiative)]
         if len(filtered) != len(pending):
-            try:
-                state.cognition.pending_initiatives = filtered
-            except (AttributeError, TypeError) as exc:
-                logger.debug("InitiativeArbiter: unable to rewrite pending initiatives: %s", exc)
+            if candidates is None:
+                try:
+                    state.cognition.pending_initiatives = filtered
+                except (AttributeError, TypeError) as exc:
+                    logger.debug("InitiativeArbiter: unable to rewrite pending initiatives: %s", exc)
             logger.debug(
                 "InitiativeArbiter: quarantined %d non-actionable initiative(s).",
                 len(pending) - len(filtered),
             )
-        pending = filtered
-        if not pending:
+        if not filtered:
             return None
 
-        # Once for the pass, not once per initiative. The shift only preserves
-        # the proposer's ranking if every initiative in this moment gets the
-        # same one, and the reading moves between calls.
-        self._shift = self._read_pressure_shift()
-        # The world as her W domain reads it, once for the pass: every
-        # initiative is weighed in the same world. See core/agency/consequence.py.
-        try:
-            from core.agency.consequence import world_of
-
-            self._world = world_of(state)
-        except (ImportError, AttributeError, TypeError, ValueError) as exc:
-            logger.debug("the world could not be read for this pass: %s", exc)
-            self._world = None
-        # Good news in the middle of a task: while it is fresh, the task is not
-        # what drives her, so every initiative's urgency counts for less by the
-        # size of the jump. The same for all of them in this pass, so the
-        # proposer's order among them stands. See core/soma/good_news.py.
-        try:
-            from core.soma.good_news import get_good_news_ledger
-
-            self._lightness = get_good_news_ledger().jump()
-        except (ImportError, AttributeError, TypeError, ValueError) as exc:
-            logger.debug("good news did not reach arbitration: %s", exc)
-            self._lightness = 0.0
-        scored: list[ScoredInitiative] = []
-        for initiative in pending:
-            si = await self.score_initiative(initiative, state)
-            scored.append(si)
-        # A score asked for outside a pass reads its own world.
-        self._world = None
+        conditions = self._read_conditions(state)
+        scored = [
+            await self.score_initiative(initiative, state, conditions=conditions)
+            for initiative in filtered
+        ]
 
         # Let the ambient life director apply general motive buckets, pressure
         # pacing, encounter memory, and background LOD before subjective choice.
@@ -426,11 +406,35 @@ class InitiativeArbiter:
         self._last_log_at = now
         logger.info("InitiativeArbiter: %s", best.rationale)
 
-    async def score_initiative(self, initiative: dict, state) -> ScoredInitiative:
-        """Score a single initiative across all 8 dimensions."""
+    def _read_conditions(self, state: Any) -> _ArbitrationConditions:
+        shift = self._read_pressure_shift()
+        try:
+            from core.agency.consequence import world_of
+
+            world = world_of(state)
+        except (ImportError, AttributeError, TypeError, ValueError) as exc:
+            logger.debug("the world could not be read for this pass: %s", exc)
+            world = None
+        try:
+            from core.soma.good_news import get_good_news_ledger
+
+            lightness = get_good_news_ledger().jump()
+        except (ImportError, AttributeError, TypeError, ValueError) as exc:
+            logger.debug("good news did not reach arbitration: %s", exc)
+            lightness = 0.0
+        return _ArbitrationConditions(shift, lightness, world)
+
+    async def score_initiative(
+        self, initiative: dict, state: Any, *, conditions: _ArbitrationConditions | None = None,
+    ) -> ScoredInitiative:
+        """Score one initiative with readings from this call or its scoring pass."""
+        if conditions is None:
+            conditions = self._read_conditions(state)
         scores: dict[str, float] = {}
 
-        scores["urgency"] = self._score_urgency(initiative, state)
+        scores["urgency"] = self._score_urgency(
+            initiative, state, shift=conditions.shift, lightness=conditions.lightness,
+        )
         # What actually decided, written where the recorder looks. The dict's
         # own `urgency` is the proposal and stays untouched: `_explicit_urgency`
         # reads it, so writing the decided value back would make the next pass
@@ -446,12 +450,13 @@ class InitiativeArbiter:
         # worth, times how much likelier this world makes them to go well.
         # See core/agency/consequence.py.
         try:
-            from core.agency.consequence import act_kind, get_consequence_model, world_of
+            from core.agency.consequence import act_kind, get_consequence_model
 
-            world = getattr(self, "_world", None)
-            scores["expected_value"] = get_consequence_model().worth_here(
-                scores["expected_value"], act_kind(_goal(initiative)), world if world is not None else world_of(state)
-            )
+            world = conditions.world
+            if world is not None:
+                scores["expected_value"] = get_consequence_model().worth_here(
+                    scores["expected_value"], act_kind(_goal(initiative)), world,
+                )
         except (ImportError, AttributeError, TypeError, ValueError) as exc:
             logger.debug("the world did not reach what this initiative is worth: %s", exc)
         scores["resource_cost"] = self._score_resource_cost(initiative)
@@ -535,7 +540,9 @@ class InitiativeArbiter:
 
     # -- Dimension scorers ----------------------------------------------------
 
-    def _score_urgency(self, initiative: dict, state) -> float:
+    def _score_urgency(
+        self, initiative: dict, state: Any, *, shift: float = 0.0, lightness: float = 0.0,
+    ) -> float:
         """Time-sensitive initiatives score higher; stale ones decay."""
         metadata = dict(initiative.get("metadata", {}) or {})
         continuity_restored = bool(
@@ -576,9 +583,9 @@ class InitiativeArbiter:
             else:
                 if continuity_restored:
                     value = max(value, 0.45 + (0.35 * continuity_pressure))
-                return _clamp01(value + self._shift) * (1.0 - self._lightness)
+                return _clamp01(value + shift) * (1.0 - lightness)
 
-        return _clamp01(min(1.0, base) + self._shift) * (1.0 - self._lightness)
+        return _clamp01(min(1.0, base) + shift) * (1.0 - lightness)
 
     def _read_pressure_shift(self) -> float:
         """How far the state is pressing, against how hard it usually presses.
@@ -610,7 +617,7 @@ class InitiativeArbiter:
         # not a failure: no free-energy engine means no action urgency to add.
         except (AttributeError, KeyError, RuntimeError, TypeError, ValueError):
             return 0.0
-        if pressure != pressure:
+        if not math.isfinite(pressure):
             return 0.0
         self._pressures.append(pressure)
         if len(self._pressures) < _ENOUGH_PRESSURES:

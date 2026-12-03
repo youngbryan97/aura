@@ -183,6 +183,7 @@ class InitiativeSynthesizer:
         self._recent_fingerprints: dict[str, float] = {}
         self._synthesis_history: deque[SynthesisResult] = deque(maxlen=self._MAX_HISTORY)
         self._started = False
+        self._synthesis_lock = asyncio.Lock()
 
         # ── Unresolved Tension Tracking ──────────────────────────────
         self._unresolved_tensions: list[UnresolvedTension] = []
@@ -918,14 +919,11 @@ class InitiativeSynthesizer:
         )
 
     async def synthesize(self, state: Any) -> SynthesisResult:
-        """Run one synthesis cycle.
+        """Run one synthesis cycle with exclusive custody of its impulse batch."""
+        async with self._synthesis_lock:
+            return await self._synthesize_once(state)
 
-        1. Gather impulses from all subsystems
-        2. Convert to initiative format
-        3. Score via InitiativeArbiter
-        4. Authorize via UnifiedWill
-        5. Return result
-        """
+    async def _synthesize_once(self, state: Any) -> SynthesisResult:
         # Gather from all sources
         await self._gather_system_impulses(state)
 
@@ -958,36 +956,23 @@ class InitiativeSynthesizer:
         self._impulse_queue.clear()
         arbitration_completed = False
 
-        # Temporarily inject into state for arbiter (it reads pending_initiatives)
-        original_pending = getattr(state.cognition, "pending_initiatives", [])
-        state.cognition.pending_initiatives = initiatives
-
-        # Score via InitiativeArbiter
         try:
             arbiter = ServiceContainer.get("initiative_arbiter", default=None)
             if arbiter is None:
                 from core.agency.initiative_arbiter import InitiativeArbiter
+
                 arbiter = InitiativeArbiter()
                 ServiceContainer.register_instance("initiative_arbiter", arbiter, required=False)
 
-            scored = await arbiter.arbitrate(state)
+            scored = await arbiter.arbitrate(state, candidates=tuple(initiatives))
             arbitration_completed = True
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as e:
             record_degradation('initiative_synthesis', e)
             logger.warning("Synth: arbiter failed: %s", e)
             scored = None
-        except asyncio.CancelledError:
-            # Cancellation is the ordinary shutdown path; the batch must survive
-            # it rather than being silently dropped on the way out.
-            self._requeue_impulses(drained)
-            raise
         finally:
-            # Restore original
-            state.cognition.pending_initiatives = original_pending
-
-        if not arbitration_completed:
-            # Nothing adjudicated these, so they are still pending work.
-            self._requeue_impulses(drained)
+            if not arbitration_completed:
+                self._requeue_impulses(drained)
 
         if scored is None:
             return SynthesisResult(winner=None, impulse_count=impulse_count)

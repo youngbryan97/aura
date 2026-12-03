@@ -16,11 +16,11 @@ import asyncio
 import pytest
 
 import core.affect.containment as containment
+import core.social.the_form_they_welcome as forms
 import core.soma.fatigue as fatigue
 import core.soma.good_news as good_news
 import core.soma.held_in as held_in
 import core.soma.on_the_edge as on_the_edge
-import core.social.the_form_they_welcome as forms
 from core.soma.fatigue import FatigueLedger, important_enough
 from core.soma.good_news import GoodNewsLedger
 from core.soma.held_in import HeldInLedger
@@ -190,8 +190,7 @@ def test_while_the_news_is_fresh_the_task_drives_her_less() -> None:
     arbiter = InitiativeArbiter()
     task = {"goal": "finish the report", "urgency": 0.8}
     before = arbiter._score_urgency(task, AuraState.default())
-    arbiter._lightness = 0.75
-    assert arbiter._score_urgency(task, AuraState.default()) == pytest.approx(before * 0.25)
+    assert arbiter._score_urgency(task, AuraState.default(), lightness=0.75) == pytest.approx(before * 0.25)
 
 
 def test_her_self_prediction_keeps_which_way_it_missed() -> None:
