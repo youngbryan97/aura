@@ -8,13 +8,12 @@ read from all of its attestations together:
   primary source, and no source of the same standing or higher contradicts it; or when a program computes it;
 - **disputed** when sources of that standing disagree, and held that way, never resolved by the newest read;
 - **single source** while only one counted source supports it, which is not verified;
-- **refuted** when two independent sources contradict it and none of equal standing supports it.
+- **refuted** when two independent sources contradict it and no counted source supports it.
 
 Sources rank by what they are: reference, official and primary above news, and news above blogs, forums and social
 media, which are kept but never counted toward the two. Two sources are independent when different publishers
-hold them. Only checkable factual claims are kept: never an opinion, an evaluation, a prediction or a preference.
-A dated fact (one that names the present: who holds an office now, a current price, a latest record) is checked
-again before it is used on a later day than it was read.
+hold different material. Only checkable factual claims are kept. A dated fact (one that names the present,
+such as a current price) is assessed from readings of the requested day.
 
 Offline first: the store is a file read without the network, and with the network blocked everything here still
 answers; only a new check needs a source.
@@ -28,6 +27,7 @@ import logging
 import re
 import time
 import tokenize
+from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from unicodedata import normalize
@@ -210,7 +210,7 @@ def key_of(claim: str) -> str:
     return _words_of(claim)
 
 
-@dataclass
+@dataclass(frozen=True)
 class Attestation:
     """What one source said of a claim, and when it was read."""
 
@@ -229,6 +229,12 @@ class Attestation:
         return "program" if self.url.startswith("program:") else publisher(self.url)
 
 
+@dataclass(frozen=True)
+class Assessment:
+    status: str
+    basis: tuple[Attestation, ...] = ()
+
+
 @dataclass
 class Fact:
     """A claim she checked, with everything that was read of it."""
@@ -242,7 +248,17 @@ class Fact:
 
     @property
     def status(self) -> str:
-        return standing(self.attestations)
+        return self.assessment().status
+
+    def assessment(self, today: str | None = None) -> Assessment:
+        return _assess(self.readings_on(today))
+
+    def readings_on(self, today: str | None = None) -> list[Attestation]:
+        readings = list(self.attestations)
+        if not self.dated:
+            return readings
+        day = today or time.strftime("%Y-%m-%d")
+        return [reading for reading in readings if reading.read_at == day]
 
     @property
     def last_read(self) -> str:
@@ -250,7 +266,7 @@ class Fact:
 
     def due_again(self, today: str | None = None) -> bool:
         """A dated fact is read again before it is used on a later day than it was last read."""
-        return self.dated and self.last_read < (today or time.strftime("%Y-%m-%d"))
+        return self.dated and not self.readings_on(today)
 
 
 def _keep_once(fact: Fact, reading: Attestation) -> None:
@@ -263,52 +279,65 @@ def _keep_once(fact: Fact, reading: Attestation) -> None:
     for index, earlier in enumerate(fact.attestations):
         if (earlier.url, earlier.verdict, earlier.read_at) == (reading.url, reading.verdict, reading.read_at):
             if reading.quote or reading.source_digest:
-                reading.quote = reading.quote or earlier.quote
-                reading.source_digest = reading.source_digest or earlier.source_digest
-                fact.attestations[index] = reading
+                # Keep the quote and its material identity from the same observation.
+                if reading.source_digest or not earlier.source_digest:
+                    fact.attestations[index] = reading
             return
     fact.attestations.append(reading)
 
 
-def _independent_count(readings: list[Attestation]) -> int:
-    """Count up to two readings with distinct publishers and distinct source material."""
-    materials: dict[str, set[str]] = {}
-    for reading in readings:
-        owner = reading.publisher
-        if owner:
-            known = materials.setdefault(owner, set())
-            if reading.source_digest:
-                known.add(reading.source_digest)
-    if len(materials) < 2:
-        return len(materials)
-    # Old readings have no digest. Use the publisher as their identity until
-    # a digested reading from the same publisher is available.
-    distinct = {item for owner, known in materials.items() for item in known or {f"legacy:{owner}"}}
-    return min(2, len(distinct))
+def _independent_pair(ranked: list[tuple[int, Attestation]]) -> tuple[Attestation, ...]:
+    """Find the strongest actual pair, with distinct publishers and material."""
+    distinct = {}
+    for tier, reading in ranked:
+        owner, material = reading.publisher, reading.source_digest
+        if owner and material:
+            distinct.setdefault((owner, material), (tier, reading))
+    owners = Counter(owner for owner, _ in distinct)
+    materials = Counter(material for _, material in distinct)
+    for (owner, material), (tier, reading) in distinct.items():
+        if tier < _STANDING["reference"]:
+            break
+        if len(distinct) > owners[owner] + materials[material] - 1:
+            partner = next(other for (who, digest), (_, other) in distinct.items() if who != owner and digest != material)
+            return reading, partner
+    return ()
 
 
-def standing(attestations: list[Attestation]) -> str:
-    """A claim's standing from everything read of it (the module's rules)."""
-    if any(a.tier == "computed" for a in attestations):
-        return VERIFIED if next(a for a in attestations if a.tier == "computed").verdict == SUPPORTED else REFUTED
-    counted = [a for a in attestations if a.tier in _COUNTED]
-
-    def side(verdict: str) -> tuple[int, int]:
-        held = [a for a in counted if a.verdict == verdict]
-        return _independent_count(held), max((_STANDING[a.tier] for a in held), default=0)
-
-    for_it, best_for = side(SUPPORTED)
-    against, best_against = side(CONTRADICTED)
+def _assess(attestations: list[Attestation]) -> Assessment:
+    """Resolve a set of contemporaneous observations and return its deciding evidence."""
+    for reading in attestations:
+        if reading.url == _ARITHMETIC_SOURCE:
+            return Assessment(VERIFIED if reading.verdict == SUPPORTED else REFUTED, (reading,))
+    sides: dict[str, list[tuple[int, Attestation]]] = {SUPPORTED: [], CONTRADICTED: []}
+    for reading in attestations:
+        tier = reading.tier
+        if tier in _COUNTED and tier != "computed" and reading.verdict in sides:
+            sides[reading.verdict].append((_STANDING[tier], reading))
+    for side in sides.values():
+        side.sort(key=lambda item: item[0], reverse=True)
+    for_it, against = sides[SUPPORTED], sides[CONTRADICTED]
+    best_for = for_it[0][0] if for_it else 0
+    best_against = against[0][0] if against else 0
     strong = _STANDING["reference"]
     if for_it and against and best_against >= best_for:
-        return DISPUTED
-    if for_it >= 2 and best_for >= strong:
-        return VERIFIED
-    if against >= 2 and best_against >= strong and not for_it:
-        return REFUTED
-    if for_it or against:
-        return SINGLE_SOURCE if _independent_count(counted) == 1 else UNSETTLED
-    return UNSETTLED
+        return Assessment(DISPUTED, (for_it[0][1], against[0][1]))
+    if best_for >= strong and (pair := _independent_pair(for_it)):
+        return Assessment(VERIFIED, pair)
+    if not for_it and best_against >= strong and (pair := _independent_pair(against)):
+        return Assessment(REFUTED, pair)
+    observed = for_it + against
+    if observed and _source_count(observed) == 1:
+        return Assessment(SINGLE_SOURCE, (observed[0][1],))
+    return Assessment(UNSETTLED)
+
+
+def _source_count(readings: list[tuple[int, Attestation]]) -> int:
+    publishers = {reading.publisher for _, reading in readings}
+    digests = {reading.source_digest for _, reading in readings if reading.source_digest}
+    if len(publishers) == 1 or (len(digests) == 1 and all(reading.source_digest for _, reading in readings)):
+        return 1
+    return len(publishers)
 
 
 class VerifiedFacts:
@@ -367,7 +396,7 @@ class VerifiedFacts:
 
     def attest(self, claim: str, url: str, verdict: str, quote: str = "", *, source_digest: str = "") -> Fact | None:
         """Keep what a source said of a checkable claim; a program's own reading is attested with it where it can."""
-        if verdict not in (SUPPORTED, CONTRADICTED) or not checkable(claim):
+        if verdict not in (SUPPORTED, CONTRADICTED) or urlparse(url).scheme not in ("http", "https") or not checkable(claim):
             return None
         source = Attestation(url=url, verdict=verdict, quote=" ".join(str(quote).split())[:300],
                              source_digest=source_digest)
@@ -425,10 +454,16 @@ def as_evidence(facts: list[Fact], *, today: str | None = None) -> str:
     if not facts:
         return ""
     lines = ["[CHECKED FACTS, KEPT]"]
+    today = today or time.strftime("%Y-%m-%d")
     for fact in facts:
-        sources = "; ".join(f"{a.publisher} ({a.tier}, {a.verdict.lower()}, read {a.read_at})" for a in fact.attestations)
-        dated_note = f" (names the present; last read {fact.last_read})" if fact.due_again(today) else ""
-        lines.append(f"- {fact.claim} — {fact.status}{dated_note}. Sources: {sources}")
+        readings = fact.readings_on(today)
+        status = _assess(readings).status
+        if readings:
+            sources = "; ".join(f"{a.publisher} ({a.tier}, {a.verdict.lower()}, read {a.read_at})" for a in readings)
+            lines.append(f"- {fact.claim} — {status}. Sources: {sources}")
+        else:
+            date = f"; last historical reading {fact.last_read}" if fact.last_read else ""
+            lines.append(f"- {fact.claim} — {status} ({today}{date}).")
     lines.append("[END CHECKED FACTS, KEPT]")
     return "\n".join(lines)
 

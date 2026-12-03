@@ -48,26 +48,50 @@ def test_two_independent_sources_verify_a_claim_and_it_is_not_fetched_again():
 
 
 def test_one_source_alone_is_kept_and_not_verified():
-    from core.epistemics.epistemic_reach import EpistemicReachEngine
+    from core.epistemics.epistemic_reach import VERDICT_INCONCLUSIVE, EpistemicReachEngine
     from core.epistemics.what_she_has_verified import SINGLE_SOURCE, her_verified_facts
 
     source = _Source("wikipedia", "https://en.wikipedia.org/wiki/Eiffel_Tower",
                      "The Eiffel Tower is a wrought-iron tower in Paris, opened in 1889.")
     gateway = SimpleNamespace(policy=SimpleNamespace(read_hosts=frozenset(), mutate_hosts=frozenset()))
     engine = EpistemicReachEngine(gateway=gateway, sources=[source])
-    asyncio.run(engine._verify_async(CLAIM, SimpleNamespace(fingerprint="f1", spikes=[])))
+    verdict = asyncio.run(engine._verify_async(CLAIM, SimpleNamespace(fingerprint="f1", spikes=[])))
+    assert verdict.verdict == VERDICT_INCONCLUSIVE and not verdict.basis
     assert her_verified_facts().get(CLAIM).status == SINGLE_SOURCE
     asyncio.run(engine._verify_async(CLAIM, SimpleNamespace(fingerprint="f1", spikes=[])))
     assert source.asked == 2  # a single source settles nothing, so it is read again
 
 
+def test_background_verdict_uses_the_deciding_evidence_even_when_the_first_source_disagrees(monkeypatch):
+    from core.epistemics.epistemic_reach import VERDICT_CONTRADICTED, VERDICT_SUPPORTED, EpistemicReachEngine, ReachVerdict
+
+    contrary = _Source("news", "https://www.reuters.com/eiffel", "Report with an incorrect date")
+    first = _Source("wiki", "https://en.wikipedia.org/wiki/Eiffel_Tower", "First independent account")
+    second = _Source("culture", "https://www.culture.gouv.fr/eiffel", "Second independent account")
+
+    def judge(claim, evidence, url, *, fingerprint):
+        verdict = VERDICT_CONTRADICTED if url == contrary.url else VERDICT_SUPPORTED
+        return ReachVerdict(verdict, claim, fingerprint, source_url=url, evidence_excerpt=evidence)
+
+    monkeypatch.setattr(EpistemicReachEngine, "judge", staticmethod(judge))
+    gateway = SimpleNamespace(policy=SimpleNamespace(read_hosts=frozenset(), mutate_hosts=frozenset()))
+    engine = EpistemicReachEngine(gateway=gateway, sources=[contrary, first, second])
+    felt = SimpleNamespace(fingerprint="f1", spikes=[])
+    result = asyncio.run(engine._verify_async(CLAIM, felt))
+    assert result.verdict == VERDICT_SUPPORTED and not result.from_retained_readings
+    assert [reading.url for reading in result.basis] == [first.url, second.url]
+    retained = asyncio.run(engine._verify_async(CLAIM, felt))
+    assert retained.from_retained_readings and retained.basis == result.basis
+    assert [source.asked for source in (contrary, first, second)] == [1, 1, 1]
+
+
 def test_what_she_verified_reaches_her_next_turn_on_it():
     from core.brain.what_she_brings_to_a_turn import grounding_she_brings
-    from core.epistemics.what_she_has_verified import SUPPORTED, her_verified_facts
+    from core.epistemics.what_she_has_verified import SUPPORTED, her_verified_facts, source_text_digest
 
     store = her_verified_facts()
-    store.attest(CLAIM, "https://en.wikipedia.org/wiki/Eiffel_Tower", SUPPORTED)
-    store.attest(CLAIM, "https://www.culture.gouv.fr/eiffel", SUPPORTED)
+    store.attest(CLAIM, "https://en.wikipedia.org/wiki/Eiffel_Tower", SUPPORTED, source_digest=source_text_digest("account 1"))
+    store.attest(CLAIM, "https://www.culture.gouv.fr/eiffel", SUPPORTED, source_digest=source_text_digest("account 2"))
     blocks = grounding_she_brings({}, "When did the Eiffel Tower open in Paris?")
     assert len(blocks) == 1 and CLAIM in blocks[0] and "verified" in blocks[0]
     assert grounding_she_brings({}, "What is a good name for a cat?") == []

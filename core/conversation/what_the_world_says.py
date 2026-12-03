@@ -676,15 +676,26 @@ async def her_check_reads(request: str, previous_reply: str = "", *, timeout_s: 
     standing = fact.status if fact is not None else UNSETTLED
     logger.info("Asked to check %r: %s", claim[:120],
                 ", ".join(f"{v.verdict.lower()} by {publisher(v.source_url)}" for v in read) or "nothing read")
-    # Fetched from the web, and when: LIVE 10 November 2026 a page read live for her check was labelled only "read for
-    # her check", and she answered that she had no live web search and could not pull the page fresh.
-    return [_computed_source(v)
-            if v.source_url == "program:arithmetic" else
-            WorldSource(f"fetched from the web at {time.strftime('%H:%M on %d %B %Y', time.localtime(v.timestamp))} "
-                        f"for her check of \"{claim[:160]}\", which it {v.verdict.lower().replace('_', ' ')} "
-                        f"({tier_of(v.source_url)}). Claim standing: {standing}", publisher(v.source_url), v.source_url,
-                        v.evidence_excerpt)
-            for v in read if v.source_url and v.evidence_excerpt]
+    sources = []
+    for verdict in read:
+        if verdict.source_url == "program:arithmetic":
+            sources.append(_computed_source(verdict))
+        elif verdict.from_retained_readings:
+            for reading in verdict.basis:
+                sources.append(WorldSource(
+                    f"retained from {reading.read_at} for her check of \"{claim[:160]}\", "
+                    f"which it {reading.verdict.lower()} ({reading.tier}). Claim standing: {standing}",
+                    reading.publisher, reading.url, reading.quote,
+                ))
+        elif verdict.source_url and verdict.evidence_excerpt:
+            read_at = time.strftime("%H:%M on %d %B %Y", time.localtime(verdict.timestamp))
+            sources.append(WorldSource(
+                f"fetched from the web at {read_at} for her check of \"{claim[:160]}\", "
+                f"which it {verdict.verdict.lower().replace('_', ' ')} "
+                f"({tier_of(verdict.source_url)}). Claim standing: {standing}",
+                publisher(verdict.source_url), verdict.source_url, verdict.evidence_excerpt,
+            ))
+    return sources
 
 
 def _within_the_evidence_budget(sources: Sequence[WorldSource]) -> list[WorldSource]:

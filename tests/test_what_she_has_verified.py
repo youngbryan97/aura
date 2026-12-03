@@ -3,6 +3,7 @@ disagreement is held as disputed; only checkable factual claims are kept; the st
 from __future__ import annotations
 
 import pytest
+from core.epistemics.what_she_has_verified import source_text_digest
 
 pytestmark = pytest.mark.unit
 
@@ -11,6 +12,10 @@ NASA = "https://earthobservatory.nasa.gov/images/everest"
 NEWS = "https://www.reuters.com/world/everest-height"
 BLOG = "https://someone.medium.com/everest"
 FORUM = "https://www.reddit.com/r/geography/everest"
+
+
+def _attest(store, claim, url, verdict, quote=""):
+    return store.attest(claim, url, verdict, quote, source_digest=source_text_digest(url + "\n" + quote))
 
 
 def test_sources_are_ranked_by_what_they_are_and_grouped_by_who_holds_them():
@@ -50,13 +55,13 @@ def test_a_claim_is_verified_only_when_two_independent_sources_agree_and_one_is_
 
     store = VerifiedFacts(tmp_path / "facts.json")
     claim = "Mount Everest is 8849 metres tall."
-    assert store.attest(claim, WIKI, SUPPORTED, "Everest's height is 8,849 m").status == SINGLE_SOURCE
-    assert store.attest(claim, "https://de.wikipedia.org/wiki/Everest", SUPPORTED).status == SINGLE_SOURCE  # one publisher
-    assert store.attest(claim, "https://www.wikidata.org/wiki/Q513", SUPPORTED).status == SINGLE_SOURCE  # still Wikimedia
-    assert store.attest(claim, BLOG, SUPPORTED).status == SINGLE_SOURCE  # a blog is kept and counts for nothing
-    assert store.attest(claim, NASA, SUPPORTED).status == VERIFIED
-    assert store.attest(claim, NEWS, CONTRADICTED).status == VERIFIED  # news does not outrank reference and official
-    assert store.attest(claim, "https://www.usgs.gov/everest", CONTRADICTED).status == DISPUTED  # held, not resolved
+    assert _attest(store, claim, WIKI, SUPPORTED, "Everest's height is 8,849 m").status == SINGLE_SOURCE
+    assert _attest(store, claim, "https://de.wikipedia.org/wiki/Everest", SUPPORTED).status == SINGLE_SOURCE
+    assert _attest(store, claim, "https://www.wikidata.org/wiki/Q513", SUPPORTED).status == SINGLE_SOURCE
+    assert _attest(store, claim, BLOG, SUPPORTED).status == SINGLE_SOURCE
+    assert _attest(store, claim, NASA, SUPPORTED).status == VERIFIED
+    assert _attest(store, claim, NEWS, CONTRADICTED).status == VERIFIED
+    assert _attest(store, claim, "https://www.usgs.gov/everest", CONTRADICTED).status == DISPUTED
 
 
 def test_a_program_settles_what_it_can_compute(tmp_path):
@@ -117,8 +122,8 @@ def test_the_store_is_kept_and_answers_with_the_network_blocked(tmp_path, monkey
 
     store = VerifiedFacts(tmp_path / "facts.json")
     claim = "Mount Everest is 8849 metres tall."
-    store.attest(claim, WIKI, SUPPORTED)
-    store.attest(claim, NASA, SUPPORTED)
+    _attest(store, claim, WIKI, SUPPORTED)
+    _attest(store, claim, NASA, SUPPORTED)
 
     def no_network(*_args, **_kwargs):
         raise OSError("the network is blocked")
@@ -142,6 +147,42 @@ def test_a_dated_fact_is_read_again_on_a_later_day(tmp_path):
     later = "9999-12-31"
     assert current.due_again(later) and not current.due_again(current.last_read)
     assert not lasting.due_again(later)
+
+
+def test_dated_claim_is_assessed_from_the_same_day_of_evidence():
+    from core.epistemics.what_she_has_verified import (
+        CONTRADICTED, SINGLE_SOURCE, SUPPORTED, VERIFIED, Attestation, Fact, as_evidence,
+    )
+
+    claim = "The current population of Iceland is 383726."
+    yesterday, today = "2026-12-01", "2026-12-02"
+    first, second = source_text_digest("First material"), source_text_digest("Second material")
+    fact = Fact(claim, [
+        Attestation(WIKI, SUPPORTED, read_at=yesterday, source_digest=first),
+        Attestation(NASA, SUPPORTED, read_at=yesterday, source_digest=second),
+        Attestation(WIKI, SUPPORTED, read_at=today, source_digest=first),
+    ])
+    assert fact.assessment(yesterday).status == VERIFIED
+    assert fact.assessment(today).status == SINGLE_SOURCE
+    block = as_evidence([fact], today=today)
+    assert f"{SINGLE_SOURCE}." in block and yesterday not in block
+    fact.attestations[1] = Attestation(NASA, CONTRADICTED, read_at=yesterday, source_digest=second)
+    fact.attestations.append(Attestation(NASA, SUPPORTED, read_at=today, source_digest=second))
+    assert fact.assessment(today).status == VERIFIED
+    assert {reading.read_at for reading in fact.assessment(today).basis} == {today}
+
+
+def test_unidentified_material_or_a_program_address_cannot_establish_a_verdict(tmp_path):
+    from core.epistemics.what_she_has_verified import SUPPORTED, UNSETTLED, VERIFIED, VerifiedFacts
+
+    claim = "Mount Everest is 8849 metres tall."
+    store = VerifiedFacts(tmp_path / "facts.json")
+    store.attest(claim, WIKI, SUPPORTED, "Unidentified historical reading")
+    fact = _attest(store, claim, NASA, SUPPORTED)
+    assert fact.status == UNSETTLED and len(fact.attestations) == 2
+    assert store.attest(claim, "program:arithmetic", SUPPORTED) is None
+    assert _attest(store, claim, WIKI, SUPPORTED).status == VERIFIED
+    assert VerifiedFacts(store.path).get(claim).status == VERIFIED
 
 
 @pytest.mark.parametrize(("url", "tier"), [
@@ -221,8 +262,8 @@ def _verified_light(tmp_path):
     from core.epistemics.what_she_has_verified import SUPPORTED, VerifiedFacts
 
     store = VerifiedFacts(tmp_path / "facts.json")
-    store.attest(LIGHT, WIKI, SUPPORTED)
-    store.attest(LIGHT, NASA, SUPPORTED)
+    _attest(store, LIGHT, WIKI, SUPPORTED)
+    _attest(store, LIGHT, NASA, SUPPORTED)
     return store
 
 

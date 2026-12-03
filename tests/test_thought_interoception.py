@@ -758,6 +758,19 @@ class TestEpistemicReachJudge:
         assert verdict.verdict == VERDICT_INCONCLUSIVE
 
 
+class _CorroboratingReference:
+    NAME = "second reference"
+
+    def is_permitted(self, _policy):
+        return True
+
+    async def lookup(self, _gateway, _terms):
+        return (
+            "Paris welcomed the opening of the Eiffel Tower in 1889. The wrought-iron tower was built for the fair.",
+            "https://www.culture.gouv.fr/eiffel",
+        )
+
+
 class TestEpistemicReachEngine:
     def _felt(self, text: str, **payload_overrides):
         from core.being.thought_interoception import get_thought_interoception
@@ -788,7 +801,7 @@ class TestEpistemicReachEngine:
         gateway = _FakeGateway(_wiki_routes(
             "The Eiffel Tower is a wrought-iron tower in Paris, opened in 1889."
         ))
-        engine = EpistemicReachEngine(gateway=gateway, sources=[WikipediaSource()])
+        engine = EpistemicReachEngine(gateway=gateway, sources=[WikipediaSource(), _CorroboratingReference()])
         verdict = engine.process_one(felt)
         assert verdict is not None and verdict.verdict == VERDICT_CONTRADICTED
         assert engine.pending_corrections() == 1
@@ -817,7 +830,7 @@ class TestEpistemicReachEngine:
         gateway = _FakeGateway(_wiki_routes(
             "The Eiffel Tower is a wrought-iron tower in Paris, opened in 1889."
         ))
-        engine = EpistemicReachEngine(gateway=gateway, sources=[WikipediaSource()])
+        engine = EpistemicReachEngine(gateway=gateway, sources=[WikipediaSource(), _CorroboratingReference()])
         verdict = engine.process_one(felt)
         assert verdict.verdict == VERDICT_SUPPORTED
         assert engine.pending_corrections() == 0

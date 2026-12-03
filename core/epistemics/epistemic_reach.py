@@ -49,7 +49,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
 
-from core.epistemics.what_she_has_verified import SourceReading
+from core.epistemics.what_she_has_verified import Attestation, SourceReading
 from core.runtime.errors import record_degradation
 
 logger = logging.getLogger("Aura.Epistemics.Reach")
@@ -242,6 +242,8 @@ class ReachVerdict:
     overlap: float = 0.0
     reason: str = ""
     timestamp: float = field(default_factory=lambda: time.time())
+    basis: tuple[Attestation, ...] = ()
+    from_retained_readings: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -254,6 +256,8 @@ class ReachVerdict:
             "overlap": round(self.overlap, 3),
             "reason": self.reason,
             "timestamp": self.timestamp,
+            "basis": [{"url": a.url, "material_digest": a.source_digest, "read_at": a.read_at} for a in self.basis],
+            "from_retained_readings": self.from_retained_readings,
         }
 
 
@@ -406,21 +410,8 @@ async def _what_it_says(source: Any, gateway: Any, terms: list[str], claim: str 
         yield SourceReading.from_material(evidence, url)
 
 
-def _settled(claim: str) -> bool:
-    """Whether what she has read of a claim verifies or refutes it."""
-    try:
-        from core.epistemics.what_she_has_verified import REFUTED, VERIFIED, her_verified_facts
-
-        fact = her_verified_facts().get(claim)
-    except _RECOVERABLE as exc:
-        logger.info("Her verified facts could not be read (%s: %s); the claim counts as unsettled.", type(exc).__name__, exc)
-        return False
-    return fact is not None and fact.status in (VERIFIED, REFUTED)
-
-
-def _settled_before(claim: str, fingerprint: str) -> ReachVerdict | None:
-    """Her own standing for a claim she has settled before, so it is not fetched again; None when it must be read
-    (never settled, or it names the present and was last read on an earlier day)."""
+def _settled_verdict(claim: str, fingerprint: str, *, retained: bool) -> ReachVerdict | None:
+    """Return the aggregate decision and the actual receipts that establish it."""
     try:
         from core.epistemics.what_she_has_verified import REFUTED, VERIFIED, her_verified_facts
 
@@ -428,11 +419,16 @@ def _settled_before(claim: str, fingerprint: str) -> ReachVerdict | None:
     except (ImportError, OSError, RuntimeError, TypeError, ValueError) as exc:
         logger.info("Her verified facts could not be read (%s: %s); the claim is read again.", type(exc).__name__, exc)
         return None
-    if fact is None or fact.due_again() or fact.status not in (VERIFIED, REFUTED):
+    assessment = fact.assessment() if fact is not None else None
+    if assessment is None or assessment.status not in (VERIFIED, REFUTED):
         return None
-    return ReachVerdict(verdict=VERDICT_SUPPORTED if fact.status == VERIFIED else VERDICT_CONTRADICTED, claim=claim,
-                        fingerprint=fingerprint, source_url=fact.attestations[0].url,
-                        reason=f"{fact.status} before, from {len(fact.attestations)} reading(s) kept")
+    basis = assessment.basis
+    primary = basis[0]
+    when = " before" if retained else ""
+    return ReachVerdict(verdict=primary.verdict, claim=claim, fingerprint=fingerprint,
+                        source_url=primary.url, evidence_excerpt=primary.quote, basis=basis,
+                        reason=f"{assessment.status}{when}, from {len(basis)} deciding reading(s)",
+                        from_retained_readings=retained)
 
 
 def check_arithmetic_claim(claim: str, fingerprint: str = "") -> ReachVerdict | None:
@@ -446,7 +442,8 @@ def check_arithmetic_claim(claim: str, fingerprint: str = "") -> ReachVerdict | 
     if reading is None:
         return None
     return ReachVerdict(verdict=reading.verdict, claim=claim, fingerprint=fingerprint, source_url=reading.url,
-                        evidence_excerpt=reading.quote, reason="both sides recomputed by exact rational arithmetic")
+                        evidence_excerpt=reading.quote, basis=(reading,),
+                        reason="both sides recomputed by exact rational arithmetic")
 
 
 class EpistemicReachEngine:
@@ -846,23 +843,24 @@ class EpistemicReachEngine:
         computed = await asyncio.to_thread(check_arithmetic_claim, claim, fingerprint)
         if computed is not None:
             return computed
-        settled = _settled_before(claim, fingerprint)
+        settled = _settled_verdict(claim, fingerprint, retained=True)
         if settled is not None:
             return settled
         gateway = self._resolve_gateway()
         if gateway is None:
             return None
-        decided: ReachVerdict | None = None
-        async for verdict in _readings(self, gateway, claim, felt, fingerprint):
-            decided = decided or (verdict if verdict.verdict != VERDICT_INCONCLUSIVE else None)
-            if _settled(claim):
+        read = False
+        async for _verdict in _readings(self, gateway, claim, felt, fingerprint):
+            read = True
+            settled = _settled_verdict(claim, fingerprint, retained=False)
+            if settled is not None:
                 # What was read settles it: the rest of what a search found is not fetched.
-                return decided or verdict
-        return decided or ReachVerdict(
+                return settled
+        return ReachVerdict(
             verdict=VERDICT_INCONCLUSIVE,
             claim=claim,
             fingerprint=fingerprint,
-            reason="no reference source returned evidence",
+            reason="source readings did not settle the claim" if read else "no reference source returned evidence",
         )
 
     def _judged_and_kept(self, claim: str, reading: SourceReading, fingerprint: str, source: Any) -> ReachVerdict | None:
@@ -1032,7 +1030,7 @@ class EpistemicReachEngine:
         claiming Aura's self-report is checked against reality rested on an
         unsigned boolean anyone could send.
         """
-        if verdict.verdict == VERDICT_INCONCLUSIVE or not verdict.fingerprint:
+        if not verdict.basis or not verdict.fingerprint:
             return
         try:
             from core.being.thought_interoception import get_thought_interoception
@@ -1050,14 +1048,14 @@ class EpistemicReachEngine:
                     subject_identity=verdict.fingerprint,
                     raw_candidate=verdict.claim,
                     verifier_identity=source,
-                    # The evidence came from a fetched external source, not
-                    # from this process reasoning about itself.
-                    verifier_execution=VerifierExecution.SEPARATE_TRUST_DOMAIN,
-                    verifier_score=float(verdict.overlap),
+                    # This process checks the postcondition against independent evidence.
+                    verifier_execution=VerifierExecution.IN_PROCESS,
+                    verifier_score=1.0,
                     notes={
                         "verdict_id": verdict.verdict_id,
                         "source_url": verdict.source_url[:200],
                         "evidence_excerpt": verdict.evidence_excerpt[:400],
+                        "basis": verdict.to_dict()["basis"],
                     },
                 )
             )
@@ -1275,7 +1273,7 @@ def check_asked(claim: str, *, timeout_s: float, reach: EpistemicReachEngine | N
     if computed is not None:
         return [computed]
     claim = claim[:300]
-    settled = _settled_before(claim, "")
+    settled = _settled_verdict(claim, "", retained=True)
     if settled is not None:
         return [settled]
     gateway = reach._resolve_gateway()

@@ -62,17 +62,23 @@ def _engine(sources, monkeypatch):
 
 
 def test_a_claim_she_is_asked_to_check_is_read_kept_and_not_fetched_again(monkeypatch):
-    from core.epistemics.epistemic_reach import check_asked
+    from core.conversation.what_the_world_says import her_check_reads
+    from core.epistemics import epistemic_reach
     from core.epistemics.what_she_has_verified import VERIFIED, her_verified_facts
 
     sources = [_Source("https://en.wikipedia.org/wiki/Eiffel_Tower", "The Eiffel Tower in Paris opened in 1889."),
                _Source("https://www.culture.gouv.fr/eiffel", "In Paris the Eiffel Tower opened to the public in 1889.")]
     engine = _engine(sources, monkeypatch)
-    read = check_asked(CLAIM, timeout_s=30.0, reach=engine)
+    read = epistemic_reach.check_asked(CLAIM, timeout_s=30.0, reach=engine)
     assert [v.source_url for v in read] == [s.url for s in sources]
     assert her_verified_facts().get(CLAIM).status == VERIFIED
-    again = check_asked(CLAIM, timeout_s=30.0, reach=engine)
+    again = epistemic_reach.check_asked(CLAIM, timeout_s=30.0, reach=engine)
     assert len(again) == 1 and "verified before" in again[0].reason and [s.asked for s in sources] == [1, 1]
+    monkeypatch.setattr(epistemic_reach, "get_epistemic_reach", lambda: engine)
+    held = asyncio.run(her_check_reads(f"Is it true that {CLAIM}?"))
+    assert [source.location for source in held] == [s.url for s in sources]
+    assert all(source.origin.startswith("retained from ") for source in held)
+    assert [s.asked for s in sources] == [1, 1]
 
 
 def test_explicit_numeric_claim_check_reaches_chat_as_a_local_computation(monkeypatch):
