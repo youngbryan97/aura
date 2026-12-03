@@ -40,7 +40,9 @@ No percentage is meaningful until that inventory is reconciled.
 - Live regressions. Track unmeasured service health under R08 and withheld authored chat under R09. Keep the
   autonomous project lifecycle and chat live verification open. The 395 came from an arithmetic probe in a separate
   session. Desktop replay now excludes that session. Memory reclamation checks the Cortex generation envelope and
-  measures it again after releasing an idle worker.
+  measures it again after releasing an idle worker. On the live replay the initial question and its follow-up passed
+  the full-mind contract. A third message delivered an unfinished draft containing an unsupported attribution. Replaying
+  that draft offline confirmed that the corrected sentence excision removes the attribution across paragraph breaks.
 
 ## Where the pass stands, 2026-09-08
 

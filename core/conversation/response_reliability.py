@@ -128,10 +128,16 @@ logger = logging.getLogger("Aura.Conversation.ResponseReliability")
 
 
 def shared_history_violations(reply_text: str, user_message: str) -> list[str]:
-    """Expose the reliability check's sentence evidence to delivery repair."""
+    """Return exact offending sentences against the same turn-bound evidence used in assessment."""
+    from core.conversation.turn_evidence_custody import turn_grounding_evidence, turn_sensory_evidence, turn_transcript
     from core.dialogue.shared_history import fabricated_shared_history
 
-    return fabricated_shared_history(reply_text, user_message)
+    dialogue = turn_transcript() or ()
+    recent_user_messages = tuple(row["content"] for row in dialogue if row["role"] == "user")
+    observations = turn_sensory_evidence()
+    grounding = [*turn_grounding_evidence(), *(_what_she_perceived(observations[-1]) if observations else ())]
+    return fabricated_shared_history(reply_text, visible_user_request(user_message), recent_user_messages,
+                                     grounding=grounding)
 
 
 _WORD_RE = re.compile(r"[A-Za-z][A-Za-z']*")

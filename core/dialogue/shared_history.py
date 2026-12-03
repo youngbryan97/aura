@@ -253,7 +253,7 @@ def _content_words(text: Any) -> set[str]:
 
 
 def _sentences(text: Any) -> list[str]:
-    raw = " ".join(str(text or "").split())
+    raw = str(text or "").strip()
     if not raw:
         return []
     quotes = quotation_spans(raw)
@@ -467,7 +467,11 @@ def fabricated_shared_history(
         required_novel_words = 1
 
     found: list[str] = []
-    for sentence in sentences:
+    for original in sentences:
+        # Read the same canonical sentence while returning its exact surface
+        # to the delivery boundary. Collapsing a paragraph break here used
+        # to leave a false quotation in the published reply.
+        sentence = " ".join(original.split())
         attribution = next(
             (
                 match
@@ -496,7 +500,7 @@ def fabricated_shared_history(
             continue
         if not recollection_requested and (len(novel) / len(content)) < _MIN_NOVEL_SHARE:
             continue  # Mostly grounded: this is her phrasing, not an invention.
-        found.append(sentence)
+        found.append(original)
     found.sort(key=lambda item: -len(item))
     return found
 

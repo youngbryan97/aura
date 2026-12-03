@@ -72,7 +72,7 @@ def test_a_reply_with_no_supported_sentences_left_stays_empty(monkeypatch):
 
 def test_delivery_gets_shared_history_evidence_from_conversation_reliability(monkeypatch):
     monkeypatch.setattr(shared_history, "fabricated_shared_history",
-                        lambda reply, user: [reply + user])
+                        lambda reply, user, *_args, **_kwargs: [reply + user])
     assert response_reliability.shared_history_violations("reply", "question") == ["replyquestion"]
 
 
@@ -92,3 +92,30 @@ def test_a_labelled_premise_is_not_a_question_of_its_own():
         "what's 2^20?",
         "what did I ask you to remember?",
     )
+
+
+
+def test_multiline_attribution_is_removed_using_words_as_written():
+    fabricated = 'Three thoughts, none of them big:\n\nOne — you said "I missed you" and cancelled your flight to Portugal.'
+    supported = "I have been working through the recent project results."
+    reply = f"Yeah. {fabricated}\n\n{supported}"
+    user = "Anything new you’ve been thinking about that you want to tell me?"
+    assert response_reliability.shared_history_violations(reply, user) == [fabricated]
+    trace: dict = {}
+    kept = chat_reply_shaping._drop_sentences_that_put_words_in_his_mouth(
+        trace, user_message=user, reply_text=reply,
+    )
+    assert 'I missed you' not in kept
+    assert supported in kept
+    assert trace["text_mutations"][-1]["authorship_effect"] == "preserved"
+
+
+def test_excision_reads_the_same_turn_bound_grounding():
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+
+    user = "Anything new you’ve been thinking about that you want to tell me?"
+    reply = "You told me that the greenhouse irrigation timer stopped after the storm."
+    assert response_reliability.shared_history_violations(reply, user)
+    with bind_turn_evidence_custody(session_id="session", turn_id="turn") as custody:
+        assert custody.append_grounding("The greenhouse irrigation timer stopped after the storm.")
+        assert response_reliability.shared_history_violations(reply, user) == []
