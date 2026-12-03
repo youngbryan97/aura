@@ -25,10 +25,14 @@ import asyncio
 import logging
 import time
 import uuid
+from collections import deque
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional
 
+from core.runtime.chat_delivery_journal import DeliveryRecord, DeliveryState
+from core.runtime.component_health import ComponentHealth
+from core.runtime.lockdep import checked_lock
 from core.utils.task_tracker import get_task_tracker
 
 logger = logging.getLogger("Aura.SessionGuardian")
@@ -135,6 +139,9 @@ class SessionGuardian:
         self._running = False
         self._monitor_task: Optional[asyncio.Task] = None
         self._recovery_callbacks: List[Callable] = []
+        self._delivery_lock = checked_lock("session_guardian.delivery")
+        self._delivery_outcomes: deque[tuple[str, bool]] = deque(maxlen=128)
+        self._delivery_health = ComponentHealth(None, "no sealed chat response has been observed")
 
         # Register default gated operations
         self._register_defaults()
@@ -227,6 +234,30 @@ class SessionGuardian:
             op.last_run = time.time()
 
     # ── Response Tracking ─────────────────────────────────────────────────────
+
+    def observe_delivery(self, record: DeliveryRecord, *, no_reply: bool) -> None:
+        """Measure whether a reply formed from the fenced terminal chat receipt."""
+        payload = record.response
+        if not record.terminal or record.terminal_at is None or not isinstance(payload, dict):
+            return
+        if record.state is DeliveryState.COMPLETED and str(payload.get("response") or "").strip():
+            answered = True
+        elif record.state is DeliveryState.FAILED and no_reply:
+            answered = False
+        else:
+            # Cancellation, approval and other control outcomes do not establish
+            # that chat could or could not produce an authored response.
+            return
+        with self._delivery_lock:
+            if any(turn_id == record.turn_id for turn_id, _ in self._delivery_outcomes):
+                return
+            self._delivery_outcomes.append((record.turn_id, answered))
+            fraction = sum(result for _, result in self._delivery_outcomes) / len(self._delivery_outcomes)
+            self._delivery_health = ComponentHealth(fraction).at_sample()
+
+    def observe_health(self) -> ComponentHealth:
+        with self._delivery_lock:
+            return self._delivery_health
 
     def on_message_sent(self, message: str):
         """Call when user sends a message."""
@@ -377,8 +408,16 @@ class SessionGuardian:
             self._monitor_task.cancel()
 
     def get_status(self) -> Dict[str, Any]:
+        with self._delivery_lock:
+            observation = self._delivery_health
+            sample_count = len(self._delivery_outcomes)
         return {
             "guardian": self.metrics.to_dict(),
+            "sealed_delivery_health": {
+                "answered_fraction": observation.score,
+                "sample_count": sample_count,
+                "unavailable_reason": observation.reason or None,
+            },
             "gated_ops": [
                 {
                     "name": op.name,

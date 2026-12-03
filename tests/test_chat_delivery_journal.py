@@ -1027,6 +1027,48 @@ def test_a_pending_notice_cannot_settle_an_open_turn():
 
 
 @pytest.mark.asyncio
+async def test_session_health_counts_sealed_replies_and_no_replies_without_counting_replays(
+    monkeypatch: pytest.MonkeyPatch,
+    journal: ChatDeliveryJournal,
+) -> None:
+    from core.container import ServiceContainer
+    from core.conversation.runtime_notice import no_reply_fields
+    from core.session.session_guardian import SessionGuardian
+    from interface.routes import chat as chat_mod
+
+    _patch_route_identity(monkeypatch, journal)
+    guardian = SessionGuardian()
+    peek = ServiceContainer.peek
+    monkeypatch.setattr(
+        ServiceContainer, "peek",
+        staticmethod(lambda name, default=None: guardian if name == "session_guardian" else peek(name, default)),
+    )
+    receipts = iter([
+        JSONResponse({"status": "ok", "response": "An answer."}),
+        JSONResponse({"status": "stopped", **no_reply_fields("No supported draft.")}),
+        _chat_delivery._user_cancelled_response(),
+    ])
+
+    @chat_mod._paired_chat_response_boundary
+    async def handler(*, body, request):
+        return next(receipts)
+
+    body = chat_mod.ChatRequest(message="hello", session_id="session-1")
+    assert guardian.observe_health().score is None
+    await handler(body=body, request=_request("health-reply"))
+    observed = guardian.observe_health()
+    assert observed.score == 1.0 and observed.sampled_at is not None
+    await handler(body=body, request=_request("health-reply"))
+    assert guardian.observe_health() is observed
+    await handler(body=body, request=_request("health-no-reply"))
+    observed = guardian.observe_health()
+    assert observed.score == 0.5
+    await handler(body=body, request=_request("health-cancelled"))
+    assert guardian.observe_health() is observed
+    assert guardian.get_status()["sealed_delivery_health"]["sample_count"] == 2
+
+
+@pytest.mark.asyncio
 async def test_route_settles_surface_after_terminal_receipt_substitution(
     monkeypatch: pytest.MonkeyPatch,
     journal: ChatDeliveryJournal,

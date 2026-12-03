@@ -509,14 +509,27 @@ async def _finalize_chat_delivery(
     payload: dict[str, Any],
     history_capture: dict[str, Any] | None = None,
 ) -> DeliveryRecord:
-    operation = get_task_tracker().create_task(
-        journal.finalize(
+    async def seal() -> DeliveryRecord:
+        record = await journal.finalize(
             admission,
             state=state,
             http_status=status_code,
             response=payload,
             **({"history_capture": history_capture} if history_capture else {}),
-        ),
+        )
+        try:
+            from core.container import ServiceContainer
+            from core.conversation.runtime_notice import is_no_reply
+
+            guardian = ServiceContainer.peek("session_guardian", default=None)
+            if guardian is not None:
+                guardian.observe_delivery(record, no_reply=is_no_reply(record.response))
+        except _CHAT_RECOVERABLE_ERRORS as exc:
+            record_degradation("chat.session_guardian_delivery", exc, severity="warning")
+        return record
+
+    operation = get_task_tracker().create_task(
+        seal(),
         name=f"ChatDeliveryFinalize:{admission.record.turn_id}",
     )
     try:
