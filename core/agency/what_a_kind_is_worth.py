@@ -52,6 +52,7 @@ import numpy as np
 from core.agency.pieces_by_their_kind import Family, Position
 from core.agency.searching_by_kind import PER_SQUARE, Weights, described, first_weights, placed
 from core.agency.what_lies_beyond_the_horizon import WhatGamesCameTo, beyond_at
+from core.utils.compressed_arrays import arrays_as_bytes
 
 logger = logging.getLogger("Aura.WhatAKindIsWorth")
 
@@ -114,6 +115,20 @@ def _carried_on(earlier: Sequence[float], later: Sequence[float]) -> list[float]
         if earlier[-size:] == later[:size]:
             return earlier + later[size:]
     return earlier + later
+
+
+def _named(parts: list[np.ndarray], slots: np.ndarray, games: list[int], span: int) -> list[tuple[bytes, int]]:
+    """Each position's name: its pieces with each kind put in its place in ``slots``, sorted, and its game, so that a
+    position has the same name whichever store holds it. Worked out for every position at once: one at a time, the
+    100,000 a store holds took half a second of every save (3 December 2026)."""
+    if not parts:
+        return []
+    lengths = np.fromiter((len(p) for p in parts), dtype=np.int64, count=len(parts))
+    slot, rest = np.divmod(np.concatenate(parts).astype(np.int64), span)
+    grid = np.full((len(parts), int(lengths.max(initial=0))), np.iinfo(np.int64).max, dtype=np.int64)
+    grid[np.arange(grid.shape[1]) < lengths[:, None]] = slots[slot] * span + rest
+    grid.sort(axis=1)
+    return [(row[:k].tobytes(), int(g)) for row, k, g in zip(grid, lengths, games, strict=True)]
 
 
 @dataclass
@@ -185,21 +200,17 @@ class LookedAtLonger:
         kinds = list(self.kinds) + [letter for letter in kept.kinds if letter not in self.kinds]
         span = 2 * (self.squares or kept.squares)
 
-        def named(parts: np.ndarray, slots: np.ndarray, game: int) -> tuple[bytes, int]:
-            slot, rest = np.divmod(parts.astype(np.int64), span)
-            return np.sort(slots[slot] * span + rest).tobytes(), int(game)
-
         mine = np.arange(len(self.kinds), dtype=np.int64)
-        held = {named(p, mine, g) for p, g in zip(self.parts, self.game, strict=True)}
+        held = set(_named(self.parts, mine, self.game, span))
         theirs = np.array([kinds.index(letter) for letter in kept.kinds], dtype=np.int64)
         parts: list[np.ndarray] = []
         glance: list[float] = []
         slow: list[float] = []
         game: list[int] = []
         labelled: list[int] = []
-        for p, first, longer, g, at in zip(kept.parts, kept.glance, kept.slow, kept.game, kept.rounds_labelled(),
-                                           strict=True):
-            if named(p, theirs, g) in held:
+        for name, p, first, longer, g, at in zip(_named(kept.parts, theirs, kept.game, span), kept.parts, kept.glance,
+                                                 kept.slow, kept.game, kept.rounds_labelled(), strict=True):
+            if name in held:
                 continue
             slot, rest = np.divmod(p.astype(np.int64), span)
             parts.append((theirs[slot] * span + rest).astype(np.int16))
@@ -304,13 +315,12 @@ class LookedAtLonger:
         parts = np.full((len(self.parts), width), -1, dtype=np.int16)
         for n, p in enumerate(self.parts):
             parts[n, :len(p)] = p
-        out = io.BytesIO()
-        np.savez_compressed(out, kinds=np.array(self.kinds), squares=np.array(self.squares),
-                            columns=np.array(self.columns), parts=parts,
-                            glance=np.array(self.glance, dtype=np.float32), slow=np.array(self.slow, dtype=np.float32),
-                            game=np.array(self.game, dtype=np.int64), scales=np.array(self.scales, dtype=np.float32),
-                            labelled=np.array(self.rounds_labelled(), dtype=np.int64))
-        return out.getvalue()
+        return arrays_as_bytes(kinds=np.array(self.kinds), squares=np.array(self.squares),
+                               columns=np.array(self.columns), parts=parts,
+                               glance=np.array(self.glance, dtype=np.float32),
+                               slow=np.array(self.slow, dtype=np.float32), game=np.array(self.game, dtype=np.int64),
+                               scales=np.array(self.scales, dtype=np.float32),
+                               labelled=np.array(self.rounds_labelled(), dtype=np.int64))
 
     @classmethod
     def from_bytes(cls, data: bytes) -> LookedAtLonger:

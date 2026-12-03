@@ -22,6 +22,7 @@ What is particular to this protocol and its notation is here and nowhere else; n
 """
 from __future__ import annotations
 
+import contextvars
 import logging
 import os
 import plistlib
@@ -30,6 +31,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable, Collection
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -328,6 +330,17 @@ class AJudge:
             self._process.wait()
 
 
+def _started_side_by_side(program: Path, copies: int) -> list[AJudge | None]:
+    """``copies`` more of ``program``, started at once: each takes a fifth of a second to answer its greeting
+    (measured 3 December 2026), and a judge started once for each of sixteen cores, one after another, took longer
+    than the round it served. Each start runs in a copy of the caller's context."""
+    if copies <= 0:
+        return []
+    with ThreadPoolExecutor(max_workers=copies) as pool:
+        started = [pool.submit(contextvars.copy_context().run, AJudge.started, program) for _ in range(copies)]
+        return [one.result() for one in started]
+
+
 def judges_her_world_keeps(app: str, start: dict, *, first: int, royal: Collection[str], nodes: int,
                            forced_end: float, copies: int = 1,
                            ) -> tuple[dict[str, Callable[[Any], float | None]], Callable[[], None]]:
@@ -351,7 +364,7 @@ def judges_her_world_keeps(app: str, start: dict, *, first: int, royal: Collecti
             judge.close()
             continue
         free: queue.Queue = queue.Queue()
-        for copy in [judge, *(AJudge.started(program) for _ in range(max(1, int(copies)) - 1))]:
+        for copy in [judge, *_started_side_by_side(program, max(1, int(copies)) - 1)]:
             if copy is not None:
                 opened.append(copy)
                 free.put(copy)

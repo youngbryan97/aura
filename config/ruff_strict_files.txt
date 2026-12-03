@@ -1482,6 +1482,7 @@ core/unity/unity_repair.py
 core/utils/asyncio_patch.py
 core/utils/code_guardian.py
 core/utils/completed_capability.py
+core/utils/compressed_arrays.py
 core/utils/concurrency.py
 core/utils/conversational_shape.py
 core/utils/deadlines.py
@@ -2218,6 +2219,7 @@ tests/test_companion_window_can_be_moved_and_stays.py
 tests/test_compiled_understanding.py
 tests/test_composite_projection_covers_every_neuron.py
 tests/test_compounding_scheduler.py
+tests/test_compressed_arrays.py
 tests/test_computable_math.py
 tests/test_compute_orchestrator_recovery.py
 tests/test_computer_use_tool_contract_hardening.py

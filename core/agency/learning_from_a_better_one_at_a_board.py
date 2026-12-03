@@ -54,6 +54,7 @@ from core.agency.what_a_kind_is_worth import (
 )
 from core.cognition.learning_from_a_better_one import ChoicesJudged, LearningFromABetterOne
 from core.cognition.who_judges_better import WhoJudgesBetter
+from core.utils.compressed_arrays import arrays_as_bytes
 
 logger = logging.getLogger("Aura.LearningFromABetterOneAtABoard")
 
@@ -99,15 +100,13 @@ class ABetterOne:
     rounds: int = 0
 
     def as_bytes(self) -> bytes:
-        out = io.BytesIO()
         names = sorted(self.said)
-        np.savez_compressed(out, learning=np.array(json.dumps(self.learning.as_dict())),
-                            taught=np.frombuffer(self.taught.as_bytes(), dtype=np.uint8),
-                            said_by=np.array(json.dumps(names)),
-                            said=np.array([self.said[name] for name in names], dtype=np.float32).reshape(
-                                len(names), len(self.taught.parts)),
-                            games=np.array(self.games), rounds=np.array(self.rounds))
-        return out.getvalue()
+        return arrays_as_bytes(learning=np.array(json.dumps(self.learning.as_dict())),
+                               taught=np.frombuffer(self.taught.as_bytes(), dtype=np.uint8),
+                               said_by=np.array(json.dumps(names)),
+                               said=np.array([self.said[name] for name in names], dtype=np.float32).reshape(
+                                   len(names), len(self.taught.parts)),
+                               games=np.array(self.games), rounds=np.array(self.rounds))
 
     @classmethod
     def from_bytes(cls, data: bytes | None) -> ABetterOne:
@@ -223,6 +222,17 @@ def _her_longer_look(family: Family, weights: Any, *, seconds: float) -> Callabl
     return ask
 
 
+def _worth_to_the_mover(family: Family, ask: Callable[[Any], float | None], chance: Callable[[float], float | None],
+                        position: Position, move: Any) -> float | None:
+    """What the examiner makes of where ``move`` leads, as the chance the side that moved has, read off her record.
+    What the examiner says is for the side to move then; the record reads it for the first side, and the chance of the
+    side that moved is what is left of the first side's where it is not."""
+    then = after(family, position, move)
+    first = _first_sides(ask(_place(then)), then.turn)
+    theirs = None if first is None else chance(first)
+    return None if theirs is None else (theirs if int(position.turn) == 0 else 1.0 - theirs)
+
+
 def _test_some(better: ABetterOne, family: Family, weights: Any, places: list, examiner: str,
                ask: Callable[[Any], float | None], *, threads: int, seconds: float) -> str | None:
     """Positions of this round, not yet fitted on, as the test of the judgements on test: her move with the judgement
@@ -256,28 +266,26 @@ def _test_some(better: ABetterOne, family: Family, weights: Any, places: list, e
         for at in range(0, len(places), max(1, threads)):
             if time.monotonic() - began > seconds:
                 break
-            for position, mine, learned in pool.map(chosen, places[at:at + max(1, threads)]):
-                if mine is None or any(move is None for move in learned.values()):
-                    continue
-                worth: dict[Any, float | None] = {}
+            batch = [(position, mine, learned) for position, mine, learned in
+                     pool.map(chosen, places[at:at + max(1, threads)])
+                     if mine is not None and all(move is not None for move in learned.values())]
+            # The examiner is asked of every choice a situation of the batch tells apart, from as many threads as
+            # there are copies of it to answer.
+            wanted = list(dict.fromkeys((n, move) for n, (_where, mine, learned) in enumerate(batch)
+                                        if any(move != mine for move in learned.values())
+                                        for move in (mine, *learned.values())))
 
-                def worth_of(move: Any, position: Position = position, worth: dict = worth) -> float | None:
-                    if move not in worth:
-                        then = after(family, position, move)
-                        # What the examiner says is for the side to move then; the record reads it for the first side,
-                        # and the chance of the side that moved is what is left of the first side's where it is not.
-                        first = _first_sides(ask(_place(then)), then.turn)
-                        theirs = None if first is None else chance(first)
-                        worth[move] = None if theirs is None else (
-                            theirs if int(position.turn) == 0 else 1.0 - theirs)
-                    return worth[move]
+            def worth_of(one: tuple[int, Any], batch: list = batch) -> float | None:
+                return _worth_to_the_mover(family, ask, chance, batch[one[0]][0], one[1])
 
+            worth = dict(zip(wanted, pool.map(worth_of, wanted), strict=True))
+            for n, (_where, mine, learned) in enumerate(batch):
                 situation = {}
                 for judge, move in learned.items():
                     if move == mine:
                         situation[judge] = (0.0, 0.0)
                         continue
-                    with_learned, with_hers = worth_of(move), worth_of(mine)
+                    with_learned, with_hers = worth[(n, move)], worth[(n, mine)]
                     if with_learned is None or with_hers is None:
                         break
                     situation[judge] = (with_learned, with_hers)

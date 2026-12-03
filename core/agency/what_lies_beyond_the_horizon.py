@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from core.agency.pieces_by_their_kind import Family
+from core.utils.compressed_arrays import arrays_as_bytes
 
 __all__ = ["BEYOND", "WhatGamesCameTo", "beyond_at"]
 
@@ -184,12 +185,11 @@ class WhatGamesCameTo:
 
     def as_bytes(self) -> bytes:
         """Kept on disk as one compressed file of arrays."""
-        out = io.BytesIO()
         width = len(self.rows[0]) if self.rows else 0
-        np.savez_compressed(out, rows=np.array(self.rows, dtype=np.float16).reshape(-1, width),
-                            score=np.array(self.score, dtype=np.float32), result=np.array(self.result, dtype=np.float32),
-                            game=np.array(self.game, dtype=np.int64), at=np.array(self.at))
-        return out.getvalue()
+        return arrays_as_bytes(rows=np.array(self.rows, dtype=np.float16).reshape(-1, width),
+                               score=np.array(self.score, dtype=np.float32),
+                               result=np.array(self.result, dtype=np.float32),
+                               game=np.array(self.game, dtype=np.int64), at=np.array(self.at))
 
     @classmethod
     def from_bytes(cls, data: bytes) -> WhatGamesCameTo:
