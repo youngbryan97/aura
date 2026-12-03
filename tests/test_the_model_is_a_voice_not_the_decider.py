@@ -5,6 +5,12 @@ worked out about the position — the rule she learned by watching it, the
 search through it, the measure she built for it — was consulted only when the
 words named nothing. That is the model deciding and the rest of her
 commenting, which is the wrong way round.
+
+Until 2 December 2026 it still decided wherever her look ahead had no view, and
+among acts her look ahead rated alike. Bryan, 1 December 2026: her model reads
+words and gives words, and decides nothing. Now the act is her whole mind's
+(core/agency/which_act_she_takes.py), and what her voice names changes nothing
+about which act that is.
 """
 
 from __future__ import annotations
@@ -36,21 +42,39 @@ async def test_where_she_can_see_where_moves_lead_that_decides():
     assert "order" in f"{settled.rationale} {settled.reason}"
 
 
-@pytest.mark.asyncio
-async def test_with_nothing_of_her_own_the_suggestion_is_the_direction():
-    async def says_left(_objective, _evidence):
-        return "I will press left."
+class _Graph:
+    """A record of consequences with nothing in it."""
 
+    def query_consequences(self, _action, params=None):
+        return []
+
+
+async def _taken(think, foresight, options=None, **how):
     settled = await deliberate(
         "play until 2048",
         "a board",
-        _options("up", "down", "left", "right"),
-        think=says_left,
-        foresight={},
+        options or _options("up", "down", "left", "right"),
+        think=think,
+        foresight=foresight,
         control_point="test.voice",
         lived=False,
+        graph=_Graph(),
+        **how,
     )
-    assert settled.chosen is not None and settled.chosen.name == "left"
+    return settled.chosen.name if settled.chosen is not None else None
+
+
+@pytest.mark.asyncio
+async def test_with_nothing_of_her_own_the_voice_still_decides_nothing():
+    async def says_left(_objective, _evidence):
+        return "I will press left."
+
+    async def says_down(_objective, _evidence):
+        return "I will press down."
+
+    without = await _taken(None, {})
+    assert without is not None
+    assert await _taken(says_left, {}) == await _taken(says_down, {}) == without
 
 
 @pytest.mark.asyncio
@@ -71,21 +95,12 @@ async def test_the_voice_being_gone_changes_nothing_about_deciding():
 
 
 @pytest.mark.asyncio
-async def test_among_moves_she_rates_alike_the_voice_is_the_direction():
-    """Advice among equals is what advice is for."""
+async def test_among_moves_she_rates_alike_her_voice_breaks_no_tie():
     async def says_left(_objective, _evidence):
         return "I will press left."
 
-    settled = await deliberate(
-        "play until 2048",
-        "a board",
-        _options("up", "down", "left", "right"),
-        think=says_left,
-        foresight={name: (1.0, "it would show how this moves") for name in ("up", "down", "left", "right")},
-        control_point="test.voice",
-        lived=False,
-    )
-    assert settled.chosen is not None and settled.chosen.name == "left"
+    alike = {name: (1.0, "it would show how this moves") for name in ("up", "down", "left", "right")}
+    assert await _taken(says_left, alike) == await _taken(None, alike)
 
 
 @pytest.mark.asyncio
@@ -96,21 +111,13 @@ async def test_a_choice_about_how_she_goes_on_is_not_overruled_by_a_search_of_mo
         name="slow down",
         detail="wait for the voice",
         expectation=Expectation(changed=False, describes="the voice catching up"),
+        waits_s=4.0,
     )
-
-    async def says_slow(_objective, _evidence):
-        return "slow down"
-
-    settled = await deliberate(
-        "play until 2048",
-        "a board",
-        [*_options("up", "left"), slow],
-        think=says_slow,
-        foresight={"up": (0.9, "it keeps things in order"), "slow down": (0.9, "")},
-        control_point="test.voice",
-        lived=False,
-    )
-    assert settled.chosen is not None and settled.chosen.name == "slow down"
+    foresight = {"up": (0.9, "it keeps things in order"), "slow down": (0.9, "")}
+    # Where the world does nothing while she waits, waiting loses nothing of what she would do instead.
+    assert await _taken(None, foresight, [*_options("up", "left"), slow]) == "slow down"
+    # Where it would move on twice while she waited, she acts.
+    assert await _taken(None, foresight, [*_options("up", "left"), slow], world_moves_per_s=0.5) == "up"
 
 
 @pytest.mark.asyncio

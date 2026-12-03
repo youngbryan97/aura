@@ -9487,6 +9487,11 @@ needs her 27B free (her app down, or her app's own influence trials).
     The foreground inference gate and the inference routers dispatch one bound capability and carry its receipt to
     the reply writer. Unresolved choices and inputs leave an undispatched receipt. Explicit callers of the model
     tool clients still need migration.
+    Screen action deliberation submits the available acts and their predictive and observed evidence to the
+    whole-mind arbiter. The selected action and its existing verification predicate are fixed before language
+    generation. The model has no vote, and its words do not set the expectation used to learn from an action.
+    The runtime respects excluded options before trying an unresolved choice. An approach in words still needs
+    a native path to the world model where the caller has no bound forecast.
   - Replayed the guide filters against the 90 saved guides. Stances moved from 38 correct and 27 incorrect to 35
     correct and 17 incorrect. The broader guide rewrite remains off the serving path pending a better comparison.
   - The natural-language input binder remains an offline experiment. The 32 requests first held out from development

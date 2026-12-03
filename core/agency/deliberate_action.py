@@ -56,15 +56,6 @@ DECISION_SCHEMA = "aura.decision.v1"
 ThinkFn = Callable[[str, Sequence[str]], Awaitable[str]]
 
 
-class _NotAskedError(Exception):  # noqa: N818 - a control signal, not a failure
-    """Raised when a caller deliberately skipped language for this decision.
-
-    Not an error in any sense the name suggests, and named for the rule
-    rather than against it: a caller that chose not to spend words on a
-    routine move has not failed at anything.
-    """
-
-
 
 def _plainly_another_screen(before: str, after: str) -> bool:
     """Whether what is read now is plainly another screen than the one acted on: each has words to tell it by, and
@@ -256,6 +247,9 @@ class ActionOption:
     #: each time from a ranking, and each restart erased the record the
     #: ranking was built on.
     needs_words: bool = False
+    #: How long taking it leaves her unable to act, in seconds, where it is a
+    #: way of waiting. What that costs is what the world does in the time.
+    waits_s: float = 0.0
 
     def label(self) -> str:
         return f"{self.name}: {self.detail}" if self.detail else self.name
@@ -311,6 +305,9 @@ class Deliberation:
     #: recognised as one.
     shape: str = ""
     decided_at: float = field(default_factory=lambda: time.time())
+    #: What her whole mind heard of the choice, so what comes of the act can be
+    #: told back to it. None where the choice was not asked of it.
+    heard: Any = field(default=None, repr=False, compare=False)
 
     @property
     def reached(self) -> bool:
@@ -612,40 +609,6 @@ def _foresight_lines(foresight: dict[str, tuple[float, str]] | None) -> list[str
     ]
 
 
-def _best_ahead(
-    foresight: dict[str, tuple[float, str]] | None, options: Sequence[ActionOption]
-) -> ActionOption | None:
-    """The move her own model of the world says leads somewhere best."""
-    if not foresight:
-        return None
-    by_name = {option.name.lower(): option for option in options}
-    ranked = sorted(foresight.items(), key=lambda row: row[1][0], reverse=True)
-    for name, _scored in ranked:
-        option = by_name.get(str(name).strip().lower())
-        if option is not None and can_be_part_of_a_plan(option):
-            return option
-    return None
-
-
-def _overruled(
-    advised: ActionOption,
-    ahead: ActionOption,
-    foresight: dict[str, tuple[float, str]] | None,
-) -> bool:
-    """Whether her own looking ahead has a reason to set the voice aside.
-
-    Only where it rates what the voice named below its own pick. A choice it
-    cannot rate, or rates as highly, is not something it knows better about.
-    """
-    if advised.name == ahead.name or not can_be_part_of_a_plan(advised):
-        return False
-    scored = {str(name).strip().lower(): row[0] for name, row in (foresight or {}).items()}
-    theirs = scored.get(advised.name.lower())
-    if theirs is None:
-        return True
-    return float(theirs) < float(scored.get(ahead.name.lower(), theirs))
-
-
 def choose_without_language(
     options: Sequence[ActionOption],
     history: Sequence[Attempt] = (),
@@ -898,6 +861,65 @@ def choose_sequence(
     return tuple(plan)
 
 
+async def _asked_of_her_mind(
+    goal: str,
+    options: Sequence[ActionOption],
+    *,
+    foresight: dict[str, tuple[float, str]] | None,
+    history: Sequence[Attempt],
+    shape: str,
+    world_moves_per_s: float = 0.0,
+) -> Any:
+    """Which of ``options`` her whole mind takes, and everything it heard; None where there is nothing to ask."""
+    if not options:
+        return None
+    from core.agency.which_act_she_takes import asked_of  # noqa: PLC0415
+    from core.cognition.a_decision_asked_of_her_mind import ask_her_mind  # noqa: PLC0415
+
+    # Her look ahead speaks only of acts that change the world: a decision about
+    # how she goes on is not one a search of the world's moves has a view on.
+    ahead = {
+        option.name: float(foresight[option.name][0])
+        for option in options
+        if foresight and option.name in foresight and can_be_part_of_a_plan(option)
+    }
+    failed: dict[str, int] = {}
+    for attempt in history:
+        if attempt.verdict.measured and not attempt.verdict.held:
+            failed[attempt.option] = failed.get(attempt.option, 0) + 1
+    try:
+        return await ask_her_mind(asked_of(
+            goal, options, ahead=ahead, failed=failed, shape=shape,
+            waits={option.name: option.waits_s for option in options}, world_moves_per_s=world_moves_per_s,
+        ))
+    except (RuntimeError, AttributeError, TypeError, ValueError, OSError) as exc:
+        record_degradation("deliberate_action", exc, severity="info", action="chose from evidence alone")
+        return None
+
+
+def _why_her_mind_took(heard: Any, chosen: ActionOption, foresight: dict[str, tuple[float, str]] | None) -> str:
+    """Her own account of the act her mind took: what her look ahead said it would leave, where it stood for it and
+    said something, else the reason of whatever of hers stood for it most."""
+    from core.agency.which_act_she_takes import WHERE_EACH_LEADS  # noqa: PLC0415
+
+    backing = sorted(
+        ((answer.favours.get(chosen.name, 0.0), answer) for answer in heard.answers
+         if answer.decides and answer.favours.get(chosen.name, 0.0) > 0.0),
+        key=lambda row: -row[0],
+    )
+    if any(answer.faculty == WHERE_EACH_LEADS for _support, answer in backing):
+        said = str((foresight or {}).get(chosen.name, (0.0, ""))[1] or "").strip()
+        if said:
+            return said
+    return backing[0][1].because if backing else ""
+
+
+def _ranked_by_her_mind(heard: Any, ranking: list[ActionOption]) -> list[ActionOption]:
+    from core.agency.which_act_she_takes import ranked_by  # noqa: PLC0415
+
+    return ranked_by(heard, ranking)
+
+
 async def deliberate(
     goal: str,
     situation: str,
@@ -915,13 +937,14 @@ async def deliberate(
     approach: str = "",
     foresight: dict[str, tuple[float, str]] | None = None,
     seeing: Any = None,
+    world_moves_per_s: float = 0.0,
 ) -> Deliberation:
     """Pick the next move toward ``goal`` from what is available right now.
 
-    ``think`` is her reasoning, wired by the caller to the amplifier or to
-    deep deliberation. When it cannot be reached the deliberation comes back
-    unreached rather than falling back to a fixed move: a loop that keeps
-    acting without a reason to is the failure this organ exists to prevent.
+    ``think`` can word the decision after her mind has selected an act and
+    fixed its verification predicate. ``world_moves_per_s`` is how often
+    the world has been seen to do something of its own, which is what an act of
+    waiting costs her.
     """
     options = list(options)
     if not options:
@@ -938,7 +961,12 @@ async def deliberate(
     #
     # Here it was costing a whole pass of her reasoning, every time, for a
     # move that could not have come out otherwise.
-    only = nothing_to_decide(options)
+    admissible = [option for option in options if not option.needs_words]
+    if not admissible:
+        return Deliberation(goal=goal, situation=situation, chosen=None,
+                            reason="none of the available actions has authority to proceed",
+                            considered=tuple(option.name for option in options))
+    only = nothing_to_decide(admissible) if len(options) == 1 else None
     if only is not None:
         # Nothing to weigh, and it still happened.
         #
@@ -992,64 +1020,8 @@ async def deliberate(
         if spread:
             recalled.append(spread)
 
-    # What she can see coming, where she has worked out how this thing moves.
-    #
-    # A third way to reach a move, beside asking her language organ and
-    # reading the record: applying what she knows about the world to each
-    # option and looking at the result. Cheaper than words and more specific
-    # than a memory, and it is the only route that can rule out a move that
-    # would do nothing before she spends one on finding out.
-    seen_coming = _foresight_lines(foresight)
-    evidence = _situation_evidence(
-        goal, situation, options, history, [*recalled, *seen_coming], knowledge
-    )
-    spoke = think is not None
-    reply = ""
-    try:
-        if think is None:
-            # No language this time by the caller's choice, not by failure.
-            # A fast loop spends words where they change the answer.
-            raise _NotAskedError
-        choosing = CHOOSING_FROM.set(tuple(option.name for option in options))
-        try:
-            reply = await think(_objective(goal, options), evidence)
-        finally:
-            CHOOSING_FROM.reset(choosing)
-    # not a failure: the comment above says it: no language this time by the caller's
-    # choice, not by failure.
-    except _NotAskedError:
-        spoke = False
-    except (RuntimeError, AttributeError, TypeError, ValueError, TimeoutError) as exc:
-        # Language being out of reach is not the same as having no judgement.
-        #
-        # The resident model is her language organ. A move can be chosen from
-        # what the consequence graph and the last few attempts already say,
-        # and that is what happens here — she acts, and cannot narrate it in
-        # her own words until the model is back.
-        # Logged, not recorded as a fault.
-        #
-        # Deciding without language is a designed path — the whole point of
-        # being able to act while the model reloads — and recording each one
-        # as a degradation made a working fallback look like a failing
-        # subsystem: 31 of them in half an hour opened a runtime concern
-        # incident about deliberate_action while she played perfectly well.
-        logger.info("Deciding without language (%s): %s", type(exc).__name__, exc)
-        spoke = False
-
-    chosen = choose_named(reply or "", options) if spoke else None
-    if chosen is None and spoke and str(reply or "").strip():
-        # She answered and it named no move. Worth seeing: the run carries on
-        # from evidence, so this is invisible otherwise, and a mind that is
-        # answering but not being understood looks exactly like a mind that
-        # is not answering.
-        record_degradation(
-            "deliberate_action",
-            ValueError(f"no move named in: {' '.join(str(reply).split())[:160]}"),
-            severity="info",
-            action="chose from evidence because the reply named no available move",
-        )
     ranking: list[ActionOption] = []
-    # The judgement about all the options, whether or not she used words.
+    # The judgement about all the options, from evidence alone.
     #
     # This was worked out only when her words named nothing, so naming a move
     # cost her the ranking behind it — and with it every follow-on. Measured
@@ -1057,55 +1029,36 @@ async def deliberate(
     # on one screen reading; the same cycle with words committed to one, and
     # the run spent its budget re-reading the board between moves it had
     # already made up its mind about.
-    structural, why = choose_without_language(
-        options,
-        history,
-        recalled,
-        wanted=f"{goal}. {approach}".strip(". "),
-        ranked=ranking,
+    structural, why = choose_without_language(admissible, history, ranked=ranking)
+    # Her whole mind decides, and her voice decides nothing.
+    #
+    # The act her language named was the act she took wherever her look ahead
+    # had no view of it, and it planned the acts after it. Bryan, 1 December
+    # 2026: her model reads words and gives words; it does not choose, judge or
+    # plan. The act is asked of every faculty of hers that can say something of
+    # it, each counting by how often it has been borne out on choices of acts
+    # (core/agency/which_act_she_takes.py).
+    #
+    # An act that needs a reason in words is not asked of her mind: words were
+    # what let her take it, and words no longer decide anything. A ranking
+    # throwing away live work is what that protection stops, and it still does.
+    heard = await _asked_of_her_mind(
+        goal, admissible, foresight=foresight, history=history, shape=shape,
+        world_moves_per_s=world_moves_per_s,
     )
-    # Her own looking ahead decides; what the voice said is direction.
-    #
-    # A move her language names was the move she made, and everything she had
-    # worked out about the position — the rule she learned by watching it, the
-    # search through it, the measure she built for it — was consulted only
-    # when the words named nothing. That is the model deciding and the rest of
-    # her commenting. It is the wrong way round: the model is an inner voice
-    # worth consulting, and the reasoning is hers.
-    #
-    # So where she can see where the moves lead, that settles it, and a voice
-    # that said otherwise is noted rather than followed. Where she cannot see
-    # anything — no rule yet, nothing ranked — the suggestion is the only
-    # direction there is, and she takes it and grades it like any other.
-    advised = chosen
-    # Her own reason, where her own reasoning is what chose. Kept apart from
-    # what the voice said: joined into one text, the sentence-finder below
-    # read them as one speaker. LIVE 2026-09-18, the voice cut off at "I
-    # choose **" and her own "down has not been tried yet" came out as "I
-    # choose ** down has not been tried yet".
+    by_name = {option.name: option for option in admissible}
+    chosen = by_name.get(str(heard.chosen)) if heard is not None and heard.chosen is not None else None
     her_own_why = ""
-    ahead = _best_ahead(foresight, options)
-    if ahead is not None and advised is not None and not _overruled(advised, ahead, foresight):
-        # Her looking ahead has nothing against what the voice said: it rates
-        # it as highly as its own pick, or it is a decision about how she goes
-        # on — to slow down, to say less — that a search through the world's
-        # moves has no view on. Advice among equals is what advice is for.
-        ahead = None
-    if ahead is not None:
-        if advised is not None and advised.name != ahead.name:
-            logger.info(
-                "her own looking ahead says %r, the voice said %r; hers",
-                ahead.name,
-                advised.name,
-            )
-        chosen = ahead
-        structural = ahead
-        why = str((foresight or {}).get(ahead.name, (0.0, ""))[1] or "").strip()
-        why = why or "it is the best of the ways this could go"
-        if advised is None or advised.name != ahead.name:
-            her_own_why = why
-        reply = why if not spoke else f"{(reply or '').strip()}\n{why}".strip()
-    if chosen is None:
+    if chosen is not None:
+        her_own_why = _why_her_mind_took(heard, chosen, foresight)
+        ranking = _ranked_by_her_mind(heard, ranking)
+    else:
+        if heard is not None and structural is not None and structural.name not in heard.standing:
+            survivors = [option for option in admissible if option.name in heard.standing]
+            ranking.clear()
+            structural, why = choose_without_language(survivors, history, ranked=ranking)
+            if structural is None:
+                why = heard.why or why
         if structural is None:
             return Deliberation(
                 goal=goal,
@@ -1115,9 +1068,11 @@ async def deliberate(
                 considered=tuple(option.name for option in options),
                 recalled=tuple(recalled),
             )
+        # Her mind left it open: no faculty of hers stood for any act more than
+        # another. The evidence alone settles it, and among acts it rates alike
+        # the one left alone longest is the one to find out about.
         chosen = structural
         her_own_why = why
-        reply = why if not spoke else f"{(reply or '').strip()}\n{why}".strip()
 
     # How far ahead to commit, and to what.
     #
@@ -1129,24 +1084,12 @@ async def deliberate(
     # she commits is her own measured confidence rather than a setting — and
     # why every step of it is still checked against what actually happened.
     #
-    # Words are not required for it. A ranking is a judgement about all the
-    # options, not only the winner, and carrying it one step further is the
-    # same judgement rather than a new one.
+    # The plan is her own ranking carried forward, whatever her voice said.
     far = how_far_to_commit(history)
-    if spoke:
-        planned = choose_sequence(reply or "", options, far)
-        if planned and len(planned) < far:
-            # She named one move and is confident enough for several. The
-            # rest is the ranking behind the one she named, which is the same
-            # judgement carried forward rather than a new one — said out loud
-            # as "same plan", and every step still checked against what happened.
-            planned = plan_without_language([*planned, *ranking], far) or planned
-    else:
-        planned = plan_without_language([chosen, *ranking], far)
+    planned = plan_without_language([chosen, *ranking], far)
     logger.info(
-        "committing %d ahead (spoke=%s, ranked %d): %s",
+        "committing %d ahead (ranked %d): %s",
         far,
-        spoke,
         len(ranking),
         [option.name for option in planned],
     )
@@ -1154,43 +1097,47 @@ async def deliberate(
         # The plan and the settled choice disagree, so there is no plan: what
         # she concluded wins, and one move is a plan of one.
         planned = ()
-    for_option = [line for line in recalled if line.startswith(chosen.name)]
-    # What she claimed this move would do, when she claimed something.
-    #
-    # She predicts specifically and always has — "the two 4s in column 1 will
-    # merge into an 8" — and none of it reached the check: the move carried
-    # the option's own claim that the view would differ. Read here rather than
-    # at any one call site, because a decision made anywhere deserves to be
-    # graded on what it actually said.
-    from core.agency.standing_strategy import claim_in  # noqa: PLC0415
-
-    # What the voice said is her reason only where the voice named this move.
-    # Where her own reasoning chose, her own account of it is the reason.
-    reason_text = her_own_why or _reason_or_nothing(
-        _rationale(reply, chosen, options), [*evidence, _objective(goal, options)], options
-    )
-    if not reason_text:
-        # What ranked it is why it was taken.
-        #
-        # The foresight's own account of a move — "this is the one that would
-        # settle how this moves", "it is the best of the ways this could go" —
-        # was read only where nothing else had chosen anything. A choice that
-        # arrived some other way and was then ranked by foresight came out
-        # with no reason at all, which is not the same as having none.
-        reason_text = str((foresight or {}).get(chosen.name, (0.0, ""))[1] or "").strip()
-    claimed = claim_in(reason_text)
+    if not her_own_why:
+        her_own_why = str((foresight or {}).get(chosen.name, (0.0, ""))[1] or "").strip()
+    # The verification predicate comes from the bound affordance before
+    # language is invited to explain the decision.
+    expected = chosen.expectation if chosen.expectation.says_something() else None
+    spoke = False
+    narration = ""
+    if think is not None:
+        evidence = _situation_evidence(
+            goal, situation, options, history, [*recalled, *_foresight_lines(foresight)], knowledge,
+        )
+        evidence.append(f"Decided action: {chosen.label()}")
+        if approach:
+            evidence.append(f"Current approach: {approach}")
+        if her_own_why:
+            evidence.append(f"Grounds for the decision: {her_own_why}")
+        choosing = CHOOSING_FROM.set((chosen.name,))
+        try:
+            reply = await think(f"Explain the decided action {chosen.label()} toward this goal: {goal}.", evidence)
+            spoke = True
+            if _is_about(reply, chosen, options):
+                narration = _reason_or_nothing(_rationale(reply, chosen, options), evidence, options)
+        except (RuntimeError, AttributeError, TypeError, ValueError, TimeoutError) as exc:
+            logger.info("Words for the decision were unavailable (%s): %s", type(exc).__name__, exc)
+        finally:
+            CHOOSING_FROM.reset(choosing)
+    measured = [attempt.verdict.held is True and attempt.progressed is not False
+                for attempt in history if attempt.option == chosen.name and attempt.verdict.measured]
     deliberation = Deliberation(
         goal=goal,
         situation=situation,
         chosen=chosen,
         spoke=spoke,
-        rationale=reason_text,
-        expected=claimed if claimed.says_something() else None,
+        rationale=narration or her_own_why,
+        expected=expected,
         shape=shape,
         then=planned[1:],
-        confidence=confidence_from_history(for_option),
+        confidence=(sum(measured) + 1.0) / (len(measured) + 2.0),
         considered=tuple(option.name for option in options),
         recalled=tuple(recalled),
+        heard=heard,
     )
     deliberation.episode_id = _open_episode(
         deliberation, options, stakes=stakes, control_point=control_point, spine=spine, lived=lived
@@ -1547,6 +1494,12 @@ def confirm(
     )
     _resolve_episode(deliberation, verdict, spine=spine)
     _record_consequence(deliberation, verdict, after, graph=graph, progressed=moved_on)
+    if verdict.measured and deliberation.heard is not None:
+        # And to her mind, so each faculty that had a view on the act is scored
+        # by whether what came of it bore that view out.
+        from core.agency.which_act_she_takes import what_came_of_it  # noqa: PLC0415
+
+        what_came_of_it(deliberation.heard, attempt.option, bool(verdict.held) and moved_on is not False)
     _announce_outcome(deliberation, attempt, verdict)
     return attempt
 

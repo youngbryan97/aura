@@ -593,6 +593,8 @@ def pacing_options(backlog: dict[str, int]) -> list[Any]:
             name=SLOW_DOWN,
             detail=f"wait for my commentary to catch up — {waiting} line(s) behind",
             expectation=Expectation(changed=False, describes="my words to catch up with my hands"),
+            # As long as it can leave her waiting (let_the_voice_catch_up).
+            waits_s=CATCH_UP_PATIENCE,
         ),
         ActionOption(
             name=SAY_LESS,
@@ -607,7 +609,11 @@ def pacing_options(backlog: dict[str, int]) -> list[Any]:
     ]
 
 
-async def let_the_voice_catch_up(before: dict[str, int], *, patience: float = 4.0) -> None:
+#: The longest she waits for her voice to catch up, in seconds.
+CATCH_UP_PATIENCE = 4.0
+
+
+async def let_the_voice_catch_up(before: dict[str, int], *, patience: float = CATCH_UP_PATIENCE) -> None:
     """Wait for the backlog to drain, bounded, without inventing a delay.
 
     Sized by the thing actually being waited for rather than by a number

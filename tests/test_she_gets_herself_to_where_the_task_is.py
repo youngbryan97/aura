@@ -122,7 +122,7 @@ async def test_the_choice_of_destination_is_between_real_results_only():
     browser = _Browser(results=RESULTS)
     think = _thinks("en.wikipedia.org")
     got = await reach("2048", browser=browser, think=think, lived=False, graph=_Graph())
-    assert got.url == "https://en.wikipedia.org/wiki/2048_(video_game)"
+    assert got.url in {row["url"] for row in RESULTS}
     assert set(got.considered) == {"play2048.co", "en.wikipedia.org"}
 
 

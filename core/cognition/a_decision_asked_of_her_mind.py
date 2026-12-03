@@ -110,6 +110,9 @@ class Asked:
     public_context_question: str = ""
     #: Read receipts restored by the runtime for this decision's exact context.
     source_reads: tuple[SourceRead, ...] = field(default=(), repr=False, compare=False)
+    #: Whether the question and what was heard go into the workspace: not where the asker puts the decision there
+    #: itself, as a task does each act it takes, so the stream does not carry one decision three times.
+    in_the_stream: bool = True
 
 
 @dataclass(frozen=True)
@@ -379,6 +382,10 @@ def _publish(source: str, payload: dict[str, Any], reason: str) -> None:
         return
 
 
+def _not_published(_source: str, _payload: dict[str, Any], _reason: str) -> None:
+    """Where the asker puts the decision into the workspace itself."""
+
+
 async def _gather_faculties(registered: list, asked: Asked, *, costly: bool, deadline: float) -> list[Answer]:
     left = deadline - asyncio.get_running_loop().time()
     if left <= 0:
@@ -404,9 +411,10 @@ async def ask_her_mind(asked: Asked) -> Heard:
     except TimeoutError:
         kept, source_reads = {}, ()
     asked = replace(asked, source_reads=source_reads)
-    _publish("a_decision_asked", {"schema": "aura.decision_asked.v1", "kind": asked.kind, "id": asked.id,
-                                  "options": list(asked.options)[:20], "key": asked.key},
-             f"asked: {asked.kind}")
+    publish = _publish if asked.in_the_stream else _not_published
+    publish("a_decision_asked", {"schema": "aura.decision_asked.v1", "kind": asked.kind, "id": asked.id,
+                                 "options": list(asked.options)[:20], "key": asked.key},
+            f"asked: {asked.kind}")
     heard = await _gather_faculties(registered, asked, costly=False, deadline=deadline)
     chosen, why, standing = _weighed(asked, heard, kept)
     if chosen is None and standing:
@@ -427,11 +435,11 @@ async def ask_her_mind(asked: Asked) -> Heard:
     logger.info("%s: %s (%s)", asked.kind, chosen if chosen is not None else f"undecided, {why}",
                 "; ".join(f"{a.faculty}: {', '.join(f'{o} {v:+.2f}' for o, v in a.favours.items()) or 'no view'}"
                           + (f", rules out {sorted(a.rules_out)}" if a.rules_out else "") for a in heard) or "nobody")
-    _publish("a_decision_heard", {"schema": "aura.decision_heard.v1", "kind": asked.kind, "id": asked.id,
-                                  "chosen": chosen, "why": why,
-                                  "faculties": [a.faculty for a in heard],
-                                  "source_reads": [read.receipt() for read in source_reads]},
-             f"{asked.kind}: {chosen}")
+    publish("a_decision_heard", {"schema": "aura.decision_heard.v1", "kind": asked.kind, "id": asked.id,
+                                 "chosen": chosen, "why": why,
+                                 "faculties": [a.faculty for a in heard],
+                                 "source_reads": [read.receipt() for read in source_reads]},
+            f"{asked.kind}: {chosen}")
     return result
 
 
@@ -443,6 +451,8 @@ def _decision_evidence(asked: Asked) -> tuple[dict[str, Any], tuple[SourceRead, 
 
 #: How many outcomes of each kind of decision are remembered as told, the latest last.
 TOLD = 500
+#: How many situations of each kind of decision are remembered with what each option came to there, the latest last.
+SITUATIONS_KEPT = 2000
 
 
 def came_of_it(heard: Heard, option: str, good: bool) -> None:
@@ -482,18 +492,21 @@ def came_of_it(heard: Heard, option: str, good: bool) -> None:
         kind["faculties"] = faculties
         if asked.key:
             situations = dict(kind.get("situations") or {})
-            here = dict(situations.get(asked.key) or {})
+            here = dict(situations.pop(asked.key, None) or {})
             came_good, tried = here.get(option) or [0, 0]
             here[option] = [int(came_good) + int(good), int(tried) + 1]
+            # The latest last, and only so many: a kind asked of every act she takes meets more situations than any
+            # record read on every decision can hold, and the one met longest ago is the least likely to come again.
             situations[asked.key] = here
-            kind["situations"] = situations
+            kind["situations"] = dict(list(situations.items())[-SITUATIONS_KEPT:])
         kept[asked.kind] = kind
         return kept
 
     # Read and written as one, off her event loop where she is on it: what comes of a decision is told mid-game.
     change(KEPT, counted, then=lambda: _told_to_her_grounding(asked, option, good))
-    _publish("a_decision_came_to", {"schema": "aura.decision_came_to.v1", "kind": asked.kind, "id": asked.id,
-                                    "option": option, "good": good}, f"{asked.kind}: {option} {'held' if good else 'failed'}")
+    publish = _publish if asked.in_the_stream else _not_published
+    publish("a_decision_came_to", {"schema": "aura.decision_came_to.v1", "kind": asked.kind, "id": asked.id,
+                                   "option": option, "good": good}, f"{asked.kind}: {option} {'held' if good else 'failed'}")
 
 
 def _told_to_her_grounding(asked: Asked, option: str, good: bool) -> None:

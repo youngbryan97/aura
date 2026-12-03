@@ -1550,6 +1550,7 @@ async def decide_the_next_move(
             available,
             foresight=ahead or None,
             seeing=laid_out,
+            world_moves_per_s=busy.how_fast_the_world_is if busy is not None else 0.0,
             think=(
                 _within_the_run(think or _her_reasoning(weight), ends_at, _a_move_here(run))
                 if asking

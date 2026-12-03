@@ -99,7 +99,7 @@ def test_deciding_without_language_is_not_recorded_as_a_degradation():
     # The branch where language was reached and failed — not the one where a
     # caller deliberately did not ask.
     where = source.index("TimeoutError) as exc:")
-    branch = source[where : source.index("chosen = choose_named", where)]
+    branch = source[where : source.index("finally:", where)]
     assert "record_degradation(" not in branch, "a working fallback is being counted as a fault"
     assert "logger.info(" in branch, "and it should still be visible"
 

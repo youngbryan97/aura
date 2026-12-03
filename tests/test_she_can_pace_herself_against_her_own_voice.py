@@ -207,7 +207,9 @@ async def test_choosing_to_slow_down_waits_for_the_voice(body):
 
 
 @pytest.mark.asyncio
-async def test_choosing_to_say_less_keeps_moving_and_drops_the_reasoning(body):
+async def test_her_voice_asking_to_say_less_does_not_set_her_pace(body):
+    """Her pace is her whole mind's (core/agency/which_act_she_takes.py). Where the world does nothing while she waits,
+    waiting for her voice costs her nothing, and she waits whatever her voice asked for."""
     result = await sp.pursue_on_screen(
         goal="raise the number",
         success_when="never happens",
@@ -219,9 +221,8 @@ async def test_choosing_to_say_less_keeps_moving_and_drops_the_reasoning(body):
         spine=_Store(),
         graph=_Store(),
     )
-    assert body["pressed"], "saying less should not stop her playing"
-    assert all(not carried for _key, carried in body["said"]), "the reasoning was still attached"
-    assert result["pacing"]["chose"] == SAY_LESS
+    assert result["pacing"]["chose"] != SAY_LESS
+    assert result["pacing"]["waited"] >= 1
 
 
 @pytest.mark.asyncio

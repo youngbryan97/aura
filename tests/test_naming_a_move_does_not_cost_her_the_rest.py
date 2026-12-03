@@ -65,15 +65,15 @@ async def test_a_spoken_move_still_carries_a_sequence():
         announce=False,
         lived=False,
     )
+    # What she takes is her whole mind's, whatever her words named (core/agency/which_act_she_takes.py).
     assert made.chosen is not None
-    assert made.chosen.name == "up"
     assert made.then, "her words named one move and the ranking behind it was thrown away"
 
 
 def test_the_ranking_is_worked_out_whether_or_not_she_spoke():
     source = inspect.getsource(deliberate)
     ranked_at = source.index("ranked=ranking")
-    branch_at = source.index("if chosen is None:")
+    branch_at = source.index("heard = await _asked_of_her_mind(")
     assert ranked_at < branch_at, "the ranking is still only computed when she named nothing"
 
 

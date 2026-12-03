@@ -306,12 +306,8 @@ class _Blank:
 
 
 @pytest.mark.asyncio
-async def test_the_line_she_is_taking_reaches_the_moves_she_does_not_say():
-    """An approach that only reaches the decisions she puts into words is not
-    an approach, it is a remark. Most moves in a fast loop are decided from
-    evidence, and a plan that cannot reach those cannot reach most of what
-    she does.
-    """
+async def test_a_bound_forecast_reaches_the_moves_she_does_not_say():
+    """The world model can support a move toward an approach before it is worded."""
     from core.agency.deliberate_action import deliberate
 
     options = [ActionOption(name=name, detail=f"press {name}") for name in ("up", "down", "left", "right")]
@@ -327,9 +323,15 @@ async def test_the_line_she_is_taking_reaches_the_moves_she_does_not_say():
         graph=_Blank(),
         approach="keep the largest tile in the bottom-left corner, pressing left and down",
     )
-    assert with_plan.chosen.name in {"left", "down"}
-    assert with_plan.chosen.name != without.chosen.name
-    assert "describes what I am trying to do" in with_plan.rationale
+    assert with_plan.chosen == without.chosen
+
+    with_forecast = await deliberate(
+        "reach 4096", "a board", options, think=None, lived=False, graph=_Blank(),
+        approach="keep the largest tile in the bottom-left corner",
+        foresight={"left": (1.0, "the largest tile remains in the corner"), "up": (0.0, "the tile leaves the corner")},
+    )
+    assert with_forecast.chosen.name == "left"
+    assert with_forecast.rationale == "the largest tile remains in the corner"
 
 
 def test_the_loop_hands_her_approach_to_every_decision():
