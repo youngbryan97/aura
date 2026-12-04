@@ -153,7 +153,7 @@ def _keeping_company() -> Any:
         return None
 
 
-def _her_own_process(pid: int) -> bool:
+def _her_own_process(pid: int) -> bool | None:
     """Whether ``pid`` is this process or one it started: her window is drawn by a child of hers
     (interface/gui_actor.py)."""
     import os
@@ -164,14 +164,12 @@ def _her_own_process(pid: int) -> bool:
         return True
     try:
         import psutil
-
+    except ImportError:
+        return None
+    try:
         return any(parent.pid == os.getpid() for parent in psutil.Process(pid).parents())
-    # not a failure: a process gone or not ours to inspect is not one of hers.
-    except (ImportError, OSError, ValueError) as exc:
-        import logging
-
-        logging.getLogger("Aura.Perception.AmbientPresence").debug("whose window %d is could not be read: %s", pid, exc)
-        return False
+    except (psutil.Error, OSError, ValueError):
+        return None
 
 
 def _stop_keeping_company() -> None:
@@ -307,7 +305,7 @@ class ScreenContext:
     owner_pid: int = 0
 
     @property
-    def drawn_by_her(self) -> bool:
+    def drawn_by_her(self) -> bool | None:
         """Whether the window in front belongs to her own process or one it started: her own window, showing what she
         wrote. LIVE 17 November 2026, 09:50, her window in front with two of her earlier replies on it, her remark was
         a description of her own window."""
@@ -795,6 +793,12 @@ class AmbientPresence(_CarriesTheBubble):
                 detail=f"empty capture from adapter {capture_adapter or 'unknown'!r}",
             )
 
+        ownership = context.drawn_by_her
+        if ownership is None:
+            # The context may no longer identify the window that was read.
+            # The next tick starts with a fresh foreground observation.
+            return self._skip(SkipReason.NO_FOREGROUND, detail="the observed window owner could not be read")
+
         provenance = {
             "context": {
                 "adapter": context.adapter,
@@ -806,7 +810,7 @@ class AmbientPresence(_CarriesTheBubble):
                 "receipt_id": capture_receipt_id,
                 "duration_ms": round(capture_duration_ms, 3),
             },
-            "drawn_by_her": context.drawn_by_her,
+            "drawn_by_her": ownership,
         }
 
         remember_observation(

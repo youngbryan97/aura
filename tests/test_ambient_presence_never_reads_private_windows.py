@@ -271,6 +271,42 @@ def test_successful_observation_retains_end_to_end_capture_provenance(presence):
     assert latest.detail == presence.state()["observation_provenance"]
 
 
+def test_a_window_that_closes_during_capture_does_not_stop_the_next_observation(presence, monkeypatch):
+    import psutil
+
+    from core.perception.observation_evidence import get_observation_memory
+
+    memory = get_observation_memory()
+    memory.clear()
+    windows = iter((ScreenContext(app="Editor", title="Closing", owner_pid=81505),
+                    ScreenContext(app="Editor", title="Next", owner_pid=81506)))
+
+    def process(pid):
+        if pid == 81505:
+            raise psutil.NoSuchProcess(pid)
+        from types import SimpleNamespace
+
+        return SimpleNamespace(parents=lambda: ())
+
+    async def context():
+        return next(windows)
+
+    async def read():
+        return "Project text"
+
+    async def tick_twice():
+        first = await presence.tick()
+        assert first.skip_reason is SkipReason.NO_FOREGROUND and not first.observed
+        assert memory.latest() is None
+        second = await presence.tick()
+        assert second.observed and second.context.title == "Next"
+
+    monkeypatch.setattr(psutil, "Process", process)
+    presence._current_context = context
+    presence._read_screen_text = read
+    asyncio.run(tick_twice())
+
+
 def test_failed_capture_receipt_records_no_observation(presence):
     from core.capabilities.host_automation import AutomationReceipt
     from core.perception.observation_evidence import get_observation_memory
