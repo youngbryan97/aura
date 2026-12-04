@@ -2702,7 +2702,11 @@ def test_learned_grounding_bypasses_host_program_compilation(monkeypatch) -> Non
         FrontierFamilyObservationContract,
         OpcodeObservationContract,
     )
-    from tests.test_recurrent_opcode_grounding import CONTEXT_PATTERNS, FRONTIER_PATTERNS, OPCODE_PATTERNS
+    from tests.test_recurrent_opcode_grounding import (
+        CONTEXT_PATTERNS,
+        FRONTIER_PATTERNS,
+        OPCODE_PATTERNS,
+    )
 
     def unexpected(*args, **kwargs):
         pytest.fail("learned grounding executed a host program")

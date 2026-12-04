@@ -21,8 +21,8 @@ import time
 from typing import Any
 
 from core.runtime.errors import record_degradation
-from core.runtime.tool_result_contracts import tool_execution_outcome
 from core.runtime.governance_policy import allow_direct_user_shortcut
+from core.runtime.tool_result_contracts import tool_execution_outcome
 from core.runtime.turn_analysis import analyze_turn
 from core.utils.task_tracker import get_task_tracker
 

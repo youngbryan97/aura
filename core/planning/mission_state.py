@@ -41,7 +41,7 @@ from core.runtime.tool_result_contracts import tool_requires_reconciliation
 logger = logging.getLogger("Aura.MissionState")
 
 
-class UnboundMissionArguments(ValueError):
+class UnboundMissionArgumentsError(ValueError):
     """One or more declared result bindings cannot be resolved."""
 
 
@@ -623,7 +623,7 @@ class MissionState:
 
         resolved = {key: resolve(value, body=key == "body") for key, value in (node.params or {}).items()}
         if unresolved:
-            raise UnboundMissionArguments(", ".join(sorted(unresolved)))
+            raise UnboundMissionArgumentsError(", ".join(sorted(unresolved)))
 
         if node.action == "summarize_sources":
             selections = resolved.get("sources")
@@ -641,7 +641,7 @@ class MissionState:
                     else:
                         matches = []
                     if not matches or any(article != matches[0] for article in matches[1:]):
-                        raise UnboundMissionArguments("source selection needs one completed extraction per citation")
+                        raise UnboundMissionArgumentsError("source selection needs one completed extraction per citation")
                     selected.append(matches[0])
                 resolved["sources"] = deepcopy(selected)
         if node.action in ("create_pdf", "render_pdf") and not resolved.get("sources") and len(body_origins) == 1:
@@ -660,7 +660,7 @@ class MissionState:
         action = node.action
         try:
             params = self._resolve_params(node, graph)
-        except UnboundMissionArguments as exc:
+        except UnboundMissionArgumentsError as exc:
             return {"success": False, "input_dispatched": False, "retryable": False,
                     "error": f"Unresolved mission arguments: {exc}"}
 

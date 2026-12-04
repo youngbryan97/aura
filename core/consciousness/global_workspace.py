@@ -979,10 +979,10 @@ class GlobalWorkspace:
 
     @staticmethod
     async def _read_inhibition(
-        check: Callable[[str], Awaitable[bool]], source: str, timeout: float
+        check: Callable[[str], Awaitable[bool]], source: str, within_s: float
     ) -> bool:
         loop = asyncio.get_running_loop()
-        expires_at = loop.time() + timeout
+        expires_at = loop.time() + within_s
         async with asyncio.timeout_at(expires_at):
             inhibited = await check(source)
         if loop.time() >= expires_at:

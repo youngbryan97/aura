@@ -127,7 +127,11 @@ def test_check_all_processes_continues_after_status_probe_failure():
 
 
 def test_manager_health_follows_the_sample_for_the_current_process(monkeypatch):
-    from core.runtime.resource_observation import ObservationProvenance, ObservationSource, ProcessObservation
+    from core.runtime.resource_observation import (
+        ObservationProvenance,
+        ObservationSource,
+        ProcessObservation,
+    )
 
     manager = ProcessManager()
     child = ManagedProcess(ProcessConfig(name="name", target=_target, memory_limit=100))

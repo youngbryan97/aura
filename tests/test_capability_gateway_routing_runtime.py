@@ -498,6 +498,7 @@ async def test_clipboard_set_uses_subprocess_gateway(monkeypatch) -> None:
 @pytest.mark.asyncio
 async def test_clipboard_distinguishes_empty_from_read_failure_and_can_undo(monkeypatch):
     from subprocess import CalledProcessError, CompletedProcess
+
     from core.capabilities import clipboard_manager as module
 
     manager = ClipboardManager()

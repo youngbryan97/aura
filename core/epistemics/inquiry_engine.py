@@ -16,7 +16,10 @@ from core.config import config
 from core.epistemics.checked_answer import AnswerEvidence, Reading, checked_answer
 from core.epistemics.what_she_has_verified import her_verified_facts
 from core.runtime.atomic_writer import atomic_write_text
-from core.runtime.background_policy import background_activity_allowed, background_loop_start_allowed
+from core.runtime.background_policy import (
+    background_activity_allowed,
+    background_loop_start_allowed,
+)
 from core.runtime.errors import FallbackClassification, Severity, record_degradation
 from core.runtime.executors import off_the_loop
 from core.runtime.service_access import resolve_orchestrator

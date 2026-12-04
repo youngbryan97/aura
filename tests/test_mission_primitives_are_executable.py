@@ -596,7 +596,7 @@ async def test_mission_notification_needs_the_native_delivery_receipt(monkeypatc
 
 
 def test_independent_result_producers_need_an_explicit_binding():
-    from core.planning.mission_state import UnboundMissionArguments
+    from core.planning.mission_state import UnboundMissionArgumentsError
 
     state = MissionState.__new__(MissionState)
     graph = _graph_with("summarize_sources", {
@@ -609,7 +609,7 @@ def test_independent_result_producers_need_an_explicit_binding():
     node = TaskNode(task_id="build", action="create_pdf", preconditions=["t1", "second-draft"],
                     params={"body": "{{generated_content}}"})
 
-    with pytest.raises(UnboundMissionArguments, match="generated_content"):
+    with pytest.raises(UnboundMissionArgumentsError, match="generated_content"):
         state._resolve_params(node, graph)
     node.params["body"] = "{{second-draft.result.text}}"
     assert state._resolve_params(node, graph) == {
@@ -618,14 +618,14 @@ def test_independent_result_producers_need_an_explicit_binding():
 
 
 def test_references_require_graph_dependency_and_keep_prior_results_immutable():
-    from core.planning.mission_state import UnboundMissionArguments
+    from core.planning.mission_state import UnboundMissionArgumentsError
 
     state = MissionState.__new__(MissionState)
     graph = _graph_with("summarize_sources", {
         "result": {"text": "Report", "sources": [{"title": "Good source", "url": "https://example.org/1"}]},
     })
     node = TaskNode(task_id="build", action="create_pdf", params={"sources": "{{t1.result.sources}}"})
-    with pytest.raises(UnboundMissionArguments, match="t1.result.sources"):
+    with pytest.raises(UnboundMissionArgumentsError, match="t1.result.sources"):
         state._resolve_params(node, graph)
     node.preconditions = ["t1"]
     resolved = state._resolve_params(node, graph)

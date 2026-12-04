@@ -23,11 +23,11 @@ class TestUnifiedRuntimePressure:
     def test_operational_health_reads_ordinary_host_samples(self, monkeypatch):
         from dataclasses import replace
 
+        from core.runtime import service_registry
         from core.runtime.resource_observation import (
             HostResourceObserver,
             SimulatedResourceObserver,
         )
-        from core.runtime import service_registry
 
         monitor = SimpleNamespace(get_status=lambda: {
             "running": True, "alive": True, "sample_fresh": True, "last_lag_s": 0.002,

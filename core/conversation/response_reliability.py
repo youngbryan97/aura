@@ -129,7 +129,11 @@ logger = logging.getLogger("Aura.Conversation.ResponseReliability")
 
 def shared_history_violations(reply_text: str, user_message: str) -> list[str]:
     """Return exact offending sentences against the same turn-bound evidence used in assessment."""
-    from core.conversation.turn_evidence_custody import turn_grounding_evidence, turn_sensory_evidence, turn_transcript
+    from core.conversation.turn_evidence_custody import (
+        turn_grounding_evidence,
+        turn_sensory_evidence,
+        turn_transcript,
+    )
     from core.dialogue.shared_history import fabricated_shared_history
 
     dialogue = turn_transcript() or ()

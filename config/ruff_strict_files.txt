@@ -1371,7 +1371,6 @@ core/senses/sensory_client.py
 core/senses/sensory_registry.py
 core/senses/sensory_worker.py
 core/senses/sight.py
-core/senses/sight_intent.py
 core/senses/soma.py
 core/senses/tts_stream.py
 core/senses/turn_evidence.py

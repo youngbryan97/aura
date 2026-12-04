@@ -812,8 +812,8 @@ async def test_desktop_task_does_not_retry_unsafe_text_entry(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("timeout", [False, True])
-async def test_desktop_task_stops_at_an_unreconciled_effect(monkeypatch, timeout, tmp_path):
+@pytest.mark.parametrize("timed_out", [False, True])
+async def test_desktop_task_stops_at_an_unreconciled_effect(monkeypatch, timed_out, tmp_path):
     from core.container import ServiceContainer
     from core.runtime.receipts import get_receipt_store, reset_receipt_store
 
@@ -822,7 +822,7 @@ async def test_desktop_task_stops_at_an_unreconciled_effect(monkeypatch, timeout
     class FakeCapabilityEngine:
         async def execute(self, skill_name, params, context=None):
             calls.append(params["action"])
-            if timeout:
+            if timed_out:
                 raise TimeoutError("the execution receipt did not return")
             return {
                 "ok": True,

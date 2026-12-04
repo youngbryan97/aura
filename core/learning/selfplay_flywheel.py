@@ -339,7 +339,6 @@ class SelfPlayFlywheel:
             THOUGHT_BACKGROUND_POLICY,
             background_activity_allowed,
         )
-
         from core.runtime.service_access import optional_service
 
         try:

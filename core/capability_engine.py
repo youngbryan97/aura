@@ -155,8 +155,8 @@ from core.skill_management.skill_verification import (  # noqa: E402
 )
 from core.skills.base_skill import (  # noqa: E402
     SKILL_TIMEOUT_CONTEXT_KEY as _SKILL_TIMEOUT_CONTEXT_KEY,
-    BaseSkill,
 )
+from core.skills.base_skill import BaseSkill  # noqa: E402
 from core.skills.catalog_policy import resolve_skill_policy  # noqa: E402
 from core.utils.intent_normalization import normalize_memory_intent_text  # noqa: E402
 

@@ -192,7 +192,12 @@ def test_registered_service_lifecycle_starts_and_stops_local_research(monkeypatc
 
 def test_verified_dispute_supplies_an_exact_local_inquiry(monkeypatch, tmp_path):
     from core.epistemics import inquiry_engine, what_she_has_verified
-    from core.epistemics.what_she_has_verified import CONTRADICTED, SUPPORTED, VerifiedFacts, source_text_digest
+    from core.epistemics.what_she_has_verified import (
+        CONTRADICTED,
+        SUPPORTED,
+        VerifiedFacts,
+        source_text_digest,
+    )
 
     store = VerifiedFacts(tmp_path / "facts.json")
     for module in (inquiry_engine, what_she_has_verified):

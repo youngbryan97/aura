@@ -17,7 +17,10 @@ from typing import Any
 
 from core.governance.action_domain import ActionDomain
 from core.runtime.file_read_gateway import (
-    StableFileIdentity, StableFileReadError, iter_stable_tree_entries, open_stable_readonly_binary,
+    StableFileIdentity,
+    StableFileReadError,
+    iter_stable_tree_entries,
+    open_stable_readonly_binary,
 )
 from core.runtime.skill_contract import ActionExpectation
 
@@ -77,8 +80,12 @@ async def capture_pre_action_state(
     requested = _expanded_path(destination)
     inside = destination_is_directory and (operation == "move" or source_before.get("kind") != "directory")
     expected = requested / source.name if inside else requested
-    return {**source_before, "expected_destination": os.path.abspath(expected)}
+    return {**source_before, "expected_destination": _absolute(expected)}
 
+
+def _absolute(path: Any) -> str:
+    """A path made absolute and normal, as text: string work only, kept out of the coroutines that use it."""
+    return os.path.abspath(path)
 
 async def observe_action_effect(
     domain: ActionDomain,
@@ -278,7 +285,7 @@ async def _observe_file_effect(
             asyncio.to_thread(_expanded_path, actual_destination),
             asyncio.to_thread(_expanded_path, destination_raw),
         )
-        if os.path.abspath(destination) != expected_destination:
+        if _absolute(destination) != expected_destination:
             return {
                 "effect_verified": False,
                 "kind": f"file_{operation}_readback",
