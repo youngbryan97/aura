@@ -17,13 +17,14 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from pathlib import Path
 from typing import Any
+from zipfile import BadZipFile
 
 import numpy as np
 
 from core.brain.llm.model_paths import get_fused_model_root
-from core.runtime.errors import record_degradation
 
 logger = logging.getLogger("Aura.CAA.Readiness")
 
@@ -43,13 +44,9 @@ def _parse_vector_stem(stem: str) -> tuple[str, int]:
 
 
 def _runtime_expected_keys() -> list[str]:
-    try:
-        from core.consciousness.affective_steering import AFFECTIVE_DIMENSIONS
+    from core.consciousness.affective_steering import AFFECTIVE_DIMENSIONS
 
-        return [str(spec["key"]) for spec in AFFECTIVE_DIMENSIONS if spec.get("key")]
-    except (ImportError, AttributeError, RuntimeError, TypeError) as exc:
-        record_degradation("caa_readiness_report", exc)
-        return ["valence_positive", "arousal", "curiosity", "frustration", "energy"]
+    return [str(spec["key"]) for spec in AFFECTIVE_DIMENSIONS if spec.get("key")]
 
 
 def _target_layers_for_active_model(active: dict[str, Any]) -> list[int]:
@@ -61,7 +58,7 @@ def _target_layers_for_active_model(active: dict[str, Any]) -> list[int]:
             raise ValueError("active_model_profile_missing")
         n_layers = int(profile.get("num_hidden_layers") or 0)
     except (ValueError, TypeError) as exc:
-        record_degradation("caa_readiness_report", exc)
+        logger.debug("CAA model geometry unavailable: %s", exc)
         return []
     if n_layers <= 0:
         return []
@@ -92,30 +89,28 @@ def _vector_provenance(npz: Path, dimension: Any, layer: Any) -> dict[str, Any] 
         stat = npz.stat()
         stamp = (stat.st_mtime, stat.st_size)
     except OSError as exc:
-        record_degradation("caa_readiness_report", exc)
+        logger.debug("CAA vector metadata unavailable: %s", exc)
         return None
     cached = _VECTOR_PROVENANCE_CACHE.get(key)
     if cached is not None and cached[0] == stamp:
         return cached[1]
     try:
-        d = np.load(npz, allow_pickle=True)
-        source = str(d["source"]) if "source" in d else "unknown"
-        is_extracted = bool(d["extracted"]) if "extracted" in d else False
-        derived_at = float(d["derived_at"]) if "derived_at" in d else 0.0
-        vector_dim = (
-            int(np.asarray(d["v"] if "v" in d else d[d.files[0]]).reshape(-1).shape[0])
-            if d.files
-            else 0
-        )
-        recorded_model_path = (
-            str(d["model_path"]) if "model_path" in d else str(d["model"]) if "model" in d else None
-        )
-        model_config_sha256 = str(d["model_config_sha256"]) if "model_config_sha256" in d else None
-        model_descriptor_sha256 = (
-            str(d["model_descriptor_sha256"]) if "model_descriptor_sha256" in d else None
-        )
-    except (OSError, ValueError, KeyError) as exc:
-        record_degradation("caa_readiness_report", exc)
+        with np.load(npz, allow_pickle=False) as d:
+            source = str(d["source"]) if "source" in d else "unknown"
+            is_extracted = bool(d["extracted"]) if "extracted" in d else False
+            derived_at = float(d["derived_at"]) if "derived_at" in d else 0.0
+            if not math.isfinite(derived_at):
+                raise ValueError("vector timestamp is not finite")
+            vector_dim = int(np.size(d["v"] if "v" in d else d[d.files[0]])) if d.files else 0
+            recorded_model_path = (
+                str(d["model_path"]) if "model_path" in d else str(d["model"]) if "model" in d else None
+            )
+            model_config_sha256 = str(d["model_config_sha256"]) if "model_config_sha256" in d else None
+            model_descriptor_sha256 = (
+                str(d["model_descriptor_sha256"]) if "model_descriptor_sha256" in d else None
+            )
+    except (OSError, ValueError, KeyError, TypeError, BadZipFile) as exc:
+        logger.debug("CAA vector provenance could not be read: %s", exc)
         return None
     entry = {
         "path": key,
@@ -168,9 +163,10 @@ def scan_vector_files(vectors_dir: Path) -> dict[str, Any]:
         for stale_key in _VECTOR_PROVENANCE_CACHE.keys() - seen:
             _VECTOR_PROVENANCE_CACHE.pop(stale_key, None)
     except OSError as exc:
-        record_degradation("caa_readiness_report", exc)
+        logger.debug("CAA vector directory could not be read: %s", exc)
     return {
         "files": files,
+        "unreadable": files - len(details),
         "extracted": extracted,
         "runtime_derived": runtime_derived,
         "fallback": fallback,
@@ -237,7 +233,6 @@ def _active_model(fused_model_dir: Path) -> dict[str, Any]:
                 "steering_authority": steering if isinstance(steering, dict) else None,
             }
     except (ImportError, OSError, RuntimeError, ValueError, TypeError) as exc:
-        record_degradation("caa_readiness_report", exc)
         return {**unavailable, "identity_error": f"{type(exc).__name__}: {exc}"}
     return unavailable
 
@@ -261,11 +256,7 @@ def _signed_generation_details(active: dict[str, Any]) -> list[dict[str, Any]]:
 
         names = qualified_generation_vector_names(authority, descriptor_sha256=digest)
     except (ImportError, OSError, RuntimeError, TypeError, ValueError) as exc:
-        record_degradation(
-            "caa_readiness_report",
-            exc,
-            action="counted no signed steering vectors for the active cortex",
-        )
+        logger.debug("CAA signed generation could not be verified: %s", exc)
         return []
     entries = []
     for name in names:
@@ -280,6 +271,21 @@ def _signed_generation_details(active: dict[str, Any]) -> list[dict[str, Any]]:
             "derived_at": 0.0,
         })
     return entries
+
+
+def _detachment_is_verified(active: dict[str, Any]) -> bool:
+    from core.brain.llm.model_bound_steering import verify_steering_detachment
+
+    authority = active.get("steering_authority")
+    digest = active.get("descriptor_sha256")
+    if not isinstance(authority, dict) or not isinstance(digest, str):
+        return False
+    try:
+        verify_steering_detachment(authority, descriptor_sha256=digest)
+    except (OSError, RuntimeError, TypeError, ValueError) as exc:
+        logger.debug("CAA detachment could not be verified: %s", exc)
+        return False
+    return True
 
 
 def _matches_active_model(item: dict[str, Any], active: dict[str, Any]) -> bool:
@@ -306,6 +312,8 @@ def verify_readiness(
     steering_authority_status = str(active.get("steering_authority_status") or "unmanaged")
     signed = _signed_generation_details(active)
     signed_generation_unverified = steering_authority_status == "qualified" and not signed
+    detachment_declared = steering_authority_status in {"deferred", "retired"}
+    detachment_verified = detachment_declared and _detachment_is_verified(active)
     # The engine hooks exactly the layers a signed generation carries
     # (steering_geometry._qualified_target_layers); the depth band is only
     # for a cortex with nothing measured.
@@ -334,7 +342,7 @@ def verify_readiness(
     ]
     expected_extracted_active = [
         item for item in expected_extracted
-        if (steering_authority_status != "qualified" or item in signed)
+        if (steering_authority_status == "unmanaged" or item in signed)
         and _matches_active_model(item, active)
     ]
     stale_expected = [
@@ -353,7 +361,7 @@ def verify_readiness(
         if item.get("dimension") not in expected_keys or item.get("layer") not in expected_layers
     ]
 
-    if steering_authority_status in {"deferred", "retired"}:
+    if detachment_verified:
         level = steering_authority_status
         detail = (
             f"steering tissue is intentionally {steering_authority_status} for the exact "
@@ -369,6 +377,9 @@ def verify_readiness(
         readiness_ratio = 0.0
     elif signed_generation_unverified:
         level, detail = "bootstrap", "the signed steering generation could not be verified"
+        readiness_ratio = 0.0
+    elif detachment_declared:
+        level, detail = "bootstrap", "the declared steering detachment could not be verified"
         readiness_ratio = 0.0
     elif total == 0:
         level, detail = "bootstrap", "no steering vectors present"
@@ -411,6 +422,7 @@ def verify_readiness(
         "steering_authority_status": steering_authority_status,
         "steering_authority_kind": str(active.get("steering_authority_kind") or ""),
         "signed_generation_unverified": signed_generation_unverified,
+        "detachment_unverified": detachment_declared and not detachment_verified,
         "active_model": active["path"],
         "active_model_identity_valid": bool(active.get("identity_valid")),
         "active_model_identity_error": str(active.get("identity_error") or ""),
@@ -436,6 +448,8 @@ def steering_advisory(report: dict[str, Any]) -> str:
         return "CAA steering coverage is unverified because the active model identity is unavailable."
     if report.get("signed_generation_unverified"):
         return "CAA steering coverage is unverified because the signed vector generation failed verification."
+    if report.get("detachment_unverified"):
+        return "CAA steering coverage is unverified because the declared detachment failed verification."
     contract = report["runtime_contract"]
     if not contract["expected_total"]:
         return "CAA steering coverage is unverified because the active model has no resolved target layers."

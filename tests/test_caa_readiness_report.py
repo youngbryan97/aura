@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+from pathlib import Path
 
 import numpy as np
 
@@ -77,18 +79,11 @@ def _activate(
     descriptor,
     *,
     fused_at=500.0,
-    steering_status=None,
+    steering_authority=None,
 ):
     migration_contract = None
-    if steering_status is not None:
-        migration_contract = {
-            "components": {
-                "steering": {
-                    "status": steering_status,
-                    "authority_kind": "model_basis_quarantine",
-                }
-            }
-        }
+    if steering_authority is not None:
+        migration_contract = {"components": {"steering": steering_authority}}
     fdir.mkdir(exist_ok=True)
     (fdir / "active.json").write_text(
         json.dumps(
@@ -125,6 +120,14 @@ def test_scan_reads_provenance(tmp_path):
     assert scan["runtime_derived"] == 1
 
 
+def test_legacy_object_arrays_and_unreadable_vectors_do_not_count_as_evidence(tmp_path):
+    np.savez(tmp_path / "valence_positive_layer2.npz", source=np.array("metadata", dtype=object))
+    (tmp_path / "energy_layer3.npz").write_bytes(b"PK\x03\x04")
+    scan = scan_vector_files(tmp_path)
+    assert scan["files"] == scan["unreadable"] == 2
+    assert scan["details"] == []
+
+
 def test_runtime_derived_is_bootstrap_below_capacity_without_exact_identity(tmp_path):
     vdir, fdir = _setup(tmp_path, [("runtime_derived_caa", False)] * 6)
     r = verify_readiness(vectors_dir=vdir, fused_model_dir=fdir)
@@ -143,8 +146,7 @@ def test_unbound_extracted_vectors_are_not_production(tmp_path):
     assert r["active_model_identity_valid"] is False
 
 
-def test_valid_json_with_malformed_pointer_shape_has_no_model_identity(tmp_path, monkeypatch):
-    monkeypatch.setattr("core.consciousness.caa.readiness_report.record_degradation", lambda *_: None)
+def test_valid_json_with_malformed_pointer_shape_has_no_model_identity(tmp_path):
     vdir, fdir = _setup(tmp_path, [])
     (fdir / "active.json").write_text("[]", encoding="utf-8")
 
@@ -189,13 +191,34 @@ def test_no_vectors_is_bootstrap(tmp_path):
     assert r["level"] == "bootstrap"
 
 
-def test_signed_deferral_is_neutral_runtime_disposition(tmp_path):
+def test_signed_deferral_is_neutral_runtime_disposition(tmp_path, monkeypatch):
+    from core.learning.cortex_migration_authority_issuer import (
+        issue_deferred_model_tissue_authority,
+    )
+    from tests.support.cortex_migration_authority import build_signed_migration_authorities
+
     vdir = tmp_path / "vectors"
     fdir = tmp_path / "fused-model"
     active = fdir / "active-model"
     vdir.mkdir()
     descriptor = _model(active, revision="deferred")
-    _activate(fdir, active, descriptor, steering_status="deferred")
+    digest = descriptor["descriptor_sha256"]
+    state = tmp_path / "state"
+    authorities = build_signed_migration_authorities(tmp_path / "fixture", descriptor_sha256=digest, state_root=state)
+    monkeypatch.setenv("AURA_CORTEX_AUTHORITY_KEY_FILE", str(state / "private/cortex-upgrade/migration-authority.key"))
+    source = Path(authorities["expert_adapters"]["evidence"]["migration_inventory"]["path"])
+    inventory = json.loads(source.read_text(encoding="ascii"))
+    family = next(item for item in inventory["families"] if item["family"] == "caa_steering")
+    family.update(outcome="retrain", candidate_runtime_loadable=False)
+    inventory.pop("inventory_sha256")
+    material = json.dumps(inventory, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+    inventory["inventory_sha256"] = hashlib.sha256(material).hexdigest()
+    prepared = tmp_path / "inventory.json"
+    prepared.write_text(json.dumps(inventory), encoding="ascii")
+    authority = issue_deferred_model_tissue_authority(
+        component="steering", inventory_path=prepared, descriptor_sha256=digest, custody_base=tmp_path / "issued",
+    )
+    _activate(fdir, active, descriptor, steering_authority=authority)
 
     report = verify_readiness(vectors_dir=vdir, fused_model_dir=fdir)
 
@@ -204,6 +227,12 @@ def test_signed_deferral_is_neutral_runtime_disposition(tmp_path):
     assert report["serving_authorized"] is False
     assert report["below_design_capacity"] is False
     assert report["steering_capacity_pct"] == 0.0
+
+    _activate(fdir, active, descriptor, steering_authority={"status": "deferred"})
+    unverified = verify_readiness(vectors_dir=vdir, fused_model_dir=fdir)
+    assert unverified["detachment_unverified"] is True
+    assert unverified["below_design_capacity"] is True
+    assert "declared detachment failed verification" in steering_advisory(unverified)
 
 
 def test_extractor_defaults_to_live_runtime_dimensions():

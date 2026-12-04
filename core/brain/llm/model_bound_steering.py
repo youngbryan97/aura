@@ -215,6 +215,13 @@ def materialize_qualified_generation(
     return target
 
 
+def verify_steering_detachment(authority: Mapping[str, Any], *, descriptor_sha256: str) -> None:
+    """Verify the recorded disposition without materializing any steering tissue."""
+    if authority.get("status") not in {"deferred", "retired"}:
+        raise ModelBoundSteeringError("steering_detachment_status_invalid")
+    validate_component_authority(authority, component="steering", descriptor_sha256=descriptor_sha256)
+
+
 def resolve_active_generation(
     *,
     descriptor_sha256: str,
@@ -253,11 +260,7 @@ def resolve_active_generation(
         )
     status = str(authority.get("status") or "")
     if status in {"deferred", "retired"}:
-        validate_component_authority(
-            authority,
-            component="steering",
-            descriptor_sha256=descriptor_sha256,
-        )
+        verify_steering_detachment(authority, descriptor_sha256=descriptor_sha256)
         return SteeringGenerationResolution(
             status,
             reason=f"steering_generation_{status}",
