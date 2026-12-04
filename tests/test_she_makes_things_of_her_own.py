@@ -177,3 +177,50 @@ async def test_optional_work_records_observed_progress_before_affect(ledger, mon
     await carrying_out.carry_out(project, observed, tell=lambda _: None, ledger=ledger)
     await carrying_out.carry_out(project, observed, tell=lambda _: None, ledger=ledger)
     assert emitted == [progress]
+
+
+@pytest.mark.asyncio
+async def test_sandbox_progress_requires_new_checks_to_pass_after_a_restart(ledger):
+    from core.runtime.matched_progress import CheckRun, MatchedProgress
+    from core.understanding.requests_of_her import RequestsOfHer
+
+    project = ledger.asked("Explore different designs", effect="program", conversation="herself")
+    project.experiment = True
+    original = CheckRun("bench", "first", (("renders", False), ("responds", False)))
+    initial_progress = CheckRun("bench", "second", (("renders", True), ("responds", False)))
+    relabeling = CheckRun("bench", "third", initial_progress.outcomes)
+    regression = CheckRun("bench", "fourth", (("renders", False), ("responds", True)))
+    next_progress = CheckRun("bench", "fifth", (("renders", True), ("responds", True)))
+
+    first = await ledger.keep_sandbox_result(project, MatchedProgress(original, initial_progress), stands="partly")
+    assert first.gained == ("renders",)
+    restarted = RequestsOfHer(ledger._where())
+    restored = restarted.get(project.id)
+    assert await restarted.keep_sandbox_result(restored, MatchedProgress(original, relabeling), stands="partly") is None
+    assert await restarted.keep_sandbox_result(restored, MatchedProgress(original, regression), stands="partly") is None
+    later = await restarted.keep_sandbox_result(restored, MatchedProgress(original, next_progress), stands="met")
+    assert later.before == initial_progress
+    assert later.gained == ("responds",)
+    assert later.gain == 0.5
+
+
+@pytest.mark.asyncio
+async def test_an_unwritten_result_does_not_advance_sandbox_progress(ledger, monkeypatch):
+    from core.runtime.matched_progress import CheckRun, MatchedProgress
+
+    project = ledger.asked("Explore an implementation", effect="program", conversation="herself")
+    project.experiment = True
+    progress = MatchedProgress(CheckRun("bench", "first", (("renders", False),)),
+                               CheckRun("bench", "second", (("renders", True),)))
+
+    async def failed_write(_snapshot):
+        raise OSError("disk unavailable")
+
+    with monkeypatch.context() as failing:
+        failing.setattr(ledger, "_write_snapshot", failed_write)
+        with pytest.raises(OSError):
+            await ledger.keep_sandbox_result(project, progress, stands="met")
+
+    assert not project.sandbox_progress_frontier
+    assert "sandbox_progress_receipt" not in project.made
+    assert await ledger.keep_sandbox_result(project, progress, stands="met") == progress

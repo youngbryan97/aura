@@ -21,6 +21,7 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from core.runtime.matched_progress import CheckRun, MatchedProgress
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_async_lock, checked_lock
 
@@ -129,6 +130,7 @@ class Request:
     removed_with: str = ""
     removal_paths: dict[str, list[int]] = field(default_factory=dict)
     installed_copy_left: bool = False
+    sandbox_progress_frontier: dict[str, CheckRun] = field(default_factory=dict)
     now: str = ""
     opened_at: float = 0.0
     changed_at: float = 0.0
@@ -240,6 +242,17 @@ class RequestsOfHer:
                 row["tries"] = [Try(**attempt) for attempt in row.get("tries") or ()]
                 row["asks"] = [Ask(**ask) for ask in row.get("asks") or ()]
                 row["steps"] = [Step(**step) for step in row.get("steps") or ()]
+                frontier = {}
+                stored_frontier = row.get("sandbox_progress_frontier")
+                for run in stored_frontier.values() if isinstance(stored_frontier, dict) else ():
+                    try:
+                        checked = CheckRun(run["environment"], run["candidate"],
+                                           tuple(tuple(outcome) for outcome in run["outcomes"]))
+                    except (TypeError, KeyError, ValueError) as exc:
+                        record_degradation("requests_of_her", exc, action="skipped an invalid sandbox check record")
+                    else:
+                        frontier[checked.environment] = checked
+                row["sandbox_progress_frontier"] = frontier
                 request = Request(**{name: value for name, value in row.items() if name in Request.__dataclass_fields__})
                 request.conversation = line_of(request.conversation)
                 if request.stands == WORKING:
@@ -295,6 +308,48 @@ class RequestsOfHer:
             with self._lock:
                 request.retained_at = revision.retained_at
                 request.removal_paths = revision.removal_paths
+
+    async def keep_sandbox_result(
+        self, request: Request, progress: MatchedProgress, *, stands: str,
+    ) -> MatchedProgress | None:
+        """Publish a result and advance its verified progress frontier together."""
+        async with self._writing:
+            with self._lock:
+                self._load()
+                if self._held.get(request.id) is not request:
+                    raise ValueError("sandbox progress requires the current ledger record")
+                frontier = dict(request.sandbox_progress_frontier)
+                made = dict(request.made)
+                admitted = None
+                if (request.conversation == HERSELF and request.experiment and not request.retained_at
+                        and not request.removed_at and progress.gained and not progress.lost):
+                    previous = frontier.get(progress.after.environment)
+                    if previous is None:
+                        # The old ledger retained the receipt alone. A replay
+                        # supplies the run needed to recover its frontier.
+                        frontier[progress.after.environment] = progress.after
+                        if made.get("sandbox_progress_receipt") != progress.receipt:
+                            admitted = progress
+                    elif previous.candidate != progress.after.candidate:
+                        try:
+                            comparison = MatchedProgress(previous, progress.after)
+                        except ValueError as exc:
+                            record_degradation("requests_of_her", exc, action="kept the result without comparing different checks")
+                        else:
+                            if comparison.gained and not comparison.lost:
+                                frontier[progress.after.environment] = progress.after
+                                admitted = comparison
+                    if admitted is not None:
+                        made["sandbox_progress_receipt"] = admitted.receipt
+                request.stands, request.now, request.changed_at = stands, "", time.time()
+                revision = replace(request, sandbox_progress_frontier=frontier, made=made)
+                kept = self._snapshot(replacing=revision)
+            await self._write_snapshot(kept)
+            with self._lock:
+                request.sandbox_progress_frontier = revision.sandbox_progress_frontier
+                if admitted is not None:
+                    request.made["sandbox_progress_receipt"] = admitted.receipt
+            return admitted
 
     def _unused_id(self) -> str:
         while (request_id := secrets.token_hex(4)) in self._held or request_id in self._reserved_ids:

@@ -184,20 +184,14 @@ async def carry_out(request: Request, carrier: Carrier, *, tell: Tell, ledger: R
         stands = stands_by(request.parts)
         logger.info("Request %s (%s): %s; %d of %d parts are so.%s", request.id, request.effect, stands,
                     len(request.parts) - len(missing), len(request.parts), f" {came.came_to}" if came.came_to else "")
-        progress = came.sandbox_progress
-        if progress is not None and (
-            request.conversation != HERSELF or not request.experiment or request.retained_at
-            or request.made.get("sandbox_progress_receipt") == progress.receipt
-        ):
-            progress = None
-        if progress is not None:
-            request.made["sandbox_progress_receipt"] = progress.receipt
-
         gained = missing_before is None or len(missing) < missing_before
         terminal = not missing or not came.again or not gained
-        await ledger.changed(request, stands=stands, now="")
-        if progress is not None:
-            await _appraise_sandbox_progress(request.id, progress)
+        if came.sandbox_progress is None:
+            await ledger.changed(request, stands=stands, now="")
+        else:
+            progress = await ledger.keep_sandbox_result(request, came.sandbox_progress, stands=stands)
+            if progress is not None:
+                await _appraise_sandbox_progress(request.id, progress)
         if terminal:
             return request
         missing_before = len(missing)
