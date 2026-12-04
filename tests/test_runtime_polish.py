@@ -799,7 +799,7 @@ def test_desktop_shell_does_not_treat_socket_liveness_as_runtime_health():
     assert "function conversationPayloadReady" in aura_js
     assert "function conversationPayloadBusy" in aura_js
     assert "payload.conversation_busy === true" in aura_js
-    assert "payload.conversation_ready === true\n        && lane.conversation_ready === true\n        && laneState === 'ready'" in aura_js
+    assert "declaredConversationReadiness(payload) === true\n        && lane.conversation_ready === true\n        && laneState === 'ready'" in aura_js
     assert "blockers.concat('conversation_ready')" in aura_js
     assert "blockers.filter(blocker => !blockerIsConversationReadiness(blocker))" in aura_js
     assert "const normalized = conversationReady || conversationBusy\n        ? blockers.filter(blocker => !blockerIsConversationReadiness(blocker))" in aura_js
