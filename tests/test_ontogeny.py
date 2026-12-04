@@ -370,6 +370,33 @@ class TestOntogeneticState:
         assert np.allclose(restored.h, state.h)
         assert restored.steps == state.steps
 
+    def test_feature_baseline_survives_restart_without_counting_missing_samples(self, sandbox: Path):
+        from core.ontogeny.lifetime import LIFETIME_SCHEMA
+
+        schema = LIFETIME_SCHEMA
+        path = sandbox / "state.npz"
+        state = OntogeneticState(input_width=schema.width, units=16, path=path)
+        assert state.observe(schema.vector({"affect_valence": -0.2})).feature_comparisons == ()
+        state.observe(schema.vector({"affect_valence": 0.4, "affect_arousal": 0.5}))
+        state.observe(schema.vector({"workspace": 0.5}))
+        assert state.save()
+
+        restored = OntogeneticState(input_width=schema.width, units=16, path=path)
+        assert restored.load()
+        after = restored.observe(schema.vector({"affect_valence": 0.8, "affect_arousal": 0.7}))
+        valence, arousal = after.feature_comparisons
+        assert valence.name == "affect_valence"
+        assert valence.earlier_samples == 2
+        assert valence.earlier_mean == pytest.approx(0.1)
+        assert valence.observed == pytest.approx(0.8)
+        assert arousal.earlier_samples == 1
+        assert arousal.earlier_standard_deviation is None
+
+        # Equal-width schemas are distinct measurement contracts.
+        changed = FeatureSchema(schema.control_point, schema.names, version=schema.version + 1)
+        fresh = restored.observe(changed.vector({"affect_valence": 0.4}))
+        assert not fresh.feature_comparisons
+
     def test_shape_mismatch_is_refused_not_coerced(self, sandbox: Path):
         path = sandbox / "state.npz"
         OntogeneticState(input_width=6, units=16, seed=7, path=path).save()

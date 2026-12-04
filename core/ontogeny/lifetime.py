@@ -21,7 +21,7 @@ site and gated the way every other ontogenetic authority is gated.
 from __future__ import annotations
 
 import logging
-import threading
+import time
 from collections.abc import Mapping
 from typing import Any
 
@@ -118,6 +118,28 @@ def last_reading() -> Any:
     """The most recent step, or None if the state has not advanced yet."""
     with _lock:
         return _last
+
+
+def affect_history_grounding(*, now: float | None = None) -> str:
+    """One comparison of observed affect with readings in the same schema."""
+    reading = last_reading()
+    if getattr(reading, "observation_schema", None) != LIFETIME_SCHEMA.schema_id:
+        return ""
+    reference = time.time() if now is None else now
+    age = max(0.0, reference - reading.sampled_at)
+    labels = {"affect_valence": "valence", "affect_arousal": "arousal"}
+    terms = []
+    for component in reading.feature_comparisons:
+        name = labels.get(component.name)
+        if name is None:
+            continue
+        terms.append(
+            f"{name} {component.observed:+.3f}, earlier mean {component.earlier_mean:+.3f} "
+            f"over {component.earlier_samples:,} samples"
+        )
+    if not terms:
+        return ""
+    return f"Functional affect sample {age:.0f}s ago compared with earlier observations: " + "; ".join(terms) + "."
 
 
 def reset_for_test() -> None:

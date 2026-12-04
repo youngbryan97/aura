@@ -27,13 +27,13 @@ def the_machine(monkeypatch):
 
 def test_her_present_moment_has_the_machine_as_measured(the_machine):
     block = present_moment.present_moment_block()
-    assert "- Machine: processor 9.7%, memory 60.0%, thermal pressure 0.25 of 1." in block
+    assert "- Machine (host hardware): processor 9.7%, memory 60.0%, thermal pressure 0.25 of 1." in block
 
 
 def test_a_machine_that_did_not_read_is_left_out(monkeypatch):
     monkeypatch.setattr("core.world_state.get_world_state", lambda: SimpleNamespace(
         _telemetry_measured=False, update=lambda: None))
-    assert "Machine:" not in present_moment.present_moment_block()
+    assert "Machine (host hardware):" not in present_moment.present_moment_block()
 
 
 @pytest.mark.parametrize("asked", [

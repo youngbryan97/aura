@@ -276,10 +276,6 @@ class OntogenyCore(_KeepsItsHeadsOnDisk, AuthorityObservationMixin):
             seed=self._seed,
         )
         self._last_reading: StateReading | None = None
-        #: Running moments for `advance`, kept apart from any control point's
-        #: so that stepping the lifetime state cannot shift a decision's
-        #: standardisation underneath it.
-        self._advance_moments: RunningMoments | None = None
         self._last_train = 0.0
         self._last_checkpoint = time.time()
         self._episodes_seen = 0
@@ -611,12 +607,7 @@ class OntogenyCore(_KeepsItsHeadsOnDisk, AuthorityObservationMixin):
         decision wherever that decision is made.
         """
         state = self._state_for(schema)
-        moments = self._advance_moments
-        if moments is None or len(moments.count) != len(schema.names):
-            moments = RunningMoments(len(schema.names))
-            self._advance_moments = moments
-        vector = schema.vector(features)
-        reading = state.step(design_row(vector, moments, update=True))
+        reading = state.observe(schema.vector(features))
         self._last_reading = reading
         return reading
 

@@ -345,7 +345,11 @@ def _build_self_condition_evidence(
             re.IGNORECASE,
         )
     )
+    from core.brain.present_moment import affect_history_grounding
+
     prompt_block = projection.to_language_grounding()
+    if affect_history := affect_history_grounding():
+        prompt_block += f" {affect_history}"
     if comparison is not None:
         prompt_block += (
             " Measured same-session comparison: "

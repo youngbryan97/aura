@@ -42,12 +42,13 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
+from core.ontogeny.features import FeatureVector, RunningMoments, design_row
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import LockRank, checked_lock
 from core.runtime.state_ownership import state_root
@@ -79,6 +80,15 @@ DEFAULT_DENSITY = 0.1
 DEFAULT_SEED = 20260725
 
 
+@dataclass(frozen=True, slots=True)
+class FeatureComparison:
+    name: str
+    observed: float
+    earlier_samples: int
+    earlier_mean: float
+    earlier_standard_deviation: float | None
+
+
 @dataclass(frozen=True)
 class StateReading:
     """One step of the reservoir, with the signals it makes available now."""
@@ -98,6 +108,9 @@ class StateReading:
     relative_displacement: float = 0.5
     steps: int = 0
     era: int = 0
+    observation_schema: str = ""
+    sampled_at: float = 0.0
+    feature_comparisons: tuple[FeatureComparison, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -152,6 +165,8 @@ class OntogeneticState:
         #: saw is not a relative reading.
         self._displacement_mean: float = 0.0
         self._displacement_seen: float = 0.0
+        self._observation_schema = ""
+        self._observation_moments: RunningMoments | None = None
 
     # ── the step ─────────────────────────────────────────────────────────
 
@@ -179,6 +194,60 @@ class OntogeneticState:
                 steps=self.steps,
                 era=self.era,
             )
+
+    def observe(self, vector: FeatureVector) -> StateReading:
+        """Compare observed channels to their own prior readings and advance."""
+        with self._lock:
+            moments = self._observation_moments
+            if (
+                self._observation_schema != vector.schema_id
+                or moments is None
+                or len(moments.count) != len(vector.names)
+            ):
+                self._observation_schema = vector.schema_id
+                moments = self._observation_moments = RunningMoments(len(vector.names))
+            comparisons = tuple(
+                FeatureComparison(
+                    name=name,
+                    observed=float(vector.values[index]),
+                    earlier_samples=int(moments.count[index]),
+                    earlier_mean=float(moments.mean[index]),
+                    earlier_standard_deviation=(
+                        float(np.sqrt(max(0.0, moments.m2[index] / (moments.count[index] - 1.0))))
+                        if moments.count[index] > 1 else None
+                    ),
+                )
+                for index, name in enumerate(vector.names)
+                if vector.present[index] and moments.count[index] > 0
+            )
+            reading = self.step(design_row(vector, moments, update=True))
+            return replace(
+                reading,
+                observation_schema=vector.schema_id,
+                sampled_at=time.time(),
+                feature_comparisons=comparisons,
+            )
+
+    @staticmethod
+    def _load_observation_moments(data: Any) -> tuple[str, RunningMoments | None]:
+        if "observation_schema" not in data:
+            return "", None
+        schema = data["observation_schema"].item()
+        values = np.asarray(data["observation_moments"], dtype=np.float64)
+        if (
+            not isinstance(schema, str)
+            or not schema
+            or values.ndim != 2
+            or values.shape[0] != 3
+            or not np.isfinite(values).all()
+        ):
+            raise ValueError("invalid historical feature observations")
+        count, mean, squared_error = values
+        if np.any(count < 0) or not np.equal(count, np.floor(count)).all() or np.any(squared_error < 0):
+            raise ValueError("invalid historical feature counts or dispersion")
+        moments = RunningMoments(len(count))
+        moments.count, moments.mean, moments.m2 = count, mean, squared_error
+        return schema, moments
 
     def _relative_displacement(self, displacement: float, *, learn: bool) -> float:
         """This step's movement against how much this reservoir usually moves.
@@ -258,8 +327,16 @@ class OntogeneticState:
 
             buffer = io.BytesIO()
             with self._lock:
+                moments = self._observation_moments
+                observations = {}
+                if moments is not None:
+                    observations = {
+                        "observation_schema": np.asarray(self._observation_schema),
+                        "observation_moments": np.stack((moments.count, moments.mean, moments.m2)),
+                    }
                 np.savez_compressed(
                     buffer,
+                    **observations,
                     h=self.h,
                     centre=self._centre,
                     scatter=self._scatter,
@@ -300,6 +377,14 @@ class OntogeneticState:
                         int(config[0]), int(config[1]), self.input_width, self.units,
                     )
                     return False
+                try:
+                    observation_schema, observation_moments = self._load_observation_moments(data)
+                except (KeyError, ValueError, TypeError) as exc:
+                    record_degradation(
+                        "ontogeny_state", exc, severity="warning",
+                        action="restored the reservoir without malformed historical feature observations",
+                    )
+                    observation_schema, observation_moments = "", None
                 with self._lock:
                     self.h = np.asarray(data["h"], dtype=np.float64)
                     self._centre = np.asarray(data["centre"], dtype=np.float64)
@@ -308,6 +393,8 @@ class OntogeneticState:
                     self.steps = int(data["steps"][0])
                     self.era = int(data["era"][0])
                     self._born_at = float(data["born_at"][0])
+                    self._observation_schema = observation_schema
+                    self._observation_moments = observation_moments
             return True
         except (OSError, ValueError, KeyError, TypeError) as exc:
             record_degradation(
@@ -414,6 +501,7 @@ __all__ = [
     "DEFAULT_SPECTRAL_RADIUS",
     "DEFAULT_UNITS",
     "STATE_SCHEMA",
+    "FeatureComparison",
     "OntogeneticState",
     "StateReading",
     "get_state",

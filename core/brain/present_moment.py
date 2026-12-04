@@ -26,9 +26,11 @@ what remains genuinely outside her senses.
 """
 from __future__ import annotations
 
+import math
 import time
 from datetime import datetime
 
+from core.ontogeny.lifetime import affect_history_grounding
 from core.runtime.errors import record_degradation
 
 _RECOVERABLE = (RuntimeError, AttributeError, TypeError, ValueError, OSError, ImportError)
@@ -209,17 +211,21 @@ def _machine_line() -> str:
         record_degradation("present_moment", exc, severity="info", action="left the machine's load out of this turn")
         return ""
     load, thermal = readings.get("host_load"), readings.get("host_thermal")
-    if load is None or not load.present:
-        return ""
-    values = dict(load.value or {})
-    line = (f"- Machine: processor {values.get('processor_percent', 0.0):.1f}%, memory "
-            f"{values.get('memory_percent', 0.0):.1f}%")
+    parts = []
+    if load is not None and load.present:
+        values = dict(load.value or {})
+        for name, key in (("processor", "processor_percent"), ("memory", "memory_percent")):
+            value = values.get(key)
+            if type(value) in (int, float) and math.isfinite(value):
+                parts.append(f"{name} {value:.1f}%")
     if thermal is not None and thermal.present:
-        line += f", thermal pressure {float(thermal.value):.2f} of 1"
-    return line + "."
+        pressure = thermal.value
+        if type(pressure) in (int, float) and math.isfinite(pressure):
+            parts.append(f"thermal pressure {pressure:.2f} of 1")
+    return f"- Machine (host hardware): {', '.join(parts)}." if parts else ""
 
 
-__all__ = ["PRESENT_MOMENT_HEADER", "present_moment_block"]
+__all__ = ["PRESENT_MOMENT_HEADER", "affect_history_grounding", "present_moment_block"]
 
 
 #: The tail of her retained web reading last parsed, keyed by the file's size and modification time.

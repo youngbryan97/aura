@@ -107,6 +107,10 @@ def the_turns_evidence(*, heard: bool = False, also: Sequence[str] = ()) -> str:
         present = (present + "\n" if present else "") + (
             f"- Still starting: the conversation lane reads '{waking}', not yet serving; this turn reaches no memory "
             "search or tools.")
+        from core.brain.present_moment import affect_history_grounding
+
+        if affect_history := affect_history_grounding():
+            present += f"\n- {affect_history}"
     if heard:
         from core.senses.turn_evidence import (
             build_microphone_turn_evidence,
