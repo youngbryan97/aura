@@ -81,3 +81,15 @@ def test_the_fallback_transcript_is_cut_at_an_exchange(judge) -> None:
     ]
     assert "1 not here" in reached_history.note
     assert "say you would" not in reached_history.note, "how much is here is a reading, not a direction"
+
+
+def test_word_overlap_without_measured_alignment_cannot_select_undated_history(monkeypatch):
+    from types import SimpleNamespace
+
+    from core.cognition import evidence_relevance
+
+    monkeypatch.setattr(evidence_relevance, "assess_evidence_alignments",
+                        lambda request, latest: [SimpleNamespace(relevant=True, measured=False) for _ in latest])
+    reach = measure_reach(CONVERSATION, request="How do you feel about the test now?")
+    assert reach.kept == (len(CONVERSATION) - 1,)
+    assert "relevance was unavailable" in reach.reason

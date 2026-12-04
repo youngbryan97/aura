@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -228,13 +228,29 @@ def reached_exchange_messages(
     # How much of the conversation is here, as a reading: what to say about the rest is hers (F06; its sentence
     # telling her to "say you would need to look it up" went on 16 November 2026).
     note = (
-        f"[CONVERSATION HELD: {len(pairs)} completed exchanges; {reach.retained} below, the most recent and the "
-        f"earlier ones this request bears on; {reach.dropped} not here.]"
+        f"[CONVERSATION HELD: {len(pairs)} completed exchanges; {reach.retained} below; {reach.dropped} not here.]"
     )
     return ReachedHistory(
         messages=_as_messages([pairs[index] for index in reach.kept], with_timing=True),
         note=note,
         reach=reach,
+    )
+
+
+def reached_history_for_turn(
+    context: Mapping[str, Any],
+    *,
+    budget_chars: int = 0,
+    max_pairs: int | None = None,
+    on_unattested: Callable[[Any], None] | None = None,
+) -> ReachedHistory:
+    """Use the same attested history policy across user-facing reply paths."""
+    return reached_exchange_messages(
+        context.get("recent_completed_exchanges"),
+        budget_chars=budget_chars,
+        request="" if context.get("her_own_turn") else str(context.get("visible_user_message") or ""),
+        max_pairs=max_pairs,
+        on_unattested=on_unattested,
     )
 
 
@@ -273,5 +289,6 @@ __all__ = [
     "delivered_exchange_messages",
     "messages_the_request_reaches",
     "reached_exchange_messages",
+    "reached_history_for_turn",
     "retained_exchange_timing",
 ]

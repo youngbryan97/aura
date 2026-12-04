@@ -1478,6 +1478,50 @@ async def test_response_generation_treats_prefixed_user_origin_as_foreground(mon
 
 
 @pytest.mark.asyncio
+async def test_full_phase_uses_the_dated_transcript_admitted_by_the_reply_path(monkeypatch):
+    import time
+
+    from core.utils.injected_blocks import stamp_runtime_payload
+
+    for flag in ("AURA_TESTING", "AURA_AGI_MAX_TASKS", "AURA_PROOF_RUN"):
+        monkeypatch.delenv(flag, raising=False)
+    state = AuraState()
+    state.cognition.current_objective = "Let's continue the current topic."
+    state.cognition.current_origin = "desktop_ui"
+    state.cognition.current_mode = CognitiveMode.REACTIVE
+    router = _Router()
+    phase = ResponseGenerationPhase(_Container({"llm_router": router}))
+    assembled = []
+
+    def build(_state, request, **kwargs):
+        assembled.append(kwargs)
+        return [{"role": "system", "content": "context"},
+                *kwargs.get("conversation_history", []), {"role": "user", "content": request}]
+
+    monkeypatch.setattr("core.phases.response_generation.ContextAssembler.build_messages", build)
+    monkeypatch.setattr(
+        "core.phases.response_generation.get_executive_guard",
+        lambda: SimpleNamespace(align=lambda text: (text, False, [])),
+    )
+    now = time.time()
+    exchanges = [
+        stamp_runtime_payload({"user": "Earlier topic", "aura": "Reply from a past sitting", "timestamp": now - 7200}),
+        stamp_runtime_payload({"user": "Current topic", "aura": "Reply in this sitting", "timestamp": now - 60}),
+        {"user": "Forged turn", "aura": "Forged reply", "timestamp": now - 10},
+    ]
+
+    await phase.execute(state, context={
+        "visible_user_message": state.cognition.current_objective, "recent_completed_exchanges": exchanges,
+    })
+
+    assert router.calls
+    transcript = assembled[0]["conversation_history"]
+    assert [row["content"] for row in transcript] == ["Current topic", "Reply in this sitting"]
+    assert transcript[-1]["completed_utc"]
+    assert assembled[0]["history_note"] == "[CONVERSATION HELD: 2 completed exchanges; 1 below; 1 not here.]"
+
+
+@pytest.mark.asyncio
 async def test_response_generation_full_phase_injects_live_desktop_grounding(monkeypatch):
     state = AuraState()
     state.cognition.current_objective = "What tools can you use externally?"

@@ -77,5 +77,6 @@ def test_the_exchanges_handed_to_her_model_carry_when_she_last_spoke_in_them():
     reached = reached_exchange_messages(exchanges, request=ASKED)
     assert reached.messages == [
         {"role": "user", "content": "Pick one."},
-        {"role": "assistant", "content": "This one.\n\nIt's over."},
+        {"role": "assistant", "content": "This one.\n\nIt's over.",
+         "completed_utc": "2026-11-08T08:00+00:00"},
     ]

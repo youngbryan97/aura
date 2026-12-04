@@ -72,6 +72,7 @@ import time
 from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass
+from threading import Lock
 from typing import Any
 
 __all__ = [
@@ -138,11 +139,12 @@ def _exchanges_it_bears_on(exchanges: Sequence[Any], request: str) -> tuple[list
 
     earlier = exchanges[:-1]
     verdicts = assess_evidence_alignments(request, [_exchange_text(entry) for entry in earlier])
-    bearing = [index for index, verdict in enumerate(verdicts) if verdict.relevant]
-    how = "by meaning" if verdicts and all(verdict.measured for verdict in verdicts) else "by shared words"
+    bearing = [index for index, verdict in enumerate(verdicts) if verdict.measured and verdict.relevant]
+    if not all(verdict.measured for verdict in verdicts):
+        return bearing, f"{len(bearing)} measured match(es); some earlier exchange relevance was unavailable"
     if not bearing:
-        return [], f"no earlier exchange bears on this request ({how})"
-    return bearing, f"{len(bearing)} earlier exchange(s) bear on this request ({how}), the oldest {len(earlier) - min(bearing)} back"
+        return [], "no earlier exchange bears on this request (by meaning)"
+    return bearing, f"{len(bearing)} earlier exchange(s) bear on this request (by meaning), the oldest {len(earlier) - min(bearing)} back"
 
 
 def _from_earlier_sittings(exchanges: Sequence[Any], now: float | None) -> int:
@@ -181,6 +183,7 @@ READ_AS_IT_GOES_CHARS, LEFT_WHEN_LET_GO_CHARS = 28_000, 14_000
 
 #: Where the conversation that is read began, for the sittings read lately: each the exchange it began with.
 _BEGAN_WITH: deque[int] = deque(maxlen=64)
+_BEGAN_LOCK = Lock()
 
 
 def _read_as_it_goes(exchanges: Sequence[Any], sitting: range, sizes: Sequence[int]) -> range:
@@ -193,12 +196,13 @@ def _read_as_it_goes(exchanges: Sequence[Any], sitting: range, sizes: Sequence[i
     for index in reversed(sitting):
         since += sizes[index]
         began[index] = since
-    for index in sitting:
-        if marks[index] in _BEGAN_WITH and began[index] <= READ_AS_IT_GOES_CHARS:
-            return range(index, sitting.stop)
-    first = next((index for index in sitting if began[index] <= LEFT_WHEN_LET_GO_CHARS), sitting.stop - 1)
-    _BEGAN_WITH.append(marks[first])
-    return range(first, sitting.stop)
+    with _BEGAN_LOCK:
+        for index in sitting:
+            if marks[index] in _BEGAN_WITH and began[index] <= READ_AS_IT_GOES_CHARS:
+                return range(index, sitting.stop)
+        first = next((index for index in sitting if began[index] <= LEFT_WHEN_LET_GO_CHARS), sitting.stop - 1)
+        _BEGAN_WITH.append(marks[first])
+        return range(first, sitting.stop)
 
 
 def _this_sitting(exchanges: Sequence[Any], now: float | None) -> range | None:
@@ -263,14 +267,14 @@ def measure_reach(
         )
     kept = tuple(range(boundary, count))
     if str(request or "").strip() and count > 1:
-        bearing, said = _exchanges_it_bears_on(exchanges, str(request))
         begins = _from_earlier_sittings(exchanges, now)
-        earlier = [index for index in bearing if index < begins]
-        if earlier:
-            bearing = [index for index in bearing if index >= begins]
-            said += f"; {len(earlier)} of them from sittings before this one, which reach her as memory"
-        reasons.append(said)
-        kept = tuple(index for index in kept if index in bearing or index == count - 1)
+        if begins == count:
+            kept = (count - 1,)
+            reasons.append("the previous sitting ended; retained the last completed exchange")
+        else:
+            bearing, said = _exchanges_it_bears_on(exchanges, str(request))
+            reasons.append(said)
+            kept = tuple(index for index in kept if (index >= begins and index in bearing) or index == count - 1)
         boundary = kept[0]
 
     return HistoryReach(

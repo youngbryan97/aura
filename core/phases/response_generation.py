@@ -1570,13 +1570,10 @@ class ResponseGenerationPhase(_RunsTheGenerationSteps, _RunsTheRequiredSearch, B
                     and not is_test_run
                     and "recent_completed_exchanges" in runtime_context
                 ):
-                    from core.conversation.delivered_history import (
-                        delivered_exchange_messages,
-                    )
+                    from core.conversation.delivered_history import reached_history_for_turn
 
-                    delivered_history = delivered_exchange_messages(
-                        runtime_context.get("recent_completed_exchanges"),
-                    )
+                    reached = await asyncio.to_thread(reached_history_for_turn, runtime_context)
+                    delivered_history, delivered_note = reached.messages, reached.note
                 messages = _assemble(delivered_history, delivered_note)
             contract = await asyncio.to_thread(
                 build_response_contract, state,
