@@ -26,6 +26,7 @@ from types import MappingProxyType
 from typing import Mapping
 
 from core.interiority.evidence import Reading, absent
+from core.runtime.matched_progress import MatchedProgress
 
 
 class EventKind(StrEnum):
@@ -111,10 +112,13 @@ class InteriorEvent:
     at: float = field(default_factory=lambda: time.time())
     event_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     goal_opportunity: GoalOpportunity | None = None
+    sandbox_progress: MatchedProgress | None = None
 
     def __post_init__(self) -> None:
         if self.goal_opportunity is not None and self.kind is not EventKind.GOAL:
             raise ValueError("a goal opportunity belongs to a goal event")
+        if self.sandbox_progress is not None and (self.kind is not EventKind.OWN_ACTION or not self.object):
+            raise ValueError("sandbox progress must belong to an identified optional activity")
         unknown = set(self.observations) - set(CHANNELS)
         if unknown:
             raise ValueError(
@@ -150,6 +154,12 @@ class InteriorEvent:
                 "prerequisite": opportunity.prerequisite,
                 "execution_receipt": opportunity.execution_receipt,
                 "newly_feasible": opportunity.opened,
+            }
+        if self.sandbox_progress is not None:
+            progress = self.sandbox_progress
+            record["sandbox_progress"] = {
+                "receipt": progress.receipt, "gained": len(progress.gained),
+                "lost": len(progress.lost), "checks": len(progress.after.outcomes),
             }
         return record
 

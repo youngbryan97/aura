@@ -252,6 +252,8 @@ class AppraisalEngine:
     def _urgency(self, event: InteriorEvent) -> Reading:
         deadline = self._ledger.nearest_deadline(event.object)
         if deadline is None:
+            if event.sandbox_progress is not None:
+                return measured(0.0, source="sandbox:no-outstanding-deadline")
             return absent(source="ledger:no-deadline")
         remaining = max(0.0, deadline - event.at)
         # Urgency rises hyperbolically as the deadline approaches; one hour

@@ -305,7 +305,8 @@ async def _as_it_came_out(request: Request, made: Any) -> CameTo:
         where.update(places)
     holds = sum(1 for part in parts if part.stands == "met")
     # Where it is as far as it goes as it is made, trying again would go round again (core/making/maker.py, _as_far_as_it_goes).
-    return CameTo(how="designed, tested, written, tried and mended", parts=parts, made=where, again=not getattr(made, "at_its_end", False),
+    return CameTo(how="designed, tested, written, tried and mended", parts=parts, made=where,
+                  sandbox_progress=getattr(made, "progress", None), again=not getattr(made, "at_its_end", False),
                   came_to=f"{made.design.name}: {made.design.about} {holds} of {len(parts)} things asked or expected of it are so, "
                           f"in {made.seconds / 60:.0f} minutes." + (" It is as far as it goes as it is made." if getattr(made, "at_its_end", False) else ""))
 

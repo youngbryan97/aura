@@ -20,6 +20,8 @@ from typing import Any
 
 from core.runtime import work_somebody_asked_for
 from core.runtime.errors import record_degradation
+from core.runtime.foreground_guard import foreground_activity_reason
+from core.runtime.matched_progress import MatchedProgress
 from core.runtime.shutdown_coordinator import is_shutdown_requested
 from core.runtime.wall_clock import monotonic_time
 from core.understanding.her_model_between_turns import nobody_waiting
@@ -64,6 +66,7 @@ class CameTo:
     again: bool = True
     #: Whether what its parts are can be somebody's words, which are kept with the request and told to nobody else.
     private: bool = False
+    sandbox_progress: MatchedProgress | None = None
 
 
 Tell = Callable[[str], Any]
@@ -181,16 +184,53 @@ async def carry_out(request: Request, carrier: Carrier, *, tell: Tell, ledger: R
         stands = stands_by(request.parts)
         logger.info("Request %s (%s): %s; %d of %d parts are so.%s", request.id, request.effect, stands,
                     len(request.parts) - len(missing), len(request.parts), f" {came.came_to}" if came.came_to else "")
+        progress = came.sandbox_progress
+        if progress is not None and (
+            request.conversation != HERSELF or not request.experiment or request.retained_at
+            or request.made.get("sandbox_progress_receipt") == progress.receipt
+        ):
+            progress = None
+        if progress is not None:
+            request.made["sandbox_progress_receipt"] = progress.receipt
+
         gained = missing_before is None or len(missing) < missing_before
-        if not missing or not came.again or not gained:
-            await ledger.changed(request, stands=stands, now="")
+        terminal = not missing or not came.again or not gained
+        await ledger.changed(request, stands=stands, now="")
+        if progress is not None:
+            await _appraise_sandbox_progress(request.id, progress)
+        if terminal:
             return request
         missing_before = len(missing)
-        await ledger.changed(request, stands=stands, now="")
         tell("Trying again for what is missing." if came.private
              else f"Trying again for what is missing: {'; '.join(part.what for part in missing[:6])}.")
 
     return request
+
+
+async def _appraise_sandbox_progress(project: str, progress: MatchedProgress) -> None:
+    if progress.gain <= 0 or progress.lost or foreground_activity_reason():
+        return
+    try:
+        from core.interiority.event import EventKind, InteriorEvent
+        from core.interiority.service import get_interiority
+
+        def appraise():
+            if foreground_activity_reason():
+                return None
+            service = get_interiority()
+            state = service.tick(InteriorEvent(
+                EventKind.OWN_ACTION, object=project, source="sandbox_trial",
+                event_id=progress.receipt, sandbox_progress=progress,
+            ))
+            return service, state
+
+        appraisal = await asyncio.to_thread(appraise)
+        if appraisal is not None and not foreground_activity_reason():
+            service, state = appraisal
+            if not service.apply_soon(state):
+                raise RuntimeError("sandbox progress did not enter the affect queue")
+    except (ImportError, OSError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
+        record_degradation("carrying_out.sandbox_progress", exc, action="kept the work without an affect update")
 
 
 #: How often, and how long each time, her model is waited for where it is away, in seconds.
@@ -262,8 +302,6 @@ async def _bench_kept() -> None:
     try:
         await asyncio.to_thread(get_workbench().keep)
     except (OSError, RuntimeError, TypeError, ValueError) as exc:
-        from core.runtime.errors import record_degradation
-
         record_degradation("carrying_out", exc, severity="info", action="what happened in a work was not written down")
 
 

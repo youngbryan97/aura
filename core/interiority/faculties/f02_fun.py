@@ -1,31 +1,14 @@
-"""Item 2 — the ability to have fun.
+"""Reward observed progress in voluntary, isolated exploration.
 
-Fun is not positive affect. It is the signature of a distinct system
-with entry conditions Burghardt's five criteria name precisely: the
-behaviour is incompletely functional in its context, voluntary and
-rewarding in itself, structurally different from the serious version,
-repeated without becoming stereotyped, and initiated only in a relaxed
-field — no hunger, no threat, no deadline.
-
-The reward is learning progress, not novelty. Schmidhuber's formulation
-is the first derivative of compression: what pays is the *rate* at which
-the model is improving, which is why fun requires a task that is neither
-mastered (progress has gone to zero) nor impossible (progress never
-starts). Boredom and frustration are the two failure modes on either
-side of it, and they fall out of the same number rather than needing
-their own.
-
-The relaxed field is a hard gate here, not a weight. Play is a
-high-variance exploration policy and it is only admissible when errors
-are cheap, so the gate holds while something is committed, failing or
-waiting — not because play would be unseemly but because the policy is
-inadmissible there. Play that runs while somebody is waiting is a bug,
-not a personality.
+Oudeyer, Kaplan and Hafner (2007, doi:10.1109/TEVC.2006.890271) use
+improvement in observed performance as an intrinsic signal. Here a fixed
+sandbox trial can establish local improvement within its own checks.
 """
 
 from __future__ import annotations
 
-from core.interiority.effects import AffectDelta, BudgetDelta, Effects, GoalDelta
+from core.interiority.effects import AffectDelta, Effects, EmotionImpulse
+from core.interiority.event import EventKind, InteriorEvent
 from core.interiority.faculty import (
     Activation,
     Counterfactual,
@@ -35,44 +18,7 @@ from core.interiority.faculty import (
     NullSpec,
     register,
 )
-from core.interiority.params import ParamKind, declare
-
-_PROGRESS_PEAK = declare(
-    "interiority.f02.progress_peak",
-    0.5,
-    unit="rate",
-    basis=(
-        "Learning progress is a rate in [0, 1] and the intrinsic reward peaks "
-        "where it is largest, which is at the middle of the difficulty range: "
-        "a mastered task yields no progress and an impossible one yields none "
-        "either. The peak is at the midpoint by construction of the measure, "
-        "not by preference."
-    ),
-    kind=ParamKind.DERIVED,
-    sensitivity=(
-        "Moving the peak moves which difficulty counts as fun, which changes "
-        "what Aura chooses to practise."
-    ),
-    owner="core/interiority/faculties/f02_fun.py",
-)
-
-_PROGRESS_WIDTH = declare(
-    "interiority.f02.progress_width",
-    0.28,
-    unit="rate",
-    basis=(
-        "Width of the inverted-U on learning progress. Set so the half-maximum "
-        "points sit at roughly 0.17 and 0.83, which keeps a usefully wide band "
-        "of difficulty enjoyable rather than making fun a knife edge."
-    ),
-    kind=ParamKind.CALIBRATION,
-    sensitivity=(
-        "Narrow and almost nothing is fun; wide and a task with no progress at "
-        "all still reads as play."
-    ),
-    sweep_range=(0.15, 0.45),
-    owner="core/interiority/faculties/f02_fun.py",
-)
+from core.runtime.matched_progress import CheckRun, MatchedProgress
 
 
 @register
@@ -80,99 +26,51 @@ class Fun(Faculty):
     id = "f02_fun"
     number = 2
     question = "The ability to have fun"
-    mechanism = (
-        "Intrinsic reward on the rate of learning progress, gated hard by a "
-        "relaxed field: no commitment due, no failure open, nobody waiting"
-    )
-    requires = ("urgency",)
-    optional = ("novelty", "control", "relevance")
+    mechanism = "Matched sandbox progress provides intrinsic reward when the activity is discretionary"
+    requires = ("urgency", "certainty")
     counterfactuals = (
         Counterfactual(
             "someone_is_waiting",
             {"urgency": 1.0},
             Direction.COLLAPSES,
-            "Play is a high-variance policy and is inadmissible when errors "
-            "are expensive. The relaxed field is a gate, so this must go to "
-            "zero rather than merely fall.",
+            "An obligation blocks the play reward even when the trial improved.",
         ),
         Counterfactual(
-            "nothing_left_to_learn",
-            {"novelty": 0.0},
-            Direction.DECREASES,
-            "The reward is learning progress. A mastered activity yields none "
-            "and reads as boredom, which is the same number at the low end.",
-        ),
-        Counterfactual(
-            "no_control",
-            {"control": 0.0},
-            Direction.DECREASES,
-            "Voluntary engagement is one of the five criteria. An activity "
-            "the agent cannot steer is not play whatever else it is.",
+            "the_comparison_is_unconfirmed",
+            {"certainty": 0.0},
+            Direction.COLLAPSES,
+            "Without an observed comparison there is no progress to reinforce.",
         ),
     )
-    null = NullSpec(values={"urgency": 0.0, "novelty": 0.0, "control": 0.0})
+    activation_world = ("goal",)
+    activation_event = InteriorEvent(
+        EventKind.OWN_ACTION, object="sandbox activity", source="proof", event_id="f02-proof",
+        sandbox_progress=MatchedProgress(
+            CheckRun("sandbox", "initial", (("check", False),)),
+            CheckRun("sandbox", "revised", (("check", True),)),
+        ),
+    )
+    null = NullSpec(values={"urgency": 0.0, "certainty": 0.0})
 
     def falsifier(self) -> str:
-        return (
-            "It fires while a promise is due or a task is failing. That would "
-            "show the relaxed field is a weight rather than a gate, and the "
-            "mechanism is a positive-affect scorer wearing the name of play."
-        )
+        return "Novelty alone, an unmatched trial, or a pending obligation produces a play reward."
 
     def compute(self, ctx: FacultyContext) -> Activation:
-        urgency = ctx.v("urgency")
-        if urgency > 0.0:
-            open_commitments = len(ctx.ledger.active_promises())
-            return Activation(
-                faculty=self.id,
-                intensity=0.0,
-                declined=(
-                    f"the field is not relaxed: urgency {urgency:.2f}, "
-                    f"{open_commitments} commitments open. Play is admissible "
-                    "only where errors are cheap"
-                ),
-                receipt={"urgency": urgency, "open_commitments": open_commitments},
-            )
-
-        # Learning progress: how fast the model is improving here. Novelty
-        # is the raw material; control is what turns it into progress
-        # rather than noise the agent is subjected to.
-        novelty = ctx.check("novelty").value if ctx.check("novelty").present else 0.0
-        control = ctx.check("control").value if ctx.check("control").present else 0.0
-        progress = novelty * control
-
-        offset = progress - _PROGRESS_PEAK.value
-        band = pow(2.718281828459045, -(offset * offset) / (2.0 * _PROGRESS_WIDTH.value**2))
-        intensity = band * max(novelty, control)
-
-        boredom = 1.0 - novelty
-        overload = 1.0 - control
-
-        effects = Effects(
-            affect=AffectDelta(
-                valence=0.45 * intensity,
-                arousal=0.25 * intensity,
-                engagement=0.55 * intensity,
-            ),
-            # Play spends more and risks more. Doing it where errors are
-            # cheap is what makes that affordable.
-            budget=BudgetDelta(depth=1.0 + 0.5 * intensity, deadline=1.0 + 0.3 * intensity),
-            goals=(
-                GoalDelta(
-                    goal=str(ctx.frame.event.object or "current_activity"),
-                    delta=0.3 * intensity,
-                    reason="learning progress is high here and the field is relaxed",
-                ),
-            ),
-        )
+        progress = ctx.frame.event.sandbox_progress
+        if progress is None or ctx.v("urgency") > 0 or ctx.ledger.active_promises():
+            return Activation(faculty=self.id, intensity=0.0, declined="no discretionary sandbox comparison")
+        gain = 0.0 if progress.lost else progress.gain * ctx.v("certainty")
+        if gain <= 0:
+            return Activation(faculty=self.id, intensity=0.0, declined="no improvement with prior checks preserved")
         return Activation(
-            faculty=self.id,
-            intensity=intensity,
-            tendency="approach",
-            effects=effects,
+            faculty=self.id, intensity=gain, tendency="approach",
+            effects=Effects(
+                affect=AffectDelta(valence=gain, engagement=gain),
+                emotion_impulses=(EmotionImpulse("interest", gain, progress.receipt),),
+            ),
             receipt={
-                "learning_progress": progress,
-                "boredom": boredom,
-                "overload": overload,
+                "sandbox_receipt": progress.receipt,
+                "checks_improved": len(progress.gained),
+                "checks_compared": len(progress.after.outcomes),
             },
         )

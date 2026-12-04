@@ -16,6 +16,7 @@ from typing import Any
 from core.making.code_parts import BEFORE, each_test_in, halves, parts_in
 from core.making.design import Design, that_can_be_read_on, tokens_of
 from core.making.pieces import bundle, with_needs
+from core.runtime.matched_progress import CheckRun
 from core.runtime.page_gateway import get_page_gateway, page_script
 
 logger = logging.getLogger("Making.Trying")
@@ -64,6 +65,7 @@ class Trial:
     hollow: list[str] = field(default_factory=list)
     #: What of it never ran while it was played or used, as it is written, with the function it stands in.
     never_ran: list[str] = field(default_factory=list)
+    observed_run: CheckRun | None = None
 
     def failing(self) -> list[Result]:
         return [r for r in [*self.generic, *self.rules] if not r.ok]

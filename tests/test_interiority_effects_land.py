@@ -550,3 +550,32 @@ def test_the_incoming_turn_reaches_apply(monkeypatch):
     )
     hook = inspect.getsource(incoming_logic.IncomingLogicMixin._observe_interior_turn)
     assert "apply_soon" in hook and "tick" in hook
+
+
+def test_play_reward_requires_an_observed_improvement_without_regression():
+    from core.interiority.appraisal import AppraisalEngine
+    from core.interiority.event import EventKind, InteriorEvent
+    from core.interiority.faculties.f02_fun import Fun
+    from core.interiority.faculty import FacultyContext
+    from core.runtime.matched_progress import CheckRun, MatchedProgress
+
+    ledger = RelationalLedger()
+    appraise = AppraisalEngine(ledger)
+    baseline = CheckRun("same environment", "before", (("one", True), ("two", False)))
+    improved = CheckRun("same environment", "after", (("one", True), ("two", True)))
+    traded = CheckRun("same environment", "tradeoff", (("one", False), ("two", True)))
+    progress = MatchedProgress(baseline, improved)
+
+    def read(comparison):
+        event = InteriorEvent(EventKind.OWN_ACTION, object="sandbox", sandbox_progress=comparison)
+        return Fun().evaluate(FacultyContext(frame=appraise.appraise(event), ledger=ledger))
+
+    assert not read(None).fired
+    assert not read(MatchedProgress(baseline, traded)).fired
+    signal = read(progress)
+    assert signal.intensity == pytest.approx(0.5)
+    assert signal.effects.emotion_impulses[0].evidence_ref == progress.receipt
+    assert signal.effects.affect.engagement > 0
+
+    with pytest.raises(ValueError, match="same checks"):
+        MatchedProgress(baseline, CheckRun("changed environment", "after", improved.outcomes))

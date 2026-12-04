@@ -147,3 +147,33 @@ def test_she_makes_nothing_of_her_own_where_nothing_would_make_it(tmp_path):
     assert "makes" not in hers._offers
     hers = what_she_could_do.begin_her_own_time(_hers(tmp_path), carry_on=nothing, looks=nothing, tell=nothing, here=lambda: 0.0, make=nothing)
     assert "makes" in hers._offers and what_she_could_do.way_of("make") != ""
+
+
+@pytest.mark.asyncio
+async def test_optional_work_records_observed_progress_before_affect(ledger, monkeypatch):
+    from core.runtime.matched_progress import CheckRun, MatchedProgress
+    from core.understanding import carrying_out
+    from core.understanding.requests_of_her import Part, RequestsOfHer
+
+    project = ledger.asked("Explore a relationship", effect="program", conversation="herself")
+    project.experiment = True
+    progress = MatchedProgress(
+        CheckRun("bench", "before", (("check", False),)),
+        CheckRun("bench", "after", (("check", True),)),
+    )
+    emitted = []
+
+    async def appraise(project_id, comparison):
+        restored = RequestsOfHer(ledger._where()).get(project_id)
+        assert restored.made["sandbox_progress_receipt"] == comparison.receipt
+        emitted.append(comparison)
+
+    async def observed(_request, _tell):
+        return carrying_out.CameTo(
+            "trial", parts=[Part("check held", "met")], sandbox_progress=progress,
+        )
+
+    monkeypatch.setattr(carrying_out, "_appraise_sandbox_progress", appraise)
+    await carrying_out.carry_out(project, observed, tell=lambda _: None, ledger=ledger)
+    await carrying_out.carry_out(project, observed, tell=lambda _: None, ledger=ledger)
+    assert emitted == [progress]

@@ -75,6 +75,7 @@ from core.making.trying import (
 from core.making.what_has_worked import functions_like, get_kept
 from core.making.wrong_as_written import taken_by_the_places_of_another
 from core.rebuilding.her_model import HerModelIsAwayError
+from core.runtime.matched_progress import CheckRun, MatchedProgress
 from core.runtime.errors import record_degradation
 from core.understanding.carriers.finding import quoted_in
 from core.understanding.workbench import PutDown, Work
@@ -146,6 +147,7 @@ class Made:
     #: Whether it is as far as it goes as it is made: gone on with from where it stands, nothing came of it, nor of writing it
     #: whole again, and going on again would do what was done.
     at_its_end: bool = False
+    progress: MatchedProgress | None = None
 
     def working(self) -> bool:
         """Whether it runs, and something it was asked for is so."""
@@ -272,6 +274,7 @@ class _Maker:
         self._redesigned = False
         #: Each page it has been tried as, by what is in it, and what trying it showed; and what its code as written says, by it.
         self._tried_already: dict[str, Trial] = {}
+        self._play_baselines: dict[str, CheckRun] = {}
         self._as_written: dict[str, Result] = {}
         #: Mends that made a rule that failed hold by every test of it and broke tests that held, by their code; and each read
         #: with what it broke, by its code and tests (_what_a_mend_broke_read).
@@ -1044,8 +1047,9 @@ class _Maker:
             # A page tried once is tried once: the same program, tests and pictures give the same trial, its chance begun from the
             # same seeds. Bryan, 29 November 2026: "How can we computationally get same output for less thermal". A round of
             # mending tried the same page as it began, again after keeping it, and again putting back its best, a browser each time.
+            painted = self._painted_now()
             html = site_of(design, parts.text, tests=parts.tests) if design.kind == "site" else page_of(
-                design, parts.code(), tests=parts.tests, painted=self._painted_now())
+                design, parts.code(), tests=parts.tests, painted=painted)
             key = _sha(html)
             if key not in self._tried_already:
                 self._tried_already[key] = await try_page(html, self.folder / "trial.html", self.browser)
@@ -1059,11 +1063,44 @@ class _Maker:
             # A test that holds where nothing happens says nothing of what happens, and one that fails there may.
             keep = set(trial.hollow)
             trial.rules = [r for r in trial.rules if r.name not in keep or not r.ok]
+        if self.preview_only and design.kind in {"app", "game"} and parts.tests and not trial.breaks():
+            environment = _sha(json.dumps([design.model_dump(), parts.tests, painted], sort_keys=True))
+            self._note_sandbox_run(trial, environment, _sha(parts.code()))
         for r in trial.rules:
             (self._held_by if r.ok else self._failed_by).setdefault(r.name, set()).add(parts.code())
         if not quiet:
             self.work.tried(what, [{"name": r.name, "ok": r.ok, "why": r.why} for r in [*trial.generic, *trial.rules]])
         return trial
+
+    def _note_sandbox_run(self, trial: Trial, environment: str, candidate: str) -> None:
+        checks = tuple(
+            (result.name, result.ok) for result in trial.rules
+            if not result.the_test and not result.broke and result.name not in trial.hollow
+        )
+        if not checks or len({name for name, _ in checks}) != len(checks):
+            return
+        run = CheckRun(environment, candidate, checks)
+        trial.observed_run = run
+        if environment in self._play_baselines:
+            return
+        if len(self._play_baselines) >= 32:
+            self._play_baselines.pop(next(iter(self._play_baselines)))
+        self._play_baselines[environment] = run
+
+    def _sandbox_progress(self) -> MatchedProgress | None:
+        current = self.trial.observed_run
+        if current is None or self.design is None:
+            return None
+        environment = _sha(json.dumps([self.design.model_dump(), self.parts.tests, self._painted_now()], sort_keys=True))
+        if current.environment != environment or current.candidate != _sha(self.parts.code()):
+            return None
+        initial = self._play_baselines.get(current.environment)
+        if initial is None:
+            return None
+        try:
+            return MatchedProgress(initial, current)
+        except ValueError:
+            return None
 
     async def mended(self) -> None:
         """What fails, handed back with the code, as long as that gains; then a doubt of the tests that still fail."""
@@ -2234,7 +2271,10 @@ class _Maker:
 
     def made(self, path: Path, why_not: str = "") -> Made:
         assert self.design is not None
-        return Made(self.design, self.parts, self.folder, path, self.trial, time.monotonic() - self.began, why_not, frozenset(self.corrected), self.at_its_end)
+        return Made(
+            self.design, self.parts, self.folder, path, self.trial, time.monotonic() - self.began,
+            why_not, frozenset(self.corrected), self.at_its_end, self._sandbox_progress(),
+        )
 
 
 def shape_of(state: Any) -> dict[str, tuple[str, ...]]:
