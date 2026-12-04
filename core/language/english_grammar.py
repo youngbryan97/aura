@@ -14,69 +14,95 @@ from core.runtime.lockdep import checked_lock
 
 logger = logging.getLogger("Aura.EnglishGrammar")
 
-__all__ = ["PARSER", "held", "parse", "prepositions_left_without_object", "prewarm_english_grammar"]
+__all__ = ["LARGE", "PARSER", "held", "parse", "prepositions_left_without_object", "prewarm_english_grammar", "whole"]
 
 #: The parse that reads it. The small English model read "Beat Stockfish at chess for me" as a name ("Beat
 #: Stockfish"); the medium one reads it as an imperative, and got all 39 sentences of the asked-or-talk test set right.
 PARSER = "en_core_web_md"
-_SMALLER = "en_core_web_sm"
+#: The large English model, for a reader it reads better for, asked for by name (``parse(text, LARGE)``). On 56 requests for
+#: games written apart from her readers (4 December 2026), what is met in each was found 94 times in 101 by the large one and 84
+#: by the medium, and how the player moves read right 49 times against 45, in the same 1 ms a sentence. It is no better for
+#: everyone: given to every reader of grammar it read 32 of the 34 sentences of what_a_sentence_asks's held-out set the
+#: medium one reads, and each of four other readers got a sentence of its tests wrong. Her reader of what an exchange is about
+#: loads it for the names in it and is given this one (``whole``), so it is held once.
+LARGE = "en_core_web_lg"
+#: Where a model is not installed, the next that is.
+_OR = {PARSER: ("en_core_web_sm",), LARGE: (PARSER, "en_core_web_sm")}
+#: What a parse here does not run: names are read only by whoever asks for them (``whole``).
+_NOT_RUN = ("ner",)
 _LOCK = checked_lock("english_grammar.parser")
-_HELD: list[Any] = []
+_HELD: dict[str, Any] = {}
 
 
-def _parser() -> Any | None:
+def _loaded(name: str) -> Any | None:
+    """The model of that name, or the next installed (``_OR``), loaded once and held: whole, with every part of it to be run."""
     with _LOCK:
-        if not _HELD:
+        if name not in _HELD:
             loaded = None
-            for name in (PARSER, _SMALLER):
+            for each in (name, *_OR.get(name, ())):
+                if each in _HELD and _HELD[each] is not None:
+                    loaded = _HELD[each]
+                    break
                 try:
                     import spacy
 
-                    loaded = spacy.load(name, disable=["ner"])
+                    loaded = spacy.load(each)
                     break
                 except (ImportError, OSError) as why:
-                    logger.info("English is not parsed with %s (%s)", name, why)
-            _HELD.append(loaded)
-        return _HELD[0]
+                    logger.info("English is not parsed with %s (%s)", each, why)
+            _HELD[name] = loaded
+        return _HELD[name]
 
 
-@lru_cache(maxsize=256)
-def _parsed(text: str) -> Any | None:
-    parse_with = _parser()
+def _parser() -> Any | None:
+    return _loaded(PARSER)
+
+
+def whole() -> Any | None:
+    """The large model, with every part of it to be run, names as well: for a reader that needs what a parse here leaves out.
+    None where there is none."""
+    return _loaded(LARGE)
+
+
+@lru_cache(maxsize=512)
+def _parsed(text: str, name: str = PARSER) -> Any | None:
+    parse_with = _loaded(name)
     if parse_with is None:
         return None
     try:
-        return parse_with(text)
+        left_out = [n for n in _NOT_RUN if n in getattr(parse_with, "pipe_names", ())]
+        return parse_with(text, disable=left_out) if left_out else parse_with(text)
     except (ValueError, RuntimeError) as why:
         logger.debug("not parsed (%s)", why)
         return None
 
 
-def _in_hand() -> bool:
+def _in_hand(name: str = PARSER) -> bool:
     """Whether the parser is loaded, loading it here first where a load holds nothing still.
 
     On a thread running an event loop the load goes behind the loop (core/runtime/executors.py) and the answer is
     False until it is in. LIVE 28 November 2026, as she booted, the seeding of her beliefs reached a reader of grammar
     before the warm-up did, and spaCy loaded on the loop: 2290 ms with nothing else moving."""
-    if _HELD:
+    if name in _HELD:
         return True
     from core.runtime.executors import behind_the_loop
 
-    return behind_the_loop("english_grammar.parser", _parser)
+    return behind_the_loop("english_grammar.parser" if name == PARSER else f"english_grammar.{name}", lambda: _loaded(name))
 
 
-def held() -> bool:
+def held(name: str = PARSER) -> bool:
     """Whether the parser is loaded already, loading nothing."""
-    return bool(_HELD)
+    return name in _HELD
 
 
-def parse(text: str) -> Any | None:
-    """The parse of ``text``, or None when there is no parser, or when it is still loading and this is the event loop
-    asking. A reader must not change the parse it is given: the same text gives the same object back."""
+def parse(text: str, name: str = PARSER) -> Any | None:
+    """The parse of ``text`` by the model of that name (``PARSER`` or ``LARGE``), or None when there is no parser, or when it is
+    still loading and this is the event loop asking. A reader must not change the parse it is given: the same text gives the
+    same object back."""
     words = str(text or "")
-    if not words.strip() or not _in_hand():
+    if not words.strip() or not _in_hand(name):
         return None
-    return _parsed(words)
+    return _parsed(words, name)
 
 
 def prepositions_left_without_object(text: str, gaps: tuple[int, ...]) -> list[tuple[int, int]]:

@@ -4,9 +4,9 @@ fills in none of it (core/making/what_a_game_is_made_of.py).
 Bryan, 1 December 2026: her model reads words and gives words, and does not fill in what something is given. And 3 December:
 "Why explode? Why not have it represent all the states it symbolically represents simultaneously? ... As reality moves
 forward, the impossible ones die". Her encoder and her entailment reader are stood in for here, so that what is held is what
-is tested; how well they read is measured on requests written apart from them (4 December 2026, 16 written before the reader
-was settled: how the player moves 13 of 16 within the family its design chose, 5 of 16 without it; things 24 of 27 found,
-23 of 27 read right).
+is tested; how well they read is measured on requests written apart from them. 4 December 2026, on 16 written before the
+reader of who is played and the large parse were built in, and run once: who is played 16 of 16; how the player moves 15 of
+16 within the family its design chose, 12 of 16 without it; things 28 of 30 found, 27 of 30 read right.
 """
 from __future__ import annotations
 
@@ -63,10 +63,21 @@ def test_what_was_asked_is_read_for_who_is_played_how_it_goes_and_what_it_meets(
         "what is met is read by what is done with it, named as something"
 
 
+def test_who_is_played_is_read_by_entailment_and_what_is_said_of_their_name_is_theirs(stand_ins):
+    _favour, follows = stand_ins
+    follows += [("kid", "controls")]
+    reading = made_of.read("A game where a kid on a skateboard rolls through a city jumping over cones and collecting stickers")
+    assert reading.player == "kid", "who is played is the thing the player is read to control, whoever the parse says does what"
+    assert {"cone", "sticker"} <= {t.picture for t in reading.things}, "what is done on the kid's skateboard is done by the kid"
+    follows[:] = []
+    assert made_of.read("A game where you move a paddle left and right to catch falling eggs").going.endswith("left and right"), \
+        "how it goes keeps what the parser hung on what is moved, where it is no doing"
+
+
 def test_every_way_is_held_at_once_and_the_engines_rules_kill_what_cannot_be(stand_ins):
     favour, follows = stand_ins
     favour.update(moves="runs onward")
-    follows += [("forest", "takes place"), ("acorns", "collects"), ("logs", "avoid")]
+    follows += [("fox", "controls"), ("forest", "takes place"), ("acorns", "collects"), ("logs", "avoid")]
     reading = made_of.read(_FOX)
     ways = made_of.held(reading, ONWARD)
     assert ways.could_be("moves") == {"runs onward"}, "the family its design was put on the kit for binds how the player moves"
@@ -81,7 +92,7 @@ def test_every_way_is_held_at_once_and_the_engines_rules_kill_what_cannot_be(sta
 
 def test_a_way_that_could_not_be_begun_dies_and_the_next_likeliest_is_built(stand_ins):
     favour, follows = stand_ins
-    follows += [("forest", "takes place"), ("acorns", "collects"), ("logs", "avoid")]
+    follows += [("fox", "controls"), ("forest", "takes place"), ("acorns", "collects"), ("logs", "avoid")]
     reading = made_of.read(_FOX)
     ways = made_of.held(reading)
     first, way = made_of.course_of(reading, ways)

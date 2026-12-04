@@ -38,6 +38,9 @@ include_rules = [
     # "too cool"), and a want must name a thing.
     "+core.knowledge",
     "+core.cognition",
+    # The parse of English, which is the same large model her other readers
+    # of grammar parse with: held once, not twice. It reads and writes nothing.
+    "+core.language.english_grammar",
 
     # The learning organ, read one way. Conation asks whether a head has
     # earned authority over its arbitration weights and takes them if so; it

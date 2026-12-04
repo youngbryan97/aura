@@ -23,7 +23,7 @@ def a_parser_not_yet_loaded(monkeypatch):
         return lambda text: ("parsed", text)
 
     monkeypatch.setitem(sys.modules, "spacy", types.SimpleNamespace(load=load))
-    monkeypatch.setattr(grammar, "_HELD", [])
+    monkeypatch.setattr(grammar, "_HELD", {})
     grammar._parsed.cache_clear()
     yield loaded_on
     grammar._parsed.cache_clear()

@@ -215,9 +215,16 @@ class WhatItIsAbout:
     def grammar(self) -> Any:
         with self._lock:
             if self._grammar is None:
-                import spacy
+                # Her parse of English is the same model, loaded once for both (core/language/english_grammar.py).
+                from core.language.english_grammar import whole
 
-                self._grammar = spacy.load(GRAMMAR)
+                shared = whole()
+                if shared is not None and f"{shared.meta.get('lang')}_{shared.meta.get('name')}" == GRAMMAR:
+                    self._grammar = shared
+                else:
+                    import spacy
+
+                    self._grammar = spacy.load(GRAMMAR)
             return self._grammar
 
     def why_not(self) -> str:
