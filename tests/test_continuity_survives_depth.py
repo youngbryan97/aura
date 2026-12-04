@@ -36,18 +36,32 @@ def test_deep_conversation_gets_more_continuity_budget_than_shallow():
     assert deep > shallow
 
 
-def test_long_summary_is_not_amputated_at_depth():
-    """At depth 46 the old policy allowed 400 chars for the whole conversation."""
-    long_summary = "We established that " + ("x" * 1500)
+def test_a_dated_delivered_exchange_replaces_the_undated_model_summary_at_depth():
+    from core.conversation.delivered_history import reached_exchange_messages
+    from core.utils.injected_blocks import stamp_runtime_payload
+
     state = _state_at_depth(46)
-    state.cognition.rolling_summary = long_summary
-
-    prompt = ContextAssembler.build_system_prompt(state)
-
-    assert "## CONTINUITY SUMMARY" in prompt
-    # The tail of a 1500-char summary must survive; under the old 400-char cap
-    # everything past character 400 was silently dropped.
-    assert prompt.count("x") > 1000
+    state.cognition.rolling_summary = "They discussed a different topic earlier."
+    reached = reached_exchange_messages([
+        stamp_runtime_payload({
+            "user": "How do optical clocks work?",
+            "aura": "They compare a laser with an atomic transition.",
+            "timestamp": "2026-11-03T01:05:00+00:00",
+        }),
+        {
+            "user": "Unverified request",
+            "aura": "Unverified reply",
+            "timestamp": "2026-11-30T01:05:00+00:00",
+        },
+    ])
+    messages = ContextAssembler.build_messages(
+        state, "Continue the demonstration", conversation_history=reached.messages,
+    )
+    rendered = str(messages)
+    assert "2026-11-03T01:05" in rendered
+    assert "compare a laser" in rendered
+    assert "different topic" not in rendered
+    assert "Unverified reply" not in rendered
 
 
 def test_ledger_reaches_the_prompt_on_every_assembly_path():

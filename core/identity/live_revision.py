@@ -1,4 +1,4 @@
-"""Custody of persona guidance and self-authored identity revisions."""
+"""Custody of signed identity records and self-authored revisions."""
 
 from __future__ import annotations
 
@@ -38,8 +38,7 @@ from .identity_content_guard import MAX_EVOLVED_CHARS, inspect_identity_text
 
 PACKAGED_SPEC = Path(__file__).with_name("personality_spec.txt")
 FALLBACK_SPEC = (
-    "You are Aura Luna — a persistent local cognitive runtime. Sharp, direct, "
-    "opinionated, and evidence-grounded."
+    "Aura Luna is a persistent local cognitive runtime."
 )
 _SCHEMA = "aura.live_identity.v1"
 _MAX_HISTORY = 24
@@ -177,7 +176,6 @@ class LiveIdentity:
         self.key_path = directory / "entity_key.json"
         self._transaction_path = directory / "live_revisions.lock"
         self.status = IdentityStatus()
-        self._last_dispatch_sequence = 0
         self._pending_refresh: asyncio.Task[IdentitySnapshot] | None = None
         self._stamps: tuple | None = None
         self._write_retry_at = 0.0
@@ -407,18 +405,6 @@ class LiveIdentity:
         except TimeoutError:
             return self.snapshot
 
-    def first_dispatch(self, snapshot: IdentitySnapshot) -> bool:
-        revision = snapshot.revision
-        if revision is None or not snapshot.adopted_live:
-            return False
-        # Shares no lock with disk transactions. Each request keeps its answer
-        # to this check for retries.
-        with _STORES_LOCK:
-            if revision.sequence <= self._last_dispatch_sequence:
-                return False
-            self._last_dispatch_sequence = revision.sequence
-            return True
-
     def revise_reflection(
         self, reflection: str, *, expected_revision: str,
     ) -> bool:
@@ -455,7 +441,6 @@ _STORES: dict[Path, LiveIdentity] = {}
 class _IdentityBinding:
     snapshot: IdentitySnapshot
     active: bool = True
-    first_dispatch: bool | None = None
 
 
 _BOUND: ContextVar[_IdentityBinding | None] = ContextVar("live_identity_turn", default=None)
@@ -524,31 +509,6 @@ async def identity_turn():
     """Pin one verified revision across inference, retries and delivery."""
     with bind_identity(await prepare_identity()) as snapshot:
         yield snapshot
-
-
-def revision_reading(*, about_self: bool) -> str:
-    """Bound data for the resident model's existing runtime evidence role."""
-    binding = _BOUND.get()
-    if binding is None or not binding.active:
-        return ""
-    snapshot = binding.snapshot
-    revision = snapshot.revision
-    if revision is None or snapshot.installed_persona:
-        return ""
-    if binding.first_dispatch is None:
-        binding.first_dispatch = live_identity().first_dispatch(snapshot)
-    if not (about_self or binding.first_dispatch):
-        return ""
-    reading = {
-        "revision": revision.revision_id,
-        "previous": revision.previous,
-        "source": revision.source,
-        "adopted_during_this_process": snapshot.adopted_live,
-        "self_reflection_excerpt": snapshot.reflection[:600],
-    }
-    if revision.source == "personality_spec":
-        reading["spec_excerpt"] = snapshot.spec[:600]
-    return "## IDENTITY REVISION\n" + json.dumps(reading, ensure_ascii=False).replace("<", "\\u003c")
 
 
 def evolve_identity(

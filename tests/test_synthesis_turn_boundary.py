@@ -319,15 +319,15 @@ def test_the_context_date_cannot_carry_instructions(context, expected):
 # --- identity guidance is read, not frozen (6781f9a4) -------------------
 
 
-def test_it_still_falls_back_when_the_spec_is_unavailable(tmp_path, monkeypatch):
+def test_runtime_anchor_is_available_without_a_personality_spec(tmp_path, monkeypatch):
     from core import synthesis
     from core.identity import live_revision
 
     store = live_revision.LiveIdentity(tmp_path, packaged_spec=tmp_path / "missing")
     monkeypatch.setattr(live_revision, "live_identity", lambda: store)
     lock = synthesis.reload_identity_lock()
-    assert lock.startswith(live_revision.FALLBACK_SPEC)
-    assert "HARD RULES:" in lock
+    assert lock == "Aura Luna is the local cognitive runtime."
+    assert store.snapshot.spec == live_revision.FALLBACK_SPEC
 
 
 def test_no_prompt_path_reads_the_frozen_module_constant():

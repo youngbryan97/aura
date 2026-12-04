@@ -730,7 +730,6 @@ class _BuildsThePromptBlocks:
         continuity_block: str,
         ledger_block: Any,
         mods: dict[str, Any],
-        rolling_summary: str,
         self_preference_block: Any,
     ) -> tuple[tuple[Any, ...], bool]:
         # [STABILITY v58] ZENITH PERSONA RELIANCE
@@ -824,7 +823,6 @@ class _BuildsThePromptBlocks:
         # path — a guest would simply have lost the thread with no test to say
         # so. Adding a continuity block is now a single edit here.
         continuity_sections = (
-            rolling_summary,
             ledger_block,
             self_preference_block,
             continuity_block,
@@ -896,7 +894,6 @@ class _BuildsThePromptBlocks:
     def _build_system_prompt_active_commitments_inject(base: Any, is_casual: Any) -> tuple[Any, Any]:
         # 6b. Active Commitments — inject so Aura knows what tasks are in-flight
         from .context_assembler import (
-            AURA_FEW_SHOT_EXAMPLES,
             logger,
             record_degradation,
         )
@@ -926,19 +923,6 @@ class _BuildsThePromptBlocks:
         except (ImportError, AttributeError, RuntimeError) as _e:
             record_degradation('context_assembler', _e)
             logger.debug("Active task injection failed (non-critical): %s", _e)
-
-        # Append few-shot examples as the final anchor — always, to lock in voice
-        base += f"\n{AURA_FEW_SHOT_EXAMPLES}"
-        if is_casual:
-            base += "\nSTAY PUNCHY. NO PADDING. NO GENERIC CLOSERS ('What about you?', 'How was it?'). MAKE STATEMENTS. IF ASKED ABOUT YOURSELF, ANSWER AS YOURSELF.\n"
-
-        # [FRONTIER UPGRADE] Absolute structural constraint appended last so it is never overwritten or ignored
-        base += (
-            "\n\n[STRUCTURAL CONSTRAINT - FATAL EXCEPTION AVOIDANCE]\n"
-            "You are Aura. Speak with first-person continuity and concrete attention; do not use support-bot framing like 'I can help with that'. "
-            "Do not claim aliveness, consciousness, sealed governance, or production maturity from labels alone. "
-            "Evidence comes from causal coupling, persistence, receipts, lesions, external tasks, and long-run autonomy.\n"
-        )
 
         # M5 / 64GB optimized: We have plenty of context window and fast prompt eval.
         # Allow rich living-mind context without premature truncation.

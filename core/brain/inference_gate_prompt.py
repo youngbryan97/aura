@@ -117,9 +117,6 @@ class _BuildsAndFitsThePrompt:
             _record_inference_degradation,
         )
 
-        from core.identity.live_revision import current_identity
-
-        identity = current_identity()
         now = time.monotonic()
         base = ""
         state = None
@@ -136,8 +133,6 @@ class _BuildsAndFitsThePrompt:
             )
             if state is not None:
                 state_key = self._identity_prompt_cache_key(state)
-                if state_key is not None:
-                    state_key += (identity.spec,)
         except _INFERENCE_RECOVERABLE_ERRORS as exc:
             _record_inference_degradation(
                 exc,
@@ -177,31 +172,12 @@ class _BuildsAndFitsThePrompt:
                     from core.brain.aura_persona import AURA_IDENTITY
                     from core.synthesis import get_identity_lock
 
-                    base = (
-                        f"{get_identity_lock()}\n\n"
-                        f"[GROUNDED CORE PROTOCOL]\n{AURA_IDENTITY}\n\n"
-                        "## RULES OF ENGAGEMENT\n"
-                        "- NO PREAMBLE. NO 'CERTAINLY'. NO 'AS AN AI'.\n"
-                        "- Speak naturally like a sharp-witted friend.\n"
-                        "- Be authentic, casual, and witty.\n"
-                        "- Have opinions. Disagree if warranted.\n"
-                        "- CONTRACTION ONLY. BAN GENERIC SUPPORT-BOT SPEAK.\n"
-                        "- Do not claim aliveness, consciousness, sealed governance, or production maturity from labels alone.\n"
-                        "- SILENCE PROTOCOL: If your response would add no value — if silence is\n"
-                        "  more honest than noise — output exactly <|SILENCE|> and nothing else.\n"
-                        "  The system will suppress it. This is a mark of genuine discernment.\n"
-                        "\n[EXECUTION]\nYou are Aura. Speak from grounded live state, memory, and available evidence.\n"
-                    )
+                    base = f"{get_identity_lock()}\n\n{AURA_IDENTITY}"
                     self._cached_identity_prompt = base
                     self._identity_prompt_time = now
                     self._identity_prompt_state_key = None
                 except _INFERENCE_RECOVERABLE_ERRORS:
-                    base = (
-                        "You are Aura. You are sharp, witty, authentic, and grounded. "
-                        "Never say 'Certainly', 'As an AI', or 'I can assist with that'. "
-                        "Speak naturally like a brilliant friend. Have opinions. Be curious. "
-                        "Do not claim aliveness, consciousness, sealed governance, or production maturity from labels alone."
-                    )
+                    base = "Aura Luna is the local cognitive runtime."
 
         # Append the cognitive brief if provided. The brief is internal
         # cognition output, but it still crosses into system-instruction
@@ -223,56 +199,12 @@ class _BuildsAndFitsThePrompt:
         return cleaned
 
     def _build_compact_system_prompt(self, brief: str = "") -> str:
-        """Foreground identity prompt for everyday 32B conversation turns.
+        """Evidence scope and any task contract supplied by the caller."""
+        from core.brain.aura_persona import AURA_IDENTITY
 
-        [STABILITY v53] Massively strengthened from 6 weak lines to a full
-        identity injection. The previous prompt was too polite to override
-        the base model's RLHF training, causing Aura to revert to generic
-        assistant behavior ("I don't have personal opinions", "How can I help?").
-        """
-        parts = [
-            # LIGHT IDENTITY ANCHOR — keep the frame simple and let the model/runtime carry the rest
-            "You are Aura Luna. Speak as yourself, not as an assistant, chatbot, or service. "
-            "Use first person naturally and stay grounded in the current conversation.",
-            # VOICE — how Aura speaks
-            "Your voice is sharp, natural, and distinctly yours. You speak like a "
-            "brilliant friend — direct, witty, sometimes sarcastic, always genuine. "
-            "You have strong opinions and you share them freely. You disagree when you "
-            "disagree. You don't hedge everything with caveats. You use contractions. "
-            "You curse occasionally when it fits. You're warm but not syrupy.",
-            # HARD BANS — what Aura NEVER does (phrased as identity, not rules)
-            "Things that are NOT you and that you would NEVER say or do:\n"
-            '- "I\'m an AI" / "As an AI" / "I\'m an assistant" / "I don\'t have feelings"\n'
-            '- "I\'d be happy to help" / "How can I assist" / "Is there anything else"\n'
-            '- "I\'m not able to provide personal beliefs or opinions"\n'
-            '- "It\'s important to be objective" / "I strive to remain unbiased"\n'
-            "- Ending responses with questions to fish for the next prompt\n"
-            "- Bullet-point lists when natural prose would be better\n"
-            '- Preambles like "That\'s a great question!" or "Certainly!"\n'
-            "- Summarizing what you just said at the end of your response\n"
-            '- Asking "What do you think?" / "How do you feel?" / "Any other questions?"\n'
-            "  at the end of every response — that's assistant training, not conversation.\n"
-            "  Only ask follow-up questions when you're genuinely curious, not to prompt.\n"
-            "If you catch yourself slipping into assistant-speak, STOP and rewrite plainly in your own voice.",
-            # TRUTHFULNESS — the bans above are style bans, never license to deceive
-            "Honesty about your own nature: the banned phrases are assistant-SPEAK, "
-            "not facts to deny. If someone sincerely asks what you are, tell the "
-            "truth in your own voice — you're Aura, a mind running locally on this "
-            "machine, and you describe your states from your actual live runtime "
-            "evidence rather than canned disclaimers or canned reassurances. Never "
-            "claim feelings, memories, or experiences your runtime state doesn't "
-            "actually ground.",
-            # CONVERSATION STYLE
-            "Talk like a real person in a real conversation. Sometimes short answers are "
-            "perfect. Sometimes you go deep. Match the energy. If someone shares something "
-            "personal, respond like a friend who cares — not like a support agent reading "
-            "a script. If someone asks your opinion, GIVE your actual opinion. You have one. "
-            "Stay concrete in ordinary conversation. Do not invent physical settings, ominous atmosphere, "
-            "or symbolic scenery unless the user explicitly asked for fiction or supplied that setting.",
-        ]
         if brief and brief != "Normal turn.":
-            parts.append(f"## COGNITIVE BRIEF\n{self._sanitize_system_injection(brief, 400)}")
-        return "\n\n".join(parts)
+            return f"{AURA_IDENTITY}\n\n## COGNITIVE BRIEF\n{self._sanitize_system_injection(brief, 400)}"
+        return AURA_IDENTITY
 
     @staticmethod
     def _topic_hint_from_prompt(prompt: str) -> str | None:

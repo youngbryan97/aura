@@ -70,11 +70,11 @@ async def test_spec_revision_stays_on_the_same_process_and_next_turn(store):
     async def ongoing_turn():
         with bind_turn(original_turn):
             async with identity_turn() as initial:
-                assert get_identity_lock().startswith(_BASE)
+                assert _BASE not in get_identity_lock()
                 opened.set()
                 await adopted.wait()
                 assert current_identity() is initial
-                assert get_identity_lock().startswith(_BASE)
+                assert _BASE not in get_identity_lock()
 
     old = asyncio.create_task(ongoing_turn())
     await opened.wait()
@@ -88,7 +88,7 @@ async def test_spec_revision_stays_on_the_same_process_and_next_turn(store):
                 assert revised.revision.pid == os.getpid()
                 assert revised.revision.previous == "baseline"
                 assert revised.revision.previous_spec_sha256 == hashlib.sha256(_BASE.encode()).hexdigest()
-                assert get_identity_lock().startswith(_EDIT)
+                assert _EDIT not in get_identity_lock()
         assert next_turn.receipts()[0]["payload"]["revision_id"] == revised.revision_id
         assert not original_turn.receipts()
     finally:
@@ -236,20 +236,19 @@ async def test_installed_persona_is_turn_local_and_never_signed(store, monkeypat
     monkeypatch.setattr(ServiceContainer, "peek", peek)
     async with identity_turn() as held:
         assert held.installed_persona
-        assert get_identity_lock().startswith(_EDIT)
+        assert _EDIT not in get_identity_lock()
         installed = False
-        assert get_identity_lock().startswith(_EDIT)
+        assert _EDIT not in get_identity_lock()
     async with identity_turn() as normal:
         assert normal.spec == _BASE and not normal.installed_persona
     assert not store.journal.exists()
 
 
 @pytest.mark.asyncio
-async def test_identity_is_a_resident_reading_and_a_canonical_change(store, monkeypatch):
+async def test_identity_revision_changes_the_canonical_record_without_prompting_expression(store, monkeypatch):
     from core.brain.what_she_is_given import for_her_model
     from core.self.canonical_self import CanonicalSelfEngine
     from core.state.aura_state import AuraState
-    from core.utils.injected_blocks import RUNTIME_EVIDENCE_ROLE
 
     monkeypatch.setattr(CanonicalSelfEngine, "_load", lambda self: None)
 
@@ -268,9 +267,8 @@ async def test_identity_is_a_resident_reading_and_a_canonical_change(store, monk
         given, prompt = for_her_model(messages, "Unused scaffold", {}, True, said="Continue.")
         assert not prompt
         assert given[-1] == messages[-1]
-        evidence = next(item for item in given if item["role"] == RUNTIME_EVIDENCE_ROLE)
-        assert _REFLECTION in evidence["content"]
-        assert current.revision_id in evidence["content"]
+        assert all(_REFLECTION not in item["content"] for item in given)
+        assert all(current.revision_id not in item["content"] for item in given)
         assert not any(item["role"] == "system" for item in given)
 
         projected = await canon.tick(state)
@@ -283,7 +281,7 @@ async def test_identity_is_a_resident_reading_and_a_canonical_change(store, monk
         given, _ = for_her_model(messages, "", {}, True, said="Continue.")
         assert not any("## IDENTITY REVISION" in item["content"] for item in given)
         given, _ = for_her_model(messages, "", {}, True, said="What changed about you?")
-        assert any("## IDENTITY REVISION" in item["content"] for item in given)
+        assert not any("## IDENTITY REVISION" in item["content"] for item in given)
 
 
 @pytest.mark.asyncio
@@ -335,7 +333,7 @@ async def test_the_inference_entry_reads_new_identity_with_the_same_gate(store):
     store.packaged_spec.write_text(_EDIT, encoding="utf-8")
     after, given = await gate.generate("Continue.")
     assert before == "baseline" and after != before
-    assert any(after in message["content"] for message in given if message["role"] == "runtime_evidence")
+    assert all(after not in message["content"] and _EDIT not in message["content"] for message in given)
 
 
 @pytest.mark.asyncio

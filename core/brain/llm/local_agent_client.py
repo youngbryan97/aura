@@ -118,7 +118,6 @@ _RESERVED_FINISH_S = 2.0
 #: Above this the caller's system prompt is assumed to carry its own persona
 #: and the full block is not duplicated. It is a WINDOW decision, not a trust
 #: one: the floor below is composed either way.
-_PERSONA_INJECTION_MAX_CHARS = 500
 
 #: The part of the identity policy no caller can displace, composed from this
 #: module on every request regardless of what arrived in the system prompt.
@@ -617,35 +616,8 @@ class LocalAgentClient(LocalBrain):
         deadline = time.monotonic() + _accepted_episode_budget_s(
             (context or {}).get("deadline_s")
         )
-        # Only inject personality boilerplate if system_prompt is minimal (< 500 chars)
-        # The cognitive engine already injects the full persona in FAST/DEEP modes
-        # The personality and anti-personhood policy was injected only when
-        # the caller's prompt was under 500 characters, on the assumption that
-        # a longer one already carried a complete trusted identity. Length is
-        # not provenance: padding the input past the threshold suppressed the
-        # policy entirely. The persona block below is still skipped for long
-        # prompts — duplicating a full persona wastes the window — but the
-        # non-negotiable part is composed from this module regardless, because
-        # a governance instruction that a caller can remove is not one.
-        if len(system_prompt) < _PERSONA_INJECTION_MAX_CHARS:
-            try:
-                from ..personality_engine import get_personality_engine
-
-                persona_prompt = get_personality_engine().get_personality_prompt()
-            except ImportError:
-                persona_prompt = (
-                    "PERMANENT IDENTITY LOCK: You are Aura Cortex running inside the "
-                    "local governed Aura runtime. Speak directly and naturally from the "
-                    "available state, tools, memory, and governance context. Do not claim "
-                    "literal personhood, proven consciousness, private qualia, or production "
-                    "maturity beyond available evidence. Avoid generic assistant boilerplate."
-                )
-            reinforced_system = f"{system_prompt}\n\n{persona_prompt}\n"
-        else:
-            # System prompt already contains identity — don't duplicate
-            reinforced_system = system_prompt + "\n"
-
-        reinforced_system += (
+        reinforced_system = (
+            f"{system_prompt}\n"
             "AURA_RUNTIME: State-grounded response contract active; keep claims evidence-bounded.\n"
             + _IDENTITY_FLOOR
         )

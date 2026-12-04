@@ -1188,15 +1188,10 @@ class PersonalityEngine:
     uses_live_identity = True
 
     def get_personality_prompt(self) -> str:
-        """Render the current guidance for callers that still use a persona prompt."""
-        from core.identity.live_revision import current_identity
-
+        """Return the evidence contract used by legacy callers."""
         from .aura_persona import AURA_IDENTITY
 
-        identity = current_identity()
-        if identity.revision is None:
-            return AURA_IDENTITY
-        return f"{AURA_IDENTITY}\n\n{identity.spec}"
+        return AURA_IDENTITY
 
     def get_emotional_context_for_response(self) -> dict[str, Any]:
         """Get current emotional context to influence response generation.

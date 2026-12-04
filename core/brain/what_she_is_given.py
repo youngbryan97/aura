@@ -152,6 +152,7 @@ logger = logging.getLogger("Aura.WhatSheIsGiven")
 #: The blocks her instruments write that are not in the observable registry.
 _READINGS = (
     "## PRESENT MOMENT",
+    "## RETAINED CONVERSATION TIMES",
     "## YOUR OWN INSTRUMENTS",
     "## WHAT YOU ACTUALLY JUST DID",
     # How the social phase read what was said: joking, sarcastic, at odds
@@ -174,7 +175,6 @@ _REMEMBERED = (
     "## CONSENTED USER PROFILE DATA",
     "## CONSENTED RELATIONSHIP TOPOLOGY",
     "## IDENTITY CHRONICLE",
-    "## CONTINUITY SUMMARY",
     "## HELD POSITION",
     "## WHAT YOU HAVE COME TO PREFER",
     "## WHAT YOU LEARNED BUILDING SIMILAR THINGS",
@@ -353,12 +353,7 @@ def _census(given: Any, system_prompt: Any, origin: str, persons_words: str) -> 
 
 
 def without_the_identity_lock(messages: Any, system_prompt: Any) -> tuple[Any, Any]:
-    """A person's turn in a lane that still words its contract, without the identity lock ("You are Aura Luna.
-    Here's who you are: ...", core/synthesis.py). Who she is lives in her cortex's weights (L01, closed 10 November
-    2026); the lock is for the smaller models that do not carry it. LIVE 12 November, "What is on my screen right
-    now?" went to her cortex with 2,400 characters of it ahead of the screen's reading, counted by her census. The
-    lane's contract and the readings stay.
-    """
+    """Remove the duplicate runtime identity anchor from a worded task lane."""
     try:
         from core.synthesis import get_identity_lock
 
@@ -417,14 +412,10 @@ def for_her_model(
     if not user_facing or worded:
         _census(messages, system_prompt, origin, "")
         return messages, system_prompt
-    from core.identity.live_revision import revision_reading
-
     withheld = readings_of_herself_withheld()
     about_self = not withheld and _turns_to_her(said)
     of_herself = _OF_HERSELF if about_self else ()
     readings = _of_this_turn(said)
-    if not withheld and (identity := revision_reading(about_self=about_self)):
-        readings.insert(0, identity)
     told = len(str(system_prompt or "")) + sum(
         len(str(message.get("content") or ""))
         for message in (messages if isinstance(messages, list) else [])

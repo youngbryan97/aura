@@ -1244,13 +1244,17 @@ class _AnswersTheDesktopDirectly:
         # The system prompt is what she cannot answer without, so it is
         # served first and the conversation takes the remainder; both are
         # held to the same measured rate.
-        history_messages, history_reach_note = _fit_history_to_what_is_left(
+        history_messages, budget_note = _fit_history_to_what_is_left(
             history_messages,
             system_prompt=system_prompt,
             max_tokens=max_tokens,
         )
-        if history_reach_note:
-            ambient_grounding_blocks.append(history_reach_note)
+        if budget_note or history_reach_note:
+            ambient_grounding_blocks.append(budget_note or history_reach_note)
+        from core.conversation.delivered_history import retained_exchange_timing
+
+        if transcript_timing := retained_exchange_timing(history_messages):
+            ambient_grounding_blocks.append(transcript_timing)
 
         if recent_conversation_context and not history_messages:
             ambient_grounding_blocks.append(

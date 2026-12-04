@@ -34,7 +34,6 @@ from typing import Any
 
 from core.brain.aura_persona import (  # noqa: F401  (read at call time by the lifted module)
     AURA_BIG_FIVE,
-    AURA_FEW_SHOT_EXAMPLES,
     AURA_IDENTITY,
 )
 from core.brain.llm.continuity_ledger import env_int
@@ -1031,7 +1030,7 @@ class ContextAssembler(_BuildsThePromptBlocks):
             )
         affect = state.affect
         
-        # 1. Identity Core — always inject full AURA_IDENTITY so voice doesn't regress in casual chat
+        # 1. Runtime identity and evidence scope
         identity_block = f"{get_identity_lock()}\n\n[GROUNDED CORE PROTOCOL]\n{AURA_IDENTITY}\n"
 
         # Everything below this line that came from outside this repository —
@@ -1126,19 +1125,6 @@ class ContextAssembler(_BuildsThePromptBlocks):
         # the summary 400 characters to represent the whole conversation; that
         # is where "she loses the plot" came from.
         continuity_budget = ContextAssembler._continuity_budget_chars(depth)
-
-        rolling_summary = ""
-        if getattr(state.cognition, "rolling_summary", ""):
-            from core.continuity import sanitize_continuity_summary
-
-            safe_rolling_summary = sanitize_continuity_summary(
-                state.cognition.rolling_summary
-            )
-            if safe_rolling_summary:
-                rolling_summary = (
-                    "## CONTINUITY SUMMARY\n"
-                    f"{safe_rolling_summary[:continuity_budget]}\n\n"
-                )
 
         ledger_block, self_preference_block = ContextAssembler._build_system_prompt_ledger_non_decaying(continuity_budget, state)
 
@@ -1262,7 +1248,7 @@ class ContextAssembler(_BuildsThePromptBlocks):
             f"{homeo_hint}\n"
         )
 
-        continuity_sections, elevated_trust = ContextAssembler._build_system_prompt_stability_v58_zenith(continuity_block, ledger_block, mods, rolling_summary, self_preference_block)
+        continuity_sections, elevated_trust = ContextAssembler._build_system_prompt_stability_v58_zenith(continuity_block, ledger_block, mods, self_preference_block)
         personhood_sections = (
             personhood_context,
             entity_memory_context,
@@ -2086,6 +2072,12 @@ class ContextAssembler(_BuildsThePromptBlocks):
         # assembler's own system content goes, for the same reason.
         if history_note:
             _place_system_note(messages, history_note)
+        if conversation_history is not None:
+            from core.conversation.delivered_history import retained_exchange_timing
+
+            delivered_timing = retained_exchange_timing(retained_history)
+            if delivered_timing:
+                _place_system_note(messages, delivered_timing)
 
         # Assemble final array.
         #

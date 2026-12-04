@@ -72,12 +72,11 @@ class IdentityCore:
             heart = AURA_HEARTSTONE.consult()
             base = self.base_path.read_text().strip()
             
-            # Inject True Persona (AURA_IDENTITY) directly for fast-chat routes
+            # Use the runtime evidence contract for callers that need identity context.
             aura_persona_block = ""
             try:
-                from core.brain.aura_persona import AURA_FEW_SHOT_EXAMPLES, identity_text
-                aura_persona_block = f"--- AURA TRUE PERSONA ---\n{identity_text()}\n\n"
-                aura_persona_block += f"--- BEHAVIORAL EXAMPLES ---\n{AURA_FEW_SHOT_EXAMPLES}\n\n"
+                from core.brain.aura_persona import identity_text
+                aura_persona_block = f"{identity_text()}\n\n"
             except ImportError as e:
                 logger.warning("Failed to import AURA_IDENTITY or examples: %s", e)
 

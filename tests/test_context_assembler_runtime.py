@@ -341,8 +341,8 @@ def test_deep_conversation_keeps_compact_continuity():
 
     prompt = ContextAssembler.build_system_prompt(state)
 
-    assert "## CONTINUITY SUMMARY" in prompt
-    assert "canonical desktop path" in prompt
+    assert "## CONTINUITY SUMMARY" not in prompt
+    assert "canonical desktop path" not in prompt
     assert "## TEMPORAL OBLIGATIONS" in prompt
     assert "Harden live context assembly" in prompt
 

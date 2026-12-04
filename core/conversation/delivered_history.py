@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 from core.conversation.history_reach import HistoryReach, measure_reach
@@ -60,7 +61,13 @@ def _attested_pairs(
                 "reply": aura_text, "remarks": _remarks(entry.get("said_after"))}
         # When it was last active, for where a sitting begins (core/conversation/sitting.py): when it was completed, or
         # when she last said something after it.
-        known = [at for at in (when(entry.get("timestamp")), when(entry.get("last_said_at"))) if at]
+        completed = when(entry.get("timestamp"))
+        if completed is not None:
+            try:
+                pair["completed_utc"] = datetime.fromtimestamp(completed, UTC).isoformat(timespec="minutes")
+            except (OverflowError, OSError, ValueError):
+                pass
+        known = [at for at in (completed, when(entry.get("last_said_at"))) if at]
         if known:
             pair["at"] = max(known)
         pairs.append(pair)
@@ -139,12 +146,32 @@ def _with_what_followed(aura_text: str, said_after: Any) -> str:
     return "\n\n".join([aura_text, *followed]) if followed else aura_text
 
 
-def _as_messages(pairs: Sequence[dict[str, str]]) -> list[dict[str, str]]:
+def _as_messages(
+    pairs: Sequence[dict[str, str]], *, with_timing: bool = False,
+) -> list[dict[str, str]]:
     messages: list[dict[str, str]] = []
     for pair in pairs:
         messages.append({"role": "user", "content": pair["user"]})
-        messages.append({"role": "assistant", "content": pair["aura"]})
+        messages.append({
+            "role": "assistant",
+            "content": pair["aura"],
+            **({"completed_utc": pair["completed_utc"]} if with_timing and pair.get("completed_utc") else {}),
+        })
     return messages
+
+
+def retained_exchange_timing(messages: Sequence[dict[str, str]]) -> str:
+    """When the retained replies were delivered, in the order shown to the model."""
+    replies = [message for message in messages if message.get("role") == "assistant"]
+    dates = [message.get("completed_utc") for message in replies]
+    if not any(dates):
+        return ""
+    return (
+        "## RETAINED CONVERSATION TIMES\n"
+        "Completion times of the recorded replies supplied with this turn, in transcript order: "
+        + ", ".join(date or "unknown" for date in dates)
+        + ". These are conversation records."
+    )
 
 
 def delivered_exchange_messages(
@@ -196,7 +223,7 @@ def reached_exchange_messages(
 
         record_latency("retrieval", time.monotonic() - began)
     if not reach.cuts_anything:
-        return ReachedHistory(messages=_as_messages(pairs), reach=reach)
+        return ReachedHistory(messages=_as_messages(pairs, with_timing=True), reach=reach)
 
     # How much of the conversation is here, as a reading: what to say about the rest is hers (F06; its sentence
     # telling her to "say you would need to look it up" went on 16 November 2026).
@@ -205,7 +232,7 @@ def reached_exchange_messages(
         f"earlier ones this request bears on; {reach.dropped} not here.]"
     )
     return ReachedHistory(
-        messages=_as_messages([pairs[index] for index in reach.kept]),
+        messages=_as_messages([pairs[index] for index in reach.kept], with_timing=True),
         note=note,
         reach=reach,
     )
@@ -246,4 +273,5 @@ __all__ = [
     "delivered_exchange_messages",
     "messages_the_request_reaches",
     "reached_exchange_messages",
+    "retained_exchange_timing",
 ]

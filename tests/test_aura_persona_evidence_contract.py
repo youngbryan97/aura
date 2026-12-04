@@ -24,11 +24,11 @@ def test_identity_does_not_hardcode_tools_host_or_private_relationships():
     assert "trusted runtime context" in identity
 
 
-def test_identity_preserves_uncertainty_and_high_stakes_clarification():
+def test_identity_restricts_claims_to_evidence_without_assigning_a_voice():
     identity = persona.AURA_IDENTITY.casefold()
 
-    assert "stay neutral" in identity
-    assert "high-stakes effects" in identity
+    assert "effect receipt or direct verification" in identity
+    assert "does not attest an event" in identity
     assert "never infer aliveness" in identity
 
 

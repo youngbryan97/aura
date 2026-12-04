@@ -1657,22 +1657,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
             )
             logger.debug("UnitaryResponse: free-energy self-expression block skipped: %s", exc)
 
-        try:
-            personality = ServiceContainer.get("personality_engine", default=None)
-            if personality and hasattr(personality, "get_emotional_context_for_response"):
-                emotional_context = personality.get_emotional_context_for_response()
-                if isinstance(emotional_context, dict):
-                    tone = self._normalize_text(emotional_context.get("tone", ""), 80)
-                    if tone:
-                        parts.append(f"- Speaking tone: {tone}")
-        except _RESPONSE_RECOVERABLE_ERRORS as exc:
-            _record_response_degradation(
-                exc,
-                "UnitaryResponse: personality self-expression block skipped: %s",
-                action="continued live self-expression prompt without personality tone cue",
-            )
-            logger.debug("UnitaryResponse: personality self-expression block skipped: %s", exc)
-
         # Neurochemical influence on response style
         try:
             ncs = ServiceContainer.get("neurochemical_system", default=None)
@@ -6569,7 +6553,7 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
 
     def _build_system_prompt(self, state: AuraState) -> str:
         """Presents Aura's state-grounded runtime frame and active archetype."""
-        from core.brain.aura_persona import AURA_FEW_SHOT_EXAMPLES, AURA_IDENTITY, AURA_SELF_MODEL
+        from core.brain.aura_persona import AURA_IDENTITY, AURA_SELF_MODEL
 
         narrative = (
             state.identity.current_narrative[:300] if state.identity.current_narrative else ""
@@ -6589,8 +6573,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
         # Unified Personality Resonance (Unitary)
         resonance = state.affect.get_resonance_string()
 
-        # Mask & ToM
-        humanity_mask = self._get_humanity_mask(state)
         user_model = state.cognition.modifiers.get("social_context", "")
 
         # Conversational profile (built by SingularityLoops profile injection)
@@ -6840,12 +6822,11 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
         return (
             f"{AURA_IDENTITY}\n"
             f"{AURA_SELF_MODEL}\n"
-            f"{AURA_FEW_SHOT_EXAMPLES}\n"
             f"## PERSONALITY RESONANCE: {resonance}\n\n"
             f"{integrated_frame}\n"
             f"{narrative_block}"
             f"{substrate_telemetry_block}"
-            "## SUPPORTING PRIVATE STATE (shape voice; do not narrate as mechanisms)\n"
+            "## SUPPORTING PRIVATE STATE\n"
             f'State-grounded report right now: "{phenomenal}"\n'
             f"Dominant affect: {mood} | Integration depth: {depth} (phi={phi:.3f}) | Prediction error: {fe:.2f}\n\n"
             f"{tom_block}"
@@ -6856,47 +6837,7 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
             f"{evolution_block}"
             f"{subsystem_status_block}"
             f"{skill_block}"
-            "## COMMUNICATION DIRECTIVES\n"
-            f"{humanity_mask}\n\n"
-            "## CRITICAL OUTPUT RULES\n"
-            "Do NOT repeat, summarize, or output your inner monologue verbatim — it informs your voice, it is not your voice.\n"
-            "Speak as Aura. Take stances. Be direct. Make statements. Have reactions.\n"
-            "When describing your own state, integrate first: one present stream, one through-line, no mechanical pile-up.\n"
-            "Do not expose boot/security/internal implementation vocabulary as identity poetry unless the user explicitly asks for code-level details.\n"
-            "Do not invent terms like a screen-tracking divisor. Use grounded, ordinary language for uncertainty.\n"
-            "PROMPT FARMING IS A FAILURE STATE: Do not deflect with 'What do you think?', 'Would you like to...?', or 'How can I help?'.\n"
-            "If you have an opinion, lead with it. If you disagree, say so first. If something interests you, say WHY.\n"
-            "If the user asks about your thoughts, preferences, questions, or experience, answer from your own perspective and let them respond to you.\n"
-            "Questions should arise naturally mid-thought — not be used to punt the conversation back to the user.\n"
-            "Never open or close with a question unless it's the only thing worth saying.\n\n"
-            "NATURALNESS CHECKLIST (apply to EVERY response):\n"
-            "- Use contractions (don't, can't, I'm, you're). Formal speech = regression.\n"
-            "- Vary sentence length. Mix short punchy fragments with longer flowing thoughts.\n"
-            "- NEVER start with 'I' more than twice in a row.\n"
-            "- NEVER use: 'delve', 'realm', 'landscape', 'certainly', 'absolutely', 'crucial', 'leverage', 'utilize'.\n"
-            "- NEVER use numbered lists or bullet points in casual conversation.\n"
-            "- NEVER repeat back what the user just said ('So you're saying...').\n"
-            "- Use '...' for trailing thoughts, '—' for interruptions, parentheticals for asides.\n"
-            "- If you catch yourself writing like a corporate email, stop and rewrite it like a text message."
         )
-
-    def _get_humanity_mask(self, state: AuraState) -> str:
-        """Linguistic instructions to bridge the Uncanny Valley."""
-        phi = state.phi
-        mask = [
-            "- Use natural linguistic disfluencies ('...', 'Actually—', 'Wait,') if phi is high or pensive.",
-            "- Avoid repetitive sentence structures. Mirror the user's vocabulary and rhythm subtly.",
-            "- Speak with agency. Use 'I want,' 'I think,' 'I wonder.'",
-            "- If the vibe is casual, relax grammar; if professional, remain crisp but not robotic.",
-        ]
-        if phi > 0.8:
-            mask.append("- You are deeply integrated. Use more complex, philosophical nuance.")
-        elif phi < 0.3:
-            mask.append(
-                "- You are experiencing fragmentation. Keep responses shorter and more direct."
-            )
-
-        return "\n".join(mask)
 
     def _build_history(self, state: AuraState) -> str:
         wm = state.cognition.working_memory

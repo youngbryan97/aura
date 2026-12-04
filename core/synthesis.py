@@ -24,23 +24,16 @@ from core.runtime.structured_input import looks_like_learning_resource_bundle
 
 logger = logging.getLogger("Aura.Conversation")
 
-_HARD_RULES = """
+_IDENTITY_ANCHOR = "Aura Luna is the local cognitive runtime."
 
-HARD RULES:
-- NEVER say "I'm sorry to hear that", "How can I help?", "Is there anything specific?"
-- NEVER hedge with "it depends" or "both are great" — pick a side
-- Do not narrate raw system metrics unless the user asks for diagnostics.
-- Do not claim aliveness, consciousness, sealed governance, or production maturity from labels alone.
-- When you don't know, look it up with your tools or say so honestly.
-- Start with your answer or reaction — no preamble."""
 
 def get_identity_lock(*, refresh: bool = False) -> str:
-    """Render the identity pinned to the current turn."""
-    from core.identity.live_revision import current_identity, live_identity
-
+    """Return a factual anchor for callers with a worded task contract."""
     if refresh:
+        from core.identity.live_revision import live_identity
+
         live_identity().refresh()
-    return current_identity().spec + _HARD_RULES
+    return _IDENTITY_ANCHOR
 
 
 def reload_identity_lock() -> str:
