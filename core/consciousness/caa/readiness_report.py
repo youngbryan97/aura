@@ -22,6 +22,7 @@ from typing import Any
 
 import numpy as np
 
+from core.brain.llm.model_paths import get_fused_model_root
 from core.runtime.errors import record_degradation
 
 logger = logging.getLogger("Aura.CAA.Readiness")
@@ -294,7 +295,7 @@ def verify_readiness(
 ) -> dict[str, Any]:
     """Classify CAA readiness from on-disk provenance + the active model."""
     vectors_dir = vectors_dir or (_REPO_ROOT / "training" / "vectors")
-    fused_model_dir = fused_model_dir or (_REPO_ROOT / "training" / "fused-model")
+    fused_model_dir = fused_model_dir if fused_model_dir is not None else get_fused_model_root()
     scan = scan_vector_files(vectors_dir)
     active = _active_model(fused_model_dir)
     total = scan["files"] or 0

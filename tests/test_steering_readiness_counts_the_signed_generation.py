@@ -54,6 +54,28 @@ def test_a_signed_generation_is_counted_at_the_layers_it_carries(signed, tmp_pat
     assert report["steering_capacity_pct"] == 100.0
 
 
+def test_integrity_audit_uses_the_promoted_model_root_from_the_desktop_launch(signed, tmp_path, monkeypatch):
+    from core.runtime.integrity_audit import run_integrity_audit
+
+    runtime_root = tmp_path / "installation" / "training" / "fused-model"
+    runtime_root.mkdir(parents=True)
+    worktree = tmp_path / "source" / "worktree"
+    worktree.mkdir(parents=True)
+    monkeypatch.setattr(readiness_report, "_REPO_ROOT", worktree)
+    monkeypatch.setenv("AURA_FUSED_MODEL_ROOT", str(runtime_root))
+    read = readiness_report._active_model
+
+    def read_desktop_pointer(root):
+        assert root == runtime_root
+        return read(root)
+
+    monkeypatch.setattr(readiness_report, "_active_model", read_desktop_pointer)
+    report = run_integrity_audit(log=False)
+    assert report["caa_readiness"]["runtime_contract"]["expected_extracted"] == len(KEYS) * len(LAYERS)
+    assert report["caa_readiness"]["level"] == "production"
+    assert not any(item.startswith("CAA steering") for item in report["advisory"])
+
+
 def test_a_vector_changed_after_signing_counts_for_nothing(signed, tmp_path) -> None:
     from pathlib import Path
 
