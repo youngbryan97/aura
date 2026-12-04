@@ -146,3 +146,23 @@ def test_what_a_move_from_an_ending_leads_into_is_one_piece_fewer_or_one_become_
     assert tuple(sorted(((FIRST, "K"), (FIRST, "P"), (SECOND, "K")))) in into
     assert all(len(e) == 4 for e in into if (FIRST, "P") not in e and len(e) != 3)
     assert not any((SECOND, "K") not in e or (FIRST, "K") not in e for e in into)
+
+
+def test_an_ending_is_kept_packed_and_one_kept_before_it_was_packed_still_reads() -> None:
+    import json as _json
+
+    from core.agency.pieces_by_their_kind import FIRST, SECOND
+    from core.agency.what_a_small_ending_comes_to import Ending
+
+    values = np.zeros(2 * 16 ** 3, dtype=np.int16)
+    values[::7] = 5
+    ending = Ending(pieces=((FIRST, "K"), (FIRST, "Q"), (SECOND, "K")), rows=4, columns=4, rules="r", values=values,
+                    complete=True)
+    packed = ending.as_bytes()
+    assert len(packed) < values.nbytes / 4
+    back = Ending.from_bytes(packed)
+    assert back is not None and np.array_equal(back.values, values) and back.complete
+    head = _json.dumps({"pieces": ending.pieces, "rows": 4, "columns": 4, "rules": "r", "complete": True}).encode()
+    before = len(head).to_bytes(4, "big") + head + values.astype("<i2").tobytes()
+    assert np.array_equal(Ending.from_bytes(before).values, values)
+    assert Ending.from_bytes(packed[:-10]) is None
