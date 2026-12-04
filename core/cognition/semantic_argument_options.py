@@ -26,6 +26,7 @@ from core.cognition.floor_classes import (
     integer_choices,
     prove_floor_constant,
 )
+from core.cognition.integer_possibilities import IntegerPossibilities
 from core.cognition.the_floor_she_stands_on import ENOUGH_STEPS
 from core.cognition.procedure import (
     Precondition,
@@ -217,10 +218,11 @@ class RequestedEffects:
 class EffectAssessment:
     unobserved: frozenset[str]
     contradicted: frozenset[str]
+    input_consistent: bool = True
 
     @property
     def satisfied(self) -> bool:
-        return not (self.unobserved or self.contradicted)
+        return self.input_consistent and not (self.unobserved or self.contradicted)
 
 
 def _observed_constraint(assertion: Precondition, state: Mapping[str, Any]) -> bool | None:
@@ -243,6 +245,7 @@ class EffectForecast:
     absent: frozenset[str] = frozenset()
     integer_outputs: tuple[tuple[str, OpenFloorProgram], ...] = ()
     input_domains: Mapping[str, Iterable[int]] = field(default_factory=dict)
+    input_possibilities: IntegerPossibilities | None = None
 
     def __post_init__(self) -> None:
         self.signature.validate_structural_types()
@@ -255,6 +258,10 @@ class EffectForecast:
         if computed - integers or len(computed) != len(self.integer_outputs) or domains.keys() - scope:
             raise ValueError("computed effects require declared integer outputs and typed input domains")
         object.__setattr__(self, "input_domains", MappingProxyType(domains))
+        if self.input_possibilities is not None:
+            if domains or not scope.issubset(self.input_possibilities.unknowns):
+                raise ValueError("retained possibilities must cover the computed inputs")
+            object.__setattr__(self, "input_possibilities", self.input_possibilities.conditioned({}))
         if (any(not isinstance(key, str) or not key for key in (*outputs, *self.unchanged, *self.absent))
                 or len(outputs) != len(self.signature.effects)
                 or outputs & (self.unchanged | self.absent) or self.unchanged & self.absent):
@@ -279,21 +286,37 @@ class EffectForecast:
             elif not holds:
                 contradicted.add(key)
 
-        domains = dict(self.input_domains)
-        for key, values in self.input_domains.items():
+        possibilities = self.input_possibilities
+        declared_domains = possibilities.unknowns if possibilities is not None else self.input_domains
+        domains = dict(declared_domains)
+        fixed: dict[str, int] = {}
+        for key, values in declared_domains.items():
             if key not in before:
                 continue
             observed = before[key]
             if type(observed) is not int or observed not in values:
                 record(key, None)
             else:
+                fixed[key] = observed
                 domains[key] = frozenset({observed})
+        retained_worlds: int | None = None
+        if possibilities is not None:
+            if fixed:
+                possibilities = possibilities.conditioned(fixed)
+            retained_worlds = possibilities.count()
+            if not retained_worlds:
+                return EffectAssessment(request.keys | frozenset(fixed) | unobserved, frozenset(), False)
         for requirement in self.signature.preconditions:
             values = domains.get(requirement.key)
             if values is None:
                 record(requirement.key, _observed_constraint(requirement, before))
             else:
-                record(requirement.key, requirement.over_integers(values))
+                holds = requirement.over_integers(values)
+                if (holds is None and possibilities is not None
+                        and type(requirement.equals) is int and _kind_accepts_value(requirement.kind, 0)):
+                    support = possibilities.count(**{requirement.key: requirement.equals})
+                    holds = True if support == retained_worlds else False if support == 0 else None
+                record(requirement.key, holds)
         if unobserved or contradicted:
             return EffectAssessment(frozenset(unobserved), frozenset(contradicted))
 
@@ -314,7 +337,10 @@ class EffectForecast:
                 for name in program.scope
             )
             query = program if target is None else program.matches_integer(target)
-            prediction = evaluation.evaluate(query, inputs) if all(inputs) else None
+            if possibilities is not None:
+                prediction = evaluation.evaluate(query, possibilities)
+            else:
+                prediction = evaluation.evaluate(query, inputs) if all(inputs) else None
             if prediction is None or not prediction.complete:
                 return None
             outcomes = {bool(value) if target is not None else check({key: value}) for value, _ in prediction.counts}
@@ -348,10 +374,12 @@ class _EffectEvaluation:
 
     def __init__(self) -> None:
         self.remaining = ENOUGH_STEPS
-        self.proofs: dict[tuple[OpenFloorProgram, tuple[IntegerChoices, ...]], FloorPartition] = {}
+        self.proofs: dict[tuple[OpenFloorProgram, tuple[IntegerChoices, ...] | IntegerPossibilities], FloorPartition] = {}
 
-    def evaluate(self, program: OpenFloorProgram, inputs: tuple[Iterable[int], ...]) -> FloorPartition | None:
-        domain = tuple(map(integer_choices, inputs))
+    def evaluate(
+        self, program: OpenFloorProgram, inputs: tuple[Iterable[int], ...] | IntegerPossibilities,
+    ) -> FloorPartition | None:
+        domain = inputs if isinstance(inputs, IntegerPossibilities) else tuple(map(integer_choices, inputs))
         key = program, domain
         try:
             cached = self.proofs.get(key)
@@ -363,8 +391,9 @@ class _EffectEvaluation:
             return cached
         if self.remaining <= 0:
             return None
-        prediction = classify_floor_program(program, dict(zip(program.scope, domain, strict=True)), fuel=self.remaining)
-        self.remaining -= prediction.steps
+        evidence = domain if isinstance(domain, IntegerPossibilities) else dict(zip(program.scope, domain, strict=True))
+        prediction = classify_floor_program(program, evidence, fuel=self.remaining)
+        self.remaining -= prediction.steps + prediction.restriction_terms
         # A fuel refusal may leave unused fuel if a snapshot was unaffordable.
         # That work stays available for another, smaller proof.
         if prediction.complete and key is not None:
@@ -476,7 +505,7 @@ def bind_argument_options(
     tolerance = 1e-7 * (1.0 + abs(best.energy))
     missing = frozenset()
     selected_effects = observations.get(best.bindings)
-    if selected_effects is not None and selected_effects.unobserved:
+    if selected_effects is not None and not selected_effects.satisfied:
         return ArgumentInterpretation(
             GroundedBinding((), best.energy, best.bindings, gap, "partial", best.candidate_counts),
             option.inactive, selected_effects.unobserved,

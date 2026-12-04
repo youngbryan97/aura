@@ -19,6 +19,10 @@ The exact integer possibility store applies Floor observations and numbered-worl
 It computes the overlap of integer progressions by congruence and retains the resulting count without enumerating
 values. A subtraction that would exceed the product budget remains deferred. Regression tests count a two-axis
 space with up to \(10^{60}\) values, and compare overlapping cuts with direct enumeration on a small space.
+Subsequent Floor evaluations skip proved-empty branches and count outcomes against the remaining worlds.
+The offline binder can condition those worlds on observed input values and check an effect against the
+remaining correlated inputs, including observations from fields the effect program does not itself read.
+Conflicting observations leave the binding unresolved.
 
 For a finite additive objective, read the variable dependencies of each formal term. Eliminate decisions in reverse execution order and retain only the earlier variables each intermediate result needs. This preserves quantifier order across coupled choices. A certified policy can then use the observed prefix of the same problem without solving it again. A change in available actions, transition rules or payoff requires a fresh applicability check. [Dechter's bucket elimination](https://www.sciencedirect.com/science/article/pii/S0004370299000594).
 

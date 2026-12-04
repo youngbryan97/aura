@@ -441,6 +441,41 @@ def test_effect_obligation_checks_the_class_without_listing_distinct_outputs():
     assert forecast.assess(RequestedEffects(required=(supported,)), {"choice": 4}).satisfied
 
 
+def test_binder_reuses_proved_correlations_with_evidence_outside_the_effect_program():
+    from core.cognition.floor_classes import OpenFloorProgram
+    from core.cognition.integer_possibilities import IntegerPossibilities
+    from core.cognition.the_floor_she_stands_on import BELOW, IF, N, V
+
+    extent = 10**30
+    worlds = IntegerPossibilities({"level": range(extent), "confirmed": (0, 1)})
+    worlds.exclude_products((({"confirmed": {1}, "level": range(5, extent)}, "measured relation"),))
+    signature = Signature(effects=(Effect("out", "integer"),))
+    level_reading = OpenFloorProgram.from_expression(IF(BELOW(V("level"), N(5)), N(7), N(9)), ("level",))
+    valid = EffectForecast(signature, integer_outputs=(("out", level_reading),), input_possibilities=worlds)
+    invalid = EffectForecast(Signature(effects=(Effect("out", "integer", 2),)))
+    request = RequestedEffects(required=(Precondition("out", "integer", 7),))
+
+    assert valid.assess(request, {}).unobserved == {"out"}
+    assert valid.assess(request, {"confirmed": 1}).satisfied
+    impossible = valid.assess(request, {"confirmed": 1, "level": 5})
+    assert not impossible.satisfied and not impossible.input_consistent
+    assert not impossible.contradicted
+    assert worlds.count() == extent + 5
+
+    first = ContextReferent("operation", "first", "Action", "procedure:first")
+    second = ContextReferent("operation", "second", "Action", "procedure:second")
+    context = BindingContext((first, second), {"Action": None})
+    forecasts = {first.key: valid, second.key: invalid}
+    result = bind_argument_options(
+        context, BindingRole("operation", "effect", "Action"), (),
+        {first.key: OptionArguments(), second.key: OptionArguments()},
+        costs={("operation", first.key): 1.0, ("operation", second.key): 0.0},
+        effects=request, before={"confirmed": 1}, forecast=lambda bindings: forecasts[dict(bindings)["operation"]],
+    )
+    assert result.binding.executable
+    assert result.binding.bindings == (("operation", first.key),)
+
+
 def test_effect_checks_reuse_a_proof_across_distinct_candidate_operations(monkeypatch):
     from core.cognition import semantic_argument_options as options
     from core.cognition.floor_classes import OpenFloorProgram

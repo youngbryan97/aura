@@ -312,12 +312,16 @@ def classify_floor_program(
     max_cells: int = 1024,
     integer_bits: int = 4096,
 ) -> FloorPartition:
-    """Evaluate an open term over a product or its exactly retained worlds."""
+    """Evaluate a term over a product or its exactly retained worlds.
+
+    For retained worlds, the program may read a subset of the axes. Counts
+    still measure full worlds, including axes the program does not read.
+    """
     if any(type(value) is not int or value < 1 for value in (fuel, max_cells, integer_bits)):
         raise ValueError("floor class budgets must be positive integers")
     restricted = inputs if isinstance(inputs, IntegerPossibilities) else None
     axes = inputs.unknowns if isinstance(inputs, IntegerPossibilities) else inputs
-    if axes.keys() != set(program.scope):
+    if not set(program.scope).issubset(axes) or (restricted is None and len(axes) != len(program.scope)):
         raise ValueError("the finite domain must cover exactly the program's input names")
     domain = tuple((name, integer_choices(axes[name])) for name in program.scope)
     restriction_terms = 0

@@ -120,6 +120,24 @@ class IntegerPossibilities:
             if (intersection := _intersect(product, axes)) is not None
         )
 
+    def conditioned(self, bindings: Mapping[str, int]) -> IntegerPossibilities:
+        """Read a new exact possibility space conditioned on observed values."""
+        if bindings.keys() - self.unknowns.keys():
+            raise KeyError("the assignment belongs to a different possibility space")
+        if any(type(value) is not int or value not in self.unknowns[name] for name, value in bindings.items()):
+            raise ValueError("conditioning requires observed values within the initial integer domains")
+        fixed = {name: frozenset((value,)) for name, value in bindings.items()}
+        conditioned = IntegerPossibilities(self.unknowns | fixed, max_terms=self._max_terms)
+        terms: dict[Domain, int] = {}
+        for product, coefficient in self._terms.items():
+            intersection = _intersect(product, fixed)
+            if intersection is not None:
+                terms[intersection] = terms.get(intersection, 0) + coefficient
+        conditioned._terms = {term: coefficient for term, coefficient in terms.items() if coefficient}
+        conditioned._applied = self._applied.copy()
+        conditioned._deferred = self._deferred
+        return conditioned
+
     def exclude_products(self, exclusions: Iterable[tuple[Mapping[str, Iterable[int]], str]]) -> int:
         """Apply proved exclusions only, preserving unsupported and deferred worlds."""
         pending = []
