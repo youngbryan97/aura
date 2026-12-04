@@ -165,3 +165,38 @@ def test_a_judge_started_more_than_once_answers_as_many_asks_at_once(program: Pa
             assert list(pool.map(ask, places)) == [100.0, -100.0, 100.0]
     finally:
         close()
+
+
+def test_a_program_is_a_judge_at_each_look_and_its_judges_share_its_copies(program: Path, monkeypatch):
+    """Asked for two looks, one program is two judges, each named by its look and each asking it to look that long, and
+    both take turns with the copies started of it: no more copies are started for a second look."""
+    import core.skills.a_judge_her_world_keeps as module
+
+    monkeypatch.setattr(module, "programs_an_app_keeps", lambda app: [program])
+    started = AJudge.started
+    copies: list[object] = []
+
+    def counted(path):
+        judge = started(path)
+        copies.append(judge)
+        return judge
+
+    monkeypatch.setattr(AJudge, "started", classmethod(lambda _cls, path: counted(path)))
+    looked: list[tuple[int, int]] = []
+    asked = AJudge.asked
+
+    def looking(self, written, nodes):
+        looked.append((id(self), int(nodes)))
+        return asked(self, written, nodes)
+
+    monkeypatch.setattr(AJudge, "asked", looking)
+    judges, close = judges_her_world_keeps("anything", HER_START, first=0, royal={"d"}, nodes=(30_000, 1_500),
+                                           forced_end=1e4, copies=2)
+    try:
+        assert sorted(judges) == ["judge, looking at 1500 positions", "judge, looking at 30000 positions"]
+        place = ([(0, 0, 0, "a"), (0, 3, 0, "d"), (3, 3, 1, "d")], 0, [], None, 3)
+        assert judges["judge, looking at 1500 positions"](place) == judges["judge, looking at 30000 positions"](place)
+        assert [nodes for _copy, nodes in looked] == [1_500, 30_000]
+        assert len(copies) == 2 and {copy for copy, _nodes in looked} <= {id(c) for c in copies}
+    finally:
+        close()

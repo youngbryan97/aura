@@ -64,7 +64,7 @@ from core.utils.compressed_arrays import arrays_as_bytes
 
 logger = logging.getLogger("Aura.LearningFromABetterOneAtABoard")
 
-__all__ = ["A_FORCED_END", "ABetterOne", "HER_FIRST_LOOK", "a_round"]
+__all__ = ["A_FORCED_END", "ABetterOne", "HER_FIRST_LOOK", "JUDGES_LOOK_AT", "a_round"]
 
 #: Her quick judgement as her record of judges names it: her first look, before anything learned on top of it.
 HER_FIRST_LOOK = "her first look"
@@ -103,6 +103,18 @@ SETTLED_AT = 3000.0
 GAMES_LOOKED_AT = (60, 120, 240, 480)
 #: How her games in a test by games name the judgement she keeps, beside the judges that taught the ones on test.
 _KEPT = "the judgement she keeps"
+#: The looks a judge outside her is asked at: as many positions as she looks at for a move in her practice games, and
+#: as many as her longer look takes, so that each is compared with her own at the same effort. Each look is a judge of
+#: its own in her record, and each that teaches is given as long as the slowest judge of a round took (see _lessons).
+#: MEASURED 4 December 2026, four threads: her practice games came to a position in 2.0 ms with no longer look and in
+#: 16.5 ms with one; Stockfish answered in 0.22 ms looking at 1,000 positions and in 5.5 ms at 30,000. Its scores with
+#: no search, on 1.64 million positions, taught a judgement that won 0.535 a game against Stockfish at depth 6 where
+#: the one she kept won 0.404 (99 openings paired, 2.6 standard errors); its scores to depth 12 on 698k positions taught
+#: one that won 0.494. On 3,540 positions its scores looking at 1,000 positions agreed with its depth-12 scores 0.988.
+JUDGES_LOOK_AT = (NODES_A_MOVE, LONGER_LOOK_NODES)
+#: How a round numbers the games it keeps positions of: a round's games are numbered from its own count times this,
+#: and a round's lessons stop before their games would run into the next round's numbers.
+_GAMES_NUMBERED_A_ROUND = 10_000
 
 
 @dataclass
@@ -204,7 +216,7 @@ def _held_within(better: ABetterOne) -> None:
         del store.labelled[:extra]
         for labels in better.said.values():
             del labels[:extra]
-    rounds = len({int(g) // 10_000 for g in store.game})
+    rounds = len({int(g) // _GAMES_NUMBERED_A_ROUND for g in store.game})
     del store.scales[:-max(1, rounds)]
 
 
@@ -395,19 +407,27 @@ _EACH_SAMPLE = ("samples", "sample_scores", "sample_cells", "sample_static", "sa
                 "sample_places")
 
 
-def _played(engine: Any, family: Family, weights: Any, games: int, *, seed: int, threads: int) -> dict[str, Any]:
+def _parts(games: int, threads: int) -> int:
+    """How many parts a round's games are shared among."""
+    return max(1, min(int(threads), int(games), PARTS_AT_MOST))
+
+
+def _played(engine: Any, family: Family, weights: Any, games: int, *, seed: int, threads: int,
+            longer_look: bool = True, first_part: int = 0) -> dict[str, Any]:
     """A round's practice games, shared among ``threads`` and played at once, as one round's: the compiled games hold
     no lock of Python's. MEASURED 3 December 2026, a round's games took 9.4 seconds one after another and 3.9 shared
     among four threads. Each part has a seed of its own, which no part of a round with another seed has, whatever the
     threads of either (PARTS_AT_MOST), so that no two play the same games; its games are numbered after the parts before
-    it."""
-    parts = max(1, min(int(threads), int(games), PARTS_AT_MOST))
+    it. Parts are numbered from ``first_part``, so that a round's lessons play games its record did not. Without
+    ``longer_look`` no position is looked at longer, and none has her longer look's score."""
+    parts = _parts(games, threads)
     counts = [games // parts + (1 if n < games % parts else 0) for n in range(parts)]
 
     def part(n: int) -> dict[str, Any]:
         return engine.self_play(described(family), placed(family.the_start()), weights.as_json(), weights.as_json(),
-                                counts[n], NODES_A_MOVE, random_plies=RANDOM_PLIES, seed=seed * PARTS_AT_MOST + n,
-                                max_plies=GAME_PLIES_AT_MOST, deep_nodes=LONGER_LOOK_NODES)
+                                counts[n], NODES_A_MOVE, random_plies=RANDOM_PLIES,
+                                seed=seed * PARTS_AT_MOST + first_part + n, max_plies=GAME_PLIES_AT_MOST,
+                                deep_nodes=LONGER_LOOK_NODES if longer_look else 0)
 
     if parts == 1:
         return part(0)
@@ -424,6 +444,49 @@ def _played(engine: Any, family: Family, weights: Any, games: int, *, seed: int,
     return merged
 
 
+def _lessons(engine: Any, family: Family, weights: Any, better: ABetterOne,
+             judges: Mapping[str, Callable[[Any], float | None]], teachers: Collection[str], took: Mapping[str, float],
+             *, seed: int, threads: int, called_away: Callable[[], bool] | None = None) -> dict[str, int]:
+    """Lessons from each teacher outside her: every judge of a round is given as long as the slowest of them took, her
+    longer look's positions counted as its time, and a teacher that took less is asked about the positions of more
+    practice games, played with no longer look, for the rest of that time. A judge that answers in a tenth of the time
+    is told about ten times the positions. What each teacher was told about, by name.
+
+    The positions it is told about are kept with what it said alone, so that each teacher is fitted on every position it
+    judged; her record of judges is kept of the round's own positions only, where every judge was asked of the same
+    ones. A lesson stops where ``called_away`` says she is wanted elsewhere, and before its seeds or the numbers of its
+    games would run into another round's (PARTS_AT_MOST, _GAMES_NUMBERED_A_ROUND)."""
+    given = max(took.values(), default=0.0)
+    squares, columns = family.rows * family.columns, family.columns
+    parts = _parts(GAMES_A_ROUND, threads)
+    batch, told = 1, {}
+    batches_at_most = min(PARTS_AT_MOST // parts, _GAMES_NUMBERED_A_ROUND // GAMES_A_ROUND)
+    for teacher in teachers:
+        ask = judges.get(teacher)
+        if ask is None:
+            continue
+        spent, told[teacher] = float(took.get(teacher, 0.0)), 0
+        while spent < given and batch < batches_at_most and not (called_away is not None and called_away()):
+            began = time.monotonic()
+            played = _played(engine, family, weights, GAMES_A_ROUND, seed=seed, threads=threads, longer_look=False,
+                             first_part=batch * parts)
+            places = list(played.get("sample_places") or [])
+            quiet = list(played.get("sample_quiet") or [])
+            games_of = list(played.get("sample_games") or [])
+            asked = [i for i in range(len(places)) if i < len(quiet) and quiet[i]]
+            with ThreadPoolExecutor(max_workers=max(1, threads)) as pool:
+                said = list(pool.map(ask, [places[i] for i in asked]))
+            for i, value in zip(asked, said, strict=True):
+                if value is None:
+                    continue
+                game = (better.rounds + 1) * _GAMES_NUMBERED_A_ROUND + batch * GAMES_A_ROUND + int(games_of[i])
+                _kept_from(better, played, i, {teacher: value}, game, better.rounds, squares, columns)
+                told[teacher] += 1
+            batch += 1
+            spent += time.monotonic() - began
+    return told
+
+
 def a_round(family: Family, rehearsal: Any, better: ABetterOne, judges: Mapping[str, Callable[[Any], float | None]],
             *, seed: int = 1, threads: int = 1, seconds: float = 120.0, games: int = GAMES_A_ROUND,
             players: Mapping[str, Callable[[], Any]] | None = None,
@@ -438,6 +501,7 @@ def a_round(family: Family, rehearsal: Any, better: ABetterOne, judges: Mapping[
     if engine is None:
         return {}
     weights = rehearsal.weights
+    began = time.monotonic()
     try:
         played = _played(engine, family, weights, games, seed=seed, threads=threads)
     # not a failure: a build of the compiled search from before longer looks or whole positions has nothing to ask of.
@@ -455,11 +519,15 @@ def a_round(family: Family, rehearsal: Any, better: ABetterOne, judges: Mapping[
     # What each judge said, for the side to move. Her longer look is given for the first side, and turned.
     said_by: dict[str, list[float | None]] = {
         HER_LONGER_LOOK: [_first_sides(value, turn) for value, turn in zip(longer, turns, strict=True)]}
+    # How long each judge took over the round's positions: her longer look took as long as the games that sampled them.
+    took = {HER_LONGER_LOOK: time.monotonic() - began}
     # Asked from as many threads as she practises with: a judge started as many times answers that many at once.
     # MEASURED 3 December 2026 on the same rounds, four threads: a round took 8.0 seconds with one copy, 4.9 with four.
     with ThreadPoolExecutor(max_workers=max(1, threads)) as pool:
         for name, ask in judges.items():
+            asked_from = time.monotonic()
             said_by[name] = list(pool.map(ask, places))
+            took[name] = time.monotonic() - asked_from
     for i in range(len(places)):
         key = first_game + int(games_of[i])
         heard = {HER_FIRST_LOOK: _first_sides(glances[i], turns[i])}
@@ -505,9 +573,15 @@ def a_round(family: Family, rehearsal: Any, better: ABetterOne, judges: Mapping[
         said = {name: values[i] for name, values in said_by.items()}
         if all(value is None for value in said.values()):
             continue
-        _kept_from(better, played, i, said, (better.rounds + 1) * 10_000 + int(games_of[i]), better.rounds,
-                   squares, columns)
+        _kept_from(better, played, i, said, (better.rounds + 1) * _GAMES_NUMBERED_A_ROUND + int(games_of[i]),
+                   better.rounds, squares, columns)
         told += 1
+    if not (called_away is not None and called_away()):
+        lessons = _lessons(engine, family, weights, better, judges, teachers, took, seed=seed, threads=threads,
+                           called_away=called_away)
+        if lessons:
+            did["lessons"] = lessons
+            told += sum(lessons.values())
     store = better.taught
     if told:
         store.scales.append(calibrated_scale([float(x) for x in longer], results))

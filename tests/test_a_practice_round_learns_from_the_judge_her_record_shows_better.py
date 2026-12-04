@@ -83,9 +83,14 @@ class _Rehearsal:
 
 @pytest.fixture
 def practice(monkeypatch) -> _Practice:
+    """Her compiled practice stood in for, on a clock that does not move: every judge took no time, none is given any
+    for lessons, and a round is its record's positions alone (see _clocked for a clock that moves)."""
+    from types import SimpleNamespace
+
     stood_in = _Practice()
     monkeypatch.setattr(board, "_engine", lambda: stood_in)
     monkeypatch.setattr(board, "FIT_AT_LEAST", 10 ** 9)
+    monkeypatch.setattr(board, "time", SimpleNamespace(monotonic=lambda: 0.0))
     return stood_in
 
 
@@ -111,7 +116,92 @@ def test_a_judge_her_record_shows_better_teaches_her(practice):
     assert did["told"] > 0 and len(better.taught.parts) == better.learning.asked
     # What each judge said is kept in its own units, for the side to move, row for row.
     assert len(better.taught.slow) == len(better.said["outside"]) == len(better.taught.parts)
-    assert set(better.taught.slow) <= set(practice.longer_said)
+    # Her longer look said nothing of the positions of a lesson, which play no longer look.
+    assert {x for x in better.taught.slow if not math.isnan(x)} <= set(practice.longer_said)
+
+
+def _clocked(practice: _Practice, monkeypatch, *, a_game_s: float, a_game_looked_at_longer_s: float) -> list[float]:
+    """A clock for the round that moves only as the stand-in plays and the judges answer, so that what each took is
+    known: a game takes ``a_game_looked_at_longer_s`` where its positions are looked at longer, ``a_game_s`` where
+    not."""
+    from types import SimpleNamespace
+
+    now = [0.0]
+    monkeypatch.setattr(board, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    playing = practice.self_play
+
+    def timed(description, begin, a, b, games, nodes, **options):
+        now[0] += games * (a_game_looked_at_longer_s if options.get("deep_nodes") else a_game_s)
+        return playing(description, begin, a, b, games, nodes, **options)
+
+    monkeypatch.setattr(practice, "self_play", timed)
+    return now
+
+
+def _taking(ask, now: list[float], seconds: float):
+    def asked(place):
+        now[0] += seconds
+        return ask(place)
+
+    return asked
+
+
+def test_each_teacher_is_given_as_long_as_the_slowest_judge_took_and_a_quicker_one_is_told_of_more(practice,
+                                                                                                    monkeypatch):
+    """Her longer look takes a second a game, a quick judge a thousandth of a second a position and a slow one five
+    hundredths. Each teacher is given the eight seconds the round's positions took her longer look: the quick one is
+    asked about nine more rounds of games played with no longer look (0.8 seconds of games and 0.096 of answers each),
+    the slow one about one (0.8 and 4.8, after the 4.8 it took over the round's own)."""
+    now = _clocked(practice, monkeypatch, a_game_s=0.1, a_game_looked_at_longer_s=1.0)
+    judges = {"quick": _taking(_judge(practice, 0.05), now, 0.001), "slow": _taking(_judge(practice, 0.05), now, 0.05)}
+    better, rehearsal = ABetterOne(), _Rehearsal()
+    for seed in range(6):
+        a_round(CHESS, rehearsal, better, judges, seed=seed)
+    asked_before = better.learning.asked
+    rows_before = len(better.taught.parts)
+    did = a_round(CHESS, rehearsal, better, judges, seed=6)
+    assert {"quick", "slow"} <= set(did["teachers"])
+    a_round_of_positions = 12 * board.GAMES_A_ROUND
+    assert did["lessons"] == {"quick": 9 * a_round_of_positions, "slow": a_round_of_positions}
+    assert did["told"] == a_round_of_positions * 11 and better.learning.asked == asked_before + did["told"]
+    # A lesson's positions carry what its teacher said alone.
+    new = range(rows_before, len(better.taught.parts))
+    by_quick = [i for i in new if not math.isnan(better.said["quick"][i])]
+    by_slow = [i for i in new if not math.isnan(better.said["slow"][i])]
+    by_both = set(by_quick) & set(by_slow)
+    assert len(by_both) == a_round_of_positions
+    assert all(math.isnan(better.taught.slow[i]) for i in set(new) - by_both)
+    assert len(by_quick) - len(by_both) == 9 * a_round_of_positions and len(by_slow) - len(by_both) == a_round_of_positions
+    # Her record of judges is kept of the round's own positions, where every judge was asked of the same ones.
+    assert len(better.learning.record.ended) == 7 * board.GAMES_A_ROUND
+
+
+def test_a_lesson_stops_where_she_is_wanted_and_plays_no_game_her_record_or_another_round_played(practice,
+                                                                                                 monkeypatch):
+    now = _clocked(practice, monkeypatch, a_game_s=0.1, a_game_looked_at_longer_s=1.0)
+    judges = {"quick": _taking(_judge(practice, 0.05), now, 0.001)}
+    better, rehearsal = ABetterOne(), _Rehearsal()
+    seeded: list[int] = []
+    playing = practice.self_play
+
+    def seeds(description, begin, a, b, games, nodes, **options):
+        seeded.append(options["seed"])
+        return playing(description, begin, a, b, games, nodes, **options)
+
+    monkeypatch.setattr(practice, "self_play", seeds)
+    for seed in range(7):
+        did = a_round(CHESS, rehearsal, better, judges, seed=seed, threads=3)
+    assert did.get("lessons", {}).get("quick")
+    assert len(seeded) == len(set(seeded))
+    # Wanted elsewhere after two of a lesson's games, the lesson stops there.
+    asked = [0]
+
+    def away() -> bool:
+        asked[0] += 1
+        return asked[0] > 2
+
+    did = a_round(CHESS, rehearsal, better, judges, seed=7, threads=3, called_away=away)
+    assert did["lessons"] == {"quick": 12 * board.GAMES_A_ROUND}
 
 
 def test_a_rounds_games_are_shared_among_her_threads_as_one_rounds(practice, monkeypatch):

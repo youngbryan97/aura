@@ -229,3 +229,19 @@ def test_a_test_by_games_stops_when_she_is_called_away_and_counts_none_of_what_i
 def test_her_games_against_the_examiner_are_kept_and_read_back():
     better = ABetterOne(against=[(3.0, 1.0), (6.0, 0.5)])
     assert ABetterOne.from_bytes(better.as_bytes()).against == [(3.0, 1.0), (6.0, 0.5)]
+
+
+def test_a_program_plays_under_the_name_of_each_look_it_judges_at(tmp_path: Path, monkeypatch):
+    """The judge her record shows best is found playing at whichever look it judged at: the program is one player,
+    named at each, and plays at the setting a game gives it."""
+    import core.skills.a_judge_her_world_keeps as module
+
+    program, _log = _program(tmp_path)
+    monkeypatch.setattr(module, "programs_an_app_keeps", lambda app: [program])
+    players, close = players_her_world_keeps("anything", dict(CHESS.start), first=0, royal={"K"},
+                                             named_at=(30_000, 1_500))
+    try:
+        assert sorted(players) == ["player, looking at 1500 positions", "player, looking at 30000 positions"]
+        assert len(set(players.values())) == 1
+    finally:
+        close()

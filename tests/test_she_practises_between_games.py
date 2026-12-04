@@ -210,7 +210,6 @@ def test_the_programs_her_world_keeps_are_played_only_while_what_she_learned_is_
     are closed with the round; a game in the world calls the round's games off."""
     import core.agency.learning_from_a_better_one_at_a_board as board
     import core.skills.a_judge_her_world_keeps as judges
-    from core.agency.what_a_kind_is_worth import LONGER_LOOK_NODES
     from core.cognition.learning_from_a_better_one import ChoicesJudged
 
     _rounds_run(monkeypatch)
@@ -236,7 +235,8 @@ def test_the_programs_her_world_keeps_are_played_only_while_what_she_learned_is_
         name, written = practice._the_board_she_last_played()
         practice._learn_from_a_better_one(name, written)
     assert given == [({}, False), ({"outside": player}, False)]
-    assert opened == [LONGER_LOOK_NODES] and closed == [True]
+    # Named at each look a judge is asked at, so that the examiner her record shows best is found at either.
+    assert opened == [board.JUDGES_LOOK_AT] and closed == [True]
     monkeypatch.setattr(practice, "_PLAYING", 1)
     name, written = practice._the_board_she_last_played()
     practice._learn_from_a_better_one(name, written)

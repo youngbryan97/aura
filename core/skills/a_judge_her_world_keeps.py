@@ -514,16 +514,19 @@ def _lined_up_programs(app: str, start: dict, *, first: int,
     return found
 
 
-def judges_her_world_keeps(app: str, start: dict, *, first: int, royal: Collection[str], nodes: int,
+def judges_her_world_keeps(app: str, start: dict, *, first: int, royal: Collection[str], nodes: int | Collection[int],
                            forced_end: float, copies: int = 1,
                            ) -> tuple[dict[str, Callable[[Any], float | None]], Callable[[], None]]:
     """Every judge the app keeps that answers its greeting and lines up with her start, each as a way to ask it about a
     position of hers: what the position is worth to the side to move, in the judge's units, ``forced_end`` (turned to
     the side it favours) where it sees the end forced, None where it cannot say. Each judge is named by its program and
-    how many positions it looks at, for a judge looking longer is another judge. With them, what closes them all.
+    how many positions it looks at, for a judge looking longer is another judge: each program is a judge at each of
+    ``nodes``. With them, what closes them all.
 
-    Each program is started ``copies`` times, and each ask takes a copy no other ask holds and gives it back, so that
-    as many asks as there are copies can be answered at once from as many threads."""
+    Each program is started ``copies`` times, shared by its judges at every look, and each ask takes a copy no other
+    ask holds and gives it back, so that as many asks as there are copies can be answered at once from as many
+    threads."""
+    looks = sorted({int(nodes)} if isinstance(nodes, int) else {int(n) for n in nodes})
     judges: dict[str, Callable[[Any], float | None]] = {}
     opened: list[AJudge] = []
     for program, judge, notation in _lined_up_programs(app, start, first=first, royal=royal):
@@ -533,21 +536,23 @@ def judges_her_world_keeps(app: str, start: dict, *, first: int, royal: Collecti
                 opened.append(copy)
                 free.put(copy)
 
-        def ask(place: Any, free: queue.Queue = free, notation: Notation = notation) -> float | None:
-            written = notation.written(place)
-            if written is None:
-                return None
-            judge = free.get()
-            try:
-                said = judge.asked(written, nodes)
-            finally:
-                free.put(judge)
-            if said.forced_in is not None:
-                # Forced in nought or fewer moves is forced against the side to move.
-                return forced_end if said.forced_in > 0 else -forced_end
-            return said.score
+        for look in looks:
+            def ask(place: Any, free: queue.Queue = free, notation: Notation = notation, look: int = look,
+                    ) -> float | None:
+                written = notation.written(place)
+                if written is None:
+                    return None
+                judge = free.get()
+                try:
+                    said = judge.asked(written, look)
+                finally:
+                    free.put(judge)
+                if said.forced_in is not None:
+                    # Forced in nought or fewer moves is forced against the side to move.
+                    return forced_end if said.forced_in > 0 else -forced_end
+                return said.score
 
-        judges[_named(program, nodes)] = ask
+            judges[_named(program, look)] = ask
 
     def close() -> None:
         for judge in opened:
@@ -565,13 +570,15 @@ Choosing = Callable[[Any, list[tuple[Any, Any, Any]], float], "int | None"]
 Player = Callable[[], contextlib.AbstractContextManager[Choosing]]
 
 
-def players_her_world_keeps(app: str, start: dict, *, first: int, royal: Collection[str], named_at: int,
-                            copies: int = 1) -> tuple[dict[str, Player], Callable[[], None]]:
+def players_her_world_keeps(app: str, start: dict, *, first: int, royal: Collection[str],
+                            named_at: int | Collection[int], copies: int = 1,
+                            ) -> tuple[dict[str, Player], Callable[[], None]]:
     """Every program the app keeps that answers its greeting and lines up with her start, each as a player of games
     against her: for each game, a hold on one copy of it that has forgotten every game before, and with it a way to
     ask which of the moves her rules allow it would play, looking at as many positions as the setting given. Each
-    player is named as the judge the same program is when it looks at ``named_at`` positions, so that the judge her
-    record shows best can be found playing. With them, what closes them all.
+    player is named as each judge the same program is, looking at each of ``named_at`` positions, so that the judge
+    her record shows best can be found playing at whichever look it is: the program playing is the same program, at
+    the setting each game gives it. With them, what closes them all.
 
     Each program is started ``copies`` times, and each game holds a copy no other game holds, so that as many games as
     there are copies can be played at once from as many threads."""
@@ -604,7 +611,8 @@ def players_her_world_keeps(app: str, start: dict, *, first: int, royal: Collect
             finally:
                 free.put(player)
 
-        players[_named(program, named_at)] = a_game
+        for look in sorted({int(named_at)} if isinstance(named_at, int) else {int(n) for n in named_at}):
+            players[_named(program, look)] = a_game
 
     def close() -> None:
         for player in opened:

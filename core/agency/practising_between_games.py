@@ -238,9 +238,14 @@ def _learn_from_a_better_one(name: str, written: tuple[int, int]) -> dict[str, A
     one teaches (core/agency/learning_from_a_better_one_at_a_board.py). What the round did; None
     where the world keeps no judge she can ask, for then nothing could examine what she learned. Blocks; run it in a
     thread."""
-    from core.agency.learning_from_a_better_one_at_a_board import A_FORCED_END, ABetterOne, a_round
+    from core.agency.learning_from_a_better_one_at_a_board import (
+        A_FORCED_END,
+        JUDGES_LOOK_AT,
+        ABetterOne,
+        a_round,
+    )
     from core.agency.playing_pieces_by_kind import _Rehearsing
-    from core.agency.what_a_kind_is_worth import LONGER_LOOK_NODES, royal_kinds
+    from core.agency.what_a_kind_is_worth import royal_kinds
     from core.skills.a_judge_her_world_keeps import judges_her_world_keeps, players_her_world_keeps
     from core.skills.screen_pursuit_board_of_pieces import _keep_what_she_learned
 
@@ -252,11 +257,12 @@ def _learn_from_a_better_one(name: str, written: tuple[int, int]) -> dict[str, A
     if not any(kind.steps for kind in family.kinds.values()):
         return None
     rehearsal = _HELD["rehearsal"] = _Rehearsing(_HELD["rehearsal"]).fitted_to(family)
-    # A judge is asked as long a look as her own longer look takes: the two are compared at the same effort. It is
-    # started once for each core she practises with, so that it answers as many positions at once.
+    # A judge is asked at each of her own looks, a move's and her longer look's, so that each is compared with hers at
+    # the same effort (JUDGES_LOOK_AT). It is started once for each core she practises with, so that it answers as many
+    # positions at once.
     cores = _cores_to_practise_with()
     judges, close = judges_her_world_keeps(kept.get("app") or name, dict(rules.start), first=family.the_start().turn,
-                                           royal=royal_kinds(family), nodes=LONGER_LOOK_NODES,
+                                           royal=royal_kinds(family), nodes=JUDGES_LOOK_AT,
                                            forced_end=A_FORCED_END, copies=cores)
     if not judges:
         close()
@@ -269,7 +275,7 @@ def _learn_from_a_better_one(name: str, written: tuple[int, int]) -> dict[str, A
     if rehearsal.better_one.learning.testing is not None:
         players, close_players = players_her_world_keeps(kept.get("app") or name, dict(rules.start),
                                                          first=family.the_start().turn, royal=royal_kinds(family),
-                                                         named_at=LONGER_LOOK_NODES, copies=cores)
+                                                         named_at=JUDGES_LOOK_AT, copies=cores)
     began = time.monotonic()
     # Each round is seeded by how many rounds she has had: a seed from the clock came round again every 27.8 hours, and a
     # round on a seed played before, with a judgement unchanged since, plays the same games and teaches nothing new.
