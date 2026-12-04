@@ -192,34 +192,43 @@ def keep() -> bool:
         record_degradation("what_she_gave_meaning", exc, severity="info",
                            action="serialize the learned language without losing operators")
         return False
-    if not kinds and not any(words.values()) and not _kept_at().exists():
+    target = _kept_at()
+    if not kinds and not any(words.values()) and not target.exists():
         return False
     body: dict[str, Any] = {"kinds": kinds, "language": words}
     try:
         from core.governance_context import local_internal_governed_scope
         from core.runtime.file_write_gateway import get_file_write_gateway
 
-        written = json.dumps(body)
+        written = json.dumps(body, sort_keys=True)
         if len(written) > _MOST_KEPT:
             logger.info("what she gave meaning to is too big to keep (%d)", len(written))
             return False
+        try:
+            with target.open(encoding="utf-8") as prior:
+                if prior.read(_MOST_KEPT + 1) == written:
+                    return True
+        except (FileNotFoundError, UnicodeDecodeError):
+            pass
+
         def _write() -> None:
             with local_internal_governed_scope(
                 "what_she_gave_meaning.keep", domain="state_mutation"
             ):
                 get_file_write_gateway().ensure_directory(
-                    _kept_at().parent, source="what_she_gave_meaning"
+                    target.parent, source="what_she_gave_meaning"
                 )
                 get_file_write_gateway().write_text(
-                    _kept_at(), written, source="what_she_gave_meaning"
+                    target, written, source="what_she_gave_meaning"
                 )
 
         _write()
         logger.info(
-            "kept %d meaning(s) and %d derived word(s) in %d way(s) of building",
+            "Saved %d meanings, %d derived addressings and operations, %d constructors, and %d other definitions.",
             len(kinds),
             len(words.get("addressings", {})) + len(words.get("operations", {})),
-            len(words.get("ways", [])),
+            sum(len(words.get(field, ())) for field in ("ways", "built", "wrote")),
+            sum(len(words.get(field, ())) for field in ("heads", "shapeless", "kinds_of_thing", "invented_operators")),
         )
         return True
     except (OSError, RuntimeError, TypeError, ValueError) as exc:

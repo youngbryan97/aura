@@ -121,6 +121,16 @@ def test_a_meaning_she_induced_comes_back():
     assert Node(kind="pairwise").apply((4, 9, 1, 2)) == (9, 9, 2, 2)
 
 
+def test_an_unchanged_meaning_does_not_write_again(tmp_path, caplog):
+    admit("pairwise", induce_from(PAIRWISE))
+    with caplog.at_level("INFO", logger="Aura.WhatSheGaveMeaning"):
+        assert keep_meanings()
+        first = (tmp_path / "meanings.json").stat()
+        assert keep_meanings()
+        assert (tmp_path / "meanings.json").stat() == first
+    assert sum("Saved 1 meanings" in record.message for record in caplog.records) == 1
+
+
 def test_a_written_node_carries_its_own_meaning():
     """So reading a node anywhere is enough to be able to run it."""
     admit("pairwise", induce_from(PAIRWISE))
