@@ -507,6 +507,20 @@ def assert_state_path_allowed(path: Path | str, *, source: str = "unknown") -> N
     )
 
 
+BENCHMARK_INSTANCE_HEADER = "X-Aura-Benchmark-Instance"
+
+
+def sandboxed_benchmark_instance() -> str | None:
+    """Name a benchmark process whose writes are confined away from live state."""
+    if (
+        runtime_profile() is RuntimeProfile.BENCH
+        and _bootstrap_env("AURA_ALLOW_LIVE_STATE_WRITE") != "1"
+        and not is_live_state_path(state_root())
+    ):
+        return runtime_instance_id()
+    return None
+
+
 def runtime_identity() -> dict[str, Any]:
     """Who this runtime is, for stamping onto anything it persists."""
     return {

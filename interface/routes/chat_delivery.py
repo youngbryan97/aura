@@ -988,8 +988,25 @@ def _paired_chat_response_boundary(handler: Callable[..., Any]) -> Callable[...,
         if isinstance(body, Request):
             request = body
             body = None
+        access = request_access_profile(request)
+        if request is not None:
+            from core.runtime.state_ownership import BENCHMARK_INSTANCE_HEADER, sandboxed_benchmark_instance
+
+            benchmark_instance = request.headers.get(BENCHMARK_INSTANCE_HEADER)
+            probe_memory = str(request.headers.get("X-Aura-Ephemeral-Memory") or "").casefold() == "true"
+            if probe_memory or benchmark_instance is not None:
+                running_benchmark = sandboxed_benchmark_instance()
+                if (
+                    access.get("surface") != "owner"
+                    or not running_benchmark
+                    or benchmark_instance != running_benchmark
+                ):
+                    return JSONResponse(
+                        {"status": "isolated_benchmark_required", "notice": "This probe requires its own benchmark runtime."},
+                        status_code=409,
+                    )
         exact_principal = _authenticated_chat_principal(request)
-        conversation_only = bool(request_access_profile(request).get("conversation_only", True))
+        conversation_only = bool(access.get("conversation_only", True))
         strict_output_status = bool(
             not conversation_only
             and request is not None

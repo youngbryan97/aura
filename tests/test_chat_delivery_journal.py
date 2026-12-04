@@ -1287,3 +1287,41 @@ async def test_a_turn_left_running_by_a_process_that_is_gone_is_settled_without_
     settled = await journal.get(_identity())
     assert settled.state is DeliveryState.AMBIGUOUS and settled.terminal
     assert "restarted" in str((settled.response or {}).get("response"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "headers, surface, running",
+    [
+        ({"X-Aura-Ephemeral-Memory": "true"}, "owner", None),
+        ({"X-Aura-Benchmark-Instance": "bench-prior"}, "owner", "bench-current"),
+        ({"X-Aura-Benchmark-Instance": "bench-current"}, "paired_device", "bench-current"),
+    ],
+)
+async def test_probe_mismatch_is_refused_before_reserving_any_live_delivery(monkeypatch, headers, surface, running):
+    from types import SimpleNamespace
+
+    from core.runtime import state_ownership
+    from interface.routes import chat as chat_mod
+
+    monkeypatch.setattr(
+        _chat_delivery, "request_access_profile",
+        lambda _: {"surface": surface, "conversation_only": surface != "owner"},
+    )
+    monkeypatch.setattr(state_ownership, "sandboxed_benchmark_instance", lambda: running)
+
+    def unexpected_journal():
+        raise AssertionError("a mismatched probe reached the delivery journal")
+
+    monkeypatch.setattr(_chat_delivery, "get_chat_delivery_journal", unexpected_journal)
+
+    @_chat_delivery._paired_chat_response_boundary
+    async def handler(*, body, request):
+        raise AssertionError("a mismatched probe entered thinking")
+
+    response = await handler(
+        body=chat_mod.ChatRequest(message="A benchmark fixture"),
+        request=SimpleNamespace(headers=headers),
+    )
+    assert response.status_code == 409
+    assert b"isolated_benchmark_required" in response.body

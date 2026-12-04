@@ -5887,6 +5887,11 @@ async def api_boot_health(request: Request = None):
         payload,
         include_diagnostics=access_profile.get("surface") == "owner",
     )
+    if access_profile.get("surface") == "owner":
+        from core.runtime.state_ownership import sandboxed_benchmark_instance
+
+        if benchmark_instance := sandboxed_benchmark_instance():
+            payload = {**payload, "sandboxed_benchmark_instance": benchmark_instance}
     return JSONResponse(payload, status_code=status_code)
 
 

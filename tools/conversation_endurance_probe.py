@@ -1,4 +1,4 @@
-"""Conversation endurance proof: hundreds of turns against the live instance.
+"""Conversation endurance proof: hundreds of turns on an isolated benchmark runtime.
 
 The daily-runtime claim is "deep questions, hundreds-of-turn conversations,
 no degradation". This probe is that claim as an executable: one session,
@@ -7,7 +7,7 @@ verifiable answers, introspection, retention plants/probes, philosophy),
 with per-turn latency, server memory/CPU, thermal level, incident counts,
 and a hard verdict at the end.
 
-Read-only against the runtime except for the conversation itself. No
+Conversation state is written inside the benchmark runtime. No
 external-effect task turns are sent — a 200-turn conversation must not
 spawn 200 background jobs.
 
@@ -36,6 +36,8 @@ from core.runtime.resource_observation import (  # noqa: E402
     ResourceObserver,
     get_resource_observer,
 )
+
+from core.runtime.state_ownership import BENCHMARK_INSTANCE_HEADER  # noqa: E402
 
 # Write to a NON-tracked, unique-per-run path. The old default was a
 # git-tracked file; a concurrent git op (Zenflow commits/stashes/checkouts
@@ -251,7 +253,7 @@ def _get_json(base: str, path: str, timeout: float = 8.0) -> dict:
         return json.load(resp)
 
 
-def _chat(base: str, session: str, message: str, timeout: float) -> tuple[str, str]:
+def _chat(base: str, session: str, message: str, timeout: float, *, benchmark_instance: str) -> tuple[str, str]:
     """Return (reply_text, served_status).
 
     served_status is the response's own attribution ('' on the clean path;
@@ -264,12 +266,7 @@ def _chat(base: str, session: str, message: str, timeout: float) -> tuple[str, s
         data=body,
         headers={
             "Content-Type": "application/json",
-            # The probe exercises the REAL conversation lane on purpose, but
-            # its turns must never persist into long-term memory — stored
-            # probe questions resurfacing in live chats caused visible
-            # thread-jumping drift. The memory facade also refuses
-            # endurance-/probe-prefixed session ids as a backstop.
-            "X-Aura-Ephemeral-Memory": "true",
+            BENCHMARK_INSTANCE_HEADER: benchmark_instance,
         },
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -375,7 +372,7 @@ def main() -> int:
     ap.add_argument("--turns", type=int, default=200)
     ap.add_argument("--deadline-min", type=float, default=110.0)
     ap.add_argument("--turn-timeout", type=float, default=240.0)
-    ap.add_argument("--base", default="http://127.0.0.1:8000")
+    ap.add_argument("--base", required=True, help="Base URL of a separately started benchmark runtime (AURA_BENCH_RUN=1).")
     ap.add_argument("--session", default=f"endurance-{time.strftime('%Y%m%d-%H%M')}")
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument(
@@ -410,33 +407,25 @@ def main() -> int:
     # still fail fast — three misses over ~60s is a real verdict.
     preflight_error = ""
     for attempt in range(3):
+        boot = {}
         try:
             boot = _get_json(args.base, "/api/health/boot")
         except urllib.error.HTTPError as exc:
-            # A degraded aggregate returns 503 WITH a boot-contract body. The
-            # probe's real dependency is the CONVERSATION lane — the same
-            # verdict the desktop GUI trusts (8e349d6c); aggregate health is
-            # telemetry this probe already records per turn.
             try:
                 boot = json.loads(exc.read().decode("utf-8", errors="replace"))
             except (ValueError, OSError, AttributeError):
-                boot = {}
-            if boot.get("conversation_ready") or boot.get("conversation_busy"):
-                print(
-                    "[endurance] runtime degraded "
-                    f"({str(boot.get('status_message', ''))[:80]}) but the "
-                    "conversation lane serves — proceeding; per-turn health "
-                    "snapshots carry the degradation.",
-                    flush=True,
-                )
-                break
+                pass
             preflight_error = f"RUNTIME UNAVAILABLE: {exc}"
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
             preflight_error = f"RUNTIME UNAVAILABLE: {exc}"
-        else:
-            if boot.get("ready") or boot.get("conversation_ready") or boot.get("conversation_busy"):
-                break
-            preflight_error = f"RUNTIME NOT READY: {boot}"
+        if isinstance(boot, dict) and (boot.get("ready") or boot.get("conversation_ready") or boot.get("conversation_busy")):
+            benchmark_instance = boot.get("sandboxed_benchmark_instance")
+            if not isinstance(benchmark_instance, str) or not benchmark_instance:
+                print("[endurance] the target is not an isolated benchmark runtime. No turns were submitted.", flush=True)
+                return 2
+            break
+        if not preflight_error:
+            preflight_error = "CONVERSATION NOT READY"
         if attempt < 2:
             print(f"[endurance] preflight miss ({preflight_error}); retrying in 20s...", flush=True)
             time.sleep(20.0)
@@ -488,8 +477,19 @@ def main() -> int:
             served_status = ""
             try:
                 reply, served_status = _chat(
-                    args.base, args.session, entry["text"], args.turn_timeout
+                    args.base, args.session, entry["text"], args.turn_timeout,
+                    benchmark_instance=benchmark_instance,
                 )
+            except urllib.error.HTTPError as exc:
+                if exc.code == 409:
+                    try:
+                        denial = json.load(exc)
+                    except (OSError, ValueError):
+                        denial = {}
+                    if isinstance(denial, dict) and denial.get("status") == "isolated_benchmark_required":
+                        print("[endurance] the original benchmark runtime is no longer serving. The run stopped.", flush=True)
+                        return 2
+                error = f"{type(exc).__name__}: {exc}"[:200]
             except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
                 error = f"{type(exc).__name__}: {exc}"[:200]
             latency = time.monotonic() - t0
