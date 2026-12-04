@@ -644,3 +644,43 @@ def test_a_short_name_is_an_alias_not_a_second_owner():
         "the short names are still full instance registrations, so the "
         "container holds two owners for one lifecycle"
     )
+
+
+def test_unobserved_context_never_looks_like_a_quiet_context(tmp_path):
+    monitor = CognitiveHealthMonitor(persist_path=str(tmp_path / "c.json"))
+    snapshot = monitor.record_turn(context_tokens=None, max_tokens=None)
+    assert snapshot.memory_pressure is None
+    assert snapshot.phase is CortanaPhase.UNMEASURED
+    assert monitor.observe_health().score is None
+    assert "context not measured" in monitor.get_system_prompt_injection()
+    assert not monitor.should_prune()
+
+
+def test_verified_worker_budget_reaches_its_turn_and_monitor(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from core.brain.llm.mlx_client_recording import _RecordsWhatTheWorkerDid
+    from core.container import ServiceContainer
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody, take_turn_context_budget
+
+    monitor = CognitiveHealthMonitor(persist_path=str(tmp_path / "c.json"))
+    monkeypatch.setattr(ServiceContainer, "peek", lambda _key, default=None: monitor)
+    client = SimpleNamespace(_current_request_id="work", _current_request_started_at=0.0)
+    report = {"requested_tokens": 850, "admitted_tokens": 500, "reserved_tokens": 200, "limit": 800}
+
+    with bind_turn_evidence_custody(session_id="session", turn_id="turn"):
+        _RecordsWhatTheWorkerDid._record_throughput_sample(
+            client, {"id": "other", "context_budget_usage": report},
+        )
+        assert take_turn_context_budget() is None
+        assert monitor.observe_health().score is None
+
+        _RecordsWhatTheWorkerDid._record_throughput_sample(
+            client, {"id": "work", "context_budget_usage": report},
+        )
+        observed = take_turn_context_budget()
+        assert observed is not None and observed.reduced_to_fit
+        assert take_turn_context_budget() is None
+        assert monitor.observe_health().measurement_source == "serving_worker_context_budget"
+        assert monitor.get_status()["context_budget"] == {**report, "reduced_to_fit": True}
+        assert monitor._total_turns == 0

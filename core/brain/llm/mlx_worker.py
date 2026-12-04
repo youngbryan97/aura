@@ -7167,6 +7167,7 @@ def _mlx_worker_loop(
                     total_generated_tokens = 0
                     interoception_payload = None
                     generation_performance: dict[str, Any] = {}
+                    context_budget_usage = None
                     # Every pass's timing, in order: a draft rejected here and written again is time the turn spent,
                     # and the reply's own timing is only the last pass's (turn_receipt.record_latency adds them).
                     generation_attempts: list[dict[str, Any]] = []
@@ -7564,6 +7565,7 @@ def _mlx_worker_loop(
                                         output_reserve=_output_reserve,
                                         architectural_window=effective_context_window,
                                     )
+                                    requested_prompt_tokens = len(tokens)
                                     if (
                                         not exact_resume_applied
                                         and len(tokens) + _output_reserve > _request_context_window
@@ -7577,6 +7579,13 @@ def _mlx_worker_loop(
                                             f"window={_request_context_window}"
                                         )
                                     prompt_token_count = len(tokens)
+                                    context_budget_usage = {
+                                        "requested_tokens": requested_prompt_tokens,
+                                        "admitted_tokens": prompt_token_count,
+                                        "reserved_tokens": _output_reserve,
+                                        "limit": _request_context_window,
+                                    }
+
                                     if (
                                         not exact_resume_applied
                                         and prompt_cache_lru is not None
@@ -9256,6 +9265,7 @@ def _mlx_worker_loop(
                             int(prompt_token_count) - int(prefill_tokens),
                         ),
                         "generation_performance": dict(generation_performance),
+                        "context_budget_usage": context_budget_usage,
                         "generation_attempts": [dict(attempt) for attempt in generation_attempts],
                         # The parent's OOM footprint probe must not cost an IPC
                         # round trip, so the size rides along with every result.

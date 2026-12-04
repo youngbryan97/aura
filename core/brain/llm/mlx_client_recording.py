@@ -59,6 +59,23 @@ class _RecordsWhatTheWorkerDid:
             record_generation,
         )
 
+        budget = response.get("context_budget_usage")
+        request_id = getattr(self, "_current_request_id", None)
+        if foreground_request and request_id and response.get("id") == request_id and isinstance(budget, dict):
+            from core.container import ServiceContainer
+            from core.conversation.turn_evidence_custody import record_turn_context_budget
+            from core.runtime.context_budget_usage import ContextBudgetUsage
+
+            try:
+                measurement = ContextBudgetUsage(request_id, **budget)
+                if record_turn_context_budget(measurement):
+                    monitor = ServiceContainer.peek("cortana", default=None)
+                    observe = getattr(monitor, "observe_context_budget", None)
+                    if callable(observe):
+                        observe(measurement)
+            except (TypeError, ValueError, AttributeError, RuntimeError) as exc:
+                logger.debug("Worker context budget could not be verified: %s", exc)
+
         try:
             started = float(getattr(self, "_current_request_started_at", 0.0) or 0.0)
             if started <= 0.0:

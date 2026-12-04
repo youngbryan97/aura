@@ -14,9 +14,10 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from enum import Enum
-from pathlib import Path
 from typing import Any
 
+from core.runtime.component_health import ComponentHealth
+from core.runtime.context_budget_usage import ContextBudgetUsage
 from core.runtime.numeric_guards import bounded_int, unit_float
 
 from core.fictional.common import (
@@ -37,6 +38,7 @@ class CortanaPhase(Enum):
     """
     The four stages of Cortana's rampancy, repurposed as cognitive health states.
     """
+    UNMEASURED     = "unmeasured"
     STABLE         = "stable"        # Healthy operation
     MELANCHOLIA    = "melancholia"   # Underutilized, apathetic
     ANGER          = "anger"         # Overloaded
@@ -48,7 +50,7 @@ class CortanaPhase(Enum):
 class CognitiveSnapshot:
     """Point-in-time cognitive health reading."""
     phase: CortanaPhase
-    memory_pressure: float       # 0.0–1.0
+    memory_pressure: float | None  # 0.0–1.0 when observed
     context_density: float       # How packed the current context is
     #: None when nobody graded the turn. A default here read as a
     #: measurement, which is how an ungraded turn became evidence.
@@ -103,7 +105,9 @@ class CognitiveHealthMonitor:
         self._total_turns: int = 0
         self._measured_turns: int = 0
         self._successful_turns: int = 0
-        self._phase: CortanaPhase = CortanaPhase.STABLE
+        self._phase: CortanaPhase = CortanaPhase.UNMEASURED
+        self._health = ComponentHealth(None, "no context budget has been observed")
+        self._context_budget: ContextBudgetUsage | None = None
         self._cross_topic_refs: int = 0
         self._unresolved_threads: int = 0
         self.persist_path = engine_state_path(
@@ -160,8 +164,8 @@ class CognitiveHealthMonitor:
 
     def record_turn(
         self,
-        context_tokens: int,
-        max_tokens: int,
+        context_tokens: int | None,
+        max_tokens: int | None,
         response_quality: float | None = None,
         identity_markers_present: bool | None = None,
         topics_in_play: int = 0,
@@ -171,8 +175,6 @@ class CognitiveHealthMonitor:
         # signals." `nan > 0.6` is False, so a NaN silently counted as a
         # FAILED turn; success_rate then decays and drives the verdict on
         # evidence that was never a judgement.
-        context_tokens = bounded_int(context_tokens, default=0, minimum=0)
-        max_tokens = bounded_int(max_tokens, default=1, minimum=1)
         topics_in_play = bounded_int(topics_in_play, default=0, minimum=0)
         resolved_topics = bounded_int(resolved_topics, default=0, minimum=0)
 
@@ -191,7 +193,15 @@ class CognitiveHealthMonitor:
 
         # Load is read from token and topic counts, which are measurements
         # whether or not anyone graded the answer.
-        memory_pressure = min(1.0, context_tokens / max(max_tokens, 1))
+        if type(context_tokens) is int and type(max_tokens) is int and context_tokens >= 0 and max_tokens > 0:
+            memory_pressure = min(1.0, context_tokens / max_tokens)
+            self._health = ComponentHealth(
+                1.0, "read an observed context token count and enforced limit",
+                measurement_source="context_budget",
+            ).at_sample()
+        else:
+            memory_pressure = None
+            self._health = ComponentHealth(None, "the turn had no observed context budget").at_sample()
         context_density = min(1.0, topics_in_play / 10.0)
         cross_linkage = min(1.0, self._unresolved_threads / 20.0)
 
@@ -200,14 +210,20 @@ class CognitiveHealthMonitor:
             self._measured_turns += 1
             identity_coherence = 1.0 if identity_markers_present else 0.3
             success_rate = self._successful_turns / max(self._total_turns, 1)
-            if (memory_pressure < 0.7 and identity_coherence > 0.8
-                    and success_rate > 0.7 and cross_linkage < 0.5):
-                self._coherence_score = min(1.0, self._coherence_score + 0.01)
-            else:
-                self._coherence_score = max(0.0, self._coherence_score - 0.001)
+            if memory_pressure is not None:
+                if (memory_pressure < 0.7 and identity_coherence > 0.8
+                        and success_rate > 0.7 and cross_linkage < 0.5):
+                    self._coherence_score = min(1.0, self._coherence_score + 0.01)
+                else:
+                    self._coherence_score = max(0.0, self._coherence_score - 0.001)
 
-        combined_load = (memory_pressure * 0.4 + cross_linkage * 0.4 + context_density * 0.2)
-        if self.coherence_is_reportable() and self._coherence_score >= self.METASTABILITY_THRESHOLD:
+        combined_load = (
+            memory_pressure * 0.4 + cross_linkage * 0.4 + context_density * 0.2
+            if memory_pressure is not None else None
+        )
+        if combined_load is None:
+            phase = CortanaPhase.UNMEASURED
+        elif self.coherence_is_reportable() and self._coherence_score >= self.METASTABILITY_THRESHOLD:
             phase = CortanaPhase.METASTABLE
         elif combined_load > self.OVERLOAD_THRESHOLD:
             if self._unresolved_threads > 15:
@@ -240,8 +256,10 @@ class CognitiveHealthMonitor:
         return self._measured_turns >= self.MIN_MEASURED_TURNS_TO_REPORT
 
     def _get_recommendation(
-        self, phase: CortanaPhase, pressure: float, cross_linkage: float
+        self, phase: CortanaPhase, pressure: float | None, cross_linkage: float
     ) -> str:
+        if phase == CortanaPhase.UNMEASURED:
+            return "Context load is unmeasured."
         if phase == CortanaPhase.METASTABLE:
             return "Sustained low load and graded coherence."
         if phase == CortanaPhase.ANGER:
@@ -255,6 +273,17 @@ class CognitiveHealthMonitor:
     def should_prune(self) -> bool:
         return self._phase in (CortanaPhase.ANGER, CortanaPhase.JEALOUSY)
 
+    def observe_context_budget(self, measurement: ContextBudgetUsage) -> None:
+        """Record the worker's observation without grading the answer."""
+        self._context_budget = measurement
+        self._health = ComponentHealth(
+            1.0, "read the serving worker's measured prompt and enforced window",
+            measurement_source="serving_worker_context_budget",
+        ).at_sample()
+
+    def observe_health(self) -> ComponentHealth:
+        return self._health
+
     def get_status(self) -> dict[str, Any]:
         return {
             "phase": self._phase.value,
@@ -263,6 +292,19 @@ class CognitiveHealthMonitor:
             "measured_turns": self._measured_turns,
             "total_turns": self._total_turns,
             "unresolved_threads": self._unresolved_threads,
+            "context_budget": self._context_budget_status(),
+        }
+
+    def _context_budget_status(self) -> dict[str, int | bool] | None:
+        measurement = self._context_budget
+        if measurement is None:
+            return None
+        return {
+            "requested_tokens": measurement.requested_tokens,
+            "admitted_tokens": measurement.admitted_tokens,
+            "reserved_tokens": measurement.reserved_tokens,
+            "limit": measurement.limit,
+            "reduced_to_fit": measurement.reduced_to_fit,
         }
 
     def get_system_prompt_injection(self) -> str:
@@ -275,16 +317,21 @@ class CognitiveHealthMonitor:
         graded turns is a number, not a finding.
         """
         latest = self._history[-1] if self._history else None
-        pressure = latest.memory_pressure if latest else 0.0
+        budget = self._context_budget
+        if budget is not None:
+            pressure = (budget.admitted_tokens + budget.reserved_tokens) / budget.limit
+        else:
+            pressure = latest.memory_pressure if latest is not None else None
+        context = f"{pressure:.0%}" if pressure is not None else "not measured"
         threads = self._unresolved_threads
         if not self.coherence_is_reportable():
             return (
-                f"[COGNITIVE LOAD: context {pressure:.0%}, {threads} open threads; "
+                f"[COGNITIVE LOAD: context {context}, {threads} open threads; "
                 f"coherence not measured ({self._measured_turns}/"
                 f"{self.MIN_MEASURED_TURNS_TO_REPORT} graded turns)]"
             )
         return (
-            f"[COGNITIVE LOAD: context {pressure:.0%}, {threads} open threads, "
+            f"[COGNITIVE LOAD: context {context}, {threads} open threads, "
             f"coherence {self._coherence_score:.0%} over {self._measured_turns} "
             "graded turns]"
         )

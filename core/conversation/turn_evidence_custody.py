@@ -43,6 +43,7 @@ from core.conversation.session_scope import (
     normalize_conversation_turn_id,
     user_question_var,
 )
+from core.runtime.context_budget_usage import ContextBudgetUsage
 from core.runtime.lockdep import checked_lock
 
 __all__ = [
@@ -56,6 +57,8 @@ __all__ = [
     "record_turn_tools_offered",
     "record_turn_model_generation",
     "record_turn_grounding",
+    "record_turn_context_budget",
+    "take_turn_context_budget",
     "record_turn_transcript",
     "record_turn_sensory_evidence",
     "record_turn_world_evidence",
@@ -111,6 +114,8 @@ class TurnEvidenceCustody:
         self._transcript: tuple[tuple[str, str], ...] | None = None
         self._sensory_evidence: dict[str, dict[str, Any]] = {}
         self._generations: list[dict[str, Any]] = []
+        self._context_budgets: dict[str, ContextBudgetUsage] = {}
+        self._context_budget_consumed = False
         self._capability_availability: dict[str, dict[str, Any]] = {}
         #: The tools offered to her model in this turn, in the order they were first offered.
         self._tools_offered: list[str] = []
@@ -417,6 +422,26 @@ class TurnEvidenceCustody:
             snapshot = tuple(self._sensory_evidence[channel] for channel in sorted(self._sensory_evidence))
         return deepcopy(snapshot)
 
+    def record_context_budget(self, measurement: ContextBudgetUsage) -> bool:
+        with self._lock:
+            if self._closed or self._context_budget_consumed or not self._identity_matches():
+                return False
+            if measurement.request_id in self._context_budgets:
+                return self._context_budgets[measurement.request_id] == measurement
+            if len(self._context_budgets) >= 32:
+                return False
+            self._context_budgets[measurement.request_id] = measurement
+            return True
+
+    def take_context_budget(self) -> ContextBudgetUsage | None:
+        with self._lock:
+            if self._closed or self._context_budget_consumed or not self._identity_matches():
+                return None
+            if not self._context_budgets:
+                return None
+            self._context_budget_consumed = True
+            return max(self._context_budgets.values(), key=lambda item: item.demand)
+
     def record_capability_availability(
         self,
         capability: Any,
@@ -496,6 +521,7 @@ class TurnEvidenceCustody:
             self._generations.clear()
             self._capability_availability.clear()
             self._tools_offered.clear()
+            self._context_budgets.clear()
 
 
 _ACTIVE_CUSTODY: contextvars.ContextVar[TurnEvidenceCustody | None] = contextvars.ContextVar(
@@ -636,6 +662,16 @@ def turn_capability_availability() -> tuple[dict[str, Any], ...]:
 
     custody = current_turn_evidence_custody()
     return custody.capability_availability() if custody is not None else ()
+
+
+def record_turn_context_budget(measurement: ContextBudgetUsage) -> bool:
+    custody = current_turn_evidence_custody()
+    return custody is not None and custody.record_context_budget(measurement)
+
+
+def take_turn_context_budget() -> ContextBudgetUsage | None:
+    custody = current_turn_evidence_custody()
+    return custody.take_context_budget() if custody is not None else None
 
 
 def record_turn_model_generation(

@@ -402,27 +402,20 @@ class ContextStreamingMixin:
             from core.container import ServiceContainer
             cortana = ServiceContainer.get("cortana", default=None)
             if cortana:
-                hist_str = str(self.conversation_history)
-                est_tokens = int(len(hist_str) / 4)
-                # A hardcoded 0.9 and an unconditional True are not
-                # measurements. They were the entire evidence base for a
-                # score reported as progress toward integrated personhood
-                # (CP126 14de312d). The token count is real; the grade is
-                # left unmeasured until something actually grades a turn.
-                cortana.record_turn(
-                    context_tokens=est_tokens,
-                    max_tokens=32768,
-                    response_quality=None,
-                    identity_markers_present=None,
-                    topics_in_play=1,
-                    resolved_topics=1
-                )
-                if cortana.should_prune():
-                    logger.info("Cortana: Saturation detected. Compacting history asynchronously...")
-                    self._fire_and_forget(
-                        self._prune_history_async(),
-                        name="orchestrator.cortana.prune_history"
+                from core.conversation.turn_evidence_custody import take_turn_context_budget
+
+                budget = take_turn_context_budget()
+                if budget is not None:
+                    cortana.record_turn(
+                        context_tokens=budget.admitted_tokens + budget.reserved_tokens,
+                        max_tokens=budget.limit,
                     )
+                    if budget.reduced_to_fit:
+                        logger.info("The worker reduced the prompt to meet its actual context budget.")
+                        self._fire_and_forget(
+                            self._prune_history_async(),
+                            name="orchestrator.cortana.prune_history",
+                        )
 
             # JARVIS activity telemetry
             jarvis = ServiceContainer.get("jarvis", default=None)

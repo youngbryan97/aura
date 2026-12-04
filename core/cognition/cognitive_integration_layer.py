@@ -716,31 +716,19 @@ class CognitiveIntegrationLayer:
         # Post-process with Cortana (CognitiveHealthMonitor)
         if cortana:
             try:
-                # Approximate token counts for health monitoring
-                ctx_tokens = len(str(context)) // 4 if context else 0
-                max_tokens = 8192
+                from core.conversation.turn_evidence_custody import take_turn_context_budget
 
-                # No grade and no identity reading are passed, because
-                # neither is measured here. "Nothing raised" was being
-                # mapped to a quality of 0.9 and identity coherence was
-                # asserted True on every turn, and Cortana's coherence
-                # score grew on that (CP126 14de312d). Token and topic
-                # counts are real, so load and should_prune() still work.
-                cortana.record_turn(
-                    context_tokens=ctx_tokens,
-                    max_tokens=max_tokens,
-                    response_quality=None,
-                    identity_markers_present=None,
-                    topics_in_play=len(brief.key_points),
-                    resolved_topics=1
-                )
-                
-                # If Cortana determines context is saturated, trigger memory eviction
-                if cortana.should_prune():
-                    logger.warning("Cortana: Cognitive Overload detected. Evicting oldest context layers.")
-                    mem = resolve_memory_facade()
-                    if mem and hasattr(mem, "prune_context"):
-                         mem.prune_context()
+                budget = take_turn_context_budget()
+                if budget is not None:
+                    cortana.record_turn(
+                        context_tokens=budget.admitted_tokens + budget.reserved_tokens,
+                        max_tokens=budget.limit,
+                    )
+                    if budget.reduced_to_fit:
+                        logger.info("The worker reduced the prompt to meet its actual context budget.")
+                        mem = resolve_memory_facade()
+                        if mem and hasattr(mem, "prune_context"):
+                            mem.prune_context()
             except _CIL_RECOVERABLE_ERRORS as e:
                 _record_cil_degradation(
                     e,
