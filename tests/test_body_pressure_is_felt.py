@@ -201,7 +201,7 @@ def test_a_stale_substrate_snapshot_is_not_blended():
     assert "substrate_share_of_affect" not in state.response_modifiers
 
 
-def test_the_lifetime_blend_survives_the_rest_of_the_affect_phase():
+def test_the_lifetime_blend_survives_the_rest_of_the_affect_phase(monkeypatch):
     """It ran at the top of the phase and the derived-affect step three steps
     later recomputed curiosity from the emotions dictionary, overwriting it.
     Displacing the developmental state far enough to take novelty from 0.60 to
@@ -216,9 +216,18 @@ def test_the_lifetime_blend_survives_the_rest_of_the_affect_phase():
     derived = source.index("_derive_metrics")
     assert blend > derived, "the lifetime blend must run after affect is settled"
 
+    from core.ontogeny import lifetime
     from core.state.aura_state import AuraState
 
+    measured = []
+    monkeypatch.setattr(lifetime, "measure_settled_affect", measured.append)
     state = AuraState.default()
     state.cognition.working_memory.append({"role": "user", "content": "hello"})
     asyncio.run(AffectUpdatePhase(None).execute(state))
     assert "ontogenetic_novelty" in state.response_modifiers
+    assert measured == [{
+        "valence": state.affect.valence,
+        "arousal": state.affect.arousal,
+        "curiosity": state.affect.curiosity,
+        "engagement": state.affect.engagement,
+    }]

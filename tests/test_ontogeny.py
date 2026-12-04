@@ -371,10 +371,7 @@ class TestOntogeneticState:
         assert restored.steps == state.steps
 
     def test_feature_baseline_survives_restart_without_counting_missing_samples(self, sandbox: Path):
-        from datetime import UTC, datetime
-
-        from core.brain.present_moment import present_moment_block
-        from core.ontogeny.lifetime import LIFETIME_SCHEMA, affect_history_grounding
+        from core.ontogeny.lifetime import LIFETIME_SCHEMA
 
         schema = LIFETIME_SCHEMA
         path = sandbox / "state.npz"
@@ -395,20 +392,43 @@ class TestOntogeneticState:
         assert arousal.earlier_samples == 1
         assert arousal.earlier_standard_deviation is None
 
-        with pytest.MonkeyPatch.context() as patch:
-            patch.setattr("core.ontogeny.lifetime.last_reading", lambda: after)
-            now = datetime.fromtimestamp(after.sampled_at + 2, UTC)
-            grounding = present_moment_block(now=now)
-            assert "Functional affect sample 2s ago compared with earlier observations" in grounding
-            assert "valence +0.800, earlier mean +0.100 over 2 samples, difference +0.700" in grounding
-            assert "earlier standard deviation 0.424" in grounding
-            assert "arousal +0.700, earlier mean +0.500 over 1 sample, difference +0.200." in grounding
-            assert affect_history_grounding(now=after.sampled_at - 1) == ""
-
         # Equal-width schemas are distinct measurement contracts.
         changed = FeatureSchema(schema.control_point, schema.names, version=schema.version + 1)
         fresh = restored.observe(changed.vector({"affect_valence": 0.4}))
         assert not fresh.feature_comparisons
+
+    def test_present_moment_reads_settled_affect_without_stepping_the_reservoir(self, sandbox: Path, monkeypatch):
+        from datetime import UTC, datetime
+
+        from core.brain.present_moment import present_moment_block
+        from core.ontogeny import lifetime
+
+        schema = lifetime.SETTLED_AFFECT_SCHEMA
+        path = sandbox / "settled-affect.npz"
+        args = {"input_width": lifetime.LIFETIME_SCHEMA.width, "units": 16, "path": path}
+        state = OntogeneticState(**args)
+        monkeypatch.setattr(lifetime, "state", lambda: state)
+        monkeypatch.setattr(lifetime, "_last_affect", None)
+        state.observe(lifetime.LIFETIME_SCHEMA.vector({"affect_valence": 0.99}))
+        lifetime.measure_settled_affect({"valence": -0.2, "arousal": 0.5})
+        lifetime.measure_settled_affect({"valence": 0.4})
+        assert state.steps == 1
+        assert state.save()
+
+        restored = OntogeneticState(**args)
+        assert restored.load()
+        monkeypatch.setattr(lifetime, "state", lambda: restored)
+        after = lifetime.measure_settled_affect({"valence": 0.8, "arousal": 0.7, "curiosity": 0.3})
+        assert after is not None and after.schema_id == schema.schema_id
+        assert restored.steps == 1
+        now = datetime.fromtimestamp(after.sampled_at + 2, UTC)
+        grounding = present_moment_block(now=now)
+        assert "Functional affect measured 2s ago" in grounding
+        assert "valence +0.800, earlier mean +0.100 over 2 samples, difference +0.700" in grounding
+        assert "earlier standard deviation 0.424" in grounding
+        assert "arousal +0.700, earlier mean +0.500 over 1 sample, difference +0.200." in grounding
+        assert "curiosity +0.300" not in grounding
+        assert lifetime.affect_history_grounding(now=after.sampled_at - 1) == ""
 
     def test_interleaved_measurement_streams_and_state_motion_survive_restart(self, sandbox: Path):
         left = FeatureSchema("left", ("level", "load"))

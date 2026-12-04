@@ -597,6 +597,14 @@ class AffectUpdatePhase(Phase):
 
         # 7. Despair Spiral check (Injection)
         self._check_resilience_surges(affect)
+        from core.ontogeny.lifetime import measure_settled_affect
+
+        measure_settled_affect({
+            "valence": affect.valence,
+            "arousal": affect.arousal,
+            "curiosity": affect.curiosity,
+            "engagement": affect.engagement,
+        })
         
         # 8. And what she holds in mind settles on what she now feels. See
         # memory_retrieval.settle_on_what_she_feels.

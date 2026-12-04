@@ -24,13 +24,19 @@ import logging
 import math
 import time
 from collections.abc import Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from core.ontogeny.features import FeatureSchema
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_lock
 
-__all__ = ["LIFETIME", "LIFETIME_SCHEMA", "advance", "affect_history_grounding", "last_reading", "reset_for_test", "state"]
+if TYPE_CHECKING:
+    from core.ontogeny.state import FeatureObservation
+
+__all__ = [
+    "LIFETIME", "LIFETIME_SCHEMA", "SETTLED_AFFECT_SCHEMA", "advance",
+    "affect_history_grounding", "last_reading", "measure_settled_affect", "reset_for_test", "state",
+]
 
 logger = logging.getLogger("Aura.Ontogeny.Lifetime")
 
@@ -57,7 +63,7 @@ LIFETIME_SCHEMA = FeatureSchema(
     ),
     sources={
         "perception": "AuraState.world.recent_percepts",
-        "interoception": "AuraState.soma.hardware",
+        "interoception": "AuraState.soma.exertion",
         "affect_valence": "AuraState.affect.valence",
         "affect_arousal": "AuraState.affect.arousal",
         "workspace": "AuraState.cognition.conversation_energy",
@@ -69,8 +75,15 @@ LIFETIME_SCHEMA = FeatureSchema(
     },
 )
 
+SETTLED_AFFECT_SCHEMA = FeatureSchema(
+    control_point="affect.phase_settled",
+    names=("valence", "arousal", "curiosity", "engagement"),
+    sources={name: f"AuraState.affect.{name}" for name in ("valence", "arousal", "curiosity", "engagement")},
+)
+
 _lock = checked_lock("core.ontogeny.lifetime._lock")
 _last: Any = None
+_last_affect: FeatureObservation | None = None
 
 
 def advance(features: Mapping[str, float]) -> Any:
@@ -121,36 +134,50 @@ def last_reading() -> Any:
         return _last
 
 
+def measure_settled_affect(features: Mapping[str, float]) -> FeatureObservation | None:
+    """Record the affect left by the phase for downstream cognition."""
+    global _last_affect
+    try:
+        reservoir = state()
+        if reservoir is None:
+            return None
+        reading = reservoir.measure(SETTLED_AFFECT_SCHEMA.vector(features))
+    except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
+        record_degradation("ontogeny_lifetime", exc, action="could not compare settled affect")
+        return None
+    with _lock:
+        _last_affect = reading
+    return reading
+
+
 def affect_history_grounding(*, now: float | None = None) -> str:
     """One comparison of observed affect with readings in the same schema."""
-    reading = last_reading()
-    if getattr(reading, "observation_schema", None) != LIFETIME_SCHEMA.schema_id:
+    with _lock:
+        reading = _last_affect
+    if reading is None:
         return ""
     reference = time.time() if now is None else now
     age = reference - reading.sampled_at
     if not math.isfinite(age) or reading.sampled_at <= 0 or age < 0:
         return ""
-    labels = {"affect_valence": "valence", "affect_arousal": "arousal"}
     terms = []
-    for component in reading.feature_comparisons:
-        name = labels.get(component.name)
-        if name is None:
-            continue
+    for component in reading.comparisons:
         difference = component.observed - component.earlier_mean
         spread = component.earlier_standard_deviation
         samples = component.earlier_samples
         sample_label = "sample" if samples == 1 else "samples"
         terms.append(
-            f"{name} {component.observed:+.3f}, earlier mean {component.earlier_mean:+.3f} "
+            f"{component.name} {component.observed:+.3f}, earlier mean {component.earlier_mean:+.3f} "
             f"over {samples:,} {sample_label}, difference {difference:+.3f}"
             + (f", earlier standard deviation {spread:.3f}" if spread is not None else "")
         )
     if not terms:
         return ""
-    return f"Functional affect sample {age:.0f}s ago compared with earlier observations: " + "; ".join(terms) + "."
+    return f"Functional affect measured {age:.0f}s ago, compared with earlier observations. " + ". ".join(terms) + "."
 
 
 def reset_for_test() -> None:
-    global _last
+    global _last, _last_affect
     with _lock:
         _last = None
+        _last_affect = None

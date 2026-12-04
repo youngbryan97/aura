@@ -51,6 +51,8 @@ No percentage is meaningful until that inventory is reconciled.
   measures it again after releasing an idle worker. On the live replay the initial question and its follow-up passed
   the full-mind contract. A third message delivered an unfinished draft containing an unsupported attribution. Replaying
   that draft offline confirmed that the corrected sentence excision removes the attribution across paragraph breaks.
+  Terminal action-claim review now applies its existing findings to the authored draft in one pass.
+  When no reply survives that check, the delivery receipt records an unanswered turn.
   The attributed words were present in an earlier desktop exchange at 16:21, outside the isolated replay.
   Chat preparation and inference validation both had paths to unscoped shared history. They now use the admitted
   principal and transcript. Positional recall reads the exact session as of turn admission, and pairs replies by
@@ -70,6 +72,9 @@ No percentage is meaningful until that inventory is reconciled.
   applied to an emotion and which measured checks changed that result when withheld from the same computation. The next
   turn can voice those facts when relevant. The phase trace is available to diagnostics and no longer appended to chat.
   Test that the running native app uses the recorded affect evidence when it discusses a previous answer.
+  Restart tests preserve the authenticated prior-run orientation, the episode index, and measurement histories
+  for distinct producers. Usual-affect comparisons now measure the settled phase output, including curiosity
+  and engagement, without advancing the developmental reservoir a second time. The running app still needs a restart replay.
 
 ## Architecture qualification added on 2 December
 

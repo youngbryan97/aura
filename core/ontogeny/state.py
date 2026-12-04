@@ -92,6 +92,13 @@ class FeatureComparison:
     earlier_standard_deviation: float | None
 
 
+@dataclass(frozen=True, slots=True)
+class FeatureObservation:
+    schema_id: str
+    sampled_at: float
+    comparisons: tuple[FeatureComparison, ...]
+
+
 @dataclass(frozen=True)
 class StateReading:
     """One step of the reservoir, with the signals it makes available now."""
@@ -200,31 +207,42 @@ class OntogeneticState:
     def observe(self, vector: FeatureVector) -> StateReading:
         """Compare observed channels to their own prior readings and advance."""
         with self._lock:
-            key = (vector.control_point, vector.schema_id, vector.names)
-            moments = self._observations.get(key)
-            if moments is None:
-                moments = self._observations[key] = RunningMoments(len(vector.names))
-            comparisons = tuple(
-                FeatureComparison(
-                    name=name,
-                    observed=float(vector.values[index]),
-                    earlier_samples=int(moments.count[index]),
-                    earlier_mean=float(moments.mean[index]),
-                    earlier_standard_deviation=(
-                        float(np.sqrt(max(0.0, moments.m2[index] / (moments.count[index] - 1.0))))
-                        if moments.count[index] > 1 else None
-                    ),
-                )
-                for index, name in enumerate(vector.names)
-                if vector.present[index] and moments.count[index] > 0
-            )
+            moments, observation = self._observation_before_update(vector)
             reading = self.step(design_row(vector, moments, update=True))
             return replace(
                 reading,
-                observation_schema=vector.schema_id,
-                sampled_at=time.time(),
-                feature_comparisons=comparisons,
+                observation_schema=observation.schema_id,
+                sampled_at=observation.sampled_at,
+                feature_comparisons=observation.comparisons,
             )
+
+    def measure(self, vector: FeatureVector) -> FeatureObservation:
+        """Update a measurement stream while leaving the reservoir trajectory intact."""
+        with self._lock:
+            moments, observation = self._observation_before_update(vector)
+            moments.update(vector.values, vector.present)
+            return observation
+
+    def _observation_before_update(self, vector: FeatureVector) -> tuple[RunningMoments, FeatureObservation]:
+        key = (vector.control_point, vector.schema_id, vector.names)
+        moments = self._observations.get(key)
+        if moments is None:
+            moments = self._observations[key] = RunningMoments(len(vector.names))
+        comparisons = tuple(
+            FeatureComparison(
+                name=name,
+                observed=float(vector.values[index]),
+                earlier_samples=int(moments.count[index]),
+                earlier_mean=float(moments.mean[index]),
+                earlier_standard_deviation=(
+                    float(np.sqrt(max(0.0, moments.m2[index] / (moments.count[index] - 1.0))))
+                    if moments.count[index] > 1 else None
+                ),
+            )
+            for index, name in enumerate(vector.names)
+            if vector.present[index] and moments.count[index] > 0
+        )
+        return moments, FeatureObservation(vector.schema_id, time.time(), comparisons)
 
     @staticmethod
     def _decode_observation_moments(rows: Any, width: int) -> RunningMoments:
