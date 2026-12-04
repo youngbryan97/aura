@@ -1,0 +1,142 @@
+"""Exact possible worlds over integer products and their proved exclusions."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from types import MappingProxyType
+
+IntegerChoices = frozenset[int] | range
+Domain = tuple[tuple[str, IntegerChoices], ...]
+
+
+def choices_size(choices: IntegerChoices) -> int:
+    if isinstance(choices, range):
+        return max(0, (choices.stop - choices.start - 1) // choices.step + 1)
+    return len(choices)
+
+
+def integer_choices(values: Iterable[int]) -> IntegerChoices:
+    """Normalize a nonempty integer domain without expanding a progression."""
+    if isinstance(values, range):
+        if values:
+            return values if values.step > 0 else values[::-1]
+    else:
+        choices = frozenset(values)
+        if choices and all(type(value) is int for value in choices):
+            return choices
+    raise ValueError("floor inputs need named, nonempty integer domains")
+
+
+def _intersect_axis(left: IntegerChoices, right: IntegerChoices) -> IntegerChoices:
+    if not isinstance(left, range):
+        return frozenset(value for value in left if value in right)
+    if not isinstance(right, range):
+        return frozenset(value for value in right if value in left)
+    lower, upper = max(left.start, right.start), min(left[-1], right[-1])
+    common = math.gcd(left.step, right.step)
+    distance = right.start - left.start
+    if lower > upper or distance % common:
+        return range(0)
+    modulus = right.step // common
+    alignment = (distance // common * pow(left.step // common, -1, modulus)) % modulus
+    first_base = left.start + left.step * alignment
+    step = left.step * modulus
+    first = lower + (first_base - lower) % step
+    if first > upper:
+        return range(0)
+    return frozenset((first,)) if first + step > upper else range(first, upper + 1, step)
+
+
+def _intersect(left: Domain, right: Mapping[str, IntegerChoices]) -> Domain | None:
+    result = []
+    for name, values in left:
+        if name in right:
+            values = _intersect_axis(values, right[name])
+            if not values:
+                return None
+        result.append((name, values))
+    return tuple(result)
+
+
+@dataclass(frozen=True, slots=True)
+class IntegerRefutation:
+    domain: Domain
+    because: str
+
+
+class IntegerPossibilities:
+    """Keep the exact remaining integer products implicitly.
+
+    The signed products are a compact counting representation. Removing an
+    arithmetic progression does not require generating each retained residue
+    or each gap. If the representation would exceed the term allowance, the
+    corresponding exclusion remains deferred and the previous count survives.
+    """
+
+    def __init__(self, unknowns: Mapping[str, Iterable[int]], *, max_terms: int = 1024) -> None:
+        if type(max_terms) is not int or max_terms < 1 or any(type(name) is not str or not name for name in unknowns):
+            raise ValueError("integer possibilities require named axes and a positive term budget")
+        self._domain = tuple((name, integer_choices(values)) for name, values in unknowns.items())
+        self.unknowns: Mapping[str, IntegerChoices] = MappingProxyType(dict(self._domain))
+        self._terms: dict[Domain, int] = {self._domain: 1}
+        self._max_terms = max_terms
+        self._applied: list[IntegerRefutation] = []
+        self._deferred: tuple[IntegerRefutation, ...] = ()
+
+    @property
+    def refutations(self) -> tuple[IntegerRefutation, ...]:
+        return tuple(self._applied)
+
+    @property
+    def deferred(self) -> tuple[IntegerRefutation, ...]:
+        return self._deferred
+
+    @property
+    def term_count(self) -> int:
+        return len(self._terms)
+
+    def count(self, **bindings: int) -> int:
+        """Count retained worlds extending a partial assignment."""
+        if bindings.keys() - self.unknowns.keys():
+            raise KeyError("the assignment belongs to a different possibility space")
+        if any(type(value) is not int for value in bindings.values()):
+            raise TypeError("integer possibilities require integer assignments")
+        return sum(
+            coefficient * math.prod(choices_size(values) for name, values in domain if name not in bindings)
+            for domain, coefficient in self._terms.items()
+            if all(name not in bindings or bindings[name] in values for name, values in domain)
+        )
+
+    def exclude_products(self, exclusions: Iterable[tuple[Mapping[str, Iterable[int]], str]]) -> int:
+        """Apply proved exclusions only, preserving unsupported and deferred worlds."""
+        pending = []
+        for axes, reason in exclusions:
+            if axes.keys() - self.unknowns.keys():
+                raise KeyError("the refutation belongs to a different possibility space")
+            if not isinstance(reason, str) or not reason.strip():
+                raise ValueError("a refutation needs its evidence")
+            overlap = _intersect(self._domain, {name: integer_choices(values) for name, values in axes.items()})
+            if overlap is not None:
+                pending.append(IntegerRefutation(overlap, reason))
+
+        before = self.count()
+        deferred = dict.fromkeys(self._deferred)
+        for refutation in pending:
+            domains = dict(refutation.domain)
+            revised = self._terms.copy()
+            for term, coefficient in self._terms.items():
+                intersection = _intersect(term, domains)
+                if intersection is not None:
+                    revised[intersection] = revised.get(intersection, 0) - coefficient
+            revised = {term: value for term, value in revised.items() if value}
+            if len(revised) > self._max_terms:
+                deferred[refutation] = None
+                continue
+            self._terms = revised
+            deferred.pop(refutation, None)
+            if refutation not in self._applied:
+                self._applied.append(refutation)
+        self._deferred = tuple(deferred)
+        return before - self.count()

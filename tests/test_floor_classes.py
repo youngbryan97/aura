@@ -80,6 +80,15 @@ def test_exact_world_results_lift_through_a_program_that_numbers_entrances():
     assert book.settled("complete") == 1
     assert book.ways() == 50
 
+    from core.cognition.integer_possibilities import IntegerPossibilities
+
+    extent = 10**24
+    implicit = IntegerPossibilities({"complete": [0, 1], "priority": range(extent)})
+    require_numbered_world_result(implicit, world, entrance, (1, 0), because="require a zero-turn winning state")
+    assert implicit.count() == extent
+    assert implicit.count(complete=0) == 0
+    assert implicit.term_count == 2
+
     incomplete = worked_out_by_number(
         2, lambda index: 0 if index == 0 else None, lambda _: (1,), lambda _: None, lambda _: HERS,
     )

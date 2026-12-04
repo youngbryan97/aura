@@ -15,6 +15,11 @@ Abstract interpretation supports sound work over representations such as ranges.
 
 ## Measure structural savings across the whole computation
 
+The exact integer possibility store applies Floor observations and numbered-world refutations to compact products.
+It computes the overlap of integer progressions by congruence and retains the resulting count without enumerating
+values. A subtraction that would exceed the product budget remains deferred. Regression tests count a two-axis
+space with up to \(10^{60}\) values, and compare overlapping cuts with direct enumeration on a small space.
+
 For a finite additive objective, read the variable dependencies of each formal term. Eliminate decisions in reverse execution order and retain only the earlier variables each intermediate result needs. This preserves quantifier order across coupled choices. A certified policy can then use the observed prefix of the same problem without solving it again. A change in available actions, transition rules or payoff requires a fresh applicability check. [Dechter's bucket elimination](https://www.sciencedirect.com/science/article/pii/S0004370299000594).
 
 The evaluation has three comparisons. Solve small instances by exhaustive enumeration to check values and witness choices. Grow independent instances so their full number of action sequences is enormous while their measured local work remains small. Grow coupled instances where the exact procedure must spend more or leave a residual. Record discovery, verification, evaluation, and reuse costs on the same runs. Record the maximum size of a retained table and the largest earlier-variable set needed by an elimination. Count eliminated states against the residual at each step to avoid crediting overlapping proofs twice. Hypothetical throughput and compounding factors belong in scenario analysis. Production evidence comes from measured end-to-end work across repeated tasks, including newly discovered bottlenecks.

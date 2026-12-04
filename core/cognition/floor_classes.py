@@ -31,28 +31,13 @@ from core.cognition.the_floor_she_stands_on import (
 )
 from core.cognition.what_a_small_world_comes_to import OutcomeBound, WorkedByNumber
 from core.cognition.what_could_still_be import WhatCouldStillBe
-
-IntegerChoices = frozenset[int] | range
-Domain = tuple[tuple[str, IntegerChoices], ...]
-
-
-def _choices_size(choices: IntegerChoices) -> int:
-    if isinstance(choices, range):
-        # len(range(...)) is limited to Py_ssize_t, even when the range is valid.
-        return max(0, (choices.stop - choices.start - 1) // choices.step + 1)
-    return len(choices)
-
-
-def integer_choices(values: Iterable[int]) -> IntegerChoices:
-    """Normalize a nonempty integer domain without expanding a progression."""
-    if isinstance(values, range):
-        if values:
-            return values if values.step > 0 else values[::-1]
-    else:
-        choices = frozenset(values)
-        if choices and all(type(value) is int for value in choices):
-            return choices
-    raise ValueError("floor inputs need named, nonempty integer domains")
+from core.cognition.integer_possibilities import (
+    Domain as Domain,
+    IntegerChoices as IntegerChoices,
+    IntegerPossibilities,
+    choices_size as _choices_size,
+    integer_choices as integer_choices,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -398,7 +383,7 @@ def classify_floor_program(
 
 
 def observe_floor_result(
-    possibilities: WhatCouldStillBe,
+    possibilities: WhatCouldStillBe | IntegerPossibilities,
     program: OpenFloorProgram,
     observed: int,
     *,
@@ -466,7 +451,7 @@ def classify_numbered_world(
 
 
 def require_numbered_world_result(
-    possibilities: WhatCouldStillBe,
+    possibilities: WhatCouldStillBe | IntegerPossibilities,
     world: WorkedByNumber,
     entrance: OpenFloorProgram,
     required: tuple[int, int],
