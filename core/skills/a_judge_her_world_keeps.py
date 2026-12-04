@@ -18,10 +18,15 @@ Only compiled programs are started, never a script, and only one that answers th
 program that does not is quit at once. It is asked with as many positions looked at as the caller gives, so that it
 can be compared with a look of hers taking as many.
 
+The same program can also be asked to choose a move, as anyone playing it in the app asks it: of the moves her rules
+allow in a position of hers, which it would play, looking at as many positions as the setting of its strength gives.
+Its move is read back as one of hers, so that her own rules referee every game she plays against it.
+
 What is particular to this protocol and its notation is here and nowhere else; nothing outside this module knows it.
 """
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import logging
 import os
@@ -30,7 +35,7 @@ import queue
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,7 +43,8 @@ from typing import Any
 
 logger = logging.getLogger("Aura.AJudgeHerWorldKeeps")
 
-__all__ = ["AJudge", "Notation", "Said", "judges_her_world_keeps", "programs_an_app_keeps"]
+__all__ = ["AJudge", "Choosing", "Notation", "Player", "Said", "judges_her_world_keeps", "players_her_world_keeps",
+           "programs_an_app_keeps"]
 
 #: How long the program is given to answer its greeting, and to answer a question, in seconds.
 GREETED_WITHIN_S = 5.0
@@ -163,6 +169,20 @@ class Notation:
 
     def _square(self, r: int, c: int) -> tuple[int, int]:
         return (self.rows - 1 - r if self.flip_rows else r, self.columns - 1 - c if self.flip_columns else c)
+
+    def move_written(self, start: tuple[int, int], end: tuple[int, int], becomes: str | None = None) -> str | None:
+        """A move of hers, from square ``start`` to ``end`` and, where it changes the piece, into her kind ``becomes``,
+        as the program writes moves. None where the kind it becomes has no name of theirs."""
+        written = ""
+        for r, c in (start, end):
+            r, c = self._square(int(r), int(c))
+            written += f"{_FILES[c]}{r + 1}"
+        if becomes:
+            letter = self.letters.get(str(becomes))
+            if letter is None:
+                return None
+            written += letter.lower()
+        return written
 
     def written(self, place: Any) -> str | None:
         """A position of hers (cells as (row, column, side, kind), turn, unmoved squares, passable, count) in the
@@ -321,6 +341,26 @@ class AJudge:
                 return Said(score=float(value)) if kind == "cp" else Said(forced_in=value)
         return Said()
 
+    def chose(self, written: str, offered: list[str], nodes: int) -> str | None:
+        """The move the program would play in a position written in its notation, of the moves ``offered`` (written as
+        it writes moves), looking at about ``nodes`` positions. None where it plays none of them or does not answer."""
+        self._say("position fen " + written)
+        self._say(f"go nodes {max(1, int(nodes))} searchmoves " + " ".join(offered))
+        said = self._until("bestmove", ANSWERED_WITHIN_S)
+        if said is None:
+            self._say("stop")
+            self._until("bestmove", GREETED_WITHIN_S)
+            return None
+        words = said[-1].split()
+        return words[1] if len(words) > 1 and words[1] in offered else None
+
+    def begun_again(self) -> bool:
+        """Whether the program has forgotten every position it was asked about before, as it does at a new game, so that
+        what it chooses in a game does not hang on what it was asked before."""
+        self._say("ucinewgame")
+        self._say("isready")
+        return self._until("readyok", ANSWERED_WITHIN_S) is not None
+
     def close(self) -> None:
         self._say("quit")
         try:
@@ -341,6 +381,30 @@ def _started_side_by_side(program: Path, copies: int) -> list[AJudge | None]:
         return [one.result() for one in started]
 
 
+def _named(program: Path, nodes: int) -> str:
+    """A judge's name: its program, and how many positions it looks at, for a judge looking longer is another judge."""
+    return f"{program.name}, looking at {nodes} positions"
+
+
+def _lined_up_programs(app: str, start: dict, *, first: int,
+                       royal: Collection[str]) -> list[tuple[Path, AJudge, Notation]]:
+    """Every program the app keeps that answers its greeting and lines up with her start, started once, with how her
+    names line up with its own."""
+    found = []
+    for program in programs_an_app_keeps(app):
+        judge = AJudge.started(program)
+        if judge is None:
+            continue
+        written = judge.start_written()
+        notation = Notation.lined_up(start, written, first=first, royal=royal) if written else None
+        if notation is None:
+            logger.info("%s keeps %s, whose start does not line up with hers", app, program.name)
+            judge.close()
+            continue
+        found.append((program, judge, notation))
+    return found
+
+
 def judges_her_world_keeps(app: str, start: dict, *, first: int, royal: Collection[str], nodes: int,
                            forced_end: float, copies: int = 1,
                            ) -> tuple[dict[str, Callable[[Any], float | None]], Callable[[], None]]:
@@ -353,16 +417,7 @@ def judges_her_world_keeps(app: str, start: dict, *, first: int, royal: Collecti
     as many asks as there are copies can be answered at once from as many threads."""
     judges: dict[str, Callable[[Any], float | None]] = {}
     opened: list[AJudge] = []
-    for program in programs_an_app_keeps(app):
-        judge = AJudge.started(program)
-        if judge is None:
-            continue
-        written = judge.start_written()
-        notation = Notation.lined_up(start, written, first=first, royal=royal) if written else None
-        if notation is None:
-            logger.info("%s keeps %s, whose start does not line up with hers", app, program.name)
-            judge.close()
-            continue
+    for program, judge, notation in _lined_up_programs(app, start, first=first, royal=royal):
         free: queue.Queue = queue.Queue()
         for copy in [judge, *_started_side_by_side(program, max(1, int(copies)) - 1)]:
             if copy is not None:
@@ -383,10 +438,67 @@ def judges_her_world_keeps(app: str, start: dict, *, first: int, royal: Collecti
                 return forced_end if said.forced_in > 0 else -forced_end
             return said.score
 
-        judges[f"{program.name}, looking at {nodes} positions"] = ask
+        judges[_named(program, nodes)] = ask
 
     def close() -> None:
         for judge in opened:
             judge.close()
 
     return judges, close
+
+
+#: What a player chooses with: a position of hers, the moves her rules allow there as (start, end, the kind it becomes
+#: or None), and the setting of its strength; the place in the list of the move it plays, or None where it plays none.
+Choosing = Callable[[Any, list[tuple[Any, Any, Any]], float], "int | None"]
+
+
+#: A player: for each game, a hold on one copy of it, with its way of choosing.
+Player = Callable[[], contextlib.AbstractContextManager[Choosing]]
+
+
+def players_her_world_keeps(app: str, start: dict, *, first: int, royal: Collection[str], named_at: int,
+                            copies: int = 1) -> tuple[dict[str, Player], Callable[[], None]]:
+    """Every program the app keeps that answers its greeting and lines up with her start, each as a player of games
+    against her: for each game, a hold on one copy of it that has forgotten every game before, and with it a way to
+    ask which of the moves her rules allow it would play, looking at as many positions as the setting given. Each
+    player is named as the judge the same program is when it looks at ``named_at`` positions, so that the judge her
+    record shows best can be found playing. With them, what closes them all.
+
+    Each program is started ``copies`` times, and each game holds a copy no other game holds, so that as many games as
+    there are copies can be played at once from as many threads."""
+    players: dict[str, Player] = {}
+    opened: list[AJudge] = []
+    for program, judge, notation in _lined_up_programs(app, start, first=first, royal=royal):
+        free: queue.Queue = queue.Queue()
+        for copy in [judge, *_started_side_by_side(program, max(1, int(copies)) - 1)]:
+            if copy is not None:
+                opened.append(copy)
+                free.put(copy)
+
+        @contextlib.contextmanager
+        def a_game(free: queue.Queue = free, notation: Notation = notation) -> Iterator[Choosing]:
+            player = free.get()
+            try:
+                answers = player.begun_again()
+
+                def choose(place: Any, offered: list[tuple[Any, Any, Any]], setting: float) -> int | None:
+                    written = notation.written(place) if answers else None
+                    if written is None:
+                        return None
+                    moves = [notation.move_written(begins, ends, becomes) for begins, ends, becomes in offered]
+                    writable = [m for m in moves if m is not None]
+                    # Asked with no moves to choose from, the program would choose from all it knows.
+                    chosen = player.chose(written, writable, max(1, round(setting))) if writable else None
+                    return None if chosen is None else moves.index(chosen)
+
+                yield choose
+            finally:
+                free.put(player)
+
+        players[_named(program, named_at)] = a_game
+
+    def close() -> None:
+        for player in opened:
+            player.close()
+
+    return players, close

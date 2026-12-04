@@ -191,7 +191,7 @@ def test_each_round_of_learning_from_a_better_one_is_seeded_by_how_many_she_has_
     _a_board_she_played("A Practice Board")
     seeds: list[int] = []
 
-    def a_round(family, rehearsal, better, asked, *, seed, threads, seconds):
+    def a_round(family, rehearsal, better, asked, *, seed, threads, seconds, **_more):
         seeds.append(seed)
         better.rounds += 1
         return {"seed": seed}
@@ -203,3 +203,41 @@ def test_each_round_of_learning_from_a_better_one_is_seeded_by_how_many_she_has_
         assert practice._learn_from_a_better_one(name, written) is not None
     assert seeds == [0, 1, 2]
     assert pursuit._what_she_kept("A Practice Board")["rehearsal"].better_one.rounds == 3
+
+
+def test_the_programs_her_world_keeps_are_played_only_while_what_she_learned_is_on_test(monkeypatch):
+    """The programs are opened as players, named as the judges are, only while a test of what she learned is on, and
+    are closed with the round; a game in the world calls the round's games off."""
+    import core.agency.learning_from_a_better_one_at_a_board as board
+    import core.skills.a_judge_her_world_keeps as judges
+    from core.agency.what_a_kind_is_worth import LONGER_LOOK_NODES
+    from core.cognition.learning_from_a_better_one import ChoicesJudged
+
+    _rounds_run(monkeypatch)
+    _a_board_she_played("A Practice Board")
+    opened, closed, given = [], [], []
+    player = object()
+
+    def players(*_a, **k):
+        opened.append(k["named_at"])
+        return {"outside": player}, lambda: closed.append(True)
+
+    def a_round(family, rehearsal, better, asked, *, players, called_away, **_more):
+        given.append((dict(players), called_away()))
+        # As a fit would: what she learned goes on test.
+        better.learning.testing = {"outside": ChoicesJudged()}
+        better.rounds += 1
+        return {}
+
+    monkeypatch.setattr(board, "a_round", a_round)
+    monkeypatch.setattr(judges, "judges_her_world_keeps", lambda *a, **k: ({"outside": lambda place: 0.0}, lambda: None))
+    monkeypatch.setattr(judges, "players_her_world_keeps", players)
+    for _ in range(2):
+        name, written = practice._the_board_she_last_played()
+        practice._learn_from_a_better_one(name, written)
+    assert given == [({}, False), ({"outside": player}, False)]
+    assert opened == [LONGER_LOOK_NODES] and closed == [True]
+    monkeypatch.setattr(practice, "_PLAYING", 1)
+    name, written = practice._the_board_she_last_played()
+    practice._learn_from_a_better_one(name, written)
+    assert given[-1][1] is True

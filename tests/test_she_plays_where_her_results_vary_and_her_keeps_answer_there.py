@@ -32,6 +32,24 @@ def test_after_games_all_lost_she_halves_it_and_after_games_all_won_she_doubles_
     assert Ladder(results={1.0: [0.0, 0.0]}).next_setting(1.0, 64.0) == 1.0
 
 
+def test_games_all_one_way_step_past_the_furthest_setting_she_has_played() -> None:
+    """Games come a batch at a time: after four won at one and two at two, the setting played most is one, and the
+    next is twice the strongest, not twice the setting played most."""
+    assert Ladder(results={1.0: [1.0] * 4, 2.0: [1.0] * 2}).next_setting(1.0) == 4.0
+    assert Ladder(results={16.0: [0.0] * 4, 8.0: [0.0] * 2}).next_setting(1.0) == 4.0
+
+
+def test_a_draw_among_wins_is_not_yet_where_her_results_vary() -> None:
+    """Fitted to one setting's games, a curve says nothing of where it crosses a half: a draw among wins at the
+    weakest setting once kept the ladder there, where she won nearly every game."""
+    ladder = Ladder(results={1.0: [1.0, 1.0, 0.5, 1.0]})
+    assert not ladder.varies() and ladder.next_setting(1.0) == 2.0
+    ladder.came(2.0, 0.0)
+    ladder.came(2.0, 0.5)
+    assert ladder.varies()
+    assert Ladder(results={4.0: [1.0, 0.0]}).varies()
+
+
 def test_where_her_games_went_both_ways_she_plays_where_she_would_score_even() -> None:
     rng = random.Random(3)
     ladder = Ladder()
@@ -77,7 +95,11 @@ def _a_rehearsal():
 
 
 def test_her_practice_games_go_where_her_results_vary_and_a_trial_holds_them_at_its_setting() -> None:
-    from core.agency.where_her_results_vary import came_from_a_game, open_a_trial, the_setting_to_play
+    from core.agency.where_her_results_vary import (
+        came_from_a_game,
+        open_a_trial,
+        the_setting_to_play,
+    )
 
     rehearsal = _a_rehearsal()
     assert the_setting_to_play(rehearsal) == 1
@@ -197,7 +219,11 @@ def test_what_a_form_shows_a_setting_at_is_read_by_the_control_her_memory_knows_
     and nothing kept what the game was played at."""
     from core.cognition.a_decision_asked_of_her_mind import KEPT
     from core.runtime.what_she_learned import remember
-    from core.skills.screen_pursuit_a_setting import WHICH_CONTROL, note_a_way_on_pressed, settings_shown
+    from core.skills.screen_pursuit_a_setting import (
+        WHICH_CONTROL,
+        note_a_way_on_pressed,
+        settings_shown,
+    )
 
     remember(KEPT, {WHICH_CONTROL: {"situations": {
         "A Board App|the other player's strength": {"Depth": [3, 3], "Unknown ELO": [0, 3]}}}})

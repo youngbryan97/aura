@@ -205,7 +205,7 @@ def _learn_from_a_better_one(name: str, written: tuple[int, int]) -> dict[str, A
     from core.agency.learning_from_a_better_one_at_a_board import A_FORCED_END, ABetterOne, a_round
     from core.agency.playing_pieces_by_kind import _Rehearsing
     from core.agency.what_a_kind_is_worth import LONGER_LOOK_NODES, royal_kinds
-    from core.skills.a_judge_her_world_keeps import judges_her_world_keeps
+    from core.skills.a_judge_her_world_keeps import judges_her_world_keeps, players_her_world_keeps
     from core.skills.screen_pursuit_board_of_pieces import _keep_what_she_learned
 
     if _held(name, written) is None:
@@ -227,14 +227,23 @@ def _learn_from_a_better_one(name: str, written: tuple[int, int]) -> dict[str, A
         return None
     if getattr(rehearsal, "better_one", None) is None:
         rehearsal.better_one = ABetterOne()
+    # The same programs as players, opened only while a test of what she learned is on: what she learned is tested by
+    # games against the examiner where it can be played.
+    players, close_players = ({}, lambda: None)
+    if rehearsal.better_one.learning.testing is not None:
+        players, close_players = players_her_world_keeps(kept.get("app") or name, dict(rules.start),
+                                                         first=family.the_start().turn, royal=royal_kinds(family),
+                                                         named_at=LONGER_LOOK_NODES, copies=cores)
     began = time.monotonic()
     # Each round is seeded by how many rounds she has had: a seed from the clock came round again every 27.8 hours, and a
     # round on a seed played before, with a judgement unchanged since, plays the same games and teaches nothing new.
     try:
         did = a_round(family, rehearsal, rehearsal.better_one, judges, seed=int(rehearsal.better_one.rounds),
-                      threads=cores, seconds=float(_HELD.get("round_s") or 120.0))
+                      threads=cores, seconds=float(_HELD.get("round_s") or 120.0), players=players,
+                      called_away=lambda: bool(_PLAYING))
     finally:
         close()
+        close_players()
     if _PLAYING:
         logger.info("learned from a better one at %s between games, a round not kept: a game began while it ran", name)
         return did

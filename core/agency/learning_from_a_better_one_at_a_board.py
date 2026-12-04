@@ -15,13 +15,14 @@ every position is read at the latest. Her rehearsal also learns from her longer 
 positions at most and four widths of layer; measured 2 December 2026, most of what a teacher gave her came from more
 positions and a wider layer (see WIDTHS_TAUGHT).
 
-What she learned is tested on the next rounds' positions, which it was not fitted on: her search chooses a move with
-the judgement she has and with each one learned, each in the time she gives a move, and a judge examines where each
-move leads. The examiner is the judge outside her that her record shows best of those better than her first look.
-Where her world keeps none, nothing is fitted or tested, for nothing of her own tells a better judgement from a worse
-one (see _the_examiner). The one kept is the judgement she plays by, and it goes on trial in her games against the
-world's other player (core/agency/where_her_results_vary.py), to be put back where her games there were better before
-it.
+What she learned is tested on what it was not fitted on. The examiner is the judge outside her that her record shows
+best of those better than her first look. Where it can also be played, she plays it from the same openings with the
+judgement she has and with each one learned, each looking at as many positions as the time she gives a move affords,
+and her points are compared opening by opening (see _test_by_games). Where it cannot, her search chooses a move with
+each in the next rounds' positions, and the examiner judges where each move leads. Where her world keeps no examiner,
+nothing is fitted or tested, for nothing of her own tells a better judgement from a worse one (see _the_examiner). The
+one kept is the judgement she plays by, and it goes on trial in her games against the world's other player
+(core/agency/where_her_results_vary.py), to be put back where her games there were better before it.
 
 Nothing here knows a game or what a judge is: a judge is a name and a way to ask it about a position, which says what
 the position is worth to the side to move in units of its own.
@@ -40,6 +41,9 @@ from typing import Any
 
 import numpy as np
 
+from core.agency.games_against_another_player import paired_games
+from core.agency.games_against_another_player import place_of as _place
+from core.agency.games_against_another_player import position_of as _position
 from core.agency.pieces_by_their_kind import Family, Position, after
 from core.agency.searching_by_kind import described, placed, search
 from core.agency.what_a_kind_is_worth import (
@@ -53,6 +57,7 @@ from core.agency.what_a_kind_is_worth import (
     _pace,
     calibrated_scale,
 )
+from core.agency.where_her_results_vary import LOWEST, Ladder
 from core.cognition.learning_from_a_better_one import ChoicesJudged, LearningFromABetterOne
 from core.cognition.who_judges_better import WhoJudgesBetter
 from core.utils.compressed_arrays import arrays_as_bytes
@@ -90,6 +95,14 @@ PARTS_AT_MOST = 1 << 16
 #: A judge's score where its own far-out fence would leave it, above which a position is not taught: what her store of
 #: longer looks leaves out (|score| of 3000 or more).
 SETTLED_AT = 3000.0
+#: The numbers of openings at which a test of what she learned by games is looked at. MEASURED 3 December 2026 in
+#: games against Stockfish, her points with two judgements from the same opening differed with a spread of 0.54, and a
+#: judgement learned from Stockfish's scores won 0.090 a game more than the one she kept. Looked at after 60, 120, 240
+#: and 480 openings, against the bound for two judgements on test (2.67 standard errors), a gain of that size is kept 85
+#: times in a hundred and one of 0.12 99 times; with 240 openings at most, 52 and 81 times (simulated at that spread).
+GAMES_LOOKED_AT = (60, 120, 240, 480)
+#: How her games in a test by games name the judgement she keeps, beside the judges that taught the ones on test.
+_KEPT = "the judgement she keeps"
 
 
 @dataclass
@@ -103,6 +116,9 @@ class ABetterOne:
     said: dict[str, list[float]] = field(default_factory=dict)
     games: int = 0
     rounds: int = 0
+    #: Her games with the judgement she keeps in tests by games, as (the examiner's setting, her points), the latest
+    #: of as many openings as a whole test plays: where her results against it vary is read off them.
+    against: list[tuple[float, float]] = field(default_factory=list)
 
     def as_bytes(self) -> bytes:
         names = sorted(self.said)
@@ -111,7 +127,8 @@ class ABetterOne:
                                said_by=np.array(json.dumps(names)),
                                said=np.array([self.said[name] for name in names], dtype=np.float32).reshape(
                                    len(names), len(self.taught.parts)),
-                               games=np.array(self.games), rounds=np.array(self.rounds))
+                               games=np.array(self.games), rounds=np.array(self.rounds),
+                               against=np.array(self.against, dtype=np.float64).reshape(-1, 2))
 
     @classmethod
     def from_bytes(cls, data: bytes | None) -> ABetterOne:
@@ -133,24 +150,13 @@ class ABetterOne:
                 taught.slow = [math.nan] * len(taught.parts)
             elif not taught_by:
                 taught = LookedAtLonger()
+        against = [(float(s), float(p)) for s, p in held["against"]] if "against" in held.files else []
         return cls(learning=LearningFromABetterOne.from_dict(json.loads(str(held["learning"]))), taught=taught,
-                   said=said, games=int(held["games"]), rounds=int(held["rounds"]))
+                   said=said, games=int(held["games"]), rounds=int(held["rounds"]), against=against)
 
     def labels(self, judge: str) -> list[float]:
         """What ``judge`` said of each position taught, for the side to move; nothing where it said nothing."""
         return list(self.taught.slow) if judge == HER_LONGER_LOOK else list(self.said.get(judge, []))
-
-
-def _position(place: Any) -> Position:
-    cells, turn, unmoved, passable, count = place
-    return Position(cells={(int(r), int(c)): (int(side), str(kind)) for r, c, side, kind in cells}, turn=int(turn),
-                    unmoved=frozenset((int(r), int(c)) for r, c in unmoved),
-                    passable=None if not passable else (tuple(passable[0]), tuple(passable[1])), count=int(count))
-
-
-def _place(position: Position) -> Any:
-    return ([(r, c, side, kind) for (r, c), (side, kind) in position.cells.items()], position.turn,
-            sorted(position.unmoved), position.passable, position.count)
 
 
 def _first_sides(value: float | None, turn: int) -> float | None:
@@ -230,6 +236,90 @@ def _worth_to_the_mover(family: Family, ask: Callable[[Any], float | None], chan
     return None if theirs is None else (theirs if int(position.turn) == 0 else 1.0 - theirs)
 
 
+def _afforded_and_paces(family: Family, weights: Any, on_test: Mapping[str, Any],
+                        first: Position) -> tuple[int, dict[str, float]]:
+    """How many positions half a second affords her search now with the judgement she has, and for each judgement on
+    test, how many more or fewer it looks at in the same time.
+
+    Each judgement chooses from a table of its own, looking at a count of positions at its own pace. MEASURED 3 December
+    2026: chosen by time one after another, each search began where the one before it left her kept table, and a
+    judgement the same as hers was found better than hers by 0.00117 +- 0.00050 of a chance over 2,001 situations,
+    about what the judgements learned from 76k and 152k positions were found better by. Searched by a count of
+    positions, a search starts from nothing."""
+    afforded = max(1, int(getattr(search(family, first, seconds=A_MOVE_S, weights=weights, threads=1,
+                                         wary=first.turn), "nodes", 0) or 0))
+    engine, description, begin = _engine(), described(family), placed(family.the_start())
+    paces = {judge: 1.0 if engine is None else _pace(engine, description, begin, with_it.as_json(),
+                                                      weights.as_json(), max(1, afforded // 10))
+             for judge, with_it in on_test.items()}
+    return afforded, paces
+
+
+def _test_by_games(better: ABetterOne, family: Family, weights: Any, examiner: str, player: Callable[[], Any], *,
+                   threads: int, seconds: float, seed: int,
+                   called_away: Callable[[], bool] | None = None) -> str | None:
+    """Openings played against the examiner with the judgement she has and with each one on test, as the test of the
+    judgements on test, for as many as ``seconds`` allows: her points with each, opening by opening.
+
+    The examiner plays at the setting of its strength where her results against it vary
+    (core/agency/where_her_results_vary.py), read off her latest games against it with the judgement she keeps: a
+    pair of games at a setting she always wins or always loses tells nothing. Until her results have been seen on both
+    sides of even, she plays it with the judgement she keeps alone, a step stronger or weaker after each batch, and no
+    pair is counted. Each opening is new to the test: its seed is the round's times the most parts, and its own
+    number. Where ``called_away`` says she is wanted elsewhere, every game stops at her next move and none of the
+    batch is counted."""
+    learning = better.learning
+    if learning.testing is None:
+        return None
+    by = f"{examiner}, in games"
+    if any(choices.by not in (None, by) for choices in learning.testing.values()):
+        # Judged another way or by another examiner, what was judged so far counts for nothing: the test begins again.
+        learning.testing = {judge: ChoicesJudged() for judge in learning.testing}
+    for choices in learning.testing.values():
+        choices.by = by
+    on_test = {judge: replace(weights, learned=learning.candidates[judge]) for judge in learning.testing}
+    began = time.monotonic()
+    afforded, paces = _afforded_and_paces(family, weights, on_test, family.the_start())
+
+    def her_way(with_it: Any, nodes: int) -> Callable[[Position, list[Position]], Any]:
+        # A search of a count of positions is never stopped by time before the test it is part of would be.
+        def move(position: Position, earlier: list[Position]) -> Any:
+            if called_away is not None and called_away():
+                return None
+            return search(family, position, seconds=seconds, nodes=nodes, weights=with_it, threads=1,
+                          wary=position.turn, earlier=earlier).move
+        return move
+
+    every_way = {_KEPT: her_way(weights, afforded)}
+    for judge, with_it in on_test.items():
+        every_way[judge] = her_way(with_it, max(1, round(afforded * paces[judge])))
+    played = 0
+    while time.monotonic() - began <= seconds and not (called_away is not None and called_away()):
+        ladder = Ladder()
+        for setting, points in better.against:
+            ladder.came(setting, points)
+        varied = ladder.varies()
+        ways = every_way if varied else {_KEPT: every_way[_KEPT]}
+        setting = ladder.next_setting(LOWEST)
+        # As many openings as threads: each thread plays about one game with each way, and a batch waits for its
+        # longest game, so a long game holds up fewer others than with one game to a thread.
+        openings = [seed * PARTS_AT_MOST + played + n for n in range(max(1, int(threads)))]
+        played += len(openings)
+        batch = paired_games(family, openings, ways, player, setting, threads=threads)
+        if called_away is not None and called_away():
+            break
+        for _opening, points in batch:
+            better.against.append((setting, points[_KEPT]))
+            if varied:
+                said = learning.judged({judge: (points[judge], points[_KEPT]) for judge in learning.testing},
+                                       looks=GAMES_LOOKED_AT)
+                if said is not None:
+                    del better.against[:-GAMES_LOOKED_AT[-1]]
+                    return said
+        del better.against[:-GAMES_LOOKED_AT[-1]]
+    return None
+
+
 def _test_some(better: ABetterOne, family: Family, weights: Any, places: list, examiner: str,
                ask: Callable[[Any], float | None], *, threads: int, seconds: float) -> str | None:
     """Positions of this round, not yet fitted on, as the test of the judgements on test: her move with the judgement
@@ -247,18 +337,7 @@ def _test_some(better: ABetterOne, family: Family, weights: Any, places: list, e
     began = time.monotonic()
     if not places:
         return None
-    # Each judgement chooses from a table of its own, looking at as many positions as half a second affords her now,
-    # at its own pace. MEASURED 3 December 2026: chosen by time one after another, each search began where the one
-    # before it left her kept table, and a judgement the same as hers was found better than hers by 0.00117 +- 0.00050 of
-    # a chance over 2,001 situations, about what the judgements learned from 76k and 152k positions were found better
-    # by. Searched by a count of positions, a search starts from nothing.
-    first = _position(places[0])
-    afforded = max(1, int(getattr(search(family, first, seconds=A_MOVE_S, weights=weights, threads=1,
-                                         wary=first.turn), "nodes", 0) or 0))
-    engine, description, begin = _engine(), described(family), placed(family.the_start())
-    paces = {judge: 1.0 if engine is None else _pace(engine, description, begin, with_it.as_json(),
-                                                      weights.as_json(), max(1, afforded // 10))
-             for judge, with_it in on_test.items()}
+    afforded, paces = _afforded_and_paces(family, weights, on_test, _position(places[0]))
 
     def chosen(place: Any) -> tuple[Position, Any, dict[str, Any]]:
         # A search of a count of positions is never stopped by time before the test it is part of would be.
@@ -346,11 +425,15 @@ def _played(engine: Any, family: Family, weights: Any, games: int, *, seed: int,
 
 
 def a_round(family: Family, rehearsal: Any, better: ABetterOne, judges: Mapping[str, Callable[[Any], float | None]],
-            *, seed: int = 1, threads: int = 1, seconds: float = 120.0, games: int = GAMES_A_ROUND) -> dict[str, Any]:
+            *, seed: int = 1, threads: int = 1, seconds: float = 120.0, games: int = GAMES_A_ROUND,
+            players: Mapping[str, Callable[[], Any]] | None = None,
+            called_away: Callable[[], bool] | None = None) -> dict[str, Any]:
     """One round: her practice games with every sampled position judged by her first look, her longer look and each
     of ``judges``; her record of judges; and, from each of them better than her first look, what it judged taught to
-    her quick judgement, fitted as it doubles and tested on the next rounds. What the round did, for the trace. Blocks;
-    the compiled games and searches hold no lock of Python's, so it runs beside her in a thread."""
+    her quick judgement, fitted as it doubles and tested on the next rounds. ``players`` holds the judges that can also
+    be played, by the same names: where the examiner is one, what she learned is tested by games against it, stopped
+    where ``called_away`` says she is wanted elsewhere. What the round did, for the trace. Blocks; the compiled games
+    and searches hold no lock of Python's, so it runs beside her in a thread."""
     engine = _engine()
     if engine is None:
         return {}
@@ -392,8 +475,14 @@ def a_round(family: Family, rehearsal: Any, better: ABetterOne, judges: Mapping[
                            "examiner": examiner}
     if learning.testing is not None and examiner is not None:
         on_test = len(learning.testing)
-        verdict = _test_some(better, family, weights, places, examiner, judges[examiner], threads=threads,
-                             seconds=seconds)
+        player = (players or {}).get(examiner)
+        if player is not None:
+            verdict = _test_by_games(better, family, weights, examiner, player, threads=threads, seconds=seconds,
+                                     seed=better.rounds + 1, called_away=called_away)
+            did["examined by"] = "games"
+        else:
+            verdict = _test_some(better, family, weights, places, examiner, judges[examiner], threads=threads,
+                                 seconds=seconds)
         did["tested"] = verdict or len(next(iter(learning.testing.values())).differences)
         if verdict == "kept":
             from core.agency.where_her_results_vary import open_a_trial

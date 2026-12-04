@@ -1,0 +1,231 @@
+"""What she learned, tested by games against the examiner: the program her world keeps chooses among the moves her
+rules allow, her rules referee every game, each opening is played with the judgement she keeps and with each one on
+test, and the test counts her points opening by opening, at the strength where her results against it vary."""
+from __future__ import annotations
+
+import stat
+import sys
+import textwrap
+from pathlib import Path
+
+import pytest
+
+import core.agency.learning_from_a_better_one_at_a_board as board
+from core.agency.games_against_another_player import a_game, an_opening, paired_games, place_of
+from core.agency.learning_from_a_better_one_at_a_board import ABetterOne
+from core.agency.pieces_by_their_kind import Move, moves
+from core.agency.searching_by_kind import first_weights
+from core.cognition.learning_from_a_better_one import LearningFromABetterOne
+from core.skills.a_judge_her_world_keeps import Notation, players_her_world_keeps
+from tests.fixtures.a_game_of_pieces_to_learn import CHESS
+
+pytestmark = pytest.mark.unit
+
+THEIR_START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+
+#: A program that speaks the protocol and writes down every line it is sent. Asked to choose, it plays the move at
+#: the place in the list it is offered that the count of positions it is to look at comes to, or none where it is
+#: offered none, or where it is the kind that plays nothing.
+_PROGRAM = textwrap.dedent("""\
+    #!{python}
+    import sys
+    plays = {plays}
+    for line in sys.stdin:
+        with open({log!r}, "a") as heard:
+            heard.write(line)
+        words = line.split()
+        if not words:
+            continue
+        if words[0] == "uci":
+            print("id name a player", flush=True); print("uciok", flush=True)
+        elif words[0] == "isready":
+            print("readyok", flush=True)
+        elif words[0] == "d":
+            print("Fen: {start}", flush=True)
+        elif words[0] == "go":
+            nodes = int(words[words.index("nodes") + 1])
+            offered = words[words.index("searchmoves") + 1:] if "searchmoves" in words else []
+            print("bestmove " + (offered[nodes % len(offered)] if plays and offered else "(none)"), flush=True)
+        elif words[0] == "quit":
+            break
+    """)
+
+
+def _program(tmp_path: Path, *, plays: bool = True) -> tuple[Path, Path]:
+    log = tmp_path / "heard.txt"
+    path = tmp_path / "player"
+    path.write_text(_PROGRAM.format(python=sys.executable, plays=plays, log=str(log), start=THEIR_START))
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    return path, log
+
+
+def _the(position, start, end) -> Move:
+    return next(m for m in moves(CHESS, position) if (m.start, m.end) == (start, end))
+
+
+def test_a_move_of_hers_is_written_as_the_program_writes_moves_however_she_sees_the_board():
+    notation = Notation.lined_up(dict(CHESS.start), THEIR_START, first=0, royal={"K"})
+    assert notation.move_written((1, 4), (3, 4)) == "e2e4"
+    assert notation.move_written((6, 0), (7, 0), "Q") == "a7a8q"
+    assert notation.move_written((6, 0), (7, 0), "a kind they have no name for") is None
+    turned = {(7 - r, c): held for (r, c), held in CHESS.start.items()}
+    notation = Notation.lined_up(turned, THEIR_START, first=0, royal={"K"})
+    assert notation.flip_rows and notation.move_written((6, 4), (4, 4)) == "e2e4"
+
+
+def test_the_program_chooses_only_among_the_moves_her_rules_allow_at_the_strength_set(tmp_path: Path, monkeypatch):
+    import core.skills.a_judge_her_world_keeps as module
+
+    program, log = _program(tmp_path)
+    monkeypatch.setattr(module, "programs_an_app_keeps", lambda app: [program])
+    players, close = players_her_world_keeps("anything", dict(CHESS.start), first=0, royal={"K"}, named_at=30_000)
+    try:
+        assert list(players) == ["player, looking at 30000 positions"]
+        (player,) = players.values()
+        start = CHESS.the_start()
+        offered = [(m.start, m.end, m.becomes) for m in moves(CHESS, start)]
+        with player() as choose:
+            assert choose(place_of(start), offered, 3) == 3
+            assert choose(place_of(start), offered, 7.4) == 7
+            # A move into a kind the program has no name for is not offered it; the rest keep their places.
+            assert choose(place_of(start), [offered[0], (*offered[1][:2], "unnamed"), offered[2]], 1) == 2
+        with player() as choose:
+            pass
+    finally:
+        close()
+    heard = log.read_text().splitlines()
+    assert heard.count("ucinewgame") == 2 and heard.index("ucinewgame") < heard.index(f"position fen {THEIR_START}")
+    assert any(line.startswith("go nodes 3 searchmoves ") and len(line.split()) == 4 + len(offered) for line in heard)
+
+
+def test_a_program_that_plays_none_of_the_moves_offered_plays_nothing(tmp_path: Path, monkeypatch):
+    import core.skills.a_judge_her_world_keeps as module
+
+    program, _log = _program(tmp_path, plays=False)
+    monkeypatch.setattr(module, "programs_an_app_keeps", lambda app: [program])
+    players, close = players_her_world_keeps("anything", dict(CHESS.start), first=0, royal={"K"}, named_at=1)
+    try:
+        start = CHESS.the_start()
+        with next(iter(players.values()))() as choose:
+            assert choose(place_of(start), [(m.start, m.end, m.becomes) for m in moves(CHESS, start)], 5) is None
+            assert choose(place_of(start), [], 5) is None
+    finally:
+        close()
+
+
+def test_her_rules_referee_every_game_and_say_how_it_ended():
+    """The quickest end her rules know, played out from either side: she wins it as the second side and loses it as
+    the first."""
+    lines = {0: [((1, 5), (2, 5)), ((1, 6), (3, 6))], 1: [((6, 4), (4, 4)), ((7, 3), (3, 7))]}
+
+    def scripted(side):
+        made = iter(lines[side])
+
+        def move(position, *_rest):
+            return _the(position, *next(made))
+        return move
+
+    start = CHESS.the_start()
+    assert a_game(CHESS, start, [], hers=1, her_way=scripted(1), their_way=scripted(0)) == 1.0
+    assert a_game(CHESS, start, [], hers=0, her_way=scripted(0), their_way=scripted(1)) == 0.0
+
+
+def test_a_move_her_rules_do_not_allow_ends_the_game_uncounted_and_one_no_side_ends_counts_half():
+    start = CHESS.the_start()
+    first = lambda position, *_rest: moves(CHESS, position)[0]  # noqa: E731
+    not_a_move = Move(start=(0, 0), end=(5, 5))
+    assert a_game(CHESS, start, [], hers=0, her_way=first, their_way=lambda _p, _l: not_a_move) is None
+    assert a_game(CHESS, start, [], hers=0, her_way=first, their_way=lambda _p, _l: None) is None
+    last = lambda _p, legal: legal[-1]  # noqa: E731
+    assert a_game(CHESS, start, [], hers=0, her_way=first, their_way=last, plies_at_most=6) == 0.5
+
+
+def test_each_opening_is_played_with_every_way_of_hers_from_one_side_or_the_other_in_turn():
+    """Two ways of hers that choose alike play the same games, opening by opening; she is the first side in openings
+    of an even seed and the second in odd ones, and an opening is the same position each time it is asked for."""
+    from contextlib import contextmanager
+
+    turns: dict[tuple[str, int], int] = {}
+
+    def way(name):
+        def move(position, earlier):
+            turns.setdefault((name, len(earlier)), position.turn)
+            return moves(CHESS, position)[len(earlier) % len(moves(CHESS, position))]
+        return move
+
+    @contextmanager
+    def player():
+        yield lambda _place, offered, setting: int(setting) % len(offered)
+
+    openings = [4, 5, 6]
+    paired = paired_games(CHESS, openings, {"one": way("one"), "other": way("other")}, player, 3, threads=2,
+                          plies_at_most=40)
+    assert [seed for seed, _points in paired] == openings
+    assert all(points["one"] == points["other"] for _seed, points in paired)
+    assert an_opening(CHESS, 5)[0].cells == an_opening(CHESS, 5)[0].cells
+    assert an_opening(CHESS, 5)[0].cells != an_opening(CHESS, 6)[0].cells
+    plies = len(an_opening(CHESS, 4)[1])
+    assert turns[("one", plies)] == 0 and turns[("one", plies + 1)] == 1
+
+
+def test_a_test_by_games_is_looked_at_as_its_looks_say():
+    learning = LearningFromABetterOne()
+    learning.to_be_tested({"taught": {"hidden": 8}})
+    said = [learning.judged({"taught": (1.0, 0.5 if n % 2 else 0.0)}, looks=(6, 12, 24, 48)) for n in range(6)]
+    assert said == [None] * 5 + ["kept"] and learning.tried[-1]["judged"] == 6
+    learning.to_be_tested({"taught": {"hidden": 8}})
+    assert [learning.judged({"taught": (1.0, 0.0)}) for _ in range(6)] == [None] * 6
+
+
+def _on_test() -> ABetterOne:
+    better = ABetterOne()
+    better.learning.teachers = ["outside"]
+    better.learning.to_be_tested({"outside": {"hidden": 8}})
+    return better
+
+
+def test_a_test_by_games_plays_where_her_results_vary_and_counts_no_pair_before(monkeypatch):
+    """Her games with the judgement she keeps climb the examiner's strength until they go both ways, and only then are
+    the judgements on test played beside it; what she learned is kept on the pairs of games after that alone."""
+    asked: list[tuple[int, float]] = []
+
+    def stand_in(_family, openings, ways, _player, setting, *, threads):
+        asked.append((len(ways), setting))
+        points = []
+        for seed in openings:
+            hers = 1.0 if setting < 8 else float(seed % 2)
+            points.append((seed, {name: hers if name == board._KEPT else 1.0 for name in ways}))
+        return points
+
+    monkeypatch.setattr(board, "paired_games", stand_in)
+    monkeypatch.setattr(board, "_afforded_and_paces", lambda _f, _w, on_test, _first: (100, {j: 1.0 for j in on_test}))
+    better = _on_test()
+    said = board._test_by_games(better, CHESS, first_weights(CHESS), "outside", object(), threads=4, seconds=1e6,
+                                seed=1)
+    assert said == "kept" and asked[:4] == [(1, 1.0), (1, 2.0), (1, 4.0), (1, 8.0)]
+    assert {ways for ways, _setting in asked[4:]} == {2}
+    assert better.learning.tried[-1]["examiner"] == "outside, in games"
+    assert better.learning.tried[-1]["judged"] == board.GAMES_LOOKED_AT[0]
+    assert len(better.against) == 4 * len(asked)
+
+
+def test_a_test_by_games_stops_when_she_is_called_away_and_counts_none_of_what_it_stopped(monkeypatch):
+    calls = {"batches": 0}
+
+    def stand_in(_family, openings, ways, _player, _setting, *, threads):
+        calls["batches"] += 1
+        return [(seed, {name: float(seed % 2) for name in ways}) for seed in openings]
+
+    monkeypatch.setattr(board, "paired_games", stand_in)
+    monkeypatch.setattr(board, "_afforded_and_paces", lambda _f, _w, on_test, _first: (100, {j: 1.0 for j in on_test}))
+    better = _on_test()
+    better.against = [(5.0, 1.0), (5.0, 0.0)]
+    said = board._test_by_games(better, CHESS, first_weights(CHESS), "outside", object(), threads=4, seconds=1e6,
+                                seed=1, called_away=lambda: calls["batches"] >= 1)
+    assert said is None and calls["batches"] == 1 and better.against == [(5.0, 1.0), (5.0, 0.0)]
+    assert better.learning.testing["outside"].differences == []
+
+
+def test_her_games_against_the_examiner_are_kept_and_read_back():
+    better = ABetterOne(against=[(3.0, 1.0), (6.0, 0.5)])
+    assert ABetterOne.from_bytes(better.as_bytes()).against == [(3.0, 1.0), (6.0, 0.5)]

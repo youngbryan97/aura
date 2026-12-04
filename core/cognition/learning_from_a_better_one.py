@@ -24,14 +24,17 @@ Every step is hers, and none is a model's:
 - She fits again each time the situations she was told about have doubled since the last fit. Measured on the outside
   judge's scores, 2 December 2026, the error of what she learned against situations it had not seen fell by about the
   same amount at each doubling, from 18,700 to 153,000, and did not level off.
-- What she learned is kept only where an examiner, judging the situation each of her choices leads to, finds the
-  choices she makes with it better than those she makes without it, paired situation by situation. The examiner is
+- What she learned is kept only where an examiner finds the choices she makes with it better than those she makes
+  without it, paired situation by situation: judging the situation each of her choices leads to, or, where the
+  examiner can also be played, playing the same openings against her with each (see _test_by_games in
+  core/agency/learning_from_a_better_one_at_a_board.py). The examiner is
   the judge outside her that her record shows best of those better than her quick judgement, whoever taught. Where
   her world keeps none, nothing is tested and nothing kept: measured 3 December 2026, every examiner made of her own
   judgement and search refused judgements that games showed better (_the_examiner in
   core/agency/learning_from_a_better_one_at_a_board.py). Each judgement is read as the chance her record shows the
   examiner's judgements worth, so that a choice counts by how much it changed what came of the undertaking. The pairs
-  are looked at four times, at each doubling from 250 to 2,000, against a bound worked out for those looks and for
+  are looked at four times, at each doubling from 250 to 2,000 (fewer where each pair is a pair of whole
+  undertakings), against a bound worked out for those looks and for
   how many judgements are on test (core/cognition/looking_more_than_once.py), so that neither looking more than once
   nor testing several makes keeping something no better likelier than one time in forty. Of those that pass, the one
   whose choices the examiner judged best is kept. Her practice against herself does not decide it: LIVE 26-27
@@ -48,7 +51,7 @@ Nothing here knows a game, a judge or what a situation is: a judge is a name in 
 from __future__ import annotations
 
 import math
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -169,27 +172,30 @@ class LearningFromABetterOne:
         self.candidates = dict(candidates)
         self.testing = {judge: ChoicesJudged() for judge in self.candidates} if self.candidates else None
 
-    def bound(self) -> float:
-        """The standard errors a judgement on test must stand above hers to be kept, for as many as are on test."""
-        return the_bound(CHOICES_LOOKED_AT, KEPT_WHEN_NO_BETTER / max(1, len(self.testing or {})))
+    def bound(self, looks: Sequence[int] = CHOICES_LOOKED_AT) -> float:
+        """The standard errors a judgement on test must stand above hers to be kept, for as many as are on test, where
+        the test is looked at after each count of ``looks``."""
+        return the_bound(looks, KEPT_WHEN_NO_BETTER / max(1, len(self.testing or {})))
 
-    def judged(self, situation: Mapping[str, tuple[float, float]]) -> str | None:
+    def judged(self, situation: Mapping[str, tuple[float, float]],
+               looks: Sequence[int] = CHOICES_LOOKED_AT) -> str | None:
         """The examiner's judgement of one situation's choices, for each judgement on test: with it and with hers.
         "kept" or "not kept" where the test is decided, None while it goes on. Every judgement on test is judged on the
-        same situations, so a situation that leaves one of them out is not counted."""
+        same situations, so a situation that leaves one of them out is not counted. The test is looked at after each
+        count of situations of ``looks``: an examiner whose every situation tells more is looked at sooner."""
         if self.testing is None or set(situation) != set(self.testing):
             return None
         for judge, (with_learned, with_hers) in situation.items():
             self.testing[judge].judged(with_learned, with_hers)
         n = len(next(iter(self.testing.values())).differences)
-        if n not in CHOICES_LOOKED_AT:
+        if n not in looks:
             return None
-        bound = self.bound()
+        bound = self.bound(looks)
         standing = {judge: choices.standing() for judge, choices in self.testing.items()}
         passed = [judge for judge, z in standing.items() if z > bound]
         if passed:
             best = max(passed, key=lambda judge: -self.testing[judge].compared().difference)
-        elif all(z < -bound for z in standing.values()) or n >= CHOICES_LOOKED_AT[-1]:
+        elif all(z < -bound for z in standing.values()) or n >= looks[-1]:
             best = None
         else:
             return None

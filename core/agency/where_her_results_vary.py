@@ -3,9 +3,13 @@
 A player who beats her every game teaches her nothing by its results, and neither does one she always beats. Where the
 world lets her set another player's strength (how deep it looks, how long it takes a move, a level), her points against
 it at each setting she has played are kept, and she plays next at the setting where her expected score is nearest even:
-where a logistic curve of her points against the log of the setting crosses a half. Until her games have gone both
-ways, the next setting is a step past the last toward where they would: half the setting after games all lost, twice
-it after games all won.
+where a logistic curve of her points against the log of the setting crosses a half. Until her results have been seen
+on both sides of even (a half or more at one setting, a half or less at one), the next setting is a step past the
+furthest she has played toward where they would be: half the weakest while she scored under a half at every setting,
+twice the strongest while she scored over it at every one. A curve fitted to one setting's games says nothing of where
+it crosses a half: 3 December 2026, a draw among wins at the weakest setting stopped the ladder there, where she won
+nearly every game. And stepped from the setting played most, a ladder fed games a batch at a time played each setting
+one batch more than the one before it.
 
 Everything her practice judges, it judges against herself, and LIVE 26-27 November 2026 everything built from her own
 search (practice against herself at every depth, her own deeper look, a deep first guess) preferred weights that a
@@ -53,17 +57,23 @@ class Ladder:
         played = {s: p for s, p in self.results.items() if p and lowest <= s <= top}
         if not played:
             return lowest if highest is None else math.sqrt(lowest * highest)
-        points = [x for p in played.values() for x in p]
-        if all(x == points[0] for x in points) and points[0] in (0.0, 1.0):
-            last = sorted(played, key=lambda s: -len(played[s]))[0]
-            stepped = last / 2 if points[0] == 0.0 else last * 2
-            return min(top, max(lowest, stepped))
+        means = [sum(p) / len(p) for p in played.values()]
+        if all(m > 0.5 for m in means):
+            return min(top, max(lowest, max(played) * 2))
+        if all(m < 0.5 for m in means):
+            return min(top, max(lowest, min(played) / 2))
         level, slope = self._fitted(played)
         if slope >= 0:
             # A curve that does not fall as the player grows stronger says nothing yet of where it crosses a half: the
             # setting played most is played again.
             return max(played, key=lambda s: len(played[s]))
         return min(top, max(lowest, math.exp(-level / slope)))
+
+    def varies(self) -> bool:
+        """Whether her results have been seen on both sides of even: a half or more at one setting, a half or less at
+        one."""
+        means = [sum(p) / len(p) for p in self.results.values() if p]
+        return any(m >= 0.5 for m in means) and any(m <= 0.5 for m in means)
 
     @staticmethod
     def _fitted(played: dict[float, list[float]]) -> tuple[float, float]:
@@ -75,7 +85,7 @@ class Ladder:
         held_back = 1.0 / max(1, len(ys))
         for _ in range(50):
             g0 = g1 = h00 = h01 = h11 = 0.0
-            for x, y in zip(xs, ys):
+            for x, y in zip(xs, ys, strict=True):
                 p = 1.0 / (1.0 + math.exp(-max(-30.0, min(30.0, level + slope * x))))
                 w = p * (1 - p)
                 g0 += p - y
@@ -122,7 +132,7 @@ class KeepOnTrial:
         from core.cognition.whether_one_way_is_better import Comparison
 
         self.after.append(float(points))
-        pairs = [(b + 1.0 - a) / 2.0 for b, a in zip(self.before[-len(self.after):], self.after)]
+        pairs = [(b + 1.0 - a) / 2.0 for b, a in zip(self.before[-len(self.after):], self.after, strict=False)]
         if not pairs:
             return None
         spread = 0.25

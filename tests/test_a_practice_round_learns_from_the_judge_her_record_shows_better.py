@@ -285,6 +285,26 @@ def test_what_her_longer_look_taught_is_examined_by_the_better_judge_outside_her
     assert did["examiner"] == "outside" and examined == [("outside", outside)]
 
 
+def test_where_the_examiner_can_be_played_what_she_learned_is_tested_by_games_against_it(practice, monkeypatch):
+    outside = _judge(practice, 0.05)
+    better, rehearsal = ABetterOne(), _Rehearsal()
+    for seed in range(6):
+        a_round(CHESS, rehearsal, better, {"outside": outside}, seed=seed)
+    better.learning.teachers = [HER_LONGER_LOOK, *better.learning.teachers]
+    better.learning.to_be_tested({HER_LONGER_LOOK: {"hidden": 8}})
+    monkeypatch.setattr(type(better.learning), "choose", lambda self, _hers, _askable: list(self.teachers))
+    examined: list[tuple] = []
+    monkeypatch.setattr(board, "_test_some", lambda *_a, **_o: examined.append("by positions"))
+    monkeypatch.setattr(board, "_test_by_games",
+                        lambda _b, _f, _w, examiner, player, **o: examined.append((examiner, player, o["called_away"])))
+    player, away = object(), (lambda: False)
+    did = a_round(CHESS, rehearsal, better, {"outside": outside}, seed=6, players={"outside": player},
+                  called_away=away)
+    assert examined == [("outside", player, away)] and did["examined by"] == "games"
+    did = a_round(CHESS, rehearsal, better, {"outside": outside}, seed=7, players={"another": player})
+    assert examined[-1] == "by positions" and "examined by" not in did
+
+
 def test_where_no_judge_outside_her_is_better_a_test_under_way_waits(practice, monkeypatch):
     """A test under way when no judge outside her is better than her first look waits: nothing judges it, and what is
     on test stays on test until an examiner is there again."""
