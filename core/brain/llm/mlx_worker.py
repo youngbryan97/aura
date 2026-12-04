@@ -2552,7 +2552,14 @@ def _what_mlx_holds(mx_module: Any) -> dict[str, int]:
     if mx_module is None:
         return {}
     try:
-        return {"active_bytes": int(mx_module.get_active_memory()), "cache_bytes": int(mx_module.get_cache_memory())}
+        active_bytes = int(mx_module.get_active_memory())
+        cache_bytes = int(mx_module.get_cache_memory())
+        return {
+            "active_bytes": active_bytes,
+            "cache_bytes": cache_bytes,
+            "worker_pid": os.getpid(),
+            "sampled_at_ns": time.monotonic_ns(),
+        }
     # not a failure: a build of MLX without these readings says nothing of them.
     except (AttributeError, RuntimeError, TypeError, ValueError):
         return {}

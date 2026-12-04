@@ -486,16 +486,22 @@ class MemoryGovernor:
         """Each of her workers and other children, the largest first: what it holds now in MB, its pid, and which model it
         runs with what its MLX held when it last answered, where it runs one."""
         models = {}
+        now = time.monotonic_ns()
         for key, client in _mlx_registry_snapshot(sys.modules.get("core.brain.llm.mlx_client")).items():
             pid = getattr(getattr(client, "_process", None), "pid", None)
             if isinstance(pid, int):
                 models[pid] = os.path.basename(str(key).rstrip("/"))
-                # What its MLX held when it last answered: in use, and freed buffers kept for reuse, which can be given
-                # back. A worker's size alone did not say which.
-                held_by_mlx = getattr(client, "_last_mlx_memory", None) or {}
-                if held_by_mlx:
-                    models[pid] += (f" (MLX in use {int(held_by_mlx.get('active_bytes', 0)) / 2 ** 20:.0f} MB, kept "
-                                    f"for reuse {int(held_by_mlx.get('cache_bytes', 0)) / 2 ** 20:.0f} MB)")
+                held_by_mlx = getattr(client, "_last_mlx_memory", None)
+                if isinstance(held_by_mlx, dict) and held_by_mlx.get("worker_pid") == pid:
+                    sampled = held_by_mlx.get("sampled_at_ns")
+                    active, cache = held_by_mlx.get("active_bytes"), held_by_mlx.get("cache_bytes")
+                    if (type(sampled) is int and 0 < sampled <= now
+                            and type(active) is int and active >= 0 and type(cache) is int and cache >= 0):
+                        age = (now - sampled) / 1e9
+                        models[pid] += (
+                            f" (MLX sampled {age:.1f}s ago: {active / 2 ** 20:.0f} MB in use, "
+                            f"{cache / 2 ** 20:.0f} MB kept for reuse)"
+                        )
         held = []
         for proc in self._iter_managed_runtime_processes():
             pid = int(proc.info.get("pid") or 0)

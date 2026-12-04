@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
+from types import SimpleNamespace
 
 import pytest
 
@@ -32,6 +33,27 @@ def test_what_her_governor_measured_is_hers_to_read():
     measured = governor.what_it_measured()
     assert measured["samples"] == [(0.0, 1000.0, 8000.0), (600.0, 1100.0, 9500.0)]
     assert measured["workers_now"] == [(9500.0, 42, "Qwen3-1.7B-4bit")] and measured["state"] == "steady"
+
+
+def test_current_process_bytes_and_the_previous_mlx_sample_have_distinct_owners_and_times(monkeypatch):
+    from core.resilience import memory_governor as module
+
+    pid = 42
+    mb = 2**20
+    client = SimpleNamespace(
+        _process=SimpleNamespace(pid=pid),
+        _last_mlx_memory={
+            "worker_pid": pid, "sampled_at_ns": 3 * 10**9, "active_bytes": 8 * mb, "cache_bytes": 2 * mb,
+        },
+    )
+    governor = MemoryGovernor.__new__(MemoryGovernor)
+    governor._iter_managed_runtime_processes = lambda: [SimpleNamespace(info={"pid": pid})]
+    monkeypatch.setattr(module, "_mlx_registry_snapshot", lambda _: {"/models/test": client})
+    monkeypatch.setattr(module, "process_memory_bytes", lambda _: 14 * mb)
+    monkeypatch.setattr(module.time, "monotonic_ns", lambda: 17 * 10**9)
+    assert governor._workers_now() == [(14.0, pid, "test (MLX sampled 14.0s ago: 8 MB in use, 2 MB kept for reuse)")]
+    client._last_mlx_memory["worker_pid"] = 41
+    assert governor._workers_now() == [(14.0, pid, "test")]
 
 
 def test_her_tool_says_what_grew_and_where_from_her_own_runtime(monkeypatch):

@@ -6,6 +6,8 @@ nothing said how much of either was freed buffers kept for reuse, which can be g
 """
 from __future__ import annotations
 
+import os
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -17,7 +19,10 @@ pytestmark = pytest.mark.unit
 
 def test_a_worker_says_what_its_mlx_holds_in_use_and_kept_for_reuse() -> None:
     mx = SimpleNamespace(get_active_memory=lambda: 18 * 2 ** 30, get_cache_memory=lambda: 3 * 2 ** 30)
-    assert _what_mlx_holds(mx) == {"active_bytes": 18 * 2 ** 30, "cache_bytes": 3 * 2 ** 30}
+    before = time.monotonic_ns()
+    sample = _what_mlx_holds(mx)
+    assert before <= sample.pop("sampled_at_ns") <= time.monotonic_ns()
+    assert sample == {"active_bytes": 18 * 2 ** 30, "cache_bytes": 3 * 2 ** 30, "worker_pid": os.getpid()}
 
 
 def test_a_worker_without_mlx_or_its_readings_says_nothing_of_them() -> None:
