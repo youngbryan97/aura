@@ -16,7 +16,12 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from core.cognition.what_a_small_world_comes_to import AGAINST, HERS, worked_out, worked_out_by_number
+from core.cognition.what_a_small_world_comes_to import (
+    AGAINST,
+    HERS,
+    worked_out,
+    worked_out_by_number,
+)
 
 pytestmark = pytest.mark.unit
 
