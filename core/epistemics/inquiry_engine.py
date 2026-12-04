@@ -12,6 +12,7 @@ from threading import Lock
 from typing import Any
 
 from core.cognition.asking_her_sources import read_local_sources
+from core.cognition.what_could_still_be import WhatCouldStillBe
 from core.config import config
 from core.epistemics.checked_answer import AnswerEvidence, Reading, checked_answer
 from core.epistemics.what_she_has_verified import her_verified_facts
@@ -27,6 +28,11 @@ from core.utils.concurrency import cancel_and_join
 from core.utils.task_tracker import get_task_tracker
 
 _DISPUTE_ID_PREFIX = "fact-dispute:"
+#: The unknown an open question's possible answers are held under (core/cognition/what_could_still_be.py): every
+#: answer a source told, held at once and weighed by the sources that told it, until a checked answer rules the rest out.
+THE_ANSWER = "the answer"
+#: A side of a disputed claim, as a possible answer.
+HOLDS, DOES_NOT_HOLD = "the claim holds", "the claim does not hold"
 
 
 logger = logging.getLogger("Aura.InquiryEngine")
@@ -97,6 +103,9 @@ class OpenQuestion:
     local_reads: list[dict[str, Any]] = field(default_factory=list)
     last_research_at: float = 0.0
     opposing_readings: tuple[Reading, ...] = ()
+    #: Every answer proposed for it, held at once (WhatCouldStillBe.as_record), with where each came from, what
+    #: weighed it, and what ruled any out and why. Empty until an answer is proposed.
+    possible: dict[str, Any] = field(default_factory=dict)
 
     def age_days(self) -> float:
         return (time.time() - self.opened_at) / 86400
@@ -107,7 +116,64 @@ class OpenQuestion:
         return max(0.0, 1.0 - hours_since_active / 48)
 
     def to_context_snippet(self) -> str:
-        return f"OPEN INQUIRY: {self.question}\n  Status: {self.status}"
+        standing = possible_answers(self)
+        if len(standing) < 2:
+            return f"OPEN INQUIRY: {self.question}\n  Status: {self.status}"
+        said = "; ".join(f"{answer[:120]} ({chance:.0%})" for answer, chance in standing[:3])
+        return f"OPEN INQUIRY: {self.question}\n  Status: {self.status}\n  Possible answers: {said}"
+
+
+def _held(q: OpenQuestion) -> WhatCouldStillBe | None:
+    if not q.possible:
+        return None
+    try:
+        return WhatCouldStillBe.from_record(q.possible)
+    # not a failure: a record that does not read is answers not yet proposed, and they are proposed again.
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _an_answer(text: str) -> str:
+    return " ".join(str(text).split())[:600]
+
+
+def propose_answer(q: OpenQuestion, answer: str, came_from: str) -> WhatCouldStillBe:
+    """``answer`` held beside the answers already proposed for ``q``, with where it came from."""
+    answer = _an_answer(answer)
+    held = _held(q)
+    if held is None:
+        held = WhatCouldStillBe.of({THE_ANSWER: [answer]})
+        held.proposed.append((THE_ANSWER, answer, came_from))
+    else:
+        held.could_also_be(THE_ANSWER, answer, came_from)
+    q.possible = held.as_record()
+    return held
+
+
+def told_answer(q: OpenQuestion, answer: str, came_from: str, reliability: float) -> None:
+    """A source told ``answer``: it is proposed, and weighed as a source that tells the true answer ``reliability`` of
+    the time does, the rest of the time telling one of the other answers proposed."""
+    answer = _an_answer(answer)
+    held = propose_answer(q, answer, came_from)
+    others = max(1, len(held.could_be(THE_ANSWER)) - 1)
+    held.observe((THE_ANSWER,), lambda a: reliability if a == answer else (1.0 - reliability) / others,
+                 because=f"{came_from} told it")
+    q.possible = held.as_record()
+
+
+def settled_by_check(q: OpenQuestion, evidence: AnswerEvidence) -> None:
+    """A checked answer: every other answer held for ``q`` is ruled out, and why is kept."""
+    answer = _an_answer(evidence.answer)
+    held = propose_answer(q, answer, "a checked answer")
+    where = ", ".join(r.address for r in evidence.readings[:3])
+    held.observe((THE_ANSWER,), lambda a: 1.0 if a == answer else 0.0, because=f"checked against {where}")
+    q.possible = held.as_record()
+
+
+def possible_answers(q: OpenQuestion) -> list[tuple[str, float]]:
+    """The answers still held for ``q``, the likeliest first, with how likely each is."""
+    held = _held(q)
+    return list(held.spread(THE_ANSWER).items()) if held is not None else []
 
 
 # ─── InquiryEngine ───────────────────────────────────────────────────────────
@@ -224,6 +290,7 @@ class InquiryEngine:
             raise ValueError("answer evidence belongs to another question or has expired")
         q.answer_evidence = evidence
         q.provisional_answer = evidence.answer
+        settled_by_check(q, evidence)
         q.status = "settled"
         self._questions.remove(q)
         self._settled = [*self._settled[-49:], q]
@@ -336,8 +403,11 @@ class InquiryEngine:
                 break
             if identity in existing or len(dispute.claim) > 500:
                 continue
-            self._questions.append(OpenQuestion(identity, dispute.claim, "verified_claim",
-                                               0.0, now, now, opposing_readings=readings[identity]))
+            opened = OpenQuestion(identity, dispute.claim, "verified_claim",
+                                  0.0, now, now, opposing_readings=readings[identity])
+            propose_answer(opened, HOLDS, f"{dispute.supports.url} supports it")
+            propose_answer(opened, DOES_NOT_HOLD, f"{dispute.contradicts.url} contradicts it")
+            self._questions.append(opened)
             changed = True
         if changed:
             await off_the_loop(self._save)
@@ -370,6 +440,14 @@ class InquiryEngine:
                 ]}
                 for read in reads
             ]
+            told = {}
+            for read in reads:
+                for piece in read.told:
+                    if piece.question == question and piece.words.strip():
+                        told.setdefault(piece.material_digest or piece.address or piece.words, piece)
+            for piece in told.values():
+                told_answer(q, piece.words, f"{piece.where} ({piece.address})" if piece.address else piece.where,
+                            Evidence.__dataclass_fields__["confidence"].default)
         await off_the_loop(self._save)
 
     # ─── Seeding ─────────────────────────────────────────────────────────────
@@ -483,6 +561,11 @@ class InquiryEngine:
         local_reads = payload.get("local_reads", [])
         if isinstance(local_reads, list):
             question.local_reads = [item for item in local_reads if isinstance(item, dict)]
+        possible = payload.get("possible")
+        if isinstance(possible, dict):
+            question.possible = possible
+            if _held(question) is None:
+                question.possible = {}
         opposition = payload.get("opposing_readings")
         if isinstance(opposition, list) and len(opposition) == 2:
             try:

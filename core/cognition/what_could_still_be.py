@@ -63,6 +63,8 @@ class WhatCouldStillBe:
     observed: int = 0
     #: The most blocks held; past it the least likely give way, and are recorded as having done so. None holds all.
     most_blocks: int | None = None
+    #: Values thought of after the start, each with the unknown it is a value of and where it came from.
+    proposed: list[tuple[str, Any, str]] = field(default_factory=list)
 
     @classmethod
     def of(cls, unknowns: Mapping[str, Iterable[Hashable]], *, most_blocks: int | None = None) -> WhatCouldStillBe:
@@ -112,6 +114,45 @@ class WhatCouldStillBe:
             self.ruled_out.append(RuledOut(tuple((n, tuple(sorted(v, key=repr))) for n, v in block.values.items()),
                                            self.observed, f"too unlikely to keep beside the rest: {because}"))
         del self.blocks[self.most_blocks:]
+
+    def could_also_be(self, name: str, value: Hashable, because: str = "") -> None:
+        """A value ``name`` could take that was not thought of before, such as an answer proposed later: held beside
+        the rest as likely as the least likely of them, so that what happened before neither favours nor sinks it, and
+        weighed by what happens from now on."""
+        if name not in self.unknowns:
+            raise KeyError(f"not an unknown here: {name}")
+        if value in self.unknowns[name]:
+            return
+        self.unknowns[name] = (*self.unknowns[name], value)
+        floor = min((b.weight for b in self.blocks), default=0.0)
+        # Beside what the other unknowns could still be, not what was ruled out of them.
+        others = {n: frozenset(self.could_be(n)) if self.blocks else frozenset(v)
+                  for n, v in self.unknowns.items() if n != name}
+        self.blocks.append(Block({**others, name: frozenset([value])}, floor))
+        self.proposed.append((name, value, because))
+
+    # ── kept ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    def as_record(self) -> dict[str, Any]:
+        """What is held, as plain data, for values that are text or numbers."""
+        return {"unknowns": {n: list(v) for n, v in self.unknowns.items()},
+                "blocks": [{"values": {n: sorted(v, key=repr) for n, v in b.values.items()}, "weight": b.weight}
+                           for b in self.blocks],
+                "ruled_out": [{"values": [[n, list(vs)] for n, vs in r.values], "observation": r.observation,
+                               "because": r.because} for r in self.ruled_out],
+                "observed": self.observed, "most_blocks": self.most_blocks,
+                "proposed": [[n, v, why] for n, v, why in self.proposed]}
+
+    @classmethod
+    def from_record(cls, held: Mapping[str, Any]) -> WhatCouldStillBe:
+        return cls(unknowns={str(n): tuple(v) for n, v in dict(held.get("unknowns") or {}).items()},
+                   blocks=[Block({str(n): frozenset(v) for n, v in dict(b["values"]).items()}, float(b["weight"]))
+                           for b in held.get("blocks") or []],
+                   ruled_out=[RuledOut(tuple((str(n), tuple(vs)) for n, vs in r.get("values") or []),
+                                       int(r.get("observation", 0)), str(r.get("because", "")))
+                              for r in held.get("ruled_out") or []],
+                   observed=int(held.get("observed", 0)), most_blocks=held.get("most_blocks"),
+                   proposed=[(str(n), v, str(why)) for n, v, why in held.get("proposed") or []])
 
     # ── what is asked of it ─────────────────────────────────────────────────────────────────────────────────────────
 

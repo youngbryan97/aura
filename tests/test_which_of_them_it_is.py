@@ -27,7 +27,7 @@ def test_a_machine_is_read_as_the_mode_it_is_in_from_what_it_did_however_noisily
     for _ in range(30):
         temperature = rng.uniform(5, 25)
         did = truth(temperature) if rng.random() < 0.85 else rng.choice(["heat", "rest"])
-        seen.append((temperature, did, 2))
+        seen.append((temperature, did))
     held = which_it_is(modes, seen, alike=0.85)
     assert held.most_likely(THE_PARTY) == "away" and held.chance(THE_PARTY, "away") > 0.9
     # Weighed, not ruled out: a noisy answer lowers a mode and does not kill it.
@@ -36,7 +36,7 @@ def test_a_machine_is_read_as_the_mode_it_is_in_from_what_it_did_however_noisily
 
 def test_an_answer_no_candidate_foretold_says_nothing_of_which_it_is() -> None:
     modes = {name: _mode(name) for name in ("cosy", "away")}
-    held = which_it_is(modes, [(18.0, "rang a bell", 3)], alike=0.9)
+    held = which_it_is(modes, [(18.0, "rang a bell")], alike=0.9)
     assert held.chance(THE_PARTY, "cosy") == pytest.approx(0.5)
     with pytest.raises(ValueError):
         which_it_is(modes, [], alike=1.0)

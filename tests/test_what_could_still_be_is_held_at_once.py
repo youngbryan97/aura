@@ -80,3 +80,16 @@ def test_past_the_most_blocks_held_the_least_likely_give_way_and_are_recorded() 
     held.observe(("x", "y"), lambda x, y: 1.0 / (1 + abs(x - y)), because="near is likelier")
     assert held.written() <= 3
     assert any("too unlikely to keep" in r.because for r in held.ruled_out)
+
+
+def test_an_answer_thought_of_later_is_held_beside_the_rest_and_all_of_it_is_kept_between_runs() -> None:
+    held = WhatCouldStillBe.of({"the answer": ["Paris", "Lyon"]})
+    held.observe(("the answer",), lambda a: 0.0 if a == "Lyon" else 1.0, because="an atlas says otherwise")
+    held.could_also_be("the answer", "Marseille", because="her memory proposed it")
+    assert held.could_be("the answer") == {"Paris", "Marseille"}
+    assert held.chance("the answer", "Paris") == held.chance("the answer", "Marseille")
+    held.observe(("the answer",), lambda a: 3.0 if a == "Paris" else 1.0, because="two sources name it")
+    back = WhatCouldStillBe.from_record(held.as_record())
+    assert back.spread("the answer") == held.spread("the answer")
+    assert back.why_not("the answer", "Lyon") == ["an atlas says otherwise"]
+    assert back.proposed == [("the answer", "Marseille", "her memory proposed it")]

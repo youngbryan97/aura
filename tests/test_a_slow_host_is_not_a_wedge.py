@@ -299,7 +299,9 @@ def test_the_named_shutdown_saves_are_off_the_loop():
         "core/epistemics/inquiry_engine.py": "await off_the_loop(self._save)",
         "core/evolution/evolution_orchestrator.py": "await off_the_loop(self._save)",
         "core/orchestrator/handlers/shutdown.py": "await off_the_loop(orch._save_state, \"shutdown\")",
-        "core/learning/selfplay_flywheel.py": "await off_the_loop(self._save_state, state)",
+        # Started as a task the caller shields, so an interrupted caller leaves the write in custody (a282ada28): still
+        # off the loop.
+        "core/learning/selfplay_flywheel.py": "asyncio.create_task(off_the_loop(self._save_state, state))",
         "core/brain/cognitive/integrity_check.py": "await off_the_loop(self._write_audit_log, report)",
         "core/orchestrator/mixins/boot/boot_cognitive.py": "await off_the_loop(get_live_learner)",
     }
