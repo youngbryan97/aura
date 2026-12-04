@@ -21,6 +21,7 @@ site and gated the way every other ontogenetic authority is gated.
 from __future__ import annotations
 
 import logging
+import math
 import time
 from collections.abc import Mapping
 from typing import Any
@@ -29,7 +30,7 @@ from core.ontogeny.features import FeatureSchema
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_lock
 
-__all__ = ["LIFETIME", "LIFETIME_SCHEMA", "advance", "last_reading", "reset_for_test", "state"]
+__all__ = ["LIFETIME", "LIFETIME_SCHEMA", "advance", "affect_history_grounding", "last_reading", "reset_for_test", "state"]
 
 logger = logging.getLogger("Aura.Ontogeny.Lifetime")
 
@@ -126,16 +127,23 @@ def affect_history_grounding(*, now: float | None = None) -> str:
     if getattr(reading, "observation_schema", None) != LIFETIME_SCHEMA.schema_id:
         return ""
     reference = time.time() if now is None else now
-    age = max(0.0, reference - reading.sampled_at)
+    age = reference - reading.sampled_at
+    if not math.isfinite(age) or reading.sampled_at <= 0 or age < 0:
+        return ""
     labels = {"affect_valence": "valence", "affect_arousal": "arousal"}
     terms = []
     for component in reading.feature_comparisons:
         name = labels.get(component.name)
         if name is None:
             continue
+        difference = component.observed - component.earlier_mean
+        spread = component.earlier_standard_deviation
+        samples = component.earlier_samples
+        sample_label = "sample" if samples == 1 else "samples"
         terms.append(
             f"{name} {component.observed:+.3f}, earlier mean {component.earlier_mean:+.3f} "
-            f"over {component.earlier_samples:,} samples"
+            f"over {samples:,} {sample_label}, difference {difference:+.3f}"
+            + (f", earlier standard deviation {spread:.3f}" if spread is not None else "")
         )
     if not terms:
         return ""

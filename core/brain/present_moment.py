@@ -174,6 +174,9 @@ def present_moment_block(*, now: datetime | None = None) -> str:
     if continuity:
         lines.append(continuity)
 
+    if affect_history := affect_history_grounding(now=stamp.timestamp()):
+        lines.append(f"- {affect_history}")
+
     doing = _doing_line()
     if doing:
         lines.append(doing)
