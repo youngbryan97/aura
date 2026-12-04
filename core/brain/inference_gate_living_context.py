@@ -317,6 +317,12 @@ class _BuildsTheLivingContext:
             # veto on code_repl.
             ceiling, allowed_scopes = requested_effect_ceiling(text)
 
+            # Whether it asks for something to be worked out is read here once, off her loop, where her encoder may
+            # run. derive_capability_set asks again on the loop, which never computes, so a phrasing it had not seen
+            # kept the words' reading and was given code runners (LIVE 4 December 2026, the Everest question).
+            from core.intent.asks_for_a_computation import asks_for_a_computation
+
+            await asyncio.to_thread(asks_for_a_computation, text)
             nominated = derive_capability_set(text)
             if required_skill and required_skill not in nominated:
                 nominated.append(required_skill)

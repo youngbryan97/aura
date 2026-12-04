@@ -268,6 +268,43 @@ def test_no_one_action_once_the_world_was_read_leaves_the_answer_to_her(gate, mo
     assert held["reason"] == "unresolved_capability"
 
 
+def test_a_request_is_read_off_her_loop_before_capabilities_are_offered_for_it(gate, monkeypatch):
+    """LIVE 4 December 2026: a height question carrying three numbers was given code runners by its words. Her reading
+    by meaning answers on her loop only from what it decided, so the handoff reads the request first, off the loop,
+    and the offer that follows on the loop has that reading (core/intent/asks_for_a_computation.py)."""
+    import threading
+
+    from core.intent import asks_for_a_computation as reader
+    from core.phases import response_contract
+
+    asked = ("How tall is Mount Everest, exactly? I've seen 8,848 m in one place and 8,849 m in another, and "
+             "something about 8,844 too. Which is right, and why do they differ?")
+    read_on: list[bool] = []
+    offered: list[list[str]] = []
+
+    class _Reads:
+        def decide(self, text):
+            read_on.append(threading.current_thread() is threading.main_thread())
+            return False
+
+        def decide_without_waiting(self, text):
+            return None
+
+    derive = response_contract.derive_capability_set
+
+    def deriving(text, *args, **kwargs):
+        offered.append(list(derive(text, *args, **kwargs)))
+        return []
+
+    monkeypatch.setattr(reader, "_surface", lambda: _Reads())
+    monkeypatch.setattr(reader, "_DECIDED", {})
+    monkeypatch.setattr("core.phases.response_contract.derive_capability_set", deriving)
+    client = _Client({"content": "unused", "tool_calls": []})
+    assert _answer(gate, client, asked) is None
+    assert read_on == [False], "her reading was not taken, or was taken on her loop's thread"
+    assert offered and not {"code_repl", "run_code"} & set(offered[0]), offered
+
+
 def test_native_dispatch_failure_leaves_the_outcome_unconfirmed(gate, monkeypatch):
     from core.conversation.runtime_notice import is_the_runtimes_notice
 
