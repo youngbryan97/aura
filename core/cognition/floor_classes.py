@@ -21,6 +21,7 @@ from core.cognition.the_floor_she_stands_on import (
     OutOfFuel,
     Stuck,
     UndeterminedInput,
+    _FloorRead,
     _Meter,
     build,
     run,
@@ -63,6 +64,7 @@ class FloorClass:
 @dataclass(frozen=True, slots=True)
 class FloorPartition:
     classes: tuple[FloorClass, ...]
+    #: Charged evaluation and continuation work. Refused work is unspent.
     steps: int
 
     @property
@@ -96,27 +98,33 @@ def classify_floor_program(
     if any(not values or any(type(v) is not int for v in values) for _, values in domain):
         raise ValueError("floor inputs need named, nonempty integer domains")
 
-    pending = [domain]
+    env = tuple(
+        next(iter(values)) if len(values) == 1 else UndeterminedInput(index)
+        for index, (_, values) in enumerate(reversed(domain))
+    )
+    pending: list[tuple[Domain, _FloorRead | None, int]] = [(domain, None, 0)]
     classes: list[FloorClass] = []
     meter = _Meter(fuel, integer_bits=integer_bits)
     while pending:
-        cell = pending.pop()
-        env = tuple(
-            next(iter(values)) if len(values) == 1 else UndeterminedInput(index)
-            for index, (_, values) in enumerate(reversed(cell))
-        )
+        cell, continuation, chosen = pending.pop()
         try:
-            result = run(program.code, env, meter=meter)
+            result = (
+                run(program.code, env, meter=meter)
+                if continuation is None else continuation.with_value(chosen, meter)
+            )
         except InputDemand as demand:
-            at = len(cell) - 1 - demand.index
+            read = demand.continuation
+            at = len(cell) - 1 - read.index
             name, values = cell[at]
             if len(classes) + len(pending) + len(values) > max_cells:
                 classes.append(FloorClass(cell, None, "cells"))
             else:
                 for value in sorted(values, reverse=True):
-                    pending.append((*cell[:at], (name, frozenset({value})), *cell[at + 1 :]))
+                    branch = (*cell[:at], (name, frozenset({value})), *cell[at + 1 :])
+                    pending.append((branch, read, value))
         except OutOfFuel:
-            classes.extend(FloorClass(unread, None, "fuel") for unread in [cell, *reversed(pending)])
+            classes.append(FloorClass(cell, None, "fuel"))
+            classes.extend(FloorClass(unread, None, "fuel") for unread, _, _ in reversed(pending))
             break
         except FloorResourceLimit:
             classes.append(FloorClass(cell, None, "integer_size"))
@@ -127,7 +135,7 @@ def classify_floor_program(
                 classes.append(FloorClass(cell, result, "computed"))
             else:
                 classes.append(FloorClass(cell, None, "non_integer"))
-    return FloorPartition(tuple(classes), min(meter.used, fuel))
+    return FloorPartition(tuple(classes), meter.used)
 
 
 def observe_floor_result(
@@ -143,14 +151,13 @@ def observe_floor_result(
     if type(observed) is not int or not because:
         raise ValueError("the observed result and its evidence are required")
     partition = classify_floor_program(program, possibilities.unknowns, fuel=fuel, max_cells=max_cells)
-    for cell in partition.classes:
-        if cell.status == "computed" and cell.outcome != observed:
-            # Unread axes span their complete domains. Keep explicit sets
-            # even there: an integer introduced later was outside this proof's
-            # scope until a fresh evaluation includes it.
-            possibilities.exclude_product(
-                dict(cell.domain), because=f"{because}: the program yields {cell.outcome}, observed {observed}",
-            )
+    # Preserve every axis of each proven class. An input introduced later
+    # falls outside this proof until a fresh evaluation covers it.
+    possibilities.exclude_products(
+        (dict(cell.domain), f"{because}: the program yields {cell.outcome}, observed {observed}")
+        for cell in partition.classes
+        if cell.status == "computed" and cell.outcome != observed
+    )
     return partition
 
 
@@ -211,10 +218,9 @@ def require_numbered_world_result(
     if not because or len(required) != 2 or any(type(value) is not int for value in required):
         raise ValueError("the required numbered-world outcome and its reason are required")
     classes = classify_numbered_world(world, entrance, possibilities.unknowns, **budgets)
-    for cell in classes:
-        if cell.forced is not None and (cell.forced, cell.turns) != required:
-            possibilities.exclude_product(
-                dict(cell.entrance.domain),
-                because=f"{because}: situation {cell.entrance.outcome} yields {(cell.forced, cell.turns)}",
-            )
+    possibilities.exclude_products(
+        (dict(cell.entrance.domain), f"{because}: situation {cell.entrance.outcome} yields {(cell.forced, cell.turns)}")
+        for cell in classes
+        if cell.forced is not None and (cell.forced, cell.turns) != required
+    )
     return classes

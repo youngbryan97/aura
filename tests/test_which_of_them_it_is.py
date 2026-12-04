@@ -48,3 +48,22 @@ def test_a_candidate_asked_more_than_once_is_weighed_by_how_often_it_did_what_th
     seen = [(n, "b" if n % 3 == 0 else "a") for n in range(30)]
     held = which_it_is(candidates, seen, alike=0.84)
     assert held.most_likely(THE_PARTY) == "wavering" and held.chance(THE_PARTY, "wavering") > 0.9
+
+
+def test_floor_policy_classes_predict_reply_shares_but_each_real_reply_counts_once():
+    from core.cognition.floor_classes import OpenFloorProgram, classify_floor_program
+    from core.cognition.the_floor_she_stands_on import BELOW, N, V
+
+    domains = {"choice": (0, 1, 2), **{f"unused_{i}": (0, 1) for i in range(1040)}}
+    program = OpenFloorProgram.from_expression(BELOW(V("choice"), N(1)), tuple(domains))
+    complete = classify_floor_program(program, domains, max_cells=3)
+    incomplete = classify_floor_program(program, domains, max_cells=2)
+    seen = [(index, int(index % 3 == 0)) for index in range(30)]
+    candidates = {"fixed": lambda _: 0, "mixture": lambda _: complete}
+    held = which_it_is(candidates, seen, alike=0.84)
+    assert held.observed == len(seen)
+    assert held.chance(THE_PARTY, "mixture") > 0.9
+
+    untestable = which_it_is({"fixed": lambda _: 0, "mixture": lambda _: incomplete}, seen, alike=0.84)
+    assert untestable.observed == 0
+    assert untestable.chance(THE_PARTY, "mixture") == pytest.approx(0.5)

@@ -130,9 +130,9 @@ class Stuck(RuntimeError):
 class InputDemand(Exception):
     """The evaluator reached an input whose value has not been bound."""
 
-    def __init__(self, index: int) -> None:
-        self.index = index
-        super().__init__(f"input {index} is required")
+    def __init__(self, continuation: _FloorRead) -> None:
+        self.continuation = continuation
+        super().__init__(f"input {continuation.index} is required")
 
 
 @dataclass(frozen=True, slots=True)
@@ -334,10 +334,11 @@ class _Meter:
             raise FloorResourceLimit("integer exceeded the evaluation bit budget")
         return value
 
-    def step(self) -> None:
-        self.used += 1
-        if self.used > self.limit:
+    def step(self, work: int = 1) -> None:
+        updated = self.used + work
+        if updated > self.limit:
             raise OutOfFuel(f"more than {self.limit} steps")
+        self.used = updated
 
 
 def _an_integer(value: Any, what: str) -> int:
@@ -350,6 +351,23 @@ def _a_pair(value: Any, what: str) -> Pair:
     if not isinstance(value, Pair):
         raise Stuck(f"{what} wanted a pair and was given {value!r}")
     return value
+
+
+@dataclass(frozen=True, slots=True)
+class _FloorRead:
+    """A pure evaluator continuation stopped on one unresolved input."""
+
+    index: int
+    code: Code
+    scope: tuple[Any, ...]
+    frames: tuple[tuple[Any, ...], ...]
+    supplied: tuple[tuple[int, int], ...]
+
+    def with_value(self, value: int, meter: _Meter) -> Any:
+        meter.step(len(self.frames) + len(self.supplied))
+        supplied = dict(self.supplied)
+        supplied[self.index] = value
+        return _run(self.code, self.scope, list(self.frames), meter, supplied)
 
 
 def run(
@@ -368,9 +386,16 @@ def run(
     would say "recursion" where the truth is "this term is long".
     """
     counter = meter if meter is not None else _Meter(fuel)
-    stack: list[tuple[Any, ...]] = []
-    here: Code = code
-    scope: tuple[Any, ...] = tuple(env)
+    return _run(code, tuple(env), [], counter)
+
+
+def _run(
+    here: Code,
+    scope: tuple[Any, ...],
+    stack: list[tuple[Any, ...]],
+    counter: _Meter,
+    supplied: dict[int, int] | None = None,
+) -> Any:
     value: Any = None
     returning = False
 
@@ -390,7 +415,15 @@ def run(
                     raise Stuck(f"nothing was given at #{which}")
                 value = scope[which]
                 if isinstance(value, UndeterminedInput):
-                    raise InputDemand(value.index)
+                    if supplied is None or value.index not in supplied:
+                        known = supplied or {}
+                        # Meter the snapshot before allocating it. Deep shared
+                        # continuations may outlive this individual branch.
+                        counter.step(len(stack) + len(known))
+                        raise InputDemand(_FloorRead(
+                            value.index, here, scope, tuple(stack), tuple(known.items()),
+                        ))
+                    value = supplied[value.index]
                 value, returning = counter.check_value(value), True
             elif head == "given a thing":
                 value, returning = Closure(here.parts[0], scope), True

@@ -13,7 +13,7 @@ from core.cognition.floor_classes import (
     observe_floor_result,
     require_numbered_world_result,
 )
-from core.cognition.the_floor_she_stands_on import A, FST, IF, L, N, PLUS, QUOTE, SAME, TIMES, V, Y, Code, run
+from core.cognition.the_floor_she_stands_on import A, FST, IF, L, LET, N, PLUS, QUOTE, SAME, TIMES, V, Y, Code, run, steps_taken
 from core.cognition.what_a_small_world_comes_to import HERS, worked_out_by_number
 from core.cognition.what_could_still_be import WhatCouldStillBe
 
@@ -110,3 +110,41 @@ def test_quotation_work_counts_against_the_same_fuel_budget():
     [cell] = classify_floor_program(quoted, {}, fuel=3000).classes
     assert cell.status == "computed"
     assert cell.outcome == run(quoted.code)
+
+
+def test_one_witness_remains_one_observation_when_it_refutes_multiple_classes():
+    program = OpenFloorProgram.from_expression(V("observed"), ("observed", "free"))
+    possibilities = WhatCouldStillBe.of({"observed": (1, 2, 3, 4), "free": range(50)})
+    observe_floor_result(possibilities, program, 1, because="independently checked result")
+    assert possibilities.observed == 1
+    assert len(possibilities.ruled_out) == 3
+    assert {record.observation for record in possibilities.ruled_out} == {1}
+    assert possibilities.ways() == 50
+    possibilities.could_also_be("observed", 5)
+    assert possibilities.could_be("observed") == {1, 5}
+
+
+def test_a_split_reuses_the_computed_prefix_without_resetting_its_budget():
+    prefix = Code("a number", value=0)
+    for _ in range(150):
+        prefix = Code("plus", (prefix, Code("a number", value=1)))
+    program = OpenFloorProgram.from_expression(LET("prefix", prefix, PLUS(V("prefix"), V("choice"))), ("choice",))
+    inputs = {"choice": range(32)}
+    one_run = steps_taken(program.code, (0,))
+    result = classify_floor_program(program, inputs, fuel=one_run + 32 * 10)
+    assert result.complete
+    assert result.counts == tuple((150 + value, 1) for value in inputs["choice"])
+    assert result.steps < 2 * one_run
+
+
+def test_unaffordable_snapshot_leaves_unused_fuel_visible():
+    from core.cognition.the_floor_she_stands_on import BELOW, build
+
+    names = ("choice",)
+    code = build(BELOW(V("choice"), N(2)), names)
+    for _ in range(10):
+        code = Code("plus", (code, Code("a number", value=1)))
+    result = classify_floor_program(OpenFloorProgram(code, names), {"choice": (1, 2)}, fuel=15)
+    assert not result.complete
+    assert result.classes[0].status == "fuel"
+    assert result.steps < 15

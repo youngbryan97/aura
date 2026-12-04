@@ -91,16 +91,17 @@ class RuledOut:
 
 
 @dataclass(frozen=True, slots=True)
-class _ExcludedProduct:
-    values: tuple[tuple[str, frozenset], ...]
+class _ExcludedProducts:
+    boxes: tuple[dict[str, frozenset], ...]
 
     def without(self, blocks: list[Block]) -> list[Block]:
-        box = dict(self.values)
-        return [
-            Block(values, block.weight)
-            for block in blocks
-            for values in _without(block.values, box)
-        ]
+        for box in self.boxes:
+            blocks = [
+                Block(values, block.weight)
+                for block in blocks
+                for values in _without(block.values, box)
+            ]
+        return blocks
 
 
 @dataclass
@@ -122,7 +123,7 @@ class WhatCouldStillBe:
     unweighed: list[tuple[str, Any, int]] = field(default_factory=list)
     #: What happened, each observation's reads, likelihood and why, from observation ``_heard_from`` + 1 on. Not kept
     #: in the record: a likelihood is a function.
-    _heard: list[tuple[tuple[str, ...], Callable[..., float] | _ExcludedProduct, str]] = field(default_factory=list, repr=False,
+    _heard: list[tuple[tuple[str, ...], Callable[..., float] | _ExcludedProducts, str]] = field(default_factory=list, repr=False,
                                                                              compare=False)
     _heard_from: int = field(default=0, repr=False, compare=False)
 
@@ -159,30 +160,42 @@ class WhatCouldStillBe:
         self._within_bounds()
         return died
 
-    def exclude_product(self, values: Mapping[str, Iterable[Hashable]], *, because: str) -> int:
-        """Apply evidence that refutes an entire product, without enumerating it."""
-        box = {name: frozenset(group) for name, group in values.items()}
-        if any(name not in self.unknowns for name in box):
-            raise KeyError("the refutation refers to a different possibility space")
-        box = {name: group & frozenset(self.unknowns[name]) for name, group in box.items()}
-        if any(not group for group in box.values()):
+    def exclude_products(
+        self, exclusions: Iterable[tuple[Mapping[str, Iterable[Hashable]], str]],
+    ) -> int:
+        """Apply one observation that refutes a union of products."""
+        refuted: list[tuple[dict[str, frozenset], str]] = []
+        for values, because in exclusions:
+            if any(name not in self.unknowns for name in values):
+                raise KeyError("the refutation refers to a different possibility space")
+            box = {name: frozenset(group).intersection(self.unknowns[name]) for name, group in values.items()}
+            if all(box.values()):
+                refuted.append((box, because))
+        if not refuted:
             return 0
-        refutation = _ExcludedProduct(tuple(box.items()))
+
         count = self.ways()
+        refutation = _ExcludedProducts(tuple(box for box, _ in refuted))
+        kept = refutation.without(self.blocks)
+        aside = self.aside
+        for box in refutation.boxes:
+            aside = [
+                Aside(piece, prior.upper, prior.weight, prior.since, prior.again)
+                for prior in aside
+                for piece in _without(prior.values, box)
+            ]
         self.observed += 1
-        self._heard.append((tuple(box), refutation, because))
-        self.blocks = refutation.without(self.blocks)
+        self._heard.append(((), refutation, ""))
+        self.blocks, self.aside = kept, aside
         removed = count - self.ways()
-        self.aside = [
-            Aside(piece, prior.upper, prior.weight, prior.since, prior.again)
-            for prior in self.aside
-            for piece in _without(prior.values, box)
-        ]
-        self.ruled_out.append(RuledOut(
-            tuple((name, tuple(sorted(group, key=repr))) for name, group in box.items()),
-            self.observed,
-            because,
-        ))
+        self.ruled_out.extend(
+            RuledOut(
+                tuple((name, tuple(sorted(group, key=repr))) for name, group in box.items()),
+                self.observed,
+                because,
+            )
+            for box, because in refuted
+        )
         self.unweighed = [item for item in self.unweighed if item[1] in self.could_be(item[0])]
         self._weigh_again()
         self._within_bounds()
@@ -229,7 +242,7 @@ class WhatCouldStillBe:
         """``blocks``, as they stood after observation ``since``, weighed by every observation after it."""
         for number in range(since + 1, self.observed + 1):
             reads, likelihood, because = self._heard[number - self._heard_from - 1]
-            if isinstance(likelihood, _ExcludedProduct):
+            if isinstance(likelihood, _ExcludedProducts):
                 blocks = likelihood.without(blocks)
                 continue
             dead: set[tuple] = set()

@@ -233,3 +233,23 @@ def test_floor_receipts_reject_tampering() -> None:
             result=execution.result,
             receipt={**execution.receipt, "fuel_limit": 1},
         )
+
+
+def test_open_semantic_floor_only_demands_inputs_that_instructions_read():
+    from core.cognition.floor_classes import classify_floor_program
+    from core.learning.procedure_induction import Instruction, Program
+    from core.learning.semantic_program_floor import compile_open_integer_program_to_floor
+
+    inputs = {"quantity": (2, 3), **{f"unused_{i}": (0, 1) for i in range(100)}}
+    program = Program(len(inputs), (Instruction("add", (0, 0)),))
+    compiled = compile_open_integer_program_to_floor(program, tuple(inputs))
+    result = classify_floor_program(compiled, inputs, max_cells=2)
+    assert result.complete
+    assert result.counts == ((4, 2**100), (6, 2**100))
+
+    # A partial instruction still runs even if the output ignores its register.
+    partial = Program(2, (Instruction("idiv", (0, 1)), Instruction("add", (0, 0))))
+    compiled = compile_open_integer_program_to_floor(partial, ("quantity", "divisor"))
+    result = classify_floor_program(compiled, {"quantity": (2,), "divisor": (0, 1)})
+    assert [cell.status for cell in result.classes] == ["stuck", "computed"]
+    assert result.counts == ((4, 1),)

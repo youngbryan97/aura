@@ -579,10 +579,10 @@ def _semantic_value(value: Any) -> SemanticValue:
     raise ValueError("semantic floor emitted a value outside the exact algebra")
 
 
-def _compile_body(program: Program, inputs: tuple[tuple[str, Any], ...]) -> Any:
+def _compile_body(program: Program, input_types: tuple[str, ...]) -> Any:
     registers = [f"register_{index}" for index in range(program.n_inputs)]
-    register_types = [kind for kind, _ in inputs]
-    bindings = list(zip(registers, (expression for _, expression in inputs), strict=True))
+    register_types = list(input_types)
+    bindings: list[tuple[str, Any]] = []
     for ordinal, instruction in enumerate(program.instructions):
         primitive = PRIMITIVES_BY_NAME.get(instruction.op)
         signature = _TYPE_SIGNATURES.get(instruction.op)
@@ -610,9 +610,12 @@ def _compile_body(program: Program, inputs: tuple[tuple[str, Any], ...]) -> Any:
 
 
 def _compile_closed_body(program: Program, inputs: tuple[SemanticValue, ...]) -> Code:
-    return build(_compile_body(program, tuple(
-        (_INT if isinstance(value, int) else _SEQUENCE, _floor_value(value)) for value in inputs
-    )))
+    body = _compile_body(program, tuple(
+        _INT if isinstance(value, int) else _SEQUENCE for value in inputs
+    ))
+    for index in reversed(range(len(inputs))):
+        body = LET(f"register_{index}", _floor_value(inputs[index]), body)
+    return build(body)
 
 
 def compile_open_integer_program_to_floor(program: Program, input_keys: tuple[str, ...]) -> OpenFloorProgram:
@@ -622,9 +625,11 @@ def compile_open_integer_program_to_floor(program: Program, input_keys: tuple[st
     if len(input_keys) != program.n_inputs or not program.instructions:
         raise ValueError("open semantic floor compilation requires matching inputs and a program")
     _require_complete_floor()
-    names = tuple(f"argument_{index}" for index in range(program.n_inputs))
-    expression = _compile_body(program, tuple((_INT, V(name)) for name in names))
-    return OpenFloorProgram(build(expression, names), input_keys)
+    names = tuple(f"register_{index}" for index in range(program.n_inputs))
+    # Public inputs are already typed values. Put them in the outer scope
+    # so execution demands one only when it reads that register. Instruction
+    # bindings stay strict because an earlier partial operation can fail.
+    return OpenFloorProgram(build(_compile_body(program, (_INT,) * len(names)), names), input_keys)
 
 
 @dataclass(frozen=True, slots=True)

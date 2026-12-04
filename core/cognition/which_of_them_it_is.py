@@ -23,6 +23,7 @@ from __future__ import annotations
 from collections.abc import Callable, Hashable, Iterable, Mapping
 from typing import Any
 
+from core.cognition.floor_classes import FloorPartition
 from core.cognition.what_could_still_be import WhatCouldStillBe
 
 __all__ = ["THE_PARTY", "which_it_is"]
@@ -34,8 +35,9 @@ THE_PARTY = "which of them it is"
 def which_it_is(candidates: Mapping[Hashable, Callable[[Any], Any]], seen: Iterable[tuple[Any, Hashable]],
                 *, alike: float, held: WhatCouldStillBe | None = None) -> WhatCouldStillBe:
     """The candidates for another party, weighed by what it did. ``candidates`` maps each to what it would do in a
-    situation: one act, or how often it takes each act where it was asked more than once (a mapping of act to share),
-    or None where it cannot say. ``seen`` gives each situation and what the party did there; ``alike`` is how often a
+    situation: one act, a mapping of act to share, or None where it cannot say. A floor partition represents
+    act shares over a caller-declared uniform choice domain. Partial partitions abstain. ``seen`` gives each
+    situation and what the party did there; ``alike`` is how often a
     candidate that is the party does what it does. Carried on from ``held`` where given."""
     if not 0.0 < alike < 1.0:
         raise ValueError("how alike a candidate and the party are is a share between nought and one")
@@ -44,10 +46,11 @@ def which_it_is(candidates: Mapping[Hashable, Callable[[Any], Any]], seen: Itera
         # Each candidate's answer as how often it takes each act: one act is all of it.
         foretold = {name: _shares(ask(situation)) for name, ask in candidates.items()}
         acts = {act for shares in foretold.values() if shares for act in shares}
-        # An act no candidate foretold is as likely under each: it says nothing of which it is.
-        if did not in acts:
-            continue
+        # An observation outside the predicted support cannot test these predictions.
+        # A one-element support has no alternative that could discriminate candidates.
         plausible = len(acts)
+        if did not in acts or plausible < 2:
+            continue
 
         def likelihood(name: Hashable, foretold: dict = foretold, did: Hashable = did, plausible: int = plausible) -> float:
             shares = foretold.get(name)
@@ -65,6 +68,12 @@ def _shares(answer: Any) -> dict[Hashable, float]:
     """An answer as how often each act is taken: one act is all of it; a mapping is read as shares that sum to one."""
     if answer is None:
         return {}
+    if isinstance(answer, FloorPartition):
+        if not answer.complete:
+            return {}
+        counts = answer.counts
+        total = sum(count for _, count in counts)
+        return {act: count / total for act, count in counts}
     if isinstance(answer, Mapping):
         total = sum(float(v) for v in answer.values() if float(v) > 0)
         return {act: float(v) / total for act, v in answer.items() if float(v) > 0} if total > 0 else {}
