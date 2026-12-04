@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,6 +22,9 @@ class AnswerEvidence:
     answer: str
     readings: tuple[Reading, ...]
     valid_on: str = ""
+    # Optional exact candidate value, distinct from the answer's explanation.
+    candidate: str = ""
+    claim_value: Literal["holds", "refuted"] | None = None
 
     def matches(self, question: str) -> bool:
         return (self.question == question and bool(self.answer.strip()) and bool(self.readings)
@@ -31,7 +34,7 @@ class AnswerEvidence:
     @staticmethod
     def of(kept: dict[str, Any]) -> AnswerEvidence:
         return AnswerEvidence(kept["question"], kept["answer"], tuple(Reading(**r) for r in kept["readings"]),
-                              kept.get("valid_on", ""))
+                              kept.get("valid_on", ""), kept.get("candidate", ""), kept.get("claim_value"))
 
 
 def checked_answer(question: str) -> AnswerEvidence | None:
@@ -50,7 +53,8 @@ def checked_answer(question: str) -> AnswerEvidence | None:
         result = "The equality holds." if computation.verdict == SUPPORTED else "The equality does not hold."
         digest = source_text_digest(f"{computation.claim}\n{computation.evidence_excerpt}")
         reading = Reading(computation.source_url, digest, computation.evidence_excerpt)
-        return AnswerEvidence(question, f"{result} {reading.excerpt}", (reading,))
+        claim_value = "holds" if computation.verdict == SUPPORTED else "refuted"
+        return AnswerEvidence(question, f"{result} {reading.excerpt}", (reading,), claim_value=claim_value)
 
     fact = her_verified_facts().get(question)
     if fact is None:
@@ -62,4 +66,7 @@ def checked_answer(question: str) -> AnswerEvidence | None:
     readings = tuple(Reading(a.url, a.source_digest, a.quote, a.read_at) for a in assessment.basis)
     result = "Independent sources support this claim." if assessment.status == VERIFIED else "Independent sources refute this claim."
     excerpts = " ".join(r.excerpt for r in readings if r.excerpt)
-    return AnswerEvidence(question, f"{result} {excerpts}".strip(), readings, today if fact.dated else "")
+    claim_value = "holds" if assessment.status == VERIFIED else "refuted"
+    return AnswerEvidence(
+        question, f"{result} {excerpts}".strip(), readings, today if fact.dated else "", claim_value=claim_value,
+    )

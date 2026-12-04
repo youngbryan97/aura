@@ -10,8 +10,9 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from threading import Lock
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
-from core.cognition.asking_her_sources import read_local_sources
+from core.cognition.asking_her_sources import MODEL, read_local_sources
 from core.cognition.what_could_still_be import WhatCouldStillBe
 from core.config import config
 from core.epistemics.checked_answer import AnswerEvidence, Reading, checked_answer
@@ -109,6 +110,7 @@ class OpenQuestion:
     #: Each telling weighed: the kind of source, its address, the digest of what was read, and the answer it told. A
     #: telling met again in a later round of research is the same telling, and is not weighed twice.
     told: list[dict[str, str]] = field(default_factory=list)
+    evidence_schema: int = 2
 
     def age_days(self) -> float:
         return (time.time() - self.opened_at) / 86400
@@ -120,14 +122,17 @@ class OpenQuestion:
 
     def to_context_snippet(self, reliability: dict[str, list[int]] | None = None) -> str:
         standing = possible_answers(self)
-        if len(standing) < 2:
-            return f"OPEN INQUIRY: {self.question}\n  Status: {self.status}"
-        # Shares are given as chances only where every source that weighed has had a telling checked.
-        if reliability is not None and calibrated(self, reliability):
-            said = "; ".join(f"{answer[:120]} ({chance:.0%})" for answer, chance in standing[:3])
-        else:
-            said = "; ".join(answer[:120] for answer, _chance in standing[:3]) + " (sources not yet checked)"
-        return f"OPEN INQUIRY: {self.question}\n  Status: {self.status}\n  Possible answers: {said}"
+        parts = [f"OPEN INQUIRY: {self.question}", f"  Status: {self.status}"]
+        if standing:
+            # The candidate set is open. Normalized weights over supplied
+            # candidates are conditional on that set, even after calibration.
+            choices = "; ".join(sorted(answer[:120] for answer, _ in standing))
+            qualifier = "sources not yet checked" if reliability is not None and not calibrated(self, reliability) else "candidate set open"
+            parts.append(f"  Possible answers: {choices} ({qualifier})")
+        readings = sum(len(read.get("sources") or ()) for read in self.local_reads)
+        if readings:
+            parts.append(f"  Retained source passages awaiting interpretation: {readings}")
+        return "\n".join(parts)
 
 
 def _held(q: OpenQuestion) -> WhatCouldStillBe | None:
@@ -182,25 +187,56 @@ def propose_answer(q: OpenQuestion, answer: str, came_from: str) -> WhatCouldSti
     return held
 
 
+def _address_identity(address: str) -> str:
+    try:
+        parsed = urlsplit(address)
+    except ValueError:
+        return ""
+    if not parsed.netloc:
+        return address
+    return urlunsplit((parsed.scheme.lower(), parsed.netloc.lower(), parsed.path or "/", parsed.query, ""))
+
+
+def _shares_source(first: dict[str, str], second: dict[str, str]) -> bool:
+    return any(first.get(key) and first[key] == second.get(key) for key in ("address", "digest"))
+
+
 def told_answer(q: OpenQuestion, answer: str, came_from: str, reliability: float, *, where: str = "",
                 address: str = "", digest: str = "") -> bool:
-    """A source told ``answer``: it is proposed, and weighed as a source that tells the true answer ``reliability`` of
-    the time does, the rest of the time telling one of the other answers proposed, the ones proposed after it included.
-    A telling already weighed for this question (the same material, or the same address, or the same words from the
-    same kind of source) is not weighed again. Whether it was weighed."""
+    """Hold an explicitly supplied candidate and weigh independently anchored tellings."""
     answer = _an_answer(answer)
-    key = digest or address or f"{where}:{answer}"
-    if any(t.get("key") == key for t in q.told):
+    if not answer or where == MODEL or q.status == "settled":
         return False
-    q.told.append({"key": key, "where": where, "address": address, "answer": answer, "came_from": came_from,
-                   "reliability": repr(float(reliability))})
+    likelihood = float(reliability)
+    candidate = {
+        "where": where, "address": _address_identity(address), "digest": digest,
+        "answer": answer, "came_from": came_from, "reliability": repr(likelihood),
+    }
+    # A declared candidate can remain under consideration. A telling with
+    # missing ancestry cannot change its likelihood.
+    admissible = bool(where and candidate["address"] and digest and 0.0 < likelihood < 1.0)
+    fresh = admissible and not any(_shares_source(past, candidate) for past in q.told)
+    if fresh:
+        q.told.append(candidate)
     propose_answer(q, answer, came_from)
-    return True
+    return fresh
+
+
+def _checked_value(evidence: AnswerEvidence) -> str:
+    if evidence.claim_value == "holds":
+        return HOLDS
+    if evidence.claim_value == "refuted":
+        return DOES_NOT_HOLD
+    return _an_answer(evidence.candidate)
 
 
 def settled_by_check(q: OpenQuestion, evidence: AnswerEvidence) -> None:
-    """A checked answer: every other answer held for ``q`` is ruled out, and why is kept."""
-    answer = _an_answer(evidence.answer)
+    """Resolve the typed answer while keeping its deciding readings."""
+    answer = _checked_value(evidence)
+    if not answer:
+        # The receipt establishes a response, but a paragraph cannot refute
+        # unrelated candidate strings by failing to spell them verbatim.
+        return
     held = propose_answer(q, answer, "a checked answer")
     where = ", ".join(r.address for r in evidence.readings[:3])
     held.observe((THE_ANSWER,), lambda a: 1.0 if a == answer else 0.0, because=f"checked against {where}")
@@ -217,7 +253,7 @@ def reliability_of(record: dict[str, list[int]], where: str) -> tuple[float, int
 def calibrated(q: OpenQuestion, record: dict[str, list[int]]) -> bool:
     """Whether every kind of source that weighed ``q``'s answers has had a telling checked: until then its weight is a
     prior, and the shares it gives are not yet probabilities."""
-    return all(reliability_of(record, t.get("where", ""))[1] > 0 for t in q.told)
+    return bool(q.told) and all(reliability_of(record, t.get("where", ""))[1] > 0 for t in q.told)
 
 
 def possible_answers(q: OpenQuestion) -> list[tuple[str, float]]:
@@ -347,12 +383,16 @@ class InquiryEngine:
         q.answer_evidence = evidence
         q.provisional_answer = evidence.answer
         settled_by_check(q, evidence)
-        checked = _an_answer(evidence.answer)
-        for telling in q.told:
-            where = telling.get("where", "")
+        checked = _checked_value(evidence)
+        if checked:
+            basis = [{"address": _address_identity(r.address), "digest": r.digest} for r in evidence.readings]
             record = self._reliability_record()
-            right, of = (record.get(where) or [0, 0])[:2]
-            record[where] = [right + (telling.get("answer") == checked), of + 1]
+            for telling in q.told:
+                where = telling.get("where", "")
+                if not where or where == MODEL or any(_shares_source(telling, item) for item in basis):
+                    continue
+                right, of = (record.get(where) or [0, 0])[:2]
+                record[where] = [right + (telling.get("answer") == checked), of + 1]
         q.status = "settled"
         self._questions.remove(q)
         self._settled = [*self._settled[-49:], q]
@@ -502,15 +542,6 @@ class InquiryEngine:
                 ]}
                 for read in reads
             ]
-            told = {}
-            for read in reads:
-                for piece in read.told:
-                    if piece.question == question and piece.words.strip():
-                        told.setdefault(piece.material_digest or piece.address or piece.words, piece)
-            for piece in told.values():
-                told_answer(q, piece.words, f"{piece.where} ({piece.address})" if piece.address else piece.where,
-                            reliability_of(self._reliability_record(), piece.where)[0], where=piece.where,
-                            address=piece.address, digest=piece.material_digest)
         await off_the_loop(self._save)
 
     # ─── Seeding ─────────────────────────────────────────────────────────────
@@ -624,11 +655,16 @@ class InquiryEngine:
         local_reads = payload.get("local_reads", [])
         if isinstance(local_reads, list):
             question.local_reads = [item for item in local_reads if isinstance(item, dict)]
+        typed_answers = payload.get("evidence_schema") == question.evidence_schema
         told = payload.get("told")
-        if isinstance(told, list):
-            question.told = [{str(k): str(v) for k, v in t.items()} for t in told if isinstance(t, dict)]
+        if typed_answers and isinstance(told, list):
+            question.told = [
+                {str(k): str(v) for k, v in t.items()} for t in told
+                if isinstance(t, dict) and t.get("address") and t.get("digest") and t.get("where")
+                and t["where"] != MODEL
+            ]
         possible = payload.get("possible")
-        if isinstance(possible, dict):
+        if typed_answers and isinstance(possible, dict):
             question.possible = possible
             if _held(question) is None:
                 question.possible = {}
@@ -668,6 +704,7 @@ class InquiryEngine:
                 data = {
                     "questions": [asdict(q) for q in self._questions],
                     "settled": [asdict(q) for q in self._settled[-50:]],
+                    "reliability_schema": 2,
                     "reliability": self._reliability_record(),
                 }
                 atomic_write_text(self._db_path, json.dumps(data, indent=2))
@@ -716,9 +753,12 @@ class InquiryEngine:
             )
             return
         reliability = data.get("reliability")
-        if isinstance(reliability, dict):
-            self._reliability = {str(k): [int(v[0]), int(v[1])] for k, v in reliability.items()
-                                 if isinstance(v, list) and len(v) == 2 and 0 <= int(v[0]) <= int(v[1])}
+        if data.get("reliability_schema") == 2 and isinstance(reliability, dict):
+            self._reliability = {
+                str(k): v for k, v in reliability.items()
+                if isinstance(v, list) and len(v) == 2 and all(type(n) is int for n in v)
+                and 0 <= v[0] <= v[1]
+            }
         for qd in data.get("questions", []):
             try:
                 self._questions.append(self._restore_question(qd))

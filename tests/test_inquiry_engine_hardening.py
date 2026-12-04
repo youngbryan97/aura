@@ -134,6 +134,8 @@ def test_local_read_cannot_settle_a_question(monkeypatch, tmp_path):
     assert q.research_attempts == 0
     assert [entry["status"] for entry in q.local_reads] == ["complete", "unavailable"]
     assert q.local_reads[0]["sources"][0]["address"] == "library:document/192"
+    assert not q.told and not q.possible
+    assert "passages awaiting interpretation: 1" in q.to_context_snippet()
     engine._questions.clear()
     engine._load()
     assert engine.get_active_question().local_reads == q.local_reads
