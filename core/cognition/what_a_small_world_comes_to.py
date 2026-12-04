@@ -32,7 +32,7 @@ from typing import Any
 
 import numpy as np
 
-__all__ = ["AGAINST", "CHANCE", "HERS", "Worked", "worked_out"]
+__all__ = ["AGAINST", "CHANCE", "HERS", "Worked", "WorkedByNumber", "worked_out", "worked_out_by_number"]
 
 #: Who decides at a situation: she does, someone against her does, or the world deals by known shares.
 HERS, AGAINST, CHANCE = "hers", "against", "chance"
@@ -209,6 +209,92 @@ def worked_out(starts: Iterable[Any], next_of: Callable[[Any], Iterable[tuple]],
     return Worked(names=names, states=states, acts=acts, who=deciding, forced=forced, turns=turns, chance=chance,
                   chance_upper=upper, chance_settled=settled,
                   shares=shares, complete=complete, name_of=name_of)
+
+
+# ── a world whose situations can be numbered ────────────────────────────────────────────────────────────────────────
+
+@dataclass
+class WorkedByNumber:
+    """Every situation of a numbered world, worked out: by its number, whether there was one (``listed``), what it
+    comes to for her (``forced``, +1, -1 or 0) and in how many acts (``turns``, -1 where neither)."""
+
+    listed: np.ndarray = field(repr=False)
+    forced: np.ndarray = field(repr=False)
+    turns: np.ndarray = field(repr=False)
+    complete: bool = True
+
+    def __len__(self) -> int:
+        return int(self.listed.sum())
+
+    def what_it_comes_to(self, number: int) -> tuple[int, int] | None:
+        """What the situation numbered so comes to for her and in how many acts; None where no situation has it."""
+        if not 0 <= number < len(self.listed) or not self.listed[number]:
+            return None
+        return int(self.forced[number]), int(self.turns[number])
+
+
+def worked_out_by_number(count: int, situation: Callable[[int], Any], next_of: Callable[[Any], Iterable[int]],
+                         end_of: Callable[[Any], float | None], whose: Callable[[Any], str], *,
+                         seconds: float | None = None) -> WorkedByNumber:
+    """Every situation of a world whose situations are numbered from nought to ``count``, worked out back from the
+    ends.
+
+    A world that can number its situations needs no name kept for each, and no copy of any: ``situation(n)`` makes the
+    situation numbered ``n`` when it is asked for, or None where no situation has that number (a placement that cannot
+    happen is never listed, and costs nothing past the asking). ``next_of(situation)`` gives the number each act leads
+    to; ``end_of`` and ``whose`` are as for ``worked_out``. What is kept is a few numbers a situation and one an act,
+    and each pass back from the ends settles exactly the situations one act further from them, from what the passes
+    before it settled. What no pass settles comes to neither. A world that deals by chance is worked out by
+    ``worked_out``, which keeps the shares.
+
+    Bryan, 3 December 2026: "With each move, a set of boards becomes impossible ... if both exist, then the non-potential
+    board eliminates the potential board"; "compress the information as you do the procedural math? Or immediately
+    delete instances that cant exist?"; "make it all as general as possible ... beyond chess"."""
+    began = time.monotonic()
+    listed = np.zeros(count, dtype=bool)
+    end = np.full(count, np.nan, dtype=np.float64)
+    kind = np.zeros(count, dtype=np.int8)
+    begins = array("q")
+    leads = array("q")
+    owners_ = array("q")
+    complete = True
+    for number in range(count):
+        if seconds is not None and time.monotonic() - began > seconds:
+            complete = False
+            break
+        state = situation(number)
+        if state is None:
+            continue
+        listed[number] = True
+        worth = end_of(state)
+        if worth is not None:
+            end[number] = float(worth)
+            continue
+        who = whose(state)
+        if who == CHANCE:
+            raise ValueError("a world that deals by chance is worked out by worked_out, which keeps the shares")
+        kind[number] = _WHO[who]
+        start = len(leads)
+        for child in next_of(state):
+            leads.append(int(child) if 0 <= int(child) < count else -1)
+        if len(leads) > start:
+            owners_.append(number)
+            begins.append(start)
+    forced = np.zeros(count, dtype=np.int8)
+    turns = np.full(count, -1, dtype=np.int32)
+    forced[end > 0], forced[end < 0] = 1, -1
+    turns[~np.isnan(end)] = 0
+    owners = np.frombuffer(owners_, dtype=np.int64).copy() if len(owners_) else np.zeros(0, dtype=np.int64)
+    if len(owners):
+        first = np.frombuffer(begins, dtype=np.int64).copy()
+        child = np.frombuffer(leads, dtype=np.int64)
+        listed_child = (child >= 0) & listed[np.where(child >= 0, child, 0)]
+        safe = np.where(listed_child, child, 0)
+        for side in (1, -1):
+            _forced_by(side, forced, turns, owners, first, safe, listed_child, kind[owners])
+    # A situation that goes on and offers no act is an end worth nothing to either side.
+    return WorkedByNumber(listed=listed, forced=np.where(listed, forced, 0).astype(np.int8),
+                          turns=np.where(listed, turns, -1).astype(np.int32), complete=complete)
 
 
 def _forced_by(side: int, forced: np.ndarray, turns: np.ndarray, owners: np.ndarray, first: np.ndarray,

@@ -4554,6 +4554,266 @@ fn self_play(
     Ok(d.into())
 }
 
+// ── a small world of pieces worked out back from its ends ───────────────────────────────────────────────────────────
+//
+// The general working-out (core/cognition/what_a_small_world_comes_to.py ``worked_out_by_number``) for a world of
+// pieces, compiled, since a board ending of four pieces has 33 million situations and a call back into Python for each
+// would take hours. The same rules hold: a situation is named by its number and nothing else is kept of it; one no game
+// reaches is never listed; no act between situations is kept; each pass settles what is one ply further from an end than
+// the last, from what the passes before it settled; and what no pass settles comes to neither.
+
+/// A situation whose end is still open.
+const OPEN: u16 = u16::MAX;
+/// A placement no game reaches, never listed.
+const NEVER_LISTED: u16 = u16::MAX - 1;
+/// The most pieces an ending worked out here may have.
+const PIECES_AT_MOST: usize = 8;
+
+/// What a situation of a held ending comes to, as kept (above nought won for the first side in that many plies less
+/// one), where the pieces on the board are one of them.
+fn held_value(g: &Game, b: &Board) -> Option<i16> {
+    let held = g.endings.as_ref()?;
+    let mut here: Vec<(usize, usize, usize)> = Vec::with_capacity(PIECES_AT_MOST);
+    for &sq in &g.on_board {
+        let c = b.cells[sq];
+        if c != EMPTY {
+            let (r, col) = g.rc(sq);
+            here.push((side_of(c), kind_of(c), (r * g.cols + col) as usize));
+        }
+    }
+    'endings: for e in held.iter() {
+        if e.pieces.len() != here.len() {
+            continue;
+        }
+        let mut index = 0usize;
+        let mut i = 0;
+        while i < e.pieces.len() {
+            let piece = e.pieces[i];
+            let alike = e.pieces[i..].iter().take_while(|p| **p == piece).count();
+            let mut at: Vec<usize> = here.iter().filter(|h| (h.0, h.1) == piece).map(|h| h.2).collect();
+            if at.len() != alike {
+                continue 'endings;
+            }
+            at.sort_unstable();
+            for sq in at {
+                index = index * e.squares + sq;
+            }
+            i += alike;
+        }
+        return e.values.get(index * 2 + b.turn).copied();
+    }
+    None
+}
+
+struct WorkedBack {
+    /// Per situation, from the first side's view: above nought won in that many plies less one, below lost, nought
+    /// neither (or never listed).
+    values: Vec<i16>,
+    listed: usize,
+    passes: u32,
+    complete: bool,
+    /// Acts into an ending that was not held: what they lead to is open, so the situations they leave are never lost.
+    missing: usize,
+}
+
+fn worked_back(g: &Game, kinds: &[(usize, usize)], seconds: f64) -> WorkedBack {
+    let started = Instant::now();
+    let n = kinds.len();
+    let squares = (g.rows * g.cols) as usize;
+    let room = squares.pow(n as u32) * 2;
+    // Pieces alike lie next to each other, their squares rising: where each one's run begins and ends.
+    let mut run_start = [0usize; PIECES_AT_MOST];
+    let mut run_end = [0usize; PIECES_AT_MOST];
+    for i in 0..n {
+        run_start[i] = if i > 0 && kinds[i] == kinds[i - 1] { run_start[i - 1] } else { i };
+    }
+    for i in (0..n).rev() {
+        run_end[i] = if i + 1 < n && kinds[i] == kinds[i + 1] { run_end[i + 1] } else { i + 1 };
+    }
+    let decode = |mut p: usize, at: &mut [usize; PIECES_AT_MOST]| {
+        for i in (0..n).rev() {
+            at[i] = p % squares;
+            p /= squares;
+        }
+    };
+    let encode = |at: &[usize; PIECES_AT_MOST]| -> usize { at[..n].iter().fold(0, |p, &s| p * squares + s) };
+    let canonical = |at: &[usize; PIECES_AT_MOST]| -> bool {
+        (0..n).all(|i| (0..i).all(|j| at[i] != at[j]) && (run_start[i] == i || at[i - 1] < at[i]))
+    };
+    let mut when = vec![NEVER_LISTED; room];
+    // From the side to move's view while working: above nought it wins in that many plies less one.
+    let mut value = vec![0i16; room];
+    let empty = PosD { cells: vec![], turn: 0, unmoved: vec![], passable: None, count: 0, history: vec![], wary: None,
+                       expected: vec![] };
+    let mut b = Board::from(g, &empty).expect("an empty board of the family");
+    // The squares the last placement filled, emptied before the next: none before the first, for a square past the
+    // board's edge is never emptied.
+    let mut last = [0usize; PIECES_AT_MOST];
+    let mut filled = 0usize;
+    let mut place = |b: &mut Board, at: &[usize; PIECES_AT_MOST], turn: usize| {
+        for &sq in &last[..filled] {
+            b.cells[sq] = EMPTY;
+        }
+        filled = n;
+        for (i, &(side, k)) in kinds.iter().enumerate() {
+            let sq = g.sq(at[i] as i32 / g.cols, at[i] as i32 % g.cols);
+            b.cells[sq] = code(k, side);
+            last[i] = sq;
+        }
+        b.turn = turn;
+        b.standing = n;
+        b.passable = None;
+        b.count = 0;
+        b.history.clear();
+        b.hash = b.full_hash(g);
+        b.find_royals(g);
+    };
+    let mut at = [0usize; PIECES_AT_MOST];
+    let mut listed = 0usize;
+    // Listing: each placement that a game can reach, and the ends among them.
+    for idx in 0..room {
+        decode(idx / 2, &mut at);
+        if !canonical(&at) {
+            continue;
+        }
+        let turn = idx % 2;
+        place(&mut b, &at, turn);
+        // A side whose royal piece stands attacked on the other side's turn: no game reaches it.
+        if b.in_check(g, 1 - turn) {
+            continue;
+        }
+        listed += 1;
+        if g.arrival_wins && b.arrived(g, 1 - turn) {
+            when[idx] = 0;
+            value[idx] = -1;
+            continue;
+        }
+        if b.legal(g).is_empty() {
+            when[idx] = 0;
+            value[idx] = if b.in_check(g, turn) || !g.no_move_draws { -1 } else { 0 };
+            continue;
+        }
+        when[idx] = OPEN;
+    }
+    let mut pass: u16 = 0;
+    let mut complete = true;
+    let mut missing = 0usize;
+    loop {
+        if pass >= NEVER_LISTED - 1 || started.elapsed().as_secs_f64() > seconds {
+            complete = false;
+            break;
+        }
+        pass += 1;
+        let mut changed = false;
+        // A held ending's situation settled further from its end than this pass has come: worth waiting for.
+        let mut waiting = false;
+        for idx in 0..room {
+            if when[idx] != OPEN {
+                continue;
+            }
+            decode(idx / 2, &mut at);
+            let turn = idx % 2;
+            place(&mut b, &at, turn);
+            let (mut best_win, mut all_lost, mut worst) = (i32::MAX, true, 0i32);
+            for m in b.legal(g) {
+                // What the act leads to, from its own mover's view, where it was settled before this pass.
+                let child: Option<i16> = if m.taken_at == NONE && m.becomes == 0 && m.partner_from == NONE
+                    && m.n_more == 0
+                {
+                    let (fr, fc) = g.rc(m.from as usize);
+                    let (tr, tc) = g.rc(m.to as usize);
+                    let (from, to) = ((fr * g.cols + fc) as usize, (tr * g.cols + tc) as usize);
+                    let i = (0..n).find(|&i| at[i] == from && kinds[i].0 == turn).expect("the piece that moved");
+                    let mut c = at;
+                    c[i] = to;
+                    c[run_start[i]..run_end[i]].sort_unstable();
+                    let cidx = encode(&c) * 2 + (1 - turn);
+                    let cw = when[cidx];
+                    if cw < pass { Some(value[cidx]) } else { None }
+                } else {
+                    let u = b.make(g, m);
+                    let held = held_value(g, &b);
+                    b.unmake(g, u);
+                    match held {
+                        None => {
+                            missing += 1;
+                            None
+                        }
+                        Some(v) => {
+                            let cv = if turn == 1 { v } else { -v };
+                            let plies = (cv.unsigned_abs() as i32 - 1).max(0);
+                            if cv == 0 || plies < pass as i32 {
+                                Some(cv)
+                            } else {
+                                waiting = true;
+                                None
+                            }
+                        }
+                    }
+                };
+                match child {
+                    Some(cv) if cv < 0 => best_win = best_win.min(cv.unsigned_abs() as i32),
+                    Some(cv) if cv > 0 => worst = worst.max(cv as i32),
+                    _ => all_lost = false,
+                }
+            }
+            if best_win != i32::MAX {
+                value[idx] = (best_win + 1) as i16;
+                when[idx] = pass;
+                changed = true;
+            } else if all_lost {
+                value[idx] = -((worst + 1) as i16);
+                when[idx] = pass;
+                changed = true;
+            }
+        }
+        if !changed && !waiting {
+            break;
+        }
+    }
+    // From the first side's view, as an ending is kept; what no pass settled comes to neither.
+    for idx in 0..room {
+        if when[idx] == OPEN || when[idx] == NEVER_LISTED {
+            value[idx] = 0;
+        } else if idx % 2 == 1 {
+            value[idx] = -value[idx];
+        }
+    }
+    WorkedBack { values: value, listed, passes: pass as u32, complete, missing }
+}
+
+/// Every placement of ``pieces`` (side, kind letter, in the order its situations are named by) on the family's board,
+/// with either side to move, worked out back from the ends: as little-endian 16-bit numbers, one a situation numbered
+/// placement times two plus the side to move, above nought won for the first side in that many plies less one, below
+/// nought lost, nought neither. What a take or a piece that becomes another leads into is read from the endings held
+/// under ``endings``. With what was listed, how many passes it took, whether it finished within ``seconds``, and how
+/// many acts led into an ending not held.
+#[pyfunction]
+#[pyo3(signature = (description, pieces, endings="", seconds=3600.0))]
+fn work_out_ending(py: Python<'_>, description: &str, pieces: Vec<(usize, String)>, endings: &str, seconds: f64)
+                   -> PyResult<(Vec<u8>, usize, u32, bool, usize)> {
+    let f: FamilyD = serde_json::from_str(description).map_err(|e| PyValueError::new_err(format!("description: {e}")))?;
+    let mut g = Game::new(&f, &WeightsD::default()).map_err(PyValueError::new_err)?;
+    if !endings.is_empty() {
+        g.endings = ENDINGS.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap().get(endings).cloned();
+        g.endings_most = g.endings.as_ref().map_or(0, |e| e.iter().map(|x| x.pieces.len()).max().unwrap_or(0));
+    }
+    let mut kinds = Vec::new();
+    for (side, letter) in pieces {
+        let k = f.kinds.iter().position(|k| k.letter == letter)
+            .ok_or_else(|| PyValueError::new_err(format!("unknown kind {letter}")))?;
+        kinds.push((side, k));
+    }
+    let squares = (g.rows * g.cols) as usize;
+    if kinds.is_empty() || kinds.len() > PIECES_AT_MOST || squares.checked_pow(kinds.len() as u32)
+        .map_or(true, |room| room > (1usize << 31)) {
+        return Err(PyValueError::new_err("too many situations to list"));
+    }
+    let worked = py.allow_threads(|| worked_back(&g, &kinds, seconds));
+    let bytes = worked.values.iter().flat_map(|v| v.to_le_bytes()).collect();
+    Ok((bytes, worked.listed, worked.passes, worked.complete, worked.missing))
+}
+
 #[pymodule]
 fn aura_board_search(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(perft, m)?)?;
@@ -4563,6 +4823,7 @@ fn aura_board_search(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Judgement>()?;
     m.add_function(wrap_pyfunction!(exchange, m)?)?;
     m.add_function(wrap_pyfunction!(hold_endings, m)?)?;
+    m.add_function(wrap_pyfunction!(work_out_ending, m)?)?;
     m.add_function(wrap_pyfunction!(beyond_counts, m)?)?;
     m.add_function(wrap_pyfunction!(search, m)?)?;
     m.add_function(wrap_pyfunction!(self_play, m)?)?;
