@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 import core.cognition.what_each_input_is as inputs
 from core.cognition.what_each_input_is import Held, found, held_in, what_each_input_is
 from core.runtime.argument_types import (
-    ArgumentType, OperationField, PythonDistribution, operation_argument_contracts,
+    ArgumentType, FilesystemPath, OperationField, PythonDistribution, operation_argument_contracts,
 )
 from core.runtime.evidence_ancestry import MODEL_ROOT
 from tests.fixtures.inputs_to_work_out import BLIND, FORMS, HELD_OUT, SETTLED_ON, Case
@@ -879,6 +879,32 @@ def test_a_reference_binds_only_to_a_unique_typed_observation_under_custody():
 def test_denied_and_unrequested_references_cannot_authorize_an_argument():
     for said in ("Don't install it.", "I installed it yesterday.", 'Did she say "install it"?'):
         assert all(not one.reference for one in held_in(said))
+
+
+def test_reference_uses_the_current_observation_without_reviving_a_superseded_value():
+    class Move(BaseModel):
+        destination: FilesystemPath | None = None
+
+    kind = ArgumentType.FILESYSTEM_PATH
+    older = inputs.ReferenceObservation(
+        "folder:working", kind, "/old/folder", "owner", "session", 10.0, frozenset({"os:before"}),
+    )
+    newer = replace(older, value="/new/folder", observed_at=20.0, valid_until=30.0,
+                    roots=frozenset({"os:after"}))
+    frame = inputs.ReferenceFrame("owner", "session", 25.0, (newer, older))
+    said = "Move it."
+    held = held_in(said)
+    near = lambda _part, fields: dict.fromkeys(fields, 5.0)
+    resolved = what_each_input_is(Move, held, said=said, near=near, references=frame)
+    assert resolved.given == {"destination": newer.value}
+    assert resolved.came_from["destination"].antecedent == newer
+    assert replace(frame, admitted_at=15.0).resolve(kind, finds_out=False) == older
+    assert replace(frame, admitted_at=30.0).resolve(kind, finds_out=False) is None
+    assert replace(frame, admitted_at=31.0).resolve(kind, finds_out=False) is None
+    tied = replace(frame, observations=(older, newer, replace(newer, value="/another/folder")))
+    assert tied.resolve(kind, finds_out=False) is None
+    cross_scope = replace(frame, observations=(older, replace(newer, session="elsewhere")))
+    assert cross_scope.resolve(kind, finds_out=False) == older
 
 
 def test_ambiguous_explicit_reference_cannot_disappear_into_optional_defaults():

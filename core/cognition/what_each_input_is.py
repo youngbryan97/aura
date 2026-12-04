@@ -133,17 +133,28 @@ class ReferenceFrame:
     def resolve(self, kind: ArgumentType, *, finds_out: bool) -> ReferenceObservation | None:
         if not self.principal or not self.session or not math.isfinite(self.admitted_at):
             return None
-        matching: dict[tuple[str, str], ReferenceObservation] = {}
+        latest: dict[str, list[ReferenceObservation]] = {}
         for item in self.observations:
             if (item.kind is not kind or (item.principal, item.session) != (self.principal, self.session)
                     or not item.identity or not item.roots or item.roots & {MODEL_ROOT, UNKNOWN_ROOT}
                     or not 0 < item.observed_at <= self.admitted_at
-                    or (item.valid_until is not None and not self.admitted_at <= item.valid_until)
                     or (item.outside and not finds_out)):
                 continue
-            key = (item.identity, item.value)
-            if key not in matching or item.observed_at > matching[key].observed_at:
-                matching[key] = item
+            previous = latest.get(item.identity)
+            if not previous or item.observed_at > previous[0].observed_at:
+                latest[item.identity] = [item]
+            elif item.observed_at == previous[0].observed_at:
+                previous.append(item)
+        # A revision closes its predecessor's authority at observation time.
+        # When that revision expires, the earlier value cannot become current again.
+        matching = {
+            (item.identity, item.value): item
+            for revision in latest.values()
+            for item in revision
+            if item.valid_until is None or (
+                math.isfinite(item.valid_until) and self.admitted_at < item.valid_until
+            )
+        }
         return next(iter(matching.values())) if len(matching) == 1 else None
 
 
