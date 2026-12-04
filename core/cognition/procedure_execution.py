@@ -25,6 +25,7 @@ from core.cognition.procedure import (
 )
 from core.cognition.tool_plan import Execution, Executor, Op, Plan, PlanFailed, Step
 from core.cognition.procedure_trace import ObservedProcedureInputs, ProcedureTrace
+from core.runtime.evidence_ancestry import UNKNOWN_ROOT, note_evidence, observe_evidence
 from core.verify.invariants import invariant
 
 
@@ -48,6 +49,7 @@ class ProcedureStepResult:
     error: str = ""
     event_id: int = 0
     trace_errors: tuple[str, ...] = ()
+    evidence_roots: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,6 +136,8 @@ def execute_procedure(
     event_graph: EventGraph | None = None,
     parent_events: Sequence[int] = (),
     closed_types: bool = False,
+    state_sources: Mapping[str, frozenset[str]] | None = None,
+    context_sources: Mapping[str, frozenset[str]] | None = None,
 ) -> ProcedureExecution:
     """Run a registered composition with caller-supplied backend capabilities.
 
@@ -151,7 +155,12 @@ External effects cannot be rolled back by discarding the local state.
         for _, procedure in events:
             procedure.signature.validate_structural_types()
     current = deepcopy(dict(state))
-    request_context = MappingProxyType(dict(context or {}))
+    state_roots = {key: frozenset(value) for key, value in (state_sources or {}).items()}
+    request_roots = {key: frozenset(value) for key, value in (context_sources or {}).items()}
+    request_context = MappingProxyType({
+        key: deepcopy(value) if key in request_roots else value for key, value in (context or {}).items()
+    })
+    guard_roots: list[frozenset[str]] = []
     records: list[ProcedureStepResult] = []
     tools: dict[str, Callable[..., Any]] = {}
     instructions: list[Step] = []
@@ -162,16 +171,24 @@ External effects cannot be rolled back by discarding the local state.
         started = time.monotonic()
         observed_state = ObservedProcedureInputs(
             deepcopy(dict(state)), namespace="procedure:state:", owner=procedure.procedure_id,
+            source_roots=state_roots,
         )
+        context_snapshot = {
+            key: deepcopy(value) if key in request_roots else value for key, value in request_context.items()
+        }
         observed_context = ObservedProcedureInputs(
-            request_context, namespace="procedure:context:", owner=procedure.procedure_id,
+            context_snapshot, namespace="procedure:context:", owner=procedure.procedure_id,
+            source_roots=request_roots,
         )
+        ancestry = None
         try:
-            if not procedure.signature.matches(observed_state):
-                raise PlanFailed(f"{procedure.procedure_id}: preconditions do not match")
-            result = handlers[procedure.backend](
-                procedure, observed_state, observed_context,
-            )
+            with observe_evidence(propagate=False) as ancestry:
+                for guard in guard_roots:
+                    note_evidence(guard)
+                if not procedure.signature.matches(observed_state):
+                    raise PlanFailed(f"{procedure.procedure_id}: preconditions do not match")
+                result = handlers[procedure.backend](procedure, observed_state, observed_context)
+            roots = ancestry.snapshot() or frozenset({UNKNOWN_ROOT})
             if not isinstance(result, BackendResult) or not isinstance(result.outputs, Mapping):
                 raise TypeError("procedure backend must return explicit BackendResult outputs")
             outputs = deepcopy(dict(result.outputs))
@@ -180,26 +197,38 @@ External effects cannot be rolled back by discarding the local state.
                 raise PlanFailed(f"{procedure.procedure_id}: undeclared output writes")
             _check_effects(procedure, outputs)
             current = {**state, **outputs}
+            state_roots.update(dict.fromkeys(outputs, roots))
             trace_result = trace.record(
                 procedure.procedure_id, procedure.backend.value, observed_state, observed_context,
-                outputs=tuple(outputs), duration_s=time.monotonic() - started,
+                outputs=tuple(outputs), duration_s=time.monotonic() - started, evidence_roots=roots,
             )
             records.append(ProcedureStepResult(
                 procedure.procedure_id, procedure.backend, tuple(outputs), result.evidence,
-                event_id=trace_result.event_id, trace_errors=trace_result.errors,
+                event_id=trace_result.event_id, trace_errors=trace_result.errors, evidence_roots=roots,
             ))
             return current
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"
+            roots = (ancestry.snapshot() if ancestry is not None else None) or frozenset({UNKNOWN_ROOT})
             trace_result = trace.record(
                 procedure.procedure_id, procedure.backend.value, observed_state, observed_context,
-                outputs=(), duration_s=time.monotonic() - started, error=error,
+                outputs=(), duration_s=time.monotonic() - started, error=error, evidence_roots=roots,
             )
             records.append(ProcedureStepResult(
                 procedure.procedure_id, procedure.backend, error=error,
-                event_id=trace_result.event_id, trace_errors=trace_result.errors,
+                event_id=trace_result.event_id, trace_errors=trace_result.errors, evidence_roots=roots,
             ))
             raise
+
+    def enters(state: Mapping[str, Any], procedure: Procedure) -> bool:
+        observed = ObservedProcedureInputs(
+            state, namespace="procedure:state:", owner=procedure.procedure_id, source_roots=state_roots,
+        )
+        with observe_evidence(propagate=False) as ancestry:
+            matches = procedure.signature.matches(observed)
+        if matches:
+            guard_roots.append(ancestry.snapshot())
+        return matches
 
     for event, procedure in events:
         if event == "leaf":
@@ -208,12 +237,13 @@ External effects cannot be rolled back by discarding the local state.
             instructions.append(Step(Op.CALL, into="state", tool=identity, args={"state": "$state"}))
         elif event == "enter":
             instructions.append(Step(
-                Op.ASSERT, over="state", fn=procedure.signature.matches,
+                Op.ASSERT, over="state", fn=lambda state, p=procedure: enters(state, p),
                 message=f"{procedure.procedure_id}: composite preconditions do not match",
             ))
         else:
             def effects_hold(state: Mapping[str, Any], p: Procedure = procedure) -> bool:
                 _check_effects(p, state)
+                guard_roots.pop()
                 return True
 
             instructions.append(Step(Op.ASSERT, over="state", fn=effects_hold))

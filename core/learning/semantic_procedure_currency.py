@@ -405,10 +405,17 @@ def semantic_procedure_backend(
 ) -> BackendResult:
     """Adapt the universal floor to shared, caller-owned procedure execution."""
 
+    from core.runtime.evidence_ancestry import UNKNOWN_ROOT, note_evidence
+
     execution = execute_semantic_procedure(
         procedure, dict(state),
         fuel=context.get("semantic_floor_fuel", DEFAULT_SEMANTIC_FLOOR_FUEL),
     )
+    note_evidence(frozenset({
+        UNKNOWN_ROOT,
+        "semantic-program:" + procedure.program.receipt()["receipt_sha256"],
+        "semantic-floor-execution:" + execution.floor_execution.receipt["receipt_sha256"],
+    }))
     return BackendResult(
         {procedure.program.output_key: execution.result}, evidence=execution,
     )

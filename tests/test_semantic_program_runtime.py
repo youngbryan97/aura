@@ -146,6 +146,13 @@ def test_runtime_executes_learned_ir_on_the_universal_floor(monkeypatch):
     assert outcome.procedure_execution.trace_complete
     from core.cognition.cognitive_event import get_event_graph
     event = get_event_graph().get(outcome.procedure_execution.steps[0].event_id)
+    from core.runtime.evidence_ancestry import UNKNOWN_ROOT
+
+    roots = outcome.procedure_execution.steps[0].evidence_roots
+    assert UNKNOWN_ROOT in roots
+    assert "semantic-public-inputs:" + outcome.receipt["public_inputs_receipt_sha256"] in roots
+    assert "semantic-program:" + outcome.receipt["procedure_currency_receipt_sha256"] in roots
+
     assert event.outcome == "executed"
     assert event.detail["correctness_measured"] is False
     assert {read.key for read in event.reads} >= {

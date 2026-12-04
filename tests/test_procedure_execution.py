@@ -229,3 +229,57 @@ def test_typed_output_invariant_is_executable():
     from core.cognition.procedure_execution import _explicit_typed_outputs_hold
 
     assert _explicit_typed_outputs_hold() == ()
+
+
+def test_transitive_roots_follow_actual_reads_and_composite_admission():
+    from core.runtime.evidence_ancestry import MODEL_ROOT, UNKNOWN_ROOT, note_model_evidence
+
+    registry = ProcedureRegistry()
+    model_view = _procedure(registry, "reframe", effects=(Effect("suggestion", "integer"),))
+    compute = _procedure(registry, "compute", effects=(Effect("count", "integer"),))
+    apply = _procedure(
+        registry, "apply", preconditions=(Precondition("permission", "boolean", True),),
+        effects=(Effect("answer", "integer"),),
+    )
+    chain = compose(registry, (model_view, compute, apply))
+
+    def backend(procedure, state, context):
+        if procedure == model_view:
+            note_model_evidence()
+            context["unit"]["value"] = 100
+            return BackendResult({"suggestion": state["measurement"] + 1})
+        if procedure == compute:
+            return BackendResult({"count": state["measurement"] * context["unit"]["value"]})
+        return BackendResult({"answer": state["count"] + state["suggestion"]})
+
+    result = execute_procedure(
+        registry, chain.procedure_id, {"measurement": 3, "permission": True},
+        context={"unit": {"value": 2}, "unread": "ignored"}, backends={Backend.TOOL: backend}, closed_types=True,
+        state_sources={"measurement": frozenset({"sensor:1"}), "permission": frozenset({"admission:4"})},
+        context_sources={"unit": frozenset({"request:9"}), "unread": frozenset({UNKNOWN_ROOT})},
+    )
+    assert result.completed and result.resulting_state["answer"] == 10
+    model_step, computed_step, final_step = result.steps
+    assert model_step.evidence_roots == {MODEL_ROOT, "sensor:1", "request:9", "admission:4"}
+    assert computed_step.evidence_roots == {"sensor:1", "request:9", "admission:4"}
+    assert final_step.evidence_roots == {MODEL_ROOT, "sensor:1", "request:9", "admission:4"}
+
+
+def test_unobserved_or_failed_procedure_reads_do_not_gain_authority():
+    from core.runtime.evidence_ancestry import MODEL_ROOT, UNKNOWN_ROOT, note_model_evidence
+
+    registry = ProcedureRegistry()
+    procedure = _procedure(registry)
+
+    def lost_source(_procedure, state, _context):
+        return BackendResult({"value": state.get("not seen", 0)})
+
+    result = execute_procedure(registry, procedure.procedure_id, {}, backends={Backend.TOOL: lost_source})
+    assert result.completed and result.steps[0].evidence_roots == {UNKNOWN_ROOT}
+
+    def failed_read(*_args):
+        note_model_evidence()
+        raise ValueError("abandoned execution")
+
+    failed = execute_procedure(registry, procedure.procedure_id, {}, backends={Backend.TOOL: failed_read})
+    assert not failed.completed and failed.steps[0].evidence_roots == {MODEL_ROOT}

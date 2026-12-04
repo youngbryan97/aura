@@ -137,6 +137,7 @@ def execute_compositional_semantic_observation(
             "compositional semantic decode did not use every public literal"
         )
 
+    public_inputs_digest = public_inputs.receipt()["receipt_sha256"]
     procedure = None
     procedure_execution = None
     try:
@@ -161,6 +162,9 @@ def execute_compositional_semantic_observation(
                 procedure_registry, plan, initial_state,
                 backends={Backend.RLC: semantic_procedure_backend},
                 closed_types=True,
+                state_sources={
+                    key: frozenset({"semantic-public-inputs:" + public_inputs_digest}) for key in initial_state
+                },
             )
             procedure_execution = goal_execution.execution
             if procedure_execution is None:
@@ -183,7 +187,7 @@ def execute_compositional_semantic_observation(
         "representation_basis_sha256": representation_sha256,
         "training_session_basis_sha256": model.model_basis_sha256,
         "transducer_receipt_sha256": model.receipt_sha256,
-        "public_inputs_receipt_sha256": public_inputs.receipt()["receipt_sha256"],
+        "public_inputs_receipt_sha256": public_inputs_digest,
         "public_input_recovery": "exact_source_parser",
         "observed_max_inputs": model.max_inputs,
         "observed_max_steps": model.max_steps,

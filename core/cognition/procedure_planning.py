@@ -251,6 +251,8 @@ def execute_procedure_plan(
     backends: Mapping[Backend, BackendExecutor],
     context: Mapping[str, Any] | None = None,
     closed_types: bool = False,
+    state_sources: Mapping[str, frozenset[str]] | None = None,
+    context_sources: Mapping[str, frozenset[str]] | None = None,
 ) -> ProcedureGoalExecution:
     """Run through the shared executor and check the task's actual final state.
 
@@ -275,7 +277,7 @@ def execute_procedure_plan(
     procedure = parts[0] if len(parts) == 1 else compose(registry, parts, intern=True)
     execution = execute_procedure(
         registry, procedure.procedure_id, state, backends=backends, context=context,
-        closed_types=closed_types,
+        closed_types=closed_types, state_sources=state_sources, context_sources=context_sources,
     )
     return ProcedureGoalExecution(
         plan, execution,

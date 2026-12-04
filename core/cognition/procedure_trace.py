@@ -15,6 +15,7 @@ from typing import Any
 from core.cognition.cognitive_event import (
     Epistemic, EventGraph, Phase, ReadDependency, reads,
 )
+from core.runtime.evidence_ancestry import UNKNOWN_ROOT, note_evidence
 from core.runtime.errors import record_degradation
 from core.verify.invariants import invariant
 
@@ -38,8 +39,12 @@ logger = logging.getLogger(__name__)
 class ObservedProcedureInputs(Mapping[str, Any]):
     """Read-only top-level view that records actual key lookups and enumeration."""
 
-    def __init__(self, values: Mapping[str, Any], *, namespace: str, owner: str) -> None:
+    def __init__(
+        self, values: Mapping[str, Any], *, namespace: str, owner: str,
+        source_roots: Mapping[str, frozenset[str]] | None = None,
+    ) -> None:
         self._values = values
+        self._source_roots = source_roots or {}
         self._namespace = namespace
         self._owner = owner
         self.dependencies: dict[str, ReadDependency] = {}
@@ -54,6 +59,8 @@ class ObservedProcedureInputs(Mapping[str, Any]):
             return ReadDependency(key, Epistemic.INACCESSIBLE, owner=self._owner)
 
     def _record(self, key: str, value: Any, *, present: bool) -> None:
+        roots = self._source_roots.get(key) if present else None
+        note_evidence(roots or frozenset({UNKNOWN_ROOT}))
         if self._namespace + key in self.dependencies:
             return
         dependency = self._dependency(self._namespace + key, value)
@@ -85,6 +92,10 @@ class ObservedProcedureInputs(Mapping[str, Any]):
             dependency = self._dependency(key, tuple(self._values))
             self.dependencies[key] = dependency
         self.keys_read.update(self._values)
+        if not self._values:
+            note_evidence(frozenset({UNKNOWN_ROOT}))
+        for key in self._values:
+            note_evidence(self._source_roots.get(key) or frozenset({UNKNOWN_ROOT}))
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,6 +122,7 @@ class ProcedureTrace:
         outputs: Sequence[str],
         duration_s: float,
         error: str = "",
+        evidence_roots: frozenset[str] = frozenset(),
     ) -> ProcedureTraceResult:
         missing = tuple(sorted(key for key in state.keys_read if self.writers.get(key) == 0))
         parents = tuple(sorted({
@@ -133,6 +145,7 @@ class ProcedureTrace:
                     "correctness_measured": False, "dependency_basis": "observed_mapping_reads",
                     "error_type": error.partition(":")[0] if error else "",
                     "trace_errors": sorted(errors), "unrecorded_input_writers": missing,
+                    "evidence_roots": sorted(evidence_roots),
                 },
             )
             event_id = event.seq
