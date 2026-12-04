@@ -161,10 +161,21 @@ def test_the_test_chamber_cannot_claim_health_it_has_not_earned():
 
     chamber = AdaptiveTestChamber()
     assert chamber.get_status()["healthy"] is None, "nothing measured yet"
+    assert chamber.observe_health().reason == "no results recorded yet"
 
-    for _ in range(8):
+    for _ in range(chamber.MIN_FRONTIER_SAMPLES - 1):
+        chamber.record_result("arithmetic", passed=True)
+    early = chamber.observe_health()
+    assert early.score is None and early.measurement_source == "test_chamber_result_history"
+    for _ in range(9):
         chamber.record_result("arithmetic", passed=True)
     status = chamber.get_status()
     assert status["capabilities_scored"] == 1
     assert status["healthy"] is False, "pinned at max difficulty carries no signal"
     assert "arithmetic" in status["pinned_at_a_wall"]
+    assert chamber.observe_health().score == 0.0
+
+    working = AdaptiveTestChamber()
+    for result in (True, False, True, True, False):
+        working.record_result("arithmetic", passed=result)
+    assert working.observe_health().score == 1.0

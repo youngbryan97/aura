@@ -20,8 +20,10 @@ import logging
 import time
 from collections import deque
 from dataclasses import dataclass, field
+from threading import Lock
 from typing import Any
 
+from core.runtime.component_health import ComponentHealth
 from core.runtime.service_registry import get_runtime_service, register_runtime_service
 
 logger = logging.getLogger("Aura.TestChamber")
@@ -44,8 +46,10 @@ class AdaptiveTestChamber:
     STEP_UP = 1
     STEP_DOWN = 1
     FRONTIER_BAND = (0.55, 0.80)   # target pass-rate window
+    MIN_FRONTIER_SAMPLES = 5
 
     def __init__(self):
+        self._state_lock = Lock()
         self._difficulty: dict[str, int] = {}
         self._history: dict[str, deque] = {}
         self._issued = 0
@@ -55,8 +59,10 @@ class AdaptiveTestChamber:
         return self._difficulty.setdefault(capability, 3)
 
     def design_challenge(self, capability: str, *, hint: str = "") -> Challenge:
-        self._issued += 1
-        difficulty = self._diff(capability)
+        with self._state_lock:
+            self._issued += 1
+            issued = self._issued
+            difficulty = self._diff(capability)
         scale = {
             1: "a trivial warm-up", 2: "an easy", 3: "a moderate", 4: "a moderate-plus",
             5: "a solid", 6: "a hard", 7: "a very hard", 8: "an expert", 9: "a brutal",
@@ -68,7 +74,7 @@ class AdaptiveTestChamber:
             + f" (difficulty {difficulty}/10). Demonstrate the capability end to end."
         )
         return Challenge(
-            challenge_id=f"chal_{capability}_{self._issued}",
+            challenge_id=f"chal_{capability}_{issued}",
             capability=capability,
             difficulty=difficulty,
             prompt=prompt,
@@ -77,6 +83,10 @@ class AdaptiveTestChamber:
 
     def record_result(self, capability: str, passed: bool) -> int:
         """Update difficulty toward the capability frontier. Returns new difficulty."""
+        with self._state_lock:
+            return self._record_result(capability, passed)
+
+    def _record_result(self, capability: str, passed: bool) -> int:
         hist = self._history.setdefault(capability, deque(maxlen=20))
         hist.append(1 if passed else 0)
         current = self._diff(capability)
@@ -87,7 +97,7 @@ class AdaptiveTestChamber:
             current -= self.STEP_DOWN
 
         # Nudge by recent pass-rate so we settle in the frontier band.
-        if len(hist) >= 5:
+        if len(hist) >= self.MIN_FRONTIER_SAMPLES:
             rate = sum(hist) / len(hist)
             if rate > self.FRONTIER_BAND[1] and current < MAX_DIFFICULTY:
                 current = min(MAX_DIFFICULTY, current + 1)
@@ -98,11 +108,13 @@ class AdaptiveTestChamber:
         return current
 
     def frontier(self, capability: str) -> dict[str, Any]:
-        hist = self._history.get(capability, deque())
+        with self._state_lock:
+            hist = tuple(self._history.get(capability, ()))
+            difficulty = self._diff(capability)
         rate = (sum(hist) / len(hist)) if hist else None
         return {
             "capability": capability,
-            "difficulty": self._diff(capability),
+            "difficulty": difficulty,
             "recent_pass_rate": round(rate, 3) if rate is not None else None,
             "samples": len(hist),
         }
@@ -121,33 +133,52 @@ class AdaptiveTestChamber:
         Before any results exist there is nothing to be healthy or unhealthy
         about, so it says so.
         """
-        scored = {cap: hist for cap, hist in self._history.items() if hist}
+        with self._state_lock:
+            scored = {cap: tuple(hist) for cap, hist in self._history.items() if hist}
+            difficulty = dict(self._difficulty)
+            issued = self._issued
+        status = {
+            "capabilities_tracked": len(difficulty),
+            "challenges_issued": issued,
+        }
         if not scored:
             return {
-                "capabilities_tracked": len(self._difficulty),
-                "challenges_issued": self._issued,
+                **status,
                 "healthy": None,
                 "reason": "no results recorded yet",
             }
         pinned = []
+        pending = []
         for cap, hist in scored.items():
-            if len(hist) < 5 or self._diff(cap) not in (MIN_DIFFICULTY, MAX_DIFFICULTY):
+            if len(hist) < self.MIN_FRONTIER_SAMPLES:
+                pending.append(cap)
+                continue
+            if difficulty[cap] not in (MIN_DIFFICULTY, MAX_DIFFICULTY):
                 continue
             rate = sum(hist) / len(hist)
             if not (self.FRONTIER_BAND[0] <= rate <= self.FRONTIER_BAND[1]):
                 pinned.append(cap)
         return {
-            "capabilities_tracked": len(self._difficulty),
-            "challenges_issued": self._issued,
+            **status,
             "capabilities_scored": len(scored),
-            "healthy": not pinned,
+            "healthy": False if pinned else None if pending else True,
             "pinned_at_a_wall": pinned,
+            "awaiting_frontier_samples": pending,
             "reason": (
-                "adapting within the frontier band"
-                if not pinned
-                else "difficulty pinned at a wall, so challenges carry no signal"
+                "difficulty pinned at a wall, so challenges carry no signal" if pinned
+                else "too few results to assess the difficulty frontier" if pending
+                else "measured difficulties can still adapt"
             ),
         }
+
+    def observe_health(self) -> ComponentHealth:
+        status = self.get_status()
+        healthy = status["healthy"]
+        return ComponentHealth(
+            None if healthy is None else float(healthy),
+            status["reason"],
+            measurement_source="test_chamber_result_history",
+        ).at_sample()
 
 
 _INSTANCE: AdaptiveTestChamber | None = None
