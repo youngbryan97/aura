@@ -1,7 +1,8 @@
 """Check an invariant and its witness policy against a finite transition model."""
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections import deque
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -58,6 +59,19 @@ def _membership(value: Code, choices: IntegerChoices) -> Code:
         return _if(Code("below", (value, split)), search(first, index), _if(equal, _TRUE, search(index + 1, last)))
 
     return search(0, len(ordered))
+
+
+def _state_guard(domain: Domain, state: tuple[str, ...], available: int) -> tuple[Code, Domain, int] | None:
+    by_name = dict(domain)
+    projected = tuple((name, by_name[name]) for name in state)
+    cost = len(state) + sum(len(values) for _, values in projected if isinstance(values, frozenset))
+    if cost > available:
+        return None
+    guard = _TRUE
+    for name, values in reversed(projected):
+        admitted = _membership(build(V(name), state), values)
+        guard = _if(admitted, guard, _FALSE)
+    return guard, projected, cost
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,6 +133,7 @@ class FloorRegimeReading:
     domain: Domain
     obligations: tuple[InvariantObligation, ...]
     excludes_a_state: bool | None
+    steps: int
 
     @property
     def status(self) -> Literal["proved", "refuted", "unresolved"]:
@@ -150,6 +165,7 @@ def check_floor_regime(
     if inputs.keys() != set(span):
         raise ValueError("the domain must describe all state fields and disturbances")
     domain = {name: integer_choices(inputs[name]) for name in span}
+    initial_fuel = fuel
 
     active = _if(invariant.code, _if(model.exit.code, _FALSE, _TRUE), _FALSE)
     state_after_action = (*model.state, model.action)
@@ -210,4 +226,138 @@ def check_floor_regime(
             excludes_a_state = True
         elif coverage.complete:
             excludes_a_state = False
-    return FloorRegimeReading(model, invariant, witness, tuple(domain.items()), tuple(checks), excludes_a_state)
+    return FloorRegimeReading(
+        model, invariant, witness, tuple(domain.items()), tuple(checks), excludes_a_state, initial_fuel - fuel,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class FloorPolicySearch:
+    """The checked policy if one was found, and the obligation that last failed."""
+
+    proof: FloorRegimeReading | None
+    last_attempt: FloorRegimeReading | None
+    attempts: int
+    steps: int
+
+
+def synthesize_floor_policy(
+    model: FloorTransitionModel,
+    invariant: OpenFloorProgram,
+    inputs: Mapping[str, Iterable[int]],
+    actions: Sequence[int],
+    *,
+    fuel: int = ENOUGH_STEPS,
+    max_candidates: int = 32,
+    max_cells: int = 1024,
+    integer_bits: int = 4096,
+) -> FloorPolicySearch:
+    """Search policies by changing actions on state classes with counterexamples.
+
+    A failed transition can include a disturbance. Its repair may only depend
+    on the projected state. Every candidate is checked against all disturbances.
+    """
+    if any(type(value) is not int or value < 1 for value in (fuel, max_candidates, max_cells, integer_bits)):
+        raise ValueError("policy synthesis budgets must be positive integers")
+    if not actions or any(type(action) is not int for action in actions):
+        raise ValueError("policy synthesis needs a nonempty integer action domain")
+    actions = tuple(dict.fromkeys(actions))
+    fixed_domain = {name: integer_choices(values) for name, values in inputs.items()}
+    pending = deque(Code("a number", value=action) for action in actions[:max_candidates])
+    scheduled = len(pending)
+    remaining = fuel
+    attempts = 0
+    last = None
+    independent = {"entry_exists", "initiation", "exclusion"}
+
+    while pending and remaining > 0:
+        candidate = pending.popleft()
+        last = check_floor_regime(
+            model, invariant, OpenFloorProgram(candidate, model.state), fixed_domain,
+            fuel=remaining, max_cells=max_cells, integer_bits=integer_bits,
+        )
+        remaining -= last.steps
+        attempts += 1
+        if last.status == "proved":
+            return FloorPolicySearch(last, last, attempts, fuel - remaining)
+        if any(check.status == "refuted" and check.name in independent for check in last.obligations):
+            break
+        if scheduled >= max_candidates:
+            continue
+        counterexample = next((
+            cell for check in last.obligations if check.name not in independent and check.partition is not None
+            for cell in check.partition.classes if cell.outcome == 0
+        ), None)
+        if counterexample is None:
+            continue
+
+        refinement = _state_guard(counterexample.domain, model.state, remaining)
+        if refinement is None:
+            continue
+        guard, _, cost = refinement
+        remaining -= cost
+        for action in actions:
+            replacement = Code("a number", value=action)
+            if replacement == candidate:
+                continue
+            pending.append(_if(guard, replacement, candidate))
+            scheduled += 1
+            if scheduled >= max_candidates:
+                break
+
+    return FloorPolicySearch(None, last, attempts, fuel - remaining)
+
+
+@dataclass(frozen=True, slots=True)
+class FloorRegionSearch:
+    """The result of checking and tightening a region under one fixed policy."""
+
+    proof: FloorRegimeReading | None
+    last_attempt: FloorRegimeReading
+    excluded: tuple[Domain, ...]
+    steps: int
+
+
+def synthesize_floor_region(
+    model: FloorTransitionModel,
+    witness: OpenFloorProgram,
+    inputs: Mapping[str, Iterable[int]],
+    *,
+    fuel: int = ENOUGH_STEPS,
+    max_refinements: int = 32,
+    max_cells: int = 1024,
+    integer_bits: int = 4096,
+) -> FloorRegionSearch:
+    """Close a state region under a fixed policy by removing proved failures."""
+    if any(type(value) is not int or value < 1 for value in (fuel, max_refinements, max_cells, integer_bits)):
+        raise ValueError("invariant synthesis budgets must be positive integers")
+    fixed_domain = {name: integer_choices(values) for name, values in inputs.items()}
+    candidate = _TRUE
+    excluded: list[Domain] = []
+    remaining = fuel
+    for index in range(max_refinements + 1):
+        reading = check_floor_regime(
+            model, OpenFloorProgram(candidate, model.state), witness, fixed_domain,
+            fuel=remaining, max_cells=max_cells, integer_bits=integer_bits,
+        )
+        remaining -= reading.steps
+        if reading.status == "proved":
+            return FloorRegionSearch(reading, reading, tuple(excluded), fuel - remaining)
+        if (index == max_refinements or remaining <= 0
+                or any(check.status == "refuted" and check.name in {"entry_exists", "initiation"}
+                       for check in reading.obligations)):
+            break
+        failure = next((
+            cell for check in reading.obligations if check.name in {"exclusion", "legal_witness", "preservation"}
+            and check.partition is not None for cell in check.partition.classes if cell.outcome == 0
+        ), None)
+        if failure is None:
+            break
+        refinement = _state_guard(failure.domain, model.state, remaining)
+        if refinement is None or refinement[2] >= remaining:
+            break
+        guard, projected, cost = refinement
+        remaining -= cost
+        candidate = _if(guard, _FALSE, candidate)
+        excluded.append(projected)
+    return FloorRegionSearch(None, reading, tuple(excluded), fuel - remaining)

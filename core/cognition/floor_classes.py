@@ -350,7 +350,9 @@ def classify_floor_program(
             at = len(cell) - 1 - read.index
             name, values = cell[at]
             remaining_cells = max_cells - len(classes) - len(pending)
-            if _choices_size(values) > remaining_cells:
+            size = _choices_size(values)
+            needs_abstraction = size > remaining_cells
+            if needs_abstraction or (isinstance(values, range) and size > 1):
                 try:
                     outcome = _prove_large_class(read, cell, meter)
                 except _AffineBoundary as boundary:
@@ -369,12 +371,13 @@ def classify_floor_program(
                     classes.append(FloorClass(cell, None, "fuel"))
                     classes.extend(FloorClass(unread, None, "fuel") for unread, _, _ in reversed(pending))
                     break
-                classes.append(FloorClass(cell, outcome, "cells" if outcome is None else "computed"))
-            else:
-                ordered = reversed(values) if isinstance(values, range) else sorted(values, reverse=True)
-                for value in ordered:
-                    branch = (*cell[:at], (name, frozenset({value})), *cell[at + 1 :])
-                    pending.append((branch, read, value))
+                if outcome is not None or needs_abstraction:
+                    classes.append(FloorClass(cell, outcome, "cells" if outcome is None else "computed"))
+                    continue
+            ordered = reversed(values) if isinstance(values, range) else sorted(values, reverse=True)
+            for value in ordered:
+                branch = (*cell[:at], (name, frozenset({value})), *cell[at + 1 :])
+                pending.append((branch, read, value))
         except OutOfFuel:
             classes.append(FloorClass(cell, None, "fuel"))
             classes.extend(FloorClass(unread, None, "fuel") for unread, _, _ in reversed(pending))

@@ -1,8 +1,10 @@
 from dataclasses import replace
 
 from core.cognition.floor_classes import OpenFloorProgram
-from core.cognition.floor_regime import FloorTransitionModel, check_floor_regime
-from core.cognition.the_floor_she_stands_on import BELOW, IF, MINUS, N, OVER, PLUS, SAME, V
+from core.cognition.floor_regime import (
+    FloorTransitionModel, check_floor_regime, synthesize_floor_policy, synthesize_floor_region,
+)
+from core.cognition.the_floor_she_stands_on import BELOW, IF, MINUS, N, OVER, PLUS, SAME, V, run
 
 
 def test_an_inductive_buffer_policy_is_proved_over_a_large_domain():
@@ -35,6 +37,23 @@ def test_an_inductive_buffer_policy_is_proved_over_a_large_domain():
     [counterexample] = [cell for cell in preservation.partition.classes if cell.outcome == 0]
     assert 0 in dict(counterexample.domain)["quantity"]
     assert 1 in dict(counterexample.domain)["consumption"]
+
+    # The extra unit is admissible only when empty, so neither constant policy
+    # can hold throughout the regime. A losing disturbance cannot be read by
+    # the policy when it chooses an action.
+    restricted = replace(model, legal=OpenFloorProgram.from_expression(
+        IF(SAME(quantity, N(0)), BELOW(action, N(2)), SAME(action, N(0))), (*state, "action"),
+    ))
+    repaired = synthesize_floor_policy(restricted, invariant, domain, (0, 1), fuel=10_000, max_candidates=8)
+    assert repaired.proof is not None and repaired.proof.status == "proved"
+    assert repaired.attempts > 2 and repaired.steps <= 10_000
+    policy = repaired.proof.witness
+    assert policy.scope == state
+    assert run(policy.code, (0,)) == 1
+    assert all(run(policy.code, (value,)) == 0 for value in (1, 10, 99))
+
+    limited = synthesize_floor_policy(restricted, invariant, domain, (0, 1), max_candidates=2)
+    assert limited.proof is None and limited.attempts == 2
 
 
 def test_an_outside_successor_is_refuted_even_when_the_predicate_accepts_it():
@@ -79,3 +98,27 @@ def test_empty_active_entries_and_illegal_witnesses_cannot_prove_a_regime():
     assert empty.obligations[0].status == "refuted"
     limited = check_floor_regime(model, invariant, false, {"state": {7, 11}}, fuel=1)
     assert limited.status == "unresolved"
+
+
+def test_synthesis_finds_an_inductive_region_from_unsafe_workflow_states():
+    stage, state = V("stage"), ("stage",)
+    source = (*state, "action")
+    model = FloorTransitionModel(
+        state, "action", (),
+        entry=OpenFloorProgram.from_expression(SAME(stage, N(0)), state),
+        exit=OpenFloorProgram.from_expression(N(0), state),
+        bad=OpenFloorProgram.from_expression(BELOW(stage, N(0)), state),
+        legal=OpenFloorProgram.from_expression(SAME(V("action"), N(0)), source),
+        successor=(OpenFloorProgram.from_expression(IF(SAME(stage, N(0)), N(1),
+                                                      IF(SAME(stage, N(1)), N(0), N(-1))), source),),
+    )
+    witness = OpenFloorProgram.from_expression(N(0), state)
+    inputs = {"stage": range(-10**20, 10**30)}
+    region = synthesize_floor_region(model, witness, inputs, fuel=4000, max_cells=16)
+    assert region.proof is not None and region.proof.status == "proved"
+    assert region.proof.excludes_a_state is True
+    predicate = region.proof.invariant.code
+    assert [run(predicate, (stage,)) for stage in (-7, 0, 1, 2, 10**21)] == [0, 1, 1, 0, 0]
+    assert len(region.excluded) == 2
+    short = synthesize_floor_region(model, witness, inputs, max_refinements=1, max_cells=16)
+    assert short.proof is None and len(short.excluded) == 1
