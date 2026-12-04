@@ -31,27 +31,41 @@ __all__ = ["THE_PARTY", "which_it_is"]
 THE_PARTY = "which of them it is"
 
 
-def which_it_is(candidates: Mapping[Hashable, Callable[[Any], Hashable | None]], seen: Iterable[tuple[Any, Hashable]],
+def which_it_is(candidates: Mapping[Hashable, Callable[[Any], Any]], seen: Iterable[tuple[Any, Hashable]],
                 *, alike: float, held: WhatCouldStillBe | None = None) -> WhatCouldStillBe:
     """The candidates for another party, weighed by what it did. ``candidates`` maps each to what it would do in a
-    situation (None where it cannot say); ``seen`` gives each situation and what the party did there; ``alike`` is how
-    often a candidate that is the party does what it does. Carried on from ``held`` where given."""
+    situation: one act, or how often it takes each act where it was asked more than once (a mapping of act to share),
+    or None where it cannot say. ``seen`` gives each situation and what the party did there; ``alike`` is how often a
+    candidate that is the party does what it does. Carried on from ``held`` where given."""
     if not 0.0 < alike < 1.0:
         raise ValueError("how alike a candidate and the party are is a share between nought and one")
     held = held if held is not None else WhatCouldStillBe.of({THE_PARTY: list(candidates)})
     for situation, did in seen:
-        foretold = {name: ask(situation) for name, ask in candidates.items()}
+        # Each candidate's answer as how often it takes each act: one act is all of it.
+        foretold = {name: _shares(ask(situation)) for name, ask in candidates.items()}
+        acts = {act for shares in foretold.values() if shares for act in shares}
         # An act no candidate foretold is as likely under each: it says nothing of which it is.
-        if did not in foretold.values():
+        if did not in acts:
             continue
-        plausible = len({act for act in foretold.values() if act is not None})
+        plausible = len(acts)
 
         def likelihood(name: Hashable, foretold: dict = foretold, did: Hashable = did, plausible: int = plausible) -> float:
-            said = foretold.get(name)
-            if said is None:
+            shares = foretold.get(name)
+            if not shares:
                 return 1.0 / plausible
-            # A miss is one of the other acts a candidate foretold.
-            return alike if said == did else (1.0 - alike) / max(1, plausible - 1)
+            # As often as it takes the act when it is the party; a miss is one of the other acts foretold.
+            share = shares.get(did, 0.0)
+            return alike * share + (1.0 - alike) * (1.0 - share) / max(1, plausible - 1)
 
         held.observe((THE_PARTY,), likelihood, because=f"it did {did}")
     return held
+
+
+def _shares(answer: Any) -> dict[Hashable, float]:
+    """An answer as how often each act is taken: one act is all of it; a mapping is read as shares that sum to one."""
+    if answer is None:
+        return {}
+    if isinstance(answer, Mapping):
+        total = sum(float(v) for v in answer.values() if float(v) > 0)
+        return {act: float(v) / total for act, v in answer.items() if float(v) > 0} if total > 0 else {}
+    return {answer: 1.0}

@@ -40,3 +40,11 @@ def test_an_answer_no_candidate_foretold_says_nothing_of_which_it_is() -> None:
     assert held.chance(THE_PARTY, "cosy") == pytest.approx(0.5)
     with pytest.raises(ValueError):
         which_it_is(modes, [], alike=1.0)
+
+
+def test_a_candidate_asked_more_than_once_is_weighed_by_how_often_it_did_what_the_party_did() -> None:
+    # Two programs that both mostly say "a"; only the second ever says "b", and the party says "b" a third of the time.
+    candidates = {"steady": lambda _s: {"a": 3}, "wavering": lambda _s: {"a": 2, "b": 1}}
+    seen = [(n, "b" if n % 3 == 0 else "a") for n in range(30)]
+    held = which_it_is(candidates, seen, alike=0.84)
+    assert held.most_likely(THE_PARTY) == "wavering" and held.chance(THE_PARTY, "wavering") > 0.9
