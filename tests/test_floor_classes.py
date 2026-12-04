@@ -1,0 +1,112 @@
+from __future__ import annotations
+
+import itertools
+import json
+
+import pytest
+
+from core.cognition.floor_classes import (
+    OpenFloorProgram,
+    classify_floor_program,
+    classify_numbered_world,
+    compare_floor_programs,
+    observe_floor_result,
+    require_numbered_world_result,
+)
+from core.cognition.the_floor_she_stands_on import A, FST, IF, L, N, PLUS, QUOTE, SAME, TIMES, V, Y, Code, run
+from core.cognition.what_a_small_world_comes_to import HERS, worked_out_by_number
+from core.cognition.what_could_still_be import WhatCouldStillBe
+
+
+def test_a_branch_result_applies_to_every_unread_input_value():
+    code = OpenFloorProgram.from_expression(IF(SAME(V("available"), N(0)), N(6), V("amount")), ("available", "amount", "unused"))
+    inputs = {"available": [0, 1], "amount": [1, 2, 3], "unused": [-1, 1]}
+    partition = classify_floor_program(code, inputs)
+    assert partition.complete
+    assert len(partition.classes) == 4
+    assert sum(cell.size for cell in partition.classes) == 12
+    for cell in partition.classes:
+        assert all(run(code.code, row[::-1]) == cell.outcome for row in itertools.product(*(values for _, values in cell.domain)))
+    assert partition.classes[0].size == 6
+    reversed_inputs = dict(reversed(tuple(inputs.items())))
+    assert classify_floor_program(code, reversed_inputs) == partition
+    assert partition.counts == ((1, 2), (2, 2), (3, 2), (6, 6))
+
+
+def test_a_computed_refutation_reaches_more_assignments_than_a_float_can_hold():
+    inputs = {"capacity": [0, 1], **{f"item{i}": [0, 1] for i in range(1_040)}}
+    code = OpenFloorProgram.from_expression(V("capacity"), tuple(inputs))
+    possibilities = WhatCouldStillBe.of(inputs)
+    assert possibilities.spread("capacity") == {0: 0.5, 1: 0.5}
+    result = observe_floor_result(possibilities, code, 1, because="checked capacity", max_cells=2)
+    assert result.complete
+    assert result.counts == ((0, 2**1040), (1, 2**1040))
+    assert possibilities.ways() == 2**1040
+    assert possibilities.settled("capacity") == 1
+    assert possibilities.chance_of({"item400": 0, "item200": 1}) == pytest.approx(0.25)
+    restored = WhatCouldStillBe.from_record(json.loads(json.dumps(possibilities.as_record())))
+    assert restored.ways() == possibilities.ways()
+    impossible = {name: 0 for name in inputs}
+    assert restored.why_not_these(impossible) == ["checked capacity: the program yields 0, observed 1"]
+    possibilities.could_also_be("capacity", 2)
+    assert possibilities.could_be("capacity") == {1, 2}
+
+
+def test_a_stuck_or_unaffordable_class_stays_possible():
+    diverges = Y("recur", L("x", A(V("recur"), V("x"))))
+    code = OpenFloorProgram.from_expression(IF(V("selected"), A(diverges, N(0)), N(4)), ("selected",))
+    possibilities = WhatCouldStillBe.of({"selected": [0, 1]})
+    partition = observe_floor_result(possibilities, code, 9, because="checked output", fuel=200)
+    assert not partition.complete
+    assert {cell.status for cell in partition.classes} == {"computed", "fuel"}
+    assert possibilities.could_be("selected") == {1}
+    oversized = OpenFloorProgram.from_expression(TIMES(V("x"), V("x")), ("x",))
+    [cell] = classify_floor_program(oversized, {"x": [128]}, integer_bits=8).classes
+    assert cell.status == "integer_size"
+    [cell] = classify_floor_program(code, {"selected": [0, 1]}, max_cells=1).classes
+    assert cell.status == "cells" and cell.size == 2
+
+
+def test_exact_world_results_lift_through_a_program_that_numbers_entrances():
+    world = worked_out_by_number(
+        3, lambda index: index, lambda index: (2,), lambda index: 1 if index == 2 else None, lambda _: HERS,
+    )
+    # The ordinary entrance is a move away. Completed workflows enter the
+    # final situation immediately, independently of request metadata.
+    entrance = OpenFloorProgram.from_expression(IF(V("complete"), N(2), N(0)), ("complete", "priority"))
+    book = WhatCouldStillBe.of({"complete": [0, 1], "priority": range(50)})
+    outcomes = require_numbered_world_result(book, world, entrance, (1, 0), because="require a zero-turn winning state")
+    assert [(cell.forced, cell.turns, cell.entrance.size) for cell in outcomes] == [(1, 1, 50), (1, 0, 50)]
+    assert book.settled("complete") == 1
+    assert book.ways() == 50
+
+    incomplete = worked_out_by_number(
+        2, lambda index: 0 if index == 0 else None, lambda _: (1,), lambda _: None, lambda _: HERS,
+    )
+    assert not incomplete.complete
+    assert all(
+        cell.forced is None
+        for cell in classify_numbered_world(incomplete, entrance, {"complete": [0, 1], "priority": [0]})
+    )
+
+
+def test_code_equivalence_leaves_a_concrete_counterexample_class():
+    first = OpenFloorProgram.from_expression(PLUS(V("requests"), N(1)), ("requests", "verbosity"))
+    second = OpenFloorProgram.from_expression(PLUS(N(1), V("requests")), ("requests", "verbosity"))
+    inputs = {"requests": [0, 1, 2], "verbosity": [0, 1]}
+    assert all(cell.outcome == 1 for cell in compare_floor_programs(first, second, inputs).classes)
+    wrong = OpenFloorProgram.from_expression(IF(SAME(V("requests"), N(0)), N(2), PLUS(N(1), V("requests"))), ("requests", "verbosity"))
+    failed = [cell for cell in compare_floor_programs(first, wrong, inputs).classes if cell.outcome == 0]
+    assert len(failed) == 1
+    assert dict(failed[0].domain) == {"requests": {0}, "verbosity": {0, 1}}
+
+
+def test_quotation_work_counts_against_the_same_fuel_budget():
+    nested = Code("a number", value=1)
+    for _ in range(2000):
+        nested = Code("given a thing", (nested,))
+    quoted = OpenFloorProgram.from_expression(FST(QUOTE(nested)), ())
+    assert classify_floor_program(quoted, {}, fuel=100).classes[0].status == "fuel"
+    [cell] = classify_floor_program(quoted, {}, fuel=3000).classes
+    assert cell.status == "computed"
+    assert cell.outcome == run(quoted.code)

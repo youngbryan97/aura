@@ -289,6 +289,7 @@ def worked_out_by_number(count: int, situation: Callable[[int], Any], next_of: C
         first = np.frombuffer(begins, dtype=np.int64).copy()
         child = np.frombuffer(leads, dtype=np.int64)
         listed_child = (child >= 0) & listed[np.where(child >= 0, child, 0)]
+        complete = complete and bool(listed_child.all())
         safe = np.where(listed_child, child, 0)
         for side in (1, -1):
             _forced_by(side, forced, turns, owners, first, safe, listed_child, kind[owners])

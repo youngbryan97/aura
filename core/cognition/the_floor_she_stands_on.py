@@ -80,6 +80,9 @@ __all__ = [
     "BELOW",
     "ENOUGH_STEPS",
     "HOW_MANY_PARTS",
+    "FloorResourceLimit",
+    "InputDemand",
+    "UndeterminedInput",
     "LEFTOVER",
     "MINUS",
     "OVER",
@@ -122,6 +125,25 @@ class OutOfFuel(RuntimeError):
 
 class Stuck(RuntimeError):
     """The term asked for something the floor does not do."""
+
+
+class InputDemand(Exception):
+    """The evaluator reached an input whose value has not been bound."""
+
+    def __init__(self, index: int) -> None:
+        self.index = index
+        super().__init__(f"input {index} is required")
+
+
+@dataclass(frozen=True, slots=True)
+class UndeterminedInput:
+    """One input position held over a finite domain by an analysis caller."""
+
+    index: int
+
+
+class FloorResourceLimit(RuntimeError):
+    """The caller's resource limit prevented a completed evaluation."""
 
 
 # ── values ────────────────────────────────────────────────────────────────
@@ -300,11 +322,17 @@ def how_long(code: Code) -> int:
 class _Meter:
     """Counts steps, so a term that will not stop is refused rather than run."""
 
-    __slots__ = ("limit", "used")
+    __slots__ = ("limit", "used", "integer_bits")
 
-    def __init__(self, limit: int) -> None:
+    def __init__(self, limit: int, *, integer_bits: int | None = None) -> None:
         self.limit = int(limit)
         self.used = 0
+        self.integer_bits = integer_bits
+
+    def check_value(self, value: Any) -> Any:
+        if isinstance(value, int) and self.integer_bits is not None and value.bit_length() > self.integer_bits:
+            raise FloorResourceLimit("integer exceeded the evaluation bit budget")
+        return value
 
     def step(self) -> None:
         self.used += 1
@@ -350,19 +378,25 @@ def run(
         counter.step()
         if not returning:
             head = here.head
+            if counter.integer_bits is not None and len(here.parts) != HOW_MANY_PARTS.get(head):
+                raise Stuck("invalid floor term arity")
             if head == "a number":
-                value, returning = int(here.value or 0), True
+                value, returning = counter.check_value(int(here.value or 0)), True
             elif head == "nothing":
                 value, returning = NOTHING, True
             elif head == "the one it was given":
                 which = int(here.value or 0)
                 if not 0 <= which < len(scope):
                     raise Stuck(f"nothing was given at #{which}")
-                value, returning = scope[which], True
+                value = scope[which]
+                if isinstance(value, UndeterminedInput):
+                    raise InputDemand(value.index)
+                value, returning = counter.check_value(value), True
             elif head == "given a thing":
                 value, returning = Closure(here.parts[0], scope), True
             elif head == "as it is written":
-                value, returning = encode(here.parts[0]), True
+                quote_meter = counter if counter.integer_bits is not None else None
+                value, returning = encode(here.parts[0], meter=quote_meter), True
             elif head == "of":
                 stack.append(("call", here.parts[1], scope))
                 here = here.parts[0]
@@ -403,9 +437,9 @@ def run(
         elif kind == "right":
             value = Pair(frame[1], value)
         elif kind == "the first of":
-            value = _a_pair(value, "the first of").first
+            value = counter.check_value(_a_pair(value, "the first of").first)
         elif kind == "the second of":
-            value = _a_pair(value, "the second of").second
+            value = counter.check_value(_a_pair(value, "the second of").second)
         elif kind == "is it a pair":
             value = 1 if isinstance(value, Pair) else 0
         elif kind == "arith":
@@ -413,9 +447,9 @@ def run(
             here, scope, returning = frame[2], frame[3], False
         elif kind == "arith2":
             work = ARITHMETIC[frame[1]]
-            value = work(
+            value = counter.check_value(work(
                 _an_integer(frame[2], frame[1]), _an_integer(value, frame[1])
-            )
+            ))
         else:  # pragma: no cover - the frame kinds are exhaustive
             raise Stuck(f"a frame nothing knows: {kind!r}")
 
@@ -449,7 +483,7 @@ def as_list(value: Any) -> list[Any]:
     return out
 
 
-def encode(code: Code) -> Any:
+def encode(code: Code, *, meter: _Meter | None = None) -> Any:
     """A term as a value: its head's place, what it holds, and its parts.
 
     This is the whole of homoiconicity. A term is numbers and pairs, and
@@ -457,13 +491,29 @@ def encode(code: Code) -> Any:
     taken apart and built by a term. Nothing else is needed for the mechanism
     to become an object of the language it works on.
     """
-    where = _WHERE_IN_SIGNATURE.get(code.head)
-    if where is None:
-        raise Stuck(f"nothing on the floor called {code.head!r}")
-    return Pair(
-        where,
-        Pair(int(code.value or 0), from_list([encode(part) for part in code.parts])),
-    )
+    pending = [(code, False)]
+    encoded: list[Pair] = []
+    while pending:
+        term, returning = pending.pop()
+        if returning:
+            arity = len(term.parts)
+            parts = encoded[-arity:] if arity else []
+            if arity:
+                del encoded[-arity:]
+            held = int(term.value or 0)
+            if meter is not None:
+                held = meter.check_value(held)
+            encoded.append(Pair(_WHERE_IN_SIGNATURE[term.head], Pair(held, from_list(parts))))
+        else:
+            if meter is not None:
+                meter.step()
+                if len(term.parts) != HOW_MANY_PARTS.get(term.head):
+                    raise Stuck("invalid quoted floor term arity")
+            if term.head not in _WHERE_IN_SIGNATURE:
+                raise Stuck(f"nothing on the floor called {term.head!r}")
+            pending.append((term, True))
+            pending.extend((part, False) for part in reversed(term.parts))
+    return encoded[0]
 
 
 def decode(value: Any) -> Code:

@@ -90,6 +90,19 @@ class RuledOut:
     because: str
 
 
+@dataclass(frozen=True, slots=True)
+class _ExcludedProduct:
+    values: tuple[tuple[str, frozenset], ...]
+
+    def without(self, blocks: list[Block]) -> list[Block]:
+        box = dict(self.values)
+        return [
+            Block(values, block.weight)
+            for block in blocks
+            for values in _without(block.values, box)
+        ]
+
+
 @dataclass
 class WhatCouldStillBe:
     """Every way some unknowns could be, held as blocks, and what has ruled ways out."""
@@ -109,7 +122,7 @@ class WhatCouldStillBe:
     unweighed: list[tuple[str, Any, int]] = field(default_factory=list)
     #: What happened, each observation's reads, likelihood and why, from observation ``_heard_from`` + 1 on. Not kept
     #: in the record: a likelihood is a function.
-    _heard: list[tuple[tuple[str, ...], Callable[..., float], str]] = field(default_factory=list, repr=False,
+    _heard: list[tuple[tuple[str, ...], Callable[..., float] | _ExcludedProduct, str]] = field(default_factory=list, repr=False,
                                                                              compare=False)
     _heard_from: int = field(default=0, repr=False, compare=False)
 
@@ -145,6 +158,35 @@ class WhatCouldStillBe:
         self._weigh_again()
         self._within_bounds()
         return died
+
+    def exclude_product(self, values: Mapping[str, Iterable[Hashable]], *, because: str) -> int:
+        """Apply evidence that refutes an entire product, without enumerating it."""
+        box = {name: frozenset(group) for name, group in values.items()}
+        if any(name not in self.unknowns for name in box):
+            raise KeyError("the refutation refers to a different possibility space")
+        box = {name: group & frozenset(self.unknowns[name]) for name, group in box.items()}
+        if any(not group for group in box.values()):
+            return 0
+        refutation = _ExcludedProduct(tuple(box.items()))
+        count = self.ways()
+        self.observed += 1
+        self._heard.append((tuple(box), refutation, because))
+        self.blocks = refutation.without(self.blocks)
+        removed = count - self.ways()
+        self.aside = [
+            Aside(piece, prior.upper, prior.weight, prior.since, prior.again)
+            for prior in self.aside
+            for piece in _without(prior.values, box)
+        ]
+        self.ruled_out.append(RuledOut(
+            tuple((name, tuple(sorted(group, key=repr))) for name, group in box.items()),
+            self.observed,
+            because,
+        ))
+        self.unweighed = [item for item in self.unweighed if item[1] in self.could_be(item[0])]
+        self._weigh_again()
+        self._within_bounds()
+        return removed
 
     def could_also_be(self, name: str, value: Hashable, because: str = "") -> None:
         """A value ``name`` could take that was not thought of before, such as an answer proposed later. While what
@@ -187,6 +229,9 @@ class WhatCouldStillBe:
         """``blocks``, as they stood after observation ``since``, weighed by every observation after it."""
         for number in range(since + 1, self.observed + 1):
             reads, likelihood, because = self._heard[number - self._heard_from - 1]
+            if isinstance(likelihood, _ExcludedProduct):
+                blocks = likelihood.without(blocks)
+                continue
             dead: set[tuple] = set()
             blocks, _died = _weighed(blocks, reads, likelihood, dead)
             self._rule_out(reads, dead, number, because)
@@ -272,10 +317,11 @@ class WhatCouldStillBe:
         gives each differs from this by at most ``off_by_at_most()``."""
         if not self.blocks:
             return {}
-        top = max(b.weight for b in self.blocks)
+        weights = [block.weight + math.log(block.ways()) for block in self.blocks]
+        top = max(weights)
         mass: dict[Any, float] = {}
-        for b in self.blocks:
-            each = math.exp(b.weight - top) * b.ways() / len(b.values[name])
+        for b, weight in zip(self.blocks, weights, strict=True):
+            each = math.exp(weight - top) / len(b.values[name])
             for value in b.values[name]:
                 mass[value] = mass.get(value, 0.0) + each
         total = sum(mass.values())
@@ -289,10 +335,14 @@ class WhatCouldStillBe:
         weighed."""
         if not self.blocks:
             return 0.0
-        top = max(b.weight for b in self.blocks)
-        total = sum(math.exp(b.weight - top) * b.ways() for b in self.blocks)
-        hit = sum(math.exp(b.weight - top) * b.ways() / math.prod(len(b.values[n]) for n in values)
-                  for b in self.blocks if all(v in b.values[n] for n, v in values.items()))
+        weights = [block.weight + math.log(block.ways()) for block in self.blocks]
+        top = max(weights)
+        total = sum(math.exp(weight - top) for weight in weights)
+        hit = sum(
+            math.exp(weight - top - sum(math.log(len(b.values[name])) for name in values))
+            for b, weight in zip(self.blocks, weights, strict=True)
+            if all(value in b.values[name] for name, value in values.items())
+        )
         return hit / total
 
     def most_likely(self, name: str) -> Any:
@@ -307,9 +357,11 @@ class WhatCouldStillBe:
             return 1.0
         if not self.aside:
             return 0.0
-        top = max([b.weight for b in self.blocks] + [a.upper for a in self.aside])
-        weighed = sum(math.exp(b.weight - top) * b.ways() for b in self.blocks)
-        aside = sum(math.exp(a.upper - top) * a.ways() for a in self.aside)
+        kept_weights = [b.weight + math.log(b.ways()) for b in self.blocks]
+        aside_weights = [a.upper + math.log(a.ways()) for a in self.aside]
+        top = max([*kept_weights, *aside_weights])
+        weighed = sum(math.exp(weight - top) for weight in kept_weights)
+        aside = sum(math.exp(weight - top) for weight in aside_weights)
         return aside / (weighed + aside)
 
     def settled(self, name: str) -> Any:
