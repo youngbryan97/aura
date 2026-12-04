@@ -107,6 +107,37 @@ async def test_the_failure_ledger_follows_the_same_rule() -> None:
             assert [item.capability for item in ledger.records] == ["web_search"]
 
 
+def test_nested_receipts_and_sensory_snapshots_belong_to_the_turn() -> None:
+    with bind_turn_evidence_custody(session_id="s", turn_id="t") as custody:
+        arguments = {"path": ["work", "report"]}
+        receipt = {"as_made": {"id": "call-1", "arguments": arguments}}
+        generation = {"model": "reader", "sources": [{"receipt": "call-1"}]}
+        sensor = {
+            "channel": "camera", "ok": True, "observed_at": 123.0,
+            "observation": "A page is visible.",
+            "details": {"objects": ["page"]},
+        }
+
+        assert custody.append_receipt(receipt)
+        assert custody.append_generation(generation)
+        assert custody.record_sensory_evidence(sensor)
+        assert custody.append_world_evidence("A measured source.")
+        arguments["path"].clear()
+        generation["sources"][0]["receipt"] = "changed"
+        sensor["details"]["objects"].append("unchecked")
+
+        custody.receipts()[0]["as_made"]["arguments"]["path"].append("changed")
+        custody.generations()[0]["sources"].clear()
+        custody.sensory_evidence()[0]["details"]["objects"].clear()
+        assert custody.receipts()[0]["as_made"]["arguments"]["path"] == ["work", "report"]
+        assert custody.generations()[0]["sources"] == [{"receipt": "call-1"}]
+        assert custody.sensory_evidence()[0]["details"]["objects"] == ["page"]
+
+    assert custody.why_its_sources_are_withheld() == "1 kept, and the turn is closed"
+    assert custody._receipts == [] and custody._generations == [] and custody._sensory_evidence == {}
+    assert custody._world_evidence == []
+
+
 def test_custody_does_not_outlive_its_turn() -> None:
     with bind_turn_evidence_custody(session_id="s", turn_id="t-a"):
         assert record_turn_grounding("said during turn a")

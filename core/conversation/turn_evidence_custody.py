@@ -30,6 +30,7 @@ import math
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from copy import deepcopy
 from typing import Any
 
 from core.conversation.delivered_history import delivered_exchange_messages
@@ -114,6 +115,7 @@ class TurnEvidenceCustody:
         #: The tools offered to her model in this turn, in the order they were first offered.
         self._tools_offered: list[str] = []
         self._closed = False
+        self._closed_source_count = 0
 
     @property
     def closed(self) -> bool:
@@ -163,9 +165,9 @@ class TurnEvidenceCustody:
             return not self._closed and self._identity_matches() and digest in self._runtime_notices
 
     def clear_receipts(self) -> bool:
-        if not self.admits_current_execution():
-            return False
         with self._lock:
+            if self._closed or not self._identity_matches():
+                return False
             self._receipts.clear()
         return True
 
@@ -188,7 +190,7 @@ class TurnEvidenceCustody:
     def append_receipt(self, receipt: dict[str, Any]) -> bool:
         if not self.admits_current_execution():
             return False
-        row = dict(receipt)
+        row = deepcopy(receipt)
         row["session_id"] = self.session_id
         row["turn_id"] = self.turn_id
         with self._lock:
@@ -213,10 +215,11 @@ class TurnEvidenceCustody:
         return False
 
     def receipts(self) -> tuple[dict[str, Any], ...]:
-        if not self.admits_current_execution():
-            return ()
         with self._lock:
-            return tuple(dict(item) for item in self._receipts)
+            if self._closed or not self._identity_matches():
+                return ()
+            snapshot = tuple(self._receipts)
+        return deepcopy(snapshot)
 
     def record_solved_answer(self, label: str, body: str) -> None:
         with self._lock:
@@ -235,7 +238,7 @@ class TurnEvidenceCustody:
 
         if not self.admits_current_execution():
             return False
-        row = dict(generation)
+        row = deepcopy(generation)
         row["session_id"] = self.session_id
         row["turn_id"] = self.turn_id
         with self._lock:
@@ -245,10 +248,11 @@ class TurnEvidenceCustody:
             return True
 
     def generations(self) -> tuple[dict[str, Any], ...]:
-        if not self.admits_current_execution():
-            return ()
         with self._lock:
-            return tuple(dict(item) for item in self._generations)
+            if self._closed or not self._identity_matches():
+                return ()
+            snapshot = tuple(self._generations)
+        return deepcopy(snapshot)
 
     def append_grounding(self, evidence: Any) -> bool:
         """Attach source text that this exact turn was entitled to use."""
@@ -284,11 +288,11 @@ class TurnEvidenceCustody:
         """Why a reader in this execution is given none of the sources kept for the turn, or "" when it is not."""
 
         with self._lock:
-            if not self._world_evidence:
-                return ""
-            held = len(self._world_evidence)
             if self._closed:
-                return f"{held} kept, and the turn is closed"
+                return f"{self._closed_source_count} kept, and the turn is closed" if self._closed_source_count else ""
+            held = len(self._world_evidence)
+            if not held:
+                return ""
             session, turn = current_conversation_session(), current_conversation_turn()
             if session != self.session_id:
                 return f"{held} kept for session {self.session_id!r}, and this execution runs under {session!r}"
@@ -395,7 +399,7 @@ class TurnEvidenceCustody:
             return False
         if bool(evidence.get("ok")) and not str(evidence.get("observation") or "").strip():
             return False
-        row = dict(evidence)
+        row = deepcopy(evidence)
         row["session_id"] = self.session_id
         row["turn_id"] = self.turn_id
         with self._lock:
@@ -407,13 +411,11 @@ class TurnEvidenceCustody:
     def sensory_evidence(self) -> tuple[dict[str, Any], ...]:
         """Typed sensor results admitted to this exact turn."""
 
-        if not self.admits_current_execution():
-            return ()
         with self._lock:
-            return tuple(
-                dict(self._sensory_evidence[channel])
-                for channel in sorted(self._sensory_evidence)
-            )
+            if self._closed or not self._identity_matches():
+                return ()
+            snapshot = tuple(self._sensory_evidence[channel] for channel in sorted(self._sensory_evidence))
+        return deepcopy(snapshot)
 
     def record_capability_availability(
         self,
@@ -476,9 +478,24 @@ class TurnEvidenceCustody:
 
     def close(self) -> None:
         with self._lock:
+            if self._closed:
+                return
             self._closed = True
+            self._closed_source_count = len(self._world_evidence)
+            # Children can still carry the closed custody in their context.
+            # Drop turn data once delivery no longer has access to it.
+            self._receipts.clear()
+            self._capability_dispatches.clear()
             self._solved_answers.clear()
             self._runtime_notices.clear()
+            self._grounding.clear()
+            self._world_evidence.clear()
+            self._world_sources.clear()
+            self._transcript = None
+            self._sensory_evidence.clear()
+            self._generations.clear()
+            self._capability_availability.clear()
+            self._tools_offered.clear()
 
 
 _ACTIVE_CUSTODY: contextvars.ContextVar[TurnEvidenceCustody | None] = contextvars.ContextVar(
