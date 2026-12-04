@@ -90,6 +90,27 @@ def test_exact_world_results_lift_through_a_program_that_numbers_entrances():
     )
 
 
+def test_incomplete_world_results_refute_only_impossible_classes():
+    world = worked_out_by_number(
+        4, lambda index: index if index < 3 else None,
+        lambda index: (1, 3) if index == 0 else (3,),
+        lambda index: 1 if index == 1 else None, lambda _: HERS,
+    )
+    assert not world.complete
+    entrance = OpenFloorProgram.from_expression(V("entrance"), ("entrance", "description"))
+    inputs = {"entrance": (0, 1, 2), "description": range(100)}
+    possible = WhatCouldStillBe.of(inputs)
+    outcomes = require_numbered_world_result(possible, world, entrance, (-1, 1), because="requires a forced loss")
+    assert outcomes[0].proof.within_turns == 1 and outcomes[0].turns is None
+    assert outcomes[1].turns == 0
+    assert possible.settled("entrance") == 2
+    assert possible.ways() == 100
+
+    possible = WhatCouldStillBe.of(inputs)
+    require_numbered_world_result(possible, world, entrance, (1, 1), because="requires a win in exactly one act")
+    assert possible.could_be("entrance") == {0, 2}
+
+
 def test_code_equivalence_leaves_a_concrete_counterexample_class():
     first = OpenFloorProgram.from_expression(PLUS(V("requests"), N(1)), ("requests", "verbosity"))
     second = OpenFloorProgram.from_expression(PLUS(N(1), V("requests")), ("requests", "verbosity"))

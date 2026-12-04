@@ -29,7 +29,7 @@ from core.cognition.the_floor_she_stands_on import (
     build,
     run,
 )
-from core.cognition.what_a_small_world_comes_to import WorkedByNumber
+from core.cognition.what_a_small_world_comes_to import OutcomeBound, WorkedByNumber
 from core.cognition.what_could_still_be import WhatCouldStillBe
 
 IntegerChoices = frozenset[int] | range
@@ -430,8 +430,15 @@ def compare_floor_programs(
 @dataclass(frozen=True, slots=True)
 class NumberedWorldClass:
     entrance: FloorClass
-    forced: int | None
-    turns: int | None
+    proof: OutcomeBound | None
+
+    @property
+    def forced(self) -> int | None:
+        return self.proof.forced if self.proof is not None else None
+
+    @property
+    def turns(self) -> int | None:
+        return self.proof.exact_turns if self.proof is not None else None
 
 
 def classify_numbered_world(
@@ -444,16 +451,14 @@ def classify_numbered_world(
 
     The map assigns each input class to a numbered situation. Its result
     covers every member that reaches that situation in this world contract.
-    An incomplete world or unlisted entrance leaves the class undecided.
+    An incomplete world can establish a forced outcome and an upper bound
+    without establishing its exact optimal length.
     """
     partition = classify_floor_program(entrance, inputs, **budgets)
     outcomes = []
     for cell in partition.classes:
-        outcome = (
-            world.what_it_comes_to(cell.outcome)
-            if world.complete and cell.outcome is not None else None
-        )
-        outcomes.append(NumberedWorldClass(cell, *(outcome or (None, None))))
+        proof = world.proved_outcome(cell.outcome) if cell.outcome is not None else None
+        outcomes.append(NumberedWorldClass(cell, proof))
     return tuple(outcomes)
 
 
@@ -474,9 +479,15 @@ def require_numbered_world_result(
     if not because or len(required) != 2 or any(type(value) is not int for value in required):
         raise ValueError("the required numbered-world outcome and its reason are required")
     classes = classify_numbered_world(world, entrance, possibilities.unknowns, **budgets)
-    possibilities.exclude_products(
-        (dict(cell.entrance.domain), f"{because}: situation {cell.entrance.outcome} yields {(cell.forced, cell.turns)}")
-        for cell in classes
-        if cell.forced is not None and (cell.forced, cell.turns) != required
-    )
+    exclusions = []
+    for cell in classes:
+        proof = cell.proof
+        if proof is None or not proof.refutes(*required):
+            continue
+        description = (
+            f"outcome {proof.forced} in {proof.exact_turns} turns" if proof.exact_turns is not None
+            else f"forced outcome {proof.forced} within {proof.within_turns} turns"
+        )
+        exclusions.append((dict(cell.entrance.domain), f"{because}: situation {cell.entrance.outcome} proves {description}"))
+    possibilities.exclude_products(exclusions)
     return classes

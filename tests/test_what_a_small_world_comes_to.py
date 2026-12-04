@@ -57,6 +57,30 @@ def test_a_world_larger_than_it_may_list_is_worked_out_as_far_as_it_was_listed()
     assert worked.what_it_comes_to(0) == (0, -1) and worked.best(9) == "+1"
 
 
+def test_unprocessed_successor_keeps_a_chance_upper_bound_after_deadline(monkeypatch):
+    from types import SimpleNamespace
+
+    from core.cognition import what_a_small_world_comes_to as world
+
+    now = 0.0
+    monkeypatch.setattr(world, "time", SimpleNamespace(monotonic=lambda: now))
+
+    def next_of(state):
+        nonlocal now
+        if state == "dealing":
+            yield "awaiting", "unprocessed", 1.0
+            now = 2.0
+
+    worked = worked_out(
+        ["dealing"], next_of, lambda state: None, lambda state: CHANCE, seconds=1.0,
+    )
+    at = worked.at("dealing")
+    assert not worked.complete and not worked.chance_settled
+    assert worked.chance[at] == 0.0
+    assert worked.chance_upper[at] == 1.0
+    assert worked.proved_outcome("dealing").forced is None
+
+
 def test_her_look_ahead_works_a_world_small_enough_to_list_out_to_the_end() -> None:
     from dataclasses import dataclass
 

@@ -32,7 +32,7 @@ from typing import Any
 
 import numpy as np
 
-__all__ = ["AGAINST", "CHANCE", "HERS", "Worked", "WorkedByNumber", "worked_out", "worked_out_by_number"]
+__all__ = ["AGAINST", "CHANCE", "HERS", "OutcomeBound", "Worked", "WorkedByNumber", "worked_out", "worked_out_by_number"]
 
 #: Who decides at a situation: she does, someone against her does, or the world deals by known shares.
 HERS, AGAINST, CHANCE = "hers", "against", "chance"
@@ -40,6 +40,32 @@ _WHO = {HERS: 0, AGAINST: 1, CHANCE: 2}
 #: How close her chance of a good end must come to settling, a pass to the next, before it is taken as settled: the
 #: precision a float holds a share to.
 SETTLED_TO = 1e-12
+
+
+@dataclass(frozen=True, slots=True)
+class OutcomeBound:
+    """A proved outcome, its exact best-play distance if known, and an upper bound."""
+
+    forced: int | None
+    exact_turns: int | None
+    within_turns: int | None
+
+    def refutes(self, forced: int, turns: int) -> bool:
+        if self.forced is None:
+            return False
+        if self.forced != forced:
+            return True
+        if self.exact_turns is not None:
+            return self.exact_turns != turns
+        return self.within_turns is not None and turns > self.within_turns
+
+
+def _proved_outcome(forced: int, turns: int, complete: bool) -> OutcomeBound:
+    if complete or turns == 0:
+        return OutcomeBound(forced, turns, turns if turns >= 0 else None)
+    if forced and turns > 0:
+        return OutcomeBound(forced, None, turns)
+    return OutcomeBound(None, None, None)
 
 
 @dataclass
@@ -76,6 +102,11 @@ class Worked:
         if index is None:
             return None
         return int(self.forced[index]), int(self.turns[index])
+
+    def proved_outcome(self, state: Any) -> OutcomeBound | None:
+        """Keep certified results when part of the graph is still unavailable."""
+        result = self.what_it_comes_to(state)
+        return _proved_outcome(*result, self.complete) if result is not None else None
 
     def best(self, state: Any) -> Any:
         """The act whoever decides here takes under best play: for her the quickest forced good end, else the act
@@ -205,7 +236,8 @@ def worked_out(starts: Iterable[Any], next_of: Callable[[Any], Iterable[tuple]],
     if (deciding == _WHO[CHANCE]).any() and len(owners):
         chance, upper, settled = _chance_of_a_good_end(end, owners, first, safe, listed_child, kind,
                                                        np.frombuffer(dealt, dtype=np.float64),
-                                                       None if seconds is None else began + seconds)
+                                                       None if seconds is None else began + seconds,
+                                                       evaluated_count=count - len(waiting))
     return Worked(names=names, states=states, acts=acts, who=deciding, forced=forced, turns=turns, chance=chance,
                   chance_upper=upper, chance_settled=settled,
                   shares=shares, complete=complete, name_of=name_of)
@@ -231,6 +263,10 @@ class WorkedByNumber:
         if not 0 <= number < len(self.listed) or not self.listed[number]:
             return None
         return int(self.forced[number]), int(self.turns[number])
+
+    def proved_outcome(self, number: int) -> OutcomeBound | None:
+        result = self.what_it_comes_to(number)
+        return _proved_outcome(*result, self.complete) if result is not None else None
 
 
 def worked_out_by_number(count: int, situation: Callable[[int], Any], next_of: Callable[[Any], Iterable[int]],
@@ -325,7 +361,7 @@ def _forced_by(side: int, forced: np.ndarray, turns: np.ndarray, owners: np.ndar
 
 def _chance_of_a_good_end(end: np.ndarray, owners: np.ndarray, first: np.ndarray, child: np.ndarray,
                           listed_child: np.ndarray, kind: np.ndarray, share: np.ndarray,
-                          until: float | None) -> tuple[np.ndarray, np.ndarray, bool]:
+                          until: float | None, *, evaluated_count: int) -> tuple[np.ndarray, np.ndarray, bool]:
     """Her chance of a good end from each situation, playing for it against a side that plays against it, with the
     world dealing by its shares, as two bounds and whether they met. From nothing, each pass can only raise a chance
     toward the true one, so it is a bound from below wherever it stops; from certainty, each pass can only lower one,
@@ -339,6 +375,8 @@ def _chance_of_a_good_end(end: np.ndarray, owners: np.ndarray, first: np.ndarray
     # Whatever no good end can be reached from, along any acts and dealings at all, is nothing for certain; an act
     # leading past what was listed could reach one.
     reaches = good.copy()
+    # The unprocessed suffix was assigned a number, but its outcomes have not been read.
+    reaches[evaluated_count:] = True
     owner_of = np.repeat(owners, np.diff(np.append(first, len(child))))
     while True:
         more = np.zeros_like(reaches)
