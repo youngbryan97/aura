@@ -59,7 +59,10 @@ def _made(tmp_path, course: WorldGame, written: list[str]):
 
     async def run(browser):
         made = maker._Maker(_design().about, ask=ask, write=write, work=Work("w", "leaves"), folder=tmp_path, browser=browser)
-        made.design = await made._on_a_kit(_design(), KITS[CATCHING])
+        # The course is given as one read from what was asked would be (core/making/what_a_game_is_made_of.py): a motion of
+        # its own words, which her ways are made for.
+        kit = KITS[CATCHING]
+        made.design = await made._begun_on(_design(), kit, await made._her_ways(kit.taken(course), _design()))
         await made.coded([r.says for r in made.design.rules])
         trial = await try_page(page_of(made.design, made.parts.code(), tests=""), tmp_path / "trial.html", browser)
         return made, trial

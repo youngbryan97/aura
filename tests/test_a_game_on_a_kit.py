@@ -131,7 +131,9 @@ def test_a_game_on_each_kit_is_whole_and_every_check_of_a_game_holds(tmp_path, d
         made = maker._Maker(design.about, ask=ask, write=write, work=Work("w", design.name), folder=tmp_path, browser=browser)
         on = kit_for(design)
         assert on is not None and on.name == kit
-        made.design = await made._on_a_kit(design, on)
+        # A game of figures and things is read from what was asked (tests/test_what_a_game_is_made_of.py); its course is
+        # given here, to hold the engine to every check of a game whatever it is given.
+        made.design = await (made._begun_on(design, on, on.taken(course)) if kit == WORLD else made._on_a_kit(design, on))
         await made.coded([r.says for r in made.design.rules])
         trial = await try_page(page_of(made.design, made.parts.code(), tests=""), tmp_path / "trial.html", browser)
         return made, trial
@@ -142,7 +144,7 @@ def test_a_game_on_each_kit_is_whole_and_every_check_of_a_game_holds(tmp_path, d
     assert [c.input for c in got.controls] == controls
     assert "far" not in [p.name for p in got.pictures], "what is behind it is the kit's own, and nothing is painted for it"
     assert painted <= {p.name for p in got.pictures}, "what is in it is painted"
-    assert f"built on the {kit} kit" in asked[0]
+    assert kit == WORLD and asked == [] or f"built on the {kit} kit" in asked[0], "her model fills in no game of figures and things"
     failing = [(r.name, r.why[:200]) for r in trial.generic if not r.ok]
     assert failing == [], failing
 
@@ -152,8 +154,8 @@ def test_without_a_course_the_game_is_made_as_before(tmp_path):
         return None
 
     made = maker._Maker("x", ask=ask, write=None, work=Work("w", "x"), folder=tmp_path, browser=object())
-    design = _WHOLE[0][0]
-    assert asyncio.run(made._on_a_kit(design, KITS[ONWARD])) is design
+    board = _WHOLE[-1][0]
+    assert asyncio.run(made._on_a_kit(board, KITS[ON_A_BOARD])) is board
     assert _COURSE.player.picture == "hedgehog"
 
 

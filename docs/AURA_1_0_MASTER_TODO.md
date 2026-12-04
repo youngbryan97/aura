@@ -9117,6 +9117,22 @@ needs her 27B free (her app down, or her app's own influence trials).
       a model that authors what the system should build suppresses what she can do. Not yet: her encoder reads
       "runs away from you" as "goes left", so what a way means is still matched by its words and not by what it is
       measured to do in the page.
+    - 4 December, 09:16: her model fills in no game of figures and things now (`core/making/what_a_game_is_made_of.py`).
+      Bryan, 3 December: "Why explode? Why not have it represent all the states it symbolically represents
+      simultaneously? ... As reality moves forward, the impossible ones die." Every way the world engine could make the
+      game is held at once (`core/cognition/what_could_still_be.py`): how the player moves, whether it jumps, and for each
+      thing whether it is where the game happens or a thing met, what it is, and how it moves. What was asked is read for
+      its parts by grammar: who is played, its own going, and what each doing reaches. Each part is read as an
+      observation: its going by her encoder beside examples of each way, what each thing is and whether it is a place by
+      her entailment reader. The engine's rules rule out exactly what cannot be built, each with why: landing on a thing
+      needs a jump, a runner gets past what harms it only by jumping, the family its design was put on the kit for binds
+      how it moves. The likeliest way left is built; one the engine cannot begin dies, and the next is built. A motion said
+      in words nearer none of the engine's than a sentence of nothing is "something else", which her ways are made for.
+      Measured on 16 requests written before the reader was settled: how the player moves, 13 of 16 within the family its
+      design chose and 5 of 16 without it; things found, 24 of 27; what each is, 23 of 27. Her model was not measured on
+      the same requests (it runs in her live app), so whether this reads better than it did is not known. Open: how a
+      player moves read from its own words alone; things the parser misreads ("grabs" read as a noun); and the other
+      kits, whose courses her model still fills in.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her

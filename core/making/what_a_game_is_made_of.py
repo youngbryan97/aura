@@ -1,0 +1,573 @@
+"""What a game of figures and things is made of, read from what was asked, and held at once until what happens settles it.
+
+Her model filled in each game's course (core/making/kits.py WorldGame): how its player moves, what each thing is, where it
+comes from and how it moves. Bryan, 1 December 2026, the standing rule: her model reads words and gives words, and does
+not fill in what something is given. And 3 December 2026: "Why explode? Why not have it represent all the states it
+symbolically represents simultaneously? ... As reality moves forward, the impossible ones die".
+
+So every way the world engine could make the game is held at once (core/cognition/what_could_still_be.py): how the player
+moves, whether it jumps, and for each thing it meets what it is (to be had, harmful, beaten by landing on it, beaten by a
+shot) and how it moves by itself. Nothing is written out: one block stands for all of them at the start.
+
+What was asked is read for its parts by its grammar: who is played (what the doings are said of), each doing and what it
+is done to, and where it all happens. Each part is then read by meaning, with her encoder, beside examples of what each
+way of the engine's is like (core/cognition/what_a_sentence_asks.py weighs steps the same way), and each reading is an
+observation: the ways it favours are weighed up and the rest down, along only the unknowns it bears on. The engine's own
+rules are exact: a thing beaten by landing on it needs a player who jumps, one beaten by a shot needs a player who
+shoots, and a flyer cannot take what lies on the ground, which harms it; the ways they rule out die, each with why.
+
+What is built is the likeliest way left. Trying it is what happens next: where the engine cannot begin it, or a check of
+the game fails, that way dies too (``ruled_out``), with why, and the next likeliest is built. Where what was asked does
+not read as figures and things at all, nothing is made of it here, and the game is made as before.
+
+Nothing here knows an animal, a game or a word.
+"""
+from __future__ import annotations
+
+import copy
+import logging
+import math
+from collections import Counter
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+logger = logging.getLogger("Making.WhatAGameIsMadeOf")
+
+__all__ = ["FAMILIES", "MOTIONS", "MOVES", "PLACES", "ROLES", "TRIES", "Reading", "course_of", "held", "read", "ruled_out", "said"]
+
+#: How many of the likeliest ways left are tried before the game is made as before.
+TRIES = 3
+
+#: How the player moves, by examples of games where it moves so. The examples are the engine's ways in other words; what
+#: decides is what the asked-for doing means beside them, not a word looked for.
+MOVES: dict[str, tuple[str, ...]] = {
+    "runs onward": ("races along a road", "gallops across the plains", "slides down a snowy slope", "speeds through the streets",
+                    "dashes along a path", "rides through the countryside", "tumbles down a long hill"),
+    "runs and jumps": ("hops from ledge to ledge", "jumps between platforms", "leaps across the gaps", "climbs up the ledges",
+                       "bounds from rock to rock"),
+    "left and right": ("moves left and right at the bottom", "slides from side to side", "catches things falling from above",
+                       "shifts sideways to dodge what drops", "rolls back and forth along the ground"),
+    "follows the pointer": ("follows the mouse", "moves wherever you point", "is dragged around with the cursor"),
+    "any way": ("roams around a farm", "wanders through a maze", "walks about a room", "explores a dungeon",
+                "tiptoes around a house", "floats about a lagoon"),
+    "steers": ("steers a ship across the sea", "turns a truck around the bends", "pilots a hovercraft around the bay",
+               "drives a tractor about the field"),
+    "flies onward": ("flies forward through the sky", "flaps its wings to stay up", "glides between columns", "soars over the hills"),
+}
+#: How the player moves, by what a game is called: names of games whose player moves so.
+CALLED: dict[str, tuple[str, ...]] = {
+    "runs onward": ("an endless runner", "a downhill racer", "a running game"),
+    "runs and jumps": ("a platformer", "a platform game", "a jumping game"),
+    "left and right": ("a shoot 'em up", "a catching game", "a falling objects game"),
+    "follows the pointer": ("a mouse game", "a touch game", "a drag game"),
+    "any way": ("a top-down adventure", "an exploration game", "a maze game"),
+    "steers": ("a racing game", "a driving game", "a sailing game"),
+    "flies onward": ("a flying game", "a flappy game", "a gliding game"),
+}
+#: What a thing is to the player, each as a sentence that follows from what was asked where it is so; read by entailment
+#: (core/epistemics/what_her_record_refutes.py), with the examples below where entailment cannot be read.
+ROLE_SAID: dict[str, str] = {"had": "The {} are good things the player collects.", "harms": "The {} are dangers the player must avoid.",
+                             "landing": "The player defeats the {} by jumping on them.", "shot": "The player shoots the {}."}
+#: What a thing is to the player, by examples of doings to it, or by it to the player.
+ROLES: dict[str, tuple[str, ...]] = {
+    "had": ("collecting something", "picking up something", "grabbing something", "catching something", "eating something",
+            "gathering something", "scooping up something"),
+    "harms": ("avoiding something", "dodging something", "jumping over something", "keeping away from something",
+              "running from something", "getting hurt by something", "steering clear of something", "something chases it",
+              "something attacks you"),
+    "landing": ("stomping on something", "jumping on top of something", "bouncing on something to beat it",
+                "squashing something by landing on it"),
+    "shot": ("shooting something", "blasting something", "firing at something", "zapping something with a laser"),
+}
+#: How a thing moves by itself, by examples of things said to move so; "" is as it comes, which the engine settles from
+#: where it comes from.
+MOTIONS: dict[str, tuple[str, ...]] = {
+    "stays": ("the spikes sit on the ground", "a still pond", "a parked car", "coins hanging in the air"),
+    "falls": ("falling leaves", "rocks drop from the sky", "rain comes down", "snowflakes fall"),
+    "comes at the player": ("cars coming toward you", "arrows flying at the player", "waves rushing in"),
+    "wanders": ("cows wander around", "butterflies drift about", "ducks waddle here and there"),
+    "chases": ("wolves hunt the player", "zombies follow you", "the police pursue you"),
+    "flees": ("rabbits run away from you", "mice scurry away", "fish dart off when you come near"),
+    "rolls": ("rolling barrels", "boulders roll down the hill", "tumbling wheels"),
+    "walks": ("guards patrol back and forth", "crabs walk sideways along the ledge", "snails crawl along the platform"),
+    "flies to and fro": ("bats swoop up and down", "birds flutter back and forth", "fireflies hover"),
+}
+#: Whether a noun phrase names a place things happen in, or a thing met there.
+PLACES: dict[str, tuple[str, ...]] = {
+    "a place": ("a desert", "the jungle", "a snowy mountain", "the deep sea", "an old castle", "a busy street", "a swamp",
+                "outer space", "a library", "the platforms", "a winding road", "the treetops", "the river bank", "a racetrack"),
+    "a thing": ("a banana", "the bombs", "a key", "the ghosts", "a treasure chest", "the cones", "a bottle", "the bees"),
+}
+#: Whether a doing is a jump, by examples.
+JUMPS: dict[str, tuple[str, ...]] = {
+    "jumps": ("leaping over a hole", "hopping across stones", "springing up onto a ledge", "bounding over a fence"),
+    "does not": ("walking along a path", "picking up an apple", "swimming in a lake", "looking around a room"),
+}
+#: How the world looks, by examples of places: what stands far off seen from the side, and what it is all on seen from
+#: above; and the sky.
+SCENERY = {"forest": ("a pine wood", "among tall trees", "a jungle"), "town": ("a busy street", "rooftops of a city", "a market square"),
+           "hills": ("open fields", "a grassy valley", "a long road"), "none": ("outer space", "the open sky", "high above the clouds")}
+FLOORS = {"grass": ("a meadow", "a lawn", "a farm"), "stone": ("a cave", "a dungeon", "a castle hall"), "water": ("the sea", "a lake", "a pond"),
+          "sand": ("a desert", "a beach"), "snow": ("a frozen tundra", "an icy field"), "tiles": ("a kitchen", "a bathroom"),
+          "wood": ("a cabin", "a ship's deck"), "dirt": ("a garden bed", "a muddy field"), "space": ("outer space", "among the stars")}
+SKIES = {"day": ("a sunny afternoon", "in daylight"), "night": ("at night under the stars", "a dark night"), "dusk": ("at sunset", "an autumn evening"),
+         "dawn": ("at sunrise", "early morning"), "snow": ("in winter snow", "a snowy day"), "desert": ("in the desert heat", "a dry wasteland"),
+         "storm": ("in a thunderstorm", "a stormy sky")}
+
+#: Where the player moves seen from above, and where on one screen.
+_ABOVE = frozenset({"any way", "steers"})
+_ONE_SCREEN = frozenset({"left and right", "follows the pointer"})
+#: How the player moves for each way it may jump: a flyer's flap is its jump.
+_JUMPERS = frozenset({"runs onward", "runs and jumps", "left and right", "flies onward"})
+
+
+@dataclass(frozen=True)
+class AThing:
+    """A noun a doing reaches: its name as written, its picture's name, the doing that reaches it (with it named plainly),
+    and what is said of how it moves. Whether it is a thing met or the place it all happens is held, not decided here."""
+
+    name: str
+    picture: str
+    doing: str
+    moving: str = ""
+    phrase: str = ""
+    #: Whether the player's own going reaches it ("rolls down a hill", "steer around rocks"), so that it may be where the
+    #: game happens and not a thing met; what its other doings reach, or what does something itself, is a thing met.
+    on_the_way: bool = False
+
+
+@dataclass
+class Reading:
+    """What was asked, read for its parts: who is played, how it goes (its own doing), its doings, the nouns they reach,
+    and what the game itself is called ("a space shooter", "a platformer"), where it is called anything."""
+
+    asked: str
+    player: str
+    going: str
+    doings: list[str]
+    things: list[AThing] = field(default_factory=list)
+    called: str = ""
+
+
+def _chunk_of(token: Any) -> Any:
+    for chunk in token.doc.noun_chunks:
+        if chunk.root.i == token.i:
+            return chunk
+    return None
+
+
+def _said(tokens: Sequence[Any]) -> str:
+    return " ".join(t.text for t in sorted(tokens, key=lambda t: t.i))
+
+
+def _own(verb: Any) -> list[Any]:
+    """A doing's own words: its subtree, without the doings joined to it ("collecting acorns and jumping over logs")."""
+    joined = {t.i for c in verb.children if c.dep_ in {"conj", "cc"} for t in c.subtree}
+    return [t for t in verb.subtree if t.i not in joined]
+
+
+def _is_verb(t: Any) -> bool:
+    """A doing: a verb; or, where the parser took a word for a noun that a compound stands before and a preposition after
+    ("a hedgehog rolls down a hill"), that word, which is how a doing said of a named thing reads when misparsed."""
+    if t.pos_ == "VERB":
+        return True
+    return (t.pos_ == "NOUN" and t.tag_ in {"NNS", "VBZ"} and any(c.dep_ == "compound" for c in t.children)
+            and any(c.dep_ == "prep" for c in t.children))
+
+
+def _subject(verb: Any, climb: int = 0) -> Any:
+    if verb.pos_ == "NOUN":  # the misparsed doing: what stands before it is what it is said of
+        return next((c for c in verb.children if c.dep_ == "compound"), None)
+    subject = next((c for c in verb.children if c.dep_ in {"nsubj", "nsubjpass"}), None)
+    if subject is not None or climb > 6 or verb.head.i == verb.i:
+        return subject
+    return _subject(verb.head, climb + 1)
+
+
+#: What hangs on a doing and says more than the doing itself: a clause of when, why or what next, another doing.
+_HANGING = frozenset({"advcl", "xcomp", "ccomp", "conj", "cc", "relcl", "acl", "mark", "punct", "nsubj", "nsubjpass", "aux", "neg", "advmod"})
+
+
+def _doing_to(verb: Any, noun: Any) -> str:
+    """The words of a doing as it reaches one noun, the noun put as "something": the verb, its particle, and the way to the
+    noun ("picking up something", "jumping over something"); or, where the noun does it, "something" and the doing
+    ("something chase it"). What is met is read by what is done with it: the noun would outweigh the doing."""
+    if noun.dep_ in {"nsubj", "nsubjpass"}:
+        words = [t for t in verb.subtree if t.i == verb.i or (t.head.i == verb.i and t.dep_ in {"dobj", "prt", "neg"})]
+        return "something " + _said(words)
+    path = [noun]
+    while path[-1].head.i != verb.i and path[-1].head.i != path[-1].i and len(path) < 6:
+        path.append(path[-1].head)
+    keep = {verb.i, *(c.i for c in verb.children if c.dep_ == "prt"), *(t.i for t in path[1:])}
+    return _said([t for t in verb.doc if t.i in keep]) + " something"
+
+
+def _going(verb: Any) -> str:
+    """How the player goes, in its own doing's words: the verb, its particle and where it goes, without what hangs on it
+    ("races down a mountain", "steer around rocks", "move a paddle left and right")."""
+    keep = {verb.i}
+    for child in verb.children:
+        if child.dep_ == "advmod" and child.tag_ != "WRB":
+            keep |= {t.i for t in child.subtree}  # how it goes, all of it: "left and right"; never the "where" of the clause
+        elif child.dep_ not in _HANGING:
+            under = {x.i for x in child.subtree}
+            keep |= {t.i for t in child.subtree
+                     if not any(a.dep_ in {"advcl", "relcl", "acl", "conj", "cc"} and a.i in under for a in [t, *t.ancestors] if a.i != child.i)}
+    return _said([t for t in verb.doc if t.i in keep])
+
+
+def _reached(verb: Any) -> list[Any]:
+    """The nouns a doing reaches: its objects, and the objects of its prepositions, and of a preposition after those."""
+    out = []
+    for child in verb.children:
+        if child.dep_ in {"dobj", "attr", "oprd"} and child.pos_ in {"NOUN", "PROPN"}:
+            out.append(child)
+        elif child.dep_ in {"prep", "prt"}:  # a particle with an object under it is a preposition misread ("jumping over fallen logs")
+            for pobj in (c for c in child.children if c.dep_ == "pobj" and c.pos_ in {"NOUN", "PROPN"}):
+                out.append(pobj)
+                out += [p2 for more in pobj.children if more.dep_ == "prep" for p2 in more.children if p2.dep_ == "pobj" and p2.pos_ in {"NOUN", "PROPN"}]
+    return out
+
+
+def read(asked: str) -> Reading | None:
+    """What was asked, read for its parts by its grammar: the doings (every verb but the one a request is made with), who
+    they are said of, how it goes, and the nouns they reach. None where it has no doing, or cannot be parsed."""
+    from core.language.english_grammar import parse
+
+    doc = parse(asked)
+    if doc is None:
+        return None
+    verbs = [t for t in doc if _is_verb(t)]
+    # The verb a request is made with ("make", "build", "could you make me") has the game itself as its object and is said
+    # by or to whoever asks: it is no doing in the game.
+    asked_with = {t.i for t in verbs if t.pos_ == "VERB" and t.dep_ == "ROOT" and any(c.dep_ in {"dobj", "ccomp", "oprd", "dative"} for c in t.children)
+                  and (_subject(t) is None or _subject(t).pos_ == "PRON")}
+    doings = [v for v in verbs if v.i not in asked_with and v.dep_ not in {"aux", "auxpass"}]
+    if not doings:
+        return None
+    def who(v: Any) -> Any:
+        subject = _subject(v)
+        return _subject(subject) if subject is not None and _is_verb(subject) else subject
+
+    named = Counter(who(v).lemma_.lower() for v in doings if who(v) is not None and who(v).pos_ in {"NOUN", "PROPN"})
+    player = named.most_common(1)[0][0] if named else ""
+    first = min(doings, key=lambda v: v.i)
+    if not player:
+        # Played by whoever asks ("I", "you"): as what they do it with ("in a basket", "with a net"), else what they guide or
+        # move ("guide a basket", "move a paddle"), else what the game is called after ("a boat game").
+        from core.cognition.what_a_sentence_asks import OBJECTS
+        from core.cognition.what_a_sentence_asks import ROLES as WHERE_ROLES
+
+        held_in = [(c, pobj) for v in doings for c in v.children if c.dep_ == "prep" for pobj in c.children if pobj.dep_ == "pobj" and pobj.pos_ == "NOUN"]
+        if held_in:
+            near = _above_nothing([f"{c.text} {_said(list(_chunk_of(pobj) or [pobj]))}" for c, pobj in held_in], WHERE_ROLES)
+            controls = _above_nothing([_said(list(_chunk_of(pobj) or [pobj])) for _c, pobj in held_in], OBJECTS)
+            if near is not None and controls is not None:
+                for (_c, pobj), (row, _s), (ctl, _t) in zip(held_in, near, controls, strict=True):
+                    if _clearly(row, list(WHERE_ROLES), "using") and not _clearly(ctl, list(OBJECTS), "a control"):
+                        player = pobj.lemma_.lower()
+                        break
+        if not player:
+            # What the first doing acts on is what is played only where that doing is steering or guiding it.
+            from core.cognition.what_a_sentence_asks import WAYS_ASKED
+
+            # Steering only where the doing lies nearer it than a sentence of nothing does, and nearer than any other way:
+            # a tie is no reading at all.
+            ways = _above_nothing([_going(first)], WAYS_ASKED)
+            steering = ways is not None and _clearly(ways[0][0], list(WAYS_ASKED), "steer")
+            guided = next((c for c in first.children if c.dep_ == "dobj" and c.pos_ == "NOUN"), None) if steering else None
+            game = next((t for t in doc if t.pos_ == "NOUN" and any(c.dep_ == "compound" for c in t.children) and t.i < first.i), None)
+            player = guided.lemma_.lower() if guided is not None else next((c.lemma_.lower() for c in game.children if c.dep_ == "compound"), "") if game is not None else ""
+    # How it goes: the player's own first doing; and what each doing of the player's reaches, and the things that do
+    # something themselves. What a thing's own doing reaches ("meteors hit the ground") is none of the player's.
+    mine = next((v for v in doings if who(v) is not None and who(v).lemma_.lower() == player), first)
+    players = [v for v in doings if who(v) is None or who(v).pos_ == "PRON" or who(v).lemma_.lower() == player]
+    found: list[tuple[Any, Any, bool]] = [(noun, verb, verb.i == mine.i) for verb in players for noun in _reached(verb)]
+    for verb in doings:
+        subject = who(verb)
+        if subject is not None and subject.pos_ in {"NOUN", "PROPN"} and subject.lemma_.lower() != player and not _is_verb(subject):
+            found.append((subject, verb, False))
+    # What is said to be done with a control ("with the mouse") is no thing met.
+    if found:
+        from core.cognition.what_a_sentence_asks import OBJECTS
+
+        controls = _above_nothing([_said(list(_chunk_of(n) or [n])) for n, _v, _w in found], OBJECTS)
+        if controls is not None:
+            names = list(OBJECTS)
+            found = [f for f, (above, _spread) in zip(found, controls, strict=True) if not f[2] or not _clearly(above, names, "a control")]
+    things, seen = [], set()
+    for noun, verb, on_the_way in found:
+        lemma = noun.lemma_.lower()
+        phrase_key = _said(list(_chunk_of(noun) or [noun])).lower()
+        if lemma == player or phrase_key in seen or noun.dep_ == "compound" or _is_verb(noun):
+            continue
+        seen.add(phrase_key)
+        motion_words = [t for t in noun.children if t.dep_ in {"amod", "acl", "relcl"} and t.tag_ in {"VBG", "VBN", "VBZ", "VBP", "VB"}]
+        plain = {t.i for m in motion_words for t in m.subtree}
+        doing = _doing_to(verb, noun)
+        moving = " ".join(_said(list(m.subtree)) for m in motion_words)
+        if noun.dep_ in {"nsubj", "nsubjpass"} and verb.pos_ == "VERB":
+            moving = moving or _said(_own(verb))
+        # The noun as it is named: itself, with what is joined to it in its name ("icy slope", "storm clouds"), and nothing
+        # else the parser hung on its phrase ("a kitchen grabbing cheese" names cheese).
+        phrase = _said([noun, *(c for c in noun.children if c.dep_ in {"compound", "amod"} and c.i not in plain and c.pos_ in {"NOUN", "ADJ", "PROPN"})])
+        things.append(AThing(name=noun.text[:1].upper() + noun.text[1:], picture=lemma, doing=doing, on_the_way=on_the_way,
+                             moving=f"{moving} {noun.text}".strip() if moving and noun.text not in moving else moving, phrase=phrase))
+    # What the game is called: the noun the request is made for, with what is said of it before it ("a space shooter").
+    named_as = next((c for v in verbs if v.i in asked_with for c in v.children if c.dep_ in {"dobj", "oprd"} and c.pos_ == "NOUN"), None)
+    if named_as is None:
+        named_as = next((t for t in doc if t.dep_ == "ROOT" and t.pos_ == "NOUN"), None)
+    called = _said([t for t in named_as.subtree if t.i <= named_as.i]) if named_as is not None else ""
+    return Reading(asked, player, _going(mine), [_going(v) for v in doings], things, called)
+
+
+#: A sentence that means nothing of any choice: how near it lies to each is what that choice draws from any sentence alike.
+_NOTHING_OF_THEM = "a sentence to tell one encoder from another"
+def _clearly(above: Sequence[float], names: Sequence[str], name: str) -> bool:
+    """Whether a reading sets ``name`` apart: nearer it than a sentence of nothing is, and nearer it than any other choice.
+    A tie is no reading."""
+    at = names.index(name)
+    return above[at] > 0 and all(above[at] > a for i, a in enumerate(above) if i != at)
+
+
+def _above_nothing(texts: Sequence[str], choices: Mapping[str, Sequence[str]]) -> list[tuple[list[float], float]] | None:
+    """For each text, how much nearer it lies to each choice than a sentence that means nothing of them does, and how far
+    apart the choices lie for that sentence. None where her encoder cannot weigh them."""
+    from core.cognition.what_a_sentence_asks import nearness_to
+
+    near = nearness_to([*texts, _NOTHING_OF_THEM], choices)
+    if near is None:
+        return None
+    base = near[-1]
+    spread = float(base.std()) or 1.0
+    return [([float(v) - float(b) for v, b in zip(row, base, strict=True)], spread) for row in near[:-1]]
+
+
+def _likelihoods(texts: Sequence[str], choices: Mapping[str, Sequence[str]]) -> list[list[float]] | None:
+    """How likely each choice makes what was read: in proportion to exp(nearness / spread), the nearness being how much
+    nearer the reading lies to the choice's examples taken together than a sentence that means nothing of them does, and
+    the spread how far apart the choices lie for that sentence. So what a choice draws from any sentence alike counts for
+    nothing, and a reading that sets one choice apart favours it strongly. None where her encoder cannot weigh them."""
+    near = _above_nothing(texts, choices)
+    if near is None:
+        return None
+    return [[math.exp((v - max(above)) / spread) for v in above] for above, spread in near]
+
+
+#: How the player may move, for each way a game is played that its design was put on the world engine for
+#: (core/making/kits.py): the kit was chosen by it, so the course keeps to it.
+FAMILIES: dict[str, tuple[str, ...]] = {
+    "onward along land, seen from the side": ("runs onward",),
+    "between platforms, seen from the side": ("runs and jumps",),
+    "catching or dodging what falls or comes, on one screen": ("left and right", "follows the pointer"),
+    "flying onward through gaps": ("flies onward",),
+    "about a space, seen from above": ("any way", "steers"),
+}
+
+
+def held(reading: Reading, played: str = "") -> Any:
+    """Every way the engine could make the game ``reading`` asks for, held at once, weighed by what was read and with what
+    the engine's rules make impossible ruled out; and where ``played`` says how the game is played, every way that does not
+    keep to it ruled out. None where what was read cannot be weighed."""
+    from core.cognition.what_a_sentence_asks import nearness_to
+    from core.cognition.what_could_still_be import WhatCouldStillBe
+
+    unknowns: dict[str, tuple] = {"moves": tuple(MOVES), "jumps": ("yes", "no")}
+    for i, thing in enumerate(reading.things):
+        unknowns[f"is{i}"] = ("a thing", "a place") if thing.on_the_way else ("a thing",)
+        unknowns[f"role{i}"] = tuple(ROLES)
+        unknowns[f"motion{i}"] = ("", *MOTIONS, "something else")
+    ways = WhatCouldStillBe.of(unknowns)
+
+    def weigh(reads: list[str], texts: list[str], choices: Mapping[str, Sequence[str]], because: list[str], values: Sequence[str] | None = None) -> bool:
+        likely = _likelihoods(texts, choices)
+        if likely is None:
+            return False
+        names = list(values or choices)
+        for name, odds, why in zip(reads, likely, because, strict=True):
+            ways.observe([name], lambda v, odds=odds: odds[names.index(v)] if v in names else min(odds), why)
+        return True
+
+    # How the player moves: its own doing, and what the game is called. Each favours what it can tell apart, and one that
+    # tells nothing ("a little game") favours none of them. Who is played was weighed too, and alone ("fox", "cat") it read
+    # as noise, pulling right readings away: 9 of 24 against 14 (4 December 2026).
+    if not weigh(["moves"], [reading.going or reading.asked], MOVES, ["how the player moves, read by meaning from its own doing"]):
+        return None
+    if reading.called:
+        weigh(["moves"], [reading.called], CALLED, ["how the player moves, read by meaning from what the game is called"])
+
+    # Whether it jumps: its doings beside jumping and not.
+    if reading.doings:
+        near = nearness_to(reading.doings, JUMPS)
+        if near is not None:
+            yes = max(float(r[0] - r[1]) for r in near)
+            ways.observe(["jumps"], lambda j, yes=yes: 1.0 if (j == "yes") == (yes > 0) else math.exp(-abs(yes) * 10),
+                         "whether a doing of the player's is a jump, read by meaning")
+    if reading.things:
+        n = len(reading.things)
+        on_the_way = [i for i, t in enumerate(reading.things) if t.on_the_way]
+        if on_the_way and not _where_by_entailment(ways, reading, on_the_way) and not weigh([f"is{i}" for i in on_the_way], [reading.things[i].phrase or reading.things[i].name for i in on_the_way], PLACES,
+                                    [f"whether {reading.things[i].name} is a thing met or where it happens" for i in on_the_way]):
+            return None
+        if not _roles_by_entailment(ways, reading) and not weigh([f"role{i}" for i in range(n)], [t.doing for t in reading.things], ROLES,
+                                                                   [f"what {t.name} is to the player, read by meaning" for t in reading.things]):
+            return None
+        said = [(i, t.moving) for i, t in enumerate(reading.things) if t.moving]
+        if said:
+            near = _above_nothing([m for _i, m in said], MOTIONS)
+            if near is None:
+                return None
+            motion_names = list(MOTIONS)
+            for (i, _m), (above, spread) in zip(said, near, strict=True):
+                # A motion said that lies no nearer any of the engine's than a sentence that means nothing of them is
+                # "something else", in its own words, which her ways are made for (core/making/her_ways.py).
+                top = max(0.0, max(above))
+                odds = {name: math.exp((a - top) / spread) for name, a in zip(motion_names, above, strict=True)}
+                odds["something else"] = math.exp((0.0 - top) / spread)
+                ways.observe([f"motion{i}"], lambda m, odds=odds: odds.get(m, min(odds.values())),
+                             f"how {reading.things[i].name} moves, read by meaning from what is said of it")
+    # The engine's own rules, exact: what they rule out cannot be built.
+    rules: list[tuple[Mapping[str, Sequence[Any]], str]] = [
+        ({"moves": tuple(sorted(set(MOVES) - _JUMPERS)), "jumps": ("yes",)}, "a player that walks about, steers or follows the pointer does not jump"),
+        ({"moves": ("runs and jumps", "flies onward"), "jumps": ("no",)}, "a player that runs and jumps, or flaps, jumps"),
+    ]
+    for i, thing in enumerate(reading.things):
+        rules += [
+            ({f"is{i}": ("a thing",), f"role{i}": ("harms",), "moves": ("runs onward",), "jumps": ("no",)},
+             f"{thing.name} that harm a runner on the ground can only be got past by a jump"),
+            ({f"is{i}": ("a thing",), f"role{i}": ("landing",), "jumps": ("no",)}, f"{thing.name} beaten by landing on them needs a player that jumps"),
+            ({f"is{i}": ("a thing",), f"role{i}": ("landing",), "moves": tuple(_ABOVE)}, f"{thing.name} landed on needs a game seen from the side"),
+            ({f"is{i}": ("a thing",), f"motion{i}": ("rolls", "walks"), "moves": tuple(_ABOVE)}, f"{thing.name} rolling or walking along needs ground seen from the side"),
+        ]
+    if played in FAMILIES:
+        rules.append(({"moves": tuple(m for m in MOVES if m not in FAMILIES[played])}, f"the game is played {played}"))
+    ways.exclude_products(rules)
+    return ways
+
+
+#: Whether a noun the player's going reaches is where the game happens, as a sentence that follows from what was asked
+#: where it is so; that it is a thing met there is what any of ``ROLE_SAID`` says of it.
+WHERE_SAID = "The game takes place in the {}."
+
+
+def _where_by_entailment(ways: Any, reading: Reading, which: Sequence[int]) -> bool:
+    """For each noun the player's going reaches, whether it is where the game happens or a thing met there, by her entailment
+    reader (``WHERE_SAID``). False where the reader cannot be had, and nothing is weighed."""
+    from core.epistemics.what_her_record_refutes import how_far_each_follows
+
+    names = ["a place", "a thing"]
+    weighed = []
+    for i in which:
+        thing = reading.things[i]
+        plural = thing.name if thing.name.lower().endswith("s") else thing.name + "s"
+        follows = how_far_each_follows(reading.asked, [WHERE_SAID.format((thing.phrase or thing.name).lower()),
+                                                       *(said.format(plural.lower()) for said in ROLE_SAID.values())])
+        if follows is None:
+            return False
+        # A thing met is something the player collects, keeps clear of, beats or shoots: as likely as the likeliest of those.
+        weighed.append((i, [max((1.0 + follows[0]) / 2.0, 1e-6), max((1.0 + max(follows[1:])) / 2.0, 1e-6)]))
+    for i, odds in weighed:
+        ways.observe([f"is{i}"], lambda v, odds=odds: odds[names.index(v)], f"whether {reading.things[i].name} is where it happens, read by entailment")
+    return True
+
+
+def _roles_by_entailment(ways: Any, reading: Reading) -> bool:
+    """What each thing is to the player, by how far what was asked bears out each sentence of ``ROLE_SAID`` about it, by
+    her entailment reader; each sentence's chance of following (from how far it follows, -1 to 1) is how likely it makes
+    what was asked. False where the reader cannot be had, and nothing is weighed."""
+    from core.epistemics.what_her_record_refutes import how_far_each_follows
+
+    names = list(ROLE_SAID)
+    weighed = []
+    for i, thing in enumerate(reading.things):
+        plural = thing.name if thing.name.lower().endswith("s") else thing.name + "s"
+        follows = how_far_each_follows(reading.asked, [said.format(plural.lower()) for said in ROLE_SAID.values()])
+        if follows is None:
+            return False
+        weighed.append((i, [max((1.0 + f) / 2.0, 1e-6) for f in follows]))
+    for i, odds in weighed:
+        ways.observe([f"role{i}"], lambda r, odds=odds: odds[names.index(r)], f"what {reading.things[i].name} is to the player, read by entailment from what was asked")
+    return True
+
+
+def ruled_out(ways: Any, values: Mapping[str, Any], why: str) -> None:
+    """What happened when a way was tried: it could not be, and why."""
+    ways.exclude_products([({name: (value,) for name, value in values.items()}, why)])
+
+
+def _likeliest(ways: Any) -> dict[str, Any] | None:
+    """The likeliest way left, unknown by unknown, the most settled first, each held to the ones chosen before."""
+    held_now = copy.deepcopy(ways)
+    chosen: dict[str, Any] = {}
+    left = list(held_now.unknowns)
+    while left:
+        try:
+            spreads = {name: held_now.spread(name) for name in left}
+        except (ValueError, ZeroDivisionError):
+            return None
+        if any(not spread for spread in spreads.values()):
+            return None
+        name = max(left, key=lambda n: max(spreads[n].values()))
+        value = max(spreads[name], key=spreads[name].get)
+        chosen[name] = value
+        held_now.observe([name], lambda v, value=value: 1.0 if v == value else 0.0, "chosen")
+        left.remove(name)
+    return chosen
+
+
+def course_of(reading: Reading, ways: Any) -> tuple[Any, dict[str, Any]] | None:
+    """The likeliest game left, as the world engine takes it (core/making/kits.py WorldGame), and the way it is; None where
+    no way is left, or nothing in it is met."""
+    from core.cognition.what_a_sentence_asks import nearness_to
+    from core.making.kits import AboveScenery, WorldGame, WorldLook, WorldPlayer, WorldThing
+
+    way = _likeliest(ways)
+    if way is None:
+        return None
+    moves, jumps = way["moves"], way["jumps"] == "yes"
+    above, one_screen = moves in _ABOVE, moves in _ONE_SCREEN
+    met = [(i, t) for i, t in enumerate(reading.things) if way[f"is{i}"] == "a thing"]
+    places = [t.phrase or t.name for i, t in enumerate(reading.things) if way[f"is{i}"] == "a place"]
+    where = places[0] if places else reading.going or reading.asked
+    look: dict[str, Any] = {}
+    for key, choices in (("scenery", SCENERY), ("floor", FLOORS), ("sky", SKIES)):
+        near = nearness_to([where], choices)
+        if near is not None:
+            look[key] = list(choices)[int(near[0].argmax())]
+    shoots = any(way[f"role{i}"] == "shot" for i, _t in met)
+    things = []
+    for i, thing in met:
+        role, motion = way[f"role{i}"], way[f"motion{i}"]
+        own = " ".join(thing.moving.split())[:60] if motion == "something else" else ""
+        # Where it comes from is the engine's for how the player moves and how the thing moves: what falls comes from above;
+        # what comes at the player comes from ahead; on one screen what is met comes in from above, to a flyer from ahead,
+        # and anywhere else it is placed in the world.
+        comes = ("from above" if motion == "falls" else "from ahead" if motion == "comes at the player" or moves == "flies onward"
+                 else "from above" if one_screen else "placed")
+        harms = role != "had"
+        things.append(WorldThing(name=thing.name[:40], picture=thing.picture[:40], worth=10 if role != "harms" else 0, harms=harms, comes=comes,
+                                 count=12 if not harms else 5, every=0.9 if not harms else 1.6, moves=motion if own or motion != "something else" else "",
+                                 moves_said=own,
+                                 beaten={"landing": "by landing on it", "shot": "by a shot"}.get(role, "never"),
+                                 at="air" if not harms and jumps and comes == "placed" and not above else "ground"))
+    if not things:
+        return None
+    game = WorldGame(
+        seen="from above" if above else "from the side",
+        world=WorldLook(length=0 if one_screen else 6000, ground="flat" if one_screen else "platforms" if moves == "runs and jumps" else "rolling",
+                        sky=look.get("sky", "day"), scenery=look.get("scenery", "hills"), floor=look.get("floor", "grass"),
+                        stands=AboveScenery(kind="tree" if look.get("floor") in {"grass", "dirt"} else "rock" if look.get("floor") in {"stone", "sand", "snow"} else "", many=0.1)),
+        player=WorldPlayer(picture=reading.player or "player", moves=moves, jump=(90 if moves == "flies onward" else 150) if jumps else 0, shoots=shoots),
+        things=things, lives=3 if any(t.harms for t in things) else 0, time=60 if one_screen or above else 0)
+    return game, way
+
+
+def said(reading: Reading, game: Any) -> str:
+    """What was read of what was asked, as she says it: who is played and how, and what each thing is."""
+    what = {"had": "to be had", "harms": "to keep clear of"}
+    parts = [f"{t.name} ({'beaten by landing on them' if t.beaten == 'by landing on it' else 'shot' if t.beaten == 'by a shot' else what['harms' if t.harms else 'had']})"
+             for t in game.things]
+    goes = {"left and right": "moves left and right", "any way": "moves any way", "follows the pointer": "follows the pointer"}
+    return (f"Read from what was asked: the {reading.player or 'player'} {goes.get(game.player.moves, game.player.moves)}, seen {game.seen}"
+            + (", with " + ", ".join(parts) if parts else "") + ".")

@@ -371,7 +371,8 @@ def world_controls(data: dict[str, Any]) -> list[dict[str, str]]:
 
 def _world_said(data: dict[str, Any]) -> str:
     p = data["player"]
-    return f"a player who {p['moves']}, seen {data['seen'][5:]}" + (", with " + ", ".join(
+    goes = {"left and right": "moves left and right", "any way": "moves any way"}
+    return f"a player who {goes.get(p['moves'], p['moves'])}, seen {data['seen']}" + (", with " + ", ".join(
         f"{t['name']} ({'harms' if t['harms'] else 'to be had'}, {t['comes']})" for t in data["things"]) if data["things"] else "")
 
 

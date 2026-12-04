@@ -352,23 +352,56 @@ class _Maker:
         return best
 
     async def _on_a_kit(self, design: Design, kit: Kit) -> Design:
-        """A program built on a kit (core/making/kits.py): her model says what it is made of, as data the kit takes and checks;
-        the system writes the program from that, and its state is what the kit makes of it in its page, with one of each thing it
-        keeps as an example. What a game's kit draws behind it is its own, so no backdrop is painted. Where nothing can be had of
-        what it is made of, or the kit cannot begin it, it is made as before."""
-        from core.making.kits import examples_of, what_it_begins_as
-
+        """A program built on a kit (core/making/kits.py): what it is made of is data the kit takes and checks, the system
+        writes the program from that, and its state is what the kit makes of it in its page. A game of figures and things is
+        read from what was asked by her own system (core/making/what_a_game_is_made_of.py), and her model fills in none of it;
+        for the other kits her model still says what it is made of, a gap left open. Where nothing can be had of what it is
+        made of, or the kit cannot begin it, it is made as before."""
         if self.browser is None:
             return design
+        if kit.name == "world":
+            return await self._on_the_world(design, kit)
         names = [p.name for p in design.pictures if p.kind != "icon"]
         course = await self.ask(f"{design.said()}\n\nIt is {kit.told}, and it is built on the {kit.name} kit, which holds how it moves, "
                                 "feels, looks and where things are placed so that they can be reached. Its pictures: "
                                 f"{', '.join(names) or 'none yet'}.\n\nWhat is it made of, as the {kit.name} kit takes it?", kit.shaped() if kit.shaped else kit.shape, 900)
         if not isinstance(course, kit.shape):
             return design
-        data = kit.taken(course)
-        if kit.name == "world":
-            data = await self._her_ways(data, design)
+        return await self._begun_on(design, kit, kit.taken(course))
+
+    async def _on_the_world(self, design: Design, kit: Kit) -> Design:
+        """A game of figures and things, read from what was asked and held at once (core/making/what_a_game_is_made_of.py):
+        the likeliest way left is built, and where the engine cannot begin it, that way is ruled out with why and the next
+        likeliest is built. Bryan, 1 December 2026: her model does not fill in what something is given."""
+        import asyncio
+
+        from core.making import what_a_game_is_made_of as made_of
+
+        reading = await asyncio.to_thread(made_of.read, self.asked)
+        ways = await asyncio.to_thread(made_of.held, reading, design.played) if reading is not None else None
+        if ways is None:
+            self.work.says("What was asked did not read as figures and things the world engine moves, so it is made as before.")
+            return design
+        for _try in range(made_of.TRIES):
+            got = await asyncio.to_thread(made_of.course_of, reading, ways)
+            if got is None:
+                break
+            game, way = got
+            data = await self._her_ways(kit.taken(game), design)
+            begun = await self._begun_on(design, kit, data)
+            if begun is not design:
+                self.work.says(made_of.said(reading, game))
+                return begun
+            made_of.ruled_out(ways, way, "the world engine could not begin it")
+        self.work.says("No game the world engine could begin was read from what was asked, so it is made as before.")
+        return design
+
+    async def _begun_on(self, design: Design, kit: Kit, data: dict[str, Any]) -> Design:
+        """The design built on a kit from what it is made of: its state as the kit begins it in its page, with one of each
+        thing it keeps as an example, the pictures of what is in it to be painted, and the kit's controls. What a game's kit
+        draws behind it is its own, so no backdrop is painted. The design as it was where the kit cannot begin it."""
+        from core.making.kits import examples_of, what_it_begins_as
+
         state = await what_it_begins_as(design.model_copy(update={"pieces": [kit.name], "state": {}}), assembled(kit.written(data)), self.browser)
         if not state:
             return design
