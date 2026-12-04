@@ -46,16 +46,27 @@ def test_work_design_wins_over_the_latest_different_request(catalogue):
 
 @pytest.mark.asyncio
 async def test_named_status_reads_her_project_without_resuming_any_work(catalogue, monkeypatch):
+    from core.brain.observable_registry import _matches_corpus
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+
     _, _, own, _ = catalogue
-    message = "Can you tell me about Little Virtual Computer?"
+    message = "What was Little Virtual Computer built to do, and how many of its checks are passing?"
     recorded = []
     monkeypatch.setattr(chat_carrying_out, "hold", lambda *_: None)
     monkeypatch.setattr(chat_carrying_out, "_recorded", lambda said, payload, **kwargs: recorded.append(payload))
-    with bind_shared_past_scope(SharedPastScope(SESSION, "local-owner", "owner")):
+    with (
+        bind_shared_past_scope(SharedPastScope(SESSION, "local-owner", "owner")),
+        bind_turn_evidence_custody(session_id=SESSION, turn_id="observed-work-status"),
+    ):
+        await chat_carrying_out.owner_work_awareness(message, session_id=SESSION)
+        assert _matches_corpus(message)
         assert await chat_carrying_out._take_up(
             Asked(message, "status", "act"), message, session_id=SESSION, attachments=[],
             his=True, on_admitted=lambda *_: pytest.fail("reading the work must not start it"),
         )
+        assert not _matches_corpus(message)
+        assert _matches_corpus("How does a physical computer interpret an instruction?")
+    assert _matches_corpus(message)
     assert recorded[0]["named_work"][0]["id"] == own.id
     assert own.stands == PARTLY
 

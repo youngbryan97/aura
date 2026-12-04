@@ -402,11 +402,14 @@ async def _read_count(prompt: str) -> str:
 # ── the local reference corpus ───────────────────────────────────────────────
 
 def _matches_corpus(prompt: str) -> bool:
+    from core.conversation.turn_evidence_custody import turn_work_status_answers
     from core.knowledge.corpus_grounding import (
         conversation_this_turn_continues,
         is_corpus_groundable,
     )
 
+    if turn_work_status_answers(prompt):
+        return False
     held = conversation_this_turn_continues()
     # With a conversation in hand, a turn that only refers back ("how many did he win?") can still be about
     # someone the corpus knows; the reading decides.

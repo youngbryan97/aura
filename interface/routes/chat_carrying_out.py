@@ -141,6 +141,10 @@ async def _take_up(
                 hold(dataclasses.replace(asked, request_id=request.id))
             _recorded(said, {"named_work": [item.evidence(details=True) for item in work.named[:4]],
                              "matched_records": len(work.named)}, request=request)
+            if request is not None:
+                from core.conversation.turn_evidence_custody import record_turn_work_status
+
+                record_turn_work_status(request.id, said)
             return True
     before = await _the_words_before(session_id, said)
     ledger.gave(session_id, said, attachments)

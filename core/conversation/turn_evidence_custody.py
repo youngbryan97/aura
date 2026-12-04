@@ -110,6 +110,7 @@ class TurnEvidenceCustody:
         self._runtime_notices: set[str] = set()
         self._grounding: list[str] = []
         self._work_subjects: tuple[str, ...] = ()
+        self._work_status_request: str = ""
         self._world_evidence: list[str] = []
         self._world_sources: list[dict[str, str]] = []
         self._transcript: tuple[tuple[str, str], ...] | None = None
@@ -563,6 +564,27 @@ def turn_work_subjects() -> tuple[str, ...]:
         return ()
     with custody._lock:
         return () if custody._closed else custody._work_subjects
+
+
+def record_turn_work_status(project_id: str, request: str) -> None:
+    """Record a completed status read tied to the turn's unique Work subject."""
+    custody = current_turn_evidence_custody()
+    if custody is not None and custody.admits_current_execution():
+        with custody._lock:
+            if not custody._closed and custody._work_subjects == (project_id,):
+                custody._work_status_request = " ".join(request.split())
+
+
+def turn_work_status_answers(request: str) -> bool:
+    """Read the status receipt only for the original request in this turn."""
+    custody = current_turn_evidence_custody()
+    if custody is None or not custody.admits_current_execution():
+        return False
+    with custody._lock:
+        return bool(
+            not custody._closed and custody._work_status_request
+            and custody._work_status_request == " ".join(request.split())
+        )
 
 
 def record_turn_world_evidence(evidence: Any) -> bool:
