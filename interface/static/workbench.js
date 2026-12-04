@@ -101,6 +101,7 @@
     const wide = !!(options && options.wide);
     let chosen = '', list = [], last = null, after = 0, files = new Map(), checks = [], design = null, source = null, program = null, kept = 0, stopped = false, pinned = true, group = null, timer = null, tab = wide ? 'preview' : 'session', target = '', shownN = 0, liveKey = '', raf = 0, part = '', asking = [], live = null, writing = '';
     const drafts = new Map();
+    let catalogueRequest = 0, catalogueRead = 0;
     root.classList.toggle('wb-wide', wide);
     root.innerHTML = `
       ${wide ? '<nav class="wb-rail" aria-label="Her works"><h2>Work</h2><div class="wb-works"></div></nav>' : ''}
@@ -174,6 +175,12 @@
       clearTimeout(timer); cancelAnimationFrame(raf); raf = 0; live = null; writing = ''; if (chosen) drafts.set(chosen, say.value);
       chosen = id; last = null; after = 0; files = new Map(); checks = []; design = null; program = null; kept = 0; group = null; target = ''; shownN = 0; liveKey = ''; part = ''; pinned = true; asking = [];
       log.innerHTML = ''; view.innerHTML = ''; say.value = drafts.get(id) || ''; named(id === OWN ? HERS : list.find((x) => x.id === id) || { id, title: '' }); $('.wb-status').textContent = ''; root.classList.toggle('wb-own', id === OWN);
+      if (!id) {
+        const state = $('.wb-state');
+        state.className = 'wb-state';
+        state.lastElementChild.textContent = '';
+        drawAgain();
+      }
       if (id === OWN) { if (source) { source.close(); source = null; } own(); return; }
       stream(); drawTabs(); drawView();
     }
@@ -280,6 +287,7 @@
     const TABS = () => [...(wide ? [] : [['session', 'Session']]), ['preview', 'Running'], ['code', 'Code'], ['checks', checks.length ? `Checks ${checks.filter((r) => r.ok).length}/${checks.length}` : 'Checks']];
     function drawTabs() { const bar = $('.wb-tabs'); if (!bar) return; bar.innerHTML = TABS().map(([k, t]) => `<button role="tab" aria-selected="${k === tab}" class="${k === tab ? 'on' : ''}" data-tab="${k}">${t}</button>`).join('') + (tab === 'preview' && kept ? `<button class="wb-quiet wb-reload" data-again title="Begin it again">${icon('again')}</button>` : ''); if (tab === 'checks') drawView(); }
     async function drawView() {
+      if (!chosen) return;
       if (!wide) { scroller.hidden = tab !== 'session'; view.hidden = tab === 'session'; if (tab === 'session') return; }
       const id = chosen;
       if (tab === 'preview') {
@@ -347,8 +355,11 @@
       if (rail.__h !== html) { rail.__h = html; rail.innerHTML = html; }
     }
     async function works() {
+      const request = ++catalogueRequest;
       try {
         const snapshot = await get('/api/work');
+        if (request <= catalogueRead || stopped) return;
+        catalogueRead = request;
         list = snapshot.works || [];
         const budget = snapshot.experiments;
         const storage = Number.isFinite(budget?.bytes) ? `${space(budget.bytes)} of ${space(budget.byte_limit)}` : 'storage usage unavailable';
@@ -363,7 +374,15 @@
       if (!visible()) { if (source) { source.close(); source = null; } return; }
       if (menu && !menu.hidden) drawMenu();
       if (chosen === OWN) own();
-      if (!list.length && chosen !== OWN) { railed(); named({ id: '', title: 'Work' }); if (!log.children.length) log.innerHTML = blank('made', 'Nothing made yet', 'Ask her to make something and it shows here as she does it: what she decides, the code as she writes it, what trying it shows, and the program running. You can speak to it while it goes.'); return; }
+      if (!list.length && chosen !== OWN) {
+        const missing = chosen;
+        choose('');
+        drafts.delete(missing);
+        railed();
+        named({ id: '', title: 'Work' });
+        if (!log.children.length) log.innerHTML = blank('made', 'Nothing made yet', 'Ask her to make something and it shows here as she does it: what she decides, the code as she writes it, what trying it shows, and the program running. You can speak to it while it goes.');
+        return;
+      }
       railed(); if (last) named(last);
       const going = list.find((w) => w.state === 'going');
       if (!chosen || (chosen !== OWN && !list.some((w) => w.id === chosen))) choose((going || list[0]).id);
@@ -397,7 +416,12 @@
           if (!response.ok) throw new Error(data.detail || 'The project could not be updated.');
           result.textContent = data.installed_copy_left ? 'Project deleted. Aura could not verify ownership of a separate installed copy.'
             : remove ? 'Project deleted.' : 'Experiment kept.';
-          if (remove && chosen === id) { if (source) source.close(); source = null; chosen = ''; last = null; log.replaceChildren(); drawStatus(); }
+          if (remove) {
+            catalogueRead = catalogueRequest;
+            list = list.filter((item) => item.id !== id);
+            if (chosen === id) choose('');
+            drafts.delete(id);
+          }
           await works();
         } catch (error) {
           result.textContent = error.message;

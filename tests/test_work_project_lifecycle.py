@@ -244,6 +244,25 @@ def test_slot_limit_and_storage_budget_are_admission_authority(ledger, monkeypat
 
 
 @pytest.mark.asyncio
+async def test_deleting_a_project_ends_an_open_work_stream(ledger):
+    from core.understanding.workbench import Work
+
+    project = _project(ledger)
+    root = projects.project_root(project)
+    project.made["page"] = str(_write(root))
+    current = Work(project.id, project.said, kind=project.effect)
+    current.state = "done"
+    stream = work._as_it_goes(current, 0)
+    try:
+        assert (await anext(stream)).startswith("event: seen")
+        await projects.remove(project, ledger)
+        with pytest.raises(StopAsyncIteration):
+            await anext(stream)
+    finally:
+        await stream.aclose()
+
+
+@pytest.mark.asyncio
 async def test_unavailable_disk_measurement_leaves_projects_visible_and_deletable(ledger, monkeypatch):
     monkeypatch.setattr(work, "request_access_profile", lambda _request: {"surface": "owner"})
     project = _project(ledger)

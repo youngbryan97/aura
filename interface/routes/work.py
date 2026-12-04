@@ -110,7 +110,11 @@ async def stream(work_id: str, after: int = 0, _: None = Depends(_require_intern
 
 async def _as_it_goes(work: Work, after: int) -> AsyncIterator[str]:
     sent, stood, said = "", "", 0.0
+    ledger = get_requests_of_her()
     while True:
+        project = ledger.get(work.id)
+        if project is not None and project.removed_at:
+            return
         seen = work.seen(after)
         now = seen["now"]
         writing = now.pop("writing", None)

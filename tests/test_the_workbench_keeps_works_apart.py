@@ -157,3 +157,41 @@ def test_in_a_narrow_panel_her_works_are_chosen_from_a_list_of_its_own_by_their_
     # What she changed in her own source is reached from here, and is no page nothing opens (tests/test_the_shipped_inventory_has_no_orphans.py).
     assert seen["changes"] == "/static/what_she_changed.html", seen
     assert seen["focus"] == "one" and seen["after"] == [True, ""] and seen["escaped"], seen
+
+
+def test_catalogue_removal_unloads_the_last_project_preview(tmp_path):
+    api = pytest.importorskip("playwright.async_api")
+    source = (_STATIC / "workbench.js").read_text(encoding="utf-8")
+    page_file = tmp_path / "removed.html"
+    page_file.write_text("""<!doctype html><div id="workbench"></div><script>
+const work = {id: 'old', title: 'A project', state: 'done', made: 'index.html', now: {}, happened: []};
+window.catalogue = [work];
+window.fetch = async () => ({ok: true, json: async () => ({works: window.catalogue})});
+window.EventSource = class {
+  addEventListener(kind, handle) {
+    if (kind === 'seen') setTimeout(() => handle({data: JSON.stringify(work)}), 0);
+  }
+  close() { window.streamClosed = true; }
+};
+</script><script>""" + source + """</script><script>
+window.it = mountWorkbench(document.getElementById('workbench'), {wide: true});
+</script>""", encoding="utf-8")
+
+    async def go():
+        async with api.async_playwright() as started:
+            try:
+                browser = await started.chromium.launch(headless=True)
+            except api.Error as exc:
+                pytest.skip(f"no browser: {exc}")
+            page = await browser.new_page()
+            await page.goto(page_file.as_uri())
+            await page.wait_for_function("document.querySelector('.wb-state').textContent === 'Done'")
+            await page.click("[data-tab=preview]")
+            await page.wait_for_selector("iframe[data-src^='/api/work/old/']", state="attached")
+            await page.evaluate("async () => { window.catalogue = []; await window.it.show(); }")
+            assert await page.locator("iframe").count() == 0
+            assert await page.locator(".wb-title").inner_text() == "Work"
+            assert await page.evaluate("window.streamClosed")
+            await browser.close()
+
+    asyncio.run(go())
