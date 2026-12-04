@@ -178,7 +178,7 @@ def admission_defects(user_message: str, reply_text: str) -> AdmissionCheck:
         return AdmissionCheck(False, tuple(defects))
     from core.conversation.runtime_notice import is_the_runtimes_notice
 
-    if is_the_runtimes_notice(text):
+    if is_the_runtimes_notice(reply_text):
         # The runtime's notice is not her admission; the person sees their own
         # message beside it, so it need not give their words back.
         return AdmissionCheck(True, ())

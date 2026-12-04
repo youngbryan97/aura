@@ -17,6 +17,7 @@ tool returned, goes in the notice under its own heading.
 
 from __future__ import annotations
 
+import hashlib
 from typing import Any
 
 #: The notice when nothing more specific is known.
@@ -26,9 +27,21 @@ NO_REPLY_FORMED = "No reply formed for this message. Send it again to retry."
 RUNTIME = "runtime"
 
 
+class RuntimeNotice(str):
+    """An out-of-band runtime utterance carried through a legacy text API."""
+
+    __slots__ = ()
+
+
+def _notice_digest(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8", errors="surrogatepass")).hexdigest()
+
+
 def notice_with_what_was_held(why: str, held: str = "") -> str:
     """The notice: why no reply formed, then whatever the runtime held for the message."""
 
+    if not held and is_the_runtimes_notice(why):
+        return str(why)
     said = " ".join(str(why or "").split()) or NO_REPLY_FORMED
     found = str(held or "").strip()
     if not found:
@@ -36,18 +49,16 @@ def notice_with_what_was_held(why: str, held: str = "") -> str:
     return f"{said}\n\nWhat the runtime held for it:\n{found}"
 
 
-def the_runtimes_notice(held: str = "") -> str:
-    """The notice for a path that returns her text, declared as the runtime's for every gate downstream."""
+def the_runtimes_notice(held: str = "") -> RuntimeNotice:
+    """Compose a runtime notice and bind it to the turn that produced it."""
+    from core.conversation.reply_provenance import ReplyProvenance, declare_provenance
+    from core.conversation.turn_evidence_custody import current_turn_evidence_custody
 
-    notice = notice_with_what_was_held(NO_REPLY_FORMED, held)
-    try:
-        from core.conversation.reply_provenance import ReplyProvenance, declare_provenance
-
-        declare_provenance(notice, ReplyProvenance.HONEST_FAILURE)
-    # not a failure: the notice is still recognised by its own words at the
-    # boundary; the declaration only spares the gates a second look.
-    except ImportError:
-        pass
+    notice = RuntimeNotice(notice_with_what_was_held(NO_REPLY_FORMED, held))
+    custody = current_turn_evidence_custody()
+    if custody is not None:
+        custody.record_runtime_notice(_notice_digest(notice))
+    declare_provenance(notice, ReplyProvenance.HONEST_FAILURE)
     return notice
 
 
@@ -63,13 +74,15 @@ def no_reply_fields(why: str, *, held: str = "") -> dict[str, str]:
 
 
 def is_the_runtimes_notice(text: Any) -> bool:
-    """Whether this text is the runtime's notice, wherever it travelled.
+    """Check typed identity or an exact notice already produced by this turn."""
+    if isinstance(text, RuntimeNotice):
+        return True
+    if not isinstance(text, str) or not text:
+        return False
+    from core.conversation.turn_evidence_custody import current_turn_evidence_custody
 
-    The last-resort composer returns its notice down a path built to carry
-    her replies; this is how the voice shaping and the delivery boundary know
-    the text is not hers to shape or to send as hers.
-    """
-    return str(text or "").strip().startswith(NO_REPLY_FORMED)
+    custody = current_turn_evidence_custody()
+    return custody is not None and custody.owns_runtime_notice(_notice_digest(text))
 
 
 def is_no_reply(payload: Any) -> bool:
@@ -85,6 +98,7 @@ def is_no_reply(payload: Any) -> bool:
 __all__ = [
     "NO_REPLY_FORMED",
     "RUNTIME",
+    "RuntimeNotice",
     "is_no_reply",
     "is_the_runtimes_notice",
     "no_reply_fields",

@@ -24,8 +24,10 @@ import pytest
 from core.conversation.runtime_notice import (
     NO_REPLY_FORMED,
     is_no_reply,
+    is_the_runtimes_notice,
     no_reply_fields,
     notice_with_what_was_held,
+    the_runtimes_notice,
 )
 
 #: A sentence in her first person, or a mood put in front of one.
@@ -266,29 +268,52 @@ def test_no_exit_of_the_chat_route_writes_the_old_sentences():
         assert "_mood_prefix" not in {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}, path
 
 
-def test_the_last_resort_leaves_the_boundary_as_a_notice():
-    """The last-resort composer returns down the path her replies take; the boundary moves it out of her reply."""
+@pytest.mark.asyncio
+async def test_the_last_resort_leaves_the_boundary_as_a_notice():
+    import asyncio
+
     from fastapi.responses import JSONResponse
 
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
     from interface.routes.chat_delivery import _no_empty_answer_leaves_this_boundary
 
-    said = notice_with_what_was_held(NO_REPLY_FORMED, "Source tree: core/mycelium.py:88")
-    out = json.loads(bytes(_no_empty_answer_leaves_this_boundary(
-        JSONResponse({"response": said, "status": "cognitive_engine", "response_confidence": "degraded"})
-    ).body).decode())
+    with bind_turn_evidence_custody(session_id="session", turn_id="current"):
+        # The HTTP boundary receives bytes, and the repair may have run in a child.
+        said = await asyncio.create_task(asyncio.to_thread(the_runtimes_notice, "A verified result"))
+        response = _no_empty_answer_leaves_this_boundary(JSONResponse(
+            {"response": said, "status": "cognitive_engine", "response_confidence": "degraded"},
+            headers={"X-Trace-Test": "retained"},
+        ))
+    out = json.loads(bytes(response.body).decode())
     assert out["response"] == ""
     assert out["notice"] == said
     assert out["said_by"] == "runtime"
     assert out["response_confidence"] == "failed"
+    assert response.headers["X-Trace-Test"] == "retained"
+    assert not is_the_runtimes_notice(str(said))
+
+
+def test_quoting_the_notice_does_not_turn_an_answer_into_a_runtime_failure():
+    from fastapi.responses import JSONResponse
+
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from interface.routes.chat_delivery import _no_empty_answer_leaves_this_boundary
+
+    with bind_turn_evidence_custody(session_id="session", turn_id="earlier"):
+        earlier_notice = str(the_runtimes_notice("A prior result"))
+    with bind_turn_evidence_custody(session_id="session", turn_id="current"):
+        for quoted in (earlier_notice, NO_REPLY_FORMED + " Here is what that label means."):
+            response = JSONResponse({"response": quoted, "status": "cognitive_engine"})
+            assert _no_empty_answer_leaves_this_boundary(response) is response
 
 
 def test_her_voice_shaping_leaves_the_runtimes_notice_alone():
     from interface.routes.chat_desktop_repair import _apply_aura_voice_shaping
     from interface.routes.chat_lane_bookkeeping import _apply_aura_voice_shaping_compat
 
-    said = notice_with_what_was_held(NO_REPLY_FORMED, "50,847,899")
-    assert _apply_aura_voice_shaping(said, "7919 times 6421?") == said
-    assert _apply_aura_voice_shaping_compat(said, "7919 times 6421?") == said
+    said = the_runtimes_notice("50,847,899")
+    assert _apply_aura_voice_shaping(said, "7919 times 6421?") is said
+    assert _apply_aura_voice_shaping_compat(said, "7919 times 6421?") is said
 
 
 def test_the_last_resort_is_the_notice():

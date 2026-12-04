@@ -678,12 +678,12 @@ def _build_aura_expression_frame(user_message: str) -> dict[str, Any]:
 
 
 def _apply_aura_voice_shaping(text: str, user_message: str = "") -> str:
-    shaped = str(text or "").strip()
-    if not shaped:
-        return shaped
     from core.conversation.runtime_notice import is_the_runtimes_notice
 
-    if is_the_runtimes_notice(shaped):  # the runtime's words are never put in her voice
+    if is_the_runtimes_notice(text):
+        return text
+    shaped = str(text or "").strip()
+    if not shaped:
         return shaped
 
     try:

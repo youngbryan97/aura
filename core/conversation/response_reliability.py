@@ -7137,7 +7137,9 @@ def _apply_reply_provenance(
     # it must not assert a finding it does not have, and it must show what it
     # understood so the person can see whether they were parsed at all.
     if str(provenance) == ReplyProvenance.HONEST_FAILURE.value:
-        check = admission_defects(str(user_message or ""), str(reply_text or ""))
+        check = admission_defects(
+            str(user_message or ""), reply_text if isinstance(reply_text, str) else str(reply_text or ""),
+        )
         kept.extend(defect for defect in check.defects if defect not in kept)
 
     if kept == reasons:
@@ -7152,6 +7154,10 @@ def _record_on_turn_ledger(
 
     No turn bound (background work, tools, tests) means no-op.
     """
+    from core.conversation.runtime_notice import is_the_runtimes_notice
+
+    if is_the_runtimes_notice(reply_text):
+        return
     text = str(reply_text or "").strip()
     if not text:
         return

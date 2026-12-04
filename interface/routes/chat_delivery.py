@@ -885,7 +885,7 @@ def _run_chat_delivery_commit_hooks(
 _A_STATUS_THAT_CLAIMS_AN_ANSWER = ("completed", "served", "cognitive_engine", "ok")
 
 
-def _no_empty_answer_leaves_this_boundary(response: Any) -> Any:
+def _no_empty_answer_leaves_this_boundary(response: Any, *, only_owned_notice: bool = False) -> Any:
     """Refuse to present an empty reply as a completed turn.
 
     Forty-one places in the chat route build a `"response"` field and there is
@@ -911,11 +911,13 @@ def _no_empty_answer_leaves_this_boundary(response: Any) -> Any:
             payload = json.loads(bytes(response.body).decode("utf-8"))
         except (AttributeError, TypeError, ValueError, UnicodeDecodeError):
             return response
-        return _report_an_empty_answer_as_one(response, payload)
+        return _report_an_empty_answer_as_one(response, payload, only_owned_notice=only_owned_notice)
     return response
 
 
-def _report_an_empty_answer_as_one(response: Any, payload: Any) -> Any:
+def _report_an_empty_answer_as_one(
+    response: Any, payload: Any, *, only_owned_notice: bool = False,
+) -> Any:
     """Rewrite the CLAIM of a turn whose answer is empty. Generates nothing."""
 
     if not isinstance(payload, dict) or "response" not in payload:
@@ -927,7 +929,13 @@ def _report_an_empty_answer_as_one(response: Any, payload: Any) -> Any:
         # The last resort's notice, carried here down the path her replies
         # take. It leaves as the runtime's notice, never as her reply.
         payload.update({"response": "", "notice": said, "said_by": RUNTIME, "response_confidence": "failed"})
-        return JSONResponse(payload, status_code=response.status_code)
+        rewritten = JSONResponse(payload, status_code=response.status_code, background=response.background)
+        rewritten.raw_headers.extend(
+            (name, value) for name, value in response.raw_headers if name not in {b"content-length", b"content-type"}
+        )
+        return rewritten
+    if only_owned_notice:
+        return response
     # A turn that already carries the runtime's notice reports itself.
     if str(payload.get("response") or "").strip() or str(payload.get("notice") or "").strip():
         return response

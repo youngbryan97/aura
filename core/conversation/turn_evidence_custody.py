@@ -103,6 +103,7 @@ class TurnEvidenceCustody:
         self._receipts: list[dict[str, Any]] = []
         self._capability_dispatches: dict[str, str] = {}
         self._solved_answers: dict[str, str] = {}
+        self._runtime_notices: set[str] = set()
         self._grounding: list[str] = []
         self._world_evidence: list[str] = []
         self._world_sources: list[dict[str, str]] = []
@@ -151,6 +152,15 @@ class TurnEvidenceCustody:
 
         with self._lock:
             return not self._closed and self._identity_matches()
+
+    def record_runtime_notice(self, digest: str) -> None:
+        with self._lock:
+            if not self._closed and self._identity_matches() and len(self._runtime_notices) < 64:
+                self._runtime_notices.add(digest)
+
+    def owns_runtime_notice(self, digest: str) -> bool:
+        with self._lock:
+            return not self._closed and self._identity_matches() and digest in self._runtime_notices
 
     def clear_receipts(self) -> bool:
         if not self.admits_current_execution():
@@ -468,6 +478,7 @@ class TurnEvidenceCustody:
         with self._lock:
             self._closed = True
             self._solved_answers.clear()
+            self._runtime_notices.clear()
 
 
 _ACTIVE_CUSTODY: contextvars.ContextVar[TurnEvidenceCustody | None] = contextvars.ContextVar(

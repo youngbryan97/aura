@@ -7045,6 +7045,7 @@ async def api_chat(
 
                 with reply_as_it_forms(), a_turn_is_live(f"typed:{exact_turn_id}"), in_a_turn():
                     _turn = await _api_chat_turn(body, request)
+                _turn = _chat_delivery._no_empty_answer_leaves_this_boundary(_turn, only_owned_notice=True)
                 _served = await _apply_recorded_answer(visible_user_message, _turn)
                 _mark_http_turn_served(_turn_outcome, _served)
                 read_ahead_of_the_next_turn(
@@ -11160,6 +11161,22 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
         )
         if _seam_early_response is not _SEAM_FELL_THROUGH:
             return _seam_early_response
+
+        from core.conversation.runtime_notice import is_the_runtimes_notice
+
+        if is_the_runtimes_notice(_final_reply):
+            return await _chat_no_reply.no_reply_response(
+                why=_final_reply,
+                status="runtime_notice",
+                user_message=_semantic_user_message,
+                pending_exchange_id=pending_exchange_id,
+                conversation_lane=lane_status,
+                live_turn_contract=_live_turn_contract(
+                    lane_status=lane_status, response_confidence="failed",
+                    status="runtime_notice", reply_source="runtime",
+                ),
+                status_code=503 if is_benchmark else 200,
+            )
 
         _resume_trace, response_data = _api_chat_turn_response_data(_affordance_results, _desktop_exec_state, _final_reply, _final_status, _live_turn_trace, final_live_turn_contract, lane_status, response_confidence)
         _retain_resume_after_delivery(_resume_trace)

@@ -1111,8 +1111,8 @@ def _apply_aura_voice_shaping_compat(text: str, user_message: str = "") -> str:
     """Call voice shaping while preserving older test monkeypatch signatures."""
     from core.conversation.runtime_notice import is_the_runtimes_notice
 
-    if is_the_runtimes_notice(text):  # the runtime's words are never put in her voice
-        return str(text).strip()
+    if is_the_runtimes_notice(text):
+        return text
     try:
         return _chat_desktop_repair._apply_aura_voice_shaping(text, user_message)
     except TypeError:
