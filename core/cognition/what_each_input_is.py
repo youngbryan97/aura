@@ -775,6 +775,24 @@ def _same_value(one: Any, other: Any) -> bool:
         return False
 
 
+def _extends_text_span(said: str, full: Held, part: Held) -> bool:
+    """Whether an opaque text field keeps the shorter reading verbatim."""
+    if (
+        full.sort != "words" or part.sort != "words"
+        or full.part != part.part or full.source != part.source
+        or full.utterance_digest != part.utterance_digest
+        or full.at is None or part.at is None or full.at == part.at
+    ):
+        return False
+    start, end = full.at
+    left, right = part.at
+    return (
+        0 <= start <= left < right <= end <= len(said)
+        and said[start:end] == full.value
+        and said[left:right] == part.value
+    )
+
+
 def _otherwise(
     worth: np.ndarray,
     apart: Collection[tuple[int, int]],
@@ -1064,8 +1082,10 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
                 if (other, column) in as_taken and one.asks == selected.asks and one.outside == selected.outside
                 and (not selected.reference or other == row)
                 and one.reference == selected.reference
-                and (_same_value(value, as_taken[other, column])
-                     or (one.part == selected.part and _share(one, selected)))
+                and (
+                    _same_value(value, as_taken[other, column])
+                    or (types[name] is None and type(value) is str and _extends_text_span(said, selected, one))
+                )
             ]
             if best - _otherwise(worth, apart, row, column, same, solve) < AHEAD:
                 why[name] = ambiguous[name] = "what she has could be put there in more than one way"

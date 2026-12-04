@@ -422,6 +422,21 @@ def test_overlapping_spans_can_compete_across_disjoint_slots() -> None:
     assert "more than one way" in got.open["what"]
 
 
+def test_overlapping_evidence_is_equivalent_only_when_its_bound_value_agrees() -> None:
+    class Allocation(BaseModel):
+        count: int = Field(..., description="size of the allocation")
+
+    first = Held("12", "number", "allocation size", "user", (1, 3))
+    other = Held("2", "number", "allocation size", "user", (2, 3))
+    near = _nearness({("allocation size", "size of the allocation"): 5.0})
+    distinct = what_each_input_is(Allocation, [first, other], near=near)
+    assert distinct.given == {}
+    assert "more than one way" in distinct.open["count"]
+
+    equivalent = what_each_input_is(Allocation, [first, replace(other, value="12")], near=near)
+    assert equivalent.given == {"count": 12}
+
+
 def test_joint_assignment_and_forced_alternative_match_exhaustive_results() -> None:
     import itertools
     import time
