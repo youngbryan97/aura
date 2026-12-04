@@ -144,15 +144,40 @@ def _an_answer(text: str) -> str:
     return " ".join(str(text).split())[:600]
 
 
+def _reliability_told(telling: dict[str, str]) -> float:
+    """How often the source of ``telling`` was taken to tell the true answer when it told it; for a telling kept
+    before that was kept, what a source no check has scored is taken to be (``reliability_of``)."""
+    try:
+        reliability = float(telling["reliability"])
+    except (KeyError, TypeError, ValueError):
+        return reliability_of({}, telling.get("where", ""))[0]
+    return reliability if 0.0 < reliability < 1.0 else reliability_of({}, telling.get("where", ""))[0]
+
+
+def _answers_weighed(q: OpenQuestion, proposed: list[tuple[str, str]]) -> WhatCouldStillBe:
+    """Every answer proposed for ``q`` (each with where it came from), weighed by every telling kept for ``q`` from the
+    first: an answer thought of after a telling is weighed by it as if it had been held then, so the order sources told
+    their answers in does not change what they come to, and each telling counts once."""
+    answers = list(dict.fromkeys([answer for answer, _ in proposed] + [t.get("answer", "") for t in q.told]))
+    held = WhatCouldStillBe.of({THE_ANSWER: answers})
+    held.proposed = [(THE_ANSWER, answer, came_from) for answer, came_from in proposed]
+    others = max(1, len(answers) - 1)
+    for telling in q.told:
+        told, reliability = telling.get("answer", ""), _reliability_told(telling)
+        held.observe((THE_ANSWER,), lambda a, told=told, r=reliability: r if a == told else (1.0 - r) / others,
+                     because=f"{telling.get('came_from') or telling.get('where') or 'a source'} told it")
+    return held
+
+
 def propose_answer(q: OpenQuestion, answer: str, came_from: str) -> WhatCouldStillBe:
-    """``answer`` held beside the answers already proposed for ``q``, with where it came from."""
+    """``answer`` held beside the answers already proposed for ``q``, with where it came from, and all of them weighed
+    again by every telling kept."""
     answer = _an_answer(answer)
-    held = _held(q)
-    if held is None:
-        held = WhatCouldStillBe.of({THE_ANSWER: [answer]})
-        held.proposed.append((THE_ANSWER, answer, came_from))
-    else:
-        held.could_also_be(THE_ANSWER, answer, came_from)
+    before = _held(q)
+    proposed = [(str(value), str(why)) for _name, value, why in before.proposed] if before is not None else []
+    if answer not in {value for value, _ in proposed}:
+        proposed.append((answer, came_from))
+    held = _answers_weighed(q, proposed)
     q.possible = held.as_record()
     return held
 
@@ -160,19 +185,16 @@ def propose_answer(q: OpenQuestion, answer: str, came_from: str) -> WhatCouldSti
 def told_answer(q: OpenQuestion, answer: str, came_from: str, reliability: float, *, where: str = "",
                 address: str = "", digest: str = "") -> bool:
     """A source told ``answer``: it is proposed, and weighed as a source that tells the true answer ``reliability`` of
-    the time does, the rest of the time telling one of the other answers proposed. A telling already weighed for this
-    question (the same material, or the same address, or the same words from the same kind of source) is not weighed
-    again. Whether it was weighed."""
+    the time does, the rest of the time telling one of the other answers proposed, the ones proposed after it included.
+    A telling already weighed for this question (the same material, or the same address, or the same words from the
+    same kind of source) is not weighed again. Whether it was weighed."""
     answer = _an_answer(answer)
     key = digest or address or f"{where}:{answer}"
     if any(t.get("key") == key for t in q.told):
         return False
-    q.told.append({"key": key, "where": where, "address": address, "answer": answer})
-    held = propose_answer(q, answer, came_from)
-    others = max(1, len(held.could_be(THE_ANSWER)) - 1)
-    held.observe((THE_ANSWER,), lambda a: reliability if a == answer else (1.0 - reliability) / others,
-                 because=f"{came_from} told it")
-    q.possible = held.as_record()
+    q.told.append({"key": key, "where": where, "address": address, "answer": answer, "came_from": came_from,
+                   "reliability": repr(float(reliability))})
+    propose_answer(q, answer, came_from)
     return True
 
 

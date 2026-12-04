@@ -96,3 +96,19 @@ def test_a_check_scores_each_source_that_told_an_answer_and_its_weight_is_measur
     assert engine._reliability == {"web": [1, 1], "library": [0, 1]}
     assert reliability_of(engine._reliability, "web") == (2 / 3, 1) and reliability_of(engine._reliability, "library") == (1 / 3, 1)
     assert calibrated(q, engine._reliability)
+
+
+def test_the_order_sources_told_their_answers_in_does_not_change_what_they_come_to() -> None:
+    """Advice of 3 December 2026: a value proposed later must be weighed as the rest were. Proposed at the weight of
+    the least likely, the answer told second came out four to one over one told as often by as good a source."""
+    one, other = _asked(), _asked()
+    told_answer(one, "Dubai", "the web (a.example)", 0.8, where="web", address="a.example")
+    told_answer(one, "Shanghai", "her library (doc 7)", 0.8, where="library", address="doc 7")
+    told_answer(other, "Shanghai", "her library (doc 7)", 0.8, where="library", address="doc 7")
+    told_answer(other, "Dubai", "the web (a.example)", 0.8, where="web", address="a.example")
+    for q in (one, other):
+        assert dict(possible_answers(q)) == pytest.approx({"Dubai": 0.5, "Shanghai": 0.5})
+    # Told again by another page, it leads, and every answer held was weighed by every telling.
+    told_answer(one, "Dubai", "the web (b.example)", 0.8, where="web", address="b.example")
+    held = _held(one)
+    assert held.exact() and possible_answers(one)[0][0] == "Dubai"

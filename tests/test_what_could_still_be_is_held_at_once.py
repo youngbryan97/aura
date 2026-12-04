@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import itertools
 import math
+import random
 
 import pytest
 
@@ -83,15 +84,98 @@ def test_past_the_most_blocks_held_the_least_likely_are_set_aside_and_not_ruled_
     assert held.written() <= 3 and not held.exact()
     # Nothing was ruled out: every value is still something x could be, and none is settled.
     assert not held.ruled_out and held.could_be("x") == set(range(8))
-    assert 0.0 < held.set_aside_share < 1.0
+    assert 0.0 < held.off_by_at_most() < 1.0
+    back = WhatCouldStillBe.from_record(held.as_record())
+    assert back.aside == held.aside and back.off_by_at_most() == held.off_by_at_most() and not back.exact()
     one = WhatCouldStillBe.of({"x": range(3)}, most_blocks=1)
     one.observe(("x",), lambda x: 5.0 if x == 0 else 1.0, because="zero is likelier")
     assert one.tracked("x") == {0} and one.settled("x") is None
+    # What happens still reaches what was set aside: shown to be zero, the rest are ruled out, and why is kept.
     one.observe(("x",), lambda x: 1.0 if x == 0 else 0.0, because="shown to be zero")
-    # What was set aside was never weighed again, so even this does not settle it: only a way ruled out is gone.
-    assert one.settled("x") is None and one.why_not("x", 1) == []
-    back = WhatCouldStillBe.from_record(one.as_record())
-    assert back.set_aside == one.set_aside and back.set_aside_share == one.set_aside_share and not back.exact()
+    assert one.settled("x") == 0 and one.why_not("x", 1) == ["shown to be zero"] and one.exact()
+
+
+def test_what_happens_after_ways_are_set_aside_can_make_them_likely_and_the_shares_say_so() -> None:
+    """Advice of 3 December 2026: the weight set aside when it was set aside bounds nothing, since what happens later
+    can make those ways overwhelmingly likely."""
+    held = WhatCouldStillBe.of({"x": range(4)}, most_blocks=1)
+    held.observe(("x",), lambda x: 10.0 if x == 0 else 1.0, because="zero is likelier")
+    held.observe(("x",), lambda x: 1.0, because="nothing told apart")
+    assert held.tracked("x") == {0} and math.isclose(held.off_by_at_most(), 3 / 13)
+    # Read back, what happened before cannot be weighed again over what was set aside.
+    read_back = WhatCouldStillBe.from_record(held.as_record())
+    for h in (held, read_back):
+        h.observe(("x",), lambda x: 1000.0 if x == 3 else 1.0, because="three is far likelier")
+    # Still held, the ways set aside are weighed again and the likeliest kept: the share is right within the bound.
+    assert held.most_likely("x") == 3 and abs(held.chance("x", 3) - 1000 / 1012) <= held.off_by_at_most() + 1e-12
+    # Read back, it still names nought, and says that what it names may be wrong by nearly everything.
+    assert read_back.most_likely("x") == 0 and read_back.off_by_at_most() > 0.99
+
+
+def test_shares_given_with_ways_set_aside_are_within_the_bound_given_of_those_given_with_none() -> None:
+    rng = random.Random(4)
+    values = range(5)
+    for _trial in range(30):
+        exact = WhatCouldStillBe.of({"x": values, "y": values})
+        live = WhatCouldStillBe.of({"x": values, "y": values}, most_blocks=3)
+        read_back = None
+        for step in range(5):
+            table = {(x, y): rng.choice([0.0, 0.05, 0.2, 1.0, 5.0]) for x in values for y in values}
+            for h in (exact, live, read_back):
+                if h is not None:
+                    h.observe(("x", "y"), lambda x, y, t=table: t[(x, y)], because=f"step {step}")
+            if step == 1:
+                read_back = WhatCouldStillBe.from_record(live.as_record())
+            if not exact.blocks:
+                break
+            for h in (live, read_back):
+                if h is None:
+                    continue
+                bound = h.off_by_at_most()
+                for name in ("x", "y"):
+                    truth, given = exact.spread(name), h.spread(name)
+                    assert all(abs(truth.get(v, 0.0) - given.get(v, 0.0)) <= bound + 1e-9 for v in values)
+                    # Nothing that could still be is called impossible.
+                    assert exact.could_be(name) <= h.could_be(name)
+
+
+def test_what_was_ruled_out_is_kept_as_the_values_that_could_not_be_together() -> None:
+    """Advice of 3 December 2026: kept one unknown at a time, "no two alike" read as if every way had been ruled out."""
+    kinds = ("walks", "jumps", "flies")
+    held = WhatCouldStillBe.of({thing: kinds for thing in "abc"})
+    held.observe(tuple("abc"), lambda *k: 1.0 if len(set(k)) == 3 else 0.0, because="no two alike")
+    back = WhatCouldStillBe.from_record(held.as_record())
+    for way in itertools.product(kinds, repeat=3):
+        for h in (held, back):
+            assert (h.why_not_these(dict(zip("abc", way, strict=True))) == ["no two alike"]) == (len(set(way)) < 3)
+
+
+def test_a_value_thought_of_later_never_brings_back_what_was_ruled_out() -> None:
+    """Advice of 3 December 2026: a value thought of later, put together from what each unknown could be alone, can
+    bring back ways already ruled out."""
+    for read_back in (False, True):
+        held = WhatCouldStillBe.of({"x": (0, 1), "y": (0, 1), "z": (0, 1)})
+        held.observe(("x", "y"), lambda x, y: 0.0 if x == y == 0 else 1.0, because="x and y are not both nought")
+        if read_back:
+            held = WhatCouldStillBe.from_record(held.as_record())
+        held.could_also_be("z", 5, because="thought of later")
+        assert held.chance_of({"x": 0, "y": 0, "z": 5}) == 0.0
+        assert held.why_not_these({"x": 0, "y": 0, "z": 5}) == ["x and y are not both nought"]
+        assert held.chance_of({"x": 0, "y": 1, "z": 5}) > 0.0
+
+
+def test_a_value_thought_of_later_is_weighed_by_what_came_before_as_if_held_from_the_start() -> None:
+    likes = [lambda w: {"a": 0.2, "b": 0.3}.get(w, 0.5), lambda w: {"a": 0.1}.get(w, 0.6)]
+    start, later = WhatCouldStillBe.of({"who": "abc"}), WhatCouldStillBe.of({"who": "ab"})
+    for like in likes:
+        start.observe(("who",), like)
+        later.observe(("who",), like)
+    read_back = WhatCouldStillBe.from_record(later.as_record())
+    later.could_also_be("who", "c", because="thought of later")
+    assert all(math.isclose(later.chance("who", w), start.chance("who", w)) for w in "abc") and later.exact()
+    # Read back, what came before is not held: it is held beside the rest, and said not to have been weighed by it.
+    read_back.could_also_be("who", "c", because="thought of later")
+    assert read_back.unweighed == [("who", "c", 2)] and read_back.off_by_at_most() == 1.0 and not read_back.exact()
 
 
 def test_an_answer_thought_of_later_is_held_beside_the_rest_and_all_of_it_is_kept_between_runs() -> None:

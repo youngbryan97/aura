@@ -14,15 +14,28 @@ each unknown one of a set of values: at the start one block stands for them all.
 
 What happens is told as an observation: which unknowns it bears on, and how likely it would have been for each value
 they could have. A block is split only where an observation tells its ways apart, and only along the unknowns it bears
-on. A way under which what happened could not have happened dies, and is kept only as a record of what ruled it out and
-why, so that what was ruled out can be shown. What is left is weighed by how well each way foretold what happened (Bayes'
-rule, a way at a time). Every question asked of it, how likely a value is, what is settled, how many ways are left, is
-answered over all the ways each block stands for at once.
+on. A way under which what happened could not have happened dies. What ruled it out is kept as the exact sets of values
+together that could not have been, so that "these two alike" is never kept as "anything of these", with the observation
+and why. What is left is weighed by how well each way foretold what happened (Bayes' rule, a way at a time). Every
+question asked of it, how likely a value is, what is settled, how many ways are left, is answered over all the ways each
+block stands for at once.
 
-Where more blocks are held than a caller allows, the least likely are set aside. That is approximation, not
-elimination: what they stood for is inconvenient to keep track of, not shown impossible. So a value they held is still
-something an unknown could be, and nothing is settled while one could; and how much of the weight was set aside is
-kept, as how far the shares it gives may be off. Only what happened rules a way out.
+Where more blocks are held than a caller allows, the least likely are set aside. That is approximation, not elimination:
+what they stood for is inconvenient to keep track of, not shown impossible. A block set aside is kept whole and is no
+longer split, but each later observation still raises or lowers the most weight any way in it could have, and still
+rules out ways in it that could not have been. So a value it holds is still something an unknown could be, nothing is
+settled while one could, and how far the shares given may be off is the most weight the ways set aside could hold now,
+which grows when what happens favours them. While what happened since is still held, one that could now outweigh a block
+kept is taken back and weighed exactly.
+
+A value thought of after things happened, such as an answer proposed later, is weighed by everything that happened as
+if it had been held from the start, where what happened is still held. Where it is not (after the record was read back)
+its ways are every way with it that nothing ruled out, never one put together from what each unknown could be alone, and
+it is marked as not weighed by what came before.
+
+Advice of 3 December 2026, through Bryan: keep elimination apart from approximation; the weight set aside is no bound
+once later observations can favour it; ruled-out sets must keep how values went together; a value proposed later must
+not bring back what was ruled out.
 
 Nothing here knows what the unknowns are about.
 """
@@ -34,7 +47,7 @@ from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-__all__ = ["Block", "RuledOut", "WhatCouldStillBe"]
+__all__ = ["Aside", "Block", "RuledOut", "WhatCouldStillBe"]
 
 
 @dataclass
@@ -49,9 +62,28 @@ class Block:
         return math.prod(len(v) for v in self.values.values())
 
 
+@dataclass
+class Aside:
+    """Ways set aside to keep within the most blocks held: not shown impossible, no longer split or weighed exactly.
+    ``values`` holds every way it stands for that is not ruled out, and may hold some that are; ``upper`` is the log of
+    a weight no way in it can now exceed. ``weight`` and ``since`` are its exact weight when it was set aside and the
+    observation it was set aside after, from which it can be weighed again exactly (``again``) while what happened
+    since is still held. One merged from several cannot."""
+
+    values: dict[str, frozenset]
+    upper: float
+    weight: float
+    since: int
+    again: bool = True
+
+    def ways(self) -> int:
+        return math.prod(len(v) for v in self.values.values())
+
+
 @dataclass(frozen=True)
 class RuledOut:
-    """Ways that died: the values of the unknowns an observation bore on, which observation, and why."""
+    """Ways that died: values of the unknowns an observation bore on that could not have been together (every way
+    giving each of them one of its values, whatever the other unknowns are), which observation, and why."""
 
     values: tuple[tuple[str, tuple], ...]
     observation: int
@@ -66,16 +98,20 @@ class WhatCouldStillBe:
     blocks: list[Block] = field(default_factory=list)
     ruled_out: list[RuledOut] = field(default_factory=list)
     observed: int = 0
-    #: The most blocks held; past it the least likely give way, and are recorded as having done so. None holds all.
+    #: The most blocks weighed, and the most set aside; past it the least likely are set aside. None holds all.
     most_blocks: int | None = None
     #: Values thought of after the start, each with the unknown it is a value of and where it came from.
     proposed: list[tuple[str, Any, str]] = field(default_factory=list)
-    #: Values held only by blocks set aside to keep within ``most_blocks``: not shown impossible, no longer weighed.
-    set_aside: dict[str, set] = field(default_factory=dict)
-    #: The share of all the weight held that was set aside, over every time it was: how far the shares may be off.
-    set_aside_share: float = 0.0
-    #: Each time blocks were set aside: at which observation, how many, the share of the weight, and why.
-    set_aside_when: list[tuple[int, int, float, str]] = field(default_factory=list)
+    #: Ways set aside for room: could still be, not weighed exactly.
+    aside: list[Aside] = field(default_factory=list)
+    #: Values thought of after what happened was no longer held: the unknown, the value, and how many observations
+    #: before it never weighed it.
+    unweighed: list[tuple[str, Any, int]] = field(default_factory=list)
+    #: What happened, each observation's reads, likelihood and why, from observation ``_heard_from`` + 1 on. Not kept
+    #: in the record: a likelihood is a function.
+    _heard: list[tuple[tuple[str, ...], Callable[..., float], str]] = field(default_factory=list, repr=False,
+                                                                             compare=False)
+    _heard_from: int = field(default=0, repr=False, compare=False)
 
     @classmethod
     def of(cls, unknowns: Mapping[str, Iterable[Hashable]], *, most_blocks: int | None = None) -> WhatCouldStillBe:
@@ -83,6 +119,8 @@ class WhatCouldStillBe:
         held = {str(name): tuple(dict.fromkeys(values)) for name, values in unknowns.items()}
         if any(not values for values in held.values()):
             raise ValueError("an unknown with no value it could take leaves no way at all")
+        if most_blocks is not None and most_blocks < 1:
+            raise ValueError("at least one block is held")
         return cls(unknowns=held, blocks=[Block({name: frozenset(v) for name, v in held.items()})],
                    most_blocks=most_blocks)
 
@@ -91,108 +129,147 @@ class WhatCouldStillBe:
     def observe(self, reads: Sequence[str], likelihood: Callable[..., float], because: str = "") -> int:
         """What happened, told by how likely it would have been for each set of values of the unknowns it bears on
         (``likelihood(*values)``, in the order of ``reads``): ways under which it could not have happened die, the
-        rest are weighed by it. How many ways died."""
+        rest are weighed by it. ``likelihood`` may be asked again of values thought of later, so it answers the same
+        way later. How many of the ways weighed died."""
+        reads = tuple(reads)
         unknown = [r for r in reads if r not in self.unknowns]
         if unknown:
             raise KeyError(f"not unknowns here: {unknown}")
         self.observed += 1
-        died = 0
-        kept: list[Block] = []
-        for block in self.blocks:
-            asked: dict[float, list[tuple]] = {}
-            for combo in itertools.product(*(sorted(block.values[r], key=repr) for r in reads)):
-                asked.setdefault(max(0.0, float(likelihood(*combo))), []).append(combo)
-            other = block.ways() // math.prod(len(block.values[r]) for r in reads) if reads else block.ways()
-            for chance, combos in asked.items():
-                if chance <= 0.0:
-                    died += len(combos) * other
-                    self.ruled_out.append(RuledOut(tuple((r, tuple(sorted({c[i] for c in combos}, key=repr)))
-                                                         for i, r in enumerate(reads)), self.observed, because))
-                    continue
-                for part in _as_blocks(combos, len(reads)):
-                    values = dict(block.values)
-                    values.update({r: part[i] for i, r in enumerate(reads)})
-                    kept.append(Block(values, block.weight + math.log(chance)))
-        self.blocks = kept
-        self._within_bounds(because)
+        self._heard.append((reads, likelihood, because))
+        dead: set[tuple] = set()
+        self.blocks, died = _weighed(self.blocks, reads, likelihood, dead)
+        self.aside = [a for a in (_bounded(a, reads, likelihood, dead) for a in self.aside) if a is not None]
+        self._rule_out(reads, dead, self.observed, because)
+        self.unweighed = [u for u in self.unweighed if u[1] in self.could_be(u[0])]
+        self._weigh_again()
+        self._within_bounds()
         return died
 
-    def _within_bounds(self, because: str) -> None:
-        """Past ``most_blocks``, the least likely blocks are set aside: kept as values an unknown could still be,
-        with the share of the weight they held, and no longer weighed."""
-        if self.most_blocks is None or len(self.blocks) <= self.most_blocks:
-            return
-        self.blocks.sort(key=lambda b: b.weight + math.log(b.ways()), reverse=True)
-        top = self.blocks[0].weight
-        mass = [math.exp(b.weight - top) * b.ways() for b in self.blocks]
-        dropped = self.blocks[self.most_blocks:]
-        share = sum(mass[self.most_blocks:]) / sum(mass)
-        for block in dropped:
-            for name, values in block.values.items():
-                self.set_aside.setdefault(name, set()).update(values)
-        self.set_aside_share = 1.0 - (1.0 - self.set_aside_share) * (1.0 - share)
-        self.set_aside_when.append((self.observed, len(dropped), share, because))
-        del self.blocks[self.most_blocks:]
-
     def could_also_be(self, name: str, value: Hashable, because: str = "") -> None:
-        """A value ``name`` could take that was not thought of before, such as an answer proposed later: held beside
-        the rest as likely as the least likely of them, so that what happened before neither favours nor sinks it, and
-        weighed by what happens from now on."""
+        """A value ``name`` could take that was not thought of before, such as an answer proposed later. While what
+        happened is still held, its ways are weighed by all of it as if held from the start. Otherwise they are every
+        way with it that nothing ruled out, as likely as the least likely held, and it is marked as not weighed by
+        what came before."""
         if name not in self.unknowns:
             raise KeyError(f"not an unknown here: {name}")
         if value in self.unknowns[name]:
             return
         self.unknowns[name] = (*self.unknowns[name], value)
-        floor = min((b.weight for b in self.blocks), default=0.0)
-        # Beside what the other unknowns are still weighed as, not what was ruled out of them.
-        others = {n: frozenset(self.tracked(n)) if self.blocks else frozenset(v)
-                  for n, v in self.unknowns.items() if n != name}
-        self.blocks.append(Block({**others, name: frozenset([value])}, floor))
         self.proposed.append((name, value, because))
+        start = {n: frozenset(v) for n, v in self.unknowns.items()}
+        start[name] = frozenset([value])
+        if self._heard_from == 0:
+            self.blocks.extend(self._replayed([Block(start)], 0))
+        else:
+            pieces = [start]
+            for ruled in self.ruled_out:
+                box = dict(ruled.values)
+                pieces = [p for piece in pieces for p in _without(piece, box)]
+            floor = min((b.weight for b in self.blocks), default=0.0)
+            self.blocks.extend(Block(p, floor) for p in pieces)
+            if pieces and self.observed:
+                self.unweighed.append((name, value, self.observed))
+        self._within_bounds()
+
+    def _rule_out(self, reads: tuple[str, ...], dead: set[tuple], observation: int, because: str) -> None:
+        """The sets of values that could not have been together, kept as exactly those, once each."""
+        if not dead:
+            return
+        known = {r for r in self.ruled_out if r.observation == observation}
+        for part in _as_blocks(sorted(dead, key=repr), len(reads)):
+            ruled = RuledOut(tuple((r, tuple(sorted(part[i], key=repr))) for i, r in enumerate(reads)),
+                             observation, because)
+            if ruled not in known:
+                self.ruled_out.append(ruled)
+
+    def _replayed(self, blocks: list[Block], since: int) -> list[Block]:
+        """``blocks``, as they stood after observation ``since``, weighed by every observation after it."""
+        for number in range(since + 1, self.observed + 1):
+            reads, likelihood, because = self._heard[number - self._heard_from - 1]
+            dead: set[tuple] = set()
+            blocks, _died = _weighed(blocks, reads, likelihood, dead)
+            self._rule_out(reads, dead, number, because)
+        return blocks
+
+    def _weigh_again(self) -> None:
+        """Ways set aside that could now outweigh a block kept are weighed again exactly, where what happened since
+        they were set aside is still held."""
+        if not self.aside:
+            return
+        floor = min((b.weight + math.log(b.ways()) for b in self.blocks), default=-math.inf)
+        back = [a for a in self.aside
+                if a.again and a.since >= self._heard_from and a.upper + math.log(a.ways()) > floor]
+        if not back:
+            return
+        taken = {id(a) for a in back}
+        self.aside = [a for a in self.aside if id(a) not in taken]
+        for a in back:
+            self.blocks.extend(self._replayed([Block(dict(a.values), a.weight)], a.since))
+
+    def _within_bounds(self) -> None:
+        """Past ``most_blocks``, the least likely blocks are set aside; past it again, the least likely set aside are
+        merged into one, whose ways are those of every one merged and more, at the most weight any could have."""
+        if self.most_blocks is None:
+            return
+        if len(self.blocks) > self.most_blocks:
+            self.blocks.sort(key=lambda b: b.weight + math.log(b.ways()), reverse=True)
+            self.aside.extend(Aside(b.values, b.weight, b.weight, self.observed) for b in self.blocks[self.most_blocks:])
+            del self.blocks[self.most_blocks:]
+        if len(self.aside) > self.most_blocks:
+            self.aside.sort(key=lambda a: a.upper + math.log(a.ways()), reverse=True)
+            rest = self.aside[self.most_blocks - 1:]
+            upper = max(a.upper for a in rest)
+            merged = Aside({n: frozenset().union(*(a.values[n] for a in rest)) for n in self.unknowns}, upper, upper,
+                           self.observed, again=False)
+            self.aside[self.most_blocks - 1:] = [merged]
 
     # ── kept ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
     def as_record(self) -> dict[str, Any]:
-        """What is held, as plain data, for values that are text or numbers."""
+        """What is held, as plain data, for values that are text or numbers. What happened is not kept: a value
+        thought of after the record is read back is marked as not weighed by it."""
         return {"unknowns": {n: list(v) for n, v in self.unknowns.items()},
-                "blocks": [{"values": {n: sorted(v, key=repr) for n, v in b.values.items()}, "weight": b.weight}
-                           for b in self.blocks],
+                "blocks": [{"values": _plain(b.values), "weight": b.weight} for b in self.blocks],
                 "ruled_out": [{"values": [[n, list(vs)] for n, vs in r.values], "observation": r.observation,
                                "because": r.because} for r in self.ruled_out],
                 "observed": self.observed, "most_blocks": self.most_blocks,
                 "proposed": [[n, v, why] for n, v, why in self.proposed],
-                "set_aside": {n: sorted(v, key=repr) for n, v in self.set_aside.items()},
-                "set_aside_share": self.set_aside_share,
-                "set_aside_when": [list(row) for row in self.set_aside_when]}
+                "aside": [{"values": _plain(a.values), "upper": a.upper, "weight": a.weight, "since": a.since,
+                           "again": a.again} for a in self.aside],
+                "unweighed": [[n, v, missed] for n, v, missed in self.unweighed]}
 
     @classmethod
     def from_record(cls, held: Mapping[str, Any]) -> WhatCouldStillBe:
+        observed = int(held.get("observed", 0))
+        # Records before 4 December 2026 kept set-aside values with no weight ("set_aside"); the one caller that keeps
+        # these records (core/epistemics/inquiry_engine.py) sets no most_blocks, so nothing was ever set aside in one.
         return cls(unknowns={str(n): tuple(v) for n, v in dict(held.get("unknowns") or {}).items()},
-                   blocks=[Block({str(n): frozenset(v) for n, v in dict(b["values"]).items()}, float(b["weight"]))
-                           for b in held.get("blocks") or []],
+                   blocks=[Block(_sets(b["values"]), float(b["weight"])) for b in held.get("blocks") or []],
                    ruled_out=[RuledOut(tuple((str(n), tuple(vs)) for n, vs in r.get("values") or []),
                                        int(r.get("observation", 0)), str(r.get("because", "")))
                               for r in held.get("ruled_out") or []],
-                   observed=int(held.get("observed", 0)), most_blocks=held.get("most_blocks"),
+                   observed=observed, most_blocks=held.get("most_blocks"),
                    proposed=[(str(n), v, str(why)) for n, v, why in held.get("proposed") or []],
-                   set_aside={str(n): set(v) for n, v in dict(held.get("set_aside") or {}).items()},
-                   set_aside_share=float(held.get("set_aside_share", 0.0)),
-                   set_aside_when=[(int(o), int(n), float(sh), str(why))
-                                   for o, n, sh, why in held.get("set_aside_when") or []])
+                   aside=[Aside(_sets(a["values"]), float(a["upper"]), float(a["weight"]), int(a["since"]),
+                                bool(a.get("again", False))) for a in held.get("aside") or []],
+                   unweighed=[(str(n), v, int(missed)) for n, v, missed in held.get("unweighed") or []],
+                   _heard_from=observed)
 
     # ── what is asked of it ─────────────────────────────────────────────────────────────────────────────────────────
 
     def ways(self) -> int:
-        """How many ways the unknowns could still be, counted without writing them out."""
+        """How many ways are still weighed, counted without writing them out. Where some were set aside (``exact()``
+        is False), more could still be."""
         return sum(b.ways() for b in self.blocks)
 
     def written(self) -> int:
-        """How many blocks stand for them."""
+        """How many blocks stand for the ways weighed."""
         return len(self.blocks)
 
     def spread(self, name: str) -> dict[Any, float]:
-        """How likely each value of ``name`` is now, over every way still weighed. Where blocks were set aside, these
-        shares may be off by as much as ``set_aside_share``."""
+        """How likely each value of ``name`` is now, over every way still weighed. The share everything that happened
+        gives each differs from this by at most ``off_by_at_most()``."""
         if not self.blocks:
             return {}
         top = max(b.weight for b in self.blocks)
@@ -207,9 +284,33 @@ class WhatCouldStillBe:
     def chance(self, name: str, value: Hashable) -> float:
         return self.spread(name).get(value, 0.0)
 
+    def chance_of(self, values: Mapping[str, Hashable]) -> float:
+        """How likely it is now that each unknown named has the value given, together, over every way still
+        weighed."""
+        if not self.blocks:
+            return 0.0
+        top = max(b.weight for b in self.blocks)
+        total = sum(math.exp(b.weight - top) * b.ways() for b in self.blocks)
+        hit = sum(math.exp(b.weight - top) * b.ways() / math.prod(len(b.values[n]) for n in values)
+                  for b in self.blocks if all(v in b.values[n] for n, v in values.items()))
+        return hit / total
+
     def most_likely(self, name: str) -> Any:
         spread = self.spread(name)
         return next(iter(spread)) if spread else None
+
+    def off_by_at_most(self) -> float:
+        """How far a share given here can be from the one everything that happened gives: the most weight the ways
+        set aside could hold now, beside all the weight. What happens after ways are set aside can make them likely,
+        and this grows with it. One where a value held was never weighed by some of what happened."""
+        if self.unweighed:
+            return 1.0
+        if not self.aside:
+            return 0.0
+        top = max([b.weight for b in self.blocks] + [a.upper for a in self.aside])
+        weighed = sum(math.exp(b.weight - top) * b.ways() for b in self.blocks)
+        aside = sum(math.exp(a.upper - top) * a.ways() for a in self.aside)
+        return aside / (weighed + aside)
 
     def settled(self, name: str) -> Any:
         """The one value ``name`` could still be; None while it could be more than one, a value set aside included."""
@@ -221,18 +322,89 @@ class WhatCouldStillBe:
         return set().union(*(b.values[name] for b in self.blocks)) if self.blocks else set()
 
     def could_be(self, name: str) -> set:
-        """Every value ``name`` could still be: those still weighed, and those only set aside, which nothing ruled
-        out."""
-        return self.tracked(name) | self.set_aside.get(name, set())
+        """Every value ``name`` could still be: those still weighed, and those held only by ways set aside, which
+        nothing ruled out."""
+        return self.tracked(name).union(*(a.values[name] for a in self.aside))
 
     def exact(self) -> bool:
-        """Whether every way not ruled out is still weighed: nothing was set aside."""
-        return not self.set_aside_when
+        """Whether every way not ruled out is weighed by everything that happened: none set aside, and no value held
+        that some of what happened never weighed."""
+        return not self.aside and not self.unweighed
 
     def why_not(self, name: str, value: Hashable) -> list[str]:
         """What ruled out ways in which ``name`` was ``value``, in the order it happened."""
         return [r.because for r in self.ruled_out
                 if any(n == name and value in vs for n, vs in r.values)]
+
+    def why_not_these(self, values: Mapping[str, Hashable]) -> list[str]:
+        """What ruled out ways giving each unknown named the value given, whatever the unknowns not named are: for a
+        value for every unknown, everything that ruled that one way out, in the order it happened."""
+        return [r.because for r in self.ruled_out if all(n in values and values[n] in vs for n, vs in r.values)]
+
+
+def _weighed(blocks: list[Block], reads: tuple[str, ...], likelihood: Callable[..., float],
+             dead: set[tuple]) -> tuple[list[Block], int]:
+    """``blocks`` split along ``reads`` where ``likelihood`` tells their ways apart, each part weighed by it. The sets
+    of values under which it was nought are added to ``dead``. The parts, and how many ways died."""
+    kept: list[Block] = []
+    died = 0
+    for block in blocks:
+        asked: dict[float, list[tuple]] = {}
+        for combo in itertools.product(*(sorted(block.values[r], key=repr) for r in reads)):
+            asked.setdefault(max(0.0, float(likelihood(*combo))), []).append(combo)
+        other = block.ways() // math.prod(len(block.values[r]) for r in reads)
+        for chance, combos in asked.items():
+            if chance <= 0.0:
+                died += len(combos) * other
+                dead.update(combos)
+                continue
+            for part in _as_blocks(combos, len(reads)):
+                values = dict(block.values)
+                values.update(zip(reads, part, strict=True))
+                kept.append(Block(values, block.weight + math.log(chance)))
+    return kept, died
+
+
+def _bounded(aside: Aside, reads: tuple[str, ...], likelihood: Callable[..., float], dead: set[tuple]) -> Aside | None:
+    """``aside`` after an observation: the most weight any way in it could have raised by the most the observation
+    gives any, its values narrowed to those some way not ruled out has, and none left if every way died. The sets of
+    values under which it was nought are added to ``dead``."""
+    alive: list[tuple] = []
+    most = 0.0
+    for combo in itertools.product(*(sorted(aside.values[r], key=repr) for r in reads)):
+        chance = max(0.0, float(likelihood(*combo)))
+        if chance <= 0.0:
+            dead.add(combo)
+        else:
+            alive.append(combo)
+            most = max(most, chance)
+    if not alive:
+        return None
+    values = dict(aside.values)
+    values.update({r: frozenset(c[i] for c in alive) for i, r in enumerate(reads)})
+    return Aside(values, aside.upper + math.log(most), aside.weight, aside.since, aside.again)
+
+
+def _without(values: dict[str, frozenset], box: Mapping[str, Iterable]) -> list[dict[str, frozenset]]:
+    """The ways ``values`` stands for that ``box`` (some unknowns' values that could not have been together) does not,
+    as blocks."""
+    box = {n: frozenset(v) for n, v in box.items()}
+    if any(n not in values or not values[n] & v for n, v in box.items()):
+        return [values]
+    out, inside = [], dict(values)
+    for n, v in box.items():
+        if inside[n] - v:
+            out.append({**inside, n: inside[n] - v})
+        inside[n] = inside[n] & v
+    return out
+
+
+def _plain(values: Mapping[str, frozenset]) -> dict[str, list]:
+    return {n: sorted(v, key=repr) for n, v in values.items()}
+
+
+def _sets(values: Mapping[str, Iterable]) -> dict[str, frozenset]:
+    return {str(n): frozenset(v) for n, v in dict(values).items()}
 
 
 def _as_blocks(combos: list[tuple], width: int) -> list[tuple[frozenset, ...]]:
