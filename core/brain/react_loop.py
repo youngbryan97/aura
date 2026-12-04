@@ -303,9 +303,13 @@ class ActionExecutor:
             return Observation(content=f"Tool error: {e}", success=False, error=str(e))
 
     async def _execute_web_search(self, action: Action) -> Observation:
-        query = action.params.get("query", "")
+        from core.security.search_query_privacy import LOCAL_ADDRESS_ERROR, has_private_search_address
+
+        query = str(action.params.get("query") or "")
         if not query:
             return Observation(content="No search query provided", success=False)
+        if has_private_search_address(query):
+            return Observation(content=LOCAL_ADDRESS_ERROR, success=False)
 
         if self.orchestrator and hasattr(self.orchestrator, "execute_tool"):
             try:

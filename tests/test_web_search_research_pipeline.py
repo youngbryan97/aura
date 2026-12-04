@@ -16,6 +16,52 @@ from core.search.research_pipeline import (
 )
 
 
+@pytest.mark.parametrize(
+    "query",
+    (
+        "file:///Users/example/game%20board.html?seed=1",
+        "inspect (/private/work/build.json) and compare versions",
+        "compare https://docs.python.org/3/ with http://127.0.0.1:8000/notes",
+        "check https://intranet.local/notes",
+    ),
+)
+@pytest.mark.asyncio
+async def test_private_address_is_refused_before_discovery_or_browser_start(tmp_path, query):
+    from core.search.engines_in_her_browser import search_in_her_browser
+    from core.security.search_query_privacy import LOCAL_ADDRESS_ERROR
+    from core.skills.web_search import EnhancedWebSearchSkill
+
+    class Browser:
+        async def ensure_ready(self):
+            pytest.fail("a private query should never reach the browser")
+
+    pipeline = ResearchSearchPipeline(SearchArtifactStore(tmp_path / "unused.jsonl"))
+    skill = EnhancedWebSearchSkill()
+    skill.pipeline = pipeline
+    refused = {"ok": False, "error": LOCAL_ADDRESS_ERROR}
+    assert await skill.execute({"query": query, "deep": True}, {}) == refused
+    assert await pipeline.discover_sources(query, num_results=1) == refused
+    assert await pipeline.search(query) == refused
+    assert await search_in_her_browser([query], browser=Browser()) == {query: []}
+
+
+@pytest.mark.asyncio
+async def test_candidate_admission_checks_expansions_before_any_provider(tmp_path, monkeypatch):
+    pipeline = ResearchSearchPipeline(SearchArtifactStore(tmp_path / "unused.jsonl"))
+    passed = []
+    permitted = "read https://docs.python.org/3/ about context variables"
+    blocked = "learn from file:///var/example/work/observations.txt"
+    hit = SearchHit("Context variables", "https://docs.python.org/3/library/contextvars.html", "", "test", 1)
+
+    def cached(key, *, limit):
+        passed.append(key)
+        return [hit]
+
+    monkeypatch.setattr(pipeline, "_load_cached_search_hits", cached)
+    assert await pipeline._search_candidates([blocked, permitted], num_results=1) == [hit]
+    assert passed == [permitted]
+
+
 @pytest.mark.asyncio
 async def test_search_pipeline_reuses_fresh_retained_artifact(tmp_path: Path, monkeypatch):
     store = SearchArtifactStore(tmp_path / "web_artifacts.jsonl")

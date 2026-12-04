@@ -20,6 +20,7 @@ from core.runtime.errors import record_degradation
 from core.runtime.network_gateway import get_network_gateway
 from core.runtime.state_ownership import state_root
 from core.search.recent_pages import ddg_within, ddgs_timelimit, recency_key
+from core.security.search_query_privacy import LOCAL_ADDRESS_ERROR, has_private_search_address
 from core.thought_stream import get_emitter
 from core.utils.task_tracker import get_task_tracker
 
@@ -458,6 +459,8 @@ class ResearchSearchPipeline:
         cleaned = query.strip()
         if not cleaned:
             return {"ok": False, "error": "No search query provided."}
+        if has_private_search_address(cleaned):
+            return {"ok": False, "error": LOCAL_ADDRESS_ERROR}
         hits = await self._search_candidates([cleaned], num_results=num_results, recent_days=recent_days)
         results = [asdict(hit) for hit in hits[:num_results]]
         if not results:
@@ -479,6 +482,8 @@ class ResearchSearchPipeline:
         timing_ms: dict[str, float] = {}
         emitter = get_emitter()
         ctx = dict(context or {})
+        if has_private_search_address(query):
+            return {"ok": False, "error": LOCAL_ADDRESS_ERROR}
         cleaned_query = _normalize_query(query)
         if not cleaned_query:
             return {"ok": False, "error": "No search query provided."}
@@ -698,7 +703,9 @@ class ResearchSearchPipeline:
                 self._store_cached_search_hits(recency_key(query, recent_days), found)
             return found
 
-        query_list = list(queries)
+        # Generated query expansions pass through the same admission as the
+        # original query before cache lookup or provider selection.
+        query_list = [query for query in queries if not has_private_search_address(query)]
         batches = await asyncio.gather(
             *(_search_one(query) for query in query_list),
             return_exceptions=True,
@@ -722,7 +729,7 @@ class ResearchSearchPipeline:
         return ordered
 
     def _ddgs_search(self, query: str, num_results: int, recent_days: int = 0) -> list[SearchHit]:
-        if not _ddgs_enabled():
+        if not _ddgs_enabled() or has_private_search_address(query):
             return []
 
         ddgs_cls = None
@@ -784,6 +791,9 @@ class ResearchSearchPipeline:
         return deduped
 
     def _legacy_html_search(self, query: str, num_results: int, recent_days: int = 0) -> list[SearchHit]:
+        if has_private_search_address(query):
+            return []
+
         import urllib.parse
 
         from bs4 import BeautifulSoup

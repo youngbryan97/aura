@@ -11,6 +11,7 @@ from core.container import ServiceContainer
 from core.runtime.errors import record_degradation
 from core.search import ResearchSearchPipeline
 from core.search.research_pipeline import freshness_window_for_query, query_requires_source_reading
+from core.security.search_query_privacy import LOCAL_ADDRESS_ERROR, has_private_search_address
 from core.skills.base_skill import BaseSkill
 from core.skills.deep_research import run_deep_research
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
@@ -270,6 +271,8 @@ class EnhancedWebSearchSkill(BaseSkill):
         query = str(query or "").strip()
         if not query:
             return {"ok": False, "error": "No search query provided."}
+        if has_private_search_address(query):
+            return {"ok": False, "error": LOCAL_ADDRESS_ERROR}
 
         discovery_only = _ctx.get("source_candidates_only") is True
         source_reading = not discovery_only and query_requires_source_reading(query)

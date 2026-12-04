@@ -28,6 +28,8 @@ from __future__ import annotations
 
 import re
 
+from core.utils.opaque_addresses import OPAQUE_SPAN_RE
+
 __all__ = [
     "OPAQUE_SPAN_RE",
     "first_named_url",
@@ -74,23 +76,6 @@ _ABSOLUTE_PATH_RE = re.compile(r"(?<![\w])~?/[\w.\-~]+(?:/[\w.\-~]+)+/?")
 def without_absolute_paths(text: object) -> str:
     """The message with its absolute file paths replaced by spaces."""
     return _ABSOLUTE_PATH_RE.sub(" ", str(text or ""))
-
-
-#: What an address looks like, in the order that matters.
-#:
-#: URLs first, because they contain paths. Then filesystem paths, which are
-#: the common case. Then bare UUIDs and hash-like runs, which appear in logs
-#: and ids without a surrounding path.
-OPAQUE_SPAN_RE = re.compile(
-    r"""(?:
-        [a-z][a-z0-9+.\-]*://\S+                      # a URL of any scheme
-      | (?<![\w])~?/[\w.\-~]+(?:/[\w.\-~]+)+/?        # an absolute-ish path
-      | (?<![\w])[\w.\-]+/[\w.\-]+(?:/[\w.\-]+)*      # a relative path
-      | \b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b   # a UUID
-      | \b[0-9a-f]{16,}\b                             # a long hex digest
-    )""",
-    re.IGNORECASE | re.VERBOSE,
-)
 
 
 def without_opaque_spans(text: object, *, replacement: str = " ") -> str:

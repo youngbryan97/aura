@@ -195,10 +195,11 @@ async def _look_into(hers: HerOwnTime, looks: LooksInto, of: str, about: str) ->
 def things_to_find_out(hers: HerOwnTime, looks: LooksInto) -> list[Option]:
     """What she wants to know more of, looked into: each is a thing her own turns have shown is worth going to."""
     from core.conation.what_she_wants import FIND_OUT, get_what_she_wants
+    from core.security.search_query_privacy import has_private_search_address
 
     record, out = get_what_she_wants(), []
-    for want in record.wants(limit=OF_A_SORT):
-        if want.way == "play":
+    for want in record.wants():
+        if want.way not in (FIND_OUT, "web_search") or has_private_search_address(want.label):
             continue
 
         async def does(want: Any = want) -> CameOf:
@@ -220,6 +221,8 @@ def things_to_find_out(hers: HerOwnTime, looks: LooksInto) -> list[Option]:
                           known={"wanted": max(0.0, min(1.0, float(want.utility))), "new": 1.0 / (1.0 + want.contacts), "unfinished": 1.0 if want.unfinished else 0.0,
                                  "answered": held.met if held is not None else 0.0},
                           drives={"curiosity": _asking("curiosity")}, cost_s=90.0, does=does))
+        if len(out) >= OF_A_SORT:
+            break
     return out
 
 

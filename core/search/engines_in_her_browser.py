@@ -16,6 +16,7 @@ from typing import Any
 
 from core.runtime.errors import record_degradation
 from core.runtime.page_gateway import get_page_gateway, page_script
+from core.security.search_query_privacy import has_private_search_address
 
 logger = logging.getLogger("Aura.Search.Browser")
 
@@ -82,16 +83,20 @@ def are_decoys(query: str, hits: Sequence[Any], words_of: Any) -> bool:
 async def search_in_her_browser(queries: Sequence[str], *, at_most: int = 10, principal: str = "research_pipeline",
                                 browser: Any = None) -> dict[str, list[tuple[str, str, str]]]:
     """For each query, what the first engine that answers it finds: (address, title, words around it)."""
+    answers: dict[str, list[tuple[str, str, str]]] = {query: [] for query in queries}
+    admitted = [query for query in queries if not has_private_search_address(query)]
+    if not admitted:
+        return answers
+
     from core.capabilities.phantom_browser import PhantomBrowser
 
     own = browser is None
     browser = browser or PhantomBrowser(visible=False, principal=principal)
-    answers: dict[str, list[tuple[str, str, str]]] = {query: [] for query in queries}
     refused: set[str] = set()
     try:
         if not await browser.ensure_ready():
             return answers
-        for query in queries:
+        for query in admitted:
             for engine in ENGINES:
                 if engine in refused:
                     continue

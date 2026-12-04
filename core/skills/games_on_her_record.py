@@ -11,11 +11,11 @@ def began_play(page: Any) -> None:
     # She is playing it from here until she keeps what she learned of it, and
     # every turn read in between is a turn of the playing.
     try:
-        from core.conation.what_she_wants import get_what_she_wants
+        from core.conation.what_she_wants import PLAY, get_what_she_wants
 
         where = str(getattr(page, "url", "") or "").strip()
         if where:
-            get_what_she_wants().started(f"game:{where}", "play", label=where, where=where)
+            get_what_she_wants().started(f"game:{where}", PLAY, label=where, where=where)
     except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
         logger.debug("the game was not marked as under way: %s", exc)
 
@@ -24,13 +24,13 @@ def ended_play(page: Any) -> None:
     # And the game is a thing she went to, on the one record her talk and her
     # idle hours are on, so what playing it was worth is hers everywhere.
     try:
-        from core.conation.what_she_wants import get_what_she_wants
+        from core.conation.what_she_wants import PLAY, get_what_she_wants
 
         where = str(getattr(page, "url", "") or "").strip()
         if where:
             record = get_what_she_wants()
-            record.went(f"game:{where}", "play", label=where, where=where)
-            record.stopped("play", f"game:{where}")
+            record.went(f"game:{where}", PLAY, label=where, where=where)
+            record.stopped(PLAY, f"game:{where}")
     except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
         logger.debug("the game did not reach her record of what she has met: %s", exc)
 

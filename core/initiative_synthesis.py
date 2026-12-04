@@ -545,11 +545,11 @@ class InitiativeSynthesizer:
         way she would go and the measurements behind it, so whatever chooses
         can weigh it on what she has found and not on the words in its label.
         """
-        from core.conation.what_she_wants import FIND_OUT, get_what_she_wants
+        from core.conation.what_she_wants import FIND_OUT, PLAY, get_what_she_wants
 
         for want in get_what_she_wants().wants(limit=self._WANTS_ON_A_SLATE):
             metadata: dict[str, Any] = {"want": want.as_dict()}
-            if want.way == "play" and want.where:
+            if want.way == PLAY and want.where:
                 # A place she has played is gone back to and played.
                 self.submit(
                     content=f"Go to {want.where} and play it",

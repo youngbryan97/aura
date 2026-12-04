@@ -47,6 +47,38 @@ def test_her_wants_go_on_the_slate_with_the_thing_the_way_and_the_measurements(r
     assert hers[0].urgency == pytest.approx(want["priority"], abs=1e-6)
 
 
+def test_an_addressed_game_is_playable_before_its_first_credited_contact(record, tmp_path):
+    from core.agency.her_own_time import HerOwnTime
+    from core.agency.what_she_could_do import things_to_find_out
+    from core.runtime.atomic_writer import flush_writes_behind
+    from core.skills.games_on_her_record import began_play
+
+    address = (tmp_path / "game board.html").as_uri() + "?seed=1"
+    key = f"game:{address}"
+    began_play(type("Page", (), {"url": address})())
+
+    def check(held):
+        want = next(want for want in held.wants() if want.thing == key)
+        assert (want.way, want.where) == (what_she_wants.PLAY, address)
+        synth = InitiativeSynthesizer()
+        synth._gather_want_impulses()
+        impulse = next(item for item in synth._impulse_queue if item.metadata["want"]["thing"] == key)
+        assert impulse.content == f"Go to {address} and play it"
+        assert "skill" not in impulse.metadata
+        inquiries = things_to_find_out(HerOwnTime(path=tmp_path / "own-time.json"), None)
+        assert [item.id for item in inquiries] == [f"find_out:{TIDE}"]
+
+    check(record)
+
+    # Reopen a record that already learned the old, invalid route.
+    record.went(key, what_she_wants.FIND_OUT, label=address)
+    record.met([key], 0.4, reachable=[key], labels={key: address})
+    flush_writes_behind()
+    restored = what_she_wants.reset_for_test(tmp_path / "wants.json", engine=ConationEngine())
+    assert restored.thing(key).ways[what_she_wants.FIND_OUT].times == 1
+    check(restored)
+
+
 def test_a_liking_she_has_measured_weighs_in_place_of_the_words_in_the_label(record, tmp_path):
     """The live scan matched one keyword and was chosen 379 times of 500."""
     want = record.wants()[0].as_dict()

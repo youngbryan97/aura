@@ -1154,6 +1154,11 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
         if not query:
             return {"ok": False, "error": "Search mode requires a 'query'."}
 
+        from core.security.search_query_privacy import LOCAL_ADDRESS_ERROR, has_private_search_address
+
+        if has_private_search_address(query):
+            return {"ok": False, "error": LOCAL_ADDRESS_ERROR}
+
         logger.info("Searching: %s (Deep: %s)", query, deep)
         # User requested: doesn't have to be duckduckgo
         engines = [

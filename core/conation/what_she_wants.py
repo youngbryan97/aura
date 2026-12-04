@@ -91,6 +91,7 @@ logger = logging.getLogger("Aura.Conation.Wants")
 
 __all__ = [
     "FIND_OUT",
+    "PLAY",
     "REACHABLE_KINDS",
     "read_turn",
     "Thing",
@@ -121,9 +122,9 @@ REACHABLE_KINDS: frozenset[str] = frozenset({"topic", "person", "game"})
 #: How many of the things a thing has come with are kept for it.
 MAX_COMPANY = 16
 
-#: The way any named thing affords before she has gone to it by another:
-#: finding out about it.
+#: An inquiry about a subject and a return to a place she can play.
 FIND_OUT = "find_out"
+PLAY = "play"
 
 MAX_THINGS = 4096
 MAX_OPEN = 8
@@ -866,6 +867,8 @@ class WhatSheWants(_WantReadouts):
         candidates.sort(key=lambda t: (-(max(0.0, t.liking) + math.sqrt(t.unsure)), t.key))
         found: list[Want] = []
         for thing in candidates[:cap]:
+            if thing.kind == "game" and not thing.where:
+                continue
             way = _way_for(self, thing, offered)
             # A person is reached by a way she has taken with them. There is
             # no looking somebody up to find out what they are to her.
@@ -1247,6 +1250,11 @@ def _way_for(self, thing: Thing, offered: Iterable[str]) -> str:
     thing, so a way never tried on it comes first. Untried ways are
     ordered by what they have been worth on other things of its kind.
     """
+    # A game contact identifies a playable place. Even a game still under
+    # way affords play before that first contact is credited. Do not pool
+    # old inquiry attempts as affordances for this kind of record.
+    if thing.kind == "game":
+        return PLAY
     ways = set(thing.ways) | set(offered)
     elsewhere: dict[str, list[float]] = {}
     for other in self._things.values():

@@ -257,7 +257,7 @@ def test_a_thing_she_wants_is_looked_into_and_only_what_she_had_not_read_counts(
     went, failed = [], []
 
     class Want:
-        thing, label, way, utility, contacts, unfinished, why = "subject:limpets", "limpets", "find out", 0.4, 3, "", "its turns were worth more"
+        thing, label, way, utility, contacts, unfinished, why = "subject:limpets", "limpets", what_she_wants.FIND_OUT, 0.4, 3, "", "its turns were worth more"
 
     class Record:
         def wants(self, limit=None):
