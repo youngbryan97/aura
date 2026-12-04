@@ -164,7 +164,7 @@ def test_catalogue_removal_unloads_the_last_project_preview(tmp_path):
     source = (_STATIC / "workbench.js").read_text(encoding="utf-8")
     page_file = tmp_path / "removed.html"
     page_file.write_text("""<!doctype html><div id="workbench"></div><script>
-const work = {id: 'old', title: 'A project', state: 'done', made: 'index.html', now: {}, happened: []};
+const work = {id: 'old', title: 'A project', state: 'done', progress: 'partly', made: 'index.html', now: {}, happened: []};
 window.catalogue = [work];
 window.fetch = async () => ({ok: true, json: async () => ({works: window.catalogue})});
 window.EventSource = class {
@@ -185,7 +185,7 @@ window.it = mountWorkbench(document.getElementById('workbench'), {wide: true});
                 pytest.skip(f"no browser: {exc}")
             page = await browser.new_page()
             await page.goto(page_file.as_uri())
-            await page.wait_for_function("document.querySelector('.wb-state').textContent === 'Done'")
+            await page.wait_for_function("document.querySelector('.wb-state').textContent === 'Partially complete'")
             await page.click("[data-tab=preview]")
             await page.wait_for_selector("iframe[data-src^='/api/work/old/']", state="attached")
             await page.evaluate("async () => { window.catalogue = []; await window.it.show(); }")

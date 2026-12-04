@@ -51,6 +51,7 @@ def _listed(work: Work) -> dict[str, Any]:
     # What she made for herself, with nobody asking for it.
     seen["hers"] = request is not None and request.conversation == "herself"
     if request is not None and request.effect in {"program", "program_changed"}:
+        seen["progress"] = request.stands
         seen["project"] = {
             "bytes": project_lifecycle.project_bytes(request),
             "purpose": request.purpose,

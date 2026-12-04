@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from core.understanding import project_lifecycle as projects
-from core.understanding.requests_of_her import MET, WORKING, RequestsOfHer
+from core.understanding.requests_of_her import MET, PARTLY, WORKING, RequestsOfHer
 from interface.routes import work
 
 
@@ -266,6 +266,7 @@ async def test_deleting_a_project_ends_an_open_work_stream(ledger):
 async def test_unavailable_disk_measurement_leaves_projects_visible_and_deletable(ledger, monkeypatch):
     monkeypatch.setattr(work, "request_access_profile", lambda _request: {"surface": "owner"})
     project = _project(ledger)
+    project.stands = PARTLY
     root = projects.project_root(project)
     project.made["page"] = str(_write(root))
 
@@ -274,7 +275,8 @@ async def test_unavailable_disk_measurement_leaves_projects_visible_and_deletabl
 
     monkeypatch.setattr("core.runtime.disk_budget.free_space", offline)
     inventory = json.loads((await work.works()).body)
-    assert any(row["id"] == project.id for row in inventory["works"])
+    row = next(row for row in inventory["works"] if row["id"] == project.id)
+    assert row["state"] == "done" and row["progress"] == PARTLY
     assert inventory["experiments"]["bytes"] > 0
     assert inventory["experiments"]["volume_free_bytes"] is None
     with pytest.raises(projects.ProjectConflictError, match="could not measure"):

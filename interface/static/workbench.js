@@ -89,10 +89,12 @@
     return now + part('What she thinks of what she did', thought) + part('Finding out', finding) + part('What she did', did) + part('What she expects of each', kinds ? `<table class="wb-learned">${kinds}</table>${better}` : '');
   }
   const STATE = { going: 'Working', held: 'Held', done: 'Done', stopped: 'Stopped' };
+  const PROJECT_PROGRESS = { met: 'Verified', partly: 'Partially complete', unmet: 'Checks failed' };
+  const stateOf = (w) => (w.state === 'done' && PROJECT_PROGRESS[w.progress]) || STATE[w.state] || w.state;
   // A work is named by what it makes once that has a name, and by what was asked until then.
   const nameOf = (w) => (w && (w.name || w.title)) || '';
   const thumbOf = (w) => `<span class="wb-thumb">${w.id === OWN ? icon('search') : w.icon ? `<img alt="" src="/api/work/${esc(w.id)}/picture/icon">` : icon('made')}</span>`;
-  const subOf = (w) => (w.id === OWN ? 'With nobody asking' : `${w.hers ? '<b class="wb-tag">Her own</b>' : ''}${STATE[w.state] || esc(w.state)} · ${clock(w.ended || w.began)}`);
+  const subOf = (w) => (w.id === OWN ? 'With nobody asking' : `${w.hers ? '<b class="wb-tag">Her own</b>' : ''}${esc(stateOf(w))} · ${clock(w.ended || w.began)}`);
   const item = (w, on) => `<button type="button" role="option" aria-selected="${!!on}" data-work="${esc(w.id)}" class="wb-item${on ? ' on' : ''}" title="${esc(w.title || '')}">${thumbOf(w)}<span class="wb-item-text"><span class="wb-item-name">${esc(nameOf(w))}</span><span class="wb-item-sub">${subOf(w)}</span></span>${w.id === OWN ? '' : `<i class="wb-dot ${esc(w.state)}"></i>`}</button>`;
   const blank = (k, title, hint) => `<div class="wb-blank">${icon(k)}<strong>${title}</strong>${hint ? `<p>${hint}</p>` : ''}</div>`;
   const el = (tag, cls, html) => { const x = document.createElement(tag); if (cls) x.className = cls; if (html != null) x.innerHTML = html; return x; };
@@ -310,7 +312,8 @@
     // ── what is going on now ───────────────────────────────────────
     function drawHead() {
       const w = last; if (!w) return;
-      const label = STATE[w.state] || w.state, going = w.state === 'going' || w.state === 'held';
+      const listed = list.find((item) => item.id === w.id);
+      const label = stateOf({ ...w, progress: listed?.progress }), going = w.state === 'going' || w.state === 'held';
       const s = $('.wb-state'); s.className = 'wb-state ' + w.state; s.lastElementChild.textContent = label; named(w);
       const hold = $('[data-do=hold]'); hold.innerHTML = icon(w.state === 'held' ? 'go' : 'hold'); hold.title = w.state === 'held' ? 'Let it go on' : 'Hold it where it is'; hold.hidden = !going; $('.wb-stop').hidden = !going;
       drawAgain();
@@ -328,7 +331,11 @@
         const html = `${w.state === 'held' ? '' : '<span class="wb-spin"></span>'}<span class="wb-doing">${esc(doing)}</span><span class="wb-bits">${bits.join(' · ')}</span>`;
         if (box.__h !== html) { box.__h = html; box.innerHTML = html; }
         if (group && group.el.classList.contains('now')) group.time.textContent = lasted(now - group.at);
-      } else { const html = `<span class="wb-doing">${w.state === 'done' ? 'Done' : 'Stopped'}${w.ended ? ' at ' + clock(w.ended) : ''}${w.ended && w.began ? ', after ' + lasted(w.ended - w.began) : ''}. Say something and she takes it up again.</span>`; if (box.__h !== html) { box.__h = html; box.innerHTML = html; } }
+      } else {
+        const ended = w.state === 'stopped' ? 'Stopped' : 'Session ended';
+        const html = `<span class="wb-doing">${ended}${w.ended ? ' at ' + clock(w.ended) : ''}${w.ended && w.began ? ', after ' + lasted(w.ended - w.began) : ''}.</span>`;
+        if (box.__h !== html) { box.__h = html; box.innerHTML = html; }
+      }
     }
     function came(w) {
       if (w.id !== chosen) return;
@@ -383,7 +390,7 @@
         if (!log.children.length) log.innerHTML = blank('made', 'Nothing made yet', 'Ask her to make something and it shows here as she does it: what she decides, the code as she writes it, what trying it shows, and the program running. You can speak to it while it goes.');
         return;
       }
-      railed(); if (last) named(last);
+      railed(); if (last && chosen !== OWN) drawHead();
       const going = list.find((w) => w.state === 'going');
       if (!chosen || (chosen !== OWN && !list.some((w) => w.id === chosen))) choose((going || list[0]).id);
       if (!source) stream();
