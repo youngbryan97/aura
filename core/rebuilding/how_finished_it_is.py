@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -132,7 +133,9 @@ class Unfinished:
         return "; ".join(lines[:30]) or "nothing"
 
 
-async def what_is_unfinished(path: Path, *, browser: Any = None) -> Unfinished:
+async def what_is_unfinished(
+    path: Path, *, browser: Any = None, open_document: Callable[[Any, Path], Awaitable[Any]] | None = None,
+) -> Unfinished:
     """Measure the program at ``path`` at each window size, and use each of its commands once."""
     owned = None
     if browser is None:
@@ -141,18 +144,23 @@ async def what_is_unfinished(path: Path, *, browser: Any = None) -> Unfinished:
         owned = await async_playwright().start()
         browser = await owned.chromium.launch(headless=True)
     seen = Unfinished()
-    url = await asyncio.to_thread(lambda: Path(path).resolve().as_uri())
     try:
+        url = await asyncio.to_thread(lambda: Path(path).resolve().as_uri()) if open_document is None else ""
         for wide, tall in SIZES:
             context = await browser.new_context(viewport={"width": wide, "height": tall}, accept_downloads=True)
-            page = await context.new_page()
-            page.on("pageerror", lambda why: seen.errors.append(str(why)[:200]))
-            await get_page_gateway().go_to(page, url, source="how_finished_it_is.what_is_unfinished")
-            await page.wait_for_timeout(300)
-            seen.found.extend(f for f in await get_page_gateway().read(page, _MEASURED) if f not in seen.found)
-            if wide == SIZES[0][0]:
-                seen.dead = list(await get_page_gateway().read(page, _DOES_SOMETHING))
-            await context.close()
+            try:
+                page = await context.new_page()
+                page.on("pageerror", lambda why: seen.errors.append(str(why)[:200]))
+                if open_document is None:
+                    await get_page_gateway().go_to(page, url, source="how_finished_it_is.what_is_unfinished")
+                else:
+                    await open_document(page, path)
+                await page.wait_for_timeout(300)
+                seen.found.extend(f for f in await get_page_gateway().read(page, _MEASURED) if f not in seen.found)
+                if wide == SIZES[0][0]:
+                    seen.dead = list(await get_page_gateway().read(page, _DOES_SOMETHING))
+            finally:
+                await context.close()
     finally:
         if owned is not None:
             await browser.close()

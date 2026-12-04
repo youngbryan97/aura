@@ -1,6 +1,8 @@
 """Unfinished is measured, not judged: overlaps, cut-off text, contrast, names, and controls that do nothing."""
 from __future__ import annotations
 
+from functools import partial
+
 import pytest
 
 from core.rebuilding.how_finished_it_is import what_is_unfinished
@@ -16,6 +18,25 @@ async def test_a_finished_program_measures_nothing_unfinished(tmp_path):
         _WORK, Part("bold", 'app.command({label:"Bold", icon:"B", group:"Font", run:()=>document.execCommand("bold")});'),
     ])
     assert (await what_is_unfinished(program.write(tmp_path / "p.html"))).count() == 0
+
+
+async def test_experiment_finishing_measures_the_page_through_its_offline_browser(tmp_path):
+    from playwright.async_api import async_playwright
+
+    from core.making.experiment_browser import ExperimentBrowser, open_trial
+
+    path = tmp_path / "experiment.html"
+    path.write_text('<!doctype html><button style="width:60px;height:40px"></button>', encoding="utf-8")
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(headless=True)
+        try:
+            experiment = ExperimentBrowser(browser, tmp_path)
+            open_document = partial(open_trial, experiment, source="test.experiment_finishing", timeout_ms=5_000)
+            seen = await what_is_unfinished(path, browser=experiment, open_document=open_document)
+            assert "no name" in seen.said()
+            assert browser.contexts == []
+        finally:
+            await browser.close()
 
 
 async def test_what_a_person_would_notice_is_measured(tmp_path):

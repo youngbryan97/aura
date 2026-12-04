@@ -1934,6 +1934,7 @@ class _Maker:
         return before
 
     async def _unfinished(self, parts: Parts) -> list[str]:
+        from core.making.experiment_browser import open_trial
         from core.rebuilding.her_build_writes import governed
         from core.rebuilding.how_finished_it_is import what_is_unfinished
 
@@ -1945,7 +1946,10 @@ class _Maker:
             self.design, parts.code(), pictures=await asyncio.to_thread(as_data, self.folder, self.design))
         await asyncio.to_thread(governed, "write_text", path, html)
         try:
-            seen = await what_is_unfinished(path, browser=self.browser)
+            open_document = functools.partial(
+                open_trial, self.browser, source="making.maker.unfinished", timeout_ms=10_000,
+            )
+            seen = await what_is_unfinished(path, browser=self.browser, open_document=open_document)
             return [*seen.found, *(f"the page says: {error}" for error in seen.errors)][:12]
         finally:
             await asyncio.to_thread(governed, "delete_file", path)

@@ -20,7 +20,8 @@ class ExperimentBrowser:
         self.browser, self.root = browser, root
 
     async def new_context(self, **options: Any) -> Any:
-        context = await self.browser.new_context(**options, service_workers="block", accept_downloads=False)
+        options.update(service_workers="block", accept_downloads=False)
+        context = await self.browser.new_context(**options)
         await context.route("**/*", lambda route: route.abort())
         await context.route_web_socket("**/*", lambda socket: socket.close())
         return context
