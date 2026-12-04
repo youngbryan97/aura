@@ -410,6 +410,54 @@ class TestOntogeneticState:
         fresh = restored.observe(changed.vector({"affect_valence": 0.4}))
         assert not fresh.feature_comparisons
 
+    def test_interleaved_measurement_streams_and_state_motion_survive_restart(self, sandbox: Path):
+        left = FeatureSchema("left", ("level", "load"))
+        right = FeatureSchema("right", ("level", "load"))
+        reordered = FeatureSchema("left", ("load", "level"))
+        assert left.schema_id == right.schema_id == reordered.schema_id
+        path = sandbox / "interleaved-state.npz"
+        arguments = {"input_width": left.width, "units": 16, "path": path}
+        state = OntogeneticState(**arguments)
+        state.observe(left.vector({"level": 1.0}))
+        state.observe(right.vector({"level": 20.0}))
+        state.observe(reordered.vector({"level": 30.0}))
+        state.observe(left.vector({"level": 3.0}))
+        assert state.save()
+
+        restored = OntogeneticState(**arguments)
+        assert restored.load()
+        for schema, mean, count in ((right, 20, 1), (reordered, 30, 1), (left, 2, 2)):
+            vector = schema.vector({"level": 12.0})
+            expected = state.observe(vector)
+            actual = restored.observe(vector)
+            assert actual.relative_displacement == pytest.approx(expected.relative_displacement, abs=1e-12)
+            assert np.array_equal(actual.hidden, expected.hidden)
+            (comparison,) = actual.feature_comparisons
+            assert comparison.name == "level"
+            assert comparison.earlier_mean == mean
+            assert comparison.earlier_samples == count
+
+    def test_load_adopts_legacy_lifetime_observations_in_their_known_order(self, sandbox: Path):
+        from core.ontogeny.lifetime import LIFETIME_SCHEMA
+
+        schema = LIFETIME_SCHEMA
+        path = sandbox / "legacy-state.npz"
+        arguments = {"input_width": schema.width, "units": 16, "path": path}
+        state = OntogeneticState(**arguments)
+        assert state.save()
+        with np.load(path) as saved:
+            fields = {name: saved[name] for name in saved.files if name not in {"observations", "displacement"}}
+        moments = np.zeros((3, len(schema.names)))
+        valence = schema.names.index("affect_valence")
+        moments[:, valence] = [2.0, 0.25, 0.125]
+        np.savez_compressed(path, **fields, observation_schema=schema.schema_id, observation_moments=moments)
+
+        assert state.load()
+        (comparison,) = state.observe(schema.vector({"affect_valence": 0.75})).feature_comparisons
+        assert comparison.earlier_samples == 2
+        assert comparison.earlier_mean == 0.25
+        assert comparison.earlier_standard_deviation == pytest.approx(np.sqrt(0.125))
+
     def test_shape_mismatch_is_refused_not_coerced(self, sandbox: Path):
         path = sandbox / "state.npz"
         OntogeneticState(input_width=6, units=16, seed=7, path=path).save()

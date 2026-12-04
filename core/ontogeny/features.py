@@ -100,6 +100,7 @@ class FeatureVector:
     names: tuple[str, ...]
     values: np.ndarray
     present: np.ndarray
+    control_point: str = ""
 
     @classmethod
     def build(cls, schema: FeatureSchema, values: Mapping[str, float]) -> FeatureVector:
@@ -117,7 +118,10 @@ class FeatureVector:
                 continue
             raw[i] = as_float
             present[i] = 1.0
-        return cls(schema_id=schema.schema_id, names=tuple(schema.names), values=raw, present=present)
+        return cls(
+            schema_id=schema.schema_id, names=tuple(schema.names), values=raw,
+            present=present, control_point=schema.control_point,
+        )
 
     def as_mapping(self) -> dict[str, float]:
         """Only the features that were actually observed."""

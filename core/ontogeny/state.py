@@ -40,6 +40,7 @@ has pressed into her.
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from dataclasses import dataclass, replace
@@ -78,6 +79,8 @@ DEFAULT_DENSITY = 0.1
 #: checkpoint is meaningless if the reservoir that produced it cannot be
 #: rebuilt bit-for-bit.
 DEFAULT_SEED = 20260725
+
+_ObservationKey = tuple[str, str, tuple[str, ...]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,8 +168,7 @@ class OntogeneticState:
         #: saw is not a relative reading.
         self._displacement_mean: float = 0.0
         self._displacement_seen: float = 0.0
-        self._observation_schema = ""
-        self._observation_moments: RunningMoments | None = None
+        self._observations: dict[_ObservationKey, RunningMoments] = {}
 
     # ── the step ─────────────────────────────────────────────────────────
 
@@ -198,14 +200,10 @@ class OntogeneticState:
     def observe(self, vector: FeatureVector) -> StateReading:
         """Compare observed channels to their own prior readings and advance."""
         with self._lock:
-            moments = self._observation_moments
-            if (
-                self._observation_schema != vector.schema_id
-                or moments is None
-                or len(moments.count) != len(vector.names)
-            ):
-                self._observation_schema = vector.schema_id
-                moments = self._observation_moments = RunningMoments(len(vector.names))
+            key = (vector.control_point, vector.schema_id, vector.names)
+            moments = self._observations.get(key)
+            if moments is None:
+                moments = self._observations[key] = RunningMoments(len(vector.names))
             comparisons = tuple(
                 FeatureComparison(
                     name=name,
@@ -229,16 +227,10 @@ class OntogeneticState:
             )
 
     @staticmethod
-    def _load_observation_moments(data: Any) -> tuple[str, RunningMoments | None]:
-        if "observation_schema" not in data:
-            return "", None
-        schema = data["observation_schema"].item()
-        values = np.asarray(data["observation_moments"], dtype=np.float64)
+    def _decode_observation_moments(rows: Any, width: int) -> RunningMoments:
+        values = np.asarray(rows, dtype=np.float64)
         if (
-            not isinstance(schema, str)
-            or not schema
-            or values.ndim != 2
-            or values.shape[0] != 3
+            values.shape != (3, width)
             or not np.isfinite(values).all()
         ):
             raise ValueError("invalid historical feature observations")
@@ -247,7 +239,41 @@ class OntogeneticState:
             raise ValueError("invalid historical feature counts or dispersion")
         moments = RunningMoments(len(count))
         moments.count, moments.mean, moments.m2 = count, mean, squared_error
-        return schema, moments
+        return moments
+
+    @classmethod
+    def _load_observation_moments(cls, data: Any) -> dict[_ObservationKey, RunningMoments]:
+        if "observations" not in data:
+            if "observation_schema" not in data:
+                return {}
+            # The lifetime observer was the production writer of the earlier,
+            # single-schema format. It did not store owner or field order.
+            from core.ontogeny.lifetime import LIFETIME_SCHEMA
+
+            schema_id = data["observation_schema"].item()
+            if schema_id != LIFETIME_SCHEMA.schema_id:
+                return {}
+            names = LIFETIME_SCHEMA.names
+            return {
+                (LIFETIME_SCHEMA.control_point, schema_id, names):
+                cls._decode_observation_moments(data["observation_moments"], len(names)),
+            }
+        observations = {}
+        for owner, schema_id, encoded_names, rows in json.loads(data["observations"].item()):
+            if (
+                not isinstance(owner, str)
+                or not isinstance(schema_id, str)
+                or not schema_id
+                or not isinstance(encoded_names, list)
+                or not all(isinstance(name, str) and name for name in encoded_names)
+            ):
+                raise ValueError("invalid observation identity")
+            names = tuple(encoded_names)
+            key = (owner, schema_id, names)
+            if key in observations or len(set(names)) != len(names):
+                raise ValueError("duplicate observation identity")
+            observations[key] = cls._decode_observation_moments(rows, len(names))
+        return observations
 
     def _relative_displacement(self, displacement: float, *, learn: bool) -> float:
         """This step's movement against how much this reservoir usually moves.
@@ -327,16 +353,14 @@ class OntogeneticState:
 
             buffer = io.BytesIO()
             with self._lock:
-                moments = self._observation_moments
-                observations = {}
-                if moments is not None:
-                    observations = {
-                        "observation_schema": np.asarray(self._observation_schema),
-                        "observation_moments": np.stack((moments.count, moments.mean, moments.m2)),
-                    }
+                observations = [
+                    (owner, schema, names, [moments.count.tolist(), moments.mean.tolist(), moments.m2.tolist()])
+                    for (owner, schema, names), moments in sorted(self._observations.items())
+                ]
                 np.savez_compressed(
                     buffer,
-                    **observations,
+                    observations=np.asarray(json.dumps(observations, allow_nan=False)),
+                    displacement=np.array([self._displacement_mean, self._displacement_seen]),
                     h=self.h,
                     centre=self._centre,
                     scatter=self._scatter,
@@ -370,31 +394,44 @@ class OntogeneticState:
             return False
         try:
             with np.load(self._path) as data:
-                config = data["config"]
-                if int(config[0]) != self.input_width or int(config[1]) != self.units:
+                config = [
+                    self.input_width, self.units, self.leak,
+                    self.spectral_radius, self.density, self.seed,
+                ]
+                if not np.array_equal(data["config"], config):
                     logger.info(
-                        "ontogeny: state checkpoint shape %sx%s does not match %sx%s; starting fresh",
-                        int(config[0]), int(config[1]), self.input_width, self.units,
+                        "ontogeny: checkpoint dynamics differ from the configured reservoir",
                     )
                     return False
                 try:
-                    observation_schema, observation_moments = self._load_observation_moments(data)
+                    observations = self._load_observation_moments(data)
                 except (KeyError, ValueError, TypeError) as exc:
                     record_degradation(
                         "ontogeny_state", exc, severity="warning",
                         action="restored the reservoir without malformed historical feature observations",
                     )
-                    observation_schema, observation_moments = "", None
+                    observations = {}
+                h, centre, scatter = (np.asarray(data[name], dtype=np.float64) for name in ("h", "centre", "scatter"))
+                if any(row.shape != (self.units,) or not np.isfinite(row).all() for row in (h, centre, scatter)):
+                    raise ValueError("invalid reservoir vectors")
+                centre_n, steps, era, born_at = (data[name][0] for name in ("centre_n", "steps", "era", "born_at"))
+                displacement = np.asarray(data.get("displacement", (0.0, 0.0)), dtype=np.float64)
+                if (
+                    not np.isfinite([centre_n, steps, era, born_at]).all()
+                    or centre_n < 0 or steps < 0 or era < 1 or born_at <= 0
+                    or displacement.shape != (2,)
+                    or not np.isfinite(displacement).all()
+                    or np.any(displacement < 0)
+                ):
+                    raise ValueError("invalid reservoir accounting")
                 with self._lock:
-                    self.h = np.asarray(data["h"], dtype=np.float64)
-                    self._centre = np.asarray(data["centre"], dtype=np.float64)
-                    self._scatter = np.asarray(data["scatter"], dtype=np.float64)
-                    self._centre_n = float(data["centre_n"][0])
-                    self.steps = int(data["steps"][0])
-                    self.era = int(data["era"][0])
-                    self._born_at = float(data["born_at"][0])
-                    self._observation_schema = observation_schema
-                    self._observation_moments = observation_moments
+                    self.h, self._centre, self._scatter = h, centre, scatter
+                    self._centre_n = float(centre_n)
+                    self.steps = int(steps)
+                    self.era = int(era)
+                    self._born_at = float(born_at)
+                    self._displacement_mean, self._displacement_seen = map(float, displacement)
+                    self._observations = observations
             return True
         except (OSError, ValueError, KeyError, TypeError) as exc:
             record_degradation(
