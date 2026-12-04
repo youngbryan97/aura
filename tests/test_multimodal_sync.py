@@ -231,6 +231,44 @@ def test_queue_is_bounded_and_duplicate_future_and_expired_events_are_rejected()
     assert expired.accepted is False and expired.reason == "expired_before_ingest"
 
 
+def test_source_order_survives_queue_eviction_within_a_bounded_retention_window() -> None:
+    now_ns = 100 * SECOND_NS
+    policy = FusionPolicy(queue_limit=4, retained_event_age_s=10.0)
+    sync = MultimodalSynchronizer(policy, monotonic_clock=lambda: now_ns)
+
+    sync.ingest(_event("original", Modality.DEVICE, now_ns=now_ns, source="returning", sequence=20))
+    for index in range(policy.queue_limit):
+        sync.ingest(_event(f"other-{index}", Modality.DEVICE, now_ns=now_ns, source="other"))
+    delayed = sync.ingest(
+        _event("delayed", Modality.DEVICE, now_ns=now_ns - 2 * SECOND_NS, source="returning", sequence=1),
+    )
+    assert delayed.reason == "outside_reorder_window"
+    assert not delayed.accepted
+
+    now_ns += 11 * SECOND_NS
+    restarted = sync.ingest(_event("restarted", Modality.DEVICE, now_ns=now_ns, source="returning"))
+    assert restarted.accepted and not restarted.out_of_order
+
+    for index in range(500):
+        sync.ingest(_event(f"new-{index}", Modality.DEVICE, now_ns=now_ns, source=f"new-{index}"))
+    assert sync.get_status()["tracked_sources"] < 500
+
+
+def test_fusion_health_requires_recent_fusion_even_when_sensors_are_unavailable() -> None:
+    now_ns = 100 * SECOND_NS
+    sync = MultimodalSynchronizer(FusionPolicy(retained_event_age_s=10.0), monotonic_clock=lambda: now_ns)
+    assert sync.observe_health().score is None
+
+    frame = sync.fuse("no-sensors")
+    assert not frame.observations
+    health = sync.observe_health()
+    assert health.score == 1.0 and health.sampled_at == 100.0 and health.valid_until == 110.0
+    assert health.measurement_source == "multimodal_synchronizer.fuse"
+
+    now_ns += 10 * SECOND_NS
+    assert sync.observe_health().score is None
+
+
 def test_small_out_of_order_event_is_accepted_but_marked_late() -> None:
     now_ns = 200 * SECOND_NS
     sync = MultimodalSynchronizer(monotonic_clock=lambda: now_ns)

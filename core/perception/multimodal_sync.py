@@ -13,11 +13,13 @@ from __future__ import annotations
 import math
 import threading
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Literal
+
+from core.runtime.component_health import ComponentHealth
 
 type ClaimValue = str | int | float | bool | None
 type BeliefStatus = Literal["supported", "resolved", "contested"]
@@ -375,7 +377,7 @@ class MultimodalSynchronizer:
             modality: deque() for modality in self.policy.expected_modalities
         }
         self._lock = threading.RLock()
-        self._last_sequence: dict[str, int] = {}
+        self._source_history: OrderedDict[str, tuple[int, int]] = OrderedDict()
         self._seen_event_ids: set[str] = set()
         self._seen_order: deque[str] = deque()
         self._seen_limit = self.policy.queue_limit * len(self.policy.expected_modalities) * 4
@@ -385,6 +387,7 @@ class MultimodalSynchronizer:
         self._late_events = 0
         self._fusions = 0
         self._latest: FusedPerceptualFrame | None = None
+        self._last_fusion_ns: int | None = None
 
     @property
     def latest(self) -> FusedPerceptualFrame | None:
@@ -411,19 +414,15 @@ class MultimodalSynchronizer:
                 self._rejected += 1
                 return IngestReceipt(event.event_id, False, "expired_before_ingest", len(queue))
 
-            previous_sequence = self._last_sequence.get(event.source)
-            out_of_order = previous_sequence is not None and event.sequence <= previous_sequence
+            previous_sequence, latest_source_time = self._source_history.get(
+                event.source, (-1, event.observed_monotonic_ns),
+            )
+            if now_ns - latest_source_time > retained_ns:
+                previous_sequence = -1
+                latest_source_time = event.observed_monotonic_ns
+            out_of_order = event.sequence <= previous_sequence
             if out_of_order:
                 reorder_ns = int(self.policy.reorder_tolerance_s * 1_000_000_000)
-                latest_source_time = max(
-                    (
-                        item.observed_monotonic_ns
-                        for candidate_queue in self._queues.values()
-                        for item in candidate_queue
-                        if item.source == event.source
-                    ),
-                    default=event.observed_monotonic_ns,
-                )
                 if latest_source_time - event.observed_monotonic_ns > reorder_ns:
                     self._rejected += 1
                     return IngestReceipt(
@@ -434,8 +433,15 @@ class MultimodalSynchronizer:
                         out_of_order=True,
                     )
                 self._late_events += 1
-            else:
-                self._last_sequence[event.source] = event.sequence
+
+            self._source_history[event.source] = (
+                max(previous_sequence, event.sequence),
+                max(latest_source_time, event.observed_monotonic_ns),
+            )
+            self._source_history.move_to_end(event.source)
+            # Match the finite deduplication window independently of queue eviction.
+            if len(self._source_history) > self._seen_limit:
+                self._source_history.popitem(last=False)
 
             overflow = len(queue) >= self.policy.queue_limit
             if overflow:
@@ -560,6 +566,7 @@ class MultimodalSynchronizer:
             )
             self._latest = frame
             self._fusions += 1
+            self._last_fusion_ns = self._monotonic_clock()
             return frame
 
     def _arbitrate(
@@ -707,6 +714,19 @@ class MultimodalSynchronizer:
             repair_requirements=tuple(repair[:32]),
         )
 
+    def observe_health(self) -> ComponentHealth:
+        with self._lock:
+            if self._last_fusion_ns is None:
+                return ComponentHealth(None, "no frame fusion has completed")
+            sampled_at = self._last_fusion_ns / 1_000_000_000
+            return ComponentHealth(
+                1.0,
+                "the fusion engine completed a frame; sensor availability is reported in the frame",
+                sampled_at=sampled_at,
+                valid_until=sampled_at + self.policy.retained_event_age_s,
+                measurement_source="multimodal_synchronizer.fuse",
+            ).current(now=self._monotonic_clock() / 1_000_000_000)
+
     def get_status(self) -> dict[str, object]:
         with self._lock:
             return {
@@ -720,6 +740,7 @@ class MultimodalSynchronizer:
                     for modality, queue in sorted(self._queues.items(), key=lambda item: item[0].value)
                 },
                 "queue_limit": self.policy.queue_limit,
+                "tracked_sources": len(self._source_history),
                 "latest": self._latest.to_status() if self._latest is not None else None,
             }
 
