@@ -12,15 +12,19 @@ import asyncio
 import hashlib
 import json
 import logging
+import mimetypes
 import os
 import re
 from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote_plus, urlparse
 
 from core.container import ServiceContainer
+from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import record_degradation
+from core.runtime.file_observation import observe_regular_file
 from core.runtime.file_write_gateway import get_file_write_gateway
 from core.runtime.network_gateway import get_network_gateway
 from core.runtime.state_ownership import state_root
@@ -215,6 +219,7 @@ class WebAssetHandler:
 
     def __init__(self) -> None:
         self._download_count = 0
+        self._health = ComponentHealth(None, "no web image has been verified")
         self._started = False
 
     async def start(self) -> None:
@@ -345,6 +350,7 @@ class WebAssetHandler:
                 timeout=30,
                 read_only=True,
                 source="web_asset_handler.download_image",
+                max_response_bytes=self.MAX_FILE_SIZE,
             )
             if not response.get("ok"):
                 raise RuntimeError(str(response.get("error") or response.get("status_code")))
@@ -380,10 +386,6 @@ class WebAssetHandler:
                 logger.warning("Image too large: %s (%d bytes)", url[:60], len(data))
                 return ""
 
-            if len(data) < 100:
-                logger.warning("Image too small: %s (%d bytes)", url[:60], len(data))
-                return ""
-
             # Magic bytes first (cheap), then a real decode under the
             # admission limits. The prefix check alone accepts polyglots,
             # bombs and truncated bodies.
@@ -406,12 +408,8 @@ class WebAssetHandler:
                 )
                 return ""
             if not admission.structurally_verified:
-                # Honest about what was NOT checked, rather than silent.
-                logger.info(
-                    "Image from %s passed magic-byte checks only (%s)",
-                    url[:60],
-                    admission.reason,
-                )
+                self._health = ComponentHealth(None, "the web image could not be structurally verified").at_sample()
+                return ""
             fmt = admission.fmt or fmt
 
             save_path = Path(
@@ -421,73 +419,63 @@ class WebAssetHandler:
                 )
             )
 
-            # Determine filename
-            if not filename:
-                # Generate from URL or hash
-                parsed = urlparse(url)
-                url_path = parsed.path.split("/")[-1] if parsed.path else ""
-                if url_path and "." in url_path:
-                    filename = url_path
-                else:
-                    ext = {"jpeg": ".jpg", "png": ".png", "webp": ".webp", "gif": ".gif"}.get(fmt, ".jpg")
-                    filename = f"image_{hashlib.sha256(data).hexdigest()[:12]}{ext}"
-
-            # Sanitize the filename. It can come straight from the URL
-            # path, so it is attacker-influenced: strip separators and
-            # control characters, then refuse anything that still resolves
-            # somewhere other than the save directory.
-            filename = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', filename)[:200]
-            filename = filename.strip().lstrip(".") or "image"
-            if filename in {".", ".."} or os.sep in filename:
-                filename = f"image_{hashlib.sha256(data).hexdigest()[:12]}.{fmt}"
-
-            # Save
-            file_path = save_path / filename
-            if await asyncio.to_thread(file_path.exists):
-                # Version it
-                stem = file_path.stem
-                suffix = file_path.suffix
-                for v in range(2, 20):
-                    candidate = save_path / f"{stem}_v{v}{suffix}"
-                    if not await asyncio.to_thread(candidate.exists):
-                        file_path = candidate
-                        break
-
-            await get_file_write_gateway().write_bytes_async(
-                file_path,
-                data,
-                source="web_asset_handler.download_image",
-            )
+            digest = hashlib.sha256(data).hexdigest()
+            name = filename or Path(urlparse(url).path).name or f"image_{digest[:12]}"
+            name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip().lstrip(".")[:200]
+            name = name or f"image_{digest[:12]}"
+            mime = f"image/{fmt}"
+            extension = mimetypes.guess_extension(mime, strict=True)
+            if extension is None:
+                raise ValueError("The decoded image has no recognized extension")
+            if mimetypes.guess_type(name, strict=True)[0] != mime:
+                name = str(Path(name).with_suffix(extension))
+            file_path = await self._publish_image(save_path / name, data, digest)
             self._download_count += 1
+            self._health = ComponentHealth(
+                1.0, "decoded web image and verified its published bytes",
+                measurement_source="web_asset_handler.download_image",
+            ).at_sample()
             logger.info("Downloaded image: %s (%d bytes, %s)", file_path.name, len(data), fmt)
             return str(file_path)
 
         except (OSError, RuntimeError, TypeError, ValueError) as e:
+            self._health = ComponentHealth(None, "the latest web image could not be published and read back").at_sample()
             record_degradation("web_asset.download", e)
             logger.debug("Image download failed from %s: %s", url[:60], e)
             return ""
 
+    async def _publish_image(self, target: Path, data: bytes, digest: str) -> Path:
+        gateway = get_file_write_gateway()
+        for revision in range(1, 20):
+            path = target if revision == 1 else target.with_name(f"{target.stem}_v{revision}{target.suffix}")
+            created = await gateway.write_bytes_if_absent_async(path, data, source="web_asset_handler.download_image")
+            try:
+                measured = await asyncio.to_thread(observe_regular_file, path, max_bytes=len(data))
+            except (OSError, ValueError):
+                if created:
+                    raise
+                continue
+            if measured.size == len(data) and measured.sha256 == digest:
+                return path
+            if created:
+                raise OSError("The published image bytes differ from the verified download")
+        raise FileExistsError("No existing image matched and no output version was available")
+
     async def validate_image(self, path: str) -> dict[str, Any]:
         """Validate an image file, structurally — not just its first bytes."""
         p = Path(path)
+        buffer = BytesIO()
         try:
-            size_bytes = await asyncio.to_thread(lambda: p.stat().st_size)
-        # not a failure: a file that is not there is the state this reads for.
-        except FileNotFoundError:
-            return {"valid": False, "error": "File not found"}
-        except OSError as exc:
-            return {"valid": False, "error": f"stat_failed:{type(exc).__name__}"}
-        if size_bytes > self.MAX_FILE_SIZE:
-            return {
-                "valid": False,
-                "error": f"file_exceeds_max_size:{size_bytes}",
-                "size_bytes": size_bytes,
-                "path": str(p),
-            }
-
-        # Reading and decoding are both blocking and unbounded in CPU; a
-        # 50MB read plus a full decode on the event loop is a loop stall.
-        data = await asyncio.to_thread(p.read_bytes)
+            canonical = await asyncio.to_thread(p.resolve, strict=True)
+            observed = await asyncio.to_thread(
+                observe_regular_file, canonical, max_bytes=self.MAX_FILE_SIZE, consume=buffer.write,
+            )
+            if await asyncio.to_thread(p.resolve, strict=True) != canonical:
+                raise OSError("The image path changed while it was being read")
+        except (OSError, RuntimeError, ValueError) as exc:
+            return {"valid": False, "error": str(exc), "path": str(p), "structurally_verified": False}
+        size_bytes = observed.size
+        data = buffer.getvalue()
         is_valid, fmt = self._validate_image_header(data)
         if not is_valid:
             return {
@@ -532,6 +520,9 @@ class WebAssetHandler:
         if data[:2] == b"BM":
             return True, "bmp"
         return False, "unknown"
+
+    def observe_health(self) -> ComponentHealth:
+        return self._health
 
     def get_status(self) -> dict[str, Any]:
         return {"downloads": self._download_count}

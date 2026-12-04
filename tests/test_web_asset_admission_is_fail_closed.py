@@ -180,8 +180,11 @@ class TestTheMimeGateFailsClosed:
             async def ensure_directory_async(self, path, **_kw):
                 return str(path)
 
-            async def write_bytes_async(self, path, data, **kw):
+            async def write_bytes_if_absent_async(self, path, data, **kw):
+                with path.open("xb") as handle:
+                    handle.write(data)
                 writes.append((path, len(data)))
+                return True
 
         monkeypatch.setattr(mod, "get_network_gateway", lambda: _Net())
         monkeypatch.setattr(mod, "get_file_write_gateway", lambda: _Writer())
@@ -231,3 +234,32 @@ class TestHonestyAboutWhatWasChecked:
         assert payload["valid"] is True
         assert payload["structurally_verified"] is True
         assert payload["format"] == "png"
+
+
+@pytest.mark.asyncio
+async def test_image_publication_reuses_identical_bytes_without_clobbering(tmp_path, monkeypatch):
+    import asyncio
+
+    from core.capabilities import web_asset_handler as mod
+
+    image = _image("PNG", 1, 1)
+    existing = tmp_path / "photo.png"
+    existing.write_bytes(b"user's existing file")
+
+    class Network:
+        async def request_async(self, *_args, **options):
+            assert options["max_response_bytes"] == mod.WebAssetHandler.MAX_FILE_SIZE
+            return {"ok": True, "headers": {"Content-Type": "image/png"}, "content": image}
+
+    monkeypatch.setattr(mod, "get_network_gateway", Network)
+    handler = mod.WebAssetHandler()
+    published = await asyncio.gather(
+        handler.download_image("https://example.invalid/photo.html", save_dir=str(tmp_path)),
+        handler.download_image("https://example.invalid/photo.html", save_dir=str(tmp_path)),
+    )
+    target = tmp_path / "photo_v2.png"
+    assert published == [str(target), str(target)]
+    assert existing.read_bytes() == b"user's existing file"
+    assert target.read_bytes() == image
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["photo.png", "photo_v2.png"]
+    assert handler.observe_health().score == 1.0

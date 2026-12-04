@@ -75,6 +75,9 @@ class FakeFileWriteGateway:
         self.byte_writes.append({"path": target, "payload": bytes(payload), "source": source})
         return True
 
+    async def write_bytes_if_absent_async(self, *args, **kwargs):
+        return self.write_bytes_if_absent(*args, **kwargs)
+
     # Async lane delegators: production code now calls *_async; fakes
     # must mirror the gateway surface or every governed write breaks.
     async def write_text_async(self, *args, **kwargs):
