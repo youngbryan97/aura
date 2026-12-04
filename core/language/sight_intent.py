@@ -139,7 +139,7 @@ class SightIntent:
         return self.kind in ("look", "camera_on", "camera_off")
 
 
-def classify(message: str) -> SightIntent:
+def classify(message: str, *, action_only: bool = False) -> SightIntent:
     """Decide whether this turn is about the camera, and in which sense."""
     text = " ".join(str(message or "").split())
     if not text:
@@ -196,6 +196,9 @@ def classify(message: str) -> SightIntent:
                     constituent = " ".join(member.text for member in token.subtree if member.i not in detached)
                     if _DEICTIC.search(constituent):
                         return SightIntent("look", question=clause, reason="direct perception request with a present target")
+
+    if action_only:
+        return SightIntent("none")
 
     # Language is not a finite trigger list. Requests such as "which of your
     # senses can actually tell whether anyone else is physically here?" do not

@@ -76,11 +76,10 @@ async def _run_chat_preflight_sight_how_many(_original_user_message, _turn_senso
     try:
         from core.language.sight_intent import classify as _classify_sight
 
-        # The classifier embeds the turn through the resident encoder.
-        # A forward pass on the API server's loop is a forward pass
-        # nobody else's request can run beside (2026-09-16: the
-        # server was silent for fifty minutes inside this call).
-        _sight = await asyncio.to_thread(_classify_sight, _original_user_message)
+        # This step handles direct requests. It has no use for a semantic
+        # suggestion that carries no camera authority. The stage took
+        # 15.9s on a text-only turn when it still computed suggestions.
+        _sight = await asyncio.to_thread(_classify_sight, _original_user_message, action_only=True)
         if _sight.kind == "look":
             from core.senses.sight import look as _look
 

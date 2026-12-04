@@ -143,6 +143,23 @@ def test_physical_perception_follows_meaning_across_paraphrases(message: str) ->
 
 
 @pytest.mark.asyncio
+async def test_chat_sight_preflight_only_reads_direct_requests(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from interface.routes.chat_preflight_senses import _run_chat_preflight_sight_how_many
+
+    def unused_suggestion(*args, **kwargs):
+        pytest.fail("the action preflight cannot consume a semantic suggestion")
+
+    monkeypatch.setattr("core.cognition.evidence_relevance.wants_evidence", unused_suggestion)
+    message = "Compared with your usual, how does this moment feel?"
+    body = SimpleNamespace(message=message)
+    assert await _run_chat_preflight_sight_how_many(message, None, body) is None
+    assert body.message == message
+    assert classify("How many fingers am I holding up?", action_only=True).kind == "look"
+
+
+@pytest.mark.asyncio
 async def test_a_source_suggestion_cannot_authorize_capture(monkeypatch):
     from types import SimpleNamespace
 

@@ -104,7 +104,7 @@ def test_the_warm_encodes_the_anchors_too():
 def test_the_preflight_classifies_sight_off_the_server_loop():
     # The sight step moved whole into chat_preflight_senses.py (the size ratchet); chat_preflight imports it.
     source = Path("interface/routes/chat_preflight_senses.py").read_text(encoding="utf-8")
-    assert "await asyncio.to_thread(_classify_sight, _original_user_message)" in source
+    assert "await asyncio.to_thread(_classify_sight, _original_user_message, action_only=True)" in source
 
 
 def test_the_warmup_waits_for_the_cortex_rather_than_giving_up():
