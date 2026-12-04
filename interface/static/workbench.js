@@ -129,6 +129,7 @@
     const $ = (q) => root.querySelector(q);
     const log = $('.wb-log'), scroller = $('.wb-session'), say = $('.wb-say textarea'), view = $('.wb-view'), latest = $('.wb-latest'), menu = $('.wb-menu'), switcher = $('.wb-switch');
     const HERS = { id: OWN, title: 'Her own time' };
+    let latestTrial = null;
     // The head: the work's name, what was asked of it under that, and its picture.
     const space = (bytes) => `${(bytes / (1024 ** 2)).toLocaleString(undefined, { maximumFractionDigits: 2 })} MiB`;
     function named(w) {
@@ -175,7 +176,7 @@
     function choose(id) {
       if (id === chosen) return;
       clearTimeout(timer); cancelAnimationFrame(raf); raf = 0; live = null; writing = ''; if (chosen) drafts.set(chosen, say.value);
-      chosen = id; last = null; after = 0; files = new Map(); checks = []; design = null; program = null; kept = 0; group = null; target = ''; shownN = 0; liveKey = ''; part = ''; pinned = true; asking = [];
+      chosen = id; last = null; after = 0; files = new Map(); checks = []; latestTrial = null; design = null; program = null; kept = 0; group = null; target = ''; shownN = 0; liveKey = ''; part = ''; pinned = true; asking = [];
       log.innerHTML = ''; view.innerHTML = ''; say.value = drafts.get(id) || ''; named(id === OWN ? HERS : list.find((x) => x.id === id) || { id, title: '' }); $('.wb-status').textContent = ''; root.classList.toggle('wb-own', id === OWN);
       if (!id) {
         const state = $('.wb-state');
@@ -227,7 +228,9 @@
         into().appendChild(card('code', `${was ? 'Changed' : 'Wrote'} <b>${esc(h.name)}</b>`, `<span class="plus">+${d.added}</span>${d.gone ? ` <span class="minus">−${d.gone}</span>` : ''}`, () => (was ? drawnDiff(d, h.language) : `<pre class="wb-code">${lit(h.code || '', h.language)}</pre>`)));
       },
       tried(h) {
-        const bad = (h.results || []).filter((r) => !r.ok); const before = new Map(checks.map((r) => [r.name, r.ok])); checks = (h.results || []).slice(); drawAgain();
+        const bad = (h.results || []).filter((r) => !r.ok); const before = new Map(checks.map((r) => [r.name, r.ok])); checks = (h.results || []).slice();
+        latestTrial = { passing: h.good, total: h.of };
+        drawAgain();
         const gained = checks.filter((r) => r.ok && before.get(r.name) === false).length, lost = checks.filter((r) => !r.ok && before.get(r.name) === true).length;
         const c = card('tried', esc(h.title), `${gained ? `<span class="plus">+${gained}</span> ` : ''}${lost ? `<span class="minus">−${lost}</span> ` : ''}<b>${h.good}</b> of ${h.of} hold`, () => `<ul class="wb-checks">${bad.slice(0, 40).map(checkRow).join('')}${bad.length ? '' : '<li class="ok">' + icon('ok') + '<span>Everything it was tried for holds</span></li>'}</ul>`, bad.length > 0 && bad.length < 4);
         c.classList.toggle('all', !bad.length && h.of > 0); c.querySelector('summary').insertAdjacentHTML('beforeend', `<span class="wb-meter"><i style="width:${h.of ? (100 * h.good) / h.of : 0}%"></i></span>`); into().appendChild(c); drawTabs();
@@ -286,7 +289,12 @@
     }
 
     // ── what stands beside it: the program, its code, what holds ───
-    const TABS = () => [...(wide ? [] : [['session', 'Session']]), ['preview', 'Running'], ['code', 'Code'], ['checks', checks.length ? `Checks ${checks.filter((r) => r.ok).length}/${checks.length}` : 'Checks']];
+    const checkCount = () => last?.saved_checks ?? latestTrial;
+    const TABS = () => {
+      const score = checkCount();
+      return [...(wide ? [] : [['session', 'Session']]), ['preview', 'Running'], ['code', 'Code'],
+        ['checks', score?.total ? `Checks ${score.passing}/${score.total}` : 'Checks']];
+    };
     function drawTabs() { const bar = $('.wb-tabs'); if (!bar) return; bar.innerHTML = TABS().map(([k, t]) => `<button role="tab" aria-selected="${k === tab}" class="${k === tab ? 'on' : ''}" data-tab="${k}">${t}</button>`).join('') + (tab === 'preview' && kept ? `<button class="wb-quiet wb-reload" data-again title="Begin it again">${icon('again')}</button>` : ''); if (tab === 'checks') drawView(); }
     async function drawView() {
       if (!chosen) return;
@@ -304,8 +312,14 @@
         const text = program.parts[part] || '', language = program.language || 'javascript';
         view.className = 'wb-view wb-files'; view.innerHTML = `<nav>${names.map((n) => `<button data-part="${esc(n)}" class="${n === part ? 'on' : ''}">${esc(n.replace(/^.*:/, ''))}</button>`).join('')}</nav><pre class="wb-code wb-numbered">${text.split('\n').map((l) => `<div class="wb-l">${lit(l, language) || '&#8203;'}</div>`).join('')}</pre>`;
       } else if (tab === 'checks') {
-        view.className = 'wb-view'; const good = checks.filter((r) => r.ok).length;
-        view.innerHTML = checks.length ? `<div class="wb-score"><strong>${good}</strong> of ${checks.length} hold<span class="wb-meter"><i style="width:${(100 * good) / checks.length}%"></i></span></div><ul class="wb-checks">${[...checks].sort((a, b) => a.ok - b.ok).map(checkRow).join('')}</ul>` : blank('tried', design ? 'Its tests are being written' : 'Nothing tried yet', 'What has to hold of it shows here, and whether it does.');
+        view.className = 'wb-view';
+        const score = checkCount();
+        const trialLabel = last?.saved_checks && latestTrial?.total
+          ? `<h3>Latest trial · ${latestTrial.passing} of ${latestTrial.total} passing</h3>` : '';
+        const details = checks.length ? `<ul class="wb-checks">${[...checks].sort((a, b) => a.ok - b.ok).map(checkRow).join('')}</ul>` : '';
+        view.innerHTML = score?.total
+          ? `<div class="wb-score">${last?.saved_checks ? 'Saved program' : 'Latest trial'} · <strong>${score.passing}</strong> of ${score.total} passing<span class="wb-meter"><i style="width:${(100 * score.passing) / score.total}%"></i></span></div>${trialLabel}${details}`
+          : blank('tried', design ? 'Its tests are being written' : 'Nothing tried yet', 'What has to hold of it shows here, and whether it does.');
       }
     }
 
@@ -321,7 +335,7 @@
       drawStatus();
     }
     // A work that ended with some of its checks failing can be gone on with, without anything new asked of it.
-    function drawAgain() { const b = $('[data-do=again]'), w = last; if (b) b.hidden = !w || w.state === 'going' || w.state === 'held' || chosen === OWN || !checks.some((r) => !r.ok); }
+    function drawAgain() { const b = $('[data-do=again]'), w = last, score = checkCount(); if (b) b.hidden = !w || w.state === 'going' || w.state === 'held' || chosen === OWN || !score || score.passing >= score.total; }
     function drawStatus() {
       const w = last, box = $('.wb-status'); if (!w) { box.textContent = ''; return; }
       const n = w.now || {}, now = Date.now() / 1000;
@@ -339,10 +353,12 @@
     }
     function came(w) {
       if (w.id !== chosen) return;
+      const saved = last?.saved_checks;
       last = { ...(last || {}), ...w, happened: undefined };
       const n = w.now || {};
       for (const h of w.happened || []) { if (h.n > after && (h.what === 'code' || h.what === 'tried' || h.what === 'step' || h.what === 'says')) wrote(''); happened(h); }
       if (typeof n.writing === 'string') wrote(n.writing); else if (!('writing' in n)) wrote('');
+      if (saved?.passing !== last.saved_checks?.passing || saved?.total !== last.saved_checks?.total) drawTabs();
       drawHead(); if ((w.happened || []).length && pinned) requestAnimationFrame(() => down(false));
     }
 

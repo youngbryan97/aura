@@ -39,6 +39,18 @@ class PutDown(Exception):
     """What was being written was put down, because somebody spoke to the work or stopped it."""
 
 
+@dataclass(frozen=True, slots=True)
+class SavedProgramChecks:
+    passed: int
+    total: int
+
+    @classmethod
+    def recorded(cls, passed: object, total: object) -> SavedProgramChecks | None:
+        if type(passed) is int and type(total) is int and 0 <= passed <= total:
+            return cls(passed, total)
+        return None
+
+
 @dataclass
 class Work:
     id: str
@@ -110,6 +122,13 @@ class Work:
     def kept(self, holds: int, of: int) -> None:
         """What it makes is on disk, as it stands."""
         self.happened("kept", holds=holds, of=of)
+
+    def saved_checks(self, events: deque[dict[str, Any]] | None = None) -> SavedProgramChecks | None:
+        """Read the trial that was saved with the program."""
+        for event in reversed(self._happened.copy() if events is None else events):
+            if event["what"] == "kept":
+                return SavedProgramChecks.recorded(event.get("holds"), event.get("of"))
+        return None
 
     def painted(self, name: str, shows: str) -> None:
         """A picture she made for it."""
@@ -222,9 +241,12 @@ class Work:
         since = now.get("writing_since")
         if since and now.get("tokens"):
             now["a_second"] = round(now["tokens"] / max(0.1, time.time() - since), 1)
+        events = self._happened.copy()
+        saved = self.saved_checks(events)
         return {"id": self.id, "title": self.title, "kind": self.kind, "state": self.state, "began": self.began,
                 "ended": self.ended, "now": now, "stalled": self.stalled(),
-                "happened": [row for row in self._happened if row["n"] > after]}
+                "saved_checks": {"passing": saved.passed, "total": saved.total} if saved is not None else None,
+                "happened": [row for row in events if row["n"] > after]}
 
 
 class Workbench:

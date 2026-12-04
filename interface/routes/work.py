@@ -99,7 +99,11 @@ async def works(_: None = Depends(_require_internal)) -> JSONResponse:
 @router.get("/work/{work_id}")
 async def work_seen(work_id: str, after: int = 0, _: None = Depends(_require_internal)) -> JSONResponse:
     """One work, and what has happened in it after the last that was seen."""
-    return JSONResponse(_the(work_id).seen(after))
+    work = _the(work_id)
+    seen = work.seen(after)
+    if seen["saved_checks"] is None:
+        seen["saved_checks"] = await _recover_saved_checks(work)
+    return JSONResponse(seen)
 
 
 @router.get("/work/{work_id}/stream")
@@ -112,11 +116,14 @@ async def stream(work_id: str, after: int = 0, _: None = Depends(_require_intern
 async def _as_it_goes(work: Work, after: int) -> AsyncIterator[str]:
     sent, stood, said = "", "", 0.0
     ledger = get_requests_of_her()
+    recovered = await _recover_saved_checks(work) if work.saved_checks() is None else None
     while True:
         project = ledger.get(work.id)
         if project is not None and project.removed_at:
             return
         seen = work.seen(after)
+        if seen["saved_checks"] is None:
+            seen["saved_checks"] = recovered
         now = seen["now"]
         writing = now.pop("writing", None)
         now["is_writing"] = writing is not None
@@ -131,6 +138,14 @@ async def _as_it_goes(work: Work, after: int) -> AsyncIterator[str]:
             stood, said = stands, time.monotonic()
             yield f"event: seen\ndata: {json.dumps(seen, ensure_ascii=False)}\n\n"
         await asyncio.sleep(LOOKS_S if work.state == "going" else QUIET_S / 2)
+
+
+async def _recover_saved_checks(work: Work) -> dict[str, int] | None:
+    request = get_requests_of_her().get(work.id)
+    if request is None or request.effect not in {"program", "program_changed"}:
+        return None
+    checks = (await asyncio.to_thread(project_lifecycle.saved_project, request)).checks
+    return {"passing": checks.passed, "total": checks.total} if checks is not None else None
 
 
 def _alike(a: str, b: str) -> int:

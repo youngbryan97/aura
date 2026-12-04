@@ -164,7 +164,11 @@ def test_catalogue_removal_unloads_the_last_project_preview(tmp_path):
     source = (_STATIC / "workbench.js").read_text(encoding="utf-8")
     page_file = tmp_path / "removed.html"
     page_file.write_text("""<!doctype html><div id="workbench"></div><script>
-const work = {id: 'old', title: 'A project', state: 'done', progress: 'partly', made: 'index.html', now: {}, happened: []};
+const work = {id: 'old', title: 'A project', state: 'done', progress: 'partly', made: 'index.html', now: {},
+  saved_checks: {passing: 9, total: 12}, happened: [
+    {n: 1, what: 'tried', title: 'Last candidate', good: 7, of: 13, results: [{name: 'Last candidate failed', ok: false}]}
+  ]
+};
 window.catalogue = [work];
 window.fetch = async () => ({ok: true, json: async () => ({works: window.catalogue})});
 window.EventSource = class {
@@ -186,6 +190,10 @@ window.it = mountWorkbench(document.getElementById('workbench'), {wide: true});
             page = await browser.new_page()
             await page.goto(page_file.as_uri())
             await page.wait_for_function("document.querySelector('.wb-state').textContent === 'Partially complete'")
+            await page.get_by_role("tab", name="Checks 9/12").click()
+            assert await page.get_by_text("Saved program · 9 of 12 passing").is_visible()
+            assert await page.get_by_role("heading", name="Latest trial · 7 of 13 passing").is_visible()
+            assert await page.get_by_text("Last candidate failed", exact=True).last.is_visible()
             await page.click("[data-tab=preview]")
             await page.wait_for_selector("iframe[data-src^='/api/work/old/']", state="attached")
             await page.evaluate("async () => { window.catalogue = []; await window.it.show(); }")

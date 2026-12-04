@@ -25,6 +25,8 @@ def catalogue(tmp_path, monkeypatch):
     work = bench.begin(own.id, own.said, own.effect)
     work.state = "done"
     work.happened("design", design={"name": "Little Virtual Computer", "about": "An offline simulator with a step debugger."})
+    work.kept(3, 4)
+    work.tried("An improvement that was discarded", [{"name": "build", "ok": False}])
     other = ledger.asked("Track what I watch.", effect="program", conversation=SESSION)
     other.project_name = "Watchlist"
     bench.begin(other.id, other.said, other.effect).state = "done"
@@ -38,7 +40,9 @@ def test_work_design_wins_over_the_latest_different_request(catalogue):
     found = observe_work("What's the “Little Virtual Computer” for?", conversation=SESSION, ledger=ledger, bench=bench)
     (observation,) = found.named
     assert observation.request.id == own.id
-    assert observation.evidence(details=True)["checks_failed"] == 1
+    evidence = observation.evidence(details=True)
+    assert evidence["requirements_unmet"] == 1
+    assert evidence["saved_program_checks"] == {"passing": 3, "total": 4}
     context = found.prompt_block()
     assert "offline simulator with a step debugger" in context
     assert "Watchlist" not in context
@@ -74,7 +78,8 @@ async def test_named_status_reads_her_project_without_resuming_any_work(catalogu
         assert amplifier.is_amplifiable(message) is None
         held = chat_no_reply.what_the_runtime_held(message)
         assert "Recorded design — An offline simulator with a step debugger." in held
-        assert "Recorded checks — 1 passed, 1 failed, 0 unresolved." in held
+        assert "Saved program checks — 3 of 4 passing." in held
+        assert "Recorded requirements — 1 met, 1 unmet, 0 unresolved." in held
         assert chat_no_reply.what_the_runtime_held("How many checks does Watchlist pass?") == ""
         assert _matches_corpus("How does a physical computer interpret an instruction?")
     assert _matches_corpus(message)
@@ -180,10 +185,14 @@ def test_legacy_project_manifest_supplies_the_name_after_workbench_eviction(cata
     folder.mkdir(parents=True)
     own.made["page"] = str(folder / "index.html")
     manifest = folder / "program.json"
-    manifest.write_text(json.dumps({"design": {"name": "Little Virtual Computer", "about": "Run an offline simulator."}}))
+    manifest.write_text(json.dumps({
+        "design": {"name": "Little Virtual Computer", "about": "Run an offline simulator."},
+        "tried": [{"name": "run", "ok": True}, {"name": "debug", "ok": False}, {"name": "step", "ok": True}],
+    }))
     monkeypatch.setattr(project_lifecycle, "_known_build_roots", lambda: (root,))
     found = observe_work("Little Virtual Computer", conversation=SESSION, ledger=ledger, bench=Workbench())
     assert found.named[0].description == "Run an offline simulator."
+    assert found.named[0].evidence(details=True)["saved_program_checks"] == {"passing": 2, "total": 3}
 
     manifest.unlink()
     unrelated = tmp_path / "unrelated.json"

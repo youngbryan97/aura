@@ -8,12 +8,14 @@ import plistlib
 import re
 import time
 from collections.abc import Coroutine
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypedDict
 
-from core.runtime.lockdep import checked_async_lock
 from core.runtime.file_read_gateway import StableFileIdentity, open_stable_readonly_binary
+from core.runtime.lockdep import checked_async_lock
+from core.understanding.workbench import SavedProgramChecks
 
 if TYPE_CHECKING:
     from core.understanding.requests_of_her import Request, RequestsOfHer
@@ -144,36 +146,51 @@ def _known_build_roots() -> tuple[Path, ...]:
     return tuple(root.resolve() for root in where_builds_are())
 
 
+@dataclass(frozen=True, slots=True)
+class SavedProject:
+    name: str = ""
+    about: str = ""
+    checks: SavedProgramChecks | None = None
+
+
 @lru_cache(maxsize=256)
-def _read_build_design(path: Path, identity: StableFileIdentity) -> tuple[str, str]:
+def _read_build_record(path: Path, identity: StableFileIdentity) -> SavedProject:
     with open_stable_readonly_binary(path, max_bytes=2 * 1024**2) as (source, before):
         if before != identity:
             raise OSError("the project manifest changed before it was read")
         manifest = json.load(source)
     if not isinstance(manifest, dict):
-        return "", ""
+        return SavedProject()
     design = manifest.get("design")
     if not isinstance(design, dict):
         design = {}
-    return str(design.get("name") or manifest.get("title") or "")[:120], str(design.get("about") or "")[:300]
+    tried = manifest.get("tried")
+    checks = None
+    if isinstance(tried, list) and all(isinstance(row, dict) and type(row.get("ok")) is bool for row in tried):
+        checks = SavedProgramChecks(sum(row["ok"] for row in tried), len(tried))
+    return SavedProject(
+        str(design.get("name") or manifest.get("title") or "")[:120],
+        str(design.get("about") or "")[:300],
+        checks,
+    )
 
 
-def project_design(request: Request) -> tuple[str, str]:
-    """Recover the recorded design when the workbench session has aged out."""
+def saved_project(request: Request) -> SavedProject:
+    """Recover the saved program evidence when the workbench session has aged out."""
     folder = _page_folder(request)
     if request.removed_at or folder is None or not folder.is_absolute():
-        return "", ""
+        return SavedProject()
     try:
         if folder.resolve() != folder:
-            return "", ""
+            return SavedProject()
         parent = folder.parent.parent if folder.parent.name == "put_away" else folder.parent
         legacy = parent in _known_build_roots()
         if not legacy and not (request.experiment and folder.is_relative_to(project_root(request))):
-            return "", ""
+            return SavedProject()
         manifest = folder / "program.json"
-        return _read_build_design(manifest, StableFileIdentity.from_stat(manifest.lstat()))
+        return _read_build_record(manifest, StableFileIdentity.from_stat(manifest.lstat()))
     except (OSError, ValueError, ProjectConflictError):
-        return "", ""
+        return SavedProject()
 
 
 def _installed_copy(request: Request, folder: Path, others: list[Request]) -> Path | None:

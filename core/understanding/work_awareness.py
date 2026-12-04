@@ -5,12 +5,12 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
-from core.understanding.project_lifecycle import project_design
+from core.understanding.project_lifecycle import saved_project
 from core.understanding.requests_of_her import HERSELF, WORKING, Request, RequestsOfHer, line_of
-from core.understanding.workbench import Work, Workbench
+from core.understanding.workbench import SavedProgramChecks, Work, Workbench
 
 
 def work_design(work: Work | None) -> dict[str, Any]:
@@ -27,7 +27,8 @@ def _design_identity(request: Request | None, work: Work | None) -> tuple[str, s
     name = work_record.get("name") or (request.project_name if request else "")
     about = work_record.get("about") or (request.project_about if request else "")
     if not name and request is not None and request.effect in {"program", "program_changed"}:
-        name, about = project_design(request)
+        saved = saved_project(request)
+        name, about = saved.name, saved.about
     return _excerpt(name, 120), _excerpt(about, 300)
 
 
@@ -50,6 +51,7 @@ class WorkObservation:
     description: str
     phase: str
     current_step: str
+    saved_checks: SavedProgramChecks | None = None
 
     def runtime_summary(self) -> str:
         """Describe the recorded project when the runtime has to report its read."""
@@ -59,11 +61,13 @@ class WorkObservation:
             lines.append(f"Recorded design — {evidence['recorded_design_description']}")
         if evidence["recorded_objective"]:
             lines.append(f"Recorded objective — {evidence['recorded_objective']}")
-        passed, failed, unknown = (
-            evidence["checks_passed"], evidence["checks_failed"], evidence["checks_unknown"],
+        if self.saved_checks is not None and self.saved_checks.total:
+            lines.append(f"Saved program checks — {self.saved_checks.passed} of {self.saved_checks.total} passing.")
+        met, unmet, unknown = (
+            evidence["requirements_met"], evidence["requirements_unmet"], evidence["requirements_unresolved"],
         )
-        if passed + failed + unknown:
-            lines.append(f"Recorded checks — {passed} passed, {failed} failed, {unknown} unresolved.")
+        if met + unmet + unknown:
+            lines.append(f"Recorded requirements — {met} met, {unmet} unmet, {unknown} unresolved.")
         if self.current_step:
             lines.append(f"Current step — {self.current_step}")
         return "\n".join(lines)
@@ -82,10 +86,12 @@ class WorkObservation:
             evidence.update(
                 recorded_objective=_excerpt(request.said, 360),
                 recorded_design_description=self.description,
-                checks_passed=sum(part.stands == "met" for part in request.parts),
-                checks_failed=sum(part.stands == "unmet" for part in request.parts),
-                checks_unknown=sum(part.stands == "unknown" for part in request.parts),
-                failed_checks=[_excerpt(part.what, 170) for part in request.parts if part.stands == "unmet"][:4],
+                saved_program_checks={"passing": self.saved_checks.passed, "total": self.saved_checks.total}
+                if self.saved_checks is not None else None,
+                requirements_met=sum(part.stands == "met" for part in request.parts),
+                requirements_unmet=sum(part.stands == "unmet" for part in request.parts),
+                requirements_unresolved=sum(part.stands == "unknown" for part in request.parts),
+                unmet_requirements=[_excerpt(part.what, 170) for part in request.parts if part.stands == "unmet"][:4],
                 latest_recorded_outcome=_excerpt(request.tries[-1].came_to, 420) if request.tries else "",
                 artifact_recorded=bool(request.made.get("page")),
                 sandboxed=request.experiment,
@@ -166,6 +172,12 @@ def observe_work(
         if any(left <= start and end <= right and (left, right) != (start, end) for (left, right), _ in matches):
             continue
         named[observation.request.id] = observation
+    for project_id, observation in named.items():
+        work = works.get(project_id)
+        checks = work.saved_checks() if work is not None else None
+        if checks is None and observation.request.effect in {"program", "program_changed"}:
+            checks = saved_project(observation.request).checks
+        named[project_id] = replace(observation, saved_checks=checks)
     observations.sort(key=lambda item: (item.request.changed_at, item.request.opened_at), reverse=True)
     active = tuple(item for item in observations if item.phase in {"going", "held"} or item.request.stands == WORKING)
     return WorkAwareness(tuple(named.values()), active)

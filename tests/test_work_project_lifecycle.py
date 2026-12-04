@@ -250,11 +250,14 @@ async def test_deleting_a_project_ends_an_open_work_stream(ledger):
     project = _project(ledger)
     root = projects.project_root(project)
     project.made["page"] = str(_write(root))
+    (root / "program.json").write_text(json.dumps({"tried": [{"ok": True}, {"ok": False}]}))
     current = Work(project.id, project.said, kind=project.effect)
     current.state = "done"
     stream = work._as_it_goes(current, 0)
     try:
-        assert (await anext(stream)).startswith("event: seen")
+        first = await anext(stream)
+        assert first.startswith("event: seen")
+        assert json.loads(first.split("data: ", 1)[1])["saved_checks"] == {"passing": 1, "total": 2}
         await projects.remove(project, ledger)
         with pytest.raises(StopAsyncIteration):
             await anext(stream)
