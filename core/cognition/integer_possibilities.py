@@ -109,6 +109,17 @@ class IntegerPossibilities:
             if all(name not in bindings or bindings[name] in values for name, values in domain)
         )
 
+    def count_product(self, domain: Domain) -> int:
+        """Count retained worlds inside a normalized integer product."""
+        axes = dict(domain)
+        if axes.keys() - self.unknowns.keys():
+            raise KeyError("the product belongs to a different possibility space")
+        return sum(
+            coefficient * math.prod(choices_size(values) for _, values in intersection)
+            for product, coefficient in self._terms.items()
+            if (intersection := _intersect(product, axes)) is not None
+        )
+
     def exclude_products(self, exclusions: Iterable[tuple[Mapping[str, Iterable[int]], str]]) -> int:
         """Apply proved exclusions only, preserving unsupported and deferred worlds."""
         pending = []

@@ -1,8 +1,8 @@
 from itertools import product
 
-from core.cognition.floor_classes import OpenFloorProgram, observe_floor_result
+from core.cognition.floor_classes import OpenFloorProgram, classify_floor_program, observe_floor_result
 from core.cognition.integer_possibilities import IntegerPossibilities
-from core.cognition.the_floor_she_stands_on import BELOW, V, N
+from core.cognition.the_floor_she_stands_on import A, BELOW, IF, L, N, V, Y
 
 
 def test_a_floor_observation_restricts_a_huge_domain_without_materializing_it():
@@ -54,3 +54,35 @@ def test_uncomputed_floor_classes_stay_possible():
     reading = observe_floor_result(worlds, test, 1, because="Verified reading", fuel=1)
     assert not reading.complete
     assert worlds.count() == 10**24 and not worlds.refutations
+
+
+def test_a_second_floor_observation_spends_its_cell_budget_only_on_possible_branches():
+    end = 10**30
+    axes = {"level": range(end), "source": range(end)}
+    worlds = IntegerPossibilities(axes)
+    scope = ("level", "source")
+    guard = BELOW(V("level"), N(10))
+    observe_floor_result(worlds, OpenFloorProgram.from_expression(guard, scope), 1, because="verified initial reading")
+
+    diverges = Y("recur", L("x", A(V("recur"), V("x"))))
+    check = OpenFloorProgram.from_expression(IF(guard, N(7), A(diverges, N(0))), scope)
+    unconditioned = classify_floor_program(check, axes, fuel=200, max_cells=1)
+    assert not unconditioned.complete
+
+    retained = observe_floor_result(worlds, check, 7, because="second reading", fuel=200, max_cells=1)
+    assert retained.complete
+    assert retained.counts == ((7, 10 * end),)
+    assert retained.steps < 200 and retained.restriction_terms > 0
+    assert len(worlds.refutations) == 1
+
+
+def test_constant_class_counts_only_worlds_that_survived_correlated_refutations():
+    worlds = IntegerPossibilities({"x": range(10), "y": range(10)})
+    worlds.exclude_products((({"x": range(3), "y": range(5, 10)}, "ruled out by measurement"),))
+    check = OpenFloorProgram.from_expression(N(4), ("x", "y"))
+    retained = classify_floor_program(check, worlds, max_cells=1)
+    assert retained.counts == ((4, 85),)
+
+    worlds.exclude_products((({}, "independent contradictory measurement"),))
+    empty = classify_floor_program(check, worlds, max_cells=1)
+    assert empty.complete and empty.counts == () and empty.steps == 0

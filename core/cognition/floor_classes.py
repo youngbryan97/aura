@@ -69,9 +69,12 @@ class FloorClass:
     domain: Domain
     outcome: int | None
     status: Literal["computed", "fuel", "integer_size", "cells", "stuck", "non_integer"]
+    retained_size: int | None = None
 
     @property
     def size(self) -> int:
+        if self.retained_size is not None:
+            return self.retained_size
         return math.prod(_choices_size(values) for _, values in self.domain)
 
 
@@ -80,6 +83,8 @@ class FloorPartition:
     classes: tuple[FloorClass, ...]
     #: Charged evaluation and continuation work. Refused work is unspent.
     steps: int
+    #: Signed products visited to establish whether a branch still has worlds.
+    restriction_terms: int = 0
 
     @property
     def complete(self) -> bool:
@@ -301,28 +306,41 @@ def _cut_choices(choices: range, cuts: tuple[int, ...]) -> tuple[range, ...]:
 
 def classify_floor_program(
     program: OpenFloorProgram,
-    inputs: Mapping[str, Iterable[int]],
+    inputs: Mapping[str, Iterable[int]] | IntegerPossibilities,
     *,
     fuel: int = ENOUGH_STEPS,
     max_cells: int = 1024,
     integer_bits: int = 4096,
 ) -> FloorPartition:
-    """Evaluate an open floor term built with the input names as its outer scope."""
+    """Evaluate an open term over a product or its exactly retained worlds."""
     if any(type(value) is not int or value < 1 for value in (fuel, max_cells, integer_bits)):
         raise ValueError("floor class budgets must be positive integers")
-    if inputs.keys() != set(program.scope):
+    restricted = inputs if isinstance(inputs, IntegerPossibilities) else None
+    axes = inputs.unknowns if isinstance(inputs, IntegerPossibilities) else inputs
+    if axes.keys() != set(program.scope):
         raise ValueError("the finite domain must cover exactly the program's input names")
-    domain = tuple((name, integer_choices(inputs[name])) for name in program.scope)
+    domain = tuple((name, integer_choices(axes[name])) for name in program.scope)
+    restriction_terms = 0
+
+    def size_within(cell: Domain) -> int | None:
+        nonlocal restriction_terms
+        if restricted is None:
+            return None
+        restriction_terms += restricted.term_count
+        return restricted.count_product(cell)
 
     env = tuple(
         next(iter(values)) if _choices_size(values) == 1 else UndeterminedInput(index)
         for index, (_, values) in enumerate(reversed(domain))
     )
-    pending: list[tuple[Domain, _FloorRead | None, int | None]] = [(domain, None, None)]
+    population = size_within(domain)
+    pending: list[tuple[Domain, _FloorRead | None, int | None, int | None]] = (
+        [(domain, None, None, population)] if population != 0 else []
+    )
     classes: list[FloorClass] = []
     meter = _Meter(fuel, integer_bits=integer_bits)
     while pending:
-        cell, continuation, chosen = pending.pop()
+        cell, continuation, chosen, population = pending.pop()
         try:
             if continuation is None:
                 result = run(program.code, env, meter=meter)
@@ -344,42 +362,53 @@ def classify_floor_program(
                     split_at = len(cell) - 1 - boundary.index
                     axis, choices = cell[split_at]
                     pieces = _cut_choices(choices, boundary.cuts) if isinstance(choices, range) else ()
-                    if 1 < len(pieces) <= remaining_cells:
+                    if len(pieces) > 1:
+                        branches = []
                         for piece in reversed(pieces):
                             branch = (*cell[:split_at], (axis, piece), *cell[split_at + 1 :])
-                            pending.append((branch, read, None))
-                        continue
+                            size_in_branch = size_within(branch)
+                            if size_in_branch != 0:
+                                branches.append((branch, read, None, size_in_branch))
+                        if len(branches) <= remaining_cells:
+                            pending.extend(branches)
+                            continue
                     outcome = None
                 except (_UnknownAbstraction, FloorResourceLimit, Stuck):
                     outcome = None
                 except OutOfFuel:
-                    classes.append(FloorClass(cell, None, "fuel"))
-                    classes.extend(FloorClass(unread, None, "fuel") for unread, _, _ in reversed(pending))
+                    classes.append(FloorClass(cell, None, "fuel", population))
+                    classes.extend(
+                        FloorClass(unread, None, "fuel", retained) for unread, _, _, retained in reversed(pending)
+                    )
                     break
                 if outcome is not None or needs_abstraction:
-                    classes.append(FloorClass(cell, outcome, "cells" if outcome is None else "computed"))
+                    classes.append(FloorClass(cell, outcome, "cells" if outcome is None else "computed", population))
                     continue
             ordered = reversed(values) if isinstance(values, range) else sorted(values, reverse=True)
             for value in ordered:
                 branch = (*cell[:at], (name, frozenset({value})), *cell[at + 1 :])
-                pending.append((branch, read, value))
+                size_in_branch = size_within(branch)
+                if size_in_branch != 0:
+                    pending.append((branch, read, value, size_in_branch))
         except OutOfFuel:
-            classes.append(FloorClass(cell, None, "fuel"))
-            classes.extend(FloorClass(unread, None, "fuel") for unread, _, _ in reversed(pending))
+            classes.append(FloorClass(cell, None, "fuel", population))
+            classes.extend(
+                FloorClass(unread, None, "fuel", retained) for unread, _, _, retained in reversed(pending)
+            )
             break
         except FloorResourceLimit:
-            classes.append(FloorClass(cell, None, "integer_size"))
+            classes.append(FloorClass(cell, None, "integer_size", population))
         except Stuck:
-            classes.append(FloorClass(cell, None, "stuck"))
+            classes.append(FloorClass(cell, None, "stuck", population))
         else:
             if type(result) is int:
-                classes.append(FloorClass(cell, result, "computed"))
+                classes.append(FloorClass(cell, result, "computed", population))
             else:
-                classes.append(FloorClass(cell, None, "non_integer"))
+                classes.append(FloorClass(cell, None, "non_integer", population))
     from core.verify.turn_receipt import record_floor_class_work
 
     record_floor_class_work(meter.used, Counter(cell.status for cell in classes if cell.status != "computed"))
-    return FloorPartition(tuple(classes), meter.used)
+    return FloorPartition(tuple(classes), meter.used, restriction_terms)
 
 
 def observe_floor_result(
@@ -394,7 +423,8 @@ def observe_floor_result(
     """Apply a measured integer result to every class that the floor refutes."""
     if type(observed) is not int or not because:
         raise ValueError("the observed result and its evidence are required")
-    partition = classify_floor_program(program, possibilities.unknowns, fuel=fuel, max_cells=max_cells)
+    inputs = possibilities if isinstance(possibilities, IntegerPossibilities) else possibilities.unknowns
+    partition = classify_floor_program(program, inputs, fuel=fuel, max_cells=max_cells)
     # Preserve every axis of each proven class. An input introduced later
     # falls outside this proof until a fresh evaluation covers it.
     possibilities.exclude_products(
@@ -432,7 +462,7 @@ class NumberedWorldClass:
 def classify_numbered_world(
     world: WorkedByNumber,
     entrance: OpenFloorProgram,
-    inputs: Mapping[str, Iterable[int]],
+    inputs: Mapping[str, Iterable[int]] | IntegerPossibilities,
     **budgets: int,
 ) -> tuple[NumberedWorldClass, ...]:
     """Lift exact world outcomes through a computed entrance map.
@@ -466,7 +496,8 @@ def require_numbered_world_result(
     """
     if not because or len(required) != 2 or any(type(value) is not int for value in required):
         raise ValueError("the required numbered-world outcome and its reason are required")
-    classes = classify_numbered_world(world, entrance, possibilities.unknowns, **budgets)
+    inputs = possibilities if isinstance(possibilities, IntegerPossibilities) else possibilities.unknowns
+    classes = classify_numbered_world(world, entrance, inputs, **budgets)
     exclusions = []
     for cell in classes:
         proof = cell.proof
