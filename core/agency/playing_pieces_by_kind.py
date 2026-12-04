@@ -1538,7 +1538,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             game.timed_finish(moved_at - finish_began)
             # Her clock stopped when her move was made: what it ran this turn is counted off.
             game.count.step(-(moved_at - clock_began))
-            _expect_back(game, family, move, found)
+            _expect_back(game, family, move, found, prepared)
             # Where her turn went, for knowing what her clock pays for besides thinking.
             seen = game.their_move_seen_at or turn_began
             game.handling_s.append(max(0.0, monotonic_time() - seen - searched_s))
@@ -1678,14 +1678,20 @@ def _checked(hint: Any, now: Any, legal: list[Move], search_only: Callable[[list
     return replace(now, by=f"{origin}, and a look now found better")
 
 
-def _expect_back(game: _Game, family: Family, move: Move, found: Any) -> None:
+def _expect_back(game: _Game, family: Family, move: Move, found: Any, prepared: Any = None) -> None:
     """What she expects back from the move she has made: what they answered before in the position it leaves, where
-    she has met it, else the reply her search found best for them; and where it leaves her. Nothing when she has not
-    met the position and her search did not look past her own move."""
+    she has met it, else what a copy of their program answered there most often, run as the world runs it, where she
+    prepared it (core/agency/thinking_before_it_comes.py), else the reply her search found best for them; and where it
+    leaves her. Nothing when none of these says."""
     game.expected = None
     game.also_expected = None
     mine = after(family, game.believed, move)
-    named = game.they_answered.most_often(_a_place(mine, game.learned.start, family))
+    place = _a_place(mine, game.learned.start, family)
+    named = game.they_answered.most_often(place)
+    if named is None and prepared is not None:
+        from core.agency.thinking_before_it_comes import among
+
+        named = prepared.foretold_most(place, among(moves(family, mine)))
     before = next((m for m in moves(family, mine) if _named(m) == named), None) if named else None
     line = list(getattr(found, "line", None) or [])
     strongest = line[1] if getattr(found, "by", "") != "the only move" and len(line) >= 2 and line[0] == move else None

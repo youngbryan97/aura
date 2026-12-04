@@ -22,12 +22,19 @@ The same program can also be asked to choose a move, as anyone playing it in the
 allow in a position of hers, which it would play, looking at as many positions as the setting of its strength gives.
 Its move is read back as one of hers, so that her own rules referee every game she plays against it.
 
+And where she can see how the world runs the program, it can be run the same way, so that what it answers foretells
+what the other player she meets there will answer. A program another one drives is told how to behave in lines: its
+settings, and how long to think. Where those lines were kept as they were sent (tools/a_conversation_with_a_program_kept.py
+puts a recorder in the program's place), a copy given the same settings and the same request answers as the world's
+copy does, as often as the program repeats itself: run with more than one thread, it does not always.
+
 What is particular to this protocol and its notation is here and nowhere else; nothing outside this module knows it.
 """
 from __future__ import annotations
 
 import contextlib
 import contextvars
+import json
 import logging
 import os
 import plistlib
@@ -38,13 +45,14 @@ import time
 from collections.abc import Callable, Collection, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger("Aura.AJudgeHerWorldKeeps")
 
-__all__ = ["AJudge", "Choosing", "Notation", "Player", "Said", "judges_her_world_keeps", "players_her_world_keeps",
-           "programs_an_app_keeps"]
+__all__ = ["AJudge", "Answering", "AsTheWorldRunsIt", "Choosing", "Notation", "Player", "Said", "as_the_world_runs",
+           "judges_her_world_keeps", "others_as_the_world_runs_them", "players_her_world_keeps", "programs_an_app_keeps"]
 
 #: How long the program is given to answer its greeting, and to answer a question, in seconds.
 GREETED_WITHIN_S = 5.0
@@ -106,6 +114,82 @@ def programs_an_app_keeps(app: str, folders: list[Path] | None = None) -> list[P
                 if os.access(path, os.X_OK) and _compiled(path):
                     programs.append(path)
     return programs
+
+
+@dataclass(frozen=True)
+class AsTheWorldRunsIt:
+    """How the world was last seen running a program: each setting it sent, as last sent and in the order first sent,
+    and the request to think it last sent that the program answered without being stopped, with the longest the
+    program took to answer that request there, in seconds, and when it last answered one (seconds since the epoch)."""
+
+    settings: tuple[tuple[str, str], ...]
+    asked: str
+    took_at_most_s: float
+    seen_at: float = 0.0
+
+    @property
+    def named(self) -> str:
+        return self.asked + "".join(f", {option} {value}" for option, value in self.settings)
+
+    @property
+    def within_s(self) -> float:
+        """How long a copy is given to answer: twice the longest the world's copy took, for a copy that shares the
+        machine with more than the world's did, and never less than a question is given."""
+        return max(ANSWERED_WITHIN_S, 2.0 * self.took_at_most_s)
+
+
+def _when(at: str) -> float | None:
+    try:
+        return datetime.fromisoformat(at).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def as_the_world_runs(program: Path, conversation: Path) -> AsTheWorldRunsIt | None:
+    """How the world runs ``program``, from the conversation kept between them (one line each said, as
+    tools/a_conversation_with_a_program_kept.py keeps it): from the last run of a program of the same name in which it
+    was asked to think and answered. None where it has never been seen doing so."""
+    try:
+        text = conversation.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    runs: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+    for line in text.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(row, dict):
+            continue
+        session, said, words = str(row.get("session")), row.get("said"), str(row.get("line") or "").strip()
+        if said == "began":
+            if Path(words).name == program.name:
+                runs[session] = {"settings": {}, "asked": None, "pending": None, "answered": []}
+                order.append(session)
+            continue
+        run = runs.get(session)
+        if run is None:
+            continue
+        if said == "to":
+            if words.startswith("setoption name "):
+                option, _, value = words[len("setoption name "):].partition(" value ")
+                run["settings"][option.strip()] = value.strip()
+            elif words.split(" ", 1)[0] == "go":
+                run["pending"] = (words, _when(str(row.get("at"))))
+            elif words == "stop":
+                run["pending"] = None
+        elif said == "by" and words.split(" ", 1)[0] == "bestmove" and run["pending"] is not None:
+            asked, began = run["pending"]
+            ended = _when(str(row.get("at")))
+            run["answered"].append((asked, None if began is None or ended is None else ended - began))
+            run["asked"], run["pending"], run["seen_at"] = asked, None, ended or 0.0
+    last = next((runs[s] for s in reversed(order) if runs[s]["asked"] is not None), None)
+    if last is None:
+        return None
+    took = [s for run in runs.values() for asked, s in run["answered"] if asked == last["asked"] and s is not None]
+    return AsTheWorldRunsIt(settings=tuple(last["settings"].items()), asked=last["asked"],
+                            took_at_most_s=max(took, default=0.0), seen_at=float(last.get("seen_at") or 0.0))
 
 
 @dataclass(frozen=True)
@@ -249,6 +333,8 @@ class AJudge:
         self.program = program
         self._process = process
         self._lines = lines
+        #: The settings it was last given as the world runs it.
+        self._told: tuple[tuple[str, str], ...] = ()
 
     @classmethod
     def started(cls, program: Path) -> AJudge | None:
@@ -353,6 +439,29 @@ class AJudge:
             return None
         words = said[-1].split()
         return words[1] if len(words) > 1 and words[1] in offered else None
+
+    def answered_as_told(self, told: AsTheWorldRunsIt, written: str, since: list[str]) -> str | None:
+        """The move the program answers in the position written in its notation followed by the moves ``since``
+        (written as it writes moves), run as the world runs it (``told``): its settings as sent, having forgotten
+        every position asked before, as at the start of the world's run, and asked to think as the world asks. None
+        where it does not answer in time."""
+        if self._told != told.settings:
+            for option, value in told.settings:
+                self._say(f"setoption name {option} value {value}")
+            self._told = told.settings
+        self._say("ucinewgame")
+        self._say("isready")
+        if self._until("readyok", ANSWERED_WITHIN_S) is None:
+            return None
+        self._say("position fen " + written + (" moves " + " ".join(since) if since else ""))
+        self._say(told.asked)
+        said = self._until("bestmove", told.within_s)
+        if said is None:
+            self._say("stop")
+            self._until("bestmove", GREETED_WITHIN_S)
+            return None
+        words = said[-1].split()
+        return words[1] if len(words) > 1 else None
 
     def begun_again(self) -> bool:
         """Whether the program has forgotten every position it was asked about before, as it does at a new game, so that
@@ -502,3 +611,58 @@ def players_her_world_keeps(app: str, start: dict, *, first: int, royal: Collect
             player.close()
 
     return players, close
+
+
+#: What another player is asked with: the place a game began from, each move made since as (start, end, the kind it
+#: becomes or None), and the moves her rules allow now in the same form; the place in that list of the move it
+#: answers, or None where it answers none of them.
+Answering = Callable[[Any, list[tuple[Any, Any, Any]], list[tuple[Any, Any, Any]]], "int | None"]
+
+
+def others_as_the_world_runs_them(app: str, start: dict, *, first: int, royal: Collection[str], conversation: Path,
+                                  copies: int = 1) -> tuple[dict[str, Answering], Callable[[], None]]:
+    """Every program the app keeps that answers its greeting, lines up with her start, and was seen being run in the
+    ``conversation`` kept, each as a way to foretell what the other player it is in the world answers: run with the
+    settings and the request to think the world last sent it. Each is named by its program and how the world runs it,
+    for a program run another way is another player; the one the world ran last comes first. With them, what closes
+    them all.
+
+    Each program is started ``copies`` times, and each ask takes a copy no other ask holds, so that as many asks as
+    there are copies can be answered at once from as many threads."""
+    others: dict[str, Answering] = {}
+    opened: list[AJudge] = []
+    seen = []
+    for program, judge, notation in _lined_up_programs(app, start, first=first, royal=royal):
+        told = as_the_world_runs(program, conversation)
+        if told is None:
+            judge.close()
+            continue
+        seen.append((program, judge, notation, told))
+    for program, judge, notation, told in sorted(seen, key=lambda one: -one[3].seen_at):
+        free: queue.Queue = queue.Queue()
+        for copy in [judge, *_started_side_by_side(program, max(1, int(copies)) - 1)]:
+            if copy is not None:
+                opened.append(copy)
+                free.put(copy)
+
+        def answer(began: Any, made: list[tuple[Any, Any, Any]], offered: list[tuple[Any, Any, Any]],
+                   free: queue.Queue = free, notation: Notation = notation, told: AsTheWorldRunsIt = told) -> int | None:
+            written = notation.written(began)
+            since = [notation.move_written(*move) for move in made]
+            choices = [notation.move_written(*move) for move in offered]
+            if written is None or None in since:
+                return None
+            other = free.get()
+            try:
+                answered = other.answered_as_told(told, written, since)
+            finally:
+                free.put(other)
+            return choices.index(answered) if answered is not None and answered in choices else None
+
+        others[f"{program.name}, as the world runs it: {told.named}"] = answer
+
+    def close() -> None:
+        for other in opened:
+            other.close()
+
+    return others, close

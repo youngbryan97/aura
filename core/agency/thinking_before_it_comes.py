@@ -30,7 +30,17 @@ A situation worked out is not looked at again for longer: on 12 opening position
 2026, Stockfish held to depth 18 put her moves at game pace at 211 hundredths of a piece, a 30 s look at 61, and
 looks of 60 and 120 s at 215 and 255. Games 26, 27 and 28 were decided by their fifth to tenth moves.
 
-Nothing here knows a game: a situation is a position written out, an answer a move named.
+Where the other side is a program the world runs, and she can run a copy of it as the world does (core/skills/
+a_judge_her_world_keeps.py), what it would answer is better found by asking the copy than by her own look: the copy
+is the other side, at the strength the world gives it, and her look is a weaker player guessing. So where she has seen
+them give nothing, the walk goes through the answers the copy gives, asked more than once, for a program run with more
+than one thread does not always answer alike: each answer is followed by the share of asks that gave it, as answers
+they gave in her games are. A situation of theirs the copy has not been asked about is one more thing the walk can
+spend a look on, weighed by the share of her games that reach it as her own situations are. An answer foretold by a
+copy run another way than the world now runs it is not counted.
+
+Nothing here knows a game: a situation is a position written out, an answer a move named, and another player a way
+to choose among moves.
 """
 from __future__ import annotations
 
@@ -53,6 +63,11 @@ KEPT_AT_MOST = 2_000
 ANSWERS_FOLLOWED = 2
 #: Moves of a look's line kept with its answer: the line her look expects, as far as her pondering follows one.
 LINE_KEPT = 8
+#: How many times a copy of the other side is asked about one situation at most: until one answer has come twice, and
+#: no more than this. Of 90 positions the world asked its program about in more than one game, its commonest answer
+#: was given 75 times (data/board_games/engine_conversation.jsonl, 3 December 2026): two asks agree about seven times
+#: in ten, and four find an answer given one time in six about half the time.
+ASKED_AT_MOST = 4
 
 
 def _key(place: str) -> str:
@@ -98,6 +113,9 @@ class Prepared:
     #: Where the other side has given no answer she has seen, the answer she found they might give besides the one
     #: she expects, by situation of theirs.
     otherwise: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: The answers a copy of the other side gave, run as the world runs it, by situation of theirs: how many times it
+    #: gave each, the choices it was asked among, and which copy, run how, gave them.
+    foretold: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def answer(self, place: str, choices: str, *, count: int = 0, limit: int = 0) -> dict[str, Any] | None:
         """What she worked out for this situation among these choices (``among``), if she has. Where the rules end a
@@ -114,6 +132,15 @@ class Prepared:
                 return None
         return held
 
+    def foretold_most(self, place: str, choices: str) -> str | None:
+        """The answer a copy of the other side gave most often in this situation of theirs among these choices
+        (``among``), if it was asked."""
+        held = self.foretold.get(_key(place))
+        if held is None or held.get("among") != choices or not held.get("given"):
+            return None
+        given = dict(held["given"])
+        return str(max(given, key=lambda name: given[name]))
+
     @staticmethod
     def certified(held: dict[str, Any], family: Any, weights: Any = None) -> bool:
         """Whether an answer was worked out under the rules she plays by now (``the_rules_of``) and, given her
@@ -124,7 +151,8 @@ class Prepared:
 
     def prepare(self, family: Any, start: Any, weights: Any, *, they_answered: Any = None, went_wrong: Any = None,
                 positions: int, plies: int, seconds: float = LOOKS_FOR_S, threads: int = 1, search: Any = None,
-                doubtful: Any = None, among_equals: bool = False) -> int:
+                doubtful: Any = None, among_equals: bool = False, answering: Any = None,
+                answering_named: str = "") -> int:
         """Spends up to ``positions`` looks of ``seconds`` on the situations she expects to meet and has not worked
         out, walking from ``start`` through her own answers and the other side's, ``plies`` turns deep at most: each
         look goes to the one the largest share of her games reach, by the answers they have given on the way. A move
@@ -132,7 +160,13 @@ class Prepared:
         through (``doubtful``, of a situation and a move): at the board, a look shows whether it is a move at all, and
         an answer that is one is worked out again. Where every one of those is worked out, a look finds what else
         they might answer where they have given no answer she has seen, and the walk goes on through that answer too.
-        How many it worked out."""
+        With ``answering`` (of a situation of theirs, the positions before it and the moves her rules allow there: the
+        move a copy of the other side answers, or None) named ``answering_named``, the walk goes through the answers
+        the copy gives where they have given none she has seen, and a situation of theirs the copy has not been asked
+        about is asked about where it is reached by as large a share of her games as any of hers left to work out.
+        An ask costs the share of a look its time comes to: against a program that answers at once, asking takes
+        none of her looks, and against one that thinks for a few seconds, a few seconds' worth. How many situations it
+        worked out or asked about."""
         from core.agency.pieces_by_their_kind import FIRST, after, moves
         from core.agency.playing_pieces_by_kind import _a_place as _a_place_alone
         from core.agency.playing_pieces_by_kind import _named
@@ -143,16 +177,30 @@ class Prepared:
 
         if search is None:
             from core.agency.searching_by_kind import search
-        done = 0
-        while done < positions:
+        foretelling = answering_named if answering is not None else None
+        done = asked = 0
+        asking_s = 0.0
+        while done + asking_s / max(seconds, 1e-9) < positions:
             theirs: list[tuple[Any, list[Any], int, str, float, Any]] = []
+            unasked: list[tuple[Any, list[Any], int, str, float]] = []
             mine = [item for item in self._walked(family, start, they_answered, went_wrong, plies,
-                                                  FIRST, after, moves, _a_place, _named, doubtful=doubtful)
+                                                  FIRST, after, moves, _a_place, _named, doubtful=doubtful,
+                                                  foretelling=foretelling, unasked=unasked)
                     if not item[4]]
+            if unasked:
+                ask = max(unasked, key=lambda t: (t[4], -t[2]))
+                if not mine or ask[4] >= max(item[5] for item in mine):
+                    began = time.monotonic()
+                    if self._asked(answering, foretelling, family, ask, moves, _named) is None:
+                        break
+                    asking_s += time.monotonic() - began
+                    asked += 1
+                    continue
             if not mine:
                 # Everything her games are likely to reach is worked out: the answers they might give besides.
                 mine = [item for item in self._walked(family, start, they_answered, went_wrong, plies, FIRST, after,
-                                                      moves, _a_place, _named, widened=theirs, doubtful=doubtful)
+                                                      moves, _a_place, _named, widened=theirs, doubtful=doubtful,
+                                                      foretelling=foretelling, unasked=[])
                         if not item[4]]
             if not mine:
                 if not theirs or self._otherwise_looked(search, family, max(theirs, key=lambda t: (t[4], -t[2])),
@@ -172,16 +220,16 @@ class Prepared:
                             covered=covered) is None:
                 break
             done += 1
-        for kept in (self.answers, self.otherwise):
+        for kept in (self.answers, self.otherwise, self.foretold):
             if len(kept) > KEPT_AT_MOST:
                 for key in sorted(kept, key=lambda k: kept[k].get("at", 0.0))[:len(kept) - KEPT_AT_MOST]:
                     del kept[key]
-        return done
+        return done + asked
 
     def _walked(self, family: Any, start: Any, they_answered: Any, went_wrong: Any,
                 plies: int, first: int, after: Any, moves: Any, _a_place: Any, _named: Any,
-                widened: list[Any] | None = None, doubtful: Any = None
-                ) -> list[tuple[Any, list[Any], int, str, float, float]]:
+                widened: list[Any] | None = None, doubtful: Any = None, foretelling: str | None = None,
+                unasked: list[Any] | None = None) -> list[tuple[Any, list[Any], int, str, float, float]]:
         """Her situations on the way from ``start``: through her answers where she has them, the answers the other
         side has given (or the one she expects), each with how far from the start it is, how long she has looked at it
         among the choices it offers now (nought where she has not, or where her answer is a move that lost there),
@@ -189,7 +237,11 @@ class Prepared:
         answer she only expects as one they give. The walk stops at a situation of hers she has not worked out: what
         follows it depends on her answer. ``widened``, where given, has the walk go on through the answers she found
         they might give besides the one she expects, and gathers the situations of theirs where she has not looked
-        for one: each with how far from the start it is, the share of games that reach it, and the answer expected."""
+        for one: each with how far from the start it is, the share of games that reach it, and the answer expected.
+        With ``foretelling`` (the name of a copy of the other side), where they have given no answer she has seen, the
+        walk goes through the answers that copy gave, each weighed by how often it gave it; where it has not been
+        asked, the walk stops there and gathers the situation in ``unasked``, with how far from the start it is and the
+        share of games that reach it: what follows depends on their answer."""
         found: list[tuple[Any, list[Any], int, str, float, float]] = []
         walk: list[tuple[Any, list[Any], int, Any, float]] = [(start, [], 0, None, 1.0)]
         seen: set[str] = set()
@@ -218,6 +270,13 @@ class Prepared:
                 continue
             # Their turn: the answers they have given here, most often first; or the one her look expects of them.
             given = dict(getattr(they_answered, "answered", {}).get(_key(place), {})) if they_answered else {}
+            if not given and foretelling is not None:
+                held = self.foretold.get(_key(place))
+                if held is None or held.get("among") != among(legal) or held.get("by") != foretelling:
+                    if unasked is not None:
+                        unasked.append((position, earlier, ply, place, share))
+                    continue
+                given = {str(name): int(n) for name, n in dict(held.get("given") or {}).items()}
             total = sum(given.values())
             named = sorted(given, key=lambda m: -given[m])[:ANSWERS_FOLLOWED] or ([expected] if expected else [])
             if widened is not None and not given:
@@ -304,8 +363,34 @@ class Prepared:
                     ply, time.monotonic() - began, _named(found.move), found.depth)
         return found.move
 
+    def _asked(self, answering: Any, foretelling: str | None, family: Any,
+               theirs: tuple[Any, list[Any], int, str, float], moves: Any, _named: Any) -> dict[str, int] | None:
+        """A copy of the other side asked about a situation of theirs until one answer has come twice, or
+        ``ASKED_AT_MOST`` times: kept as what they will answer there, each answer with how many times it came. None
+        where the copy answers nothing her rules allow."""
+        position, earlier, ply, place, _share = theirs
+        legal = moves(family, position)
+        began = time.monotonic()
+        given: dict[str, int] = {}
+        for _ in range(ASKED_AT_MOST):
+            move = answering(position, list(earlier), legal)
+            if move is None:
+                break
+            name = _named(move)
+            given[name] = given.get(name, 0) + 1
+            if given[name] >= 2:
+                break
+        if not given:
+            return None
+        self.foretold[_key(place)] = {"given": given, "among": among(legal), "by": foretelling, "at": time.time(),
+                                      "ply": int(ply)}
+        logger.info("asked the other side's program %d turn(s) from the start, %d time(s) in %.0f s: %s", ply,
+                    sum(given.values()), time.monotonic() - began, given)
+        return given
+
     def as_bytes(self) -> bytes:
-        return json.dumps({"answers": self.answers, "otherwise": self.otherwise}, separators=(",", ":")).encode()
+        return json.dumps({"answers": self.answers, "otherwise": self.otherwise, "foretold": self.foretold},
+                          separators=(",", ":")).encode()
 
     @classmethod
     def from_bytes(cls, data: bytes | None) -> Prepared:
@@ -319,5 +404,7 @@ class Prepared:
         # Kept before what else they may answer was kept: the answers alone.
         answers = held.get("answers") if isinstance(held.get("answers"), dict) else held
         otherwise = held.get("otherwise") if isinstance(held.get("otherwise"), dict) else {}
+        foretold = held.get("foretold") if isinstance(held.get("foretold"), dict) else {}
         return cls(answers={str(k): dict(v) for k, v in answers.items() if isinstance(v, dict)},
-                   otherwise={str(k): dict(v) for k, v in otherwise.items() if isinstance(v, dict)})
+                   otherwise={str(k): dict(v) for k, v in otherwise.items() if isinstance(v, dict)},
+                   foretold={str(k): dict(v) for k, v in foretold.items() if isinstance(v, dict)})

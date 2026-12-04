@@ -12,6 +12,9 @@ game has ended and how. A game in which the other player chooses none of them is
 of its opening. A game that runs past the plies her practice games are given has been ended by neither side, and its
 points are counted half to each.
 
+The same player can be asked what it would answer in a game she has not played yet, given the game so far: from
+the place it began at and the moves made since, as a player outside her follows a game.
+
 Nothing here knows a game or who the other player is: a player is a way to choose among moves, and her points are a
 share of a game.
 """
@@ -34,7 +37,7 @@ from core.agency.pieces_by_their_kind import (
 )
 from core.agency.what_a_kind_is_worth import GAME_PLIES_AT_MOST, RANDOM_PLIES
 
-__all__ = ["a_game", "an_opening", "paired_games", "place_of", "position_of"]
+__all__ = ["a_game", "an_opening", "answering_as", "moves_between", "paired_games", "place_of", "position_of"]
 
 #: A way of hers to play: the move she makes in a position, given the positions of the game before it.
 HerWay = Callable[[Position, list[Position]], Move | None]
@@ -129,3 +132,31 @@ def paired_games(family: Family, openings: Sequence[int], ways: Mapping[str, Her
         if all(value is not None for value in each.values()):
             paired.append((seed, each))
     return paired
+
+
+def moves_between(family: Family, positions: Sequence[Position]) -> list[Move] | None:
+    """The moves that take each position to the next, by her rules; None where one follows from none."""
+    made = []
+    for before, then in zip(positions, positions[1:], strict=False):
+        move = next((m for m in moves(family, before) if after(family, before, m).key() == then.key()), None)
+        if move is None:
+            return None
+        made.append(move)
+    return made
+
+
+def answering_as(answer: Callable[[Any, list[tuple[Any, Any, Any]], list[tuple[Any, Any, Any]]], int | None],
+                 family: Family) -> Callable[[Position, list[Position], list[Move]], Move | None]:
+    """A player outside her as a way to foretell its answer in a position of a game, given the positions before it
+    from the game's start: ``answer`` is asked with the place the game began at, the moves made since and the moves her
+    rules allow, as (start, end, becomes), and gives the place in that list of the move it answers."""
+
+    def answering(position: Position, earlier: list[Position], legal: list[Move]) -> Move | None:
+        made = moves_between(family, [*earlier, position])
+        if made is None:
+            return None
+        chosen = answer(place_of(earlier[0] if earlier else position),
+                        [(m.start, m.end, m.becomes) for m in made], [(m.start, m.end, m.becomes) for m in legal])
+        return None if chosen is None else legal[chosen]
+
+    return answering

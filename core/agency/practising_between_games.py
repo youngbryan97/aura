@@ -125,15 +125,51 @@ def _prepare_some(name: str) -> int:
     start = Position(cells=dict(rules.start), turn=SECOND if rules.first_was_hers is False else FIRST,
                      unmoved=frozenset(rules.start))
     began = time.monotonic()
-    done = prepared.prepare(family, start, weights, they_answered=kept.get("they_answered"),
-                            went_wrong=_HELD.get("went_wrong") or kept.get("went_wrong"),
-                            positions=PREPARED_A_ROUND, plies=PREPARES_TURNS, threads=_cores_to_practise_with(),
-                            doubtful=lambda position, move: rules.seen_going_there(position, move) < SEEN_TO_BELIEVE)
+    answering, answering_named, close = _the_other_side_as_the_world_runs_it(kept, name, family, start.turn)
+    try:
+        done = prepared.prepare(family, start, weights, they_answered=kept.get("they_answered"),
+                                went_wrong=_HELD.get("went_wrong") or kept.get("went_wrong"),
+                                positions=PREPARED_A_ROUND, plies=PREPARES_TURNS, threads=_cores_to_practise_with(),
+                                doubtful=lambda position, move: rules.seen_going_there(position, move) < SEEN_TO_BELIEVE,
+                                answering=answering, answering_named=answering_named)
+    finally:
+        close()
     if done and not _PLAYING:
         remember_beside(name, _PREPARED, prepared.as_bytes())
     logger.info("prepared %s between games: %d situation(s) worked out ahead in %.0f s, %d held", name, done,
                 time.monotonic() - began, len(prepared.answers))
     return done
+
+
+def _conversations_kept() -> Any:
+    """Where what the world says to a program it runs is kept, line by line, by the recorder put in the program's
+    place (tools/a_conversation_with_a_program_kept.py)."""
+    from core.config import config
+
+    return config.project_root / "data" / "board_games" / "engine_conversation.jsonl"
+
+
+def _the_other_side_as_the_world_runs_it(kept: dict[str, Any], name: str, family: Any,
+                                        first: int) -> tuple[Any, str, Any]:
+    """The other side at the board kept as ``name``, where it is a program the world keeps and was seen running: a way
+    to foretell its answer in a position, from a copy run as the world runs it
+    (core/skills/a_judge_her_world_keeps.py), with its name and what closes it. None, "" and a closing that does
+    nothing where there is none. Her own side is the first of her model always; ``first`` is the side that moves
+    first at this board, hers or theirs, and the program's board is lined up with it."""
+    from core.agency.games_against_another_player import answering_as
+    from core.agency.what_a_kind_is_worth import royal_kinds
+    from core.skills.a_judge_her_world_keeps import others_as_the_world_runs_them
+
+    rules = kept["rules"]
+    others, close = others_as_the_world_runs_them(kept.get("app") or name, dict(rules.start),
+                                                  first=first, royal=royal_kinds(family),
+                                                  conversation=_conversations_kept())
+    if not others:
+        close()
+        return None, "", lambda: None
+    # The world runs one program as the other side; where it keeps more, the first is asked.
+    named, answer = next(iter(others.items()))
+    return answering_as(answer, family), named, close
 
 
 def _one_round(name: str, written: tuple[int, int]) -> dict[str, Any] | None:
