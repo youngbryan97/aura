@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-import math
+import threading
 from dataclasses import replace
 
 import numpy as np
@@ -140,6 +140,77 @@ async def test_expired_consent_denies_before_video_or_model_access(tmp_path) -> 
         assert frame.missing[Modality.SPEECH] is MissingReason.PERMISSION_DENIED
     finally:
         ServiceContainer.clear()
+
+
+@pytest.mark.asyncio
+async def test_consent_that_expires_during_inference_cannot_publish_a_transcript(tmp_path) -> None:
+    now = NOW
+    evidence = _evidence()
+
+    class CompletingBackend(Backend):
+        async def infer(self, mouth_crops, *, fps):
+            nonlocal now
+            prediction = await super().infer(mouth_crops, fps=fps)
+            now = NOW + 11.0
+            return prediction
+
+    source = tmp_path / "consented.mp4"
+    source.write_bytes(b"video")
+    backend = CompletingBackend()
+    engine = VisualSpeechEngine(extractor=Extractor(evidence), backend=backend, wall_clock=lambda: now)
+    assert engine.observe_health().score is None
+
+    result = await engine.transcribe_video(source, consent=_consent(expires_at=NOW + 10.0))
+
+    assert result.status is VisualSpeechStatus.DENIED and result.reason == "consent_expired"
+    assert not result.transcript and not result.actionable and not np.any(evidence.mouth_crops)
+    assert engine.observe_health().score == 1.0
+    backend.is_available = False
+    assert engine.observe_health().score is None
+
+
+@pytest.mark.asyncio
+async def test_cancelled_extraction_wipes_an_eventual_crop_buffer(tmp_path) -> None:
+    entered, release = threading.Event(), threading.Event()
+    wiped = asyncio.Event()
+    evidence = _evidence()
+    following_evidence = _evidence()
+
+    class BlockingExtractor(Extractor):
+        def extract(self, video_path, policy):
+            if entered.is_set():
+                assert not np.any(evidence.mouth_crops)
+                return following_evidence
+            entered.set()
+            if not release.wait(5.0):
+                raise RuntimeError("test did not release the extractor")
+            return super().extract(video_path, policy)
+
+    class ObservableEngine(VisualSpeechEngine):
+        def _zero_crops(self, crops):
+            super()._zero_crops(crops)
+            wiped.set()
+
+    source = tmp_path / "consented.mp4"
+    source.write_bytes(b"video")
+    backend = Backend()
+    engine = ObservableEngine(extractor=BlockingExtractor(evidence), backend=backend, wall_clock=lambda: NOW)
+    task = asyncio.create_task(engine.transcribe_video(source, consent=_consent()))
+    following = None
+    try:
+        assert await asyncio.to_thread(entered.wait, 2.0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        following = asyncio.create_task(engine.transcribe_video(source, consent=_consent()))
+        await asyncio.sleep(0)
+        assert not following.done() and backend.calls == 0
+    finally:
+        release.set()
+    await asyncio.wait_for(wiped.wait(), 2.0)
+    assert following is not None
+    await asyncio.wait_for(following, 2.0)
+    assert not np.any(evidence.mouth_crops) and backend.calls == 1
 
 
 @pytest.mark.asyncio

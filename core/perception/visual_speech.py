@@ -15,6 +15,7 @@ import math
 import threading
 import time
 from collections.abc import Callable, Sequence
+from contextlib import AsyncExitStack
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -24,7 +25,6 @@ import numpy as np
 from numpy.typing import NDArray
 
 from core.container import ServiceContainer
-from core.runtime.service_access import optional_service
 from core.perception.multimodal_sync import (
     Calibration,
     MissingReason,
@@ -35,6 +35,9 @@ from core.perception.multimodal_sync import (
     PrivacyClass,
     PrivacyPolicy,
 )
+from core.runtime.component_health import ComponentHealth
+from core.runtime.service_access import optional_service
+from core.runtime.task_ownership import create_owned_asyncio_task
 
 
 def _clamp01(value: float) -> float:
@@ -369,12 +372,14 @@ class VisualSpeechEngine:
         self._wall_clock = wall_clock
         self._sequence = 0
         self._lock = asyncio.Lock()
+        self._abandoned_extraction: asyncio.Task[VisualSpeechEvidence] | None = None
         self._sequence_lock = threading.Lock()
         self._state_lock = threading.Lock()
         self._started = False
         self._requests = 0
         self._status_counts: dict[str, int] = {}
         self._latest_status: dict[str, object] | None = None
+        self._decoder_health = ComponentHealth(None, "no consented visual-speech decode has completed")
         self.shutdown_timeout_s = 10.0
 
     async def start(self) -> None:
@@ -392,6 +397,21 @@ class VisualSpeechEngine:
             if inspect.isawaitable(result):
                 await result
         self._started = False
+        self._set_decoder_health(None, "the visual-speech decoder has stopped")
+
+    def _set_decoder_health(self, score: float | None, reason: str) -> None:
+        with self._state_lock:
+            self._decoder_health = ComponentHealth(
+                score, reason, measurement_source="visual_speech.decoder",
+            ).at_sample()
+
+    def observe_health(self) -> ComponentHealth:
+        """Read the most recent decoder observation without accessing video."""
+        available, reason = self.backend.available()
+        with self._state_lock:
+            if not available:
+                return ComponentHealth(None, f"the visual-speech decoder is unavailable ({reason[:160]})").at_sample()
+            return self._decoder_health
 
     def get_status(self) -> dict[str, object]:
         """Return bounded operational evidence without transcript or subject data."""
@@ -444,16 +464,8 @@ class VisualSpeechEngine:
         audio_activity: Sequence[AudioActivitySample] = (),
     ) -> VisualSpeechResult:
         now = self._wall_clock()
-        denial = consent.denial_reason(now)
-        if denial is not None:
-            result = self._result_without_evidence(
-                VisualSpeechStatus.DENIED,
-                denial,
-                consent,
-                created_at=now,
-            )
-            self._publish(result, missing_reason=MissingReason.PERMISSION_DENIED)
-            return result
+        if denied := self._check_consent(consent, now):
+            return denied
         if audio_activity and not consent.allow_audio_alignment:
             result = self._result_without_evidence(
                 VisualSpeechStatus.DENIED,
@@ -487,10 +499,19 @@ class VisualSpeechEngine:
             self._publish(result, missing_reason=MissingReason.SENSOR_ERROR)
             return result
 
-        async with self._lock:
+        async with self._lock, AsyncExitStack() as custody:
+            if self._abandoned_extraction is not None:
+                # A cancelled await cannot stop native extraction. Keep its
+                # slot occupied until its completion callback wipes the crops.
+                await asyncio.wait((self._abandoned_extraction,))
+            if denied := self._check_consent(consent, self._wall_clock()):
+                return denied
+            extraction = create_owned_asyncio_task(asyncio.to_thread(self.extractor.extract, path, self.policy))
             try:
-                evidence = await asyncio.to_thread(self.extractor.extract, path, self.policy)
+                evidence = await asyncio.shield(extraction)
             except asyncio.CancelledError:
+                self._abandoned_extraction = extraction
+                extraction.add_done_callback(self._wipe_cancelled_extraction)
                 raise
             except (ImportError, OSError, RuntimeError, TypeError, ValueError) as exc:
                 result = self._result_without_evidence(
@@ -502,6 +523,9 @@ class VisualSpeechEngine:
                 self._publish(result, missing_reason=MissingReason.SENSOR_ERROR)
                 return result
 
+            custody.callback(self._zero_crops, evidence.mouth_crops)
+            if denied := self._check_consent(consent, self._wall_clock()):
+                return denied
             quality_reasons = self._quality_rejection_reasons(evidence)
             alignment = self._align(evidence, audio_activity)
             if alignment.evaluated and not alignment.passed:
@@ -522,11 +546,11 @@ class VisualSpeechEngine:
                     created_at=self._wall_clock(),
                 )
                 self._publish(result, missing_reason=MissingReason.SENSOR_ERROR)
-                self._zero_crops(evidence.mouth_crops)
                 return result
 
             available, availability_reason = self.backend.available()
             if not available:
+                self._set_decoder_health(None, "the decoder became unavailable before inference")
                 result = self._result_from_evidence(
                     status=VisualSpeechStatus.UNAVAILABLE,
                     transcript="",
@@ -542,18 +566,22 @@ class VisualSpeechEngine:
                     created_at=self._wall_clock(),
                 )
                 self._publish(result, missing_reason=MissingReason.UNAVAILABLE)
-                self._zero_crops(evidence.mouth_crops)
                 return result
 
+            now = self._wall_clock()
+            if denied := self._check_consent(consent, now):
+                return denied
             try:
                 prediction = await asyncio.wait_for(
                     self.backend.infer(evidence.mouth_crops, fps=evidence.sampled_fps),
-                    timeout=self.policy.decoder_timeout_s,
+                    timeout=min(self.policy.decoder_timeout_s, consent.expires_at - now),
                 )
-            except asyncio.CancelledError:
-                self._zero_crops(evidence.mouth_crops)
-                raise
+                if not isinstance(prediction, BackendPrediction):
+                    raise TypeError("the decoder returned an invalid observation")
             except (OSError, RuntimeError, TimeoutError, TypeError, ValueError) as exc:
+                if denied := self._check_consent(consent, self._wall_clock()):
+                    return denied
+                self._set_decoder_health(0.0, f"visual-speech inference failed ({type(exc).__name__})")
                 result = self._result_from_evidence(
                     status=VisualSpeechStatus.ERROR,
                     transcript="",
@@ -569,9 +597,11 @@ class VisualSpeechEngine:
                     created_at=self._wall_clock(),
                 )
                 self._publish(result, missing_reason=MissingReason.SENSOR_ERROR)
-                self._zero_crops(evidence.mouth_crops)
                 return result
 
+            self._set_decoder_health(1.0, "the visual-speech decoder completed inference")
+            if denied := self._check_consent(consent, self._wall_clock()):
+                return denied
             transcript = " ".join(prediction.transcript.strip().split())[:4000]
             if not transcript:
                 result = self._result_from_evidence(
@@ -589,7 +619,6 @@ class VisualSpeechEngine:
                     created_at=self._wall_clock(),
                 )
                 self._publish(result, missing_reason=MissingReason.SENSOR_ERROR)
-                self._zero_crops(evidence.mouth_crops)
                 return result
 
             quality_confidence = self._quality_confidence(evidence, alignment)
@@ -630,8 +659,22 @@ class VisualSpeechEngine:
                     else None
                 ),
             )
-            self._zero_crops(evidence.mouth_crops)
             return result
+
+    def _check_consent(self, consent: VisualSpeechConsent, now: float) -> VisualSpeechResult | None:
+        denial = consent.denial_reason(now)
+        if denial is None:
+            return None
+        result = self._result_without_evidence(VisualSpeechStatus.DENIED, denial, consent, created_at=now)
+        self._publish(result, missing_reason=MissingReason.PERMISSION_DENIED)
+        return result
+
+    def _wipe_cancelled_extraction(self, task: asyncio.Task[VisualSpeechEvidence]) -> None:
+        try:
+            if not task.cancelled() and task.exception() is None:
+                self._zero_crops(task.result().mouth_crops)
+        finally:
+            self._abandoned_extraction = None
 
     def _quality_rejection_reasons(self, evidence: VisualSpeechEvidence) -> list[str]:
         reasons: list[str] = []
