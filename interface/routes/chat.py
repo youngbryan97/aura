@@ -3068,18 +3068,24 @@ async def _run_cognitive_engine_chat_turn(
 
     failure_incident_recorded = False
 
-    def _record_exhausted_cognitive_failure(
+    async def _record_exhausted_cognitive_failure(
         reason: str,
         *,
         retry_attempted: bool,
     ) -> None:
-        """Persist one causal incident after bounded live-turn recovery is exhausted."""
+        """Persist one causal incident after bounded live-turn recovery is exhausted.
+
+        Her immune observation of it runs off her event loop: it clusters and writes to disk. LIVE 4 December 2026,
+        05:23, a failed turn ran it on the loop and recorded "immune observation ran on the event loop", 26 times
+        since 2 December.
+        """
         nonlocal failure_incident_recorded
         if failure_incident_recorded:
             return
         failure_incident_recorded = True
         normalized_reason = str(reason or "cognitive_reply_failed")[:240]
-        resilience = _route_desktop_cognitive_failure_to_resilience(
+        resilience = await asyncio.to_thread(
+            _route_desktop_cognitive_failure_to_resilience,
             normalized_reason,
             source=source,
             session_present=bool(session_id),
@@ -4386,7 +4392,7 @@ async def _run_cognitive_engine_chat_turn(
                     response_path="cognitive_engine_repair_retry",
                 )
                 return retry_reply
-            _record_exhausted_cognitive_failure(
+            await _record_exhausted_cognitive_failure(
                 "cognitive_engine_no_thought",
                 retry_attempted=True,
             )
@@ -4395,7 +4401,7 @@ async def _run_cognitive_engine_chat_turn(
 
     except TimeoutError as _timed_out:
         _run_cognitive_engine_chat_turn_part_13(_timed_out, no_reply_action, timeout_s)
-        _record_exhausted_cognitive_failure(
+        await _record_exhausted_cognitive_failure(
             "cognitive_engine_timeout",
             retry_attempted=False,
         )
@@ -4404,7 +4410,7 @@ async def _run_cognitive_engine_chat_turn(
     except _CHAT_RECOVERABLE_ERRORS as exc:
         record_degradation("chat", exc)
         logger.warning("CognitiveEngine desktop chat turn failed; %s: %s", no_reply_action, exc)
-        _record_exhausted_cognitive_failure(
+        await _record_exhausted_cognitive_failure(
             f"cognitive_engine_exception:{type(exc).__name__}",
             retry_attempted=False,
         )
@@ -4513,7 +4519,7 @@ async def _run_cognitive_engine_chat_turn(
                 response_path="cognitive_engine_repair_retry",
             )
             return retry_reply
-        _record_exhausted_cognitive_failure(
+        await _record_exhausted_cognitive_failure(
             failure_reason,
             retry_attempted=not single_owner_exhausted,
         )
@@ -4536,7 +4542,7 @@ async def _run_cognitive_engine_chat_turn(
                         }
                     )
                 return retry_reply
-            _record_exhausted_cognitive_failure(
+            await _record_exhausted_cognitive_failure(
                 "empty_cognitive_engine_reply",
                 retry_attempted=not model_retry_suppressed,
             )
@@ -4597,7 +4603,7 @@ async def _run_cognitive_engine_chat_turn(
             single_owner_generation_exhausted=True,
             response_path="cognitive_engine_completion_retry_exhausted",
         )
-        _record_exhausted_cognitive_failure(
+        await _record_exhausted_cognitive_failure(
             "cognitive_engine_completion_retry_exhausted",
             retry_attempted=True,
         )
@@ -4881,7 +4887,7 @@ async def _run_cognitive_engine_chat_turn(
                     bounded_contract_used=False,
                     response_path="cognitive_engine_reply_rejected",
                 )
-                _record_exhausted_cognitive_failure(
+                await _record_exhausted_cognitive_failure(
                     _named_gate_failure(assessment),
                     retry_attempted=True,
                 )
@@ -5033,7 +5039,7 @@ async def _run_cognitive_engine_chat_turn(
                 )
                 return source_rescue
             _mark_turn_trace(response_path="cognitive_engine_reply_rejected")
-            _record_exhausted_cognitive_failure(
+            await _record_exhausted_cognitive_failure(
                 _named_gate_failure(assessment),
                 retry_attempted=True,
             )
