@@ -1,3 +1,4 @@
+import json
 import re
 import shutil
 import subprocess
@@ -315,6 +316,8 @@ const runtimeHealthBlockers = p => p.blockers;
 const payloadRuntimeHealthy = () => false;
 const conversationPayloadReady = () => false;
 const conversationPayloadBusy = () => false;
+const conversationLaneFromPayload = p => p.conversation_lane;
+const bootSnapshotFromPayload = p => p.boot || {};
 const queueNeuralLivenessCard = (headline, options) => console.log(options.fullMessage);
 """ + publish + """
 publishHealthNeuralPulse({
@@ -326,6 +329,37 @@ publishHealthNeuralPulse({
     assert "conversation not ready; inference lane ready" in output
     assert "conversation ready" not in output
     assert "probes unreported" in output
+
+
+def test_nested_bootstrap_and_flat_health_use_the_same_reply_readiness():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is needed to execute the shipped readiness projection")
+    js = (PROJECT_ROOT / "interface" / "static" / "aura.js").read_text(encoding="utf-8")
+    projection = js[js.index("function bootSnapshotFromPayload"):js.index("function runtimeHealthStatusText")]
+    script = """
+const state = {conversationReady: true};
+const runtimeRevisionPolicyBlocker = () => null;
+const runtimeRevisionPolicySatisfied = () => true;
+const requiredProbesFromPayload = () => ({});
+const requiredRuntimeProbesPass = () => true;
+const laneHasActiveGeneration = lane => lane.active_generations > 0;
+""" + projection + """
+const live = {state: 'ready', conversation_ready: true, readiness_blockers: []};
+const boot = {status: 'ready', ready: true, conversation_ready: true, blockers: []};
+const nested = {conversation: {lane: live}, telemetry: {boot}};
+const flat = {conversation_lane: live, conversation_ready: true, boot};
+const failed = {...nested, conversation: {lane: {...live, conversation_ready: false}}};
+const contradiction = {...nested, conversation_ready: false};
+const missingLane = {telemetry: {boot}};
+const busy = {...nested, conversation: {lane: {...live, conversation_ready: false, active_generations: 1}}};
+console.log(JSON.stringify([nested, flat, failed, contradiction, missingLane, busy, {}].map(runtimeHealthBlockers)));
+console.log(JSON.stringify([nested, flat, failed, contradiction, missingLane].map(payloadRuntimeHealthy)));
+"""
+    output = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True).stdout
+    blockers, health = map(json.loads, output.splitlines())
+    assert blockers == [[], [], ["conversation_ready"], ["conversation_ready"], ["conversation_ready"], [], []]
+    assert health == [True, True, False, False, False]
 
 
 def test_affect_gauges_render_the_scale_and_source_declared_by_health():

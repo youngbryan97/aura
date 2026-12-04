@@ -3202,8 +3202,8 @@ function queueNeuralLivenessCard(message, { level = 'info', source = 'Aura.Live.
 }
 
 function healthPulseFingerprint(payload) {
-    const lane = payload && payload.conversation_lane ? payload.conversation_lane : {};
-    const boot = payload && payload.boot ? payload.boot : {};
+    const lane = conversationLaneFromPayload(payload) || {};
+    const boot = bootSnapshotFromPayload(payload);
     const blockers = runtimeHealthBlockers(payload || {}).slice(0, 8).join(',');
     const integrity = payload && payload.integrity ? payload.integrity : {};
     const proofBlockers = Array.isArray(integrity.proof_blockers) ? integrity.proof_blockers : integrity.blockers;
@@ -3236,8 +3236,8 @@ function publishHealthNeuralPulse(payload, source = 'health_poll') {
     if (!changed && !staleFeed && !warningReminderDue) return;
     state.lastHealthSnapshotFingerprint = fingerprint;
 
-    const lane = payload.conversation_lane || {};
-    const boot = payload.boot || {};
+    const lane = conversationLaneFromPayload(payload) || {};
+    const boot = bootSnapshotFromPayload(payload);
     const probeText = payload.runtime_probe_healthy === true
         ? 'probes pass'
         : payload.runtime_probe_healthy === false ? 'probes did not pass' : 'probes unreported';
@@ -7307,6 +7307,17 @@ function blockerIsConversationReadiness(blocker) {
         || value.startsWith('conversation_reason:');
 }
 
+function conversationLaneFromPayload(payload) {
+    const lane = payload?.conversation_lane ?? payload?.conversation?.lane;
+    return lane && typeof lane === 'object' && !Array.isArray(lane) ? lane : null;
+}
+
+function declaredConversationReadiness(payload) {
+    return Object.prototype.hasOwnProperty.call(payload, 'conversation_ready')
+        ? payload.conversation_ready
+        : bootSnapshotFromPayload(payload).conversation_ready;
+}
+
 // Does this payload actually CARRY conversation readiness, or is it simply a
 // thinner message that does not speak to it?
 //
@@ -7320,9 +7331,8 @@ function blockerIsConversationReadiness(blocker) {
 function payloadCarriesConversationReadiness(payload) {
     if (!payload || typeof payload !== 'object') return false;
     if (Object.prototype.hasOwnProperty.call(payload, 'conversation_ready')) return true;
-    if (payload.conversation_lane && typeof payload.conversation_lane === 'object') return true;
-    return Boolean(payload.conversation && typeof payload.conversation === 'object'
-        && payload.conversation.lane && typeof payload.conversation.lane === 'object');
+    return conversationLaneFromPayload(payload) !== null
+        || Object.prototype.hasOwnProperty.call(bootSnapshotFromPayload(payload), 'conversation_ready');
 }
 
 function conversationPayloadReady(payload, blockers = []) {
@@ -7331,9 +7341,7 @@ function conversationPayloadReady(payload, blockers = []) {
         // Fall back to the last reading that DID speak to it.
         return state.conversationReady === true;
     }
-    const lane = payload.conversation_lane && typeof payload.conversation_lane === 'object'
-        ? payload.conversation_lane
-        : {};
+    const lane = conversationLaneFromPayload(payload) || {};
     const laneState = String(lane.state || '').toLowerCase();
     const laneReadinessBlockers = Array.isArray(lane.readiness_blockers)
         ? lane.readiness_blockers.filter(blocker => String(blocker || '').trim())
@@ -7341,7 +7349,7 @@ function conversationPayloadReady(payload, blockers = []) {
     const rawBlockers = Array.isArray(blockers)
         ? blockers.filter(blocker => String(blocker || '').trim())
         : [];
-    return payload.conversation_ready === true
+    return declaredConversationReadiness(payload) === true
         && lane.conversation_ready === true
         && laneState === 'ready'
         && laneReadinessBlockers.length === 0
@@ -7351,9 +7359,7 @@ function conversationPayloadReady(payload, blockers = []) {
 function conversationPayloadBusy(payload, blockers = []) {
     if (!payload || typeof payload !== 'object') return false;
     if (payload.conversation_busy === true) return true;
-    const lane = payload.conversation_lane && typeof payload.conversation_lane === 'object'
-        ? payload.conversation_lane
-        : {};
+    const lane = conversationLaneFromPayload(payload) || {};
     const rawBlockers = Array.isArray(blockers)
         ? blockers.filter(blocker => String(blocker || '').trim())
         : [];
