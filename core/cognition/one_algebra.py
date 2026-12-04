@@ -667,27 +667,10 @@ def _undone(word: Any) -> Any:
 def _where_each_came_from(
     transitions: Sequence[tuple[Sequence[Any], Sequence[Any]]],
 ) -> dict[int, tuple[int, ...]]:
-    """For each size, where each place took its value from.
+    """For each determined size, give the source positions a term must compute."""
+    from core.cognition.positional_correspondence import positional_correspondences
 
-    Readable straight off the examples wherever the values in a state are
-    distinct, which is what makes this a synthesis problem rather than a
-    search: she is not looking for a term that happens to make a family
-    sayable, she is looking for the term that computes a correspondence she
-    can already see.
-    """
-    at: dict[int, tuple[int, ...]] = {}
-    for before, after in ((tuple(b), tuple(a)) for b, a in transitions):
-        if len(before) != len(after) or len(set(before)) != len(before):
-            continue
-        seen = {value: index for index, value in enumerate(before)}
-        try:
-            found = tuple(seen[value] for value in after)
-        except KeyError:
-            continue
-        if at.get(len(before), found) != found:
-            return {}
-        at[len(before)] = found
-    return at
+    return positional_correspondences(transitions) or {}
 
 
 #: How long one synthesis may run. Measured, not chosen: over three families the

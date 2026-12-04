@@ -52,7 +52,7 @@ def _restart() -> int:
 
 
 def test_a_derived_word_comes_back_and_the_meaning_still_runs():
-    states = [(1, 2, 3, 4), (5, 6, 7, 8), (9, 1, 2, 6), (4, 7, 2, 8)]
+    states = [(5, 5, 8, 8), (2, 3, 2, 3), (9, 9, 2, 2), (2, 5, 2, 5)]
     where = (2, 0, 3, 1)
     pairs = [(state, tuple(state[at] for at in where)) for state in states]
 

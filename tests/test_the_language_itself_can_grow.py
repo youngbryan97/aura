@@ -80,8 +80,27 @@ def test_and_refused_when_the_language_already_says_it():
     ) is None
 
 
-def test_repeated_values_say_nothing_about_where_anything_came_from():
+def test_repeated_values_with_identical_source_histories_leave_the_mapping_open():
     assert an_addressing_nobody_wrote([((1, 1, 2), (1, 2, 1))]) is None
+
+
+def test_examples_with_repeated_values_can_identify_sources_together():
+    from core.cognition.one_algebra import _where_each_came_from
+
+    pairs = [((5, 5, 8, 8), (8, 5, 8, 5)), ((2, 3, 2, 3), (2, 2, 3, 3))]
+    mapping = {4: (2, 0, 3, 1)}
+    assert all(an_addressing_nobody_wrote([pair]) is None for pair in pairs)
+    found = an_addressing_nobody_wrote(pairs)
+    assert found is not None and found.at == mapping
+    assert _where_each_came_from(pairs) == mapping
+
+
+def test_a_noncopy_example_refutes_a_correspondence_from_other_examples():
+    from core.cognition.one_algebra import _where_each_came_from
+
+    pairs = [((1, 2, 3), (2, 1, 3)), ((4, 4, 5), (4, 4, 9))]
+    assert an_addressing_nobody_wrote(pairs) is None
+    assert _where_each_came_from(pairs) == {}
 
 
 def test_and_examples_that_disagree_describe_no_correspondence():

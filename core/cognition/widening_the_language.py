@@ -19,9 +19,8 @@ This is the other growth:
 Deriving one, rather than choosing it
 -------------------------------------
 An addressing function answers "where did the value at position i come from?"
-and that question is answerable FROM the examples: when the values in a state
-are distinct, each output value is at exactly one place in the input, so the
-correspondence can be read off rather than guessed. If no existing addressing
+A fixed source position has to explain the output at that position across
+every example. Distinct input histories identify its source. If no existing addressing
 says what was read off, the correspondence IS a new addressing — defined by
 what it does, which is the only definition anything here ever has.
 
@@ -43,6 +42,8 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from typing import Any, Callable, Sequence
+
+from core.cognition.positional_correspondence import positional_correspondences
 
 __all__ = [
     "CONSTRUCTORS",
@@ -127,29 +128,6 @@ class DerivedOperation:
         return f"{self.name} (seen on {len(self.does)} pair(s))"
 
 
-def _where_each_came_from(
-    before: Sequence[Any], after: Sequence[Any]
-) -> tuple[int, ...] | None:
-    """For each place in the result, the one place its value came from.
-
-    None where it cannot be read off: a value that appears twice in the input
-    has no single source, and a value that is not in the input at all was not
-    taken from anywhere, so neither says anything about addressing.
-    """
-    seen: dict[Any, int] = {}
-    for index, value in enumerate(before):
-        if value in seen:
-            return None
-        seen[value] = index
-    found: list[int] = []
-    for value in after:
-        where = seen.get(value)
-        if where is None:
-            return None
-        found.append(where)
-    return tuple(found)
-
-
 def an_addressing_nobody_wrote(
     transitions: Sequence[tuple[Sequence[Any], Sequence[Any]]],
     *,
@@ -171,20 +149,7 @@ def an_addressing_nobody_wrote(
     ``a_shorthand_worth_having`` — but it is admitted as brevity and never
     counted as a new meaning.
     """
-    pairs = [(tuple(before), tuple(after)) for before, after in transitions]
-    at: dict[int, tuple[int, ...]] = {}
-    for before, after in pairs:
-        if len(before) != len(after):
-            return None
-        found = _where_each_came_from(before, after)
-        if found is None:
-            continue
-        size = len(before)
-        if size in at and at[size] != found:
-            # Two examples of one length disagree about where things come
-            # from, so there is no addressing here to derive.
-            return None
-        at[size] = found
+    at = positional_correspondences(transitions)
     if not at:
         return None
     if _already_said_by(at, already) is not None:
@@ -241,16 +206,7 @@ def a_shorthand_worth_having(
     from core.cognition.keeping_the_language_small import what_a_word_is_worth
     from core.cognition.what_it_costs_to_say import _symbols
 
-    at: dict[int, tuple[int, ...]] = {}
-    for before, after in ((tuple(b), tuple(a)) for b, a in transitions):
-        if len(before) != len(after):
-            return None
-        found = _where_each_came_from(before, after)
-        if found is None:
-            continue
-        if len(before) in at and at[len(before)] != found:
-            return None
-        at[len(before)] = found
+    at = positional_correspondences(transitions)
     if not at:
         return None
     said_by = _already_said_by(at, already)

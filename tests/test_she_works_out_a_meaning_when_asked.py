@@ -89,7 +89,7 @@ def test_one_example_is_enough_once_she_has_met_the_family():
     answer_sequence_question(PAIRWISE)
     said = answer_sequence_question(AGAIN)
     assert said.startswith("[8, 8, 5, 5]")
-    assert "met this before" in said
+    assert "executable meanings I retained agree" in said
 
 
 def test_meeting_it_before_needs_no_working_out():
