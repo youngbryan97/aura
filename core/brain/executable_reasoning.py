@@ -516,6 +516,7 @@ async def derive_executable_candidate(
         "program_chars": 0,
         "program_bytes": 0,
         "program_sha256": "",
+        "executed_structure_sha256": "",
         "candidate_chars": 0,
         "candidate_sha256": "",
         "contract_valid": False,
@@ -683,6 +684,16 @@ async def derive_executable_candidate(
         )
 
     sandbox_receipt = execution.to_dict()
+    executed_structure_sha256 = ""
+    if getattr(execution, "ok", False) and (executed := getattr(execution, "final_code", "")):
+        # The sandbox may have repaired the program. Compare the code that
+        # produced the result, with comments, layout, and offsets erased.
+        try:
+            executed_structure = ast.parse(executed)
+        except (SyntaxError, TypeError, ValueError):
+            executed_structure = None
+        if executed_structure is not None:
+            executed_structure_sha256 = _sha256(ast.dump(executed_structure, include_attributes=False))
     candidate = str(getattr(execution, "stdout", "") or "").strip()
     if len(candidate) > _MAX_STDOUT_CHARS:
         candidate = ""
@@ -706,6 +717,7 @@ async def derive_executable_candidate(
         "program_chars": len(program),
         "program_bytes": len(program.encode("utf-8")),
         "program_sha256": _sha256(program),
+        "executed_structure_sha256": executed_structure_sha256,
         "candidate_chars": len(candidate),
         "candidate_sha256": _sha256(candidate) if candidate else "",
         "contract_valid": contract_valid,

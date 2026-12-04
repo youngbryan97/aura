@@ -28,6 +28,7 @@ class _Execution:
         stdout: str,
         ok: bool = True,
         traceback: str = "",
+        final_code: str = "",
     ) -> None:
         self.ok = ok
         self.refused = False
@@ -35,7 +36,7 @@ class _Execution:
         self.stdout = stdout
         self.stderr = ""
         self.traceback = traceback
-        self.final_code = "print('private source')"
+        self.final_code = final_code
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -66,7 +67,10 @@ class _Sandbox:
         self.calls += 1
         self.sources.append(code)
         assert "private source" in code
-        return self.results[min(self.calls - 1, len(self.results) - 1)]
+        execution = self.results[min(self.calls - 1, len(self.results) - 1)]
+        if not execution.final_code:
+            execution.final_code = code
+        return execution
 
 
 def test_semantic_admission_is_general_and_honors_no_execution() -> None:
@@ -257,8 +261,10 @@ class _ExactCandidateVerifier:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("mode", [ReasoningMode.NORMAL, ReasoningMode.DEEP])
 async def test_amplifier_promotes_verified_executable_result_over_wrong_seed(
     tmp_path,
+    mode,
 ) -> None:
     calls = 0
 
@@ -280,7 +286,7 @@ async def test_amplifier_promotes_verified_executable_result_over_wrong_seed(
         AmplificationRequest(
             objective="Compute 2 + 2 and return the result.",
             task_type="math",
-            mode=ReasoningMode.NORMAL,
+            mode=mode,
             sample_budget=3,
             context={
                 "seed_candidates": ['FINAL_ANSWER: {"answer":5}'],
@@ -438,13 +444,15 @@ async def test_exhausted_operations_retain_incumbent_without_extra_sampling(tmp_
 
 
 @pytest.mark.asyncio
-async def test_distinct_programs_can_establish_non_exact_consensus(tmp_path) -> None:
+@pytest.mark.parametrize("same_execution", [False, True])
+async def test_consensus_requires_distinct_executed_program_structures(tmp_path, same_execution) -> None:
     calls = 0
 
     async def generate(_prompt: str, _temperature: float) -> str:
         nonlocal calls
         calls += 1
-        return f"```python\n# method {calls}\nprint('private source')\n```"
+        expression = "sum([1, 3])" if calls == 1 else "2 ** 2"
+        return f"```python\nprint('private source', {expression})\n```"
 
     class _ProxyVerifier:
         async def verify(self, candidate, *, task_type=None, context=None):
@@ -460,7 +468,10 @@ async def test_distinct_programs_can_establish_non_exact_consensus(tmp_path) -> 
 
     sandbox = _Sandbox(
         _Execution(stdout='FINAL_ANSWER: {"answer":4}'),
-        _Execution(stdout='FINAL_ANSWER: {"answer":4}'),
+        _Execution(
+            stdout='FINAL_ANSWER: {"answer":4}',
+            final_code="# after sandbox repair\nprint( 'private source', sum([1,3]) )" if same_execution else "",
+        ),
     )
     amplifier = ReasoningAmplifierV2(
         generate,
@@ -488,10 +499,16 @@ async def test_distinct_programs_can_establish_non_exact_consensus(tmp_path) -> 
         )
     )
 
-    assert result.source_answer == 'FINAL_ANSWER: {"answer":4}'
-    assert result.receipt.strategy_used == "independent_executable_consensus"
-    assert result.receipt.promotion_authority == "independent_executable_consensus"
-    assert "independent_executable_consensus" in result.receipt.fallbacks_used
+    first, second = result.receipt.cognitive_operations
+    assert first["program_sha256"] != second["program_sha256"]
+    expected = "executable_reasoning_retained_incumbent" if same_execution else "independent_executable_consensus"
+    assert result.receipt.strategy_used == expected
+    if same_execution:
+        assert first["executed_structure_sha256"] == second["executed_structure_sha256"]
+        assert result.receipt.promotion_authority != "independent_executable_consensus"
+    else:
+        assert result.source_answer == 'FINAL_ANSWER: {"answer":4}'
+        assert result.receipt.promotion_authority == "independent_executable_consensus"
 
 
 @pytest.mark.asyncio
@@ -548,7 +565,8 @@ async def test_a_second_program_is_told_the_first_is_withheld_not_that_a_verifie
 
     async def generate(prompt: str, _temperature: float) -> str:
         prompts.append(prompt)
-        return f"```python\n# method {len(prompts)}\nprint('private source')\n```"
+        expression = "2 + 2" if len(prompts) == 1 else "sum([2, 2])"
+        return f"```python\nprint('private source', {expression})\n```"
 
     class _ProxyVerifier:
         async def verify(self, candidate, *, task_type=None, context=None):

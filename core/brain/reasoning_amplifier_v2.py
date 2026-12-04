@@ -1379,7 +1379,7 @@ class ReasoningAmplifierV2:
                     (
                         str(executable.candidate),
                         executable_verdict,
-                        program_sha256,
+                        str(executable.receipt.get("executed_structure_sha256") or ""),
                         str(executable.receipt.get("strategy") or ""),
                     )
                 )
@@ -1595,6 +1595,8 @@ class ReasoningAmplifierV2:
             answer, agreement, verdict, n_cand, strategy = await self._shallow_path(
                 problem, guard_text, max(3, sample_budget), deadline, ReasoningMode.NORMAL, context, fallbacks
             )
+            if strategy in {"executable_reasoning", "independent_executable_consensus"}:
+                return answer, agreement, verdict, n_cand, strategy
             if answer and time.monotonic() < deadline:
                 repaired = await self._sandbox_repair(answer, problem)
                 if repaired:
