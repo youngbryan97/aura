@@ -122,15 +122,10 @@ class TestTheFactoryItself:
 
         from core.brain.narrative_memory import NarrativeEngine
 
-        source = inspect.getsource(NarrativeEngine.consolidate_episodes)
-        # The phrase survives in a comment recording why it went; what must
-        # not survive is the instruction reaching the model.
-        code = "\n".join(
-            line for line in source.splitlines() if not line.lstrip().startswith("#")
-        )
-        assert "Keep it evocative" not in code
-        assert "This journal is a RECORD" in source
-        assert "Do not add scenes" in source
+        source = inspect.getsource(NarrativeEngine._consolidate_episodes)
+        assert "_composed(" not in source
+        assert "delete_episodes" not in source
+        assert '"source_episode_ids"' in source
 
     def test_every_narrative_write_marks_itself_generated(self):
         import inspect
@@ -138,7 +133,6 @@ class TestTheFactoryItself:
         from core.brain.narrative_memory import NarrativeEngine
 
         for method in (
-            NarrativeEngine.consolidate_episodes,
             NarrativeEngine._synthesize_narrative_arc,
             NarrativeEngine.synthesize_eternal_record,
         ):

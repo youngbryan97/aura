@@ -185,6 +185,17 @@ class ConcreteMemoryWriteGateway(MemoryWriteGatewayBase):
             schema_version=schema_version,
         )
 
+    async def read_record(self, *, family: str, record_id: str) -> dict[str, Any] | None:
+        """Read a named record after any in-flight write or rollback finishes."""
+        family = _safe_component(family, "family")
+        record_id = _safe_component(record_id, "record_id")
+        if family.startswith("_"):
+            return None
+        target = self.root / family / f"{record_id}.json"
+        async with self._mutation_lock:
+            existed, payload = await asyncio.to_thread(_read_memory_payload, target)
+        return payload if existed else None
+
     async def quarantine(self, record_id: str, reason: str) -> None:
         record_id = _safe_component(record_id, "record_id")
         located = await asyncio.to_thread(_find_memory_record, self.root, record_id)

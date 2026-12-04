@@ -67,10 +67,10 @@ def test_only_her_journal_is_waived_the_user_anchor(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_her_journal_gives_its_own_origin_and_says_when_it_is_held(monkeypatch, caplog):
+async def test_her_journal_retries_unconfirmed_writes_and_keeps_source(monkeypatch):
     from core.brain import narrative_memory
 
-    episode = SimpleNamespace(timestamp=0.0, action="read a post", outcome="found five posts", episode_id="e1")
+    episode = SimpleNamespace(timestamp=1_700_000_000.0, episode_id="e1")
 
     class Episodic:
         async def recall_recent_async(self, limit=20):
@@ -81,20 +81,18 @@ async def test_her_journal_gives_its_own_origin_and_says_when_it_is_held(monkeyp
 
     calls = []
 
-    class Brain:
-        # Composed through generate() since day run 4 (core/brain/narrative_memory.py, _composed).
-        async def generate(self, prompt, origin=None, **kwargs):
-            calls.append(origin)
-            return ""
+    class Store:
+        async def add_memory(self, *, text, metadata):
+            calls.append(metadata["source_episode_ids"])
+            return True if len(calls) == 2 else None
 
     monkeypatch.setattr(narrative_memory, "get_episodic_memory", lambda: Episodic())
-    engine = narrative_memory.NarrativeEngine(SimpleNamespace(cognitive_engine=Brain()))
-    with caplog.at_level(logging.WARNING, logger="Cognition.Narrative"):
-        await engine.consolidate_episodes()
-        await engine.consolidate_episodes()
-    assert calls == ["narrative_journal", "narrative_journal"]
-    held = [r for r in caplog.records if "Journal held back" in r.getMessage()]
-    assert len(held) == 1 and "empty content" in held[0].getMessage()
+    monkeypatch.setattr(narrative_memory, "get_runtime_service", lambda name, default=None: Store())
+    engine = narrative_memory.NarrativeEngine(SimpleNamespace(cognitive_engine=None))
+    await engine.consolidate_episodes()
+    await engine.consolidate_episodes()
+    await engine.consolidate_episodes()
+    assert calls == [["e1"], ["e1"]]
 
 
 def test_a_refused_thought_is_said_at_info_once_per_reason(caplog):

@@ -20,8 +20,8 @@ from core.brain import narrative_memory
 
 
 @pytest.mark.asyncio
-async def test_her_journal_is_composed_directly_and_recorded(monkeypatch):
-    episode = SimpleNamespace(timestamp=0.0, action="read a post", outcome="found five posts", episode_id="e1")
+async def test_her_journal_indexes_the_record_without_generation(monkeypatch):
+    episode = SimpleNamespace(timestamp=1_700_000_000.0, episode_id="e1")
     deleted, written, asked = [], [], []
 
     class Episodic:
@@ -49,10 +49,10 @@ async def test_her_journal_is_composed_directly_and_recorded(monkeypatch):
     engine = narrative_memory.NarrativeEngine(SimpleNamespace(cognitive_engine=Brain()))
     await engine.consolidate_episodes()
 
-    assert asked and asked[0]["origin"] == "narrative_journal" and asked[0]["is_background"] is True
-    assert "prefer_tier" not in asked[0], "background work takes the background tier; asking for her cortex was ignored"
-    assert written and written[0][0].startswith("I read a post")
+    assert not asked and not deleted
+    assert written and written[0][1]["source_episode_ids"] == ["e1"]
     assert written[0][1]["type"] == "narrative_journal"
+    assert written[0][1]["provenance_source"] == "consolidated"
 
 
 def test_the_brainstem_is_not_loaded_where_the_shed_would_take_it(monkeypatch):
