@@ -796,7 +796,9 @@ const board = {
       s.found = 0;
     } else if (game === "merge") { s.tiles = []; board.spawn(s); board.spawn(s); }
     else if (game === "three") { s.kinds = Math.max(4, Math.min(7, s.faces.length)); s.tiles = []; board.fill(s); }
-    else { s.cells = Array.from({ length: rows }, () => Array(cols).fill(0)); s.line = Math.max(3, Math.min(Math.max(cols, rows), o.line || 3)); }
+    else { s.cells = Array.from({ length: rows }, () => Array(cols).fill(0)); s.line = Math.max(3, Math.min(Math.max(cols, rows), o.line || 3));
+      // The rival is as strong as it can be while the game can still be won: worked out exactly where the board is small enough.
+      s.depth = o.depth || board.strongestBeatable(s); }
     return s;
   },
   // merge: a new tile in a free square, mostly the least there is.
@@ -849,6 +851,37 @@ const board = {
   rules: (s) => ({ side: (x) => x.turn, over: (x) => !!board.won(x) || board.free(x).length === 0, moves: (x) => board.free(x),
     play: (x, m) => { const y = { ...x, cells: x.cells.map((row) => row.slice()), turn: x.turn === "you" ? "rival" : "you" }; y.cells[m.r][m.c] = x.turn === "you" ? 1 : 2; return y; },
     worth: (x, side) => { const w = board.won(x); return w ? (w === side ? 1000 : -1000) : 0; } }),
+  // Whether the player, to move, has a way of playing that wins against the rival looking ``depth`` moves ahead: every move of
+  // the player's tried, the rival's reply its own, worked out exactly. A position worked out is kept by what is on the board,
+  // so another way to it is not worked out again; null where more positions than ``most`` would have to be worked out.
+  beatable: (s, depth, most = 20000) => {
+    const known = new Map(); let looked = 0;
+    const win = (x) => { const key = x.cells.map((r) => r.join("")).join("/"); if (known.has(key)) return known.get(key); if (++looked > most) throw new Error("too many");
+      let found = false;
+      for (const m of board.free(x)) { const after = board.rules(x).play(x, m);
+        if (board.won(after) === "you") { found = true; break; }
+        if (!board.free(after).length || board.won(after)) continue;
+        const reply = rival.best(after, board.rules(after), depth); if (!reply) continue;
+        const next = board.rules(after).play(after, reply);
+        if (board.won(next) === "rival" || !board.free(next).length) continue;
+        if (win(next)) { found = true; break; } }
+      known.set(key, found); return found; };
+    try { return win({ ...s, turn: "you", cells: s.cells.map((r) => r.slice()) }); } catch (e) { return null; }
+  },
+  // The most the rival looks ahead while the game can still be won, and while a move of its takes no longer than a frame
+  // (a move longer than that holds the whole picture still while it is thought); where that cannot be worked out, four moves.
+  strongestBeatable: (s) => {
+    if (s.cols * s.rows > 16) return 4;
+    const opening = { ...s, turn: "rival", cells: s.cells.map((r) => r.slice()) }, mid = board.free(opening)[Math.floor(board.free(opening).length / 2)];
+    if (mid) opening.cells[mid.r][mid.c] = 1;
+    let best = 1;
+    for (let d = 1; d <= s.cols * s.rows; d++) {
+      const at = performance.now(); rival.best(opening, board.rules(opening), d);
+      if (d > 1 && performance.now() - at > 1000 / 60) break;
+      const can = board.beatable(s, d); if (can === null) return best; if (can) best = d; else break;
+    }
+    return best;
+  },
   free: (s) => { const out = []; for (let c = 0; c < s.cols; c++) for (let r = s.rows - 1; r >= 0; r--) { if (s.cells[r][c]) continue; out.push({ c, r }); if (s.course.drop) break; } return s.course.drop ? out : out; },
   won: (s) => { for (let r = 0; r < s.rows; r++) for (let c = 0; c < s.cols; c++) { const v = s.cells[r][c]; if (!v) continue; for (const [dc, dr] of [[1, 0], [0, 1], [1, 1], [1, -1]]) { let n = 1; while (n < s.line && (s.cells[r + dr * n] || [])[c + dc * n] === v) n++; if (n >= s.line) return v === 1 ? "you" : "rival"; } } return null; },
   put: (s, m) => { s.cells[m.r][m.c] = s.turn === "you" ? 1 : 2; s.last = { c: m.c, r: m.r, born: 0 }; s.turn = s.turn === "you" ? "rival" : "you"; play("step"); },
@@ -860,7 +893,7 @@ const board = {
       for (const t of s.tiles || []) { t.moved = Math.min(1, t.moved + e.dt * 7); t.born = Math.min(1, (t.born || 0) + e.dt * 5); }
       if (s.last) s.last.born = Math.min(1, s.last.born + e.dt * 5);
       if (s.wait > 0 && (s.wait -= e.dt) <= 0) { for (const c of s.cards) if (c.open && !c.found) c.open = false; s.pick = null; play("tick"); }
-      if (s.game === "line" && s.turn === "rival" && !board.won(s) && board.free(s).length && (s.think = (s.think || 0) + e.dt) > 0.45) { s.think = 0; const m = rival.best(s, board.rules(s), s.course.depth || 4) || board.free(s)[0]; board.put(s, m); }
+      if (s.game === "line" && s.turn === "rival" && !board.won(s) && board.free(s).length && (s.think = (s.think || 0) + e.dt) > 0.45) { s.think = 0; const m = rival.best(s, board.rules(s), s.depth || 4) || board.free(s)[0]; board.put(s, m); }
       if (s.course.time && s.t >= s.course.time) s.ended = { won: !!(s.course.goal && s.score >= s.course.goal), say: `${s.score} scored` };
       board.ends(s);
       return;
@@ -966,6 +999,7 @@ const board = {
 //? (() => { seed = 2; const s = board.begin({ game: "three", columns: 6, rows: 6, faces: ["a", "b", "c", "d", "e"] }); return s.tiles.length === 36 && board.lined(s).size === 0; })()
 //? (() => { seed = 2; const s = board.begin({ game: "three", columns: 6, rows: 6, faces: ["a", "b", "c", "d", "e"] }); const [a, b] = board.swaps(s)[0]; const p = board.centre(s, a.c, a.r), q = board.centre(s, b.c, b.r); board.step(s, { type: "pointer", down: true, x: p.x, y: p.y }); board.step(s, { type: "pointer", down: true, x: q.x, y: q.y }); return s.score > 0 && s.moves === 1 && board.lined(s).size === 0 && s.tiles.length === 36; })()
 //? (() => { seed = 5; const s = board.begin({ game: "line", columns: 3, rows: 3, line: 3 }); s.cells = [[1, 1, 0], [2, 2, 0], [0, 0, 0]]; s.turn = "rival"; const m = rival.best(s, board.rules(s), 3); s.cells = [[1, 1, 0], [2, 0, 0], [2, 0, 0]]; const block = rival.best(s, board.rules(s), 3); return m && m.r === 1 && m.c === 2 && block && block.r === 0 && block.c === 2; })()
+//? (() => { seed = 5; const s = board.begin({ game: "line", columns: 3, rows: 3, line: 3 }); return s.depth >= 1 && board.beatable(s, s.depth) === true && (s.depth >= 5 || board.beatable(s, s.depth + 1) === false); })()
 //? (() => { seed = 5; const s = board.begin({ game: "line", columns: 7, rows: 6, line: 4, drop: true }); const at = board.centre(s, 3, 0); board.step(s, { type: "pointer", down: true, x: at.x, y: at.y }); return s.cells[5][3] === 1 && s.turn === "rival"; })()
 //? painted((g) => board.draw(board.begin({ game: "pairs" }), g)).bare === 0
 //? painted((g) => board.draw(board.begin({ game: "merge" }), g)).colours > 10

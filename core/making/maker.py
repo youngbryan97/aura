@@ -354,13 +354,23 @@ class _Maker:
     async def _on_a_kit(self, design: Design, kit: Kit) -> Design:
         """A program built on a kit (core/making/kits.py): what it is made of is data the kit takes and checks, the system
         writes the program from that, and its state is what the kit makes of it in its page. A game of figures and things is
-        read from what was asked by her own system (core/making/what_a_game_is_made_of.py), and her model fills in none of it;
-        for the other kits her model still says what it is made of, a gap left open. Where nothing can be had of what it is
+        read from what was asked by her own system (core/making/what_a_game_is_made_of.py), and so is a game on a board; her
+        model fills in none of either. For an app's kits her model still says what it is made of, a gap left open. Where nothing can be had of what it is
         made of, or the kit cannot begin it, it is made as before."""
         if self.browser is None:
             return design
         if kit.name == "world":
             return await self._on_the_world(design, kit)
+        if kit.name == "board":
+            import asyncio
+
+            from core.making import what_a_game_is_made_of as made_of
+
+            read = await asyncio.to_thread(made_of.board_course_of, self.asked)
+            if read is None:
+                self.work.says("Which game on a board was asked for could not be read, so it is made as before.")
+                return design
+            return await self._begun_on(design, kit, kit.taken(read[0]))
         names = [p.name for p in design.pictures if p.kind != "icon"]
         course = await self.ask(f"{design.said()}\n\nIt is {kit.told}, and it is built on the {kit.name} kit, which holds how it moves, "
                                 "feels, looks and where things are placed so that they can be reached. Its pictures: "

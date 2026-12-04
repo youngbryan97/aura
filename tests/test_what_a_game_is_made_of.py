@@ -121,3 +121,13 @@ def test_what_does_not_read_as_figures_and_things_is_made_as_before(tmp_path, st
     made = maker._Maker("A spreadsheet of my bills.", ask=ask, write=None, work=Work("w", "x"), folder=tmp_path, browser=object())
     design = Design(name="Bills", kind="game", about="x", played=ONWARD)
     assert asyncio.run(made._on_the_world(design, KITS[ONWARD])) is design
+
+
+def test_a_game_on_a_board_is_read_by_entailment_and_her_model_fills_in_none_of_it(stand_ins):
+    _favour, follows = stand_ins
+    follows += [("opponent", "plays"), ("5", "in a row"), ("animals", "show")]
+    got, bears = made_of.board_course_of("a five in a row game on a grid against a rival")
+    assert got.game == "line" and got.line == 5 and not got.drop and got.faces == [], "counters show their side, and no face"
+    follows[:] = [("matching pairs", "turns over"), ("farm animals", "show")]
+    got, bears = made_of.board_course_of("A memory game where you flip cards to find matching pairs of farm animals")
+    assert got.game == "pairs" and got.faces == ["animal"] and max(bears, key=bears.get) == "pairs"

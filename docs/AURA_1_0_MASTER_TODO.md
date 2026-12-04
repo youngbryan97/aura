@@ -9133,6 +9133,15 @@ needs her 27B free (her app down, or her app's own influence trials).
       the same requests (it runs in her live app), so whether this reads better than it did is not known. Open: how a
       player moves read from its own words alone; things the parser misreads ("grabs" read as a noun); and the other
       kits, whose courses her model still fills in.
+    - 4 December, 09:25: a game on a board is read as well, and her model fills in no game's course now; an app's kits
+      are still filled in by her model. Which board game it is, how many in a row win, whether a counter drops, and the
+      thing its cards show, are each read by her entailment reader from what was asked; of 8 board games asked for, written
+      before the reading was run, 7 were read as the game asked for (connect four was read as sliding tiles). And the
+      rival a line is played against is as strong as it can be while the game can still be won, worked out exactly on a
+      board of 16 squares or fewer: every move of the player's tried against the rival's own reply, and a position worked
+      out kept by what is on the board, so another way to it is not worked out again (Bryan, 3 December: a solved board
+      fills in part of the next). At noughts and crosses the rival looks 5 moves ahead: at 6 it cannot be beaten. Its
+      depth is also held to a move within one frame of the engine.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her
