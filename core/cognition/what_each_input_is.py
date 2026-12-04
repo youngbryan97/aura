@@ -1105,7 +1105,12 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
     for name, info in fields.items():
         if not _set_of(info.annotation):
             continue
-        chosen, may_default = _one_of(said, info, near, _served_by(fields, info, requested))
+        contracts = operations.get(name)
+        served = None if contracts is None else {
+            option.casefold().replace("_", " ") for option, contract in contracts.items()
+            if contract.accepts_supplied(requested)
+        }
+        chosen, may_default = _one_of(said, info, near, served)
         if chosen is not None:
             given[name] = chosen
             came_from[name] = Held(chosen, "one of a set", said, "what was said")
@@ -1113,7 +1118,7 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
             continue
         default_name = info.default if may_default and not info.is_required() else None
         effective = operations[name].get(chosen if chosen is not None else default_name)
-        if effective is not None and not (requested & effective.inactive):
+        if effective is not None and effective.accepts_supplied(requested):
             required_arguments.update(effective.required)
         elif chosen is None:
             operation_gaps[name] = "the requested arguments need a compatible operation"
@@ -1204,26 +1209,6 @@ def _denied_in(act: str) -> tuple[str, list[str]]:
     if not denied:
         return act, []
     return "".join(one.text_with_ws for one in doc if one.i not in left_out).strip(" ,;"), denied
-
-
-def _served_by(fields: Mapping[str, Any], info: Any, given: Iterable[str]) -> set[str]:
-    """Which of a set every input that was given serves, by what the form says each input is for: "content for write,
-    append, or patch actions" serves those three. An input that names none of them serves them all."""
-    serves = set(_what_each_does(info, _set_of(info.annotation)))
-    rules = {
-        name: rule for name, field in fields.items() for rule in field.metadata
-        if isinstance(rule, OperationField) and fields.get(rule.selector) is info
-    }
-    if rules:
-        for name in given:
-            if name in rules:
-                serves &= {value.casefold().replace("_", " ") for value in rules[name].active}
-        return serves
-    for name in given:
-        said_of = str(fields[name].description or "").casefold().replace("_", " ")
-        named = {one for one in serves if re.search(rf"(?<!\w){re.escape(one)}(?!\w)", said_of)}
-        serves = serves & named if named else serves
-    return serves
 
 
 def _clearly_nearest(what: str, does: Mapping[str, str], near: Near) -> str | None:

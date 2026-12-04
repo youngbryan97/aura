@@ -12,7 +12,9 @@ from pydantic import BaseModel, Field
 
 import core.cognition.what_each_input_is as inputs
 from core.cognition.what_each_input_is import Held, found, held_in, what_each_input_is
-from core.runtime.argument_types import ArgumentType, PythonDistribution
+from core.runtime.argument_types import (
+    ArgumentType, OperationField, PythonDistribution, operation_argument_contracts,
+)
 from core.runtime.evidence_ancestry import MODEL_ROOT
 from tests.fixtures.inputs_to_work_out import BLIND, FORMS, HELD_OUT, SETTLED_ON, Case
 from tools.measure_what_each_input_is import EXACT, SHORT, WRONG, binding_stages, form_of, judged
@@ -601,11 +603,16 @@ def test_what_an_act_says_is_not_to_be_had_is_taken_out_and_ruled_out() -> None:
     assert inputs._one_of("Is it in the box, not a copy?", _Acts.model_fields["act"], near)[0] == "move"
 
 
-def test_only_one_that_every_input_given_is_for_can_be_the_one() -> None:
+def test_only_the_declared_operation_contract_can_limit_supplied_inputs() -> None:
+    class Declared(_Acts):
+        into: Annotated[
+            str | None, OperationField("act", frozenset({"move", "copy"})),
+        ] = Field(None, description="This text describes check and says nothing about the other actions.")
+
+    contracts = operation_argument_contracts(Declared, "act")
+    assert {name for name, plan in contracts.items() if plan.accepts_supplied({"into"})} == {"move", "copy"}
+    assert all(plan.accepts_supplied({"what"}) for plan in contracts.values())
     fields = _Acts.model_fields
-    assert inputs._served_by(fields, fields["act"], ["into"]) == {"move", "copy"}
-    assert inputs._served_by(fields, fields["act"], ["what"]) == {"move", "copy", "check"}
-    # One that is named and that nothing given is for is not given, nor another in its place.
     assert inputs._one_of("Check it", fields["act"], _nearness({}), {"move", "copy"}) == (None, False)
     assert inputs._one_of("Move it", fields["act"], _nearness({}), {"move", "copy"}) == ("move", False)
 
@@ -898,3 +905,17 @@ def test_floor_argument_is_replayed_and_keeps_all_its_operand_words(tmp_path):
     literal = what_each_input_is(Sampling, held_in(quoted), said=quoted, near=near,
                                 computations=replace(custody, expressions=(quoted_observation,)))
     assert not literal.ready and not literal.given
+
+
+def test_a_notification_sound_needs_an_installed_referent(monkeypatch) -> None:
+    from core.skills import notify_user
+
+    monkeypatch.setattr(notify_user.notifications, "installed_sound_name",
+                        lambda value: "Custom Chime" if value.casefold() == "custom chime" else None)
+    field = notify_user.NotifyUserInput.model_fields["sound"]
+    assert inputs._could_be(inputs.Held("custom chime", "words", "sound", "request"), field) == (
+        True, "Custom Chime",
+    )
+    assert inputs._could_be(inputs.Held("an alert saying lunch", "words", "sound", "request"), field) == (
+        False, None,
+    )

@@ -2,6 +2,7 @@ import logging
 import subprocess
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 
 from core.runtime.errors import record_degradation
 from core.runtime.runtime_settings import get_runtime_setting
@@ -72,6 +73,24 @@ def _notifications_allowed(now: datetime | None = None) -> bool:
     ):
         return False
     return True
+
+
+def installed_sound_name(name: str) -> str | None:
+    """Resolve an explicit sound name against the host's installed sounds."""
+    if not name or name != name.strip() or Path(name).name != name:
+        return None
+    matching = set()
+    for directory in (Path("/System/Library/Sounds"), Path("/Library/Sounds"), Path.home() / "Library" / "Sounds"):
+        try:
+            matching.update(
+                path.stem for path in directory.iterdir()
+                if path.stem.casefold() == name.casefold() and path.is_file()
+            )
+        except OSError:
+            continue
+    if name in matching:
+        return name
+    return matching.pop() if len(matching) == 1 else None
 
 
 class DesktopNotifier:

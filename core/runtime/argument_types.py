@@ -6,7 +6,7 @@ validation and the capability gateway still owns execution authority.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from enum import Enum
 from functools import lru_cache
@@ -59,6 +59,11 @@ class OptionArguments:
         object.__setattr__(self, "required", required)
         object.__setattr__(self, "inactive", inactive)
         object.__setattr__(self, "optional", optional)
+
+
+    def accepts_supplied(self, fields: Collection[str]) -> bool:
+        """Decide participation from the declared operation contract."""
+        return self.inactive.isdisjoint(fields)
 
 
 @lru_cache(maxsize=128)

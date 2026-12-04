@@ -284,7 +284,7 @@ def bind_argument_options(
         if choice_cost is None:
             continue
         considered = True
-        if option.inactive & required_by_request:
+        if not option.accepts_supplied(required_by_request):
             continue
         operation = replace(selector, referents=(option_key,), embedding=(), unbound_cost=None)
         conditioned = [operation]

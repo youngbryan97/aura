@@ -1,10 +1,11 @@
 import asyncio
 import logging
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
 from core.runtime.skill_contract import SkillStatus
+from core.senses import notifications
 from core.senses.notifications import DeliveryResult, DesktopNotifier
 from core.skills.base_skill import BaseSkill
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
@@ -12,10 +13,21 @@ from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
 logger = logging.getLogger("Skills.NotifyUser")
 
 
+def _sound_installed(value: str) -> str:
+    if not value:
+        return value  # An explicit empty sound disables the audible signal.
+    name = notifications.installed_sound_name(value)
+    if name is None:
+        raise ValueError("the notification sound is not installed on the host")
+    return name
+
+
 class NotifyUserInput(BaseModel):
     title: str = Field(description="The bold title of the notification (default: Aura)", default="Aura")
     message: str = Field(description="The body text of the notification")
-    sound: str = Field(description="macOS sound to play (Tink, Glass, Basso, Purr)", default="Glass")
+    sound: Annotated[str, AfterValidator(_sound_installed)] = Field(
+        default="Glass", description="Name of an installed macOS notification sound",
+    )
 
 
 class NotifyUserSkill(BaseSkill):
