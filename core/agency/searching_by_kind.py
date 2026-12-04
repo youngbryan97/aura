@@ -120,7 +120,7 @@ class Found:
     unsteady: int = 0
     #: What the search did, where the compiled search says: table hits that settled a position, positions looked at
     #: past the horizon, the furthest ply reached, and each depth completed (depth, score, whether its best move
-    #: changed, milliseconds by then).
+    #: changed, milliseconds by then, and the share of its positions looked at under its best move).
     accounting: dict[str, Any] = field(default_factory=dict)
 
     def score_at_depth(self, depth: int) -> int | None:
@@ -129,7 +129,7 @@ class Found:
             return None
         if depth == self.depth:
             return self.score
-        for searched, score, _changed, _elapsed in self.accounting.get("iterations", ()):
+        for searched, score, *_rest in self.accounting.get("iterations", ()):
             if searched == depth:
                 return int(score)
         return None
@@ -256,8 +256,8 @@ def _the_one_left(family: Family, position: Position, move: Move, **how: Any) ->
     accounting = dict(reply.accounting)
     if "iterations" in accounting:
         accounting["iterations"] = [
-            (depth + 1, -score, changed, elapsed)
-            for depth, score, changed, elapsed in accounting["iterations"]
+            (depth + 1, -score, *rest)
+            for depth, score, *rest in accounting["iterations"]
         ]
     if "seldepth" in accounting:
         accounting["seldepth"] += 1

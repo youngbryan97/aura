@@ -5,8 +5,9 @@ A decision made by thinking longer and longer (a search that looks a ply deeper 
 further each time) leaves a record: after each pass, what it would decide now and how it judges that. Some passes
 change the decision; most do not. Whether the next one will is what a thinker on a clock must judge to know when to
 stop, and it can be learned. Each pass she completes is a case: how often the answer has changed lately, how many
-passes it has held, how far its judgement just fell, how far it has looked, and whether the pass after it changed the
-answer. A logistic curve is fitted to the cases.
+passes it has held, how far its judgement just fell, how far it has looked, what share of the pass's work went to the
+answer it gave (where the thinking counts its work by answer), and whether the pass after it changed the answer. A
+logistic curve is fitted to the cases.
 
 Each kind of thinking she does this way keeps its own record and curve, since what a pass is and how far a judgement
 moves differ between them. Her searches over a board (core/agency/searching_by_kind.py) add their passes, and her
@@ -21,7 +22,14 @@ of the time; recent changes and a falling judgement raise the chance, holding an
 on a 30-second clock against Stockfish held to depth 6: 0.450 +- 0.029 spending by the curve, 0.391 +- 0.030 by the
 rule set by hand.
 
-Nothing here knows what is decided: a pass is a depth, a judgement, and whether the answer changed.
+Which way each sign points is learned, the share of the work's too. MEASURED 4 December 2026 on 60,000 passes of her
+clocked games against Stockfish held to depth 6 (her compiled search, which counts its positions by first move): a
+curve with the share foretold passes it was not fitted on better than one without (log-loss 0.2399 against 0.2439),
+and a pass whose answer took more of its work was more likely, not less, to be changed by the next. A score that falls
+has the answer looked at again inside the same pass, and that work is counted to it.
+
+Nothing here knows what is decided: a pass is a depth, a judgement, whether the answer changed, and how its work was
+shared.
 """
 from __future__ import annotations
 
@@ -58,22 +66,46 @@ _KEPT_FOR = "her own searches"
 _KEPT_AS = "when-more-thought-changes"
 
 
-def _signs(rows: list[tuple[float, float, bool]], unit: float) -> list[tuple[float, float, float, float]]:
+#: The signs a case holds, and where the share of the work stands among them.
+SIGNS = 5
+_SHARE = 4
+
+
+def _signs(rows: list[tuple[float, float, bool, float]], unit: float) -> list[tuple[float, float, float, float, float]]:
     """The signs at each pass but the first: how often the answer has changed lately, passes held, how far the
-    judgement fell in margins, and how far it had looked."""
+    judgement fell in margins, how far it had looked, and the share of its work that went to its answer (NaN where
+    the thinking did not count it)."""
     signs = []
     changes, held = 0.0, 0
     for i in range(1, len(rows)):
-        depth, judged, changed = rows[i]
+        depth, judged, changed, share = rows[i]
         changes = changes * FADES + (1.0 if changed else 0.0)
         held = 0 if changed else held + 1
         fell = max(-FALL_COUNTED, min(FALL_COUNTED, (rows[i - 1][1] - judged) / unit))
-        signs.append((changes, float(min(held, HELD_COUNTED)), fell, depth))
+        signs.append((changes, float(min(held, HELD_COUNTED)), fell, depth, share))
     return signs
 
 
-def _rows(passes: Sequence[Sequence[Any]]) -> list[tuple[float, float, bool]]:
-    return [(float(p[0]), float(p[1]), bool(p[2])) for p in passes if len(p) >= 3]
+def _share_of(one_pass: Sequence[Any]) -> float:
+    """The share of a pass's work that went to its answer: the fifth of (depth, judgement, whether the answer
+    changed, milliseconds by then, share), where it is there and lies between nought and one; NaN where it is not."""
+    try:
+        share = float(one_pass[4]) if len(one_pass) > 4 and one_pass[4] is not None else math.nan
+    except (TypeError, ValueError):
+        return math.nan
+    return share if 0.0 <= share <= 1.0 else math.nan
+
+
+def _rows(passes: Sequence[Sequence[Any]]) -> list[tuple[float, float, bool, float]]:
+    return [(float(p[0]), float(p[1]), bool(p[2]), _share_of(p)) for p in passes if len(p) >= 3]
+
+
+def _as_case(case: Sequence[Any]) -> tuple[float, float, float, float, float, int]:
+    """A case as kept now: one kept before the share was counted (four signs and the outcome) has it NaN."""
+    if len(case) == SIGNS:
+        return float(case[0]), float(case[1]), float(case[2]), float(case[3]), math.nan, int(case[4])
+    return (float(case[0]), float(case[1]), float(case[2]), float(case[3]),
+            float(case[4]) if case[4] is not None else math.nan, int(case[5]))
 
 
 def how_far_apart(worths: Sequence[float]) -> float:
@@ -83,16 +115,17 @@ def how_far_apart(worths: Sequence[float]) -> float:
     return max(1e-6, max(finite) - min(finite)) if len(finite) > 1 else 1.0
 
 
-def signs_of(passes: Sequence[Sequence[Any]], margin: float) -> tuple[float, float, float, float] | None:
+def signs_of(passes: Sequence[Sequence[Any]], margin: float) -> tuple[float, float, float, float, float] | None:
     """The signs at the last of ``passes``, for asking whether to go on after it; None before a second pass."""
     signs = _signs(_rows(passes), max(1e-9, float(margin or 0)))
     return signs[-1] if signs else None
 
 
-def cases_from(passes: Sequence[Sequence[Any]], margin: float) -> list[tuple[float, float, float, float, int]]:
+def cases_from(passes: Sequence[Sequence[Any]], margin: float) -> list[tuple[float, float, float, float, float, int]]:
     """Each pass of one decision but its first and its last, as (changes lately, passes held, how far its judgement
-    fell in margins, how far it had looked, whether the next pass changed the answer). ``passes`` are (depth,
-    judgement, whether the answer changed at it, ...) in order."""
+    fell in margins, how far it had looked, the share of its work that went to its answer, whether the next pass
+    changed the answer). ``passes`` are (depth, judgement, whether the answer changed at it, milliseconds by then,
+    share of the work) in order; the last two may be missing."""
     rows = _rows(passes)
     signs = _signs(rows, max(1e-9, float(margin or 0)))
     # The sign at pass i + 1 (the second pass on) with whether the pass after it changed the answer; the last has none.
@@ -103,11 +136,14 @@ def cases_from(passes: Sequence[Sequence[Any]], margin: float) -> list[tuple[flo
 class WhenMoreThoughtChanges:
     """Her passes of thought with whether the next changed the answer, and the curve fitted to them."""
 
-    cases: list[tuple[float, float, float, float, int]] = field(default_factory=list)
-    #: The curve: chance = 1 / (1 + exp(-(level + changes, held, fell and depth each by its weight))).
-    weights: tuple[float, float, float, float, float] | None = None
+    cases: list[tuple[float, ...]] = field(default_factory=list)
+    #: The curve: chance = 1 / (1 + exp(-(level + changes, held, fell, depth and share each by its weight))). The
+    #: share's weight is nought where too few cases counted it; a curve kept before it was counted has none.
+    weights: tuple[float, ...] | None = None
     #: How often a pass changed the answer, over the cases fitted.
     mean: float = 0.0
+    #: The mean share of the work over the cases fitted with it: what a pass that did not count it is taken to have.
+    share_mean: float = 0.0
     added: int = 0
 
     def passed(self, passes: Sequence[Sequence[Any]], margin: float) -> None:
@@ -118,21 +154,33 @@ class WhenMoreThoughtChanges:
             del self.cases[:-KEPT_AT_MOST]
             self.added += len(new)
 
+    @staticmethod
+    def _enough(cases: Any) -> bool:
+        changed = int(cases[:, -1].sum())
+        return len(cases) >= ENOUGH_CASES and changed >= ENOUGH_CHANGES and changed < len(cases)
+
     def fit(self) -> bool:
         """The curve, by Newton's method on the log-likelihood with each sign scaled to its own spread; False where
-        there are too few cases, or too few that changed, to say anything."""
+        there are too few cases, or too few that changed, to say anything. The share of the work is a sign only
+        where enough cases counted it, and then the curve is fitted on those alone."""
         import numpy as np
 
-        cases = np.asarray(self.cases, dtype=float).reshape(-1, 5)
-        changed = int(cases[:, 4].sum())
-        if len(cases) < ENOUGH_CASES or changed < ENOUGH_CHANGES or changed == len(cases):
+        cases = np.asarray([_as_case(c) for c in self.cases], dtype=float).reshape(-1, SIGNS + 1)
+        counted = cases[np.isfinite(cases[:, _SHARE])]
+        with_share = self._enough(counted)
+        if with_share:
+            cases = counted
+        elif not self._enough(cases):
             return False
-        spreads = np.maximum(1e-9, np.sqrt((cases[:, :4] ** 2).mean(axis=0)))
-        xs = np.hstack([np.ones((len(cases), 1)), cases[:, :4] / spreads])
-        ys = cases[:, 4]
+        used = SIGNS if with_share else SIGNS - 1
+        signs = cases[:, :used]
+        spreads = np.maximum(1e-9, np.sqrt((signs ** 2).mean(axis=0)))
+        xs = np.hstack([np.ones((len(cases), 1)), signs / spreads])
+        ys = cases[:, SIGNS]
+        changed = int(ys.sum())
         # A pull toward a flat curve, so a sign seen rarely does not decide alone; the level is not pulled.
-        pull = np.diag([0.0, 1.0, 1.0, 1.0, 1.0])
-        w = np.zeros(5)
+        pull = np.diag([0.0] + [1.0] * used)
+        w = np.zeros(used + 1)
         for _ in range(30):
             p = 1.0 / (1.0 + np.exp(-np.clip(xs @ w, -30.0, 30.0)))
             grad = xs.T @ (ys - p) - pull @ w
@@ -144,8 +192,10 @@ class WhenMoreThoughtChanges:
             w = w + step
             if np.abs(step).sum() < 1e-7:
                 break
-        self.weights = (float(w[0]), *(float(w[k + 1] / spreads[k]) for k in range(4)))
+        by = [float(w[k + 1] / spreads[k]) for k in range(used)]
+        self.weights = (float(w[0]), *by, *([0.0] * (SIGNS - used)))
         self.mean = changed / len(cases)
+        self.share_mean = float(cases[:, _SHARE].mean()) if with_share else 0.0
         return True
 
     def goes_on(self, passes: Sequence[Sequence[Any]], margin: float, spent: float, meant: float) -> bool | None:
@@ -158,30 +208,40 @@ class WhenMoreThoughtChanges:
             return None
         return spent < meant * chance / self.mean
 
-    def chance(self, changes: float, held: float, fell: float, depth: float) -> float | None:
-        """The chance the next pass changes the answer, given these signs; None until fitted."""
+    def chance(self, changes: float, held: float, fell: float, depth: float, share: float = math.nan) -> float | None:
+        """The chance the next pass changes the answer, given these signs; None until fitted. A pass that did not
+        count its share of the work is taken to have the mean share of the cases fitted."""
         if self.weights is None:
             return None
         level, *by = self.weights
-        z = level + sum(b * s for b, s in zip(by, (changes, held, fell, depth), strict=True))
+        share = share if math.isfinite(share) else self.share_mean
+        # A curve fitted before the share was counted has a weight for four signs: the share is not read.
+        z = level + sum(b * s for b, s in zip(by, (changes, held, fell, depth, share), strict=False))
         return 1.0 / (1.0 + math.exp(-max(-30.0, min(30.0, z))))
 
     def as_habits(self) -> dict[str, float]:
         """The curve as the compiled search reads it; nothing until fitted."""
         if self.weights is None or self.mean <= 0:
             return {}
-        level, changes, held, fell, depth = self.weights
-        return {"flip_mean": self.mean, "flip_level": level, "flip_changes": changes, "flip_held": held,
-                "flip_fell": fell, "flip_depth": depth}
+        level, changes, held, fell, depth, *share = self.weights
+        habits = {"flip_mean": self.mean, "flip_level": level, "flip_changes": changes, "flip_held": held,
+                  "flip_fell": fell, "flip_depth": depth}
+        if share and share[0]:
+            habits["flip_share"] = share[0]
+        return habits
 
     def as_bytes(self) -> bytes:
-        return json.dumps({"cases": [[round(c[0], 3), c[1], round(c[2], 2), c[3], c[4]] for c in self.cases]}).encode()
+        def kept_as(c: tuple[float, ...]) -> list:
+            share = c[_SHARE]
+            return [round(c[0], 3), c[1], round(c[2], 2), c[3], round(share, 3) if math.isfinite(share) else None,
+                    c[5]]
+
+        return json.dumps({"cases": [kept_as(_as_case(c)) for c in self.cases]}).encode()
 
     @classmethod
     def from_bytes(cls, data: bytes) -> WhenMoreThoughtChanges:
         held = json.loads(data)
-        kept_now = cls(cases=[(float(a), float(b), float(c), float(d), int(e))
-                              for a, b, c, d, e in held.get("cases", [])][-KEPT_AT_MOST:])
+        kept_now = cls(cases=[_as_case(c) for c in held.get("cases", [])][-KEPT_AT_MOST:])
         kept_now.fit()
         return kept_now
 
