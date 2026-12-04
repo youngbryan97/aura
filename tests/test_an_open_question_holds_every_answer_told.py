@@ -19,7 +19,9 @@ from core.epistemics.inquiry_engine import (
     InquiryEngine,
     OpenQuestion,
     _held,
+    calibrated,
     possible_answers,
+    reliability_of,
     settled_by_check,
     told_answer,
 )
@@ -34,12 +36,13 @@ def _asked() -> OpenQuestion:
 
 def test_every_answer_told_is_held_at_once_and_weighed_by_how_many_sources_told_it() -> None:
     q = _asked()
-    told_answer(q, "Dubai", "the web (a.example)", 0.6)
-    told_answer(q, "Shanghai", "her library (doc 7)", 0.6)
-    told_answer(q, "Dubai", "the web (b.example)", 0.6)
+    told_answer(q, "Dubai", "the web (a.example)", 0.6, where="web", address="a.example")
+    told_answer(q, "Shanghai", "her library (doc 7)", 0.6, where="library", address="doc 7")
+    told_answer(q, "Dubai", "the web (b.example)", 0.6, where="web", address="b.example")
     standing = dict(possible_answers(q))
     assert set(standing) == {"Dubai", "Shanghai"} and standing["Dubai"] > standing["Shanghai"]
-    assert "Possible answers: Dubai" in q.to_context_snippet()
+    # Sources no check has scored give no chances, only the answers.
+    assert "Possible answers: Dubai; Shanghai (sources not yet checked)" in q.to_context_snippet({})
     held = _held(q)
     assert [came for _n, _v, came in held.proposed] == ["the web (a.example)", "her library (doc 7)"]
 
@@ -64,3 +67,32 @@ def test_what_is_held_is_kept_with_the_question_and_read_back(tmp_path) -> None:
     # A record that does not read is no answers proposed, not a broken question.
     broken = engine._restore_question({**json.loads(json.dumps(asdict(q))), "possible": {"blocks": "nonsense"}})
     assert possible_answers(broken) == []
+
+
+def test_a_telling_met_again_in_a_later_round_is_not_weighed_twice() -> None:
+    """Advice of 3 December 2026: deduplicate across successive inquiry cycles before the weights mean anything."""
+    q = _asked()
+    assert told_answer(q, "Dubai", "the web (a.example)", 0.6, where="web", address="a.example", digest="d1")
+    once = possible_answers(q)
+    told_answer(q, "Shanghai", "her library (doc 7)", 0.6, where="library", address="doc 7", digest="d2")
+    before = possible_answers(q)
+    assert not told_answer(q, "Dubai", "the web (a.example)", 0.6, where="web", address="a.example", digest="d1")
+    assert possible_answers(q) == before and len(q.told) == 2 and once
+
+
+def test_a_check_scores_each_source_that_told_an_answer_and_its_weight_is_measured_after() -> None:
+    """Advice of 3 December 2026: calibrate how far each source is to be trusted before the weights are read as
+    probabilities."""
+    engine = InquiryEngine.__new__(InquiryEngine)
+    engine._reliability, engine._questions, engine._settled = {}, [], []
+    q = _asked()
+    engine._questions.append(q)
+    told_answer(q, "Dubai", "the web (a.example)", reliability_of(engine._reliability, "web")[0], where="web",
+                address="a.example", digest="d1")
+    told_answer(q, "Shanghai", "her library (doc 7)", reliability_of(engine._reliability, "library")[0],
+                where="library", address="doc 7", digest="d2")
+    assert not calibrated(q, engine._reliability)
+    engine._settle_checked_question(q, AnswerEvidence(q.question, "Dubai", (Reading("https://a.example/t", "d1"),)))
+    assert engine._reliability == {"web": [1, 1], "library": [0, 1]}
+    assert reliability_of(engine._reliability, "web") == (2 / 3, 1) and reliability_of(engine._reliability, "library") == (1 / 3, 1)
+    assert calibrated(q, engine._reliability)

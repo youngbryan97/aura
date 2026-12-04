@@ -75,11 +75,23 @@ def test_a_space_too_large_to_write_out_is_held_by_the_few_blocks_what_happened_
     assert math.isclose(held.chance("u3", 4), 2 / 11) and math.isclose(held.chance("u7", 5), 2 / 11)
 
 
-def test_past_the_most_blocks_held_the_least_likely_give_way_and_are_recorded() -> None:
+def test_past_the_most_blocks_held_the_least_likely_are_set_aside_and_not_ruled_out() -> None:
+    """Advice of 3 December 2026: blocks dropped for the budget are inconvenient, not impossible, and that stays
+    explicit wherever something is asked to be settled."""
     held = WhatCouldStillBe.of({"x": range(8), "y": range(8)}, most_blocks=3)
     held.observe(("x", "y"), lambda x, y: 1.0 / (1 + abs(x - y)), because="near is likelier")
-    assert held.written() <= 3
-    assert any("too unlikely to keep" in r.because for r in held.ruled_out)
+    assert held.written() <= 3 and not held.exact()
+    # Nothing was ruled out: every value is still something x could be, and none is settled.
+    assert not held.ruled_out and held.could_be("x") == set(range(8))
+    assert 0.0 < held.set_aside_share < 1.0
+    one = WhatCouldStillBe.of({"x": range(3)}, most_blocks=1)
+    one.observe(("x",), lambda x: 5.0 if x == 0 else 1.0, because="zero is likelier")
+    assert one.tracked("x") == {0} and one.settled("x") is None
+    one.observe(("x",), lambda x: 1.0 if x == 0 else 0.0, because="shown to be zero")
+    # What was set aside was never weighed again, so even this does not settle it: only a way ruled out is gone.
+    assert one.settled("x") is None and one.why_not("x", 1) == []
+    back = WhatCouldStillBe.from_record(one.as_record())
+    assert back.set_aside == one.set_aside and back.set_aside_share == one.set_aside_share and not back.exact()
 
 
 def test_an_answer_thought_of_later_is_held_beside_the_rest_and_all_of_it_is_kept_between_runs() -> None:

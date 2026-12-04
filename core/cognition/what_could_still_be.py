@@ -19,6 +19,11 @@ why, so that what was ruled out can be shown. What is left is weighed by how wel
 rule, a way at a time). Every question asked of it, how likely a value is, what is settled, how many ways are left, is
 answered over all the ways each block stands for at once.
 
+Where more blocks are held than a caller allows, the least likely are set aside. That is approximation, not
+elimination: what they stood for is inconvenient to keep track of, not shown impossible. So a value they held is still
+something an unknown could be, and nothing is settled while one could; and how much of the weight was set aside is
+kept, as how far the shares it gives may be off. Only what happened rules a way out.
+
 Nothing here knows what the unknowns are about.
 """
 from __future__ import annotations
@@ -65,6 +70,12 @@ class WhatCouldStillBe:
     most_blocks: int | None = None
     #: Values thought of after the start, each with the unknown it is a value of and where it came from.
     proposed: list[tuple[str, Any, str]] = field(default_factory=list)
+    #: Values held only by blocks set aside to keep within ``most_blocks``: not shown impossible, no longer weighed.
+    set_aside: dict[str, set] = field(default_factory=dict)
+    #: The share of all the weight held that was set aside, over every time it was: how far the shares may be off.
+    set_aside_share: float = 0.0
+    #: Each time blocks were set aside: at which observation, how many, the share of the weight, and why.
+    set_aside_when: list[tuple[int, int, float, str]] = field(default_factory=list)
 
     @classmethod
     def of(cls, unknowns: Mapping[str, Iterable[Hashable]], *, most_blocks: int | None = None) -> WhatCouldStillBe:
@@ -107,12 +118,20 @@ class WhatCouldStillBe:
         return died
 
     def _within_bounds(self, because: str) -> None:
+        """Past ``most_blocks``, the least likely blocks are set aside: kept as values an unknown could still be,
+        with the share of the weight they held, and no longer weighed."""
         if self.most_blocks is None or len(self.blocks) <= self.most_blocks:
             return
         self.blocks.sort(key=lambda b: b.weight + math.log(b.ways()), reverse=True)
-        for block in self.blocks[self.most_blocks:]:
-            self.ruled_out.append(RuledOut(tuple((n, tuple(sorted(v, key=repr))) for n, v in block.values.items()),
-                                           self.observed, f"too unlikely to keep beside the rest: {because}"))
+        top = self.blocks[0].weight
+        mass = [math.exp(b.weight - top) * b.ways() for b in self.blocks]
+        dropped = self.blocks[self.most_blocks:]
+        share = sum(mass[self.most_blocks:]) / sum(mass)
+        for block in dropped:
+            for name, values in block.values.items():
+                self.set_aside.setdefault(name, set()).update(values)
+        self.set_aside_share = 1.0 - (1.0 - self.set_aside_share) * (1.0 - share)
+        self.set_aside_when.append((self.observed, len(dropped), share, because))
         del self.blocks[self.most_blocks:]
 
     def could_also_be(self, name: str, value: Hashable, because: str = "") -> None:
@@ -125,8 +144,8 @@ class WhatCouldStillBe:
             return
         self.unknowns[name] = (*self.unknowns[name], value)
         floor = min((b.weight for b in self.blocks), default=0.0)
-        # Beside what the other unknowns could still be, not what was ruled out of them.
-        others = {n: frozenset(self.could_be(n)) if self.blocks else frozenset(v)
+        # Beside what the other unknowns are still weighed as, not what was ruled out of them.
+        others = {n: frozenset(self.tracked(n)) if self.blocks else frozenset(v)
                   for n, v in self.unknowns.items() if n != name}
         self.blocks.append(Block({**others, name: frozenset([value])}, floor))
         self.proposed.append((name, value, because))
@@ -141,7 +160,10 @@ class WhatCouldStillBe:
                 "ruled_out": [{"values": [[n, list(vs)] for n, vs in r.values], "observation": r.observation,
                                "because": r.because} for r in self.ruled_out],
                 "observed": self.observed, "most_blocks": self.most_blocks,
-                "proposed": [[n, v, why] for n, v, why in self.proposed]}
+                "proposed": [[n, v, why] for n, v, why in self.proposed],
+                "set_aside": {n: sorted(v, key=repr) for n, v in self.set_aside.items()},
+                "set_aside_share": self.set_aside_share,
+                "set_aside_when": [list(row) for row in self.set_aside_when]}
 
     @classmethod
     def from_record(cls, held: Mapping[str, Any]) -> WhatCouldStillBe:
@@ -152,7 +174,11 @@ class WhatCouldStillBe:
                                        int(r.get("observation", 0)), str(r.get("because", "")))
                               for r in held.get("ruled_out") or []],
                    observed=int(held.get("observed", 0)), most_blocks=held.get("most_blocks"),
-                   proposed=[(str(n), v, str(why)) for n, v, why in held.get("proposed") or []])
+                   proposed=[(str(n), v, str(why)) for n, v, why in held.get("proposed") or []],
+                   set_aside={str(n): set(v) for n, v in dict(held.get("set_aside") or {}).items()},
+                   set_aside_share=float(held.get("set_aside_share", 0.0)),
+                   set_aside_when=[(int(o), int(n), float(sh), str(why))
+                                   for o, n, sh, why in held.get("set_aside_when") or []])
 
     # ── what is asked of it ─────────────────────────────────────────────────────────────────────────────────────────
 
@@ -165,7 +191,8 @@ class WhatCouldStillBe:
         return len(self.blocks)
 
     def spread(self, name: str) -> dict[Any, float]:
-        """How likely each value of ``name`` is now, over every way still held."""
+        """How likely each value of ``name`` is now, over every way still weighed. Where blocks were set aside, these
+        shares may be off by as much as ``set_aside_share``."""
         if not self.blocks:
             return {}
         top = max(b.weight for b in self.blocks)
@@ -185,13 +212,22 @@ class WhatCouldStillBe:
         return next(iter(spread)) if spread else None
 
     def settled(self, name: str) -> Any:
-        """The one value ``name`` has in every way still held; None while it could still be more than one."""
-        left = set().union(*(b.values[name] for b in self.blocks)) if self.blocks else set()
+        """The one value ``name`` could still be; None while it could be more than one, a value set aside included."""
+        left = self.could_be(name)
         return next(iter(left)) if len(left) == 1 else None
 
-    def could_be(self, name: str) -> set:
-        """Every value ``name`` has in some way still held."""
+    def tracked(self, name: str) -> set:
+        """Every value ``name`` has in some way still weighed."""
         return set().union(*(b.values[name] for b in self.blocks)) if self.blocks else set()
+
+    def could_be(self, name: str) -> set:
+        """Every value ``name`` could still be: those still weighed, and those only set aside, which nothing ruled
+        out."""
+        return self.tracked(name) | self.set_aside.get(name, set())
+
+    def exact(self) -> bool:
+        """Whether every way not ruled out is still weighed: nothing was set aside."""
+        return not self.set_aside_when
 
     def why_not(self, name: str, value: Hashable) -> list[str]:
         """What ruled out ways in which ``name`` was ``value``, in the order it happened."""
