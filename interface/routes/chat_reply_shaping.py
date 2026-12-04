@@ -1618,6 +1618,7 @@ def _hold_a_reasoning_answer_to_its_contract(
             numeric_answer_missing,
             requires_reasoning_lane,
         )
+        from core.conversation.runtime_notice import the_runtimes_notice
 
         if numeric_answer_missing(_semantic_user_message, final_text):
             # The deterministic verdict below only speaks when this
@@ -1630,16 +1631,18 @@ def _hold_a_reasoning_answer_to_its_contract(
             #
             # Knowing the right answer is not required to know that a
             # reply containing no number at all is not one.
+            #
+            # The runtime says so in its own notice. A fixed apology in her
+            # first person stood here until 4 December 2026, and the runtime's
+            # words are never hers (core/conversation/runtime_notice.py).
             logger.warning(
                 "Refusing a reply with no number to a question that "
                 "can only be answered with one (status=%s, %d chars).",
                 status,
                 len(final_text),
             )
-            final_text = (
-                "I didn't actually work that out — what I had wasn't an "
-                "answer, and I won't dress it up as one. Ask me again and "
-                "I'll do the arithmetic properly."
+            final_text = the_runtimes_notice(
+                why="The draft did not contain the requested result. Send the message again to retry."
             )
             status = "numeric_answer_missing"
         elif _arithmetic_answer_missing(_semantic_user_message, final_text):
@@ -1649,10 +1652,13 @@ def _hold_a_reasoning_answer_to_its_contract(
                 status,
                 len(final_text),
             )
-            final_text = (
-                "I worked that out and didn't get an answer I trust, so "
-                "I won't hand you a number that might be wrong. Ask me "
-                "again and I'll take another run at it."
+            from core.conversation.arithmetic_check import requested_arithmetic_result
+
+            expected = requested_arithmetic_result(_semantic_user_message)
+            # What the runtime computed for the question goes in the notice as what it held.
+            final_text = the_runtimes_notice(
+                "" if expected is None else str(expected),
+                why="The draft did not match the calculated result.",
             )
             status = "arithmetic_answer_unverified"
         elif requires_reasoning_lane(_semantic_user_message):
@@ -1677,11 +1683,8 @@ def _hold_a_reasoning_answer_to_its_contract(
                     "from below the primary lane (state=%s).",
                     _lane_state or "unknown",
                 )
-                final_text = (
-                    "That one has a single right answer and I'd have to "
-                    "guess at it right now — my main reasoning path "
-                    "isn't up. I'd rather tell you that than hand you a "
-                    "confident wrong number. Ask again shortly."
+                final_text = the_runtimes_notice(
+                    why="Aura's reasoning path was unavailable for this question. Send the message again to retry."
                 )
                 status = "reasoning_lane_unavailable"
     except (ImportError, RuntimeError, TypeError, ValueError) as _arith_exc:

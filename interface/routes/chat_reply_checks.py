@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import replace
 from typing import Any
 
 from core.runtime.errors import record_degradation
@@ -64,6 +65,10 @@ async def checked_reply(
     # standing by the window to watch the light change." — no number, and
     # every gate passed it because they check form, not whether the
     # question was answered.
+    #
+    # The reply is failed and goes to the repair path every failed reply goes to; no words are put in her mouth for
+    # it. LIVE 4 December 2026 a fixed apology in her first person stood in for the reply ("I didn't actually work
+    # that out ..."), was failed in turn as runtime boilerplate, and the person was told no reply had formed.
     if numeric_answer_missing(visible, text):
         logger.warning(
             "CognitiveEngine reply carried no number for a question that "
@@ -71,12 +76,14 @@ async def checked_reply(
             "than serving an answer to a different question.",
             len(text),
         )
-        text = (
-            "I didn't actually work that out — what I had wasn't an answer, "
-            "and I won't dress it up as one. Ask me again and I'll do the "
-            "arithmetic properly."
+        assessed = assess(text)
+        refused = replace(
+            assessed,
+            ok=False,
+            reasons=tuple(dict.fromkeys((*assessed.reasons, "numeric_answer_missing"))),
+            retryable=not assessed.hard_failure,
         )
-        return text, text, assess(text)
+        return text, text, refused
 
     revised = await _against_its_sources(visible, text, retry)
     if revised:

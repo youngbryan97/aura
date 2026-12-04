@@ -49,12 +49,12 @@ def notice_with_what_was_held(why: str, held: str = "") -> str:
     return f"{said}\n\nWhat the runtime held for it:\n{found}"
 
 
-def the_runtimes_notice(held: str = "") -> RuntimeNotice:
+def the_runtimes_notice(held: str = "", *, why: str = NO_REPLY_FORMED) -> RuntimeNotice:
     """Compose a runtime notice and bind it to the turn that produced it."""
     from core.conversation.reply_provenance import ReplyProvenance, declare_provenance
     from core.conversation.turn_evidence_custody import current_turn_evidence_custody
 
-    notice = RuntimeNotice(notice_with_what_was_held(NO_REPLY_FORMED, held))
+    notice = RuntimeNotice(notice_with_what_was_held(why, held))
     custody = current_turn_evidence_custody()
     if custody is not None:
         custody.record_runtime_notice(_notice_digest(notice))

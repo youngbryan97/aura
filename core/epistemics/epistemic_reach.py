@@ -777,12 +777,24 @@ class EpistemicReachEngine:
         trace's contested (spike) words, then any unsupported factual sentence.
         First-person interior claims and questions are never checkable here.
         """
+        from core.conversation.request_coverage import markdown_fences
+
         try:
             text = str(getattr(felt, "text_excerpt", "") or "")
             if not text or text.lstrip()[:1] in ("{", "["):
                 # A structured generation (a step of her browsing, a choice of capabilities) states nothing about the
                 # world: LIVE 20 October 2026, '{"capabilities": ["sovereign_browser", ...]}' was checked online and
                 # held SUPPORTED by a dictionary's entry for "capability".
+                return ""
+            # Code is an artifact, while prose around it can make a claim.
+            cursor = 0
+            prose = []
+            for fence in markdown_fences(text):
+                prose.append(text[cursor:fence.start])
+                cursor = fence.end
+            prose.append(text[cursor:])
+            text = "\n".join(prose).strip()
+            if not text:
                 return ""
             labels = self._gate_labels(text, felt)
             contested: set[str] = set()

@@ -911,7 +911,7 @@ class _AnswersTheDesktopDirectly:
                         "live_response_phase": True,
                         "disable_batched_candidates": True,
                         "generation_max_tokens": token_cap,
-                        "seed_candidates": [draft],
+                        "seed_candidates": [draft] if draft else [],
                         "allow_textual_fallback_after_executable": True,
                     },
                 ),
@@ -1520,6 +1520,9 @@ class _AnswersTheDesktopDirectly:
                 )
             return None
 
+        from core.conversation.runtime_notice import is_the_runtimes_notice
+
+        notice = is_the_runtimes_notice(content)
         text = str(content or "").strip()
         if not text or text == "…" or text.startswith("background_thought_suppressed"):
             if bool(
@@ -1554,11 +1557,12 @@ class _AnswersTheDesktopDirectly:
         # What a person says, and not what they would do: a gesture is not said, in a reply as in a remark.
         from core.skills.watching_along import without_gestures
 
-        text = without_gestures(said_once(_restore_sentence_spacing(text))) or text
+        if not notice:
+            text = without_gestures(said_once(_restore_sentence_spacing(text))) or text
         if kept_planted is not None:
             from core.phases.kept_procedures_in_a_turn import after_the_draft
 
-            stated, voice = after_the_draft(text, kept_planted)
+            stated, voice = after_the_draft("" if notice else text, kept_planted)
             logger.info(
                 "CognitiveEngine: kept answer for %s, %s (known answers agreed: %s).",
                 kept_planted.get("family"), voice, kept_planted.get("agreed_known"),
@@ -1568,7 +1572,7 @@ class _AnswersTheDesktopDirectly:
         elif not (continuation_contract or obligation_contract):
             await self._direct_desktop_quick_reply_queue_for_programs(user_prompt)
             amplified = await self._direct_desktop_quick_reply_amplify(
-                user_prompt, text, router, router_kwargs, context
+                user_prompt, "" if notice else text, router, router_kwargs, context
             )
             if amplified is not None:
                 text = amplified

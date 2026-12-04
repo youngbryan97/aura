@@ -124,12 +124,14 @@ def test_the_cognitive_engine_path_also_consults_it() -> None:
     ends = [i for i in (block.find("\nasync def "), block.find("\ndef ")) if i >= 0]
     block = block[: min(ends)] if ends else block
     assert "_chat_reply_checks.checked_reply(" in block, "the engine path must run the reply checks"
-    # ...which apply the floor and replace the reply rather than serve it.
+    # ...which apply the floor and fail the reply into the repair path rather than serve it. No fixed words stand in
+    # for it: LIVE 4 December 2026 an apology in her first person did, and was failed in turn as boilerplate.
     import interface.routes.chat_reply_checks as checks
 
     source = inspect.getsource(checks.checked_reply)
     assert "if numeric_answer_missing(visible, text):" in source
-    assert "I didn't actually work that out" in source
+    assert '"numeric_answer_missing"' in source
+    assert "I didn't actually work that out" not in source
 
 
 def test_the_serving_gate_consults_it_before_the_arithmetic_verdict() -> None:
@@ -148,5 +150,34 @@ def test_the_serving_gate_consults_it_before_the_arithmetic_verdict() -> None:
     gate = holder[: holder.index("requires_reasoning_lane(_semantic_user_message)")]
     assert "numeric_answer_missing(_semantic_user_message, final_text)" in gate
     assert 'status = "numeric_answer_missing"' in gate
-    # The honest sentence replaces the text rather than the reply being dropped.
-    assert "I didn't actually work that out" in gate
+    # The runtime's notice replaces the text; the runtime's words are never hers.
+    assert "the_runtimes_notice(" in gate
+    assert "I didn't actually work that out" not in gate
+
+
+def test_a_reply_with_no_number_is_failed_into_repair_and_nothing_is_said_for_her() -> None:
+    """LIVE 2026-12-04: asked what $2,000 at 4.5% compounded monthly comes to after 7 years, the reply that formed
+    held no number. A fixed apology in her first person replaced it, was failed as runtime boilerplate, and the person
+    was told no reply had formed."""
+    import asyncio
+
+    import interface.routes.chat_reply_checks as checks
+
+    asked = ("If I put $2,000 into a savings account at 4.5% a year compounded monthly for 7 years, how much is "
+             "there at the end?")
+    formed = "Let me work through the compounding carefully before I give you the figure."
+    retried: list[str] = []
+
+    async def retry(text: str, reasons) -> str | None:
+        retried.append(text)
+        return None
+
+    async def check():
+        return await checks.checked_reply(
+            asked, formed, formed, None, retry=retry, recent_user_messages=[asked], grounding=[], antecedent="",
+        )
+
+    text, assessed_text, assessment = asyncio.run(check())
+    assert text == formed and assessed_text == formed
+    assert assessment.ok is False and assessment.retryable is True
+    assert "numeric_answer_missing" in assessment.reasons

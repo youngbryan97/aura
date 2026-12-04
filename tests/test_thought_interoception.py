@@ -866,6 +866,24 @@ class TestEpistemicReachEngine:
                      '  [{"index": 1, "type": "click"}] The Eiffel Tower opened in 1889 in Paris.'):
             assert engine.select_claim(self._felt(text, spikes=[])) == ""
 
+    def test_a_program_is_no_claim_and_the_prose_round_it_still_is(self):
+        """LIVE 2026-12-04: the program her model wrote to work out compound interest was looked for on Wikipedia,
+        Bing and the Python docs."""
+        from core.epistemics.epistemic_reach import EpistemicReachEngine
+
+        engine = EpistemicReachEngine(gateway=_FakeGateway({}), sources=[])
+        program = ("```python\nprincipal = 2000.0\nannual_rate = 0.045\nmonthly_rate = annual_rate / 12\n"
+                   "months = 7 * 12\nprint(principal * (1 + monthly_rate) ** months)\n```")
+        assert engine.select_claim(self._felt(program, spikes=[])) == ""
+        assert engine.select_claim(self._felt(program.replace("```", "~~~~"), spikes=[])) == ""
+        cut_off = program[: program.rindex("```")]
+        assert engine.select_claim(self._felt(cut_off, spikes=[])) == ""
+
+        prose = "The Eiffel Tower opened in 1889 in Paris as a wrought-iron tower."
+        for text in (f"{program}\n{prose}", f"{prose}\n\n{program}"):
+            claim = engine.select_claim(self._felt(text, spikes=[]))
+            assert "Eiffel" in claim and "principal" not in claim
+
     def test_offer_gating(self, monkeypatch):
         from core.epistemics.epistemic_reach import EpistemicReachEngine, WikipediaSource
 

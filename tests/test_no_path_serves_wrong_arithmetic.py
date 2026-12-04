@@ -77,11 +77,17 @@ class TestTheGateIsAtTheChokepoint:
         )
 
     def test_a_failed_check_replaces_the_number_with_honesty(self):
-        block = _finalizer_source()
-        assert "arithmetic_answer_unverified" in block
-        assert "might be wrong" in block, (
-            "say plainly that the number is not trusted, rather than serving it"
+        from core.conversation.runtime_notice import is_the_runtimes_notice
+        from interface.routes.chat_reply_shaping import _hold_a_reasoning_answer_to_its_contract
+
+        notice, status = _hold_a_reasoning_answer_to_its_contract(
+            _semantic_user_message="What is 1001 - 88? Just the number.",
+            final_text="912",
+            status="ok",
         )
+        assert status == "arithmetic_answer_unverified"
+        assert is_the_runtimes_notice(notice)
+        assert "913" in notice and "912" not in notice
 
     def test_the_check_cannot_break_the_turn(self):
         """A verifier that can throw is a new way to lose a reply."""
@@ -165,9 +171,27 @@ class TestTheCompetenceFloor:
             "a ready primary lane must answer these normally"
         )
 
-    def test_the_refusal_explains_itself_plainly(self):
-        block = _finalizer_source()
-        assert "confident wrong number" in block
+    def test_the_refusal_explains_itself_plainly(self, monkeypatch):
+        from core.conversation.runtime_notice import is_the_runtimes_notice
+        from interface.routes import chat_reply_shaping
+
+        monkeypatch.setattr(
+            chat_reply_shaping._chat_preflight,
+            "_collect_conversation_lane_status",
+            lambda: {"state": "offline"},
+        )
+        monkeypatch.setattr(
+            "core.conversation.response_reliability.requires_reasoning_lane",
+            lambda _question: True,
+        )
+        notice, status = chat_reply_shaping._hold_a_reasoning_answer_to_its_contract(
+            _semantic_user_message="A shirt costs 40 after a 20% discount. What was the original price?",
+            final_text="50",
+            status="ok",
+        )
+        assert status == "reasoning_lane_unavailable"
+        assert is_the_runtimes_notice(notice)
+        assert "reasoning path was unavailable" in notice
 
     @pytest.mark.parametrize(
         "question",
