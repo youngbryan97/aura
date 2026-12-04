@@ -95,3 +95,16 @@ def test_trial_calibration_uses_held_out_replies_and_preserves_unresolved_identi
     assert what_it_would_do(held, modes, 17, alike=0.9) == {"heat": 1.0}
     assert what_it_would_do(held, modes, 22, alike=0.9) == pytest.approx({"heat": 0.5, "rest": 0.5})
     assert what_it_would_do(held, {"cosy": modes["cosy"], "warm": lambda _: None}, 22, alike=0.9) == {}
+
+
+def test_a_reply_counted_at_half_weighs_as_half_a_reply() -> None:
+    """Measured 4 December 2026: one party's replies are not each a fresh look at which it is. Counted fully, 4 of the
+    14 settings a recorded game's replies named at 0.9 or more were wrong; counted at 0.4 each, none of the 5 were."""
+    modes = {name: _mode(name) for name in ("cosy", "away")}
+    seen = [(18.0, "rest")] * 8
+    half = which_it_is(modes, seen, alike=0.8, each_counts=0.5)
+    fewer = which_it_is(modes, seen[:4], alike=0.8)
+    assert half.chance(THE_PARTY, "away") == pytest.approx(fewer.chance(THE_PARTY, "away"))
+    assert half.chance(THE_PARTY, "away") < which_it_is(modes, seen, alike=0.8).chance(THE_PARTY, "away")
+    with pytest.raises(ValueError):
+        which_it_is(modes, seen, alike=0.8, each_counts=0.0)

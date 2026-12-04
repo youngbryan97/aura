@@ -16,6 +16,16 @@ game at its full setting was read, measured 3 December 2026, as one setting belo
 answers: a copy run as the world runs it differs from itself one answer in six, and when it does, it answers as the
 setting next to it would.
 
+Measured 4 December 2026 on 45 recorded games against that program at a setting the world's own lines show (1,228
+replies; settings 1, 6, 12 and 24 among eight candidates, each a copy run three times as the world runs it). A copy
+differs from itself: with four threads its runs gave one reply on 99% of positions at the lowest setting, on half of
+them at settings 4 to 8, and on 78% at the deepest. So the setting was named rightly in 25 games, no more, since
+neighbouring settings of such a program foretell much the same. What it would do next was foretold as well as by a copy
+at its true setting: the likeliest reply was the one made 0.832 of the time, against 0.835 for a copy at its true
+setting, 0.776 for one at its strongest, and 0.768 with every setting weighed alike. Each reply counted fully, a
+game's replies named a setting at 0.9 or more in 14 games, 4 of them wrongly. Counted at 0.4 each (fitted on the other
+games: 0.4 in 42 of 45), all 5 so named were right.
+
 Nothing here knows what the party or the situations are.
 """
 from __future__ import annotations
@@ -98,16 +108,21 @@ def which_it_is(
     alike: float,
     held: WhatCouldStillBe | None = None,
     sampled_mix: float = 0.0,
+    each_counts: float = 1.0,
 ) -> WhatCouldStillBe:
-    """Weigh each candidate once per observed reply under its stated distribution."""
+    """Weigh each candidate once per observed reply under its stated distribution. ``each_counts`` is how much one
+    reply counts, as a power on how likely it was under each candidate: the replies of one party are not each a fresh
+    look at which it is."""
     _validate_parameters(alike, sampled_mix)
+    if not each_counts > 0.0:
+        raise ValueError("a reply counts for something")
     held = held if held is not None else WhatCouldStillBe.of({THE_PARTY: list(candidates)})
     names = held.could_be(THE_PARTY)
     for situation, did in seen:
         acts, forecasts = _forecasts(candidates, names, situation, alike, sampled_mix)
         if did not in acts or not forecasts:
             continue
-        likelihoods = {name: shares[did] for name, shares in forecasts.items()}
+        likelihoods = {name: shares[did] ** each_counts for name, shares in forecasts.items()}
         if len(set(likelihoods.values())) > 1:
             held.observe((THE_PARTY,), lambda name, known=likelihoods: known.get(name, 1.0),
                          because=f"it did {did}")
