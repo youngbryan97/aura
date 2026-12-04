@@ -289,6 +289,7 @@ class ConversationPersistence:
         self._db = str(db_path or _DB_PATH)
         Path(self._db).parent.mkdir(parents=True, exist_ok=True)
         self._write_lock = threading.RLock()
+        self._history_revision = 0
         self._init()
         self._current_session_id: str | None = None
         self._retention_keep_days = DEFAULT_CONVERSATION_RETENTION_DAYS
@@ -296,6 +297,16 @@ class ConversationPersistence:
         self._maintenance_registered = False
         self._last_prune_at: float = 0.0
         self._last_persist_error_at: float = 0.0
+
+    @property
+    def history_revision(self) -> int:
+        """The revision of committed transcript content for this store instance."""
+        return self._history_revision
+
+    def _commit_history(self, con: sqlite3.Connection) -> None:
+        """Commit under the write lock before publishing the new read revision."""
+        con.commit()
+        self._history_revision += 1
 
     def _connect(self) -> sqlite3.Connection:
         con = sqlite3.connect(
@@ -476,7 +487,7 @@ class ConversationPersistence:
                         "UPDATE sessions SET last_active = ? WHERE id = ?",
                         (now, sid),
                     )
-                    con.commit()
+                    self._commit_history(con)
                     return str(existing_id)
             con.execute(
                 "INSERT INTO turns "
@@ -487,7 +498,7 @@ class ConversationPersistence:
             con.execute(
                 "UPDATE sessions SET last_active = ? WHERE id = ?", (now, sid)
             )
-            con.commit()
+            self._commit_history(con)
             inserted = True
 
         if inserted:
@@ -648,7 +659,7 @@ class ConversationPersistence:
                     now=now + 1e-6,
                     tool_receipts=tool_receipts,
                 )
-            con.commit()
+            self._commit_history(con)
 
         if publish_user:
             self._publish_turn_recorded(
@@ -846,7 +857,7 @@ class ConversationPersistence:
                 principal_surface=surface,
                 now=now,
             )
-            con.commit()
+            self._commit_history(con)
 
         self._publish_turn_regenerated(
             exchange_id=safe_exchange_id,
@@ -1436,7 +1447,10 @@ class ConversationPersistence:
             deleted = con.execute(
                 "DELETE FROM sessions WHERE last_active < ?", (cutoff,)
             ).rowcount
-            con.commit()
+            if deleted:
+                self._commit_history(con)
+            else:
+                con.commit()
         self._last_prune_at = time.time()
         if deleted:
             logger.info("Pruned %d old conversation sessions.", deleted)

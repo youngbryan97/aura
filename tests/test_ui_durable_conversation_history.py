@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -226,6 +227,57 @@ async def test_timed_out_history_read_is_delivered_on_the_next_poll(history_stor
     rows = await chat_history.recent_ui_conversation(owner_request())
     assert [(row["id"], row["aura"]) for row in rows] == [("saved", "still here")]
     assert calls == [("owner-a", "owner")]
+
+
+@pytest.mark.asyncio
+async def test_history_cache_updates_after_a_new_exchange_and_regeneration(history_store):
+    record(history_store, "first", answer="first answer")
+    assert [row["id"] for row in await chat_history.recent_ui_conversation(owner_request())] == ["first"]
+    record(history_store, "second", answer="superseded answer")
+    rows = await chat_history.recent_ui_conversation(owner_request())
+    assert {row["id"] for row in rows} == {"first", "second"}
+
+    receipt = history_store.replace_aura_turn(
+        exchange_id="second", replacement_content="updated answer",
+        expected_revision=1, expected_content_sha256=hashlib.sha256(b"superseded answer").hexdigest(),
+        session_id=DESKTOP, principal_id="owner-a", principal_surface="owner",
+    )
+    rows = await chat_history.recent_ui_conversation(owner_request())
+    newest = next(row for row in rows if row["id"] == "second")
+    assert newest["aura"] == "updated answer"
+    assert receipt["revision"] == 2
+
+
+@pytest.mark.asyncio
+async def test_a_commit_during_history_read_requires_a_current_snapshot(history_store, monkeypatch):
+    record(history_store, "first")
+    original = chat_memory_state._load_durable_conversation_exchanges_sync
+    loop = asyncio.get_running_loop()
+    snapshot_taken = asyncio.Event()
+    release = threading.Event()
+    calls = 0
+
+    def snapshot(**kwargs):
+        nonlocal calls
+        rows = original(**kwargs)
+        calls += 1
+        if calls == 1:
+            loop.call_soon_threadsafe(snapshot_taken.set)
+            assert release.wait(3)
+        return rows
+
+    monkeypatch.setattr(chat_memory_state, "_load_durable_conversation_exchanges_sync", snapshot)
+    pending = asyncio.create_task(chat_history.recent_ui_conversation(owner_request()))
+    try:
+        await asyncio.wait_for(snapshot_taken.wait(), timeout=1.0)
+        record(history_store, "second", user="next question")
+        release.set()
+        rows = await pending
+        assert {row["id"] for row in rows} == {"first", "second"}
+        assert calls == 2
+    finally:
+        release.set()
+        await pending
 
 
 @pytest.mark.asyncio

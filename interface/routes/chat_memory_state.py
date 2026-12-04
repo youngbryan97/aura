@@ -51,7 +51,7 @@ from interface.routes.chat_common import (
     logger,
 )
 from core.runtime.lockdep import checked_async_lock
-from core.runtime.shared_read import SharedRead
+from core.runtime.shared_read import SharedRead, SharedReadBusy
 
 _durable_history_reads = SharedRead(capacity=16, retention_s=30.0)
 
@@ -1772,16 +1772,21 @@ def _durable_session_may_hold_turns(session: dict[str, Any]) -> bool:
         return True
 
 
+_UNBOUND_TRANSCRIPT_STORE = object()
+
+
 def _load_durable_conversation_exchanges_sync(
     *,
     limit: int,
     session_id: str = "",
     allow_cross_session: bool = True,
     desktop_host: str | None = None,
+    persistence: Any = _UNBOUND_TRANSCRIPT_STORE,
 ) -> list[dict[str, Any]]:
     from core.conversation.transcript_scope import desktop_transcript_host
 
-    persistence = ServiceContainer.get("persistence", default=None)
+    if persistence is _UNBOUND_TRANSCRIPT_STORE:
+        persistence = ServiceContainer.get("persistence", default=None)
     get_recent_sessions = getattr(persistence, "get_recent_sessions", None)
     get_session_history = getattr(persistence, "get_session_history", None)
     get_recent_history = getattr(persistence, "get_recent_history", None)
@@ -2037,33 +2042,41 @@ async def _load_durable_conversation_exchanges(
     # occupy the default executor; the caller's principal must cross the
     # reserved executor boundary just as it does with asyncio.to_thread.
     context = copy_context()
-    persistence = ServiceContainer.get("persistence", default=None)
     principal, surface = _chat_memory_identity()
     safe_limit = max(1, int(limit))
     safe_session = str(session_id or "")[:64]
-    read_key = (
-        id(persistence), getattr(persistence, "_db", ""),
-        principal, surface, safe_session, bool(allow_cross_session), desktop_host, safe_limit,
-    )
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + _DURABLE_CONVERSATION_CONTEXT_TIMEOUT_S
 
-    async def read_history():
+    async def read_history(store: Any):
         return await run_durable_receipt_io(
             context.run,
             _load_durable_conversation_exchanges_sync,
             limit=safe_limit,
             session_id=safe_session,
             allow_cross_session=allow_cross_session,
+            persistence=store,
             **({"desktop_host": desktop_host} if desktop_host is not None else {}),
             timeout_s=None,
             label="conversation_history_read",
         )
 
     try:
-        rows = await _durable_history_reads.read(
-            read_key, read_history, wait_s=_DURABLE_CONVERSATION_CONTEXT_TIMEOUT_S,
-        )
-        return [dict(row) for row in rows]
-    except TimeoutError:
+        while (remaining := deadline - loop.time()) > 0:
+            store = ServiceContainer.get("persistence", default=None)
+            revision = getattr(store, "history_revision", None)
+            read_key = (
+                id(store), getattr(store, "_db", ""), revision,
+                principal, surface, safe_session, bool(allow_cross_session), desktop_host, safe_limit,
+            )
+            rows = await _durable_history_reads.read(
+                read_key, lambda store=store: read_history(store), wait_s=remaining, wait_for_slot=True,
+            )
+            if (ServiceContainer.get("persistence", default=None) is store
+                    and getattr(store, "history_revision", None) == revision):
+                return [dict(row) for row in rows]
+        return []
+    except (TimeoutError, SharedReadBusy):
         logger.info("Conversation history read remains owned; the next poll can receive it.")
         return []
     except _CHAT_RECOVERABLE_ERRORS as exc:
