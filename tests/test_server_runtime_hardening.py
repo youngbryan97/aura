@@ -3936,20 +3936,33 @@ async def test_stability_guardian_preserves_rogue_process_identity(service_conta
     assert "secret" not in result.message
 
 
-def test_collect_liquid_state_payload_prefers_runtime_signal_over_zero_stub():
+def test_collect_liquid_state_payload_preserves_low_percentages_and_measured_zero():
     from interface import server as server_module
 
     payload = server_module._collect_liquid_state_payload(
-        {"energy": 0, "curiosity": 0, "frustration": 0, "confidence": 0},
-        runtime_state={"affect": {"energy": 64, "curiosity": 24, "valence": -1.0}},
+        {"energy": 0, "curiosity": 1, "frustration": 0, "confidence": 0},
+        runtime_state={"affect": {"energy": 0.64, "curiosity": 0.24, "valence": -1.0}},
         homeostasis_data={"will_to_live": 0.87, "curiosity": 0.2},
     )
-
-    assert payload["energy"] == 64.0
-    assert payload["curiosity"] == 24.0
-    # An unpleasant valence is not frustration; with none read, none is shown.
+    assert payload["energy"] == 0.0
+    assert payload["curiosity"] == 1.0
     assert payload["frustration"] == 0.0
+    assert payload["confidence"] == 0.0
+    assert payload["metric_sources"]["curiosity"] == "liquid_substrate"
+
+
+def test_liquid_state_requires_an_explicit_source_for_unavailable_substrate_metrics():
+    from interface import server as server_module
+
+    payload = server_module._collect_liquid_state_payload(
+        {"curiosity": 99, "snapshot_stale": True},
+        runtime_state={"affect": {"curiosity": 0.004, "valence": -1.0}},
+        homeostasis_data={"will_to_live": 0.87, "curiosity": 0.2},
+    )
+    assert payload["curiosity"] == 0.4
     assert payload["confidence"] == 87.0
+    assert payload["metric_sources"] == {"curiosity": "affect", "confidence": "homeostasis"}
+    assert "frustration" not in payload
 
 
 def test_scheduler_import_defers_asyncio_primitives_until_runtime():

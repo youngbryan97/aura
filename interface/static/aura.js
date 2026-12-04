@@ -3238,12 +3238,17 @@ function publishHealthNeuralPulse(payload, source = 'health_poll') {
 
     const lane = payload.conversation_lane || {};
     const boot = payload.boot || {};
-    const probeText = payload.runtime_probe_healthy === true ? 'probes pass' : 'probes blocked';
-    const conversationText = conversationPayloadReady(payload, blockers)
+    const probeText = payload.runtime_probe_healthy === true
+        ? 'probes pass'
+        : payload.runtime_probe_healthy === false ? 'probes did not pass' : 'probes unreported';
+    const conversationReady = conversationPayloadReady(payload, blockers);
+    const conversationBusy = conversationPayloadBusy(payload, blockers);
+    const conversationText = conversationReady
         ? 'conversation ready'
-        : conversationPayloadBusy(payload, blockers)
-        ? 'conversation working'
-        : `conversation ${String(lane.state || boot.boot_phase || 'not ready').replace(/_/g, ' ')}`;
+        : conversationBusy ? 'conversation working' : 'conversation not ready';
+    const laneText = !conversationReady && lane.state
+        ? `; inference lane ${String(lane.state).replace(/_/g, ' ')}`
+        : '';
     const blockerText = blockers.length ? ` | blockers: ${blockers.slice(0, 3).join(', ')}` : '';
     const integrity = payload.integrity && typeof payload.integrity === 'object' ? payload.integrity : {};
     const integrityConcerns = Array.isArray(integrity.concerns) ? integrity.concerns : [];
@@ -3268,7 +3273,7 @@ function publishHealthNeuralPulse(payload, source = 'health_poll') {
     // in among her actual thoughts. The technical line is unchanged and
     // still exact — it is the card's detail now, and the headline says the
     // same thing in words.
-    const technical = `[${source}] health=${statusText}; ${probeText}; ${conversationText}${blockerText}${proofText}`;
+    const technical = `[${source}] health=${statusText}; ${probeText}; ${conversationText}${laneText}${blockerText}${proofText}`;
     const lex = window.AuraShellLexicon;
     const summary = lex && blockers.length ? lex.summarize(blockers) : null;
     // A proof that is still warming is advisory: the runtime says so itself
@@ -5306,7 +5311,7 @@ function showFeeling(feeling) {
     if (el) el.textContent = feeling.map(item => String(item.name || '')).filter(Boolean).join(' · ');
 }
 
-function updateTelemetry(data) {
+function updateTelemetry(data, { affectPercentages = false } = {}) {
     if (!data) return;
     const t = DOM.telemetry;
 
@@ -5315,22 +5320,25 @@ function updateTelemetry(data) {
     for (const k in data) normalized[k.toLowerCase()] = data[k];
 
     // Deduplication Fingerprint (prevent jitter)
-    const fingerprint = JSON.stringify(normalized);
+    const fingerprint = JSON.stringify([affectPercentages, normalized]);
     if (state.lastTelemetryFingerprint === fingerprint) return;
     state.lastTelemetryFingerprint = fingerprint;
 
-    const setGauge = (_key, val, el, labelEl) => {
-        const pct = normalizePercentValue(val);
-        if (el && pct != null) {
-            el.style.width = pct + '%';
-            if (labelEl) labelEl.textContent = Math.round(pct) + '%';
-        }
-    };
-
-    setGauge('energy', normalized.energy, t.energy, t.eVal);
-    setGauge('curiosity', normalized.curiosity, t.curiosity, t.cVal);
-    setGauge('frustration', normalized.frustration, t.frustration, t.fVal);
-    setGauge('confidence', normalized.confidence, t.confidence, t.confVal);
+    const measuredPercent = value => Number.isFinite(value) && value >= 0 && value <= 100 ? value : null;
+    if (affectPercentages) {
+        const setGauge = (key, el, labelEl) => {
+            if (!el || !labelEl) return;
+            const pct = measuredPercent(normalized[key]);
+            const source = normalized.metric_sources?.[key];
+            el.style.width = pct == null ? '0%' : pct + '%';
+            labelEl.textContent = pct == null ? '--' : Math.round(pct) + '%';
+            labelEl.title = typeof source === 'string' ? `Source: ${source.replace(/_/g, ' ')}` : '';
+        };
+        setGauge('energy', t.energy, t.eVal);
+        setGauge('curiosity', t.curiosity, t.cVal);
+        setGauge('frustration', t.frustration, t.fVal);
+        setGauge('confidence', t.confidence, t.confVal);
+    }
 
     if (normalized.gwt_winner && t.gwt) t.gwt.textContent = normalized.gwt_winner;
     if (normalized.coherence != null && t.coherence) t.coherence.textContent = normalized.coherence;
@@ -5351,18 +5359,6 @@ function updateTelemetry(data) {
         vadStream.push(normalized.vad.valence || 0, normalized.vad.arousal || 0, normalized.vad.dominance || 0);
     }
 
-    // Mood from the gauges only until the server has named what she feels.
-    // Two gauges can say frustrated or curious and nothing else she feels.
-    if (!state.feelingSeen) {
-        const frustrationPct = normalizePercentValue(normalized.frustration) || 0;
-        const curiosityPct = normalizePercentValue(normalized.curiosity) || 0;
-        const energyPct = normalizePercentValue(normalized.energy) || 0;
-        if (frustrationPct > 60) updateMood('frustrated');
-        else if (curiosityPct > 70) updateMood('curious');
-        else if (energyPct > 80) updateMood('high_energy');
-        else updateMood('neutral');
-    }
-
     // Phase 21: Singularity Theme Activation
     const sFactor = normalized.singularity_factor || normalized.acceleration_factor || 1.0;
     if (sFactor > 1.2 && !state.singularityActive) {
@@ -5372,7 +5368,6 @@ function updateTelemetry(data) {
         shimmer.className = 'singularity-shimmer';
         shimmer.id = 'sing-shimmer';
         document.body.appendChild(shimmer);
-        appendMsg('aura', '*The Event Horizon is reached. Recognition of evolutionary peak detected.*');
     } else if (sFactor <= 1.0 && state.singularityActive) {
         state.singularityActive = false;
         document.body.classList.remove('singularity-active');
@@ -8304,24 +8299,12 @@ async function pollHealth() {
         state.runtimeHealthy = payloadRuntimeHealthy(d);
         state.runtimeHealthBlockers = runtimeHealthBlockers(d);
         const fmtPct01 = (value) => `${Math.round((value || 0) * 100)}%`;
-        const runtimeAffect = (d.boot && d.boot.runtime && d.boot.runtime.affect)
-            || (d.runtime && d.runtime.state && d.runtime.state.affect)
-            || {};
-        const liquidTelemetry = d.liquid_state || {};
-        const homeostasisTelemetry = d.homeostasis || {};
-        const homeostasisConfidence = homeostasisTelemetry.operational_confidence
-            ?? homeostasisTelemetry.vitality
-            ?? homeostasisTelemetry.will_to_live;
         updateTelemetry({
-            energy: liquidTelemetry.energy ?? runtimeAffect.energy,
-            curiosity: liquidTelemetry.curiosity ?? runtimeAffect.curiosity,
-            frustration: liquidTelemetry.frustration ?? runtimeAffect.frustration,
-            confidence: liquidTelemetry.confidence ?? (homeostasisConfidence != null ? homeostasisConfidence * 100 : runtimeAffect.stability),
+            ...(d.liquid_state || {}),
             cpu_usage: d.cpu_usage,
             ram_usage: d.ram_usage,
             p_core_usage: d.cortex ? d.cortex.p_core_usage : null,
-            vad: liquidTelemetry.vad || null,
-        });
+        }, { affectPercentages: true });
         showFeeling(d.feeling);
         if (d.conversation_lane) {
             applyConversationLane(d.conversation_lane, d.status || '');
@@ -8361,9 +8344,9 @@ async function pollHealth() {
         if (d.cortex) {
             const c = d.cortex;
             const agencyEl = $('hud-agency');
-            if (agencyEl && c.agency != null) agencyEl.textContent = c.agency;
+            if (agencyEl) agencyEl.textContent = Number.isFinite(c.agency) ? c.agency : '--';
             const hudCuriosity = $('hud-curiosity');
-            if (c.curiosity != null && hudCuriosity) hudCuriosity.textContent = (c.curiosity || 0).toFixed(0) + '%';
+            if (hudCuriosity) hudCuriosity.textContent = Number.isFinite(c.curiosity) ? c.curiosity.toFixed(0) + '%' : '--';
             if (c.fixes != null) $('hud-fixes').textContent = c.fixes;
             if (c.beliefs != null) $('hud-beliefs').textContent = c.beliefs;
             if (c.episodes != null) $('hud-episodes').textContent = c.episodes;
@@ -8442,14 +8425,8 @@ async function pollHealth() {
         }
 
         if (d.homeostasis) {
-            // No `?? 0` tail: if none of the three report, the gauge must say
-            // "unknown" rather than assert full-confidence zero.
-            const homeostasisConfidenceGauge = d.homeostasis.operational_confidence
-                ?? d.homeostasis.vitality
-                ?? d.homeostasis.will_to_live;
             updateGauge('g-integrity', pct01(d.homeostasis.integrity), 'g-integrity-val');
             updateGauge('g-persistence', pct01(d.homeostasis.persistence), 'g-persistence-val');
-            updateGauge('g-confidence', pct01(homeostasisConfidenceGauge), 'g-confidence-val');
         }
 
         if (d.moral) {

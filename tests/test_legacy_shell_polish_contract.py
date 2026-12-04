@@ -1,5 +1,9 @@
 import re
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -286,3 +290,53 @@ def test_react_shell_is_opt_in_so_original_hud_stays_canonical():
     assert "if LEGACY_UI_INDEX.exists() and not _react_shell_enabled():" in server
     assert '"canonical_shell": "legacy_shell"' in server
     assert "experimental_shell_enabled" in system
+
+
+def test_a_ready_worker_cannot_label_blocked_conversation_ready():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is needed to execute the shipped health-card projection")
+    js = (PROJECT_ROOT / "interface" / "static" / "aura.js").read_text(encoding="utf-8")
+    publish = js[js.index("function publishHealthNeuralPulse"):js.index("function syncNeuralFeedMode")]
+    script = """
+const state = {}, window = {};
+const NEURAL_LIVENESS_PULSE_MS = 30000, HEALTH_POLL_REMINDER_MS = 300000;
+const healthPulseFingerprint = () => 'first';
+const runtimeHealthBlockers = p => p.blockers;
+const payloadRuntimeHealthy = () => false;
+const conversationPayloadReady = () => false;
+const conversationPayloadBusy = () => false;
+const queueNeuralLivenessCard = (headline, options) => console.log(options.fullMessage);
+""" + publish + """
+publishHealthNeuralPulse({
+    blockers: ['conversation_ready', 'conversation_reason:chat_dependencies_warming'],
+    conversation_lane: {state: 'ready'}
+});
+"""
+    output = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True).stdout
+    assert "conversation not ready; inference lane ready" in output
+    assert "conversation ready" not in output
+    assert "probes unreported" in output
+
+
+def test_affect_gauges_render_the_scale_and_source_declared_by_health():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is needed to execute the shipped gauge projection")
+    js = (PROJECT_ROOT / "interface" / "static" / "aura.js").read_text(encoding="utf-8")
+    render = js[js.index("function updateTelemetry"):js.index("function setLatencyStatus")]
+    script = """
+const state = {feelingSeen: true};
+const DOM = {telemetry: {curiosity: {style: {}}, cVal: {}}};
+const refreshMetricGuide = () => {};
+""" + render + """
+const t = DOM.telemetry;
+updateTelemetry({curiosity: 1, metric_sources: {curiosity: 'liquid_substrate'}}, {affectPercentages: true});
+console.log(t.curiosity.style.width, t.cVal.textContent, t.cVal.title);
+updateTelemetry({curiosity: 0.9});
+console.log(t.curiosity.style.width, t.cVal.textContent);
+updateTelemetry({}, {affectPercentages: true});
+console.log(t.curiosity.style.width, t.cVal.textContent);
+"""
+    output = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True).stdout
+    assert output.splitlines() == ["1% 1% Source: liquid substrate", "1% 1%", "0% --"]

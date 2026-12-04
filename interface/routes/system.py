@@ -2503,6 +2503,13 @@ def _normalize_percentish(value: Any) -> float | None:
     return max(0.0, min(100.0, number))
 
 
+def _measured_percent(value: Any, *, full_scale: float) -> float | None:
+    """Convert an observation using the producing instrument's declared scale."""
+    if type(value) not in (int, float) or not 0.0 <= value <= full_scale:
+        return None
+    return float(value) * 100.0 / full_scale
+
+
 def _json_safe(value: Any) -> Any:
     """Recursively coerce runtime payloads into JSON-safe primitives."""
     if value is None or isinstance(value, (str, int, bool)):
@@ -2547,35 +2554,33 @@ def _collect_liquid_state_payload(
     runtime_affect = runtime_state.get("affect", {}) if isinstance(runtime_state.get("affect"), dict) else {}
     payload: dict[str, Any] = {}
 
-    def _pick_metric(key: str, *, runtime_fallback: Any = None) -> float | None:
-        primary = _normalize_percentish(ls_data.get(key))
-        fallback = _normalize_percentish(runtime_fallback if runtime_fallback is not None else runtime_affect.get(key))
-        if primary is None:
-            return fallback
-        if primary == 0.0 and fallback not in (None, 0.0):
-            return fallback
-        return primary
-
-    # Frustration is read, never inferred: it was filled from how unpleasant her
-    # valence was, so sadness, fear and loneliness all showed on the frustration
-    # gauge, and the app coloured her mood frustrated from it.
+    sources: dict[str, str] = {}
     for key in ("energy", "curiosity", "frustration", "focus", "confidence"):
-        runtime_fallback = None
-        if key == "curiosity":
-            runtime_fallback = runtime_affect.get("curiosity", homeostasis_data.get("curiosity"))
-        elif key == "confidence":
-            runtime_fallback = runtime_affect.get(
-                "confidence",
-                _homeostasis_vitality_value(homeostasis_data),
-            )
-        normalized = _pick_metric(key, runtime_fallback=runtime_fallback)
-        if normalized is not None:
-            payload[key] = round(normalized, 1)
+        if ls_data.get("snapshot_stale") is not True:
+            primary = _measured_percent(ls_data.get(key), full_scale=100.0)
+            if primary is not None:
+                payload[key] = round(primary, 1)
+                sources[key] = "liquid_substrate"
+                continue
 
-    if "confidence" not in payload:
-        normalized = _normalize_percentish(_homeostasis_vitality_value(homeostasis_data))
-        if normalized is not None:
-            payload["confidence"] = round(normalized, 1)
+        affect = _measured_percent(runtime_affect.get(key), full_scale=1.0)
+        if affect is not None:
+            payload[key] = round(affect, 1)
+            sources[key] = "affect"
+            continue
+
+        if key == "curiosity":
+            homeostasis = _measured_percent(homeostasis_data.get("curiosity"), full_scale=1.0)
+        elif key == "confidence":
+            homeostasis = _measured_percent(_homeostasis_vitality_value(homeostasis_data), full_scale=1.0)
+        else:
+            homeostasis = None
+        if homeostasis is not None:
+            payload[key] = round(homeostasis, 1)
+            sources[key] = "homeostasis"
+
+    if sources:
+        payload["metric_sources"] = sources
 
     if ls_data.get("mood") is not None:
         payload["mood"] = ls_data.get("mood")
@@ -4653,8 +4658,9 @@ async def _collect_api_health_payload_connected(allow_owner_loop_reads, boot_sna
     return connected, ls_data
 
 async def _collect_api_health_payload__agency_score(_curiosity_raw, _energy_raw, _thinking, allow_owner_loop_reads, curiosity_status, orch, orch_status, p_core, transcendence_data):
-    _agency_score = (_energy_raw * 0.4 + _curiosity_raw * 0.4 + (30.0 if _thinking else 0.0))
-    _agency_score = min(100.0, max(0.0, _agency_score))
+    agency_score = None
+    if _energy_raw is not None and _curiosity_raw is not None:
+        agency_score = round(min(100.0, _energy_raw * 0.4 + _curiosity_raw * 0.4 + (30.0 if _thinking else 0.0)), 1)
 
     scratchpad_engine = ServiceContainer.peek("scratchpad_engine", default=None)
     subconscious_loop = ServiceContainer.peek("subconscious_loop", default=None)
@@ -4664,8 +4670,9 @@ async def _collect_api_health_payload__agency_score(_curiosity_raw, _energy_raw,
     )
 
     cortex = {
-        "agency":    float(int(_agency_score * 10)) / 10.0,
-        "curiosity": float(int(_curiosity_raw * 10)) / 10.0,
+        "agency":    agency_score,
+        "curiosity": None if _curiosity_raw is None else round(_curiosity_raw, 1),
+        "curiosity_source": "liquid_substrate" if _curiosity_raw is not None else None,
         "fixes":     orch_status.get("stats", {}).get("modifications_made", 0),
         "beliefs":   0,
         "episodes":  0,
@@ -5089,8 +5096,9 @@ async def _collect_api_health_payload(
         logger.debug("Transcendence status collection failed: %s", e)
 
     # Agency: derive from energy + curiosity + active autonomous thought.
-    _energy_raw = _normalize_percentish(ls_data.get("energy")) or 0.0
-    _curiosity_raw = _normalize_percentish(ls_data.get("curiosity")) or 0.0
+    fresh_substrate = ls_data if ls_data.get("snapshot_stale") is not True else {}
+    _energy_raw = _measured_percent(fresh_substrate.get("energy"), full_scale=100.0)
+    _curiosity_raw = _measured_percent(fresh_substrate.get("curiosity"), full_scale=100.0)
     thought_task = getattr(orch, "_current_thought_task", None) if orch else None
     try:
         _thinking = bool(thought_task and hasattr(thought_task, "done") and not thought_task.done())
