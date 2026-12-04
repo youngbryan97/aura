@@ -382,20 +382,46 @@ async def test_screen_perception_registers_unreaped_timeout_child(monkeypatch) -
 
 
 @pytest.mark.asyncio
-async def test_voice_session_say_fallback_uses_subprocess_gateway(monkeypatch) -> None:
+@pytest.mark.parametrize("returncode", [0, 17])
+async def test_voice_session_say_fallback_uses_subprocess_gateway(monkeypatch, returncode) -> None:
     from core.voice import voice_session as module
 
-    ServiceContainer.clear()
-    gateway = FakeSubprocessGateway()
+    gateway = FakeSubprocessGateway(returncode=returncode)
     monkeypatch.setattr(module, "get_subprocess_gateway", lambda: gateway)
+    monkeypatch.setattr(module, "get_runtime_service", lambda *_args, **_kwargs: None)
+    manager = VoiceSessionManager()
+    assert manager.observe_health().score is None
 
-    try:
-        await VoiceSessionManager().narrate("working")
-    finally:
-        ServiceContainer.clear()
+    await manager.narrate("working")
 
     assert gateway.calls[0]["argv"] == ["say", "-v", "Samantha", "working"]
     assert gateway.calls[0]["source"] == "voice_session.say_fallback"
+    assert gateway.calls[0]["timeout"] == 10.0
+    observed = manager.observe_health()
+    assert observed.score == float(returncode == 0)
+    assert observed.sampled_at is not None
+    assert observed.measurement_source == "voice_session.say_fallback"
+    assert manager.observe_health() is observed
+
+
+@pytest.mark.asyncio
+async def test_voice_session_timeout_keeps_spoken_text_out_of_degradation(monkeypatch) -> None:
+    from subprocess import TimeoutExpired
+
+    from core.voice import voice_session as module
+
+    class Gateway:
+        async def run_async(self, argv, *, timeout, **kwargs):
+            raise TimeoutExpired(argv, timeout)
+
+    recorded = []
+    monkeypatch.setattr(module, "get_subprocess_gateway", lambda: Gateway())
+    monkeypatch.setattr(module, "get_runtime_service", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(module, "record_degradation", lambda source, exc: recorded.append((source, str(exc))))
+    manager = VoiceSessionManager()
+    await manager.narrate("private narration")
+    assert recorded == [("voice_session.say_fallback", "the system speech command timed out")]
+    assert manager.observe_health().score is None
 
 
 @pytest.mark.asyncio

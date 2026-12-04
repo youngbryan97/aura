@@ -7,15 +7,16 @@ barge-in, and produces honest failure reports.
 """
 from __future__ import annotations
 
-import asyncio
 import logging
 import time
 from dataclasses import dataclass, field
 from enum import Enum
+from subprocess import TimeoutExpired
 from typing import Any, Dict, List, Optional
 
-from core.runtime.service_registry import get_runtime_service, register_runtime_service
+from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import record_degradation
+from core.runtime.service_registry import get_runtime_service, register_runtime_service
 from core.runtime.subprocess_gateway import get_subprocess_gateway
 
 logger = logging.getLogger("Aura.VoiceSession")
@@ -65,6 +66,7 @@ class VoiceSessionManager:
         self._max_history = 50
         self._session_counter = 0
         self._started = False
+        self._narration_health = ComponentHealth(None, "no voice narration has an output receipt")
 
     async def start(self) -> None:
         if self._started:
@@ -101,23 +103,37 @@ class VoiceSessionManager:
 
         logger.info("%s", message)
 
-        # Try to speak via TTS
+        outcome = ComponentHealth(None, "the speech backend did not provide an output receipt")
+        source = "voice_session.tts"
         try:
             tts = get_runtime_service("tts_engine", default=None)
             if tts and hasattr(tts, "speak"):
                 await tts.speak(message)
             else:
-                # Fallback: macOS `say` command
-                proc = await get_subprocess_gateway().spawn_async(
+                source = "voice_session.say_fallback"
+                completed = await get_subprocess_gateway().run_async(
                     ["say", "-v", "Samantha", message],
-                    stdout=asyncio.subprocess.DEVNULL,
-                    stderr=asyncio.subprocess.DEVNULL,
-                    source="voice_session.say_fallback",
-                    accelerator_capability="none",
+                    timeout=10.0, source=source, accelerator_capability="none",
                 )
-                await asyncio.wait_for(proc.wait(), timeout=10.0)
-        except (ImportError, OSError, RuntimeError, asyncio.TimeoutError) as e:
-            record_degradation("voice_session.tts", e)
+                if completed.returncode == 0:
+                    outcome = ComponentHealth(1.0, "the system speech command completed", measurement_source=source)
+                else:
+                    failure = RuntimeError(f"system speech exited with status {completed.returncode}")
+                    record_degradation(source, failure)
+                    outcome = ComponentHealth(0.0, str(failure), measurement_source=source)
+        except TimeoutExpired:
+            # The gateway exception includes argv, including what she was speaking.
+            record_degradation(source, TimeoutError("the system speech command timed out"))
+            outcome = ComponentHealth(None, "the system speech command timed out", measurement_source=source)
+        except (ImportError, OSError, RuntimeError) as exc:
+            record_degradation(source, exc)
+            outcome = ComponentHealth(None, f"speech did not produce a receipt ({type(exc).__name__})",
+                                      measurement_source=source)
+        self._narration_health = outcome.at_sample()
+
+    def observe_health(self) -> ComponentHealth:
+        """The last observed narration outcome under the current backend."""
+        return self._narration_health
 
     async def narrate_progress(self, step_description: str) -> None:
         """Narrate a task step starting."""
