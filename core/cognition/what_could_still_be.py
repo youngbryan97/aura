@@ -1,0 +1,178 @@
+"""What could still be: every way something could be, held at once, until what happens rules some out.
+
+Bryan, 3 December 2026: "Why explode? Why not have it represent all the states it symbolically represents
+simultaneously? ... they may interpret and assume all of those meanings are true at the same time and only bias their
+direction based on reality? As reality moves forward, the impossible ones die and from the vantage point of the reader
+never happened because they were never experienced"; and of "small strings" that stand for "bigger bits of
+information".
+
+Some things are not known yet: which kind a piece she has seen is, what setting another player plays at, what a control
+on a screen does, which reading of a request is meant. Each is an unknown with the values it could take. A way the world
+could be gives each unknown one value, and there are as many ways as the product of how many each could take, which
+grows past anything that could be written out. So they are not written out. A block stands for every way that gives
+each unknown one of a set of values: at the start one block stands for them all.
+
+What happens is told as an observation: which unknowns it bears on, and how likely it would have been for each value
+they could have. A block is split only where an observation tells its ways apart, and only along the unknowns it bears
+on. A way under which what happened could not have happened dies, and is kept only as a record of what ruled it out and
+why, so that what was ruled out can be shown. What is left is weighed by how well each way foretold what happened (Bayes'
+rule, a way at a time). Every question asked of it, how likely a value is, what is settled, how many ways are left, is
+answered over all the ways each block stands for at once.
+
+Nothing here knows what the unknowns are about.
+"""
+from __future__ import annotations
+
+import itertools
+import math
+from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+__all__ = ["Block", "RuledOut", "WhatCouldStillBe"]
+
+
+@dataclass
+class Block:
+    """Every way that gives each unknown one of the values it holds for it, each way weighed alike: the log of how
+    likely all that has happened was under any one of them."""
+
+    values: dict[str, frozenset]
+    weight: float = 0.0
+
+    def ways(self) -> int:
+        return math.prod(len(v) for v in self.values.values())
+
+
+@dataclass(frozen=True)
+class RuledOut:
+    """Ways that died: the values of the unknowns an observation bore on, which observation, and why."""
+
+    values: tuple[tuple[str, tuple], ...]
+    observation: int
+    because: str
+
+
+@dataclass
+class WhatCouldStillBe:
+    """Every way some unknowns could be, held as blocks, and what has ruled ways out."""
+
+    unknowns: dict[str, tuple] = field(default_factory=dict)
+    blocks: list[Block] = field(default_factory=list)
+    ruled_out: list[RuledOut] = field(default_factory=list)
+    observed: int = 0
+    #: The most blocks held; past it the least likely give way, and are recorded as having done so. None holds all.
+    most_blocks: int | None = None
+
+    @classmethod
+    def of(cls, unknowns: Mapping[str, Iterable[Hashable]], *, most_blocks: int | None = None) -> WhatCouldStillBe:
+        """Every way ``unknowns`` (each a name and the values it could take) could be, as one block."""
+        held = {str(name): tuple(dict.fromkeys(values)) for name, values in unknowns.items()}
+        if any(not values for values in held.values()):
+            raise ValueError("an unknown with no value it could take leaves no way at all")
+        return cls(unknowns=held, blocks=[Block({name: frozenset(v) for name, v in held.items()})],
+                   most_blocks=most_blocks)
+
+    # ── what happens ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    def observe(self, reads: Sequence[str], likelihood: Callable[..., float], because: str = "") -> int:
+        """What happened, told by how likely it would have been for each set of values of the unknowns it bears on
+        (``likelihood(*values)``, in the order of ``reads``): ways under which it could not have happened die, the
+        rest are weighed by it. How many ways died."""
+        unknown = [r for r in reads if r not in self.unknowns]
+        if unknown:
+            raise KeyError(f"not unknowns here: {unknown}")
+        self.observed += 1
+        died = 0
+        kept: list[Block] = []
+        for block in self.blocks:
+            asked: dict[float, list[tuple]] = {}
+            for combo in itertools.product(*(sorted(block.values[r], key=repr) for r in reads)):
+                asked.setdefault(max(0.0, float(likelihood(*combo))), []).append(combo)
+            other = block.ways() // math.prod(len(block.values[r]) for r in reads) if reads else block.ways()
+            for chance, combos in asked.items():
+                if chance <= 0.0:
+                    died += len(combos) * other
+                    self.ruled_out.append(RuledOut(tuple((r, tuple(sorted({c[i] for c in combos}, key=repr)))
+                                                         for i, r in enumerate(reads)), self.observed, because))
+                    continue
+                for part in _as_blocks(combos, len(reads)):
+                    values = dict(block.values)
+                    values.update({r: part[i] for i, r in enumerate(reads)})
+                    kept.append(Block(values, block.weight + math.log(chance)))
+        self.blocks = kept
+        self._within_bounds(because)
+        return died
+
+    def _within_bounds(self, because: str) -> None:
+        if self.most_blocks is None or len(self.blocks) <= self.most_blocks:
+            return
+        self.blocks.sort(key=lambda b: b.weight + math.log(b.ways()), reverse=True)
+        for block in self.blocks[self.most_blocks:]:
+            self.ruled_out.append(RuledOut(tuple((n, tuple(sorted(v, key=repr))) for n, v in block.values.items()),
+                                           self.observed, f"too unlikely to keep beside the rest: {because}"))
+        del self.blocks[self.most_blocks:]
+
+    # ── what is asked of it ─────────────────────────────────────────────────────────────────────────────────────────
+
+    def ways(self) -> int:
+        """How many ways the unknowns could still be, counted without writing them out."""
+        return sum(b.ways() for b in self.blocks)
+
+    def written(self) -> int:
+        """How many blocks stand for them."""
+        return len(self.blocks)
+
+    def spread(self, name: str) -> dict[Any, float]:
+        """How likely each value of ``name`` is now, over every way still held."""
+        if not self.blocks:
+            return {}
+        top = max(b.weight for b in self.blocks)
+        mass: dict[Any, float] = {}
+        for b in self.blocks:
+            each = math.exp(b.weight - top) * b.ways() / len(b.values[name])
+            for value in b.values[name]:
+                mass[value] = mass.get(value, 0.0) + each
+        total = sum(mass.values())
+        return {value: m / total for value, m in sorted(mass.items(), key=lambda kv: -kv[1])}
+
+    def chance(self, name: str, value: Hashable) -> float:
+        return self.spread(name).get(value, 0.0)
+
+    def most_likely(self, name: str) -> Any:
+        spread = self.spread(name)
+        return next(iter(spread)) if spread else None
+
+    def settled(self, name: str) -> Any:
+        """The one value ``name`` has in every way still held; None while it could still be more than one."""
+        left = set().union(*(b.values[name] for b in self.blocks)) if self.blocks else set()
+        return next(iter(left)) if len(left) == 1 else None
+
+    def could_be(self, name: str) -> set:
+        """Every value ``name`` has in some way still held."""
+        return set().union(*(b.values[name] for b in self.blocks)) if self.blocks else set()
+
+    def why_not(self, name: str, value: Hashable) -> list[str]:
+        """What ruled out ways in which ``name`` was ``value``, in the order it happened."""
+        return [r.because for r in self.ruled_out
+                if any(n == name and value in vs for n, vs in r.values)]
+
+
+def _as_blocks(combos: list[tuple], width: int) -> list[tuple[frozenset, ...]]:
+    """The sets of values ``combos`` (each a value for each of ``width`` unknowns) can be held as, as few as this
+    finds: combos alike but in the last unknown share a block, and blocks alike but in the last set share one again."""
+    if width == 0:
+        return [()]
+    if width == 1:
+        return [(frozenset(c[0] for c in combos),)]
+    by_rest: dict[tuple, set] = {}
+    for c in combos:
+        by_rest.setdefault(c[:-1], set()).add(c[-1])
+    by_last: dict[frozenset, list[tuple]] = {}
+    for rest, last in by_rest.items():
+        by_last.setdefault(frozenset(last), []).append(rest)
+    out = []
+    for last, rests in by_last.items():
+        for part in _as_blocks(rests, width - 1):
+            out.append((*part, last))
+    return out
