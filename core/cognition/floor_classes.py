@@ -1,10 +1,10 @@
 """Exact, bounded evaluation of integer floor programs over product domains.
 
 The floor requests a split only when evaluation reads an input that has several
-possible values. Oversized splits can use affine identities and interval bounds. If it returns an integer, every remaining value in the product
-would take the same evaluation steps and produce that integer. A resource bound
-or an invalid operation leaves the class unresolved. The proof concerns the
-supplied floor term and input encoding.
+possible values. Integer ranges retain their exact progression and can split at
+computed comparison boundaries. If a class has an integer outcome, it applies
+to every member of the product. A resource bound or an invalid operation leaves
+the class unresolved. The proof concerns the supplied term and input encoding.
 """
 from __future__ import annotations
 
@@ -31,7 +31,21 @@ from core.cognition.the_floor_she_stands_on import (
 from core.cognition.what_a_small_world_comes_to import WorkedByNumber
 from core.cognition.what_could_still_be import WhatCouldStillBe
 
-Domain = tuple[tuple[str, frozenset[int]], ...]
+IntegerChoices = frozenset[int] | range
+Domain = tuple[tuple[str, IntegerChoices], ...]
+
+
+def _choices_size(choices: IntegerChoices) -> int:
+    if isinstance(choices, range):
+        # len(range(...)) is limited to Py_ssize_t, even when the range is valid.
+        return max(0, (choices.stop - choices.start - 1) // choices.step + 1)
+    return len(choices)
+
+
+def _ordered_choices(values: Iterable[int]) -> IntegerChoices:
+    if isinstance(values, range):
+        return values if values.step > 0 else values[::-1]
+    return frozenset(values)
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,7 +74,7 @@ class FloorClass:
 
     @property
     def size(self) -> int:
-        return math.prod(len(values) for _, values in self.domain)
+        return math.prod(_choices_size(values) for _, values in self.domain)
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,6 +107,14 @@ class _UnknownAbstraction(Exception):
     """The abstract execution cannot establish a unique value or branch."""
 
 
+class _AffineBoundary(_UnknownAbstraction):
+    """One-dimensional zero crossings where an exact integer domain can split."""
+
+    def __init__(self, index: int, cuts: tuple[int, ...]) -> None:
+        self.index = index
+        self.cuts = cuts
+
+
 @dataclass(frozen=True, slots=True)
 class _AffineFloor:
     meter: _Meter
@@ -120,14 +142,29 @@ class _AffineFloor:
         return low, high
 
     def truth(self, value: object) -> bool:
-        bounds = self.limits(self.form(value))
+        form = self.form(value)
+        bounds = self.limits(form)
         if bounds is not None:
             low, high = bounds
             if low == high == 0:
                 return False
             if low > 0 or high < 0:
                 return True
+        self.crossing(form, equality=True)
         raise _UnknownAbstraction
+
+    @staticmethod
+    def crossing(form: _Affine, *, equality: bool) -> None:
+        if len(form.coefficients) != 1:
+            return
+        (index, coefficient), = form.coefficients
+        if equality:
+            root, remainder = divmod(-form.offset, coefficient)
+            if remainder == 0:
+                raise _AffineBoundary(index, (root, root + 1))
+        else:
+            cut = -(form.offset // coefficient) if coefficient > 0 else form.offset // -coefficient + 1
+            raise _AffineBoundary(index, (cut,))
 
     def compute(self, head: str, left: object, right: object) -> int | _Affine:
         if type(left) is int and type(right) is int:
@@ -160,6 +197,11 @@ class _AffineFloor:
                             return int(high < 0)
                     elif low == high == 0 or low > 0 or high < 0:
                         return int(low == high == 0)
+                if head == "same as" and len(value.coefficients) == 1:
+                    (_, coefficient), = value.coefficients
+                    if value.offset % coefficient:
+                        return 0
+                self.crossing(value, equality=head == "same as")
                 raise _UnknownAbstraction
         else:
             raise _UnknownAbstraction
@@ -198,8 +240,15 @@ def _prove_large_class(read: _FloorRead, cell: Domain, meter: _Meter) -> int | N
     bounds = {}
     values = {}
     for index, (_, group) in enumerate(reversed(cell)):
-        if len(group) > 1:
-            meter.step(2 * len(group))
+        size = _choices_size(group)
+        if size == 1:
+            values[index] = next(iter(group))
+        elif isinstance(group, range):
+            meter.step(2)
+            bounds[index] = (meter.check_value(group.start), meter.check_value(group[-1]))
+            values[index] = _Affine(0, ((index, 1),))
+        else:
+            meter.step(2 * size)
             bounds[index] = (meter.check_value(min(group)), meter.check_value(max(group)))
             values[index] = _Affine(0, ((index, 1),))
     meter.algebra = _AffineFloor(meter, bounds)
@@ -208,6 +257,17 @@ def _prove_large_class(read: _FloorRead, cell: Domain, meter: _Meter) -> int | N
     finally:
         meter.algebra = None
     return result if type(result) is int else None
+
+
+def _cut_choices(choices: range, cuts: tuple[int, ...]) -> tuple[range, ...]:
+    size = _choices_size(choices)
+    indices = [0]
+    for cut in cuts:
+        index = (cut - choices.start + choices.step - 1) // choices.step
+        if indices[-1] < index < size:
+            indices.append(index)
+    indices.append(size)
+    return tuple(choices[left:right] for left, right in zip(indices[:-1], indices[1:], strict=True))
 
 
 def classify_floor_program(
@@ -223,31 +283,45 @@ def classify_floor_program(
         raise ValueError("floor class budgets must be positive integers")
     if inputs.keys() != set(program.scope):
         raise ValueError("the finite domain must cover exactly the program's input names")
-    domain = tuple((name, frozenset(inputs[name])) for name in program.scope)
-    if any(not values or any(type(v) is not int for v in values) for _, values in domain):
+    domain = tuple((name, _ordered_choices(inputs[name])) for name in program.scope)
+    if any(not values or (not isinstance(values, range) and any(type(v) is not int for v in values))
+           for _, values in domain):
         raise ValueError("floor inputs need named, nonempty integer domains")
 
     env = tuple(
-        next(iter(values)) if len(values) == 1 else UndeterminedInput(index)
+        next(iter(values)) if _choices_size(values) == 1 else UndeterminedInput(index)
         for index, (_, values) in enumerate(reversed(domain))
     )
-    pending: list[tuple[Domain, _FloorRead | None, int]] = [(domain, None, 0)]
+    pending: list[tuple[Domain, _FloorRead | None, int | None]] = [(domain, None, None)]
     classes: list[FloorClass] = []
     meter = _Meter(fuel, integer_bits=integer_bits)
     while pending:
         cell, continuation, chosen = pending.pop()
         try:
-            result = (
-                run(program.code, env, meter=meter)
-                if continuation is None else continuation.with_value(chosen, meter)
-            )
+            if continuation is None:
+                result = run(program.code, env, meter=meter)
+            elif chosen is None:
+                raise InputDemand(continuation)
+            else:
+                result = continuation.with_value(chosen, meter)
         except InputDemand as demand:
             read = demand.continuation
             at = len(cell) - 1 - read.index
             name, values = cell[at]
-            if len(classes) + len(pending) + len(values) > max_cells:
+            remaining_cells = max_cells - len(classes) - len(pending)
+            if _choices_size(values) > remaining_cells:
                 try:
                     outcome = _prove_large_class(read, cell, meter)
+                except _AffineBoundary as boundary:
+                    split_at = len(cell) - 1 - boundary.index
+                    axis, choices = cell[split_at]
+                    pieces = _cut_choices(choices, boundary.cuts) if isinstance(choices, range) else ()
+                    if 1 < len(pieces) <= remaining_cells:
+                        for piece in reversed(pieces):
+                            branch = (*cell[:split_at], (axis, piece), *cell[split_at + 1 :])
+                            pending.append((branch, read, None))
+                        continue
+                    outcome = None
                 except (_UnknownAbstraction, FloorResourceLimit, Stuck):
                     outcome = None
                 except OutOfFuel:
@@ -256,7 +330,8 @@ def classify_floor_program(
                     break
                 classes.append(FloorClass(cell, outcome, "cells" if outcome is None else "computed"))
             else:
-                for value in sorted(values, reverse=True):
+                ordered = reversed(values) if isinstance(values, range) else sorted(values, reverse=True)
+                for value in ordered:
                     branch = (*cell[:at], (name, frozenset({value})), *cell[at + 1 :])
                     pending.append((branch, read, value))
         except OutOfFuel:

@@ -9541,6 +9541,8 @@ needs her 27B free (her app down, or her app's own influence trials).
   what part should consult where"; and, of proposing an answer to an open question, "maybe involve the imagination side
   of things?" `ask_her_mind` weighs options it is given and proposes none. This goes with point 1 of F23. Closed when
   each of these is measured on held-out questions against what it replaces, and seen live:
+  - [Symbolic reasoning and verified discovery](F25_SYMBOLIC_REASONING_PLAN.md) tracks class-wide computation, proof-backed
+    refutation, invariant discovery and witness policies across the same F25 consumers.
   - A part of her proposes where it can set the problem up, or holds something that bears on it, and is silent where it
     cannot. No words are matched, and no table says which part takes which question. What comes of each is kept, and it
     says which parts are worth asking about what, and which tool to use.

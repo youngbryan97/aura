@@ -13,7 +13,7 @@ from core.cognition.floor_classes import (
     observe_floor_result,
     require_numbered_world_result,
 )
-from core.cognition.the_floor_she_stands_on import A, FST, IF, L, LET, N, PLUS, QUOTE, SAME, TIMES, V, Y, Code, run, steps_taken
+from core.cognition.the_floor_she_stands_on import A, BELOW, FST, IF, L, LET, N, PLUS, QUOTE, SAME, TIMES, V, Y, Code, run, steps_taken
 from core.cognition.what_a_small_world_comes_to import HERS, worked_out_by_number
 from core.cognition.what_could_still_be import WhatCouldStillBe
 
@@ -187,3 +187,40 @@ def test_an_intermediate_outside_the_integer_budget_cannot_be_cancelled_away():
     expression = OpenFloorProgram.from_expression(MINUS(multiplied, multiplied), ("x",))
     result = classify_floor_program(expression, {"x": range(60, 65)}, max_cells=1, integer_bits=8)
     assert not result.complete and not result.counts
+
+
+def test_range_classes_compute_a_shared_result_without_walking_either_side():
+    boundary = 10**40 + 13
+    program = OpenFloorProgram.from_expression(
+        IF(BELOW(V("quantity"), N(boundary)), N(0), N(1)), ("quantity", "unread"),
+    )
+    descending = range(2 * boundary - 1, -1, -1)
+    inputs = {"quantity": descending, "unread": range(0, 10**30, 7)}
+    outcome = classify_floor_program(program, inputs, fuel=100, max_cells=2)
+    assert outcome.complete
+    assert outcome.counts == tuple((side, boundary * ((10**30 - 1) // 7 + 1)) for side in (0, 1))
+    assert outcome.steps < 100
+    assert [dict(cell.domain)["quantity"] for cell in outcome.classes] == [
+        range(boundary), range(boundary, 2 * boundary),
+    ]
+
+
+def test_range_boundaries_preserve_stride_and_strict_inequality():
+    program = OpenFloorProgram.from_expression(
+        IF(SAME(V("x"), N(0)), N(3), BELOW(TIMES(N(-2), V("x")), N(-3))), ("x",),
+    )
+    for values in (range(-999, 1000, 2), range(-1000, 1000, 2)):
+        result = classify_floor_program(program, {"x": values}, fuel=200, max_cells=4)
+        assert result.complete
+        covered = {}
+        for cell in result.classes:
+            for value in dict(cell.domain)["x"]:
+                assert value not in covered
+                covered[value] = cell.outcome
+        assert covered == {value: run(program.code, (value,)) for value in values}
+
+
+def test_an_unaffordable_range_split_retains_the_entire_unresolved_domain():
+    program = OpenFloorProgram.from_expression(BELOW(V("x"), N(50)), ("x",))
+    [cell] = classify_floor_program(program, {"x": range(10**50)}, max_cells=1).classes
+    assert cell.status == "cells" and cell.size == 10**50
