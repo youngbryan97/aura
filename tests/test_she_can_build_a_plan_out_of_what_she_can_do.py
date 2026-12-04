@@ -197,6 +197,22 @@ async def test_a_plan_that_never_checks_out_says_what_was_wrong():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("invalid_step", [
+    '{"action": "fly", "args": {}}',
+    '{"action": "read_file", "args": []}',
+    '{"args": {"path": "notes.md"}}',
+    '"finish the remaining steps somehow"',
+])
+async def test_a_rejected_step_leaves_no_executable_subset(invalid_step):
+    engine = _engine()
+    reply = '[{"action": "web_search", "args": {"query": "otters"}},' + invalid_step + ']'
+    plan = await synthesize_plan("research and record observations", think=_thinks(reply), engine=engine)
+    assert not plan.usable
+    assert not plan.steps and not plan.calls
+    assert plan.rejected and not engine.ran
+
+
+@pytest.mark.asyncio
 async def test_no_actions_at_all_is_said_plainly():
     plan = await synthesize_plan("anything", think=_thinks("[]"), engine=_Engine({}))
     assert not plan.usable

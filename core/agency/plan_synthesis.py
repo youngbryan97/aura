@@ -140,7 +140,7 @@ def _engine() -> Any:
 
 
 def read_calls(reply: str) -> list[ProposedCall]:
-    """Read proposed calls out of a reply, ignoring anything that is not one."""
+    """Read a proposed sequence only when every entry declares a call."""
     from core.utils.json_utils import extract_json  # noqa: PLC0415
 
     payload: Any = None
@@ -162,15 +162,15 @@ def read_calls(reply: str) -> list[ProposedCall]:
     calls: list[ProposedCall] = []
     for item in payload:
         if not isinstance(item, Mapping):
-            continue
-        action = str(item.get("action") or item.get("name") or item.get("skill") or "").strip()
-        if not action:
-            continue
-        args = item.get("args") or item.get("arguments") or item.get("params") or {}
+            return []
+        action = next((item[key] for key in ("action", "name", "skill") if key in item), None)
+        args = next((item[key] for key in ("args", "arguments", "params") if key in item), {})
+        if not isinstance(action, str) or not action.strip() or not isinstance(args, Mapping):
+            return []
         calls.append(
             ProposedCall(
-                action=action,
-                args=dict(args) if isinstance(args, Mapping) else {},
+                action=action.strip(),
+                args=dict(args),
                 because=str(item.get("because") or item.get("why") or "").strip(),
             )
         )
@@ -281,22 +281,20 @@ async def synthesize_plan(
             plan.rejected.append("she named no action")
             continue
 
-        steps: list[Any] = []
+        checked: list[tuple[ActionSpec, ProposedCall]] = []
         found: list[str] = []
         for call in calls:
             spec, trouble = check_call(call, vocabulary)
             if spec is None or trouble:
                 found.extend(trouble)
                 continue
-            steps.append(compile_step(spec, call, engine=engine, context=context))
-        if steps and not found:
-            plan.steps = steps
+            checked.append((spec, call))
+        if checked and not found:
+            plan.steps = [compile_step(spec, call, engine=engine, context=context) for spec, call in checked]
             plan.calls = calls
             plan.rejected = []
             return plan
         problems = found or ["No step could be built from the last answer."]
         plan.rejected = list(found)
-        plan.steps = steps
-        plan.calls = calls
 
     return plan
