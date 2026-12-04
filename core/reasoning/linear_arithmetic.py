@@ -27,6 +27,7 @@ from __future__ import annotations
 import ast
 import itertools
 import logging
+from collections import defaultdict
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any, Iterable, Mapping, Sequence
@@ -351,6 +352,36 @@ def _kernel_check_farkas(premises: Sequence[Any], goal: Any, certificate: Any) -
 register_checker("farkas_linear", _kernel_check_farkas)
 
 
+def _reuse_linear_certificate(
+    premises: Sequence[LinConstraint], goal: LinConstraint,
+) -> tuple[FarkasCertificate, KernelVerdict] | None:
+    from core.reasoning.proof_kernel import get_theorem_ledger
+
+    supplied = {premise: index for index, premise in enumerate(premises)}
+    encoded_proofs = get_theorem_ledger().external_proof_encodings("farkas_linear", str(goal))
+    for encoded in encoded_proofs:
+        try:
+            if LinConstraint.from_dict(encoded["goal"]) != goal:
+                continue
+            original = [LinConstraint.from_dict(item) for item in encoded["premises"]]
+            certificate = FarkasCertificate.from_dict(encoded["certificate"])
+            weights: dict[int, Fraction] = defaultdict(Fraction)
+            for index, weight in certificate.multipliers:
+                if not weight:
+                    continue
+                if weight < 0 or not 0 <= index <= len(original):
+                    raise ValueError("invalid stored multiplier")
+                current = len(premises) if index == len(original) else supplied[original[index]]
+                weights[current] += weight
+        except (TypeError, ValueError, KeyError, ZeroDivisionError):
+            continue
+        translated = FarkasCertificate(tuple(sorted(weights.items())))
+        verdict = _kernel_check_farkas(premises, goal, translated)
+        if verdict.verified:
+            return translated, verdict
+    return None
+
+
 def prove_linear(premises: Iterable[str | LinConstraint], goal: str | LinConstraint) -> LinearProof:
     """Certified ``Γ ⊢ g`` over linear rational arithmetic (refutation + Farkas).
 
@@ -366,11 +397,14 @@ def prove_linear(premises: Iterable[str | LinConstraint], goal: str | LinConstra
     if len(goals) != 1:
         raise ValueError("goal must be a single inequality (equalities are two goals)")
     g = goals[0]
-    system = prem + [negate_constraint(g)]
-    certificate = find_farkas(system)
-    if certificate is None:
-        return LinearProof(prem, g, False, None, None)
-    verdict = _kernel_check_farkas(prem, g, certificate)
+    reused = _reuse_linear_certificate(prem, g)
+    if reused is not None:
+        certificate, verdict = reused
+    else:
+        certificate = find_farkas(prem + [negate_constraint(g)])
+        if certificate is None:
+            return LinearProof(prem, g, False, None, None)
+        verdict = _kernel_check_farkas(prem, g, certificate)
     _note_and_record(prem, g, certificate, verdict)
     return LinearProof(prem, g, True, verdict, certificate)
 
@@ -390,6 +424,52 @@ def check_feasible(constraints: Iterable[str | LinConstraint]) -> LinearProof:
     verdict = _kernel_check_farkas(cons, None, certificate)
     _note_and_record(cons, None, certificate, verdict)
     return LinearProof(cons, None, True, verdict, certificate)
+
+
+def compose_linear(producer: LinearProof, consumer: LinearProof) -> LinearProof:
+    """Discharge an exact premise of the consumer with a checked linear proof.
+
+    Substitution scales the producer's multipliers into the consumer's
+    certificate. The kernel checks the combined conclusion under the remaining
+    premises. Neither premise may be substituted by textual similarity.
+    """
+    left, right = tuple(producer.premises), tuple(consumer.premises)
+    if producer.goal is None or producer.goal not in right:
+        raise ValueError("composition requires the producer's conclusion as a consumer premise")
+    replaced = {index for index, premise in enumerate(right) if premise == producer.goal}
+    left_certificate, right_certificate = producer.certificate, consumer.certificate
+    if (left_certificate is None or right_certificate is None
+            or not _kernel_check_farkas(left, producer.goal, left_certificate).verified
+            or not _kernel_check_farkas(right, consumer.goal, right_certificate).verified):
+        return LinearProof([], consumer.goal, False, None, None)
+
+    needed = sum((weight for index, weight in right_certificate.multipliers if index in replaced), Fraction())
+    denominator = sum((weight for index, weight in left_certificate.multipliers if index == len(left)), Fraction())
+    if needed and denominator == 0:
+        # The producer's premises are already contradictory.
+        combined_premises = list(left)
+        combined = left_certificate
+    else:
+        combined_premises = list(left) if needed else []
+        remaining = {}
+        for index, premise in enumerate(right):
+            if index not in replaced:
+                remaining[index] = len(combined_premises)
+                combined_premises.append(premise)
+        remaining[len(right)] = len(combined_premises)
+        weights: dict[int, Fraction] = defaultdict(Fraction)
+        for index, weight in right_certificate.multipliers:
+            if index in remaining:
+                weights[remaining[index]] += weight
+        if needed:
+            for index, weight in left_certificate.multipliers:
+                if index < len(left):
+                    weights[index] += weight * needed / denominator
+        combined = FarkasCertificate(tuple(sorted((index, weight) for index, weight in weights.items() if weight)))
+
+    verdict = _kernel_check_farkas(combined_premises, consumer.goal, combined)
+    _note_and_record(combined_premises, consumer.goal, combined, verdict)
+    return LinearProof(combined_premises, consumer.goal, verdict.verified, verdict, combined)
 
 
 def _note_and_record(
@@ -455,6 +535,7 @@ install_replay_codec()
 
 __all__ = [
     "FarkasCertificate",
+    "compose_linear",
     "LinConstraint",
     "LinearProof",
     "check_farkas",

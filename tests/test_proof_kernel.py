@@ -307,3 +307,60 @@ def test_proof_kernel_service_registered_name():
     from core.service_names import ServiceNames
 
     assert ServiceNames.PROOF_KERNEL == "proof_kernel"
+
+
+def test_linear_proof_composition_checks_the_new_scope_without_repeating_search(monkeypatch):
+    from core.reasoning import linear_arithmetic
+    from core.reasoning.proof_kernel import get_theorem_ledger
+
+    producer = linear_arithmetic.prove_linear(["x < y", "y <= z"], "x < z")
+    consumer = linear_arithmetic.prove_linear(["x < z", "z <= 10"], "x < 10")
+    assert producer.verified and consumer.verified
+
+    def unexpected_search(*args):
+        raise AssertionError("composition must check the certificates directly")
+
+    monkeypatch.setattr(linear_arithmetic, "find_farkas", unexpected_search)
+    composed = linear_arithmetic.compose_linear(producer, consumer)
+    assert composed.verified
+    assert [str(premise) for premise in composed.premises] == ["x + -1*y < 0", "y + -1*z <= 0", "z <= 10"]
+    assert str(producer.goal) not in composed.verdict.used_premises
+    stored = get_theorem_ledger().export_replayable()
+    matching = [entry for entry in stored if entry["encoded"]["goal"] == consumer.goal.to_dict()]
+    assert len({entry["theorem_id"] for entry in matching}) == 2
+    assert get_theorem_ledger().replay() == {"checked": 3, "failed": [], "ok": True}
+
+
+def test_linear_composition_does_not_treat_a_changed_premise_as_a_proof():
+    from dataclasses import replace
+
+    from core.reasoning.linear_arithmetic import compose_linear, parse_constraint, prove_linear
+
+    producer = prove_linear(["x <= y"], "x <= y")
+    consumer = prove_linear(["x <= y", "y < 0"], "x < 0")
+    assert producer.verified and consumer.verified
+    wrong_scope = replace(producer, premises=parse_constraint("x <= 12"))
+    assert not compose_linear(wrong_scope, consumer).verified
+
+
+def test_linear_proof_reuse_requires_every_used_premise_and_checks_the_rebased_witness(monkeypatch):
+    from core.reasoning import linear_arithmetic
+
+    original = linear_arithmetic.find_farkas
+    goal = "left < 10"
+    first = linear_arithmetic.prove_linear(["left <= right", "right < 10", "irrelevant >= 2"], goal)
+    assert first.verified
+    attempted = []
+
+    def trace_search(constraints):
+        attempted.append(constraints)
+        return original(constraints)
+
+    monkeypatch.setattr(linear_arithmetic, "find_farkas", trace_search)
+    reused = linear_arithmetic.prove_linear(["right < 10", "left <= right"], goal)
+    assert reused.verified and not attempted
+    assert set(reused.verdict.used_premises) == {"right < 10", "left + -1*right <= 0"}
+
+    changed = linear_arithmetic.prove_linear(["right <= 10", "left <= right"], goal)
+    assert not changed.verified
+    assert len(attempted) == 1

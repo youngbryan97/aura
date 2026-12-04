@@ -29,7 +29,9 @@ from __future__ import annotations
 import hashlib
 import threading
 import time
+from copy import deepcopy
 from dataclasses import dataclass, field
+from itertools import islice
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from core.reasoning.natural_deduction import (
@@ -346,6 +348,7 @@ class TheoremLedger:
         # can be re-checked from scratch later (Lean's "re-elaborate the
         # olean" discipline — trust nothing that cannot be re-verified).
         self._replayable: dict[str, dict[str, Any]] = {}
+        self._external_proofs: dict[tuple[str, str], dict[str, None]] = {}
         self._kernel_checks = 0
         self._kernel_rejections = 0
         self._discharged = 0
@@ -440,6 +443,7 @@ class TheoremLedger:
                 "premises": [formula_to_dict(p) for p in premises],
                 "certificate": certificate.to_dict(),
                 "certificate_sha256": theorem.certificate_sha256,
+                "checked_at": theorem.checked_at,
             }
             if not deps and goal_key in self._admitted:
                 del self._admitted[goal_key]
@@ -473,22 +477,27 @@ class TheoremLedger:
                 if prior is not None:
                     deps.update(prior.admitted_deps)
             canonical = json_dumps_canonical(dict(encoded))
+            digest = hashlib.sha256(canonical).hexdigest()
             theorem = Theorem(
-                theorem_id=f"thm-{hashlib.sha256((method + '|' + goal_key).encode('utf-8')).hexdigest()[:12]}",
+                theorem_id=f"thm-{hashlib.sha256((method + '|' + goal_key + '|' + digest).encode('utf-8')).hexdigest()[:12]}",
                 goal=goal_key,
                 premises=tuple(premises),
                 used_premises=tuple(used_premises),
                 admitted_deps=tuple(sorted(deps)),
-                certificate_sha256=hashlib.sha256(canonical).hexdigest(),
+                certificate_sha256=digest,
                 certificate_nodes=0,
                 checked_at=time.time(),
             )
             self._theorems[goal_key] = theorem
             self._replayable[theorem.theorem_id] = {
                 "method": method,
-                "encoded": dict(encoded),
+                "encoded": deepcopy(dict(encoded)),
                 "certificate_sha256": theorem.certificate_sha256,
+                "checked_at": theorem.checked_at,
             }
+            scope_index = self._external_proofs.setdefault((method, goal_key), {})
+            scope_index.pop(theorem.theorem_id, None)
+            scope_index[theorem.theorem_id] = None
             if not deps and goal_key in self._admitted:
                 del self._admitted[goal_key]
                 self._discharged += 1
@@ -496,22 +505,25 @@ class TheoremLedger:
 
     # ── replay: nothing recorded is beyond re-verification ────────────
 
+    def external_proof_encodings(self, method: str, goal: str, *, limit: int = 16) -> tuple[dict[str, Any], ...]:
+        """Read previously recorded candidates for rechecking under a new scope."""
+        if type(limit) is not int or limit < 1:
+            raise ValueError("a proof lookup needs a positive limit")
+        with self._lock:
+            index = self._external_proofs.get((method, goal), {})
+            return tuple(deepcopy(self._replayable[key]["encoded"]) for key in islice(reversed(index), limit))
+
     def export_replayable(self, *, limit: int | None = None) -> list[dict[str, Any]]:
         """Structural encodings of recorded theorems, most recent first."""
         with self._lock:
             items = sorted(
                 self._replayable.items(),
-                key=lambda kv: self._theorem_checked_at(kv[0]),
+                key=lambda kv: kv[1]["checked_at"],
                 reverse=True,
             )
-        out = [dict(v, theorem_id=k) for k, v in items]
-        return out[:limit] if limit is not None else out
-
-    def _theorem_checked_at(self, theorem_id: str) -> float:
-        for t in self._theorems.values():
-            if t.theorem_id == theorem_id:
-                return t.checked_at
-        return 0.0
+            if limit is not None:
+                items = items[:limit]
+            return [dict(deepcopy(value), theorem_id=key) for key, value in items]
 
     def replay(self, *, limit: int | None = None) -> dict[str, Any]:
         """Re-check recorded certificates from their stored encodings.
