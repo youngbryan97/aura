@@ -11,6 +11,8 @@ import ctypes
 import logging
 import sys
 import threading
+from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -144,8 +146,97 @@ def darwin_phys_footprint_bytes(pid: int, *, fallback_to_resident: bool = True) 
         return 0
 
 
+class _DarwinTaskVMInfoV1(ctypes.Structure):
+    """Apple mach/task_info.h TASK_VM_INFO revision 1, including its alignment."""
+
+    _fields_ = [
+        ("virtual_size", ctypes.c_uint64),
+        ("region_count", ctypes.c_int32),
+        ("page_size", ctypes.c_int32),
+        ("resident_size", ctypes.c_uint64),
+        ("resident_size_peak", ctypes.c_uint64),
+        ("device", ctypes.c_uint64),
+        ("device_peak", ctypes.c_uint64),
+        ("internal", ctypes.c_uint64),
+        ("internal_peak", ctypes.c_uint64),
+        ("external", ctypes.c_uint64),
+        ("external_peak", ctypes.c_uint64),
+        ("reusable", ctypes.c_uint64),
+        ("reusable_peak", ctypes.c_uint64),
+        ("purgeable_volatile_pmap", ctypes.c_uint64),
+        ("purgeable_volatile_resident", ctypes.c_uint64),
+        ("purgeable_volatile_virtual", ctypes.c_uint64),
+        ("compressed", ctypes.c_uint64),
+        ("compressed_peak", ctypes.c_uint64),
+        ("compressed_lifetime", ctypes.c_uint64),
+        ("phys_footprint", ctypes.c_uint64),
+    ]
+
+
+@dataclass(frozen=True, slots=True)
+class TaskVMMemory:
+    """Current Mach VM counters in bytes. Their categories can overlap."""
+
+    internal: int
+    external: int
+    compressed: int
+    device: int
+    reusable: int
+    resident: int
+    physical_footprint: int
+
+    def difference(self, earlier: TaskVMMemory) -> dict[str, int]:
+        return {
+            name: getattr(self, name) - getattr(earlier, name)
+            for name in type(self).__dataclass_fields__
+        }
+
+
+@lru_cache(maxsize=1)
+def _darwin_task_info() -> tuple[Any, ctypes.c_uint32] | None:
+    if sys.platform != "darwin":
+        return None
+    try:
+        mach = ctypes.CDLL(None)
+        task_info = mach.task_info
+        task_info.argtypes = [
+            ctypes.c_uint32, ctypes.c_int32, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32),
+        ]
+        task_info.restype = ctypes.c_int32
+        return task_info, ctypes.c_uint32.in_dll(mach, "mach_task_self_")
+    except (AttributeError, OSError, ValueError) as exc:
+        logger.debug("Mach task VM accounting is unavailable: %s", exc)
+        return None
+
+
+def current_task_vm_memory() -> TaskVMMemory | None:
+    """Read the current process's memory classes directly from the OS."""
+    api = _darwin_task_info()
+    if api is None:
+        return None
+    task_info, self_port = api
+    info = _DarwinTaskVMInfoV1()
+    capacity = ctypes.sizeof(info) // ctypes.sizeof(ctypes.c_uint32)
+    count = ctypes.c_uint32(capacity)
+    # TASK_VM_INFO from Apple's mach/task_info.h. An older kernel may
+    # return a shorter revision, which cannot attest all requested fields.
+    try:
+        status = task_info(self_port.value, 22, ctypes.byref(info), ctypes.byref(count))
+    except (OSError, ctypes.ArgumentError) as exc:
+        logger.debug("Mach task VM accounting failed: %s", exc)
+        return None
+    if status != 0 or count.value != capacity or not info.page_size:
+        return None
+    return TaskVMMemory(
+        info.internal, info.external, info.compressed, info.device, info.reusable,
+        info.resident_size, info.phys_footprint,
+    )
+
+
 __all__ = [
     "DarwinRUsageInfoV4",
+    "TaskVMMemory",
+    "current_task_vm_memory",
     "current_darwin_footprint_bytes",
     "darwin_phys_footprint_bytes",
 ]

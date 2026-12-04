@@ -478,7 +478,7 @@ class MemoryGovernor:
         self._trend_parts.append((now, core_mb, runtime_mb))
         verdict = self._runaway.assess(now)
         if verdict.is_runaway() and not self._called_runaway:
-            await asyncio.to_thread(self._say_what_grew)
+            await asyncio.to_thread(self._say_what_grew, tuple(self._trend_parts))
         self._called_runaway = verdict.is_runaway()
         return verdict
 
@@ -516,8 +516,9 @@ class MemoryGovernor:
                 "thresholds_mb": {"prune": self.threshold_prune, "unload": self.threshold_unload, "critical": self.threshold_critical},
                 "recent_cleanup_events": list(self._cleanup_events[-10:])}
 
-    def _say_what_grew(self) -> None:
-        parts = list(self._trend_parts)
+    def _say_what_grew(self, parts: tuple[tuple[float, float, float], ...]) -> None:
+        if len(parts) < 2:
+            return
         span = parts[-1][0] - parts[0][0]
         since = parts[-1][0] - span * self._runaway.policy.confirm_fraction
         began = next(part for part in parts if part[0] >= since)

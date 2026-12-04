@@ -405,12 +405,41 @@ def test_leak_report_needs_two_dumps():
     assert infra.leak_report()["available"] is True
 
 
+def test_vm_growth_needs_two_kernel_observations_and_does_not_double_count(monkeypatch):
+    from core.runtime.process_footprint import TaskVMMemory
+
+    readings = iter([
+        TaskVMMemory(100, 150, 10, 40, 0, 250, 200),
+        TaskVMMemory(180, 120, 25, 40, 0, 300, 275),
+        None,
+    ])
+    monkeypatch.setattr(mem_mod, "current_task_vm_memory", lambda: next(readings))
+    footprints = iter([200, 275, None])
+    monkeypatch.setattr(mem_mod, "_process_footprint_bytes", lambda: next(footprints))
+    monkeypatch.setattr(mem_mod, "_process_rss_bytes", lambda: 700)
+    infra = MemoryInfra()
+    infra.register("recorded allocator", lambda _level: AllocatorDump("recorded allocator", 25))
+    first, second, unavailable = infra.dump(), infra.dump(), infra.dump()
+
+    assert second.process_rss_bytes == 700 and second.process_footprint_bytes == 275
+    assert second.to_dict()["task_vm_bytes"]["compressed"] == 25
+    diff = infra.diff(first, second)
+    assert diff.task_vm_growth_bytes["internal"] == 80
+    assert diff.task_vm_growth_bytes["external"] == -30
+    assert diff.task_vm_growth_bytes["compressed"] == 15
+    assert diff.process_growth_bytes == diff.unattributed_growth_bytes == 75
+    assert diff.growth_by_component == {"recorded allocator": 0}
+    assert infra.diff(second, unavailable).task_vm_growth_bytes is None
+
+
 def test_growth_report_requires_a_baseline_in_the_requested_window(monkeypatch):
     footprint = iter([500_000_000, 700_000_000, 900_000_000])
     monkeypatch.setattr(mem_mod, "_process_footprint_bytes", lambda: next(footprint))
     monkeypatch.setattr(mem_mod, "_process_rss_bytes", lambda: 100)
     clock = iter([30.0, 150.0, 155.0, 160.0, 161.0])
-    monkeypatch.setattr(mem_mod.time, "time", lambda: next(clock))
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(mem_mod, "time", SimpleNamespace(time=lambda: next(clock)))
     infra = MemoryInfra()
     infra.dump()
     infra.dump()

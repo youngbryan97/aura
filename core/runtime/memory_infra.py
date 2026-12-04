@@ -38,9 +38,11 @@ import os
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from typing import Any
+
+from core.runtime.process_footprint import TaskVMMemory, current_task_vm_memory
 
 logger = logging.getLogger("Aura.MemoryInfra")
 
@@ -106,6 +108,7 @@ class GlobalDump:
     process_rss_bytes: int
     edges: tuple[OwnershipEdge, ...] = ()
     process_footprint_bytes: int | None = None
+    task_vm: TaskVMMemory | None = None
 
     @property
     def process_accounted_bytes(self) -> int:
@@ -131,6 +134,7 @@ class GlobalDump:
             "process_rss_mb": round(self.process_rss_bytes / 1e6, 2),
             "process_footprint_mb": (round(self.process_footprint_bytes / 1e6, 2)
                                      if self.process_footprint_bytes is not None else None),
+            "task_vm_bytes": asdict(self.task_vm) if self.task_vm is not None else None,
             "attributed_mb": round(attributed / 1e6, 2),
             "unattributed_mb": round(self.unattributed_bytes / 1e6, 2),
             "attributed_fraction": (
@@ -163,6 +167,7 @@ class DumpDiff:
     process_basis: str = "resident_set"
     unavailable_components: tuple[str, ...] = ()
     included_components: tuple[str, ...] = ()
+    task_vm_growth_bytes: dict[str, int] | None = None
 
     @property
     def elapsed_s(self) -> float:
@@ -182,6 +187,7 @@ class DumpDiff:
             "elapsed_s": round(self.elapsed_s, 1),
             "process_growth_mb": round(self.process_growth_bytes / 1e6, 2),
             "process_basis": self.process_basis,
+            "task_vm_growth_bytes": self.task_vm_growth_bytes,
             "unavailable_components": list(self.unavailable_components),
             "included_components": list(self.included_components),
             "rate_mb_per_hour": round(self.rate_mb_per_hour, 2),
@@ -207,10 +213,18 @@ class DumpDiff:
         if self.unavailable_components:
             details += f"; {len(self.unavailable_components)} component readings could not be compared"
         if self.process_growth_bytes == 0 and not top and not self.unavailable_components:
-            return f"no growth observed over {window}"
-        return (f"process change {self.process_growth_bytes / 1e6:+.0f}MB over {window} "
-                f"({self.rate_mb_per_hour:+.0f}MB/h): {details}; "
-                f"growth outside the comparable components {self.unattributed_growth_bytes / 1e6:+.0f}MB")
+            report = f"no growth observed over {window}"
+        else:
+            report = (f"process change {self.process_growth_bytes / 1e6:+.0f}MB over {window} "
+                      f"({self.rate_mb_per_hour:+.0f}MB/h): {details}. "
+                      f"Estimated growth outside the comparable components {self.unattributed_growth_bytes / 1e6:+.0f}MB")
+        if self.task_vm_growth_bytes is None:
+            return report
+        changed = ", ".join(
+            f"{name} {delta / 1e6:+.1f}MB" for name, delta in self.task_vm_growth_bytes.items() if delta
+        )
+        return f"{report}. OS VM counters report {changed or 'no change'}."
+
 
 
 class MemoryInfra:
@@ -284,6 +298,7 @@ class MemoryInfra:
             edges=(*edges, *(OwnershipEdge(dump.included_in, name)
                              for name, dump in dumps.items() if dump.included_in and dump.included_in != name)),
             process_footprint_bytes=_process_footprint_bytes(),
+            task_vm=current_task_vm_memory(),
         )
         with self._lock:
             self._history.append(global_dump)
@@ -316,6 +331,8 @@ class MemoryInfra:
             process_basis="physical_footprint" if use_footprint else "resident_set",
             unavailable_components=tuple(sorted((earlier.dumps.keys() ^ later.dumps.keys()) | changed)),
             included_components=included,
+            task_vm_growth_bytes=(later.task_vm.difference(earlier.task_vm)
+                                  if earlier.task_vm is not None and later.task_vm is not None else None),
         )
 
     def diff_since(self, seconds: float) -> DumpDiff | None:
