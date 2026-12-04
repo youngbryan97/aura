@@ -11,12 +11,21 @@ as indices; nothing here knows what the parts are. The fit is to the chance of t
 the scale her own outcomes showed, so a large difference between two judgements of a thing already lost counts for
 little. How wide the layer is, and how long it is fitted, are chosen by how well it foretells what it was not fitted
 on: things from separate occasions are held back, and the narrowest layer that foretells them best is kept.
+
+The fit runs in a process of its own. LIVE 4 December 2026, 15:08, between games: fitted on a thread of her runtime it
+held a core for minutes, and her event loop waited 12.4 seconds on 3% of a core while it did ("Ran meanwhile:
+Aura_Cognition_5 92% of a core at a_quick_judgement_from_slow_ones.py:61 _dense").
 """
 from __future__ import annotations
 
+import io
+import logging
+import sys
 from dataclasses import dataclass
 
 import numpy as np
+
+logger = logging.getLogger(__name__)
 
 __all__ = ["LearnedJudgement", "learned_from_slow_ones"]
 
@@ -116,7 +125,92 @@ def learned_from_slow_ones(parts: np.ndarray, glance: np.ndarray, slow: np.ndarr
     with -1), ``glance`` and ``slow`` its two judgements in one unit, ``occasions`` which occasion it came from, and
     ``scale`` the judgement that reads as about three chances in four; ``widths`` are the layer's widths tried,
     narrowest first. None where too few occasions to hold any back, or where no layer foretells what it was not fitted
-    on better than the glance alone."""
+    on better than the glance alone.
+
+    Fitted in a child process, which this waits on without holding the interpreter. Where no child can be had, it is
+    fitted here, and that is recorded."""
+    # Indices travel as int32, half the bytes this thread packs: a part's index is below ``inputs``.
+    asked = _packed(parts=np.asarray(parts, dtype=np.int32), glance=np.asarray(glance, dtype=np.float64),
+                    slow=np.asarray(slow, dtype=np.float64), occasions=np.asarray(occasions),
+                    inputs=np.array(int(inputs)), scale=np.array(float(scale)), seed=np.array(int(seed)),
+                    widths=np.array([int(w) for w in widths], dtype=np.int64))
+    answer = _in_a_process_of_its_own(asked)
+    if answer is None:
+        return _learned_here(parts, glance, slow, occasions, inputs=inputs, scale=scale, seed=seed, widths=widths)
+    found = _unpacked(answer)
+    if not bool(found["learned"]):
+        return None
+    return LearnedJudgement(first=found["first"], first_bias=found["first_bias"], out=found["out"],
+                            out_bias=float(found["out_bias"]), held_out_before=float(found["held_out_before"]),
+                            held_out_after=float(found["held_out_after"]))
+
+
+def _packed(**arrays: np.ndarray) -> bytes:
+    buffer = io.BytesIO()
+    np.savez(buffer, **arrays)
+    return buffer.getvalue()
+
+
+def _unpacked(data: bytes) -> dict[str, np.ndarray]:
+    with np.load(io.BytesIO(data), allow_pickle=False) as found:
+        return {name: found[name] for name in found.files}
+
+
+def _in_a_process_of_its_own(asked: bytes) -> bytes | None:
+    """The child's answer to ``asked``, or None, recorded, when no child could be had or it gave none."""
+    import os  # noqa: PLC0415
+    import subprocess  # noqa: PLC0415
+
+    from core.governance_context import GovernanceViolation  # noqa: PLC0415
+    from core.runtime.errors import record_degradation  # noqa: PLC0415
+    from core.runtime.subprocess_gateway import get_subprocess_gateway  # noqa: PLC0415
+
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    environment = dict(os.environ)
+    environment["PYTHONPATH"] = root + os.pathsep + environment.get("PYTHONPATH", "")
+    # One thread of numerics, as core/agency/working_out_what_matters.py gives its child: the fit took one core here.
+    for threads in ("OMP_NUM_THREADS", "VECLIB_MAXIMUM_THREADS", "OPENBLAS_NUM_THREADS"):
+        environment[threads] = "1"
+    try:
+        child = get_subprocess_gateway().spawn(
+            [sys.executable, "-m", "core.cognition.a_quick_judgement_from_slow_ones"],
+            cwd=root,
+            env=environment,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=False,
+            start_new_session=False,
+            read_only=True,
+            source="cognition.a_quick_judgement_from_slow_ones",
+            accelerator_capability="none",
+            preexec_fn=lambda: os.nice(10),
+        )
+    except (OSError, ValueError, GovernanceViolation) as why:
+        record_degradation("cognition.a_quick_judgement_from_slow_ones", why, severity="warning",
+                           action="fitted on a thread of her runtime: no process of its own could be had")
+        return None
+    try:
+        said, complaint = child.communicate(asked)
+    except (OSError, ValueError) as why:
+        child.kill()
+        child.wait()
+        record_degradation("cognition.a_quick_judgement_from_slow_ones", why, severity="warning",
+                           action="fitted on a thread of her runtime: its process stopped answering")
+        return None
+    if child.returncode != 0 or not said:
+        tail = (complaint or b"").decode("utf-8", "replace")[-600:]
+        record_degradation("cognition.a_quick_judgement_from_slow_ones",
+                           RuntimeError(f"exit {child.returncode}: {tail}"), severity="warning",
+                           action="fitted on a thread of her runtime: its process gave no answer")
+        return None
+    return said
+
+
+def _learned_here(parts: np.ndarray, glance: np.ndarray, slow: np.ndarray, occasions: np.ndarray, *,
+                  inputs: int, scale: float, seed: int = 0,
+                  widths: tuple[int, ...] = WIDTHS) -> LearnedJudgement | None:
+    """``learned_from_slow_ones``, fitted in this process."""
     occasions = np.asarray(occasions)
     distinct = np.unique(occasions)
     if len(distinct) < 2 or len(parts) < 2:
@@ -143,3 +237,24 @@ def learned_from_slow_ones(parts: np.ndarray, glance: np.ndarray, slow: np.ndarr
     # Kept in the judgement's units: the first layer and its bias scaled up, so the layer's output needs no scaling.
     return LearnedJudgement(first=w[0] * UNIT, first_bias=w[1] * UNIT, out=w[2].copy(), out_bias=float(w[3][0] * UNIT),
                             held_out_before=before, held_out_after=float(best[0]))
+
+
+def _answer_one() -> int:
+    """The child: what was asked on stdin, fitted, and the answer on stdout."""
+    asked = _unpacked(sys.stdin.buffer.read())
+    learned = _learned_here(asked["parts"].astype(np.int64), asked["glance"], asked["slow"], asked["occasions"],
+                            inputs=int(asked["inputs"]), scale=float(asked["scale"]), seed=int(asked["seed"]),
+                            widths=tuple(int(w) for w in asked["widths"]))
+    if learned is None:
+        sys.stdout.buffer.write(_packed(learned=np.array(False)))
+    else:
+        sys.stdout.buffer.write(_packed(
+            learned=np.array(True), first=learned.first, first_bias=learned.first_bias, out=learned.out,
+            out_bias=np.array(learned.out_bias), held_out_before=np.array(learned.held_out_before),
+            held_out_after=np.array(learned.held_out_after)))
+    sys.stdout.buffer.flush()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_answer_one())

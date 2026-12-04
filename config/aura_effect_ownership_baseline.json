@@ -16073,6 +16073,14 @@
       "scope": "<module>.Shell.run"
     },
     {
+      "callee": "core.runtime.subprocess_gateway.get_subprocess_gateway().spawn",
+      "canonical_owner": false,
+      "category": "subprocess_gateway",
+      "count": 1,
+      "path": "core/cognition/a_quick_judgement_from_slow_ones.py",
+      "scope": "<module>._in_a_process_of_its_own"
+    },
+    {
       "callee": "core.runtime.subprocess_gateway.get_subprocess_gateway().run_async",
       "canonical_owner": false,
       "category": "subprocess_gateway",
@@ -17786,6 +17794,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "a52f9d22775534c2739905676f71359b453cf34f25c6d6073d6331226ff1b1c9",
+  "inventory_sha256": "377b81f47d348454a4b47d746595cb4e8903d48cccf46fc47de134409cd45e10",
   "schema_version": 1
 }
