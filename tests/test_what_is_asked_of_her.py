@@ -29,7 +29,7 @@ from core.understanding.requests_of_her import (
     Request,
     RequestsOfHer,
 )
-from core.understanding.taking_up import settle
+from core.understanding.taking_up import left_since, settle
 from core.understanding.what_is_asked import WhatIsAsked, decide
 from core.understanding.what_she_says_she_does import (
     reply_transcript,
@@ -441,6 +441,66 @@ def test_a_turn_that_likeliest_asks_for_nothing_takes_up_no_work(tmp_path):
     assert settled.request is None and settled.what == "nothing" and not settled.asked.acts
 
 
+def _three_works(tmp_path):
+    """A hedgehog game and a films app asked for in the conversation, the hedgehog tried minutes ago and the films app a day
+    before; and a little virtual computer of her own."""
+    from core.understanding.requests_of_her import HERSELF
+
+    ledger = RequestsOfHer(tmp_path / "r.json")
+    hedgehog = ledger.asked("I'd love a game where a hedgehog rolls downhill.", effect="program", conversation="c")
+    films = ledger.asked("Make me an app for a list of films.", effect="program", conversation="c")
+    computer = ledger.asked("A little computer whose every step can be watched.", effect="program", conversation=HERSELF)
+    for request in (hedgehog, films, computer):
+        request.made["page"], request.stands = f"/x/{request.id}/index.html", PARTLY
+    computer.stands, computer.project_name = MET, "Little Virtual Computer"
+    films.opened_at = films.changed_at = hedgehog.changed_at - 86400.0
+    return ledger, hedgehog, films, computer
+
+
+def test_a_turn_about_work_is_about_the_work_it_names_or_the_one_the_conversation_was_last_on(tmp_path):
+    """LIVE 4 December 2026: a turn read as going on, while the conversation was on a hedgehog game tried twice in the ten
+    minutes before, began again a films app asked for on 29 November; then "Can you look at the Little Virtual Computer
+    and read the code", a program of her own, was taken as more for the films app as well."""
+    ledger, hedgehog, films, computer = _three_works(tmp_path)
+    going_on = Asked(said="Yes, please, go on.", effect="resume", decision="act", by_effect=_p(resume=0.9, talk=0.1))
+    assert settle(going_on, ledger, conversation="c").request is hedgehog, "the work last touched, not the work last asked for"
+    looked_at = Asked(said="Yes, please. Can you look at the Little Virtual Computer and read the code?", effect="resume",
+                      decision="act", by_effect=_p(resume=0.9, talk=0.1))
+    settled = settle(looked_at, ledger, conversation="c", about=[computer])
+    assert settled.request is computer, "a turn that names a work of hers is about that work, and no other"
+    changed = Asked(said="Make its buttons bigger.", effect="program_changed", decision="act", by_effect=_p(program_changed=0.9, talk=0.1))
+    assert settle(changed, ledger, conversation="c", about=[films]).request is films
+    assert settle(changed, ledger, conversation="c").request is hedgehog
+
+
+def test_a_turn_that_names_no_work_does_not_go_on_with_work_the_conversation_has_left(tmp_path):
+    ledger, hedgehog, films, _computer = _three_works(tmp_path)
+    going_on = Asked(said="continue", effect="resume", decision="act", by_effect=_p(resume=0.8, talk=0.2))
+    settled = settle(going_on, ledger, conversation="c", left=frozenset({hedgehog.id, films.id}))
+    assert settled.request is None and not settled.asked.acts, "left for something else, no work is what goes on"
+    assert settle(going_on, ledger, conversation="c", left=frozenset({hedgehog.id})).request is films
+
+
+def test_work_is_left_where_the_turn_is_nearer_what_was_talked_of_since(tmp_path, monkeypatch):
+    from core.cognition import what_a_sentence_asks
+
+    ledger, hedgehog, films, _computer = _three_works(tmp_path)
+    since, talk = films.changed_at + 60.0, ["Should I post as myself?", "I would say who I am."]
+    nearest: dict[str, float] = {}
+
+    def nearness_to(texts, choices):
+        return np.array([[nearest.get(name, 0.5) for name in choices] for _ in texts])
+
+    monkeypatch.setattr(what_a_sentence_asks, "nearness_to", nearness_to)
+    nearest.update({"": 0.8, films.id: 0.3})
+    assert left_since("You can post, and you have credentials.", since, talk, [hedgehog, films]) == {films.id}, \
+        "the hedgehog was touched since, and the films app is further from the turn than what was talked of"
+    nearest.update({"": 0.3, films.id: 0.8})
+    assert left_since("Keep going on the films app.", since, talk, [hedgehog, films]) == frozenset()
+    monkeypatch.setattr(what_a_sentence_asks, "nearness_to", lambda texts, choices: None)
+    assert left_since("continue", since, talk, [hedgehog, films]) == frozenset(), "nothing is left where it cannot be weighed"
+
+
 def test_more_of_the_same_request_is_the_same_request(tmp_path):
     ledger = RequestsOfHer(tmp_path / "r.json")
     request = ledger.asked("Find me openings.", effect="found", conversation="c")
@@ -545,7 +605,7 @@ def test_taking_up_opens_begins_and_records_the_call(tmp_path, monkeypatch):
     async def before(session, said):
         return []
 
-    monkeypatch.setattr(chat, "_the_words_before", before)
+    monkeypatch.setattr(chat, "_the_exchange_before", before)
     begun: list[Request] = []
     monkeypatch.setattr(carrying_out, "begin", lambda request, **kw: begun.append(request) or True)
     said = "Could you build me Lanternfall?"
@@ -789,7 +849,7 @@ def _turns(tmp_path, monkeypatch):
 
     from core.conversation import said_unasked
 
-    monkeypatch.setattr(chat, "_the_words_before", before)
+    monkeypatch.setattr(chat, "_the_exchange_before", before)
     monkeypatch.setattr(chat, "_her_words", words)
     monkeypatch.setattr(chat, "_shown", lambda message, request: sent.append(message))
     monkeypatch.setattr(said_unasked, "she_said_unasked", unasked)

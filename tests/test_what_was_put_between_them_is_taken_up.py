@@ -37,8 +37,9 @@ class _Between:
         async def before(_session, _said):
             return list(self.turns)
 
-        async def words(_session, _said):
-            return [turn.said for turn in self.turns if turn.role == "user"][-1:]
+        async def exchange(_session, _said):
+            said = [turn.said for turn in self.turns if turn.role == "user"][-1:]
+            return {"user": said[0]} if said else None
 
         async def nobody():
             return None
@@ -46,7 +47,7 @@ class _Between:
         monkeypatch.setattr(chat, "get_requests_of_her", lambda: self.ledger)
         monkeypatch.setattr(chat, "_recorded", lambda _said, returned, **_how: self.recorded.append(returned))
         monkeypatch.setattr(chat, "_the_turns_before", before)
-        monkeypatch.setattr(chat, "_the_words_before", words)
+        monkeypatch.setattr(chat, "_the_exchange_before", exchange)
         monkeypatch.setattr(chat, "nobody_waiting", nobody)
         monkeypatch.setattr(chat_what_is_asked, "her_client", lambda: None)
         monkeypatch.setattr(carrying_out, "begin", lambda request, **_how: self.begun.append(request) or True)

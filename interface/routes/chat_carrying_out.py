@@ -47,12 +47,54 @@ def _recorded(said: str, returned: dict[str, Any], *, ok: bool = True, request: 
     record_turn_grounding(text)
 
 
-async def _the_words_before(session_id: str, said: str) -> list[str]:
+async def _the_exchange_before(session_id: str, said: str) -> dict[str, Any] | None:
     from interface.routes import chat_memory_state
 
     recent = await chat_memory_state._recent_completed_conversation_exchanges(
         current_user_message=said, session_id=session_id, limit=1, allow_cross_session=False)
-    return [str(exchange.get("user") or "") for exchange in recent]
+    return recent[-1] if recent else None
+
+
+def _when(stamp: object) -> float:
+    """Seconds since the epoch of a time kept as a number or in ISO form; nought where it is neither."""
+    from datetime import datetime
+
+    try:
+        return float(stamp)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        pass
+    try:
+        return datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0.0
+
+
+async def _what_it_is_about(said: str, session_id: str, exchange: dict[str, Any] | None) -> tuple[list[Request], frozenset[str]]:
+    """The work this turn is about by her records, and the conversation's work it has left for something else since.
+
+    What the turn names comes first (``owner_work_awareness``, read before the turn is taken up); where it names none,
+    what the exchange just before it was about. Where that exchange was about no work, the work touched last before it is
+    left where this turn is nearer in meaning to that exchange than to it (core/understanding/taking_up.py, left_since)."""
+    from core.conversation.turn_evidence_custody import turn_work_subjects
+    from core.understanding.taking_up import left_since
+
+    ledger = get_requests_of_her()
+    about = [request for subject in turn_work_subjects() if (request := ledger.get(subject)) is not None]
+    subject = str((exchange or {}).get("work_subject_id") or "")
+    if not about and subject and (request := ledger.get(subject)) is not None:
+        about = [request]
+    if about or not exchange or subject:
+        return about, frozenset()
+    words = [str(exchange.get("user") or ""), str(exchange.get("aura") or "")]
+    held = [request for request in ledger.of(session_id) if not request.legacy_model_offer]
+    return about, await asyncio.to_thread(left_since, said, _when(exchange.get("timestamp")), words, held)
+
+
+def _is_about(request: Request) -> None:
+    """Keep with this exchange the work it was taken up as, so that a turn that follows on from it is about that work."""
+    from core.conversation.turn_evidence_custody import record_turn_work_subjects
+
+    record_turn_work_subjects((request.id,))
 
 
 async def _the_turns_before(session_id: str, said: str) -> list[Turn]:
@@ -146,9 +188,11 @@ async def _take_up(
 
                 record_turn_work_status(request.id, said, work.named[0].runtime_summary())
             return True
-    before = await _the_words_before(session_id, said)
+    exchange = await _the_exchange_before(session_id, said)
+    before = [str(exchange.get("user") or "")] if exchange else []
+    about, left = await _what_it_is_about(said, session_id, exchange)
     ledger.gave(session_id, said, attachments)
-    settled = settle(asked, ledger, conversation=session_id, before=before, hers_stopped_at=_hers_stopped_at())
+    settled = settle(asked, ledger, conversation=session_id, before=before, hers_stopped_at=_hers_stopped_at(), about=about, left=left)
     asked = settled.asked
     hold(asked)
     _offers_wait(ledger.of(session_id), taken=settled.request)
@@ -165,6 +209,7 @@ async def _take_up(
         _means(request, meant, his=his)
         ask = request.ask(f"Should I go ahead with that: {_short(request.what)}?", about="wanted")
         hold(dataclasses.replace(asked, request_id=request.id))
+        _is_about(request)
         await ledger.keep()
         if on_admitted is not None:
             on_admitted(request.id)
@@ -177,6 +222,7 @@ async def _take_up(
         return False
     if settled.what == "how_it_stands" and settled.request is not None:
         hold(dataclasses.replace(asked, request_id=settled.request.id))
+        _is_about(settled.request)
         _recorded(said, {"how_it_stands": settled.request.account(), **_as_it_goes(settled.request)}, request=settled.request)
         return True
     if asked.effect not in carrying_out.carriers() or (by_the_turn and meant is None):
@@ -194,6 +240,7 @@ async def _take_up(
         if asked.effect == "program_changed":
             request.effect = "program_changed"
     hold(dataclasses.replace(asked, request_id=request.id))
+    _is_about(request)
     await ledger.keep()
     if carrying_out.is_under_way(request):
         work = get_workbench().get(request.id)

@@ -9181,6 +9181,20 @@ needs her 27B free (her app down, or her app's own influence trials).
     own is in front of her at the next start. Left: seen live across a restart, and her thinking between turns.
   - 25 November, 07:21, live: closed in the middle of mending an app somebody had asked for, she took it up again a minute
     after she was up, unasked, and went on with the mend.
+  - 4 December, 15:24, live at 11:57 and 11:59 that day, Bryan: "it all gets mixed up and requests get mixed up". A turn
+    read as going on, while the conversation was on a hedgehog game tried twice in the ten minutes before, began again a
+    films app asked for on 29 November. Two minutes later "Can you look at the Little Virtual Computer and read the code",
+    a program of her own, was kept as more for the films app as well, which already held a word about posting, a
+    "continue" and a "See" that were never its own. The turn's reading of what kind of thing was asked was taken against
+    the request last asked for in the conversation, whatever the turn named. Now a turn about work is about the work it
+    names by its recorded name, or the work the exchange before it was about, of the conversation or her own; and where
+    it names none, the work last touched, never work the conversation has since left for something else, which is where
+    her encoder reads the turn as nearer what was talked of since than the work. Every turn taken up as work is kept
+    with its exchange as that exchange's subject, so a turn that follows on from it is about it
+    (`tests/test_what_is_asked_of_her.py`). Open: the turn about the Little Virtual Computer was read as going on (0.47)
+    by its "Yes, please", and a turn that asks to be told of a work and not to change it is not yet read apart from one
+    that asks to change it; her reply at 11:58 said she read its code and did not, and described two example programs
+    and a fault in its jump that it does not have.
 - [ ] F19 She acts without being prompted, and F20 she decides for herself and gets better at deciding and wanting.
     Added 24 November, Bryan. Measured 24 November, 11:15 to 18:05: 205 of about 220 choices she made by herself were one
     string, "Acting on curiosity: explore_knowledge", which nothing carried out. Her own time (`core/agency/her_own_time.py`)

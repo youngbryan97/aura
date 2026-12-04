@@ -76,7 +76,7 @@ def test_a_work_is_gone_on_with_and_nothing_is_added_to_what_was_asked(monkeypat
     from interface.routes import chat_carrying_out
 
     class _Request:
-        id, said, effect, added = "r1", "a supper planner", "program", ["more"]
+        id, said, effect, added, removed_at = "r1", "a supper planner", "program", ["more"], 0.0
 
     class _Ledger:
         def get(self, work_id):
