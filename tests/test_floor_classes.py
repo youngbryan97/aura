@@ -224,3 +224,19 @@ def test_an_unaffordable_range_split_retains_the_entire_unresolved_domain():
     program = OpenFloorProgram.from_expression(BELOW(V("x"), N(50)), ("x",))
     [cell] = classify_floor_program(program, {"x": range(10**50)}, max_cells=1).classes
     assert cell.status == "cells" and cell.size == 10**50
+
+
+def test_coupled_ranges_can_refute_equality_by_congruence():
+    from core.cognition.the_floor_she_stands_on import LEFTOVER, MINUS
+
+    x, y = V("x"), V("y")
+    equal = OpenFloorProgram.from_expression(SAME(x, y), ("x", "y"))
+    residue = OpenFloorProgram.from_expression(LEFTOVER(MINUS(x, y), N(4)), ("x", "y"))
+    domains = {"x": range(-10**20, 10**20, 4), "y": range(-10**20 + 1, 10**20, 4)}
+    count = (10**20 // 2)**2
+    assert classify_floor_program(equal, domains, max_cells=1, fuel=200).counts == ((0, count),)
+    assert classify_floor_program(residue, domains, max_cells=1, fuel=200).counts == ((3, count),)
+
+    overlapping = {**domains, "y": range(-10**20, 10**20, 4)}
+    result = classify_floor_program(equal, overlapping, max_cells=1, fuel=200)
+    assert not result.complete and not result.counts

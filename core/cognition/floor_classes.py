@@ -12,6 +12,7 @@ import math
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from functools import reduce
 from typing import Literal
 
 from core.cognition.the_floor_she_stands_on import (
@@ -128,9 +129,16 @@ class _AffineBoundary(_UnknownAbstraction):
 
 
 @dataclass(frozen=True, slots=True)
+class _IntegerBounds:
+    low: int
+    high: int
+    stride: int
+
+
+@dataclass(frozen=True, slots=True)
 class _AffineFloor:
     meter: _Meter
-    bounds: dict[int, tuple[int, int]] | None
+    bounds: dict[int, _IntegerBounds] | None
 
     def form(self, value: object) -> _Affine:
         if type(value) is int:
@@ -147,11 +155,22 @@ class _AffineFloor:
         self.meter.step(len(form.coefficients))
         low = high = form.offset
         for index, coefficient in form.coefficients:
-            first, second = self.bounds[index]
-            ends = first * coefficient, second * coefficient
+            axis = self.bounds[index]
+            ends = axis.low * coefficient, axis.high * coefficient
             low += min(ends)
             high += max(ends)
         return low, high
+
+    def congruence(self, form: _Affine) -> tuple[int, int]:
+        """An exact restriction on the affine form's residues."""
+        self.meter.step(len(form.coefficients))
+        origin, stride = form.offset, 0
+        for index, coefficient in form.coefficients:
+            axis = self.bounds[index] if self.bounds is not None else None
+            if axis is not None:
+                origin += coefficient * axis.low
+            stride = math.gcd(stride, coefficient * (axis.stride if axis is not None else 1))
+        return origin, stride
 
     def truth(self, value: object) -> bool:
         form = self.form(value)
@@ -162,6 +181,9 @@ class _AffineFloor:
                 return False
             if low > 0 or high < 0:
                 return True
+        origin, stride = self.congruence(form)
+        if stride and origin % stride:
+            return True
         self.crossing(form, equality=True)
         raise _UnknownAbstraction
 
@@ -182,6 +204,13 @@ class _AffineFloor:
         if type(left) is int and type(right) is int:
             return ARITHMETIC[head](left, right)
         a, b = self.form(left), self.form(right)
+        if head == "left over" and not b.coefficients:
+            if b.offset == 0:
+                raise Stuck("nothing is left over from nothing")
+            origin, stride = self.congruence(a)
+            if stride % b.offset == 0:
+                return self.meter.check_value(origin % b.offset)
+            raise _UnknownAbstraction
         if head == "times":
             if a.coefficients and b.coefficients:
                 raise _UnknownAbstraction
@@ -209,9 +238,9 @@ class _AffineFloor:
                             return int(high < 0)
                     elif low == high == 0 or low > 0 or high < 0:
                         return int(low == high == 0)
-                if head == "same as" and len(value.coefficients) == 1:
-                    (_, coefficient), = value.coefficients
-                    if value.offset % coefficient:
+                if head == "same as":
+                    origin, stride = self.congruence(value)
+                    if stride and origin % stride:
                         return 0
                 self.crossing(value, equality=head == "same as")
                 raise _UnknownAbstraction
@@ -257,11 +286,14 @@ def _prove_large_class(read: _FloorRead, cell: Domain, meter: _Meter) -> int | N
             values[index] = next(iter(group))
         elif isinstance(group, range):
             meter.step(2)
-            bounds[index] = (meter.check_value(group.start), meter.check_value(group[-1]))
+            bounds[index] = _IntegerBounds(meter.check_value(group.start), meter.check_value(group[-1]), group.step)
             values[index] = _Affine(0, ((index, 1),))
         else:
-            meter.step(2 * size)
-            bounds[index] = (meter.check_value(min(group)), meter.check_value(max(group)))
+            meter.step(3 * size)
+            low = meter.check_value(min(group))
+            high = meter.check_value(max(group))
+            stride = reduce(math.gcd, (value - low for value in group), 0)
+            bounds[index] = _IntegerBounds(low, high, stride)
             values[index] = _Affine(0, ((index, 1),))
     meter.algebra = _AffineFloor(meter, bounds)
     try:
