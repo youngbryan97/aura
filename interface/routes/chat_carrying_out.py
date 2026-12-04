@@ -144,7 +144,7 @@ async def _take_up(
             if request is not None:
                 from core.conversation.turn_evidence_custody import record_turn_work_status
 
-                record_turn_work_status(request.id, said)
+                record_turn_work_status(request.id, said, work.named[0].runtime_summary())
             return True
     before = await _the_words_before(session_id, said)
     ledger.gave(session_id, said, attachments)

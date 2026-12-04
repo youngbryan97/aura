@@ -51,6 +51,23 @@ class WorkObservation:
     phase: str
     current_step: str
 
+    def runtime_summary(self) -> str:
+        """Describe the recorded project when the runtime has to report its read."""
+        evidence = self.evidence(details=True)
+        lines = [evidence["name"]]
+        if evidence["recorded_design_description"]:
+            lines.append(f"Recorded design — {evidence['recorded_design_description']}")
+        if evidence["recorded_objective"]:
+            lines.append(f"Recorded objective — {evidence['recorded_objective']}")
+        passed, failed, unknown = (
+            evidence["checks_passed"], evidence["checks_failed"], evidence["checks_unknown"],
+        )
+        if passed + failed + unknown:
+            lines.append(f"Recorded checks — {passed} passed, {failed} failed, {unknown} unresolved.")
+        if self.current_step:
+            lines.append(f"Current step — {self.current_step}")
+        return "\n".join(lines)
+
     def evidence(self, *, details: bool) -> dict[str, Any]:
         request = self.request
         evidence = {

@@ -138,9 +138,11 @@ def what_the_runtime_held(message: str, *, session_id: Any = None) -> str:
     asked, her live readings or a record of what she did, and what this
     turn's tools returned. Each is a reading; none is written as her reply.
     """
+    from core.conversation.turn_evidence_custody import turn_work_status_summary
+
     from . import chat as _chat
 
-    held = _chat._known_answer_for_this_turn()
+    held = _chat._known_answer_for_this_turn() or turn_work_status_summary(message)
     if not held and _chat._is_simple_affect_check_request(message):
         held = _chat._build_grounded_self_condition_reply(message, session_id=session_id)
     if not held:

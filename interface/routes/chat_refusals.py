@@ -329,8 +329,8 @@ async def _refuse_an_empty_canonical_reply(
             # Same reading as the other refusal sites. "The runtime logs
             # carry the detail" is the sharpest form of the defect: it tells the
             # person their answer exists somewhere she declined to look.
-            evidenced_reply = _chat_conversation_repair._self_health_answer_or_empty(
-                _semantic_user_message
+            evidenced_reply = _chat_no_reply.what_the_runtime_held(
+                _semantic_user_message, session_id=_chat_session_id,
             )
             exchange_id, pending_exchange_id = pending_exchange_id, None
             return await _chat_no_reply.no_reply_response(

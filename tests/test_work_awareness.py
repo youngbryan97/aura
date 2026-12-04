@@ -49,6 +49,7 @@ async def test_named_status_reads_her_project_without_resuming_any_work(catalogu
     from core.brain import reasoning_amplifier_v2 as amplifier
     from core.brain.observable_registry import _matches_corpus
     from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from interface.routes import chat_no_reply
 
     _, _, own, _ = catalogue
     message = "What was Little Virtual Computer built to do, and how many of its checks are passing?"
@@ -56,6 +57,9 @@ async def test_named_status_reads_her_project_without_resuming_any_work(catalogu
     monkeypatch.setattr(chat_carrying_out, "hold", lambda *_: None)
     monkeypatch.setattr(chat_carrying_out, "_recorded", lambda said, payload, **kwargs: recorded.append(payload))
     monkeypatch.setattr(amplifier, "classify_task_type", lambda _text: pytest.fail("search reopened a settled Work read"))
+    monkeypatch.setattr(chat, "_known_answer_for_this_turn", lambda: "")
+    monkeypatch.setattr(chat, "_what_the_tools_found", lambda: "")
+    monkeypatch.setattr(chat._chat_conversation_repair, "_self_health_answer_or_empty", lambda _text: "")
     with (
         bind_shared_past_scope(SharedPastScope(SESSION, "local-owner", "owner")),
         bind_turn_evidence_custody(session_id=SESSION, turn_id="observed-work-status"),
@@ -68,8 +72,13 @@ async def test_named_status_reads_her_project_without_resuming_any_work(catalogu
         )
         assert not _matches_corpus(message)
         assert amplifier.is_amplifiable(message) is None
+        held = chat_no_reply.what_the_runtime_held(message)
+        assert "Recorded design — An offline simulator with a step debugger." in held
+        assert "Recorded checks — 1 passed, 1 failed, 0 unresolved." in held
+        assert chat_no_reply.what_the_runtime_held("How many checks does Watchlist pass?") == ""
         assert _matches_corpus("How does a physical computer interpret an instruction?")
     assert _matches_corpus(message)
+    assert chat_no_reply.what_the_runtime_held(message) == ""
     assert recorded[0]["named_work"][0]["id"] == own.id
     assert own.stands == PARTLY
 
