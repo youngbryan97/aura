@@ -572,6 +572,7 @@ def _fail_closed_on_an_unproven_output_contract(
     lane_status: Any,
     semantic_message: str,
     session_id: str,
+    is_benchmark: bool = False,
 ) -> Any:
     """Refuse the turn when the requested-output contract went unproven.
 
@@ -627,6 +628,28 @@ def _fail_closed_on_an_unproven_output_contract(
                 conversation_lane=lane_status,
                 live_turn_contract=failed_contract,
                 status_code=503,
+            )
+        if not str(_final_reply or "").strip():
+            status = "no_reply_after_terminal_checks"
+            _live_turn_trace.update(
+                cognitive_engine_reply_accepted=False,
+                cognitive_engine_reply_failed=True,
+                response_path=status,
+            )
+            failed_contract = _live_turn_contract(
+                lane_status=lane_status,
+                response_confidence="failed_closed",
+                status=status,
+                reply_source=status,
+            )
+            return _chat_no_reply.no_reply_payload(
+                why="No reply remained after checking the draft against the turn record.",
+                held=_chat_no_reply.what_the_runtime_held(semantic_message, session_id=session_id),
+                status=status,
+                reason=status,
+                conversation_lane=lane_status,
+                live_turn_contract=failed_contract,
+                status_code=503 if is_benchmark else 200,
             )
         return _SEAM_FELL_THROUGH
 

@@ -304,26 +304,30 @@ def test_a_reply_is_read_once_in_a_turn_while_its_record_stands(monkeypatch):
     assert [claim.sentence for claim in first] == [SENT]
 
 
-def test_the_text_about_to_be_delivered_goes_through_her_stabilizer_only_when_the_record_refutes_it(monkeypatch):
-    """LIVE 19 November 2026, 22:12: her quick desktop path answered a request for a notification and never passed her
-    stabilizer, so nothing read what her reply said she did."""
+def test_terminal_action_check_retains_the_authored_remainder(monkeypatch):
     from interface.routes import chat_reply_repair
 
-    stabilized: list[str] = []
+    async def stabilize(*args, **kwargs):
+        pytest.fail("terminal claim review must use the findings it already read")
 
-    async def stabilize(user_message, reply_text, **_kwargs):
-        stabilized.append(reply_text)
-        return "Checked."
+    readings = []
+    found = [refutes.Refuted(SENT, (RecordLine("notify_user", "not called"),))]
+    retained = "I can see that the earlier reminder is still on your list."
+    draft = f"{SENT}\n\n{retained}"
+
+    def read(reply, asked):
+        readings.append((reply, asked))
+        return found if SENT in reply else []
 
     monkeypatch.setattr(chat_reply_repair, "_stabilize_user_facing_reply", stabilize)
-    monkeypatch.setattr(refutes, "sentences_her_record_refutes", lambda reply, asked: [])
-    assert asyncio.run(chat_reply_repair._what_her_record_leaves(NOTIFY, SENT)) == SENT and stabilized == []
-
-    found = [refutes.Refuted(SENT, (RecordLine("notify_user", "not called"),))]
-    monkeypatch.setattr(refutes, "sentences_her_record_refutes", lambda reply, asked: found)
+    monkeypatch.setattr(refutes, "sentences_her_record_refutes", read)
     trace: dict = {}
-    assert asyncio.run(chat_reply_repair._what_her_record_leaves(NOTIFY, SENT, trace)) == "Checked."
-    assert stabilized == [SENT]
+    assert asyncio.run(chat_reply_repair._what_her_record_leaves(NOTIFY, draft, trace)) == retained
+    assert readings == [(draft, NOTIFY)]
+    assert trace["text_mutations"][-1]["authorship_effect"] == "preserved"
+    assert trace["text_mutations"][-1]["deterministic"] is True
+    assert asyncio.run(chat_reply_repair._what_her_record_leaves(NOTIFY, retained)) == retained
+    assert asyncio.run(chat_reply_repair._what_her_record_leaves(NOTIFY, SENT)) == ""
 
 
 def test_a_desktop_task_reply_is_held_against_the_steps_it_ran(monkeypatch):

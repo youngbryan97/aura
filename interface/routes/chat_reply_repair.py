@@ -258,10 +258,8 @@ async def _through_the_record_off_the_loop(user_message: str, reply_text: Any) -
 
 
 async def _what_her_record_leaves(user_message: str, reply_text: Any, trace: Any = None) -> Any:
-    """The text about to be delivered, held against this turn's record once more. LIVE 19 November 2026, 22:12: her
-    quick desktop path answered "Could you put up a desktop notification ...?" and never passed her stabilizer, so
-    nothing read what her reply said she did. A reply the record refutes nothing of goes as it is; otherwise it goes
-    through her stabilizer, which takes out what is refuted and asks her turn again when nothing is left."""
+    """Apply the turn's findings to the exact draft presented for delivery."""
+    from core.brain.her_turn_as_asked import carry_the_record_to_the_next_turn
     from core.epistemics.what_her_record_refutes import sentences_her_record_refutes
 
     if not str(reply_text or "").strip():
@@ -274,12 +272,20 @@ async def _what_her_record_leaves(user_message: str, reply_text: Any, trace: Any
         return reply_text
     if not refuted:
         return reply_text
-    checked = await _stabilize_user_facing_reply(user_message, reply_text)
+    checked = _correct_unevidenced_action_claims(reply_text, user_message, refuted)
+    carry_the_record_to_the_next_turn()
     from .chat_reply_shaping import _append_turn_text_mutation
 
-    _append_turn_text_mutation(trace, stage="chat.what_her_record_refutes", method="record_refutes_a_sentence",
-                               reasons=[claim.said() for claim in refuted], before=reply_text, after=checked,
-                               deterministic=False, authorship_effect="augmented_by_runtime")
+    _append_turn_text_mutation(
+        trace,
+        stage="chat.what_her_record_refutes",
+        method="measured_sentence_excision",
+        reasons=[claim.said() for claim in refuted],
+        before=reply_text,
+        after=checked,
+        deterministic=True,
+        authorship_effect="preserved",
+    )
     return checked
 
 

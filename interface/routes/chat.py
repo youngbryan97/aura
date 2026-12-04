@@ -7657,10 +7657,6 @@ def _api_chat_turn_part_10(_delivery_timing, _live_turn_trace, _qualified_exact_
     )
     _terminal_shaping_started_at = time.monotonic()
 
-    # Prepend any late-answered messages from prior turns so the user
-    # sees what came back. The cortex was also given the continuity
-    # context in body.message above, so the reply already acknowledges
-    # the thread.
     _pre_context_strip_reply = reply_text
     _final_reply = (
         _qualified_exact_reply
@@ -11080,6 +11076,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             lane_status=lane_status,
             semantic_message=_semantic_user_message,
             session_id=_chat_session_id,
+            is_benchmark=is_benchmark,
         )
         if _seam_early_response is not _SEAM_FELL_THROUGH:
             return _seam_early_response

@@ -136,3 +136,23 @@ def test_missing_bookkeeping_cannot_confer_authorship(authored):
         draft, {**contract, "authorship_replacement_applied": True})
     assert not _can_deliver_with_missing_bookkeeping(
         draft, {**contract, "full_mind_missing_proofs": ["authored_answer_incomplete:generation_cut_off"]})
+
+
+def test_an_empty_terminal_draft_cannot_be_delivered_as_speech(monkeypatch):
+    from interface.routes import chat_no_reply, chat_refusals
+
+    trace = {"cognitive_engine_reply_accepted": True}
+    monkeypatch.setattr(chat_no_reply, "what_the_runtime_held", lambda *_a, **_k: "")
+    response = chat_refusals._fail_closed_on_an_unproven_output_contract(
+        _final_reply="",
+        _live_turn_contract=lambda **fields: fields,
+        _live_turn_trace=trace,
+        final_live_turn_contract={"final_requested_output_contract_proven": True, "full_mind_path": True},
+        lane_status="ready",
+        semantic_message="Anything you'd like to share?",
+        session_id="this session",
+    )
+    payload = json.loads(response.body)
+    assert payload["status"] == "no_reply_after_terminal_checks"
+    assert payload["response"] == "" and payload["said_by"] == "runtime"
+    assert trace["cognitive_engine_reply_accepted"] is False
