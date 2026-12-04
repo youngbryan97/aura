@@ -32,6 +32,25 @@ def test_caa_and_crsm_are_advisory_not_health_blocking():
     assert not any("CRSM" in c for c in report["concerns"])
 
 
+def test_caa_collection_failure_remains_visible_in_public_proof_health(monkeypatch):
+    from core.consciousness.caa import readiness_report
+    from interface.routes.system import _runtime_integrity_public_payload
+
+    def cannot_complete():
+        raise OSError("vector storage could not be read")
+
+    monkeypatch.setattr(readiness_report, "verify_readiness", cannot_complete)
+
+    report = ia.run_integrity_audit(log=False)
+    payload = _runtime_integrity_public_payload(report)
+
+    assert payload["healthy"] is True
+    assert payload["proof_readiness"] is False
+    assert payload["caa_readiness"]["level"] == "unavailable"
+    assert payload["caa_readiness"]["error_type"] == "OSError"
+    assert f"integrity:{payload['caa_readiness']['detail']}" in payload["proof_blockers"]
+
+
 def test_maybe_run_is_throttled(monkeypatch):
     ia._last_run = 0.0
     first = ia.maybe_run(interval_s=10_000)

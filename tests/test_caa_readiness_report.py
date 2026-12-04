@@ -143,6 +143,18 @@ def test_unbound_extracted_vectors_are_not_production(tmp_path):
     assert r["active_model_identity_valid"] is False
 
 
+def test_valid_json_with_malformed_pointer_shape_has_no_model_identity(tmp_path, monkeypatch):
+    monkeypatch.setattr("core.consciousness.caa.readiness_report.record_degradation", lambda *_: None)
+    vdir, fdir = _setup(tmp_path, [])
+    (fdir / "active.json").write_text("[]", encoding="utf-8")
+
+    report = verify_readiness(vectors_dir=vdir, fused_model_dir=fdir)
+
+    assert report["active_model_identity_valid"] is False
+    assert "active_model_pointer_is_not_an_object" in report["active_model_identity_error"]
+    assert "unverified" in steering_advisory(report)
+
+
 def test_mixed_when_some_runtime_targets_are_exactly_bound(tmp_path):
     vdir = tmp_path / "vectors"
     fdir = tmp_path / "fused-model"

@@ -196,6 +196,8 @@ def _active_model(fused_model_dir: Path) -> dict[str, Any]:
         aj = fused_model_dir / "active.json"
         if aj.exists():
             data = json.loads(aj.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("active_model_pointer_is_not_an_object")
             model_path = str(data.get("active_model_path") or "")
             descriptor = data.get("artifact_descriptor")
             migration = data.get("migration_contract")

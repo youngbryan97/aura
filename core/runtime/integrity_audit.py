@@ -312,8 +312,10 @@ def run_integrity_audit(*, log: bool = True) -> dict[str, Any]:
         caa_readiness = verify_readiness()
         if caa_advisory := steering_advisory(caa_readiness):
             advisory.append(caa_advisory)
-    except (ImportError, AttributeError, RuntimeError, TypeError):
-        caa_readiness = {}
+    except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
+        detail = "CAA steering coverage is unverified because the readiness audit could not complete."
+        caa_readiness = {"level": "unavailable", "detail": detail, "error_type": type(exc).__name__}
+        advisory.append(detail)
 
     # Failure pressure with its top contributors: when background policy
     # reports failure_lockdown_X, this names the feeder without log archaeology.
