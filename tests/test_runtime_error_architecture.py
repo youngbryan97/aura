@@ -1257,7 +1257,10 @@ def test_runtime_registry_batch_two_service_seams():
         result = asyncio.run(
             summarizer.summarize_urls(["https://example.com"], objective="brief")
         )
-        assert result.summary == "synthesized summary"
+        assert result.kind == "source_excerpts"
+        assert "Useful article body." in result.summary
+        assert result.coverage[0].excerpt_words == 3
+        assert summarizer.observe_health().score == 1.0
 
         stamped = provenance.wrap({"fact": "sample"})
         assert round(stamped.provenance.confidence, 2) == 0.8
@@ -2638,3 +2641,33 @@ def test_runtime_registry_batch_seven_consciousness_adaptation_seams(monkeypatch
             module,
             forbid_names=("ServiceContainer", "ServiceLifetime", "get_container"),
         )
+
+
+@pytest.mark.asyncio
+async def test_source_packet_shares_duplicate_content_budget_and_keeps_exact_spans():
+    from hashlib import sha256
+
+    from core.capabilities.source_summarizer import SourceEntry, SourceSummarizer
+
+    shared = "  first source claim. Its additional sentences follow."
+    second = "Second report keeps context around a different observation."
+    result = await SourceSummarizer().summarize_sources(
+        [
+            SourceEntry("https://example.org/first", "First", shared),
+            SourceEntry("https://example.org/mirror", "Mirror", shared),
+            SourceEntry("https://example.org/thinking", "Second", second),
+        ],
+        objective="Compare records",
+        target_words=6,
+        include_opinion=True,
+    )
+
+    first, mirror, other = result.coverage
+    assert first.source_sha256 == mirror.source_sha256 != other.source_sha256
+    assert first.excerpt_words == mirror.excerpt_words == other.excerpt_words == 3
+    assert result.summary.count("first source claim.") == 1
+    for row, body in zip(result.coverage, (shared, shared, second), strict=True):
+        excerpt = body[row.excerpt_start:row.excerpt_end]
+        assert row.excerpt_sha256 == sha256(excerpt.encode()).hexdigest()
+        assert row.source_sha256 == sha256(body.encode()).hexdigest()
+    assert "No position was established from these excerpts." in result.summary

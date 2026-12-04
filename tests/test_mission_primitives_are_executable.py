@@ -361,15 +361,9 @@ def test_the_orca_demo_mission_runs_end_to_end(tmp_path, monkeypatch):
                 source_domain="ex.org", word_count=len(body.split()),
             )
 
-    seen: dict[str, str] = {}
-
     class _Router:
-        async def think(self, prompt, **kwargs):
-            seen["prompt"] = prompt
-            return (
-                "## Agreement\n\nOrca society is cultural [1][2].\n\n"
-                "## My view\n\nThe menopause finding is load-bearing."
-            )
+        async def think(self, *args, **kwargs):
+            pytest.fail("Unowned model prose cannot supply the mission's source report")
 
     fakes = {"browser_controller": _Browser(), "llm_router": _Router()}
     real_get = ServiceContainer.get
@@ -397,7 +391,7 @@ def test_the_orca_demo_mission_runs_end_to_end(tmp_path, monkeypatch):
         graph.add_node(TaskNode(task_id=f"read{i}", action="extract_article",
                                 params={"url": url}, preconditions=["folder"]))
     graph.add_node(TaskNode(task_id="syn", action="summarize_sources",
-                            params={"instruction": "Synthesise these articles."},
+                            params={"instruction": "Compare these articles.", "include_opinion": True},
                             preconditions=["read1", "read2", "read3"]))
     graph.add_node(TaskNode(task_id="pdf", action="create_pdf",
                             params={"path": str(out / "orcas_summary.pdf"),
@@ -417,15 +411,18 @@ def test_the_orca_demo_mission_runs_end_to_end(tmp_path, monkeypatch):
 
     asyncio.run(drive())
 
-    # All three articles reached the synthesis, and an opinion was asked for.
-    assert "SOURCE 1" in seen["prompt"] and "SOURCE 3" in seen["prompt"]
-    assert "My view" in seen["prompt"]
+    report = graph.nodes["syn"].result["result"]
+    assert report["summary_kind"] == "source_excerpts"
+    assert report["source_count"] == len(articles)
+    assert all(row["excerpt_words"] for row in report["source_coverage"])
 
     pdf = out / "orcas_summary.pdf"
     assert pdf.exists(), f"no PDF; narration: {mission.narration_log}"
     text = "\n".join(page.extract_text() for page in pypdf.PdfReader(str(pdf)).pages)
     assert "{{" not in text, "an unresolved placeholder reached the user's PDF"
-    assert "My view" in text
+    assert "No position was established from these excerpts." in text
+    for _, body in articles.values():
+        assert body in text
     assert "Sources" in text and "Orca menopause" in text and "ex.org/3" in text
     assert not [line for line in mission.narration_log if line.startswith("✗")]
 
@@ -644,3 +641,25 @@ def test_synthesis_sources_placeholder_binds_complete_extracted_bodies():
     node = TaskNode(task_id="synthesis", action="summarize_sources", preconditions=["t1"],
                     params={"sources": "{{sources}}"})
     assert state._resolve_params(node, graph)["sources"] == [graph.nodes["t1"].result["result"]]
+
+
+def test_unobserved_source_body_cannot_enter_mission_evidence(monkeypatch):
+    from core.container import ServiceContainer
+
+    source = {"url": "https://example.org/report", "title": "Report", "body": "Measured text."}
+    graph = _graph_with("extract_article", {"result": source})
+    node = TaskNode(task_id="assembly", action="summarize_sources", preconditions=["t1"],
+                    params={"sources": [{**source, "body": "Fabricated finding."}]})
+    state = MissionState.__new__(MissionState)
+
+    def unreachable(*args, **kwargs):
+        pytest.fail("Unobserved source text reached a mission service")
+
+    monkeypatch.setattr(ServiceContainer, "get", unreachable)
+    result = asyncio.run(state._execute_node(node, graph))
+    assert result["success"] is False
+    assert result["input_dispatched"] is False
+    assert "completed extraction" in result["error"]
+
+    node.params["sources"] = ["https://example.org/report"]
+    assert state._resolve_params(node, graph)["sources"] == [source]

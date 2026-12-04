@@ -59,7 +59,7 @@ AVAILABLE PRIMITIVES:
 - get_screen_text: OCR the screen. Params: {}
 - run_command: Run a shell command. Params: {command: str}
 - extract_article: Extract article text from URL. Params: {url: str}
-- summarize_sources: Summarize multiple sources. Params: {sources: [str]}
+- summarize_sources: Assemble cited excerpts from completed extract_article dependencies. Params: {sources: "{{sources}}", target_words: int (optional)}
 - set_clipboard: Set clipboard content. Params: {text: str}
 - paste: Paste clipboard. Params: {}
 - wait: Wait seconds. Params: {seconds: float}
