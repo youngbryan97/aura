@@ -146,7 +146,7 @@ def _conversations_kept() -> Any:
     place (tools/a_conversation_with_a_program_kept.py)."""
     from core.config import config
 
-    return config.project_root / "data" / "board_games" / "engine_conversation.jsonl"
+    return config.paths.project_root / "data" / "board_games" / "engine_conversation.jsonl"
 
 
 def _the_other_side_as_the_world_runs_it(kept: dict[str, Any], name: str, family: Any,

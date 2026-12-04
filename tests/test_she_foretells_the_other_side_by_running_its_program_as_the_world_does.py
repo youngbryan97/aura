@@ -302,3 +302,24 @@ def test_an_ask_that_takes_time_costs_the_share_of_a_look_it_takes() -> None:
     Prepared().prepare(CHESS, start, weights, positions=3, plies=6, seconds=0.05, search=_a_quick_look(searched),
                        answering=slow, answering_named="a slow program")
     assert len(searched) < 3
+
+
+def test_preparing_finds_the_kept_conversation_and_goes_on_where_the_world_keeps_no_program(monkeypatch) -> None:
+    """LIVE 3 December 2026 her first practice round after the restart failed: the place the conversation is kept was
+    asked of the wrong part of her configuration. Where her world keeps no program that was seen running, preparing
+    goes on with her own expectation."""
+    import core.agency.practising_between_games as practice
+    import core.skills.a_judge_her_world_keeps as module
+    from core.config import config
+
+    kept = practice._conversations_kept()
+    assert kept == config.paths.project_root / "data" / "board_games" / "engine_conversation.jsonl"
+    monkeypatch.setattr(module, "programs_an_app_keeps", lambda app: [])
+
+    class _Rules:
+        start = dict(CHESS.start)
+
+    answering, named, close = practice._the_other_side_as_the_world_runs_it({"rules": _Rules(), "app": "anything"},
+                                                                             "anything-board-of-pieces", CHESS, 0)
+    close()
+    assert answering is None and named == ""
