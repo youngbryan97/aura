@@ -18,7 +18,8 @@ from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Any
 
-from core.cognition.floor_classes import OpenFloorProgram, classify_floor_program, prove_floor_constant
+from core.cognition.floor_classes import FloorPartition, OpenFloorProgram, classify_floor_program, prove_floor_constant
+from core.cognition.the_floor_she_stands_on import ENOUGH_STEPS
 from core.cognition.procedure import (
     Precondition,
     Signature,
@@ -258,6 +259,11 @@ class EffectForecast:
 
     def assess(self, request: RequestedEffects, before: Mapping[str, Any]) -> EffectAssessment:
         """Keep missing observations distinct from a disproved effect."""
+        return self._assess(request, before, _EffectEvaluation())
+
+    def _assess(
+        self, request: RequestedEffects, before: Mapping[str, Any], evaluation: _EffectEvaluation,
+    ) -> EffectAssessment:
         unobserved: set[str] = set()
         contradicted: set[str] = set()
 
@@ -268,9 +274,14 @@ class EffectForecast:
                 contradicted.add(key)
 
         domains = dict(self.input_domains)
-        for key, values in domains.items():
-            if key in before and (type(before[key]) is not int or before[key] not in values):
+        for key, values in self.input_domains.items():
+            if key not in before:
+                continue
+            observed = before[key]
+            if type(observed) is not int or observed not in values:
                 record(key, None)
+            else:
+                domains[key] = (observed,)
         for requirement in self.signature.preconditions:
             values = domains.get(requirement.key)
             if values is None:
@@ -285,24 +296,64 @@ class EffectForecast:
         # Applying a computed output removes any old value for that key.
         preserved = {key: before[key] for key in self.unchanged if key in before}
         after = self.signature.apply(preserved | dict.fromkeys(self.absent))
+        computed = {}
         for key, program in self.integer_outputs:
             if key not in request.keys:
                 continue
-            inputs = {name: domains.get(name, (before[name],) if type(before.get(name)) is int else ())
-                      for name in program.scope}
-            if all(inputs.values()):
-                prediction = classify_floor_program(program, inputs)
-                counts = prediction.counts
-                if prediction.complete and len(counts) == 1:
-                    after[key] = counts[0][0]
+            inputs = tuple(
+                domains.get(name, (before[name],) if type(before.get(name)) is int else ())
+                for name in program.scope
+            )
+            computed[key] = evaluation.evaluate(program, inputs) if all(inputs) else None
+
+        def across(key: str, check: Callable[[Mapping[str, Any]], bool | None]) -> bool | None:
+            if key not in computed:
+                return check(after)
+            prediction = computed[key]
+            if prediction is None or not prediction.complete:
+                return None
+            outcomes = {check({key: value}) for value, _ in prediction.counts}
+            return next(iter(outcomes)) if len(outcomes) == 1 else None
+
         for requirement in request.required:
-            record(requirement.key, _observed_constraint(requirement, after))
+            record(requirement.key, across(requirement.key, lambda state: _observed_constraint(requirement, state)))
         for prohibition in request.prohibited:
-            holds = _observed_constraint(prohibition, after)
+            holds = across(prohibition.key, lambda state: _observed_constraint(prohibition, state))
             record(prohibition.key, None if holds is None else not holds)
         for key in request.preserved:
-            record(key, _same_constant(before[key], after[key]) if key in before and key in after else None)
+            record(key, across(
+                key, lambda state: _same_constant(before[key], state[key]) if key in before and key in state else None,
+            ))
         return EffectAssessment(frozenset(unobserved), frozenset(contradicted))
+
+
+class _EffectEvaluation:
+    """Share actual floor executions within one call and charge them to one work budget."""
+
+    def __init__(self) -> None:
+        self.remaining = ENOUGH_STEPS
+        self.proofs: dict[tuple[OpenFloorProgram, tuple[frozenset[int], ...]], FloorPartition] = {}
+
+    def evaluate(self, program: OpenFloorProgram, inputs: tuple[tuple[int, ...], ...]) -> FloorPartition | None:
+        domain = tuple(map(frozenset, inputs))
+        key = program, domain
+        try:
+            cached = self.proofs.get(key)
+        except RecursionError:
+            # The floor executes deeper terms than Python's tuple hashing can walk.
+            key = None
+            cached = None
+        if cached is not None:
+            return cached
+        if self.remaining <= 0:
+            return None
+        prediction = classify_floor_program(program, dict(zip(program.scope, domain, strict=True)), fuel=self.remaining)
+        self.remaining -= prediction.steps
+        # A fuel refusal may leave unused fuel if a snapshot was unaffordable.
+        # That work stays available for another, smaller proof.
+        if prediction.complete and key is not None:
+            self.proofs[key] = prediction
+        return prediction
 
 
 def bind_argument_options(
@@ -331,6 +382,7 @@ def bind_argument_options(
     observations: dict[BoundRoles, EffectAssessment] = {}
     if effects is not None:
         observed = deepcopy(dict(before))
+        evaluation = _EffectEvaluation()
 
         def admissible(bindings: BoundRoles) -> bool:
             if accepts is not None:
@@ -340,7 +392,7 @@ def bind_argument_options(
                 if not accepted:
                     return False
             predicted = forecast(bindings)
-            assessment = (predicted.assess(effects, observed) if predicted is not None
+            assessment = (predicted._assess(effects, observed, evaluation) if predicted is not None
                           else EffectAssessment(effects.keys, frozenset()))
             if assessment.contradicted:
                 return False

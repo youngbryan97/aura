@@ -403,3 +403,53 @@ def test_a_computed_effect_can_refute_a_binding_over_all_observed_inputs():
     assert interpretation.binding.bindings == (("operation", correct.key),)
     assert interpretation.binding.executable and not interpretation.unobserved_effects
     assert forecasts[correct.key].assess(request, {"base": 5, "additional": 3000}).unobserved == {"additional"}
+
+
+def test_varying_outputs_can_all_refute_a_requirement_or_all_exclude_a_prohibition():
+    from core.cognition.floor_classes import OpenFloorProgram
+    from core.cognition.the_floor_she_stands_on import V
+
+    forecast = EffectForecast(
+        Signature(effects=(Effect("out", "integer"),)),
+        integer_outputs=(("out", OpenFloorProgram.from_expression(V("choice"), ("choice",))),),
+        input_domains={"choice": (3, 5)},
+    )
+    wanted = RequestedEffects(required=(Precondition("out", "integer", 4),))
+    prohibited = RequestedEffects(prohibited=(Precondition("out", "integer", 4),))
+    mixed = RequestedEffects(required=(Precondition("out", "integer", 3),))
+    assert forecast.assess(wanted, {}).contradicted == {"out"}
+    assert forecast.assess(prohibited, {}).satisfied
+    assert forecast.assess(mixed, {}).unobserved == {"out"}
+    assert forecast.assess(mixed, {"choice": 3}).satisfied
+    assert forecast.assess(mixed, {"choice": 5}).contradicted == {"out"}
+
+
+def test_effect_checks_reuse_a_proof_across_distinct_candidate_operations(monkeypatch):
+    from core.cognition import semantic_argument_options as options
+    from core.cognition.floor_classes import OpenFloorProgram
+    from core.cognition.the_floor_she_stands_on import V
+
+    source = ContextReferent("operation", "first", "Action", "procedure:first")
+    alternative = ContextReferent("operation", "second", "Action", "procedure:second")
+    context = BindingContext((source, alternative), {"Action": None})
+    program = OpenFloorProgram.from_expression(V("choice"), ("choice",))
+    request = RequestedEffects(prohibited=(Precondition("out", "integer", 4),))
+    evaluate = options.classify_floor_program
+    calls = []
+
+    def classify(*args, **kwargs):
+        calls.append(args)
+        return evaluate(*args, **kwargs)
+
+    monkeypatch.setattr(options, "classify_floor_program", classify)
+    result = bind_argument_options(
+        context, BindingRole("operation", "effect", "Action"), (),
+        {source.key: OptionArguments(), alternative.key: OptionArguments()},
+        costs={("operation", source.key): 1.0, ("operation", alternative.key): 0.0},
+        effects=request, before={}, forecast=lambda *_: EffectForecast(
+            Signature(effects=(Effect("out", "integer"),)),
+            integer_outputs=(("out", program),), input_domains={"choice": (3, 5)},
+        ),
+    )
+    assert result.binding.bindings == (("operation", alternative.key),)
+    assert len(calls) == 1
