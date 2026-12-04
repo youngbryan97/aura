@@ -105,10 +105,12 @@ class SourceReading:
     excerpt: str
     url: str
     material_digest: str
+    canonical_url: str = ""
 
     @classmethod
-    def from_material(cls, material: str, url: str, *, excerpt: str | None = None) -> SourceReading:
-        return cls(material if excerpt is None else excerpt, url, source_text_digest(material))
+    def from_material(cls, material: str, url: str, *, excerpt: str | None = None,
+                      canonical_url: str = "") -> SourceReading:
+        return cls(material if excerpt is None else excerpt, url, source_text_digest(material), canonical_url)
 
 
 def tier_of(url: str) -> str:

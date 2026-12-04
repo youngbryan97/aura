@@ -19,6 +19,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from core.epistemics.what_she_has_verified import SourceReading
+from core.utils.readable_text import published_canonical_url
 
 logger = logging.getLogger("Aura.Epistemics.Searched")
 
@@ -152,10 +153,14 @@ class OpenSearch:
                     or _a_words_entry(url, claim)):
                 continue
             page = await gateway.get(url, headers=_AS_A_BROWSER)
-            text = " ".join(_text_of(page.body_preview or "").split()) if getattr(page, "ok", False) else ""
+            if not getattr(page, "ok", False):
+                continue
+            html = page.body_preview or ""
+            text = " ".join(_text_of(html).split())
             if text:
                 read_from.add(who)
-                yield SourceReading.from_material(text, url, excerpt=where_it_speaks_of(text, claim))
+                yield SourceReading.from_material(text, url, excerpt=where_it_speaks_of(text, claim),
+                                                  canonical_url=published_canonical_url(html, url))
 
 
 #: A dictionary's entry for a word, by its address.

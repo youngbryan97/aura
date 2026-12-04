@@ -429,3 +429,45 @@ def test_canonical_origin_joins_reformatted_copies_and_their_transitive_mirrors(
     assert Fact(claim, [a, b, c]).status == SINGLE_SOURCE
     separate = Attestation(c.url, SUPPORTED, source_digest="independent evidence")
     assert Fact(claim, [a, b, separate]).status == VERIFIED
+
+
+@pytest.mark.asyncio
+async def test_explicit_check_preserves_canonical_ancestry_in_the_verified_store(tmp_path, monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from core.epistemics.epistemic_reach import ReachVerdict, _keep_what_a_source_said
+    from core.epistemics.searched_sources import OpenSearch
+    from core.epistemics.what_she_has_verified import SINGLE_SOURCE, SUPPORTED, VerifiedFacts
+
+    from core.runtime.atomic_writer import flush_writes_behind
+
+    claim = "Mount Everest is 8,849 metres tall."
+    agency = "https://www.nasa.gov/original"
+    publisher = "https://www.reuters.com/reprinted"
+    html = {
+        agency: f"<head><title>Original report</title></head><p>{claim}</p>",
+        publisher: f'<head><link rel="canonical" href="{agency}"></head><p>{claim} Reprinted today.</p>',
+    }
+
+    async def found(*_args):
+        return [agency, publisher]
+
+    async def get(url, **_kwargs):
+        return SimpleNamespace(ok=True, body_preview=html[url])
+
+    search = OpenSearch()
+    gateway = SimpleNamespace(get=get, policy=SimpleNamespace(reads=lambda _host: True))
+    monkeypatch.setattr(search, "found", found)
+    store = VerifiedFacts(tmp_path / "facts.json")
+    monkeypatch.setattr("core.epistemics.what_she_has_verified.her_verified_facts", lambda: store)
+    readings = [reading async for reading in search.material_readings(gateway, ["Everest"], claim)]
+    assert len(readings) == 2
+    assert readings[0].material_digest != readings[1].material_digest
+    assert readings[1].canonical_url == agency
+    for reading in readings:
+        verdict = ReachVerdict(SUPPORTED, claim, "test", source_url=reading.url, evidence_excerpt=reading.excerpt)
+        _keep_what_a_source_said(verdict, reading)
+    assert store.get(claim).status == SINGLE_SOURCE
+    await asyncio.to_thread(flush_writes_behind)
+    assert VerifiedFacts(store.path).get(claim).status == SINGLE_SOURCE

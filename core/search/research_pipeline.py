@@ -13,7 +13,7 @@ from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlparse
 
 from core.conversation.word_markers import names_any
 from core.runtime.errors import record_degradation
@@ -302,27 +302,6 @@ class SearchHit:
     snippet: str = ""
     source_engine: str = ""
     position: int = 0
-
-
-def _published_canonical_url(body: str, address: str) -> str:
-    """Read an unambiguous canonical link without following it."""
-    from bs4 import BeautifulSoup
-
-    head = BeautifulSoup(body, "html.parser").head
-    if head is None:
-        return ""
-    canonicals = set()
-    for link in head.find_all("link", href=True):
-        if "canonical" not in (rel.casefold() for rel in (link.get("rel") or ())):
-            continue
-        try:
-            parsed = urlparse(urljoin(address, str(link["href"])))
-        except ValueError:
-            return ""
-        if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
-            return ""
-        canonicals.add(parsed._replace(fragment="").geturl())
-    return next(iter(canonicals)) if len(canonicals) == 1 else ""
 
 
 @dataclass(slots=True)
@@ -1117,7 +1096,7 @@ class ResearchSearchPipeline:
         # Its prose, not its menus: what a search keeps in her memory starts
         # with this text, and on 3 October it started "Jump to content Main
         # menu" (core/utils/readable_text.py).
-        from core.utils.readable_text import prose_of
+        from core.utils.readable_text import prose_of, published_canonical_url
 
         read = _html_to_text(body)
         prose = "" if "json" in content_type.lower() else prose_of(read)
@@ -1136,7 +1115,7 @@ class ResearchSearchPipeline:
             position=hit.position,
             read_chars=len(read),
             resolved_url=resolved,
-            canonical_url=_published_canonical_url(body, resolved),
+            canonical_url=published_canonical_url(body, resolved),
         )
 
     async def _fetch_page_with_browser(self, hit: SearchHit) -> SearchPage | None:

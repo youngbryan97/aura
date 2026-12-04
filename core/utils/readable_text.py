@@ -10,8 +10,9 @@ lines rather than a list of sites or labels.
 from __future__ import annotations
 
 import re
+from urllib.parse import urljoin, urlparse
 
-__all__ = ["SENTENCE_END", "prose_paragraphs", "prose_of"]
+__all__ = ["SENTENCE_END", "prose_paragraphs", "prose_of", "published_canonical_url"]
 
 
 SENTENCE_END = re.compile(r"[.!?][\"'”’)\]]*(?:\s|$)")
@@ -47,3 +48,24 @@ def prose_of(text: str) -> str:
     """The page's prose runs joined, or the text as it was when it has none."""
     runs = prose_paragraphs(text)
     return "\n\n".join(runs) if runs else str(text or "")
+
+
+def published_canonical_url(body: str, address: str) -> str:
+    """Read an unambiguous canonical link without following it."""
+    from bs4 import BeautifulSoup, SoupStrainer
+
+    head = BeautifulSoup(body, "html.parser", parse_only=SoupStrainer("head")).head
+    if head is None:
+        return ""
+    canonicals = set()
+    for link in head.find_all("link", href=True):
+        if "canonical" not in (rel.casefold() for rel in (link.get("rel") or ())):
+            continue
+        try:
+            parsed = urlparse(urljoin(address, str(link["href"])))
+        except ValueError:
+            return ""
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
+            return ""
+        canonicals.add(parsed._replace(fragment="").geturl())
+    return next(iter(canonicals)) if len(canonicals) == 1 else ""

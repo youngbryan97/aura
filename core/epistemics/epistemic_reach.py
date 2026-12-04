@@ -367,13 +367,13 @@ class WikipediaSource:
         return None
 
 
-def _keep_what_a_source_said(verdict: ReachVerdict, material_digest: str) -> None:
+def _keep_what_a_source_said(verdict: ReachVerdict, reading: SourceReading) -> None:
     """A source's verdict on a checkable claim, kept in her store of what she has verified (L10)."""
     try:
         from core.epistemics.what_she_has_verified import her_verified_facts
 
         her_verified_facts().attest(verdict.claim, verdict.source_url, verdict.verdict, verdict.evidence_excerpt,
-                                    source_digest=material_digest)
+                                    source_digest=reading.material_digest, canonical_url=reading.canonical_url)
     except (ImportError, OSError, RuntimeError, TypeError, ValueError) as exc:
         record_degradation("epistemic_reach", exc, severity="info", action="a source's verdict was not kept")
 
@@ -886,7 +886,7 @@ class EpistemicReachEngine:
         # Every permitted source is read and kept, not only the first: a claim is held as verified only when
         # independent sources agree (core/epistemics/what_she_has_verified.py, L10).
         verdict = self.judge(claim, reading.excerpt, reading.url, fingerprint=fingerprint)
-        _keep_what_a_source_said(verdict, reading.material_digest)
+        _keep_what_a_source_said(verdict, reading)
         return verdict
 
     @staticmethod
