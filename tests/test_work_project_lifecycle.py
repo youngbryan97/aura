@@ -263,3 +263,38 @@ async def test_unavailable_disk_measurement_leaves_projects_visible_and_deletabl
 
     response = await work.retention(project.id, "delete", None)
     assert response.status_code == 200 and not root.exists()
+
+
+def test_storage_budget_counts_one_allocation_for_a_hard_link_across_projects(ledger):
+    import os
+
+    left, right = _project(ledger), _project(ledger)
+    root = projects.experiment_root()
+    left_dir, right_dir = projects.project_root(left), projects.project_root(right)
+    left_dir.mkdir(parents=True)
+    right_dir.mkdir()
+    artifact = left_dir / "artifact"
+    artifact.write_bytes(b"a" * 65536)
+    os.link(artifact, right_dir / "shared-artifact")
+
+    expected = sum(path.lstat().st_blocks for path in (root, left_dir, right_dir, artifact)) * 512
+    assert projects.experiment_budget(ledger)["bytes"] == expected
+
+
+def test_interrupted_storage_scan_never_admits_new_work_from_a_partial_count(ledger, monkeypatch):
+    from core.runtime import file_read_gateway
+
+    project = _project(ledger)
+    _write(projects.project_root(project))
+    observed = file_read_gateway.iter_stable_tree_entries
+
+    def interrupted(*args, **kwargs):
+        for entry in observed(*args, **kwargs):
+            yield entry
+            raise FileNotFoundError("an observed artifact disappeared")
+
+    monkeypatch.setattr(file_read_gateway, "iter_stable_tree_entries", interrupted)
+    assert projects.experiment_budget(ledger)["bytes"] is None
+    assert projects.project_bytes(project) is None
+    with pytest.raises(projects.ProjectConflictError, match="could not measure"):
+        projects.require_experiment_room(ledger, new=True)

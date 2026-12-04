@@ -31,6 +31,7 @@ worse failure than a full disk.
 from __future__ import annotations
 
 import logging
+import stat
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -47,6 +48,7 @@ __all__ = [
     "DISK_SETPOINT_PERCENT",
     "DiskBudgetRefusal",
     "FreeSpace",
+    "allocated_tree_bytes",
     "directory_bytes",
     "ensure_headroom_for",
     "free_space",
@@ -140,6 +142,37 @@ def free_space(path: Any = "/") -> FreeSpace:
         free_gb=usage.free_bytes / float(1024**3),
         total_gb=usage.total_bytes / float(1024**3),
     )
+
+
+def allocated_tree_bytes(root: Path, *, excluded_top_level: frozenset[str] = frozenset()) -> int:
+    """Measure allocated blocks in a stable tree or raise on an incomplete sample."""
+    from core.runtime.file_read_gateway import StableFileIdentity, StableFileReadError, iter_stable_tree_entries
+
+    try:
+        before = root.lstat()
+    except FileNotFoundError:
+        return 0
+    if not stat.S_ISDIR(before.st_mode):
+        raise StableFileReadError("storage_root_is_not_a_directory", root)
+    blocks = before.st_blocks
+    seen_links: set[tuple[int, int]] = set()
+    observed_dirs = {root: StableFileIdentity.from_stat(before)}
+    try:
+        for path, entry in iter_stable_tree_entries(root, before, excluded_top_level=excluded_top_level):
+            if stat.S_ISDIR(entry.st_mode):
+                observed_dirs[path] = StableFileIdentity.from_stat(entry)
+            elif entry.st_nlink > 1:
+                key = entry.st_dev, entry.st_ino
+                if key in seen_links:
+                    continue
+                seen_links.add(key)
+            blocks += entry.st_blocks
+        for directory, identity in observed_dirs.items():
+            if StableFileIdentity.from_stat(directory.lstat()) != identity:
+                raise StableFileReadError("storage_tree_changed_during_measurement", directory)
+    except FileNotFoundError as exc:
+        raise StableFileReadError("storage_tree_changed_during_measurement", root) from exc
+    return blocks * 512
 
 
 def directory_bytes(path: Any) -> int:

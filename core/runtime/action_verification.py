@@ -10,13 +10,15 @@ import logging
 import os
 import stat
 import time
-from collections.abc import Awaitable, Callable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import closing
 from pathlib import Path
 from typing import Any
 
 from core.governance.action_domain import ActionDomain
-from core.runtime.file_read_gateway import StableFileIdentity, StableFileReadError, open_stable_readonly_binary
+from core.runtime.file_read_gateway import (
+    StableFileIdentity, StableFileReadError, iter_stable_tree_entries, open_stable_readonly_binary,
+)
 from core.runtime.skill_contract import ActionExpectation
 
 logger = logging.getLogger(__name__)
@@ -429,7 +431,7 @@ def _path_snapshot(path: Path) -> dict[str, Any]:
             directories = {path: StableFileIdentity.from_stat(before)}
             hashed_bytes = 0
             truncated = False
-            with closing(_directory_entries(path, before)) as entries:
+            with closing(iter_stable_tree_entries(path, before)) as entries:
                 for entry, entry_state in entries:
                     if len(manifest) >= _MAX_MANIFEST_ENTRIES:
                         truncated = True
@@ -480,26 +482,6 @@ def _path_snapshot(path: Path) -> dict[str, Any]:
             "error_type": type(exc).__qualname__,
             "error": str(exc)[:320],
         }
-
-
-def _directory_entries(root: Path, root_state: os.stat_result) -> Iterator[tuple[Path, os.stat_result]]:
-    """Stream the tree and let any unreadable directory invalidate the observation."""
-    pending = [(root, root_state)]
-    while pending:
-        folder, expected = pending.pop()
-        descriptor = os.open(folder, os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY)
-        try:
-            if StableFileIdentity.from_stat(os.fstat(descriptor)) != StableFileIdentity.from_stat(expected):
-                raise StableFileReadError("directory_changed_before_read", folder)
-            with os.scandir(descriptor) as entries:
-                for entry in entries:
-                    path = folder / entry.name
-                    state = entry.stat(follow_symlinks=False)
-                    yield path, state
-                    if stat.S_ISDIR(state.st_mode):
-                        pending.append((path, state))
-        finally:
-            os.close(descriptor)
 
 
 def _path_presence_snapshot(path: Path) -> dict[str, Any]:

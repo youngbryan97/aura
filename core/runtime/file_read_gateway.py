@@ -51,6 +51,32 @@ class StableFileIdentity:
         )
 
 
+def iter_stable_tree_entries(
+    root: Path, root_state: os.stat_result, *, excluded_top_level: frozenset[str] = frozenset(),
+) -> Iterator[tuple[Path, os.stat_result]]:
+    """Stream a no-follow tree walk, refusing directories changed during enumeration."""
+    pending = [(root, root_state)]
+    while pending:
+        folder, expected = pending.pop()
+        descriptor = os.open(folder, os.O_RDONLY | _required_no_follow_flag(folder) | os.O_DIRECTORY)
+        try:
+            if StableFileIdentity.from_stat(os.fstat(descriptor)) != StableFileIdentity.from_stat(expected):
+                raise StableFileReadError("directory_changed_before_read", folder)
+            with os.scandir(descriptor) as entries:
+                for entry in entries:
+                    if folder == root and entry.name in excluded_top_level:
+                        continue
+                    path = folder / entry.name
+                    state = entry.stat(follow_symlinks=False)
+                    yield path, state
+                    if stat.S_ISDIR(state.st_mode):
+                        pending.append((path, state))
+            if StableFileIdentity.from_stat(os.fstat(descriptor)) != StableFileIdentity.from_stat(expected):
+                raise StableFileReadError("directory_changed_during_read", folder)
+        finally:
+            os.close(descriptor)
+
+
 @contextmanager
 def open_stable_readonly_binary(
     path: PathLike,

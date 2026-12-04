@@ -54,33 +54,9 @@ def _existing_directory(path: Path) -> Path:
     return path
 
 
-def _allocated(path: Path) -> int:
-    """Allocated storage, without following symlinks or counting a hard link twice."""
-    seen: set[tuple[int, int]] = set()
-
-    def visit(node: Path) -> int:
-        try:
-            stat = node.lstat()
-        except FileNotFoundError:
-            return 0
-        key = (stat.st_dev, stat.st_ino)
-        if key in seen:
-            return 0
-        seen.add(key)
-        own = stat.st_blocks * 512
-        if node.is_symlink() or not node.is_dir():
-            return own
-        try:
-            return own + sum(visit(child) for child in node.iterdir())
-        except FileNotFoundError:
-            return 0
-
-    return visit(path)
-
-
 def experiment_budget(ledger: RequestsOfHer) -> ExperimentBudget:
     """Observe storage without making the project inventory depend on it."""
-    from core.runtime.disk_budget import free_space
+    from core.runtime.disk_budget import allocated_tree_bytes, free_space
 
     root = experiment_root()
     records = ledger.all()
@@ -92,9 +68,7 @@ def experiment_budget(ledger: RequestsOfHer) -> ExperimentBudget:
         if request.experiment and request.retained_at and not request.removed_at
     }
     try:
-        used = sum(_allocated(path) for path in root.iterdir() if path.name not in kept)
-    except FileNotFoundError:
-        used = 0
+        used = allocated_tree_bytes(root, excluded_top_level=frozenset(kept))
     except OSError:
         used = None
     try:
@@ -152,9 +126,11 @@ def _page_folder(request: Request) -> Path | None:
 
 
 def project_bytes(request: Request) -> int | None:
+    from core.runtime.disk_budget import allocated_tree_bytes
+
     try:
         folder = project_root(request) if request.experiment else _page_folder(request)
-        return _allocated(folder) if folder is not None and folder.is_absolute() and folder.resolve() == folder else None
+        return allocated_tree_bytes(folder) if folder is not None and folder.is_absolute() and folder.resolve() == folder else None
     except (OSError, ProjectConflictError):
         return None
 
