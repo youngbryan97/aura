@@ -9152,6 +9152,29 @@ needs her 27B free (her app down, or her app's own influence trials).
       out kept by what is on the board, so another way to it is not worked out again (Bryan, 3 December: a solved board
       fills in part of the next). At noughts and crosses the rival looks 5 moves ahead: at 6 it cannot be beaten. Its
       depth is also held to a move within one frame of the engine.
+    - 4 December, 14:50: who is played is read by her entailment reader ("The player controls the ..."), over every noun of
+      what was asked, and how they move is read the same way within the family its design chose. The large English parse
+      reads requests for games better than the medium one her other readers share, and only this reader is given it; her
+      reader of what an exchange is about already held it, so nothing more is loaded. On 16 requests written before either
+      was built in, and run once: who is played 16 of 16; how the player moves 15 of 16 within the family, 12 of 16 without
+      it; things found 28 of 30, read right 27 of 30. Given to every reader of grammar, the large parse read 32 of the 34
+      sentences of what_a_sentence_asks's held-out set that the medium one reads, so the others keep the medium one.
+    - 4 December, 14:50, Bryan: "accept any value within a set as true", and "just refute the ones you can absolutely
+      prove". A sum is now worked out over every value in its ranges at once (`ranges` in
+      `core/making/pieces/numbers.js`). A box of ranges it cannot settle is cut in two on the range whose halves say most,
+      until each part is proved, ruled out or left open. An app that works something out is proved before it is built:
+      each result is worked out to a number for every value that may be put in. Where nothing can be worked out for any
+      value of the rest, the edge of what may be put in is moved past it, from where it begins outward. A tip splitter
+      whose people had no least was moved to at least 1 this way, and the loan and length apps were proved whole. An if in
+      a sum now works out only the side its test takes, as a sheet's does. On the world engine, what harms comes sooner
+      as a run goes on, and never sooner than is proved passable at every speed the player can be going: over 40 seconds
+      of a run 23 came, none closer than a jump and a moment to see it; without the proof 99 came and 94 were too close. A
+      run onward goes from its sky toward the next part of the day, its sun setting as the player goes. Every figure is
+      lit from the sky's sun, shaded in the colour of the top of the sky, its lit edge caught; the darker the sky, the
+      more the whole view takes its light's colour. What is near passes low and dark in front, faster than the land; snow
+      and storms fall; a chequered banner stands at the end. Open: weather read from what was asked (7 of 72 requests
+      mention any, and the reading of the sky already covers snow and storms), and the sums of an app, which her model
+      still fills in.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her

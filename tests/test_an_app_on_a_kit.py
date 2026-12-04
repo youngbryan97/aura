@@ -177,6 +177,27 @@ def test_an_app_that_works_something_out_is_whole_on_the_kit_and_every_check_of_
     assert made.design.pieces == [RECKON] and made.design.used == WORKING and "values" in made.design.state
     failing = [(r.name, r.why[:240]) for r in trial.generic if not r.ok]
     assert failing == [], failing
+    said = " ".join(row.get("words", "") for row in made.work.seen()["happened"])
+    assert all(f"{f.name} is proved to be worked out for every value that may be put in" in said for f in sums.found), said
+
+
+def test_where_nothing_can_be_worked_out_past_an_edge_of_what_may_be_put_in_the_edge_is_moved_and_said(tmp_path):
+    """Bryan, 4 December 2026: accept any value in a set as true without verifying each, and refute what can be proved so routes
+    that cannot be die by themselves. Every value of each result is worked out at once (core/making/pieces/numbers.js ranges);
+    where a result cannot be worked out for any bill or tip, people are moved past it from where they begin."""
+    no_edge = _TIP.model_copy(update={"given": [*_TIP.given[:2], Given(name="People", kind="whole number", start=2)]})
+
+    async def ask(prompt, schema, n, **_how):
+        return no_edge if schema is Sums else None
+
+    async def run(browser):
+        made = maker._Maker("tip", ask=ask, write=None, work=Work("w", "tip"), folder=tmp_path, browser=browser)
+        return made, await made._on_a_kit(_app("Tip Split", "What each pays.").model_copy(update={"used": WORKING}), KITS[WORKING])
+
+    made, design = _in_a_browser(run)
+    assert [g["least"] for g in design.course["given"]] == [0, 0, 1], "people below 1 are refuted for every bill and tip, and nothing else moves"
+    said = " ".join(row.get("words", "") for row in made.work.seen()["happened"])
+    assert "People is now at least 1, for past it each pays cannot be worked out for anything else put in" in said, said
 
 
 def test_a_sum_that_names_what_is_not_put_in_is_left_out():

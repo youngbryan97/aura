@@ -410,8 +410,12 @@ class _Maker:
         """The design built on a kit from what it is made of: its state as the kit begins it in its page, with one of each
         thing it keeps as an example, the pictures of what is in it to be painted, and the kit's controls. What a game's kit
         draws behind it is its own, so no backdrop is painted. The design as it was where the kit cannot begin it."""
-        from core.making.kits import examples_of, what_it_begins_as
+        from core.making.kits import examples_of, proof_said, what_it_begins_as, what_its_page_proves
 
+        if proof := await what_its_page_proves(design.model_copy(update={"pieces": [kit.name], "state": {}}), kit, data, self.browser):
+            data = proof["data"]
+            if said := proof_said(kit, proof):
+                self.work.says(said)
         state = await what_it_begins_as(design.model_copy(update={"pieces": [kit.name], "state": {}}), assembled(kit.written(data)), self.browser)
         if not state:
             return design

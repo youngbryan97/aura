@@ -637,7 +637,7 @@ class _Model:
     async def write(self, prompt, n, *, warmth=0.2, given=""):
         self.asked.append(given + prompt)
         # Asked for advice, or to write what holds every check better: what these programs are tried for is elsewhere.
-        if "What would you advise" in prompt or "without changing anything it does" in prompt:
+        if "What contextual advice would you offer" in prompt or "without changing anything it does" in prompt:
             return ""
         return self.again if warmth == 0.7 else self.written.pop(0)
 
@@ -672,16 +672,13 @@ def test_it_is_tested_before_it_is_written_and_kept_whole(tmp_path):
     assert any(row["what"] == "says" and "move the hand" in row["words"] for row in work.seen()["happened"])
 
 
-def test_what_she_told_them_as_she_began_is_held_to_by_the_design(tmp_path):
+def test_what_she_said_in_chat_as_she_began_is_kept_out_of_the_design(tmp_path):
+    """2931800e1 (3 December 2026) kept what she says in chat out of the work it is about: the design is made from what was asked."""
     model = _Model([])
     made = maker._Maker("I want to catch the moths", ask=model.ask, write=model.write, work=Work("w", "x"), folder=tmp_path, browser=None)
-    made.told = "I'll give you a jar, and E lets one go."
     asyncio.run(made.designed())
-    assert any("E lets one go" in prompt and "kept to where it goes with what they asked" in prompt for prompt in model.asked)
-    made.told = ""
-    model.asked.clear()
-    asyncio.run(made.designed())
-    assert not any("You have told them" in prompt for prompt in model.asked)
+    assert model.asked and not any("You have told them" in prompt for prompt in model.asked)
+    assert "told" not in maker.make.__code__.co_varnames[: maker.make.__code__.co_kwonlyargcount + maker.make.__code__.co_argcount]
 
 
 def test_what_fails_is_mended_by_the_part_that_is_wrong_and_kept_only_where_less_fails(tmp_path, unsearched):
@@ -1727,7 +1724,7 @@ def test_what_is_written_is_written_with_the_tests_it_is_to_pass_in_front_of_her
 
     async def write(prompt, n, **_how):
         # Asked for advice by what she consults, as every model here is: what is written is the code.
-        if "What would you advise" in prompt:
+        if "What contextual advice would you offer" in prompt:
             return ""
         prompts.append(prompt)
         return "As a list.\n```js\n" + APP + "\n```"

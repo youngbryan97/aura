@@ -251,6 +251,8 @@ class WorldLook(BaseModel):
     height: int = Field(1600, ge=600, le=4000, description="seen from above, how tall the world is; 600 for one screen")
     sky: Literal["day", "dawn", "dusk", "night", "snow", "desert", "storm"] = Field("day", description="the sky, seen from the side")
     scenery: Literal["hills", "forest", "town", "none"] = Field("hills", description="what stands far off, seen from the side")
+    weather: Literal["none", "rain", "snow", "leaves", "fog", "embers"] = Field("none", description="seen from the side, what falls or drifts across the view")
+    passes: bool = Field(True, description="for a run onward, whether the day goes on toward its next part as the player goes")
     land: SideLand = Field(default_factory=SideLand)
     ground: Literal["rolling", "flat", "platforms"] = Field("rolling", description="seen from the side, what is stood on: rolling land, flat land, or platforms over a fall")
     tilt: float = Field(0.0, ge=-0.3, le=0.4, description="for rolling land, how far down it goes for each pixel across")
@@ -608,6 +610,9 @@ class Kit:
     shaped: Callable[[], type[BaseModel]] | None = None
     #: How what is painted for it is seen, said to her painter.
     seen: str = "seen from the side, whole"
+    #: What its page proves of what it is made of, as a function of the program run there: what it is made of once mended, where
+    #: it moved, and what was proved ({"data", "moved", "proved"}); nothing where it proves nothing.
+    proves: str = ""
 
     def written(self, data: dict[str, Any]) -> dict[str, str]:
         """Its program, written from what it is made of."""
@@ -662,7 +667,8 @@ KITS: dict[str, Kit] = {kit.played: kit for kit in (
     Kit(RECORDS, KEEPING, "an app for keeping things and what is so of each", Records, records_taken, records_controls, _records_said,
         of="app", program=records_program),
     Kit(RECKON, WORKING, "an app that works something out from what is put in", Sums, sums_taken, _reckon_controls, _reckon_said,
-        of="app", program=reckon_program),
+        of="app", program=reckon_program,
+        proves="() => { const m = reckon.mended(PROGRAM.sums()); return { data: m.sums, moved: m.moved, proved: m.proved }; }"),
 )}
 
 
@@ -712,17 +718,48 @@ def kit_for(design: Any) -> Kit | None:
 async def what_it_begins_as(design: Any, code: str, browser: Any) -> dict[str, Any] | None:
     """The state a program begins in, as it begins in its page: for a game on a kit, what the kit makes of its course. None where
     it could not be begun."""
+    return await _read_in_its_page(design, code, browser, "() => JSON.parse(JSON.stringify(PROGRAM.initial()))")
+
+
+async def what_its_page_proves(design: Any, kit: Kit, data: dict[str, Any], browser: Any) -> dict[str, Any] | None:
+    """What a kit's page proves of what a program on it is made of (``Kit.proves``): {"data", "moved", "proved"}, the data mended
+    where the proof moved an edge of it. None where the kit proves nothing or its page could not say."""
+    if not kit.proves:
+        return None
+    from core.making.code_parts import assembled
+
+    got = await _read_in_its_page(design, assembled(kit.written(data)), browser, kit.proves)
+    return got if got and isinstance(got.get("data"), dict) else None
+
+
+def proof_said(kit: Kit, got: dict[str, Any]) -> str:
+    """What a kit's page proved, said: each result worked out for every value that may be put in, or how much of it; and each edge
+    that was moved, and why."""
+    said = []
+    for row in got.get("proved") or []:
+        if row.get("holds") is True:
+            said.append(f"{row['name']} is proved to be worked out for every value that may be put in")
+        else:
+            share = float(row.get("share") or 0.0)
+            said.append(f"{row['name']} is proved to be worked out for {share:.1%} of what may be put in, and says where it cannot be")
+    for row in got.get("moved") or []:
+        edge = f"at least {row['least']:g}" if "least" in row else f"at most {row['most']:g}"
+        said.append(f"{row['given']} is now {edge}, for past it {row['found'].lower()} cannot be worked out for anything else put in")
+    return (f"On the {kit.name} kit, every value at once, none tried one at a time: " + "; ".join(said) + ".") if said else ""
+
+
+async def _read_in_its_page(design: Any, code: str, browser: Any, script: str) -> dict[str, Any] | None:
+    """What ``script``, a function run in the program's page, gives; None where it gives no object or the page could not run it."""
     from core.making.trying import page_of
     from core.runtime.page_gateway import get_page_gateway, page_script
 
-    begun = page_script("() => JSON.parse(JSON.stringify(PROGRAM.initial()))")
     page = await get_page_gateway().new_page(browser, source="making.kits")
     try:
         await page.set_content(page_of(design, code, tests=""), wait_until="load")
-        got = await get_page_gateway().read(page, begun, source="making.kits")
+        got = await get_page_gateway().read(page, page_script(script), source="making.kits")
         return got if isinstance(got, dict) else None
     except Exception as why:  # noqa: BLE001 - a course the kit cannot begin is no state, and the game is made without the kit
-        logger.info("%s could not be begun on its kit: %s", getattr(design, "name", "it"), why)
+        logger.info("%s could not be read on its kit: %s", getattr(design, "name", "it"), why)
         return None
     finally:
         await page.close()

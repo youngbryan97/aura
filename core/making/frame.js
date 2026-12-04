@@ -87,6 +87,14 @@ const Frame = (() => {
     } catch (e) { /* a window with no sound is a window with no sound */ }
   }
 
+  // Two canvases a figure is lit on apart from the picture, kept and grown as the largest figure needs.
+  const litOn = [];
+  function apart(n) { if (typeof document === "undefined") return []; if (!litOn.length) for (let i = 0; i < 2; i++) { const c = document.createElement("canvas"); c.getContext("2d", { willReadFrequently: true }); litOn.push(c); } for (const c of litOn) if (c.width < n + 4 || c.height < n + 4) { c.width = Math.max(c.width, n + 4); c.height = Math.max(c.height, n + 4); } return litOn; }
+  // Lit pictures kept by name and light, the longest unused let go past six million pixels; a colour told to within a sixteenth.
+  const litKept = new Map(); let litPixels = 0;
+  const near = (c) => String(c || "").replace(/[0-9a-f]{2}/gi, (x) => (parseInt(x, 16) >> 4).toString(16));
+  function tint(c, a) { const m = /^#?([0-9a-f]{6}|[0-9a-f]{3})$/i.exec(String(c || "").trim()); if (!m) return `rgba(255,255,255,${a})`; const v = parseInt(m[1].length === 3 ? m[1].replace(/./g, "$&$&") : m[1], 16); return `rgba(${v >> 16},${(v >> 8) & 255},${v & 255},${Math.max(0, Math.min(1, a))})`; }
+
   // ── the pen a game draws with: a world of 960 by 600, whatever the window is ───────────────────────────────────
   function pen(ctx, t) {
     const opt = (o) => { ctx.globalAlpha = o && o.alpha != null ? Math.max(0, Math.min(1, o.alpha)) : 1;
@@ -111,7 +119,26 @@ const Frame = (() => {
       // stands in for it (o.otherwise: a kit's walker, gem or rock), or a plain shape.
       picture(name, x, y, o) { o = o || {}; const img = painted(name), size = o.size || 40; if (img) { const k = size / Math.max(img.naturalWidth, img.naturalHeight), w = img.naturalWidth * k, h = img.naturalHeight * k; ctx.save(); ctx.translate(x, y); if (o.turn) ctx.rotate(o.turn); if (o.flip) ctx.scale(-1, 1); if (o.alpha != null) ctx.globalAlpha = Math.max(0, Math.min(1, o.alpha)); ctx.drawImage(img, -w / 2, -h / 2, w, h); ctx.restore(); return; } const figure = typeof figures === "undefined" ? null : figures.all[name] ? name : figures.all[o.otherwise] ? o.otherwise : null; if (figure) return figures.draw(g, figure, x, y, { ...o, t: o.t != null ? o.t : g.t }); g.ellipse(x, y, size / 2, size / 3, "rgba(0,0,0,0.16)", { alpha: o.alpha }); },
       backdrop(name, o) { o = o || {}; const img = painted(name); g.screen(() => { if (!img) return g.sky("#26304a", "#8593b5"); const k = Math.max(W / img.naturalWidth, H / img.naturalHeight), w = img.naturalWidth * k, h = img.naturalHeight * k, off = (((o.scroll || 0) % (2 * w)) + 2 * w) % (2 * w); ctx.globalAlpha = o.alpha != null ? o.alpha : 1; if (o.vertical) { const by = (((o.scroll || 0) % (2 * h)) + 2 * h) % (2 * h); for (let i = 0; i * h - by < H; i++) { const top = i * h - by; if (top + h < 0) continue; if (i % 2) { ctx.save(); ctx.translate((W - w) / 2, top + h); ctx.scale(1, -1); ctx.drawImage(img, 0, 0, w, h); ctx.restore(); } else ctx.drawImage(img, (W - w) / 2, top, w, h); } ctx.globalAlpha = 1; return; } for (let i = 0; i * w - off < W; i++) { const left = i * w - off; if (left + w < 0) continue; if (i % 2) { ctx.save(); ctx.translate(left + w, (H - h) / 2); ctx.scale(-1, 1); ctx.drawImage(img, 0, 0, w, h); ctx.restore(); } else ctx.drawImage(img, left, (H - h) / 2, w, h); } ctx.globalAlpha = 1; }); },
-      at(x, y, turn, draw) { ctx.save(); ctx.translate(x, y); if (turn) ctx.rotate(turn); draw(drawn); ctx.restore(); } };
+      at(x, y, turn, draw) { ctx.save(); ctx.translate(x, y); if (turn) ctx.rotate(turn); draw(drawn); ctx.restore(); },
+      // Drawn by one light: what draw(d) puts down about (0, 0) is drawn apart, lightened toward where the light is (o.from, an angle:
+      // -Math.PI / 2 is straight above), shaded away from it in o.shade, its edge on the lit side caught in o.color, o.k how strongly,
+      // and set down at (x, y), whatever it is: a figure or a picture she painted. Where nothing can be drawn apart it is drawn as it is.
+      // What is drawn the same each time is named by o.key, lit once at a size a step larger than it is drawn, and the lit picture kept.
+      lit(x, y, size, draw, o) { o = o || {}; const m = ctx.getTransform(), seen = Math.max(0.5, Math.hypot(m.a, m.b)), wide = Math.ceil(size * 2.4 * seen), n = Math.min(1400, o.key == null ? wide : Math.ceil(2 ** (Math.ceil(Math.log2(Math.max(8, wide)) * 6) / 6))), k = seen * n / Math.max(1, wide), h = n / 2;
+        const from = o.from == null ? -2.2 : o.from, strength = o.k == null ? 0.35 : o.k, name = o.key == null ? null : `${o.key}|${n}|${Math.round(from * 32)}|${near(o.color)}|${near(o.shade)}|${Math.round(strength * 50)}`, kept = name && litKept.get(name);
+        if (kept) { litKept.delete(name); litKept.set(name, kept); ctx.save(); ctx.translate(x, y); ctx.drawImage(kept, 0, 0, n, n, -h / k, -h / k, n / k, n / k); ctx.restore(); return; }
+        const [a, b] = apart(n);
+        if (!a || n < 8) { ctx.save(); ctx.translate(x, y); draw(drawn); ctx.restore(); return; }
+        const q = a.getContext("2d"), r = b.getContext("2d"), dx = Math.cos(from), dy = Math.sin(from), reach = size * k * 0.55, w = Math.max(1, 2.2 * k);
+        for (const c of [q, r]) { c.setTransform(1, 0, 0, 1, 0, 0); c.globalCompositeOperation = "source-over"; c.globalAlpha = 1; c.clearRect(0, 0, n + 4, n + 4); }
+        q.setTransform(k, 0, 0, k, h, h); draw(pen(q, t)); q.setTransform(1, 0, 0, 1, 0, 0); q.shadowBlur = 0; q.globalAlpha = 1;
+        // The edge that catches it: what is drawn, less itself moved away from the light.
+        r.drawImage(a, 0, 0, n, n, 0, 0, n, n); r.globalCompositeOperation = "destination-out"; r.drawImage(a, 0, 0, n, n, -dx * w, -dy * w, n, n); r.globalCompositeOperation = "source-atop"; r.fillStyle = o.color || "#fff6dc"; r.fillRect(0, 0, n, n);
+        q.globalCompositeOperation = "source-atop"; const f = q.createLinearGradient(h + dx * reach, h + dy * reach, h - dx * reach, h - dy * reach);
+        f.addColorStop(0, tint(o.color || "#fff6dc", strength * 0.7)); f.addColorStop(0.4, tint(o.color || "#fff6dc", 0)); f.addColorStop(1, tint(o.shade || "#1a2140", Math.min(0.85, strength * 1.6))); q.fillStyle = f; q.fillRect(0, 0, n, n);
+        q.globalCompositeOperation = "source-over"; q.globalAlpha = Math.min(1, strength * 1.8); q.drawImage(b, 0, 0, n, n, 0, 0, n, n); q.globalAlpha = 1;
+        let shown = a; if (name) { shown = document.createElement("canvas"); shown.width = shown.height = n; shown.getContext("2d").drawImage(a, 0, 0, n, n, 0, 0, n, n); litKept.set(name, shown); litPixels += n * n; for (const [old, c] of litKept) { if (litPixels <= 6e6) break; litKept.delete(old); litPixels -= c.width * c.height; } }
+        ctx.save(); ctx.translate(x, y); ctx.drawImage(shown, 0, 0, n, n, -h / k, -h / k, n / k, n / k); ctx.restore(); } };
     // What the pen does not name is the canvas's own, as a canvas is drawn on anywhere: g.fillRect(...), g.fillStyle = ...
     // LIVE 28 November 2026 a book's spine drawn with g.fillRect broke the page it was in, and every test of it held.
     const drawn = new Proxy(g, {

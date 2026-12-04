@@ -17,8 +17,8 @@ const side = {
   mix: (a, b, t) => { const n = (c) => { const m = /^#?([0-9a-f]{6})$/i.exec(String(c).trim()); return m ? [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)) : [128, 128, 128]; }, x = n(a), y = n(b);
     return "#" + x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, "0")).join(""); },
   // What is far off: hills in layers, each further one nearer the colour of the sky, mist between, moving slower the further it is.
-  far: (s, g, o) => { const kind = o.sky || "day", sky = (scene.kinds[kind] || scene.kinds.day)[2], near = o.far || scene.shade((s.course.land || {}).top || "#6dbb4a", -0.3);
-    scene.sky(g, { kind, scroll: s.cam.x * 0.03 });
+  far: (s, g, o) => { const at = o.sky && typeof o.sky === "object" ? o.sky : scene.at(o.sky || "day"), sky = at.bottom, near = o.far || scene.shade((s.course.land || {}).top || "#6dbb4a", -0.3);
+    scene.sky(g, { ...at, scroll: s.cam.x * 0.03 });
     g.screen((d) => { const x = d.ctx;
       for (let i = 0; i < 4; i++) { const colour = side.mix(sky, near, (i + 1) / 5), y0 = H * (0.42 + i * 0.075), tall = 70 - i * 9, k = 0.05 + i * 0.12, seed = 11 + i * 7;
         x.fillStyle = colour; x.beginPath(); x.moveTo(-4, H + 4);
@@ -1005,7 +1005,8 @@ const board = {
 //? painted((g) => board.draw(board.begin({ game: "merge" }), g)).colours > 10
 
 //# reckon: a whole app that works something out from what is put in: a tip and what each pays, a loan's payment, a recipe for more people, a measure in other units. The program says what is put in and how each result is worked out; how it is laid out, checked and shown is this piece's
-//  needs: formula
+//  needs: formula, ranges
+//  reckon.proved(c) -> for each result {name, holds, share}: whether it is worked out to a number for every value that may be put in, all at once and none tried one at a time; reckon.mended(c) -> {sums, moved, proved}: where nothing can be worked out for any value of the rest, the edge of what may be put in is moved to where something can, reaching out from where it begins
 //  The program's own functions, each a line: initial() { return reckon.begin(this.sums()); }  update(s, e) { reckon.step(s, e, this); }  view(s, ui) { return reckon.view(s, ui, this); }  derived(s) { return reckon.derived(s, this); }
 //  sums() returns: { given: [{ name: "Bill", kind: "number|money|percent|whole number|choice", unit, least, most, step, start, choices: [{ name, value }] }], found: [{ name: "Each pays", sum: "bill * (1 + tip / 100) / people", kind: "number|money|percent|whole number", unit, says }] }
 //  A sum names what is put in by its name in lower case, words joined by _ ("people", "tip_percent"), with + - * / ^ ( ) and round min max if sqrt abs. What is put in begins at its start and is kept between openings; each result is worked out as it changes, the first largest, and where it cannot be (something not filled in, a division by nothing, beyond what is allowed) it says why, never a wrong figure. The window's own Start over puts everything back to its start.
@@ -1025,6 +1026,33 @@ const reckon = {
       catch (e) { got[f.name] = null; because[f.name] = /division by zero/.test(String(e && e.message)) ? "It would be divided by nothing." : "It cannot be worked out from these."; } }
     return { got, because }; },
   derived: (s, program) => reckon.found(s, program.sums()).got,
+  // What a result's sum may be given: each number between the least and most it may be, a whole number on whole numbers, and each choice in turn (the span of them, where there are too many to take in turn).
+  allowed: (c, sum) => { const named = new Set(String(sum).match(/[A-Za-z_][A-Za-z0-9_]*/g) || []), box = {}, whole = [], choices = [];
+    for (const g of c.given || []) { const k = reckon.key(g.name); if (!named.has(k)) continue;
+      if (g.kind === "choice") { const v = [...new Set((g.choices || []).map((x) => Number(x.value)))]; if (v.length) choices.push([k, v]); continue; }
+      box[k] = [g.least ?? -Infinity, g.most ?? Infinity]; if (g.kind === "whole number") { whole.push(k); box[k] = [Math.ceil(box[k][0]), Math.floor(box[k][1])]; } }
+    if (choices.reduce((n, [, v]) => n * v.length, 1) > 64) return { boxes: [{ ...box, ...Object.fromEntries(choices.map(([k, v]) => [k, [Math.min(...v), Math.max(...v)]])) }], whole };
+    let boxes = [box]; for (const [k, vs] of choices) boxes = boxes.flatMap((b) => vs.map((v) => ({ ...b, [k]: [v, v] }))); return { boxes, whole }; },
+  runs: (c, f, most = 600) => { const { boxes, whole } = reckon.allowed(c, f.sum); return { boxes, whole, runs: boxes.map((b) => ranges.worked(f.sum, b, { whole, most })) }; },
+  proved: (c) => (c.found || []).map((f) => { const { runs } = reckon.runs(c, f);
+    return { name: f.name, holds: runs.every((r) => r.holds === true) ? true : runs.some((r) => r.holds === false) ? false : null, share: runs.reduce((n, r) => n + r.share, 0) / runs.length }; }),
+  // Where a result cannot be worked out for any value of what else is put in, nobody can put that in and be told anything: the edge of what may be put in is moved past it, from where it begins outward as far as it reaches.
+  mended: (c) => { const out = JSON.parse(JSON.stringify(c)), moved = [];
+    for (let again = 0; again <= (out.given || []).length; again++) { let changed = false;
+      for (const f of out.found || []) { const { boxes, whole, runs } = reckon.runs(out, f);
+        for (const g of out.given || []) { const k = reckon.key(g.name); if (g.kind === "choice" || !(k in boxes[0])) continue;
+          const w = whole.includes(k) ? 1 : 0, [lo0, hi0] = boxes[0][k], start = Math.min(Math.max(Number(g.start) || 0, lo0), hi0), spans = [];
+          for (const [lo, hi] of runs.flatMap((r) => r.refuted.map((b) => b[k])).sort((a, b) => a[0] - b[0])) { const last = spans[spans.length - 1]; if (last && lo <= last[1] + w) last[1] = Math.max(last[1], hi); else spans.push([lo, hi]); }
+          for (const [lo, hi] of spans.slice(0, 16)) { if (lo <= start && start <= hi) continue;
+            const slab = boxes.map((b) => ranges.worked(f.sum, { ...b, [k]: [lo, hi] }, { whole, most: 200 }));
+            if (!slab.every((r) => r.holds === false && !r.proved.length && !r.open.length)) continue;
+            // A number with no whole step stops at the plainest number between what is ruled out and the first it proved, so nothing proved is lost.
+            const proved = runs.flatMap((r) => r.proved.map((b) => b[k])), up = Math.min(...proved.map((r) => r[0]).filter((v) => v >= hi)), down = Math.max(...proved.map((r) => r[1]).filter((v) => v <= lo));
+            const least = w ? hi + 1 : Number.isFinite(up) ? ranges.plainest(hi, up) : hi, most = w ? lo - 1 : Number.isFinite(down) ? -ranges.plainest(-lo, -down) : lo;
+            if (hi < start && least <= start && (g.least == null || least > g.least)) { g.least = least; moved.push({ given: g.name, least, found: f.name }); changed = true; }
+            if (lo > start && most >= start && (g.most == null || most < g.most)) { g.most = most; moved.push({ given: g.name, most, found: f.name }); changed = true; } } } }
+      if (!changed) break; }
+    return { sums: out, moved, proved: reckon.proved(out) }; },
   shown: (f, v) => { if (v == null) return "—"; const unit = f.unit ? ` ${f.unit}` : "";
     if (f.kind === "money") return `${f.unit || "$"}${v.toLocaleString("en", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     if (f.kind === "percent") return `${Math.round(v * 10) / 10}%`; if (f.kind === "whole number") return `${Math.round(v).toLocaleString("en")}${unit}`;
@@ -1052,11 +1080,15 @@ const reckon = {
 //? (() => { const c = { given: [{ name: "Bill", kind: "money", start: 60 }, { name: "People", kind: "whole number", start: 2, least: 1 }], found: [{ name: "Each pays", sum: "bill / people", kind: "money" }] }, P = { sums: () => c }, s = reckon.begin(c); reckon.step(s, { type: "input", name: "given:people", value: 0 }, P); const r = reckon.found(s, c); reckon.step(s, { type: "input", name: "given:bill", value: "" }, P); const q = reckon.found(s, c); return r.got["Each pays"] === null && r.because["Each pays"] === "People is at least 1." && q.because["Each pays"] === "Fill in bill."; })()
 //? (() => { const c = { given: [{ name: "Length", kind: "number", start: 10 }, { name: "From", kind: "choice", choices: [{ name: "metres", value: 1 }, { name: "feet", value: 0.3048 }] }], found: [{ name: "In metres", sum: "length * from", kind: "number", unit: "m" }] }, P = { sums: () => c }, s = reckon.begin(c); reckon.step(s, { type: "input", name: "given:from", value: "feet" }, P); return Math.abs(reckon.derived(s, P)["In metres"] - 3.048) < 1e-9 && reckon.shown(c.found[0], 3.048) === "3.05 m"; })()
 //? (() => { const c = { given: [{ name: "Bill", kind: "money", start: 60 }], found: [{ name: "Half", sum: "bill / 2", kind: "money" }] }, P = { sums: () => c }, s = reckon.begin(c); reckon.step(s, { type: "input", name: "given:bill", value: 10 }, P); return s.values.bill === 10 && reckon.derived(s, P).Half === 5 && reckon.begin(c).values.bill === 60; })()
+//? (() => { const c = { given: [{ name: "Bill", kind: "money", start: 60, least: 0 }, { name: "Tip", kind: "percent", start: 15 }, { name: "People", kind: "whole number", start: 2 }], found: [{ name: "Each pays", sum: "bill * (1 + tip / 100) / people" }, { name: "Tip in all", sum: "bill * tip / 100" }] }, m = reckon.mended(c); return m.sums.given[2].least === 1 && m.moved.length === 1 && m.proved.every((p) => p.holds === true && p.share === 1) && c.given[2].least === undefined; })()
+//? (() => { const m = reckon.mended({ given: [{ name: "Rate", kind: "percent", start: 5 }], found: [{ name: "Years to double", sum: "ln(2) / ln(1 + rate / 100)" }] }); return m.sums.given[0].least === -100 && m.proved[0].holds === null && m.proved[0].share > 0.9; })()
+//? (() => { const m = reckon.mended({ given: [{ name: "Total", kind: "number", start: 10 }, { name: "Per", kind: "choice", choices: [{ name: "none", value: 0 }, { name: "one", value: 1 }] }], found: [{ name: "Each", sum: "total / per" }] }); return m.proved[0].holds === false && !m.moved.length && m.sums.given[1].choices.length === 2; })()
+//? (() => { const m = reckon.mended({ given: [{ name: "People", kind: "whole number", start: 0, least: 0, most: 20 }, { name: "Bill", kind: "money", start: 50 }], found: [{ name: "Each", sum: "if(people > 0, bill / people, 0)" }] }); return m.proved[0].holds === true && !m.moved.length; })()
 
 //# world: a whole game of figures and things, made of how the player moves, where things come from, how each moves, and what each is: to be had, harmful, or beaten. Any game of figures moving is these put together; the side, above and platforms pieces build the world it is played in
-//  needs: side, above, platforms, scene, particles, ease, figures, light, grid, path, angles
+//  needs: side, above, platforms, scene, particles, ease, figures, light, weather, ranges, grid, path, angles
 //  The program's own functions, each a line: initial() { return world.begin(this.course()); }  update(s, e) { world.step(s, e, this); }  draw(s, g) { world.draw(s, g, this); }  score(s) { return s.score; }  over(s) { return world.over(s); }  hud(s) { return world.hud(s); }
-//  course() returns: { seen: "from the side|from above", world: { length (side: how far to the far end, 0 for one screen), width, height (above), sky, scenery: "hills|forest|town|none", land: {top, soil}, ground: "rolling|flat|platforms", tilt, hills, climb, below, floor (above: grass|stone|wood|sand|snow|metal|tiles|water|dirt|space), stands: {kind, many} (above) },
+//  course() returns: { seen: "from the side|from above", world: { length (side: how far to the far end, 0 for one screen), width, height (above), sky, scenery: "hills|forest|town|none", weather: "none|rain|snow|leaves|fog|embers", passes (a run onward goes from its sky toward the next part of the day; false where it stays), land: {top, soil}, ground: "rolling|flat|platforms", tilt, hills, climb, below, floor (above: grass|stone|wood|sand|snow|metal|tiles|water|dirt|space), stands: {kind, many} (above) },
 //    player: { picture, size, moves: "runs onward|runs and jumps|left and right|follows the pointer|any way|steers|flies onward", speed, jump, shoots },
 //    things: [{ name, picture, size, worth, harms, slows, comes: "placed|from above|from ahead|from every side", count, every (seconds between, for what comes), moves: "stays|falls|comes at the player|wanders|chases|flees|rolls|walks|flies to and fro", speed, beaten: "never|by landing on it|by a shot", at: "ground|air" }],
 //    lives, time, goal }
@@ -1069,6 +1101,26 @@ const world = {
   BUILT: ["stays", "falls", "comes at the player", "wanders", "chases", "flees", "rolls", "walks", "flies to and fro"],
   G: 2200,
   kind: (s, name) => (s.game.things || []).find((k) => k.name === name) || {},
+  // The sky as the run goes: on a run onward the day goes on with the player, from its own sky toward the next of the day, as far as
+  // the player has gone. Seen from above, a day's light, or space's.
+  NEXT: { dawn: "day", day: "dusk", dusk: "night", night: "dawn", desert: "dusk", snow: "dusk" },
+  sky: (s) => { const w = s.game.world || {}, kind = w.sky || "day", then = world.NEXT[kind];
+    if (s.seen === "above") return scene.at(w.floor === "space" ? "space" : "day");
+    if (s.view !== "onward" || !then || w.passes === false) return scene.at(kind);
+    return scene.toward(scene.at(kind), scene.at(then), Math.max(0, Math.min(1, s.player.x / s.length)) ** 1.4); },
+  // How long a person takes to see what comes and begin to move: simple reaction to what is seen is about a quarter of a second.
+  SEE: 0.3,
+  // Whether a harmful thing that comes at the player from ahead on a run onward may come now. The player may be going at any speed
+  // between the least and the most a run allows, and for every one of them at once (numbers.js ranges, none tried one at a time)
+  // it must reach the player so long after the last that a jump over that one has landed and this one has been seen, and pass
+  // before the jump over it comes down. Where that is not proved it waits, so what comes sooner as the run goes on never comes
+  // too soon to be got by.
+  roomFor: (s, k) => { const last = s.lastHarm, p = s.player, pc = s.game.player || {};
+    if (!k.harms || k.comes !== "from ahead" || s.seen !== "side" || s.view !== "onward" || !last) return true;
+    const size = k.size || 34, sp = Math.min(k.speed || 200, p.speed * 1.2), air = s.moves === "runs onward" && p.jump > 0 ? (2 * Math.sqrt(2 * world.G * p.jump)) / world.G : 0;
+    return ranges.prove("waited + far / (speed + going) - before / (was + going) - air - see - (size + body) / (speed + going)",
+      { waited: s.t - last.t, far: s.cam.x + W / 2 + size - p.x, speed: sp, before: last.d, was: last.sp, air, see: world.SEE, size, body: p.size, going: [pc.least || 80, pc.most || 520] },
+      (r) => (r[0] >= 0 ? "yes" : r[1] < 0 ? "no" : ""), { most: 24 }).holds === true; },
   // How a thing moves, where its kind does not say: what comes from above falls, what comes from elsewhere comes at the player.
   how: (k) => k.moves || (k.comes === "from above" ? "falls" : k.comes && k.comes !== "placed" ? "comes at the player" : "stays"),
   seen: (c) => (["any way", "steers"].includes((c.player || {}).moves) || c.seen === "from above" ? "above" : "side"),
@@ -1123,6 +1175,7 @@ const world = {
     const how = world.how(k);
     if (how === "falls") o.vy = world.fall(s, k);
     if (how === "comes at the player") { const sp = Math.min(k.speed || 200, p.speed * 1.2), d = Math.hypot(p.x - o.x, p.y - o.y) || 1; if (k.comes === "from ahead") o.vx = -sp; else { o.vx = ((p.x - o.x) / d) * sp; o.vy = s.seen === "side" ? 0 : ((p.y - o.y) / d) * sp; } }
+    if (k.harms && k.comes === "from ahead" && s.seen === "side") s.lastHarm = { t: s.t, d: o.x - p.x, sp: Math.abs(o.vx) || Math.min(k.speed || 200, p.speed * 1.2) };
     s.things.push(o);
   },
   // How a thing moves by itself, as its kind says.
@@ -1186,7 +1239,9 @@ const world = {
     if (shoots && p.cool <= 0 && (jumps ? held.f : held.Space || p.buffer > 0)) { p.cool = 0.28; if (!jumps) p.buffer = 0; const up = moves === "left and right" || moves === "follows the pointer"; s.shots.push({ x: p.x, y: p.y - (s.seen === "side" ? p.size * 0.5 : 0), vx: up ? 0 : (s.seen === "above" ? Math.cos(p.turn || (p.face > 0 ? 0 : Math.PI)) : p.face) * 720, vy: up ? -720 : s.seen === "above" && moves === "steers" ? Math.sin(p.turn) * 720 : 0, life: 1.2 }); play("shoot"); }
     for (const b of s.shots) { b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt; }
     // ── what comes ──
-    for (const k of c.things || []) { if (!k.comes || k.comes === "placed") continue; const gap = Math.max(0.25, k.every || 1.5) * (1 - Math.min(0.45, s.t / 240)); s.due[k.name] = (s.due[k.name] ?? gap * 0.6) - dt; const now = s.things.filter((o) => o.name === k.name && !o.gone).length; if (s.due[k.name] <= 0 && now < (k.count || 8)) { s.due[k.name] = gap; world.spawn(s, k); } }
+    // What comes comes sooner as the run goes on (as time goes, where it goes nowhere), and never so soon it cannot be got by.
+    const on = s.view === "onward" ? Math.min(1, s.player.x / s.length) : Math.min(1, s.t / 240);
+    for (const k of c.things || []) { if (!k.comes || k.comes === "placed") continue; const gap = Math.max(0.25, k.every || 1.5) * (1 - 0.45 * on); s.due[k.name] = (s.due[k.name] ?? gap * 0.6) - dt; const now = s.things.filter((o) => o.name === k.name && !o.gone).length; if (s.due[k.name] <= 0 && now < (k.count || 8) && world.roomFor(s, k)) { s.due[k.name] = gap; world.spawn(s, k); } }
     // ── how each thing moves, and what touches what ──
     if (s.seen === "above") { const moving = s.things.filter((o) => { const k = world.kind(s, o.name); return ["chases", "wanders", "flees"].includes(k.moves) && (k.comes || "placed") === "placed"; });
       const sub = { ...s, things: moving, course: { ...c, things: (c.things || []).map((k) => ({ ...k, moves: ["chases", "wanders", "flees"].includes(k.moves) ? k.moves : "stays" })) } };
@@ -1256,12 +1311,14 @@ const world = {
     ...(c.time ? [{ label: "Time", value: `${Math.max(0, Math.ceil(c.time - s.t))}s` }] : []), ...(c.goal ? [{ label: "Goal", value: c.goal }] : []),
     ...(s.view === "onward" || s.goal ? [{ label: "Distance", value: `${Math.min(100, Math.round((100 * s.player.x) / (s.goal ? s.goal.x : s.length)))}%` }] : [])]; },
   draw: (s, g) => {
-    const c = s.game, w = c.world || {}, p = s.player, land = w.land || {}, top = land.top || "#6dbb4a", soil = land.soil || "#7a5a3f";
+    const c = s.game, w = c.world || {}, p = s.player, land = w.land || {}, top = land.top || "#6dbb4a", soil = land.soil || "#7a5a3f", sky = world.sky(s), lit = light.of(sky);
     // What is behind it.
     if (s.seen === "above") { if ((w.floor || "grass") === "space") { scene.sky(g, { kind: "space" }); scene.stars(g, { n: 140, seed: 1, scroll: { x: s.cam.x * 0.15, y: s.cam.y * 0.15 } }); } else scene.floor(g, { kind: w.floor || "grass", scroll: { x: s.cam.x - W / 2, y: s.cam.y - H / 2 }, seed: 1 }); }
-    else { side.far({ ...s, course: { land: { top } } }, g, { sky: w.sky || "day" });
-      if (w.scenery === "forest") scene.trees(g, { y: H * 0.72, size: 120, color: side.mix(scene.shade(top, -0.45), "#3a4a3a", 0.3), seed: 5, scroll: s.cam.x * 0.55 });
-      if (w.scenery === "town") scene.skyline(g, { y: H * 0.74, tall: 150, color: side.mix(scene.shade(top, -0.5), "#38405a", 0.5), seed: 4, scroll: s.cam.x * 0.45 }); }
+    else { side.far({ ...s, course: { land: { top } } }, g, { sky });
+      // What stands between the far hills and the land takes on the colour of the air between, and the air is thicker low down.
+      if (w.scenery === "forest") scene.trees(g, { y: H * 0.72, size: 120, color: side.mix(side.mix(scene.shade(top, -0.45), "#3a4a3a", 0.3), sky.mid, 0.2), seed: 5, scroll: s.cam.x * 0.55 });
+      if (w.scenery === "town") scene.skyline(g, { y: H * 0.74, tall: 150, color: side.mix(side.mix(scene.shade(top, -0.5), "#38405a", 0.5), sky.mid, 0.2), seed: 4, scroll: s.cam.x * 0.45 });
+      if (w.scenery === "forest" || w.scenery === "town") g.screen((d) => { const f = d.ctx.createLinearGradient(0, H * 0.5, 0, H * 0.76); f.addColorStop(0, scene.rgba(sky.bottom, 0)); f.addColorStop(1, scene.rgba(sky.bottom, 0.28)); d.ctx.globalAlpha = 1; d.ctx.fillStyle = f; d.ctx.fillRect(0, H * 0.5, W, H * 0.26); }); }
     const sx = s.cam.shake ? Math.sin(s.t * 91) * s.cam.shake : 0, sy = s.cam.shake ? Math.cos(s.t * 77) * s.cam.shake : 0, L = s.cam.x - W / 2 - 60, R = s.cam.x + W / 2 + 60;
     g.ctx.save(); g.ctx.translate(W / 2 - s.cam.x + sx, H / 2 - s.cam.y + sy);
     // The ground: the land, the ledges, or nothing.
@@ -1273,9 +1330,13 @@ const world = {
       for (const l of s.ledges) { if (l.x > R || l.x + l.w < L) continue; const body = g.ctx.createLinearGradient(0, l.y, 0, l.y + 90); body.addColorStop(0, scene.shade(soil, 0.05)); body.addColorStop(1, scene.shade(soil, -0.4)); g.ctx.fillStyle = body; g.ctx.beginPath(); g.ctx.moveTo(l.x + 6, l.y); g.ctx.lineTo(l.x + l.w - 6, l.y); g.ctx.quadraticCurveTo(l.x + l.w + 4, l.y + 40, l.x + l.w - 24, l.y + 86); g.ctx.lineTo(l.x + 24, l.y + 86); g.ctx.quadraticCurveTo(l.x - 4, l.y + 40, l.x + 6, l.y); g.ctx.fill();
         g.rect(l.x, l.y - 6, l.w, 16, scene.shade(top, -0.2), { r: 8 }); g.rect(l.x, l.y - 8, l.w, 12, top, { r: 7 }); g.rect(l.x + 6, l.y - 7, l.w - 12, 3, scene.shade(top, 0.3), { r: 2 }); }
       if (s.goal) { const fx = s.goal.x, fy = s.goal.y; g.line(fx, fy - 8, fx, fy - 120, "#e8e8e8", 5); g.ctx.fillStyle = "#ff5a5f"; g.ctx.beginPath(); g.ctx.moveTo(fx, fy - 120); for (let i = 0; i <= 10; i++) g.ctx.lineTo(fx + i * 6, fy - 120 + Math.sin(s.t * 6 + i * 0.6) * 4 + i * 1.5); for (let i = 10; i >= 0; i--) g.ctx.lineTo(fx + i * 6, fy - 84 + Math.sin(s.t * 6 + i * 0.6) * 4 - i * 1.5); g.ctx.closePath(); g.ctx.fill(); } }
+    // Where a run onward ends: two posts and a chequered banner across the land.
+    if (s.view === "onward" && s.land && s.length > L - 200 && s.length < R + 200) { const fx = s.length, fy = side.groundAt(s, fx), tall = 170;
+      for (const dx of [-72, 72]) { g.rect(fx + dx - 5, fy - tall, 10, tall + 4, "#e9e4da", { r: 3 }); g.rect(fx + dx - 5, fy - tall, 3, tall, "#ffffff", { alpha: 0.6 }); }
+      for (let i = 0; i < 14; i++) for (let j = 0; j < 2; j++) g.rect(fx - 70 + i * 10, fy - tall + 4 + j * 10 + Math.sin(s.t * 4 + i * 0.5) * 2, 10.5, 10.5, (i + j) % 2 ? "#1c1f26" : "#ffffff"); }
     // Everything that stands, in order down the view where it is seen from above.
     const all = [];
-    for (const t of s.stands || []) if (t.x > L - t.size && t.x < R + t.size) all.push({ y: t.y, draw: () => { light.shadow(g, t.x, t.y + t.r * 0.4, t.r * 2.2, t.r * 0.8, 0.28); figures.draw(g, ((w.stands || {}).kind) || "rock", t.x, t.y - t.size * 0.38, { size: t.size }); } });
+    for (const t of s.stands || []) if (t.x > L - t.size && t.x < R + t.size) all.push({ y: t.y, draw: () => { light.shadow(g, t.x, t.y + t.r * 0.4, t.r * 2.2, t.r * 0.8, 0.28); g.lit(t.x, t.y - t.size * 0.38, t.size, (d) => figures.draw(d, ((w.stands || {}).kind) || "rock", 0, 0, { size: t.size, t: 0 }), { ...lit, key: ((w.stands || {}).kind) || "rock" }); } });
     for (const o of s.things) {
       if (o.gone || o.x < L - o.size || o.x > R + o.size) continue;
       const k = world.kind(s, o.name), how = world.how(k), grow = ease.out(Math.max(0, Math.min(1, o.grow ?? 1))), size = o.size * grow, bob = k.harms ? 0 : Math.sin(s.t * 3 + o.id) * 3, onGround = s.seen === "side" && s.land && !o.air && !["falls", "flies to and fro", "comes at the player"].includes(how) && Math.abs(world.floor(s, o.x) - o.y) < o.size;
@@ -1283,7 +1344,7 @@ const world = {
       all.push({ y: s.seen === "above" ? o.y : 0, draw: () => {
         if (s.seen === "above") light.shadow(g, o.x, o.y + size * 0.42, size * 0.8, size * 0.22, 0.22); else if (onGround) g.ellipse(o.x, world.floor(s, o.x) + 2, size * 0.4, size * 0.08, "#000", { alpha: 0.2 });
         g.ctx.save(); g.ctx.shadowColor = k.harms ? "rgba(30,12,0,0.85)" : "rgba(255,236,160,0.95)"; g.ctx.shadowBlur = k.harms ? 10 : 16;
-        g.picture(k.picture || o.name, o.x, o.y + bob, { size, turn: how === "rolls" ? o.spin : 0, flip: (o.face || -1) < 0 && how !== "stays" && how !== "falls", t: (o.stride || 0) / (2 * Math.PI), otherwise: k.harms ? (how === "falls" ? "rock" : how !== "stays" ? (s.seen === "above" ? "dog" : "bird") : "rock") : "gem" }); g.ctx.restore();
+        g.lit(o.x, o.y + bob, size, (d) => d.picture(k.picture || o.name, 0, 0, { size, turn: how === "rolls" ? o.spin : 0, flip: (o.face || -1) < 0 && how !== "stays" && how !== "falls", t: (o.stride || 0) / (2 * Math.PI), otherwise: k.harms ? (how === "falls" ? "rock" : how !== "stays" ? (s.seen === "above" ? "dog" : "bird") : "rock") : "gem" }), lit); g.ctx.restore();
         const glint = (s.t * 0.6 + o.id * 0.37) % 1; if (!k.harms && glint < 0.14) { const r = size * 0.28 * Math.sin((glint / 0.14) * Math.PI), gx = o.x + size * 0.22, gy = o.y + bob - size * 0.22; g.line(gx - r, gy, gx + r, gy, "#ffffff", 2, { alpha: 0.9 }); g.line(gx, gy - r, gx, gy + r, "#ffffff", 2, { alpha: 0.9 }); }
         if (o.alert > 0) g.text("!", o.x, o.y - size * 0.75, { size: 26, weight: 900, color: "#ffdf5a", align: "center", glow: 6, glowColor: "#000", alpha: Math.min(1, o.alert * 3) });
       } });
@@ -1293,13 +1354,18 @@ const world = {
       if (s.seen === "above") light.shadow(g, p.x, p.y + p.size * 0.42, p.size * 0.8, p.size * 0.22, 0.25);
       else { const fl = world.floor(s, p.x); if (fl < Infinity && fl >= p.y) { const high = fl - p.y; g.ellipse(p.x, fl + 2, p.size * 0.38 * Math.max(0.4, 1 - high / 300), p.size * 0.07, "#000", { alpha: 0.22 * Math.max(0.3, 1 - high / 300) }); } }
       const rise = (runs || (s.seen === "above" && Math.hypot(p.vx, p.vy) > 30 && !steer)) ? Math.abs(Math.sin(p.stride)) * p.size * 0.07 : 0, lean = runs ? (p.vx / Math.max(1, p.speed)) * 0.12 * (s.moves === "runs onward" ? 1.8 : 1) : 0;
-      g.at(p.x, p.y - rise, steer ? p.turn : s.moves === "flies onward" ? p.turn : lean, (d) => { d.ctx.scale(1 / Math.sqrt(p.squash), p.squash); d.picture((c.player && c.player.picture) || "player", 0, s.seen === "side" ? -p.size / 2 : 0, { size: p.size, flip: !steer && p.face < 0, t: p.stride / (2 * Math.PI), alpha: p.hurt > 0 || (p.safe > 0 && Math.floor(p.safe * 12) % 2) ? 0.5 : 1, otherwise: steer ? "boat" : s.moves === "flies onward" ? "bird" : "walker" }); });
+      g.at(p.x, p.y - rise, steer ? p.turn : s.moves === "flies onward" ? p.turn : lean, (d) => { d.ctx.scale(1 / Math.sqrt(p.squash), p.squash); d.lit(0, s.seen === "side" ? -p.size / 2 : 0, p.size, (q) => q.picture((c.player && c.player.picture) || "player", 0, 0, { size: p.size, flip: !steer && p.face < 0, t: p.stride / (2 * Math.PI), alpha: p.hurt > 0 || (p.safe > 0 && Math.floor(p.safe * 12) % 2) ? 0.5 : 1, otherwise: steer ? "boat" : s.moves === "flies onward" ? "bird" : "walker" }), lit); });
     } });
     (s.seen === "above" ? all.sort((a, b) => a.y - b.y) : all).forEach((d) => d.draw());
     for (const b of s.shots) { g.line(b.x, b.y, b.x - Math.sign(b.vx || 0) * 16, b.y - Math.sign(b.vy || 0) * 16, "#fff3b0", 4, { glow: 8, glowColor: "#ffd24a" }); }
     particles.draw(s.sparks, g);
     for (const t of s.texts) g.text(t.words, t.x, t.y - (0.8 - t.life) * 60, { size: 20, weight: 800, color: "#fff7cf", align: "center", alpha: Math.min(1, t.life * 2.5), glow: 6, glowColor: "#000" });
     g.ctx.restore();
+    // What is nearest passes in front, faster than the land; then the weather, and everything in the colours of the one light.
+    if (s.view === "onward" && s.land && w.scenery !== "none") scene.near(g, { kind: w.scenery === "town" ? "posts" : "grass", color: scene.mix(scene.shade(soil, -0.62), sky.top, 0.25), scroll: s.cam.x * 1.3, tall: 84, many: 0.3 });
+    const falls = w.weather && w.weather !== "none" ? w.weather : ({ storm: "rain", snow: "snow" })[w.sky] || ""; if (s.seen === "side" && weather[falls]) weather[falls](g, { wind: 0.25 });
+    if (w.sky === "storm" && s.seen === "side" && s.t % 7.3 < 0.14) { weather.lightning(g, W * (0.2 + 0.6 * scene.chance(Math.floor(s.t / 7.3), 4)), Math.floor(s.t / 7.3)); light.flash(g, "#dfe8ff", 0.3); }
+    if (s.seen === "side" || w.floor === "space") light.grade(g, sky, 0.14);
     // Where nothing to be had is in view in a world bigger than the view, an arrow at the edge points to the nearest.
     if (s.view === "follow" && s.seen === "above") { const take = s.things.filter((o) => !o.gone && !world.kind(s, o.name).harms), seen = take.some((o) => Math.abs(o.x - s.cam.x) < W / 2 && Math.abs(o.y - s.cam.y) < H / 2);
       if (take.length && !seen) { const o = take.reduce((a, b) => (Math.hypot(a.x - p.x, a.y - p.y) < Math.hypot(b.x - p.x, b.y - p.y) ? a : b)), a = Math.atan2(o.y - s.cam.y, o.x - s.cam.x), k = Math.min((W / 2 - 34) / Math.abs(Math.cos(a) || 1e-6), (H / 2 - 34) / Math.abs(Math.sin(a) || 1e-6));
@@ -1310,6 +1376,8 @@ const world = {
 };
 //? (() => { seed = 4; const P = {}, s = world.begin({ player: { moves: "left and right", speed: 300, jump: 0 }, things: [{ name: "Stars", worth: 10, comes: "from above", every: 0.8, count: 4, speed: 900 }], time: 60 }); for (let i = 0; i < 60 * 30 && !s.ended; i++) { const t = s.things.filter((o) => !o.gone).sort((a, b) => b.y - a.y)[0]; const held = t ? (t.x > s.player.x + 8 ? { ArrowRight: true } : t.x < s.player.x - 8 ? { ArrowLeft: true } : {}) : {}; world.step(s, { type: "tick", dt: 1 / 60, held, pointer: { x: -1, y: -1, down: false } }, P); } const drop = side.groundAt(s, W / 2) - (s.cam.y - H / 2); return s.score >= 100 && s.view === "still" && world.fall(s, { speed: 900 }) <= 300 * (drop / W) * 0.9 + 1e-9; })()
 //? (() => { seed = 2; const s = world.begin({ player: { moves: "left and right", jump: 0, shoots: true }, things: [{ name: "Rocks", harms: true, comes: "from above", every: 0.5, count: 6, beaten: "by a shot", worth: 5 }], lives: 9, time: 60 }); for (let i = 0; i < 60 * 20 && !s.ended; i++) { const t = s.things.filter((o) => !o.gone)[0]; world.step(s, { type: "tick", dt: 1 / 60, held: { Space: true, ...(t ? (t.x > s.player.x + 6 ? { ArrowRight: true } : t.x < s.player.x - 6 ? { ArrowLeft: true } : {}) : {}) }, pointer: { x: -1, y: -1, down: false } }, {}); } return s.score > 0; })()
+//? (() => { const run = (gate) => { seed = 7; const keep = world.roomFor; if (!gate) world.roomFor = () => true; const s = world.begin({ world: { length: 9000 }, player: { moves: "runs onward", jump: 150 }, things: [{ name: "Logs", harms: true, comes: "from ahead", every: 0.6, count: 9, size: 40 }, { name: "Rocks", harms: true, comes: "from ahead", every: 0.9, count: 9, size: 30 }], lives: 99 }); const reached = new Set(), arrive = []; for (let i = 0; i < 60 * 40 && !s.ended; i++) { world.step(s, { type: "tick", dt: 1 / 60, held: {} }, {}); for (const o of s.things) if (!reached.has(o.id) && world.kind(s, o.name).harms && o.x - o.size / 2 <= s.player.x + s.player.size / 2) { reached.add(o.id); arrive.push(s.t); } } world.roomFor = keep; const air = (2 * Math.sqrt(2 * world.G * 150)) / world.G; return { n: arrive.length, under: arrive.slice(1).filter((t, i) => t - arrive[i] < air + world.SEE).length }; }, proved = run(true), not = run(false); return proved.n > 15 && proved.under === 0 && not.under > 10; })()
+//? (() => { const s = world.begin({ world: { length: 6000, sky: "day" }, player: { moves: "runs onward" } }), first = world.sky(s); s.player.x = 6000; const last = world.sky(s); s.game.world.passes = false; return first.kind === "day" && last.kind === "dusk" && world.sky(s).kind === "day" && last.sun.y > first.sun.y; })()
 //? (() => { seed = 5; const s = world.begin({ world: { length: 6000 }, player: { moves: "flies onward", jump: 90 }, things: [{ name: "Seeds", worth: 5, comes: "from ahead", every: 0.3, count: 8 }], lives: 3 }); for (let i = 0; i < 60 * 4; i++) { if (i % 20 === 0) world.step(s, { type: "key", key: "Space", down: true }, {}); world.step(s, { type: "tick", dt: 1 / 60, held: {} }, {}); } return s.things.length > 3 && s.things.every((o) => o.y < world.floor(s, o.x) - o.size); })()
 //? (() => { seed = 3; const s = world.begin({ world: { length: 4000 }, player: { moves: "flies onward", jump: 90 }, things: [], lives: 3 }); for (let i = 0; i < 60 * 3; i++) { if (i % 20 === 0) world.step(s, { type: "key", key: "Space", down: true }, {}); world.step(s, { type: "tick", dt: 1 / 60, held: {} }, {}); } const flew = s.lives === 3 && s.player.x > 600; for (let i = 0; i < 60 * 4; i++) world.step(s, { type: "tick", dt: 1 / 60, held: {} }, {}); return flew && s.lives < 3; })()
 //? (() => { seed = 1; const s = world.begin({ seen: "from above", world: { width: 2400, height: 1600, stands: { kind: "tree", many: 0.2 } }, player: { moves: "any way", size: 52 }, things: [{ name: "Fish", worth: 10, count: 10 }, { name: "Dogs", harms: true, moves: "chases", count: 3 }], lives: 3, time: 90 }); return s.seen === "above" && s.view === "follow" && s.things.length === 13 && s.things.every((o) => above.open(s, o.x, o.y) && above.reach(s, o.x, o.y)); })()

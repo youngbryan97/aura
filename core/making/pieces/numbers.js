@@ -66,3 +66,107 @@ const odds = { normal: (m = 0, s = 1) => m + s * Math.sqrt(-2 * Math.log(1 - rnd
 //  places.km(a,b) with {lat,lon}; places.heading(a,b) degrees; places.flat(p,centre,kmPerUnit) -> {x,y}; places.name(degrees) -> "NE"
 const places = { km: (a, b) => { const r = Math.PI / 180, x = Math.sin(((b.lat - a.lat) * r) / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(((b.lon - a.lon) * r) / 2) ** 2; return 12742 * Math.asin(Math.sqrt(x)); }, heading: (a, b) => { const r = Math.PI / 180, y = Math.sin((b.lon - a.lon) * r) * Math.cos(b.lat * r), x = Math.cos(a.lat * r) * Math.sin(b.lat * r) - Math.sin(a.lat * r) * Math.cos(b.lat * r) * Math.cos((b.lon - a.lon) * r); return (Math.atan2(y, x) / r + 360) % 360; }, flat: (p, c, k = 1) => ({ x: ((p.lon - c.lon) * 111.32 * Math.cos((c.lat * Math.PI) / 180)) / k, y: -((p.lat - c.lat) * 110.57) / k }), name: (d) => ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(d / 45) % 8] };
 //? Math.abs(places.km({lat:51.5074,lon:-0.1278},{lat:48.8566,lon:2.3522}) - 343.5) < 2 && places.name(44) === "NE"
+
+//# ranges: numbers known only to lie between two others, and what is proved of a sum for every value in its ranges at once, none tried one at a time
+//  A range is [least, most]. ranges.value("bill * (1 + tip / 100) / people", {bill: [0, 500], tip: [0, 30], people: [1, 12]}) -> [least, most] holding every value the sum takes (it may be wider, never narrower). It throws where, for some value in them, the sum cannot be worked out (divided by what may be nothing, a root of less than nothing); the error's .everywhere is true where that holds for every value. The sums are the formula piece's: + - * / ^ % ( ) < > <= >= = <> and sum avg min max count if round abs sqrt sin cos tan ln log exp floor ceil mod pi.
+//  ranges.prove(sum, given, holds, {most, whole: [names]}) -> {holds: true|false|null, share, proved, refuted, open}: lists of boxes, each {name: [least, most]}. holds([least, most], box) says "yes" where every value in it does, "no" where none does, "" where it cannot tell. A box it cannot tell of is cut in two on the range whose halves say most (a whole number on whole numbers), until `most` cuts are spent; each part is proved whole, ruled out whole, or left open. holds is true only where nothing is ruled out or left open; share is how much of what was given is proved.
+//  ranges.worked(sum, given, o) -> the same, for whether the sum can be worked out to a finite number. ranges.hull(boxes) -> {name: [least, most]} covering them all, or null. ranges.plainest(a, b) -> the number from a to b written with the fewest figures.
+const ranges = {
+  wide: (r) => { const d = (v) => Math.abs(v) * 4e-16 + 5e-324; return [Number.isFinite(r[0]) ? r[0] - d(r[0]) : r[0], Number.isFinite(r[1]) ? r[1] + d(r[1]) : r[1]]; },
+  not: (everywhere, why) => Object.assign(new Error(why), { everywhere }),
+  // A sum or product is widened only where it was rounded: a sum where what was lost in adding is not nothing, a product unless it is of whole numbers and whole, so 2 - 2 is nothing and nothing else.
+  plus: (x, y) => { const s = x + y, back = s - x; return { v: s, exact: x - (s - back) + (y - back) === 0 }; },
+  times: (x, y) => { const p = Number.isNaN(x * y) ? 0 : x * y; return { v: p, exact: p === 0 || (Number.isSafeInteger(x) && Number.isSafeInteger(y) && Number.isSafeInteger(p)) }; },
+  ends: (l, h) => { const d = (v) => Math.abs(v) * 4e-16 + 5e-324, f = Number.isFinite; return [l.exact || !f(l.v) ? l.v : l.v - d(l.v), h.exact || !f(h.v) ? h.v : h.v + d(h.v)]; },
+  add: (a, b) => ranges.ends(ranges.plus(a[0], b[0]), ranges.plus(a[1], b[1])),
+  mul: (a, b) => { const p = [ranges.times(a[0], b[0]), ranges.times(a[0], b[1]), ranges.times(a[1], b[0]), ranges.times(a[1], b[1])], by = (s) => p.reduce((x, y) => (s * y.v < s * x.v || (y.v === x.v && !y.exact) ? y : x));
+    return ranges.ends(by(1), by(-1)); },
+  div: (a, b) => { if (b[0] === 0 && b[1] === 0) throw ranges.not(true, "divided by nothing"); if (b[0] <= 0 && b[1] >= 0) throw ranges.not(false, "divided by what may be nothing"); return ranges.mul(a, [1 / b[1], 1 / b[0]]); },
+  // One that only rises: its range runs between where its ends go. It has no value below `from` (nor at it, where `open`).
+  rising: (f, from = -Infinity, open = false) => (a) => { const out = (x) => x < from || (open && x === from); if (out(a[1])) throw ranges.not(true, "a value it has none for"); if (out(a[0])) throw ranges.not(false, "a value it may have none for"); return ranges.wide([f(a[0]), f(a[1])]); },
+  pow: (a, b) => {
+    if (b[0] === b[1] && Number.isInteger(b[0])) { const n = b[0];
+      if (n === 0) return [1, 1]; if (n < 0) return ranges.div([1, 1], ranges.pow(a, [-n, -n]));
+      const at = (x) => { const v = x ** n; return { v, exact: v === 0 || (Number.isSafeInteger(x) && Number.isSafeInteger(v)) }; };
+      if (n % 2 || a[0] >= 0) return ranges.ends(at(a[0]), at(a[1])); if (a[1] <= 0) return ranges.ends(at(a[1]), at(a[0]));
+      return ranges.ends({ v: 0, exact: true }, -a[0] > a[1] ? at(a[0]) : at(a[1])); }
+    if (a[1] < 0) throw ranges.not(true, "a power of less than nothing"); if (a[0] < 0) throw ranges.not(false, "a power of what may be less than nothing");
+    if (a[0] === 0 && b[0] < 0) throw ranges.not(a[1] === 0, "divided by what may be nothing");
+    const p = [a[0] ** b[0], a[0] ** b[1], a[1] ** b[0], a[1] ** b[1]]; return ranges.wide([Math.min(...p), Math.max(...p)]); },
+  // sin (shift 0) and cos (shift pi/2) reach 1 and -1 wherever those fall within the range.
+  wave: (shift) => (a) => { if (!Number.isFinite(a[0]) || !Number.isFinite(a[1]) || a[1] - a[0] >= 2 * Math.PI) return [-1, 1]; const v = [Math.sin(a[0] + shift), Math.sin(a[1] + shift)];
+    for (let k = Math.ceil((a[0] + shift - Math.PI / 2) / Math.PI); k * Math.PI + Math.PI / 2 - shift <= a[1]; k++) v.push(k % 2 ? -1 : 1); const r = ranges.wide([Math.min(...v), Math.max(...v)]); return [Math.max(-1, r[0]), Math.min(1, r[1])]; },
+  // A sum is read once into what works it out, and worked out for each box: the halves of a proof read nothing again. An if works out only the side its test leaves possible, as the formula piece does.
+  read: new Map(),
+  value: (text, given = {}) => {
+    const src = String(text);
+    if (!ranges.read.has(src)) {
+      let i = 0;
+      const ws = () => { while (/\s/.test(src[i] || "")) i++; }, eat = (t) => { ws(); if (src.startsWith(t, i)) { i += t.length; return true; } return false; }, fail = (m) => { throw ranges.not(true, `${m} at ${i + 1} in “${src}”`); };
+      const truth = (yes, no) => (yes ? [1, 1] : no ? [0, 0] : [0, 1]), same = (a, b) => a[0] === a[1] && b[0] === b[1] && a[0] === b[0], apart = (a, b) => a[1] < b[0] || b[1] < a[0];
+      const F = { sum: (...a) => a.reduce(ranges.add, [0, 0]), avg: (...a) => ranges.div(F.sum(...a), [a.length, a.length]), count: (...a) => [a.length, a.length],
+        min: (...a) => [Math.min(...a.map((r) => r[0])), Math.min(...a.map((r) => r[1]))], max: (...a) => [Math.max(...a.map((r) => r[0])), Math.max(...a.map((r) => r[1]))],
+        abs: (a) => (a[0] >= 0 ? a : a[1] <= 0 ? [-a[1], -a[0]] : [0, Math.max(-a[0], a[1])]),
+        round: (a, n = [0, 0]) => { const k = 10 ** n[0]; return [Math.round(a[0] * k) / k, Math.round(a[1] * k) / k]; }, floor: (a) => [Math.floor(a[0]), Math.floor(a[1])], ceil: (a) => [Math.ceil(a[0]), Math.ceil(a[1])],
+        sqrt: ranges.rising(Math.sqrt, 0), ln: ranges.rising(Math.log, 0, true), log: ranges.rising(Math.log10, 0, true), exp: ranges.rising(Math.exp), sin: ranges.wave(0), cos: ranges.wave(Math.PI / 2),
+        tan: (a) => { const k = Math.ceil((a[0] - Math.PI / 2) / Math.PI); if (!Number.isFinite(a[0] + a[1]) || k * Math.PI + Math.PI / 2 <= a[1]) throw ranges.not(a[0] === a[1], "a turn with no tangent"); return ranges.wide([Math.tan(a[0]), Math.tan(a[1])]); },
+        mod: (a, b) => { if (b[0] <= 0 && b[1] >= 0) throw ranges.not(b[0] === 0 && b[1] === 0, "divided by what may be nothing"); if (b[0] === b[1] && Math.floor(a[0] / b[0]) === Math.floor(a[1] / b[0])) { const m = (x) => ((x % b[0]) + b[0]) % b[0]; return [m(a[0]), m(a[1])]; } return b[0] > 0 ? [0, b[1]] : [b[0], 0]; } };
+      // What either side of an if may come to, where its test cannot tell which: both, or why not, ruled out everywhere only where both are.
+      const either = (a, b, g) => { const got = [a, b].map((f) => { try { return { v: f(g) }; } catch (e) { return { e }; } }), bad = got.filter((x) => x.e);
+        if (bad.length) throw ranges.not(bad.length === 2 && bad.every((x) => x.e.everywhere), bad[0].e.message); return [Math.min(got[0].v[0], got[1].v[0]), Math.max(got[0].v[1], got[1].v[1])]; };
+      const cmp = () => { let a = add(); for (;;) { ws(); const op = ["<=", ">=", "<>", "=", "<", ">"].find((o) => src.startsWith(o, i)); if (!op) return a; i += op.length; const l = a, r = add();
+          a = (g) => { const x = l(g), y = r(g); return op === "<" ? truth(x[1] < y[0], x[0] >= y[1]) : op === ">" ? truth(x[0] > y[1], x[1] <= y[0]) : op === "<=" ? truth(x[1] <= y[0], x[0] > y[1]) : op === ">=" ? truth(x[0] >= y[1], x[1] < y[0]) : op === "=" ? truth(same(x, y), apart(x, y)) : truth(apart(x, y), same(x, y)); }; } };
+      const add = () => { let a = mul(); for (;;) { const l = a; if (eat("+")) { const r = mul(); a = (g) => ranges.add(l(g), r(g)); } else if (eat("-")) { const r = mul(); a = (g) => { const y = r(g); return ranges.add(l(g), [-y[1], -y[0]]); }; } else return a; } };
+      const mul = () => { let a = neg(); for (;;) { const l = a; if (eat("*")) { const r = neg(); a = (g) => ranges.mul(l(g), r(g)); } else if (eat("/")) { const r = neg(); a = (g) => ranges.div(l(g), r(g)); } else if (eat("%")) a = (g) => ranges.mul(l(g), [0.01, 0.01]); else return a; } };
+      const neg = () => { if (eat("-")) { const a = neg(); return (g) => { const v = a(g); return [-v[1], -v[0]]; }; } return eat("+") ? neg() : pow(); };
+      const pow = () => { const a = one(); if (!eat("^")) return a; const b = neg(); return (g) => ranges.pow(a(g), b(g)); };
+      const one = () => { ws(); if (eat("(")) { const v = cmp(); if (!eat(")")) fail("a bracket is not closed"); return v; }
+        let m = /^\d*\.?\d+(?:e[+-]?\d+)?/i.exec(src.slice(i)); if (m) { i += m[0].length; const v = [Number(m[0]), Number(m[0])]; return () => v; }
+        if (src[i] === '"') fail("words are no number");
+        m = /^[A-Za-z_][A-Za-z0-9_]*/.exec(src.slice(i)); if (!m) fail("something is missing"); i += m[0].length; const n = m[0], name = n.toLowerCase(); ws();
+        if (src[i] === "(") { i++; const args = []; if (!eat(")")) { do args.push(cmp()); while (eat(",")); if (!eat(")")) fail("a bracket is not closed"); }
+          if (name === "if") { const [c, a = () => [0, 0], b = () => [0, 0]] = args; return (g) => { const t = c(g); return t[0] > 0 || t[1] < 0 ? a(g) : t[0] === 0 && t[1] === 0 ? b(g) : either(a, b, g); }; }
+          const f = F[name]; if (!f) fail(`there is no ${n}`); return (g) => f(...args.map((x) => x(g))); }
+        if (name === "pi") { const v = ranges.wide([Math.PI, Math.PI]); return () => v; }
+        return (g) => { if (!(n in g)) throw ranges.not(true, `${n} has no value`); const r = g[n]; return Array.isArray(r) ? [Number(r[0]), Number(r[1])] : [Number(r), Number(r)]; }; };
+      const whole = cmp(); ws(); if (i < src.length) fail("something is left over"); ranges.read.set(src, whole);
+    }
+    const v = ranges.read.get(src)(given); if (Number.isNaN(v[0]) || Number.isNaN(v[1])) throw ranges.not(false, "what it comes to cannot be told"); return v;
+  },
+  // A range cut in two: a whole number between whole numbers, and a range with no end where it is still finite.
+  cut: (r, whole) => { const [lo, hi] = r; if (!(hi > lo) || (whole && hi - lo < 1)) return null;
+    let mid = lo === -Infinity && hi === Infinity ? 0 : hi === Infinity ? (lo < 0 ? 0 : Math.max(1, lo * 2)) : lo === -Infinity ? (hi > 0 ? 0 : Math.min(-1, hi * 2)) : lo + (hi - lo) / 2;
+    if (whole) { mid = Math.min(Math.max(Math.floor(mid), lo), hi - 1); return [[lo, mid], [mid + 1, hi]]; } return mid > lo && mid < hi ? [[lo, mid], [mid, hi]] : null; },
+  say: (sum, box, holds) => { try { const v = ranges.value(sum, box); return { say: holds(v, box) || "", wide: v[1] - v[0] }; } catch (e) { return { say: e.everywhere ? "no" : "", wide: Infinity }; } },
+  prove: (sum, given, holds, o = {}) => {
+    const whole = o.whole || [], start = Object.fromEntries(Object.entries(given).map(([k, r]) => [k, Array.isArray(r) ? [Number(r[0]), Number(r[1])] : [Number(r), Number(r)]]));
+    // How much of a given range a part of it is: counted in whole numbers where it holds them, and where it has no end, as the turn of a line from nothing to it.
+    const part = (k, r) => { const [L, H] = start[k], w = whole.includes(k) ? 0.5 : 0, f = Number.isFinite(H - L) ? (x) => x : Math.atan; return H === L ? 1 : (f(r[1] + w) - f(r[0] - w)) / (f(H + w) - f(L - w)); };
+    const size = (b) => Object.entries(b).reduce((n, [k, r]) => n * part(k, r), 1);
+    // Which range to cut is read from what each cut does to what is said: the one whose halves settle most, then the one whose halves narrow the sum most.
+    const split = (box) => { let best = null;
+      for (const k of Object.keys(box)) { const two = ranges.cut(box[k], whole.includes(k)); if (!two) continue; const parts = two.map((r) => ({ box: { ...box, [k]: r } })); parts.forEach((p) => Object.assign(p, ranges.say(sum, p.box, holds)));
+        const score = [parts.filter((p) => p.say).length, -parts.reduce((n, p) => n + p.wide, 0), part(k, box[k])], j = best ? score.findIndex((v, n) => v !== best.score[n]) : 0;
+        if (!best || (j >= 0 && score[j] > best.score[j])) best = { parts, score }; }
+      return best && best.parts; };
+    const proved = [], refuted = [], open = [], queue = [{ box: start, ...ranges.say(sum, start, holds) }]; let spent = o.most || 2000;
+    while (queue.length) { const at = queue.shift(); if (at.say === "yes") { proved.push(at.box); continue; } if (at.say === "no") { refuted.push(at.box); continue; }
+      const parts = spent-- > 0 ? split(at.box) : null; if (parts) queue.push(...parts); else open.push(at.box); }
+    return { holds: refuted.length ? false : open.length ? null : true, share: Math.min(1, proved.reduce((n, b) => n + size(b), 0)), proved, refuted, open };
+  },
+  // Where a given range has no end, the sum's may have none and every value in it still be a number; where all have ends, a sum with none has outgrown what can be counted.
+  worked: (sum, given, o) => ranges.prove(sum, given, (r, box) => (Number.isFinite(r[0]) && Number.isFinite(r[1]) ? "yes" : Object.values(box).some((g) => !Number.isFinite(g[0]) || !Number.isFinite(g[1])) ? "yes" : ""), o),
+  // The plainest number from a to b: the one written with the fewest figures. ranges.plainest(-100.0000003, -99.99) -> -100.
+  plainest: (a, b) => { if (!(a <= b)) return a; for (let p = Math.floor(Math.log10(Math.max(Math.abs(a), Math.abs(b), 1e-300))) + 1; p > -16; p--) { const at = Math.ceil(a / 10 ** p) * 10 ** p; if (at <= b) return Number(at.toPrecision(15)); } return a; },
+  hull: (boxes) => (boxes.length ? Object.fromEntries(Object.keys(boxes[0]).map((k) => [k, [Math.min(...boxes.map((b) => b[k][0])), Math.max(...boxes.map((b) => b[k][1]))]])) : null),
+};
+//? (() => { const r = ranges.value("bill * (1 + tip / 100) / people", { bill: [0, 100], tip: [0, 20], people: [1, 4] }); return r[0] <= 0 && r[0] > -1e-9 && r[1] >= 120 && r[1] < 120 + 1e-9; })()
+//? (() => { const a = ranges.worked("bill / people", { bill: [0, 100], people: [0, 6] }, { whole: ["people"] }); return a.holds === false && a.refuted.length === 1 && a.refuted[0].people.join() === "0,0" && a.refuted[0].bill.join() === "0,100" && !a.open.length && Math.abs(a.share - 6 / 7) < 1e-9; })()
+//? (() => { const a = ranges.worked("bill / people", { bill: [0, 100], people: [1, 6] }, { whole: ["people"] }); return a.holds === true && a.share === 1; })()
+//? (() => { const a = ranges.worked("ln(x)", { x: [-5, 5] }); return a.holds === false && a.refuted.every((b) => b.x[1] <= 0) && a.share > 0.45; })()
+//? (() => { const a = ranges.prove("sqrt(x) + 1", { x: [0, 1e6] }, (r) => (r[0] > 0 ? "yes" : r[1] <= 0 ? "no" : "")); return a.holds === true && a.share === 1; })()
+//? (() => { const s = ranges.value("sin(x)", { x: [0, Math.PI] }); return s[0] <= 0 && s[1] === 1; })() && (() => { const p = ranges.value("x^2", { x: [-3, 2] }); return p[0] === 0 && p[1] >= 9; })()
+//? (() => { const a = ranges.worked("1 / (x - 3)", { x: [0, 10] }); return a.holds !== true && a.open.length > 0 && a.open.every((b) => b.x[0] <= 3 && b.x[1] >= 3); })()
+//? (() => { const a = ranges.prove("x^2 - 2", { x: [0, 4] }, (r) => (r[0] > 0 ? "yes" : r[1] <= 0 ? "no" : ""), { most: 200 }); const h = ranges.hull(a.refuted); return a.holds === false && h.x[0] === 0 && h.x[1] <= Math.SQRT2 && h.x[1] > 1.41; })()
+//? (() => { const a = ranges.worked("n / (n - 2)", { n: [0, Infinity] }, { whole: ["n"] }); return a.holds === false && a.refuted.length === 1 && a.refuted[0].n.join() === "2,2" && !a.open.length && a.share > 0.5 && a.share < 1; })()
+//? ranges.plainest(-100.0000003, -99.99) === -100 && ranges.plainest(0.0123, 0.0291) === 0.02 && ranges.plainest(0.0123, 0.0191) === 0.013 && ranges.plainest(3, 3) === 3 && ranges.plainest(0, 7) === 0
