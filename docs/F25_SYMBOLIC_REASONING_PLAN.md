@@ -23,6 +23,15 @@ Subsequent Floor evaluations skip proved-empty branches and count outcomes again
 The offline binder can condition those worlds on observed input values and check an effect against the
 remaining correlated inputs, including observations from fields the effect program does not itself read.
 Conflicting observations leave the binding unresolved.
+The G03 contextual role solver supplies competing operation and argument assignments. For each assignment,
+the Floor can refute requested integer effects together by intersecting their verified classes over the same
+input worlds. Two conditions can each be possible while their conjunction is impossible. The binder can
+reject that assignment while retaining a rival whose evidence is incomplete. The check applies to the
+offline path with grounded effects and declared forecasts.
+The 4 December replay of the existing 52 natural-language requests on the CPU produced 26 exact bindings,
+21 incomplete, and 5 wrong. Exact typed values were available for 66 of 72 non-enumerated fields, with
+47 placed exactly. The binder placed 7 of 17 enumerated fields exactly. Seven inexact requests
+reported no gap. This replay measures the language front end before supplying any grounded effect contract.
 For a supplied injective coordinate-wise affine transition, the space carries its previous cuts forward
 and intersects the resulting possibilities with the next observation. Transitions that merge states need
 an image representation that accounts for overlapping predecessors.

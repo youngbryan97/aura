@@ -505,3 +505,49 @@ def test_effect_checks_reuse_a_proof_across_distinct_candidate_operations(monkey
     )
     assert result.binding.bindings == (("operation", alternative.key),)
     assert len(calls) == 1
+
+
+def test_binding_refutes_jointly_impossible_effects_over_shared_input_worlds():
+    from core.cognition.floor_classes import OpenFloorProgram
+    from core.cognition.integer_possibilities import IntegerPossibilities
+    from core.cognition.the_floor_she_stands_on import BELOW, IF, N, V
+
+    extent = 10**30
+    worlds = IntegerPossibilities({"x": range(extent), "y": range(extent)})
+    worlds.exclude_products((
+        ({"x": range(5), "y": range(5)}, "a measured constraint excludes joint low readings"),
+    ))
+    signature = Signature(effects=(Effect("first", "integer"), Effect("second", "integer")))
+    outputs = tuple(
+        (key, OpenFloorProgram.from_expression(IF(BELOW(V(axis), N(5)), N(7), N(9)), (axis,)))
+        for key, axis in (("first", "x"), ("second", "y"))
+    )
+    forecast = EffectForecast(signature, integer_outputs=outputs, input_possibilities=worlds)
+    first = Precondition("first", "integer", 7)
+    second = Precondition("second", "integer", 7)
+    assert forecast.assess(RequestedEffects(required=(first,)), {}).unobserved == {"first"}
+    assert forecast.assess(RequestedEffects(required=(second,)), {}).unobserved == {"second"}
+
+    effects = RequestedEffects(required=(first, second))
+    assessed = forecast.assess(effects, {})
+    assert assessed.jointly_incompatible == {"first", "second"}
+    assert not assessed.contradicted and not assessed.satisfied
+    assert not forecast.assess(RequestedEffects(required=(first,), prohibited=(second,)), {}).jointly_incompatible
+    assert worlds.count() == extent**2 - 25
+
+    # Each independent input combination is possible without the measured constraint.
+    independent = EffectForecast(signature, integer_outputs=outputs, input_domains=worlds.unknowns)
+    assert not independent.assess(effects, {}).jointly_incompatible
+
+    incompatible = ContextReferent("operation", "coupled", "Action", "procedure:coupled")
+    compatible = ContextReferent("operation", "constant", "Action", "procedure:constant")
+    context = BindingContext((incompatible, compatible), {"Action": None})
+    good = EffectForecast(Signature(effects=(Effect("first", "integer", 7), Effect("second", "integer", 7))))
+    forecasts = {incompatible.key: forecast, compatible.key: good}
+    choice = bind_argument_options(
+        context, BindingRole("operation", "effect", "Action"), (),
+        {incompatible.key: OptionArguments(), compatible.key: OptionArguments()},
+        costs={("operation", incompatible.key): 0.0, ("operation", compatible.key): 1.0},
+        effects=effects, before={}, forecast=lambda bindings: forecasts[dict(bindings)["operation"]],
+    )
+    assert choice.binding.executable and choice.binding.bindings == (("operation", compatible.key),)

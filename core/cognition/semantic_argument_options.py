@@ -27,7 +27,6 @@ from core.cognition.floor_classes import (
     prove_floor_constant,
 )
 from core.cognition.integer_possibilities import IntegerPossibilities
-from core.cognition.the_floor_she_stands_on import ENOUGH_STEPS
 from core.cognition.procedure import (
     Precondition,
     Signature,
@@ -35,6 +34,7 @@ from core.cognition.procedure import (
     _same_constant,
     validate_structural_declaration,
 )
+from core.cognition.the_floor_she_stands_on import ENOUGH_STEPS
 from core.learning.semantic_argument_optimization import ArgumentOptimizationIncompleteError
 from core.learning.semantic_context_binding import (
     BindingContext,
@@ -219,10 +219,11 @@ class EffectAssessment:
     unobserved: frozenset[str]
     contradicted: frozenset[str]
     input_consistent: bool = True
+    jointly_incompatible: frozenset[str] = frozenset()
 
     @property
     def satisfied(self) -> bool:
-        return self.input_consistent and not (self.unobserved or self.contradicted)
+        return self.input_consistent and not (self.unobserved or self.contradicted or self.jointly_incompatible)
 
 
 def _observed_constraint(assertion: Precondition, state: Mapping[str, Any]) -> bool | None:
@@ -325,9 +326,12 @@ class EffectForecast:
         preserved = {key: before[key] for key in self.unchanged if key in before}
         after = self.signature.apply(preserved | dict.fromkeys(self.absent))
         computed = dict(self.integer_outputs)
+        mixed_comparisons: list[tuple[str, bool, FloorPartition]] = []
+        analyzed_axes = dict(domains)
 
         def across(
             key: str, check: Callable[[Mapping[str, Any]], bool | None], *, target: int | None = None,
+            expected_outcome: bool = True,
         ) -> bool | None:
             program = computed.get(key)
             if program is None:
@@ -344,9 +348,12 @@ class EffectForecast:
             if prediction is None or not prediction.complete:
                 return None
             outcomes = {bool(value) if target is not None else check({key: value}) for value, _ in prediction.counts}
+            if target is not None and outcomes == {False, True}:
+                mixed_comparisons.append((key, expected_outcome, prediction))
+                analyzed_axes.update(zip(program.scope, inputs, strict=True))
             return next(iter(outcomes)) if len(outcomes) == 1 else None
 
-        def observe(requirement: Precondition) -> bool | None:
+        def observe(requirement: Precondition, *, expected_outcome: bool = True) -> bool | None:
             use_equality = (
                 not requirement.negated and type(requirement.equals) is int
                 and _kind_accepts_value(requirement.kind, requirement.equals)
@@ -354,19 +361,45 @@ class EffectForecast:
             return across(
                 requirement.key, lambda state: _observed_constraint(requirement, state),
                 target=requirement.equals if use_equality else None,
+                expected_outcome=expected_outcome,
             )
 
         for requirement in request.required:
             record(requirement.key, observe(requirement))
         for prohibition in request.prohibited:
-            holds = observe(prohibition)
+            holds = observe(prohibition, expected_outcome=False)
             record(prohibition.key, None if holds is None else not holds)
-        for key in request.preserved:
+        for key in sorted(request.preserved):
             record(key, across(
                 key, lambda state: _same_constant(before[key], state[key]) if key in before and key in state else None,
                 target=before[key] if type(before.get(key)) is int else None,
             ))
-        return EffectAssessment(frozenset(unobserved), frozenset(contradicted))
+        joint = frozenset()
+        if not contradicted and len(mixed_comparisons) > 1:
+            retained = possibilities.conditioned({}) if possibilities is not None else IntegerPossibilities(analyzed_axes)
+            possible_count = retained.count()
+            excluded_by: set[str] = set()
+            for key, expected, partition in mixed_comparisons:
+                without_effect = (
+                    cell for cell in partition.classes if bool(cell.outcome) != expected and cell.size
+                )
+                # Bound symbolic intersection work across candidates as well
+                # as the Floor evaluations producing the individual classes.
+                for cell in without_effect:
+                    work = retained.term_count
+                    if evaluation.remaining < work:
+                        break
+                    evaluation.remaining -= work
+                    removed = retained.exclude_products(((dict(cell.domain), key),))
+                    if removed:
+                        excluded_by.add(key)
+                        possible_count -= removed
+                    if possible_count == 0:
+                        joint = frozenset(excluded_by)
+                        break
+                if joint:
+                    break
+        return EffectAssessment(frozenset(unobserved), frozenset(contradicted), jointly_incompatible=joint)
 
 
 class _EffectEvaluation:
@@ -439,7 +472,7 @@ def bind_argument_options(
             predicted = forecast(bindings)
             assessment = (predicted._assess(effects, observed, evaluation) if predicted is not None
                           else EffectAssessment(effects.keys, frozenset()))
-            if assessment.contradicted:
+            if assessment.contradicted or assessment.jointly_incompatible:
                 return False
             # A plausible interpretation with a missing observation still
             # competes. Removing it lets the observer choose the user's intent.
