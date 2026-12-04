@@ -8,7 +8,13 @@ import random
 
 import pytest
 
-from core.cognition.which_of_them_it_is import THE_PARTY, which_it_is
+from core.cognition.which_of_them_it_is import (
+    THE_PARTY,
+    ReplyRuns,
+    calibrate_reply_sampling,
+    what_it_would_do,
+    which_it_is,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -62,8 +68,30 @@ def test_floor_policy_classes_predict_reply_shares_but_each_real_reply_counts_on
     candidates = {"fixed": lambda _: 0, "mixture": lambda _: complete}
     held = which_it_is(candidates, seen, alike=0.84)
     assert held.observed == len(seen)
+    assert what_it_would_do(held, candidates, None, alike=0.84, sampled_mix=0.75) == pytest.approx(
+        what_it_would_do(held, candidates, None, alike=0.84)
+    )
     assert held.chance(THE_PARTY, "mixture") > 0.9
 
     untestable = which_it_is({"fixed": lambda _: 0, "mixture": lambda _: incomplete}, seen, alike=0.84)
     assert untestable.observed == 0
     assert untestable.chance(THE_PARTY, "mixture") == pytest.approx(0.5)
+
+
+def test_trial_calibration_uses_held_out_replies_and_preserves_unresolved_identity():
+    mixed = ({"sampled": ReplyRuns({"a": 2, "b": 1})},)
+    deterministic = ({"first": ReplyRuns({"a": 3}), "second": ReplyRuns({"b": 3})},)
+    assert 0.0 < calibrate_reply_sampling(mixed) <= 1.0
+    assert calibrate_reply_sampling(deterministic) == 0.0
+    with pytest.raises(ValueError):
+        calibrate_reply_sampling([{"one": ReplyRuns({"a": 1}), "another": ReplyRuns({"b": 1})}])
+    with pytest.raises(TypeError):
+        calibrate_reply_sampling([{"possible": {"a": 3, "b": 2}}])
+
+    modes = {"cosy": lambda t: "heat" if t < 21 else "rest",
+             "warm": lambda t: "heat" if t < 23 else "rest"}
+    held = which_it_is(modes, [(12, "heat"), (18, "heat")], alike=0.9)
+    assert held.observed == 0
+    assert what_it_would_do(held, modes, 17, alike=0.9) == {"heat": 1.0}
+    assert what_it_would_do(held, modes, 22, alike=0.9) == pytest.approx({"heat": 0.5, "rest": 0.5})
+    assert what_it_would_do(held, {"cosy": modes["cosy"], "warm": lambda _: None}, 22, alike=0.9) == {}

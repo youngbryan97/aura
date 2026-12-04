@@ -20,61 +20,170 @@ Nothing here knows what the party or the situations are.
 """
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Hashable, Iterable, Mapping
+from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any
 
 from core.cognition.floor_classes import FloorPartition
 from core.cognition.what_could_still_be import WhatCouldStillBe
 
-__all__ = ["THE_PARTY", "which_it_is"]
+__all__ = ["ReplyRuns", "THE_PARTY", "calibrate_reply_sampling", "what_it_would_do", "which_it_is"]
 
-#: The unknown the candidates are held under.
 THE_PARTY = "which of them it is"
 
 
-def which_it_is(candidates: Mapping[Hashable, Callable[[Any], Any]], seen: Iterable[tuple[Any, Hashable]],
-                *, alike: float, held: WhatCouldStillBe | None = None) -> WhatCouldStillBe:
-    """The candidates for another party, weighed by what it did. ``candidates`` maps each to what it would do in a
-    situation: one act, a mapping of act to share, or None where it cannot say. A floor partition represents
-    act shares over a caller-declared uniform choice domain. Partial partitions abstain. ``seen`` gives each
-    situation and what the party did there; ``alike`` is how often a
-    candidate that is the party does what it does. Carried on from ``held`` where given."""
-    if not 0.0 < alike < 1.0:
-        raise ValueError("how alike a candidate and the party are is a share between nought and one")
-    held = held if held is not None else WhatCouldStillBe.of({THE_PARTY: list(candidates)})
-    for situation, did in seen:
-        # Each candidate's answer as how often it takes each act: one act is all of it.
-        foretold = {name: _shares(ask(situation)) for name, ask in candidates.items()}
-        acts = {act for shares in foretold.values() if shares for act in shares}
-        # An observation outside the predicted support cannot test these predictions.
-        # A one-element support has no alternative that could discriminate candidates.
-        plausible = len(acts)
-        if did not in acts or plausible < 2:
+@dataclass(frozen=True, slots=True)
+class ReplyRuns:
+    """Independent repeated trials of one candidate in the same situation."""
+
+    counts: Mapping[Hashable, int]
+
+    def __post_init__(self) -> None:
+        counts = dict(self.counts)
+        if not counts or any(type(count) is not int or count < 1 for count in counts.values()):
+            raise ValueError("reply trials require positive integer counts")
+        object.__setattr__(self, "counts", MappingProxyType(counts))
+
+
+def calibrate_reply_sampling(situations: Iterable[Mapping[Hashable, ReplyRuns]]) -> float:
+    """Fit the uniform mixing share by predicting each trial from the others.
+
+    The held-out log likelihood is concave in a uniform mixing share. This
+    fits its maximum without looking at the party's replies. Exact class
+    counts are excluded because their cardinality measures possible choices.
+    """
+    rows = []
+    for candidates in situations:
+        if any(not isinstance(runs, ReplyRuns) for runs in candidates.values()):
+            raise TypeError("reply calibration requires repeated observed trials")
+        support = {act for runs in candidates.values() for act in runs.counts}
+        if len(support) < 2:
             continue
+        uniform = 1.0 / len(support)
+        for runs in candidates.values():
+            total = sum(runs.counts.values())
+            if total > 1:
+                for count in runs.counts.values():
+                    leave_one_out = (count - 1) / (total - 1)
+                    rows.append((count, leave_one_out, uniform - leave_one_out))
+    if not rows:
+        raise ValueError("no repeated reply trials can distinguish sampling calibration")
 
-        def likelihood(name: Hashable, foretold: dict = foretold, did: Hashable = did, plausible: int = plausible) -> float:
-            shares = foretold.get(name)
-            if not shares:
-                return 1.0 / plausible
-            # As often as it takes the act when it is the party; a miss is one of the other acts foretold.
-            share = shares.get(did, 0.0)
-            return alike * share + (1.0 - alike) * (1.0 - share) / max(1, plausible - 1)
+    def slope(weight: float) -> float:
+        return math.fsum(
+            count * delta / chance if (chance := observed + weight * delta) > 0 else math.inf
+            for count, observed, delta in rows
+        )
 
-        held.observe((THE_PARTY,), likelihood, because=f"it did {did}")
+    if slope(0.0) <= 0.0:
+        return 0.0
+    if slope(1.0) >= 0.0:
+        return 1.0
+    low, high = 0.0, 1.0
+    for _ in range(48):
+        middle = (low + high) / 2.0
+        if slope(middle) > 0.0:
+            low = middle
+        else:
+            high = middle
+    return (low + high) / 2.0
+
+
+def which_it_is(
+    candidates: Mapping[Hashable, Callable[[Any], Any]],
+    seen: Iterable[tuple[Any, Hashable]],
+    *,
+    alike: float,
+    held: WhatCouldStillBe | None = None,
+    sampled_mix: float = 0.0,
+) -> WhatCouldStillBe:
+    """Weigh each candidate once per observed reply under its stated distribution."""
+    _validate_parameters(alike, sampled_mix)
+    held = held if held is not None else WhatCouldStillBe.of({THE_PARTY: list(candidates)})
+    names = held.could_be(THE_PARTY)
+    for situation, did in seen:
+        acts, forecasts = _forecasts(candidates, names, situation, alike, sampled_mix)
+        if did not in acts or not forecasts:
+            continue
+        likelihoods = {name: shares[did] for name, shares in forecasts.items()}
+        if len(set(likelihoods.values())) > 1:
+            held.observe((THE_PARTY,), lambda name, known=likelihoods: known.get(name, 1.0),
+                         because=f"it did {did}")
     return held
 
 
+def what_it_would_do(
+    held: WhatCouldStillBe,
+    candidates: Mapping[Hashable, Callable[[Any], Any]],
+    situation: Any,
+    *,
+    alike: float,
+    sampled_mix: float = 0.0,
+) -> dict[Hashable, float]:
+    """Mix supported predictions without claiming a unique identity for the party."""
+    _validate_parameters(alike, sampled_mix)
+    if not held.exact():
+        return {}
+    weights = held.spread(THE_PARTY)
+    acts, forecasts = _forecasts(candidates, weights, situation, alike, sampled_mix)
+    if not forecasts:
+        return {}
+    mass = {act: math.fsum(weights[name] * shares[act] for name, shares in forecasts.items()) for act in acts}
+    total = math.fsum(mass.values())
+    return {act: value / total for act, value in sorted(mass.items(), key=lambda row: -row[1])}
+
+
+def _validate_parameters(alike: float, sampled_mix: float) -> None:
+    if not 0.0 < alike < 1.0 or not 0.0 <= sampled_mix <= 1.0:
+        raise ValueError("invalid reply fidelity or sampling calibration")
+
+
+def _forecasts(
+    candidates: Mapping[Hashable, Callable[[Any], Any]], names: Iterable[Hashable], situation: Any,
+    alike: float, sampled_mix: float,
+) -> tuple[tuple[Hashable, ...], dict[Hashable, dict[Hashable, float]]]:
+    eligible = set(names)
+    reported = {name: ask(situation) for name, ask in candidates.items() if name in eligible}
+    if reported.keys() != eligible:
+        return (), {}
+    predictions = {name: _shares(answer) for name, answer in reported.items()}
+    if not predictions or any(not shares for shares in predictions.values()):
+        return (), {}
+    acts = tuple(dict.fromkeys(act for shares in predictions.values() for act in shares))
+    if len(acts) == 1:
+        return acts, {name: {acts[0]: 1.0} for name in predictions}
+    mistakes = (1.0 - alike) / (len(acts) - 1)
+    forecasts = {}
+    for name, shares in predictions.items():
+        mix = sampled_mix if isinstance(reported[name], ReplyRuns) else 0.0
+        forecast = {}
+        for act in acts:
+            share = (1.0 - mix) * shares.get(act, 0.0) + mix / len(acts)
+            forecast[act] = alike * share + mistakes * (1.0 - share)
+        forecasts[name] = forecast
+    return acts, forecasts
+
+
 def _shares(answer: Any) -> dict[Hashable, float]:
-    """An answer as how often each act is taken: one act is all of it; a mapping is read as shares that sum to one."""
     if answer is None:
         return {}
     if isinstance(answer, FloorPartition):
         if not answer.complete:
             return {}
+        counts = dict(answer.counts)
+    elif isinstance(answer, ReplyRuns):
         counts = answer.counts
-        total = sum(count for _, count in counts)
-        return {act: count / total for act, count in counts}
-    if isinstance(answer, Mapping):
-        total = sum(float(v) for v in answer.values() if float(v) > 0)
-        return {act: float(v) / total for act, v in answer.items() if float(v) > 0} if total > 0 else {}
-    return {answer: 1.0}
+    elif isinstance(answer, Mapping):
+        counts = {act: float(value) for act, value in answer.items()}
+        if any(not math.isfinite(value) or value < 0 for value in counts.values()):
+            return {}
+        scale = max(counts.values(), default=0)
+        if not scale:
+            return {}
+        counts = {act: value / scale for act, value in counts.items() if value > 0}
+    else:
+        return {answer: 1.0}
+    total = sum(counts.values())
+    return {act: count / total for act, count in counts.items()} if total else {}
