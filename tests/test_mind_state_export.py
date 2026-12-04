@@ -15,6 +15,7 @@ These pin the capability claim to what the code can actually do.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import zipfile
 from pathlib import Path
@@ -317,6 +318,55 @@ async def test_sensitive_fields_are_scrubbed_from_the_self_export(exporter, tmp_
         data = json.loads(zf.read("canonical_self.json"))
 
     assert data == {"name": "Aura"}
+
+
+@pytest.mark.asyncio
+async def test_import_and_verify_reject_a_missing_declared_member(exporter, tmp_path):
+    exporter._services["world_state"] = _WorldState()
+    path = tmp_path / "incomplete.aura-mind"
+    await exporter.export_mind(str(path))
+    members = _members(path)
+    del members["beliefs.json"]
+    _write(path, members)
+
+    assert not (await exporter.verify_integrity(str(path)))["valid"]
+    assert not (await exporter.import_mind(str(path)))["success"]
+    assert not exporter._services["world_state"].restored
+
+
+@pytest.mark.asyncio
+async def test_invalid_later_member_is_refused_before_restoring_any_state(exporter, tmp_path):
+    exporter._services["world_state"] = _WorldState()
+    path = tmp_path / "invalid.aura-mind"
+    await exporter.export_mind(str(path))
+    members = _members(path)
+    manifest = json.loads(members["manifest.json"])
+    manifest["unavailable"].pop("goals")
+    manifest["components"].append("goals")
+    members["goals.json"] = b"[]"
+    manifest["integrity"]["goals"] = hashlib.sha256(members["goals.json"]).hexdigest()
+    members["manifest.json"] = json.dumps(manifest).encode()
+    _write(path, members)
+
+    assert not (await exporter.verify_integrity(str(path)))["valid"]
+    assert not (await exporter.import_mind(str(path)))["success"]
+    assert not exporter._services["world_state"].restored
+
+
+@pytest.mark.asyncio
+async def test_export_verifies_written_bytes_before_reporting_success(exporter, tmp_path, monkeypatch):
+    from core.self import mind_state_export
+
+    class UnverifiedSink:
+        async def write_bytes_async(self, path, payload, *, source):
+            path.write_bytes(bytes([payload[0] ^ 1]) + payload[1:])
+
+    monkeypatch.setattr(mind_state_export, "get_file_write_gateway", UnverifiedSink)
+    exporter._services["world_state"] = _WorldState()
+    assert exporter.observe_health().score is None
+    result = await exporter.export_mind(str(tmp_path / "corrupt.aura-mind"))
+    assert not result["success"]
+    assert exporter.observe_health().score == 0.0
 
 
 # ── helpers ────────────────────────────────────────────────────────────────

@@ -43,18 +43,122 @@ import asyncio
 import hashlib
 import json
 import logging
+import os
+import stat
 import time
 import zipfile
-from dataclasses import dataclass
+import zlib
+from dataclasses import dataclass, field
 from io import BytesIO
+from lzma import LZMAError
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
 from core.container import ServiceContainer
+from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import record_degradation
+from core.runtime.file_observation import observe_regular_file
 from core.runtime.file_write_gateway import get_file_write_gateway
 
 logger = logging.getLogger("Aura.MindStateExport")
+
+
+_MAX_ARCHIVE_CONTENT = 256 * 1024 * 1024
+_MAX_ARCHIVE_ENTRIES = 128
+_MANIFEST_MEMBER = "manifest.json"
+
+
+@dataclass(frozen=True)
+class _ArchiveInspection:
+    data: dict[str, dict[str, Any]] = field(default_factory=dict)
+    checks: dict[str, dict[str, Any]] = field(default_factory=dict)
+    unavailable: dict[str, str] = field(default_factory=dict)
+    unverified: tuple[str, ...] = ()
+    error: str = ""
+
+    @property
+    def valid(self) -> bool:
+        return not self.error
+
+
+def _file_stamp(info: os.stat_result) -> tuple[int, int, int]:
+    return info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _inspect_archive(path: Path, *, for_import: bool) -> _ArchiveInspection:
+    """Verify the manifest and each member from the same open archive."""
+    try:
+        canonical = path.resolve(strict=True)
+        descriptor = os.open(canonical, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        with os.fdopen(descriptor, "rb") as file:
+            initial = os.fstat(descriptor)
+            if not stat.S_ISREG(initial.st_mode) or initial.st_size > _MAX_ARCHIVE_CONTENT:
+                return _ArchiveInspection(error="The archive is outside the supported file size or type")
+            with zipfile.ZipFile(file) as archive:
+                result = _inspect_members(archive, for_import=for_import)
+            if _file_stamp(os.fstat(descriptor)) != _file_stamp(initial):
+                return _ArchiveInspection(error="The archive changed while it was being verified")
+            return result
+    except (OSError, ValueError, RuntimeError, EOFError, zipfile.BadZipFile, zlib.error, LZMAError) as exc:
+        return _ArchiveInspection(error=f"Archive could not be read: {exc}")
+
+
+def _inspect_members(archive: zipfile.ZipFile, *, for_import: bool) -> _ArchiveInspection:
+    entries = archive.infolist()
+    names = {entry.filename for entry in entries}
+    if len(entries) != len(names):
+        return _ArchiveInspection(error="The archive names a member more than once")
+    if len(entries) > _MAX_ARCHIVE_ENTRIES or sum(e.file_size for e in entries) > _MAX_ARCHIVE_CONTENT:
+        return _ArchiveInspection(error="The archive exceeds its entry or decoded size budget")
+    if _MANIFEST_MEMBER not in names:
+        return _ArchiveInspection(error="The archive has no manifest")
+
+    manifest = json.loads(archive.read(_MANIFEST_MEMBER))
+    if not isinstance(manifest, dict) or manifest.get("format") != "aura-mind":
+        return _ArchiveInspection(error="The archive has an invalid mind-state manifest")
+    components, integrity = manifest.get("components"), manifest.get("integrity")
+    unavailable = manifest.get("unavailable", {})
+    if (
+        not isinstance(components, list)
+        or any(not isinstance(name, str) or not name or Path(name).name != name for name in components)
+        or len(components) != len(set(components)) or not isinstance(integrity, dict)
+        or not isinstance(unavailable, dict)
+        or any(not isinstance(reason, str) for reason in unavailable.values())
+        or not set(components).isdisjoint(unavailable)
+    ):
+        return _ArchiveInspection(error="The archive manifest does not declare an unambiguous component set")
+
+    by_member = {f"{name}.json": name for name in components}
+    missing = by_member.keys() - names
+    if missing:
+        return _ArchiveInspection(error=f"Missing declared archive members: {', '.join(sorted(missing))}")
+    unexpected = names - by_member.keys() - {_MANIFEST_MEMBER}
+    if unexpected or integrity.keys() - set(components):
+        return _ArchiveInspection(error="The archive members and integrity manifest disagree")
+
+    checks, data, unverified = {}, {}, []
+    failure = ""
+    for member, name in by_member.items():
+        expected = integrity.get(name)
+        if not isinstance(expected, str) or len(expected) not in (16, 64):
+            unverified.append(name)
+            checks[name] = {"expected": expected, "actual": None, "ok": False}
+            continue
+        content = archive.read(member)
+        actual = hashlib.sha256(content).hexdigest()[:len(expected)]
+        verified = actual == expected
+        checks[name] = {"expected": expected, "actual": actual, "ok": verified}
+        if not verified:
+            failure = f"Integrity check failed for {name}"
+            continue
+        document = json.loads(content)
+        if not isinstance(document, dict):
+            failure = f"The archive contains an invalid component object for {name}"
+        elif for_import:
+            data[name] = document
+    if unverified:
+        failure = f"Archive contains unverifiable component(s): {', '.join(sorted(unverified))}"
+    return _ArchiveInspection(data, checks, unavailable, tuple(sorted(unverified)), failure)
 
 
 @dataclass(frozen=True)
@@ -122,6 +226,7 @@ class MindStateExporter:
 
     def __init__(self) -> None:
         self._started = False
+        self._health = ComponentHealth(None, "no mind-state archive has been observed")
         self._components = self._build_components()
 
     async def start(self) -> None:
@@ -269,6 +374,7 @@ class MindStateExporter:
         }
 
         buffer = BytesIO()
+        decoded_size = 0
         with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
             for component in self._components:
                 service = self._service(component.service)
@@ -284,23 +390,35 @@ class MindStateExporter:
                     )
                     continue
 
-                content = json.dumps(data, indent=2, default=str)
+                content = json.dumps(data, indent=2, default=str).encode("utf-8")
+                decoded_size += len(content)
+                if decoded_size > _MAX_ARCHIVE_CONTENT:
+                    return self._export_over_budget(path)
                 zf.writestr(component.filename, content)
                 manifest["components"].append(component.name)
                 # Unconditional: a component written without a hash is one the
                 # tamper check cannot see.
-                manifest["integrity"][component.name] = hashlib.sha256(
-                    content.encode()
-                ).hexdigest()[:16]
+                manifest["integrity"][component.name] = hashlib.sha256(content).hexdigest()
 
-            zf.writestr("manifest.json", json.dumps(manifest, indent=2))
+            manifest_bytes = json.dumps(manifest, indent=2).encode("utf-8")
+            if decoded_size + len(manifest_bytes) > _MAX_ARCHIVE_CONTENT:
+                return self._export_over_budget(path)
+            zf.writestr(_MANIFEST_MEMBER, manifest_bytes)
 
-        await get_file_write_gateway().write_bytes_async(
-            path,
-            buffer.getvalue(),
-            source="mind_state_export.export_mind",
-        )
-        size = (await asyncio.to_thread(path.stat)).st_size
+        payload = buffer.getvalue()
+        if len(payload) > _MAX_ARCHIVE_CONTENT:
+            return self._export_over_budget(path)
+        try:
+            await get_file_write_gateway().write_bytes_async(path, payload, source="mind_state_export.export_mind")
+            observed = await asyncio.to_thread(observe_regular_file, path, max_bytes=len(payload))
+            if observed.sha256 != hashlib.sha256(payload).hexdigest() or observed.size != len(payload):
+                raise OSError("Published mind-state bytes differ from the prepared archive")
+        except (OSError, RuntimeError, ValueError) as exc:
+            self._health = ComponentHealth(0.0, "mind-state export did not reach verified publication").at_sample()
+            record_degradation("mind_state_export.export_mind", exc)
+            return {"success": False, "path": str(path), "error": str(exc), "complete": False}
+        self._observe_archive(len(manifest["components"]), "mind_state_export.export_mind")
+        size = observed.size
 
         logger.info(
             "Mind state exported: %s (%d of %d components, %d bytes)",
@@ -321,6 +439,11 @@ class MindStateExporter:
             "complete": not manifest["unavailable"],
         }
 
+    def _export_over_budget(self, path: Path) -> dict[str, Any]:
+        error = "The prepared archive exceeds the supported archive size"
+        self._health = ComponentHealth(None, error).at_sample()
+        return {"success": False, "path": str(path), "error": error, "complete": False}
+
     async def import_mind(self, archive_path: str) -> Dict[str, Any]:
         """Import a mind state from a .aura-mind archive.
 
@@ -329,145 +452,61 @@ class MindStateExporter:
         five reported success and said nothing about the other four.
         """
         path = Path(archive_path)
-        if not await asyncio.to_thread(path.exists):
-            return {"success": False, "error": f"Archive not found: {archive_path}"}
+        inspection = await asyncio.to_thread(_inspect_archive, path, for_import=True)
+        if not inspection.valid:
+            return {"success": False, "error": inspection.error}
+        self._observe_archive(len(inspection.checks), "mind_state_export.import_mind")
 
-        by_name = {c.name: c for c in self._components}
-
-        try:
-            with zipfile.ZipFile(str(path), "r") as zf:
-                names = set(zf.namelist())
-                manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
-                integrity = manifest.get("integrity", {})
-
-                verification = self._verify_members(zf, names, integrity, by_name)
-                if verification is not None:
-                    return verification
-
-                imported: list[str] = []
-                skipped: Dict[str, str] = {}
-
-                for component in self._components:
-                    if component.filename not in names:
-                        continue
-                    service = self._service(component.service)
-                    ready, reason = component.restore_readiness(service)
-                    if not ready:
-                        skipped[component.name] = reason
-                        continue
-                    try:
-                        component.restore(service, json.loads(zf.read(component.filename)))
-                    except (ImportError, AttributeError, RuntimeError, TypeError,
-                            ValueError, KeyError) as exc:
-                        record_degradation(f"mind_import.{component.name}", exc)
-                        skipped[component.name] = f"restore raised {type(exc).__name__}"
-                        continue
-                    imported.append(component.name)
-
-            logger.info(
-                "Mind state imported: %d component(s) from %s (%d skipped)",
-                len(imported), path.name, len(skipped),
-            )
-            if skipped:
-                logger.warning(
-                    "Mind state import skipped: %s",
-                    "; ".join(f"{k}: {v}" for k, v in skipped.items()),
-                )
-            return {
-                "success": True,
-                "imported": imported,
-                "skipped": skipped,
-                "complete": not skipped,
-            }
-
-        except (zipfile.BadZipFile, json.JSONDecodeError, KeyError) as e:
-            return {"success": False, "error": str(e)}
-
-    @staticmethod
-    def _verify_members(
-        zf: zipfile.ZipFile,
-        names: set,
-        integrity: Dict[str, str],
-        by_name: Dict[str, "Component"],
-    ) -> Optional[Dict[str, Any]]:
-        """Refuse an archive whose contents do not match, or cannot be checked.
-
-        An unhashed component is *unverified*, which is not the same as valid.
-        Treating it as valid is what let a tampered beliefs.json through.
-        """
-        for component_name, expected in integrity.items():
-            component = by_name.get(component_name)
-            filename = component.filename if component else f"{component_name}.json"
-            if filename not in names:
+        imported: list[str] = []
+        skipped = dict(inspection.unavailable)
+        supported = {component.name for component in self._components}
+        for name in inspection.data.keys() - supported:
+            skipped[name] = "this runtime has no restorer for the component"
+        for component in self._components:
+            name = component.name
+            if name not in inspection.data:
                 continue
-            actual = hashlib.sha256(zf.read(filename)).hexdigest()[:16]
-            if actual != expected:
-                return {
-                    "success": False,
-                    "error": f"Integrity check failed for {component_name}",
-                }
+            data = inspection.data[name]
+            service = self._service(component.service)
+            ready, reason = component.restore_readiness(service)
+            if not ready:
+                skipped[name] = reason
+                continue
+            try:
+                component.restore(service, data)
+            except (ImportError, AttributeError, RuntimeError, TypeError, ValueError, KeyError) as exc:
+                record_degradation(f"mind_import.{name}", exc)
+                skipped[name] = f"restore raised {type(exc).__name__}"
+                continue
+            imported.append(name)
 
-        unhashed = sorted(
-            component.name for component in by_name.values()
-            if component.filename in names and component.name not in integrity
+        logger.info(
+            "Mind state import applied %d component(s) from %s (%d skipped)",
+            len(imported), path.name, len(skipped),
         )
-        if unhashed:
-            return {
-                "success": False,
-                "error": (
-                    "Archive contains unverifiable component(s): "
-                    f"{', '.join(unhashed)}. Refusing to restore state whose "
-                    "integrity cannot be established."
-                ),
-            }
-        return None
+        return {"success": True, "imported": imported, "skipped": skipped, "complete": not skipped}
 
     async def verify_integrity(self, archive_path: str) -> Dict[str, Any]:
-        """Verify every component in the archive is hashed and matches."""
-        path = Path(archive_path)
-        if not await asyncio.to_thread(path.exists):
-            return {"valid": False, "error": "Not found"}
+        """Verify the archive's exact inventory and each declared component."""
+        inspection = await asyncio.to_thread(_inspect_archive, Path(archive_path), for_import=False)
+        if inspection.valid:
+            self._observe_archive(len(inspection.checks), "mind_state_export.verify_integrity")
+        result = {
+            "valid": inspection.valid, "components": inspection.checks,
+            "unverified": list(inspection.unverified),
+        }
+        if inspection.error:
+            result["error"] = inspection.error
+        return result
 
-        by_name = {c.name: c for c in self._components}
-        try:
-            with zipfile.ZipFile(str(path), "r") as zf:
-                names = set(zf.namelist())
-                manifest = json.loads(zf.read("manifest.json"))
-                integrity = manifest.get("integrity", {})
+    def _observe_archive(self, members: int, source: str) -> None:
+        self._health = ComponentHealth(
+            1.0 if members else None, f"observed an archive with {members} verified mind-state components",
+            measurement_source=source,
+        ).at_sample()
 
-                results: Dict[str, Any] = {}
-                all_ok = True
-                for component_name, expected in integrity.items():
-                    component = by_name.get(component_name)
-                    filename = component.filename if component else f"{component_name}.json"
-                    if filename not in names:
-                        continue
-                    actual = hashlib.sha256(zf.read(filename)).hexdigest()[:16]
-                    ok = actual == expected
-                    results[component_name] = {
-                        "expected": expected, "actual": actual, "ok": ok,
-                    }
-                    if not ok:
-                        all_ok = False
-
-                unverified = sorted(
-                    component.name for component in by_name.values()
-                    if component.filename in names and component.name not in integrity
-                )
-                for component_name in unverified:
-                    results[component_name] = {
-                        "expected": None, "actual": None, "ok": False,
-                        "reason": "present in archive with no recorded hash",
-                    }
-                    all_ok = False
-
-                return {
-                    "valid": all_ok,
-                    "components": results,
-                    "unverified": unverified,
-                }
-        except (zipfile.BadZipFile, json.JSONDecodeError) as e:
-            return {"valid": False, "error": str(e)}
+    def observe_health(self) -> ComponentHealth:
+        return self._health
 
     # ------------------------------------------------------------------
     # Component exporters
