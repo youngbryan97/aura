@@ -130,3 +130,66 @@ def test_a_run_under_way_is_kept_with_her_record_and_comes_back() -> None:
     back = pursuit._what_she_kept("A Board App")["rehearsal"]
     assert back.looks_tried_after == 7
     assert trying.Trying.from_dict(back.trying_looks) == run
+
+
+def _plays_level_until(strong_at: float):
+    """A stand-in for games against an outside player: below ``strong_at`` she wins every game either way; from it,
+    the habits on trial as ``these`` win and the others lose."""
+    asked: list[float] = []
+
+    def games(_family, openings, ways, _player, setting, *, threads):
+        asked.append(setting)
+        return [(seed, {name: 1.0 if setting < strong_at or name == "these" else 0.0 for name in ways})
+                for seed in openings]
+
+    return games, asked
+
+
+def test_a_pair_judged_by_the_examiner_counts_only_once_her_results_against_it_go_both_ways(monkeypatch) -> None:
+    """Both sides of a pair play the examiner from the same two openings. Where she wins every game it says nothing:
+    the examiner is played stronger, and pairs count from where her results have gone both ways."""
+    import core.agency.games_against_another_player as against
+    from core.agency.where_her_results_vary import Ladder
+
+    games, asked = _plays_level_until(4.0)
+    monkeypatch.setattr(against, "paired_games", games)
+    ladder = Ladder()
+    pair = trying.against_the_examiner(object(), ladder)
+    weights = first_weights(NOBODYS_GAME)
+    scores = [pair(NOBODYS_GAME, weights, {"shorten_by": 3.0}, {"shorten_by": 2.0}, 10, seed=s) for s in range(5)]
+    assert asked[:3] == [1.0, 2.0, 4.0]
+    assert scores[:3] == [None, None, None] and scores[3:] == [1.0, 1.0]
+    # Every game played is her result at its setting: two openings, two ways.
+    assert sum(len(points) for points in ladder.results.values()) == 4 * len(asked)
+
+
+def test_a_test_judged_by_the_examiner_begins_again_and_its_games_are_kept_with_the_run(monkeypatch) -> None:
+    import core.agency.games_against_another_player as against
+    import core.agency.what_a_kind_is_worth as worth
+
+    games, _asked = _plays_level_until(2.0)
+    monkeypatch.setattr(against, "paired_games", games)
+    monkeypatch.setattr(trying, "felt_habits", lambda *args, **kwargs: ["shorten_by"])
+    monkeypatch.setattr(trying, "habits_as_set", lambda: {"shorten_by": 2.25})
+    rehearsal = worth.a_first_rehearsal(NOBODYS_GAME)
+    rehearsal.rounds = 1
+    run = trying.Trying.begun(["shorten_by"], {"shorten_by": 2.25}, pairs_given=4, seed=3)
+    run.played, run.found, run.tested = 4, {"shorten_by": 3.0}, [0.5, 0.5, 0.5]
+    rehearsal.trying_looks = run.as_dict()
+    last = trying.a_round_of_trying(rehearsal, NOBODYS_GAME, seconds=0.0, examined_by=("outside", object()))
+    back = trying.Trying.from_dict(rehearsal.trying_looks)
+    # Her pairs against herself are not counted with pairs judged by the examiner.
+    assert last["judged by"] == "outside" and back.tested_by == "outside" and back.tested == []
+    last = trying.a_round_of_trying(rehearsal, NOBODYS_GAME, seconds=0.05, examined_by=("outside", object()))
+    assert rehearsal.trying_looks is None or trying.Trying.from_dict(rehearsal.trying_looks).against
+    assert last["judged by"] == "outside"
+
+
+def test_with_no_record_of_a_better_one_her_habits_are_judged_by_her_games_against_herself() -> None:
+    from types import SimpleNamespace
+
+    from core.agency.practising_between_games import _the_examiner_of_how_she_looks
+
+    examined_by, close = _the_examiner_of_how_she_looks("A Board App", {}, NOBODYS_GAME, SimpleNamespace())
+    assert examined_by is None
+    close()

@@ -470,6 +470,28 @@ def _investigate_some(name: str, written: tuple[int, int]) -> int:
     return 2 if worse else 1
 
 
+def _the_examiner_of_how_she_looks(name: str, kept: dict[str, Any], family: Any,
+                                   rehearsal: Any) -> tuple[tuple[str, Any] | None, Any]:
+    """The examiner her record of learning from a better one shows (learning_from_a_better_one_at_a_board.
+    _the_examiner) and a way to play it, for judging how she looks by games against it; and what closes the programs
+    opened for it. None where her record shows no examiner the world she played in keeps as a player."""
+    better = getattr(rehearsal, "better_one", None)
+    if better is None:
+        return None, lambda: None
+    from core.agency.learning_from_a_better_one_at_a_board import JUDGES_LOOK_AT, _the_examiner
+    from core.agency.what_a_kind_is_worth import royal_kinds
+    from core.skills.a_judge_her_world_keeps import players_her_world_keeps
+
+    players, close = players_her_world_keeps(kept.get("app") or name, dict(kept["rules"].start),
+                                             first=family.the_start().turn, royal=royal_kinds(family),
+                                             named_at=JUDGES_LOOK_AT, copies=_cores_to_practise_with())
+    examiner = _the_examiner(better.learning.record, players)
+    if examiner is None:
+        close()
+        return None, lambda: None
+    return (examiner, players[examiner]), close
+
+
 def _one_rehearsal(name: str, written: tuple[int, int]) -> dict[str, Any] | None:
     """One round of rehearsal of the board kept as ``name``, kept with it. Blocks; run it in a thread."""
     from core.agency.what_a_kind_is_worth import rehearse
@@ -495,7 +517,13 @@ def _one_rehearsal(name: str, written: tuple[int, int]) -> dict[str, Any] | None
 
     if _HELD.get("round_s") and wants_a_round(rehearsal):
         # Rounds of trying how she looks take turns with rounds of rehearsal, each as long as the last of those took.
-        rehearsal.last = a_round_of_trying(rehearsal, family, seconds=float(_HELD["round_s"]))
+        # Judged by games against the examiner her record shows, where it shows one.
+        examined_by, close = _the_examiner_of_how_she_looks(name, kept, family, rehearsal)
+        try:
+            rehearsal.last = a_round_of_trying(rehearsal, family, seconds=float(_HELD["round_s"]),
+                                               examined_by=examined_by, threads=_cores_to_practise_with())
+        finally:
+            close()
     else:
         rehearsal = rehearse(family, family.the_start(), rehearsal, seed=int(time.time()) % 100_000)
         _HELD["round_s"] = time.monotonic() - began
