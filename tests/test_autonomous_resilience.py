@@ -287,6 +287,42 @@ def test_uninstrumented_service_is_not_scored_as_healthy():
     assert "_Opaque" in module._reported_uninstrumented
 
 
+def test_component_health_takes_its_reading_from_a_zero_argument_owner_probe():
+    class Component:
+        def get_status(self):
+            pytest.fail("general status must not stand in for the owner's health predicate")
+
+        def is_healthy(self):
+            return False
+
+    probe = IntegrationAuditor._health_probe_for(Component())
+    assert probe is not None and probe() == 0.30
+
+    class PerEndpointComponent:
+        def is_healthy(self, endpoint):
+            pytest.fail("a per-endpoint predicate cannot be called as component health")
+
+        def get_status(self):
+            return {"health": 0.8}
+
+    probe = IntegrationAuditor._health_probe_for(PerEndpointComponent())
+    assert probe is not None and probe() == 0.8
+
+
+def test_a_legacy_probe_preserves_a_measurement_expiry_and_source():
+    from core.runtime.component_health import ComponentHealth
+
+    measured = ComponentHealth(0.8, sampled_at=10.0, valid_until=20.0, measurement_source="observed work")
+
+    class Component:
+        def health_score(self):
+            return measured
+
+    probe = IntegrationAuditor._health_probe_for(Component())
+    assert probe is not None and probe() is measured
+    assert probe().current(now=20.0).score is None
+
+
 def test_auto_wiring_never_builds_a_service_on_her_loop():
     """It runs every tick on her event loop. Live, 13 November 2026, resolving every registered name built the semantic
     runtime there; it wires only what is already built, and a service built later on the tick after."""

@@ -81,7 +81,7 @@ def _report_uninstrumented(instance: Any, reason: str) -> ComponentHealth:
 
 
 #: What a health probe reads, in the order it prefers them.
-_HEALTH_READINGS = ("health_score", "get_vitality", "get_status", "is_healthy")
+_HEALTH_READINGS = ("observe_health", "health_score", "get_vitality", "is_healthy", "get_status")
 
 
 def _readable(instance: Any, name: str) -> bool:
@@ -91,7 +91,17 @@ def _readable(instance: Any, name: str) -> bool:
     engine's async get_status, 620 "coroutine 'MotivationEngine.get_status' was never awaited" warnings in her log.
     """
     method = getattr(instance, name, None)
-    return callable(method) and not inspect.iscoroutinefunction(method)
+    if not callable(method) or inspect.iscoroutinefunction(method):
+        return False
+    try:
+        signature = inspect.signature(method)
+    except (TypeError, ValueError):
+        return False
+    try:
+        signature.bind()
+    except TypeError:
+        return False
+    return True
 
 
 def host_memory_headroom() -> float:
@@ -571,17 +581,32 @@ class IntegrationAuditor:
             return instance.observe_health
 
         def _number(value: object) -> float | ComponentHealth:
+            if inspect.iscoroutine(value):
+                value.close()
+                return _report_uninstrumented(instance, "the health reader returned a coroutine")
             observation = ComponentHealth.from_score(value)
             if observation.score is None:
-                return _report_uninstrumented(instance, observation.reason)
+                _report_uninstrumented(instance, observation.reason)
+                return observation
             _reported_uninstrumented.pop(type(instance).__name__, None)
-            return observation.score
+            return observation if isinstance(value, ComponentHealth) else observation.score
 
         if _readable(instance, "health_score"):
             return lambda: _number(instance.health_score())
 
         if _readable(instance, "get_vitality"):
             return lambda: _number(instance.get_vitality())
+
+        if _readable(instance, "is_healthy"):
+            def _boolean_probe() -> float | ComponentHealth:
+                result = instance.is_healthy()
+                if isinstance(result, bool):
+                    return _number(1.0 if result else 0.30)
+                if inspect.iscoroutine(result):
+                    result.close()
+                return _report_uninstrumented(instance, "the health predicate returned no boolean observation")
+
+            return _boolean_probe
 
         if _readable(instance, "get_status"):
             def _status_probe(instance: Any = instance) -> float | ComponentHealth:
@@ -606,15 +631,6 @@ class IntegrationAuditor:
                 )
 
             return _status_probe
-
-        if _readable(instance, "is_healthy"):
-            def _boolean_probe() -> float | ComponentHealth:
-                result = instance.is_healthy()
-                if isinstance(result, bool):
-                    return _number(1.0 if result else 0.30)
-                return _report_uninstrumented(instance, "the health predicate returned no boolean observation")
-
-            return _boolean_probe
 
         if any(inspect.iscoroutinefunction(getattr(instance, name, None)) for name in _HEALTH_READINGS):
             return lambda instance=instance: _report_uninstrumented(instance, "its health is read only by a coroutine")
