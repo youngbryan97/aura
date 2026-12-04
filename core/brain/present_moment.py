@@ -96,10 +96,17 @@ def _continuity_line() -> str:
             return ""
         interval = _humanize(previous.gap_s)
         record = "checkpoint" if previous.checkpoint else "runtime record"
-        return (
+        line = (
             "- Retained continuity: this process started with a record from an earlier run. "
             f"The earlier {record} was {interval} before this start."
         )
+        if previous.measured_runs is not None and previous.measured_uptime_s is not None:
+            runs = "run" if previous.measured_runs == 1 else "runs"
+            line += (
+                f" The verified record covers {_humanize(previous.measured_uptime_s)} "
+                f"of activity across {previous.measured_runs} earlier {runs}."
+            )
+        return line
     except _RECOVERABLE as exc:
         record_degradation(
             "present_moment", exc, severity="info", action="omitted continuity from present moment"

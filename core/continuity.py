@@ -12,6 +12,7 @@ import os
 import re
 import time
 import weakref
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
@@ -318,6 +319,9 @@ class PriorRun:
     recorded_at: float
     gap_s: float
     checkpoint: bool
+    authenticated_shutdown_reason: str | None
+    measured_runs: int | None
+    measured_uptime_s: float | None
 
 
 class ContinuityEngine:
@@ -331,6 +335,7 @@ class ContinuityEngine:
         self._boot_time = time.time()
         self._boot_monotonic = time.monotonic()
         self._prior_run: PriorRun | None = None
+        self._startup_record: ContinuityRecord | None = None
         self._accounted_prior: tuple[float, int, float] | None = None
         self._record: ContinuityRecord | None = None
         self._gap_seconds: float | None = None
@@ -415,13 +420,18 @@ class ContinuityEngine:
                 raise ValueError("invalid continuity timestamp")
             if first_read and recorded_at and recorded_at <= self._boot_time:
                 self._gap_seconds = self._boot_time - recorded_at
+                self._startup_record = deepcopy(self._record)
+                if authentic:
+                    self._accounted_prior = continuity_accounting(data)
+                _, measured_runs, measured_uptime = self._accounted_prior or (None, None, None)
                 self._prior_run = PriorRun(
                     recorded_at=recorded_at,
                     gap_s=self._gap_seconds,
                     checkpoint=self._record.last_shutdown_reason == "checkpoint",
+                    authenticated_shutdown_reason=self._record.last_shutdown_reason if authentic else None,
+                    measured_runs=measured_runs,
+                    measured_uptime_s=measured_uptime,
                 )
-                if authentic:
-                    self._accounted_prior = continuity_accounting(data)
             logger.info("Continuity loaded: previous record timestamp %.3f", recorded_at)
             return self._record
         except FileNotFoundError:
@@ -435,10 +445,12 @@ class ContinuityEngine:
     @property
     def prior_run(self) -> PriorRun | None:
         """The previous boot's reading, unchanged by this boot's writes."""
+        if not self._looked:
+            self.load()
         return self._prior_run
 
-    def _build_reentry_profile(self) -> dict[str, Any]:
-        if self._record is None:
+    def _build_reentry_profile(self, record: ContinuityRecord | None) -> dict[str, Any]:
+        if record is None:
             return {
                 "gap_seconds": 0.0,
                 "continuity_pressure": 0.0,
@@ -449,10 +461,10 @@ class ContinuityEngine:
             }
 
         gap_seconds = max(0.0, float(self.gap_seconds or 0.0))
-        shutdown_reason = str(self._record.last_shutdown_reason or "unknown").strip().lower()
-        contradiction_count = int(self._record.contradiction_count or 0)
-        pending_initiatives = int(self._record.pending_initiatives or 0)
-        health_summary = dict(self._record.health_summary or {})
+        shutdown_reason = str(record.last_shutdown_reason or "unknown").strip().lower()
+        contradiction_count = int(record.contradiction_count or 0)
+        pending_initiatives = int(record.pending_initiatives or 0)
+        health_summary = dict(record.health_summary or {})
         executive_failure_reason = str(health_summary.get("executive_failure_reason", "") or "").strip()
 
         gap_factor = _clamp01(gap_seconds / 21600.0)
@@ -461,7 +473,7 @@ class ContinuityEngine:
         unfinished_factor = _clamp01(
             max(
                 pending_initiatives / 4.0,
-                len(list(self._record.active_commitments or [])) / 4.0,
+                len(list(record.active_commitments or [])) / 4.0,
             )
         )
         failure_factor = 1.0 if executive_failure_reason else 0.0
@@ -483,7 +495,7 @@ class ContinuityEngine:
             scar_markers.append("unresolved_failure")
         if contradiction_count > 0:
             scar_markers.append("carried_contradictions")
-        if pending_initiatives > 0 or self._record.active_commitments:
+        if pending_initiatives > 0 or record.active_commitments:
             scar_markers.append("unfinished_obligations")
 
         try:
@@ -644,12 +656,13 @@ class ContinuityEngine:
 
     @property
     def is_first_boot(self) -> bool:
-        return self._record is None
+        return self.prior_run is None
 
     def get_waking_context(self) -> str:
-        """Returns a string injected into Aura's first system prompt of the session.
-        This is what makes her KNOW she was away, not just infer it."""
-        if self.is_first_boot:
+        """Render the earlier run observed at this boot."""
+        previous = self.prior_run
+        record = self._startup_record
+        if previous is None or record is None:
             return "No earlier runtime record was available at startup."
 
         gap_h = self.gap_seconds / 3600
@@ -660,12 +673,14 @@ class ContinuityEngine:
         else:
             gap_str = f"{gap_h:.1f} hours"
 
-        reason = self._record.last_shutdown_reason
-        reentry = self._build_reentry_profile()
+        reason = previous.authenticated_shutdown_reason
+        reentry = self._build_reentry_profile(record)
         if reason == "checkpoint":
             shutdown_note = "The earlier run was still active at its last checkpoint. Its end time is unknown."
         elif reason == "graceful":
             shutdown_note = "Your last session ended gracefully."
+        elif reason is None:
+            shutdown_note = "The earlier record's stop information could not be verified."
         else:
             shutdown_note = f"The earlier record reports its stop reason as {reason}."
         # The continuity record is written BEFORE a death, so its shutdown
@@ -686,33 +701,38 @@ class ContinuityEngine:
             death_note = ""
         if death_note:
             shutdown_note = death_note
+        orientation = f"Startup followed the earlier runtime record by {gap_str}. {shutdown_note}"
+        if reason is None:
+            return orientation
 
         restored_subject = _sanitize_restored_subject_thread(
-            self._record.subject_thread,
+            record.subject_thread,
             objective_candidates=[
-                self._record.current_objective,
-                *list(self._record.pending_initiative_details or []),
-                *list(self._record.active_goal_details or []),
+                record.current_objective,
+                *list(record.pending_initiative_details or []),
+                *list(record.active_goal_details or []),
             ],
         )
+        pending = _sanitize_restored_objective_items(record.pending_initiative_details)
+        commitments = _sanitize_restored_items(record.active_commitments)
+        goals = _sanitize_restored_objective_items(record.active_goal_details)
         return (
-            f"Startup followed the earlier runtime record by {gap_str}. {shutdown_note} "
-            f"Last exchange summary: {self._record.last_conversation_summary or 'none recorded'}. "
-            f"Policy mode at shutdown: {self._record.policy_mode or 'unknown'}. "
-            f"Current objective at shutdown: {_sanitize_restored_objective(self._record.current_objective) or 'none'}. "
-            f"Pending initiatives: {min(int(self._record.pending_initiatives or 0), len(_sanitize_restored_objective_items(self._record.pending_initiative_details)))}. "
-            f"Pending initiative details: {', '.join(_sanitize_restored_objective_items(self._record.pending_initiative_details)[:3]) if _sanitize_restored_objective_items(self._record.pending_initiative_details) else 'none recorded'}. "
-            f"Active commitments: {', '.join(_sanitize_restored_items(self._record.active_commitments)[:3]) if _sanitize_restored_items(self._record.active_commitments) else 'none recorded'}. "
-            f"Active goals: {', '.join(_sanitize_restored_objective_items(self._record.active_goal_details)[:3]) if _sanitize_restored_objective_items(self._record.active_goal_details) else 'none recorded'}. "
-            f"Coherence at shutdown: {self._record.coherence_score:.2f}. "
-            f"Contradictions carried forward: {self._record.contradiction_count}. "
+            f"{orientation} "
+            f"Earlier policy mode: {record.policy_mode or 'unknown'}. "
+            f"Earlier objective: {_sanitize_restored_objective(record.current_objective) or 'none'}. "
+            f"Pending initiatives: {min(int(record.pending_initiatives or 0), len(pending))}. "
+            f"Pending initiative details: {', '.join(pending[:3]) or 'none recorded'}. "
+            f"Active commitments: {', '.join(commitments[:3]) or 'none recorded'}. "
+            f"Active goals: {', '.join(goals[:3]) or 'none recorded'}. "
+            f"Earlier coherence: {record.coherence_score:.2f}. "
+            f"Contradictions carried forward: {record.contradiction_count}. "
             f"Subject thread: {restored_subject or 'none recorded'}. "
             f"Continuity pressure carried into this session: {float(reentry['continuity_pressure']):.2f}. "
             f"Re-entry burden: {reentry['continuity_scar'] or 'light_trace'}."
         )
 
     def get_obligations(self) -> dict[str, Any]:
-        reentry = self._build_reentry_profile()
+        reentry = self._build_reentry_profile(self._record)
         live_identity_hash = self._get_live_identity_hash()
         persisted_identity_hash = self._record.identity_hash if self._record else ""
         identity_mismatch = bool(

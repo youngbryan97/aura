@@ -460,9 +460,30 @@ def test_narrator_ignores_stale_deaths_outside_window(tmp_path):
 # ── continuity integration ─────────────────────────────────────────────
 
 
-def test_waking_context_carries_the_black_box_note(tmp_path):
+def _continuity_from_clean_stop(tmp_path, monkeypatch, *, gap_s):
+    from dataclasses import asdict
+
+    from core import continuity
     from core.continuity import ContinuityEngine, ContinuityRecord
 
+    path = tmp_path / "continuity.json"
+    monkeypatch.setattr(continuity, "_CONTINUITY_PATH", path)
+    continuity.continuity_key_path(path).write_bytes(b"c" * continuity.CONTINUITY_KEY_BYTES)
+    record = ContinuityRecord(
+        last_shutdown=time.time() - gap_s,
+        last_shutdown_reason="graceful",
+        total_uptime_seconds=1000.0,
+        session_count=7,
+        last_conversation_summary="",
+        identity_hash="",
+    )
+    body = asdict(record)
+    body["signature"] = continuity.sign_continuity(body, b"c" * continuity.CONTINUITY_KEY_BYTES)
+    path.write_text(json.dumps(body), encoding="utf-8")
+    return ContinuityEngine()
+
+
+def test_waking_context_carries_the_black_box_note(tmp_path, monkeypatch):
     flight_dir = tmp_path / "flight"
     first = FlightRecorder(flight_dir, slot_count=64)
     first.start_sync()
@@ -473,17 +494,7 @@ def test_waking_context_carries_the_black_box_note(tmp_path):
     assert second.start_sync() is not None
     set_flight_recorder_for_test(second)
 
-    engine = ContinuityEngine()
-    engine._record = ContinuityRecord(
-        last_shutdown=time.time() - 3600.0,
-        last_shutdown_reason="graceful",  # stale optimism — written pre-death
-        total_uptime_seconds=1000.0,
-        session_count=7,
-        last_conversation_summary="",
-        identity_hash="",
-    )
-    engine._gap_seconds = 3600.0
-
+    engine = _continuity_from_clean_stop(tmp_path, monkeypatch, gap_s=3600)
     context = engine.get_waking_context()
     assert "Black-box record of the gap:" in context
     assert "went down hard" in context
@@ -491,9 +502,7 @@ def test_waking_context_carries_the_black_box_note(tmp_path):
     second.close()
 
 
-def test_waking_context_unchanged_after_clean_shutdown(tmp_path):
-    from core.continuity import ContinuityEngine, ContinuityRecord
-
+def test_waking_context_unchanged_after_clean_shutdown(tmp_path, monkeypatch):
     flight_dir = tmp_path / "flight"
     first = FlightRecorder(flight_dir, slot_count=64)
     first.start_sync()
@@ -504,17 +513,7 @@ def test_waking_context_unchanged_after_clean_shutdown(tmp_path):
     assert second.start_sync() is None
     set_flight_recorder_for_test(second)
 
-    engine = ContinuityEngine()
-    engine._record = ContinuityRecord(
-        last_shutdown=time.time() - 60.0,
-        last_shutdown_reason="graceful",
-        total_uptime_seconds=1000.0,
-        session_count=7,
-        last_conversation_summary="",
-        identity_hash="",
-    )
-    engine._gap_seconds = 60.0
-
+    engine = _continuity_from_clean_stop(tmp_path, monkeypatch, gap_s=60)
     context = engine.get_waking_context()
     assert "ended gracefully" in context
     assert "Black-box" not in context

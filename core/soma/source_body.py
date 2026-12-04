@@ -761,13 +761,8 @@ class SourceBodyAwareness:
         try:
             from core.continuity import get_continuity
 
-            continuity = get_continuity()
-            if getattr(continuity, "_record", None) is None:
-                continuity.load()
-            reason = str(
-                (continuity.get_obligations() or {}).get("last_shutdown_reason", "")
-                or ""
-            ).strip().lower()
+            previous = get_continuity().prior_run
+            reason = (previous.authenticated_shutdown_reason or "").strip().lower() if previous else ""
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError, OSError) as exc:
             logger.debug(
                 "the last shutdown reason is unreadable, so it does not count as clean (%s: %s)",
