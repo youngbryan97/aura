@@ -307,14 +307,11 @@ def run_integrity_audit(*, log: bool = True) -> dict[str, Any]:
 
     caa_readiness: dict[str, Any] = {}
     try:
-        from core.consciousness.caa.readiness_report import verify_readiness
+        from core.consciousness.caa.readiness_report import steering_advisory, verify_readiness
 
         caa_readiness = verify_readiness()
-        if caa_readiness.get("below_design_capacity"):
-            advisory.append(
-                f"CAA steering at {caa_readiness.get('steering_capacity_pct')}% "
-                f"({caa_readiness.get('level')})"
-            )
+        if caa_advisory := steering_advisory(caa_readiness):
+            advisory.append(caa_advisory)
     except (ImportError, AttributeError, RuntimeError, TypeError):
         caa_readiness = {}
 

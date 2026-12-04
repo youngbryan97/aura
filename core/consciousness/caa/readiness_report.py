@@ -301,7 +301,9 @@ def verify_readiness(
     total = scan["files"] or 0
     extracted_ratio = (scan["extracted"] / total) if total else 0.0
     expected_keys = _runtime_expected_keys()
+    steering_authority_status = str(active.get("steering_authority_status") or "unmanaged")
     signed = _signed_generation_details(active)
+    signed_generation_unverified = steering_authority_status == "qualified" and not signed
     # The engine hooks exactly the layers a signed generation carries
     # (steering_geometry._qualified_target_layers); the depth band is only
     # for a cortex with nothing measured.
@@ -329,7 +331,9 @@ def verify_readiness(
         if item.get("extracted") and str(item.get("source", "")).startswith("extracted")
     ]
     expected_extracted_active = [
-        item for item in expected_extracted if _matches_active_model(item, active)
+        item for item in expected_extracted
+        if (steering_authority_status != "qualified" or item in signed)
+        and _matches_active_model(item, active)
     ]
     stale_expected = [
         item for item in expected_extracted if not _matches_active_model(item, active)
@@ -347,7 +351,6 @@ def verify_readiness(
         if item.get("dimension") not in expected_keys or item.get("layer") not in expected_layers
     ]
 
-    steering_authority_status = str(active.get("steering_authority_status") or "unmanaged")
     if steering_authority_status in {"deferred", "retired"}:
         level = steering_authority_status
         detail = (
@@ -355,15 +358,18 @@ def verify_readiness(
             "active cortex; no residual hooks are authorized"
         )
         readiness_ratio = 0.0
-    elif total == 0:
-        level, detail = "bootstrap", "no steering vectors present"
-        readiness_ratio = 0.0
     elif not active.get("identity_valid"):
         level = "bootstrap"
         detail = (
             "exact active-model identity unavailable; no steering vector can be "
             "credited to the resident neural basis"
         )
+        readiness_ratio = 0.0
+    elif signed_generation_unverified:
+        level, detail = "bootstrap", "the signed steering generation could not be verified"
+        readiness_ratio = 0.0
+    elif total == 0:
+        level, detail = "bootstrap", "no steering vectors present"
         readiness_ratio = 0.0
     elif expected_total and len(expected_extracted_active) == expected_total:
         level, detail = (
@@ -399,9 +405,10 @@ def verify_readiness(
         "all_files_extracted_ratio": round(extracted_ratio, 3),
         "steering_capacity_pct": round(capacity * 100, 1),
         "below_design_capacity": below_design_capacity,
-        "serving_authorized": steering_authority_status == "qualified",
+        "serving_authorized": bool(signed),
         "steering_authority_status": steering_authority_status,
         "steering_authority_kind": str(active.get("steering_authority_kind") or ""),
+        "signed_generation_unverified": signed_generation_unverified,
         "active_model": active["path"],
         "active_model_identity_valid": bool(active.get("identity_valid")),
         "active_model_identity_error": str(active.get("identity_error") or ""),
@@ -419,17 +426,28 @@ def verify_readiness(
     }
 
 
+def steering_advisory(report: dict[str, Any]) -> str:
+    """Report the observed coverage or the reason it could not be measured."""
+    if not report.get("below_design_capacity"):
+        return ""
+    if not report.get("active_model_identity_valid"):
+        return "CAA steering coverage is unverified because the active model identity is unavailable."
+    if report.get("signed_generation_unverified"):
+        return "CAA steering coverage is unverified because the signed vector generation failed verification."
+    contract = report["runtime_contract"]
+    if not contract["expected_total"]:
+        return "CAA steering coverage is unverified because the active model has no resolved target layers."
+    return (
+        f"CAA steering proof covers {contract['expected_extracted']} of "
+        f"{contract['expected_total']} required vectors for the active model."
+    )
+
+
 def audit(**kwargs: Any) -> dict[str, Any]:
     """Verify readiness and warn loudly when steering runs below design capacity."""
     report = verify_readiness(**kwargs)
-    if report["below_design_capacity"]:
-        logger.warning(
-            "[CAA] steering BELOW design capacity (%.0f%%): readiness=%s — %s. "
-            "Extract CAA vectors from the fused model to reach production steering.",
-            report["steering_capacity_pct"],
-            report["level"],
-            report["detail"],
-        )
+    if advisory := steering_advisory(report):
+        logger.warning("[CAA] %s", advisory)
         try:
             from core.observability.metrics import get_metrics
 

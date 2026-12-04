@@ -8,7 +8,11 @@ import numpy as np
 
 from core.brain.llm.model_artifact_profile import build_model_artifact_descriptor
 from core.consciousness.affective_steering import AFFECTIVE_DIMENSIONS as RUNTIME_DIMENSIONS
-from core.consciousness.caa.readiness_report import scan_vector_files, verify_readiness
+from core.consciousness.caa.readiness_report import (
+    scan_vector_files,
+    steering_advisory,
+    verify_readiness,
+)
 from training.extract_steering_vectors import AFFECTIVE_DIMENSIONS, ALL_AFFECTIVE_DIMENSIONS
 
 
@@ -128,6 +132,7 @@ def test_runtime_derived_is_bootstrap_below_capacity_without_exact_identity(tmp_
     assert r["below_design_capacity"] is True
     assert r["steering_capacity_pct"] < 100
     assert "exact active-model identity unavailable" in r["detail"]
+    assert steering_advisory(r) == "CAA steering coverage is unverified because the active model identity is unavailable."
 
 
 def test_unbound_extracted_vectors_are_not_production(tmp_path):
@@ -162,6 +167,7 @@ def test_mixed_when_some_runtime_targets_are_exactly_bound(tmp_path):
     r = verify_readiness(vectors_dir=vdir, fused_model_dir=fdir)
     assert r["level"] == "mixed"
     assert 0.0 < r["extracted_ratio"] < 1.0
+    assert steering_advisory(r) == "CAA steering proof covers 8 of 15 required vectors for the active model."
 
 
 def test_no_vectors_is_bootstrap(tmp_path):

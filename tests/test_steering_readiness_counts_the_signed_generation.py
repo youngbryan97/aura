@@ -79,10 +79,22 @@ def test_integrity_audit_uses_the_promoted_model_root_from_the_desktop_launch(si
 def test_a_vector_changed_after_signing_counts_for_nothing(signed, tmp_path) -> None:
     from pathlib import Path
 
+    import numpy as np
+
     tampered = Path(signed["evidence"]["vector:arousal_layer3.npz"]["path"])
     tampered.write_bytes(b"not what was signed")
+    loose = tmp_path / "loose"
+    loose.mkdir()
+    for key in KEYS:
+        for layer in (25, 30, 35):
+            np.savez(
+                loose / f"{key}_layer{layer}.npz", v=np.zeros(8), extracted=True,
+                source="extracted_caa", model_descriptor_sha256=DIGEST,
+            )
     report = readiness_report.verify_readiness(
-        vectors_dir=tmp_path / "no-vectors-here", fused_model_dir=tmp_path
+        vectors_dir=loose, fused_model_dir=tmp_path
     )
     assert report["level"] != "production"
     assert report["runtime_contract"]["expected_extracted"] == 0
+    assert not report["serving_authorized"]
+    assert "signed vector generation failed verification" in readiness_report.steering_advisory(report)
