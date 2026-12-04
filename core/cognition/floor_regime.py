@@ -361,3 +361,142 @@ def synthesize_floor_region(
         candidate = _if(guard, _FALSE, candidate)
         excluded.append(projected)
     return FloorRegionSearch(None, reading, tuple(excluded), fuel - remaining)
+
+
+@dataclass(frozen=True, slots=True)
+class FloorJointRegimeSearch:
+    """A checked safety policy, a refuted entry, or a bounded unresolved search."""
+
+    proof: FloorRegimeReading | None
+    last_attempt: FloorRegimeReading | None
+    refinements: int
+    steps: int
+    entry_refuted: bool
+
+    @property
+    def status(self) -> Literal["proved", "refuted", "unresolved"]:
+        if self.proof is not None:
+            return "proved"
+        return "refuted" if self.entry_refuted else "unresolved"
+
+
+def _known_policy_failure(
+    reading: FloorRegimeReading, available: int,
+) -> tuple[Code, int] | None:
+    """Project a proved failing product cell onto the policy's visible state."""
+    state = reading.model.state
+    projections = (
+        tuple((name, choices) for name, choices in cell.domain if name in state)
+        for obligation in reading.obligations
+        if obligation.name in {"legal_witness", "preservation"} and obligation.partition is not None
+        for cell in obligation.partition.classes
+        if cell.outcome == 0
+    )
+    return _compile_state_cells(projections, state, available)
+
+
+def _compile_state_cells(cells: Iterable[Domain], state: tuple[str, ...], available: int) -> tuple[Code, int] | None:
+    region = _FALSE
+    used = 0
+    for cell in dict.fromkeys(cells):
+        result = _state_guard(cell, state, available - used)
+        if result is None:
+            return None
+        guard, _, cost = result
+        used += cost
+        region = _if(guard, _TRUE, region)
+    return region, used
+
+
+def synthesize_floor_regime(
+    model: FloorTransitionModel,
+    inputs: Mapping[str, Iterable[int]],
+    actions: tuple[int, ...],
+    *,
+    fuel: int = ENOUGH_STEPS,
+    max_refinements: int = 32,
+    max_cells: int = 1024,
+    integer_bits: int = 4096,
+) -> FloorJointRegimeSearch:
+    """Discover a region and an associated policy from proved transitions.
+
+    In one round, an action loses on a state class if its legality fails or
+    even one allowed disturbance leaves the region. Only states lost by all
+    supplied actions are cut. This deduction remains sound with unfinished
+    cells. The assembled state-only policy must pass the original verifier.
+    """
+    if any(type(value) is not int or value < 1 for value in (fuel, max_refinements, max_cells, integer_bits)):
+        raise ValueError("joint regime budgets must be positive integers")
+    if not isinstance(actions, tuple) or not actions or any(type(action) is not int for action in actions):
+        raise ValueError("joint regime synthesis needs a declared tuple of integer actions")
+    actions = tuple(dict.fromkeys(actions))
+    fixed_domain = {name: integer_choices(values) for name, values in inputs.items()}
+    candidate = _if(model.exit.code, _TRUE, _if(model.bad.code, _FALSE, _TRUE))
+    available = fuel
+    refinements = 0
+    last: FloorRegimeReading | None = None
+
+    def checked(policy: Code) -> FloorRegimeReading:
+        nonlocal available, last
+        last = check_floor_regime(
+            model, OpenFloorProgram(candidate, model.state), OpenFloorProgram(policy, model.state),
+            fixed_domain, fuel=available, max_cells=max_cells, integer_bits=integer_bits,
+        )
+        available -= last.steps
+        return last
+
+    def result(proof: FloorRegimeReading | None = None, *, entry_refuted: bool = False) -> FloorJointRegimeSearch:
+        return FloorJointRegimeSearch(proof, last, refinements, fuel - available, entry_refuted)
+
+    while available > 0:
+        loses_under_all = _TRUE
+        action_failures: list[tuple[Code, Code]] = []
+        for action in actions:
+            if available <= 0:
+                return result()
+            policy = Code("a number", value=action)
+            reading = checked(policy)
+            if reading.status == "proved":
+                return result(reading)
+            if any(check.status == "refuted" and check.name in {"entry_exists", "initiation"}
+                   for check in reading.obligations):
+                # Every earlier cut was proved losing for the full action set.
+                return result(entry_refuted=True)
+            known = _known_policy_failure(reading, available)
+            if known is None:
+                return result()
+            failure, cost = known
+            available -= cost
+            loses_under_all = _if(failure, loses_under_all, _FALSE)
+            action_failures.append((policy, failure))
+
+        if available <= 0:
+            return result()
+        lost = _if(candidate, _if(model.exit.code, _FALSE, loses_under_all), _FALSE)
+        losses = classify_floor_program(
+            OpenFloorProgram(lost, model.state), {name: fixed_domain[name] for name in model.state},
+            fuel=available, max_cells=max_cells, integer_bits=integer_bits,
+        )
+        available -= losses.steps
+        if dict(losses.counts).get(1, 0):
+            if refinements >= max_refinements:
+                return result()
+            cut = _compile_state_cells(
+                (cell.domain for cell in losses.classes if cell.outcome == 1), model.state, available,
+            )
+            if cut is None:
+                return result()
+            excluded, cost = cut
+            available -= cost
+            candidate = _if(excluded, _FALSE, candidate)
+            refinements += 1
+            continue
+        if available <= 0:
+            return result()
+
+        policy = action_failures[-1][0]
+        for choice, failure in reversed(action_failures[:-1]):
+            policy = _if(failure, policy, choice)
+        reading = checked(policy)
+        return result(reading if reading.status == "proved" else None)
+    return result()

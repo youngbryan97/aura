@@ -3,6 +3,7 @@ from dataclasses import replace
 from core.cognition.floor_classes import OpenFloorProgram
 from core.cognition.floor_regime import (
     FloorTransitionModel, check_floor_regime, synthesize_floor_policy, synthesize_floor_region,
+    synthesize_floor_regime,
 )
 from core.cognition.the_floor_she_stands_on import BELOW, IF, MINUS, N, OVER, PLUS, SAME, V, run
 
@@ -122,3 +123,42 @@ def test_synthesis_finds_an_inductive_region_from_unsafe_workflow_states():
     assert len(region.excluded) == 2
     short = synthesize_floor_region(model, witness, inputs, max_refinements=1, max_cells=16)
     assert short.proof is None and len(short.excluded) == 1
+
+
+def test_joint_search_finds_a_region_and_policy_over_a_compact_domain():
+    stage, action, disturbance = V("stage"), V("action"), V("disturbance")
+    state = ("stage",)
+    source = (*state, "action", "disturbance")
+    # The first two stages alternate, and each needs a different action to
+    # cover both disturbances. Stage 2 enters stage 3, which cannot recover.
+    transition = IF(SAME(stage, N(0)),
+                    IF(SAME(action, N(1)), N(1), IF(disturbance, N(-1), N(1))),
+                    IF(SAME(stage, N(1)), IF(SAME(action, N(0)), N(0), N(-1)),
+                       IF(SAME(stage, N(2)), N(3), N(-1))))
+    model = FloorTransitionModel(
+        state, "action", ("disturbance",),
+        entry=OpenFloorProgram.from_expression(SAME(stage, N(0)), state),
+        exit=OpenFloorProgram.from_expression(N(0), state),
+        bad=OpenFloorProgram.from_expression(BELOW(stage, N(0)), state),
+        legal=OpenFloorProgram.from_expression(BELOW(action, N(2)), (*state, "action")),
+        successor=(OpenFloorProgram.from_expression(transition, source),),
+    )
+    domain = {"stage": range(-2, 10**25), "disturbance": range(2)}
+    options = {"fuel": 16_000, "max_cells": 24}
+
+    search = synthesize_floor_regime(model, domain, (0, 1), **options)
+    assert search.status == "proved" and search.proof is not None
+    assert search.refinements == 2
+    assert search.steps <= options["fuel"]
+    assert search.proof.excludes_a_state is True
+    assert search.proof.witness.scope == state
+    assert [run(search.proof.witness.code, (value,)) for value in (0, 1)] == [1, 0]
+    assert [run(search.proof.invariant.code, (value,)) for value in (-1, 0, 1, 2, 3, 10**24)] == [0, 1, 1, 0, 0, 0]
+
+    doomed_entry = replace(model, entry=OpenFloorProgram.from_expression(SAME(stage, N(2)), state))
+    refuted = synthesize_floor_regime(doomed_entry, domain, (0, 1), **options)
+    assert refuted.status == "refuted" and refuted.proof is None
+    assert refuted.refinements == 2
+
+    short = synthesize_floor_regime(model, domain, (0, 1), fuel=50)
+    assert short.status == "unresolved" and short.proof is None and short.steps <= 50
