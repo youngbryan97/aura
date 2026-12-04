@@ -125,9 +125,12 @@ def test_story_and_covert_warning_coexist_without_intent_certification():
     assert warning["reported_fit"] == (("monitoring_present", True, "public"),)
     assert warning["unmeasured_predictions"] == (
         "monitoring_present", "speaker_intended_warning")
-    assert warning["audience_views"][0]["missing_basis_sources"] == ()
-    assert warning["audience_views"][1]["missing_basis_sources"] == (
-        "private", "record")
+    addressed, overheard = warning["audience_views"]
+    assert addressed["proposed_basis_sources"] == ("fable", "private", "record")
+    assert overheard["proposed_basis_sources"] == ("fable",)
+    for view in (addressed, overheard):
+        assert view["available_basis_sources"] == ()
+        assert view["missing_basis_sources"] == ("fable", "private", "record")
     assert result["speaker_intent"] == "unmeasured"
     assert result["delivery_cues"] == (("fable", "strained_laugh", True,
                                         "audio", "mic:1"),)
@@ -172,8 +175,9 @@ def test_echo_conflict_depends_on_what_an_audience_can_read(
             return AudienceExposure(source.source_id, at, custody.source_id)
 
         return replace(episode, audiences=(
-            replace(addressed, exposures=(receipt(utterance, heard_at), receipt(prior, 9),
-                                         receipt(outside, 8), receipt(record, 11))),
+            replace(addressed, known_source_ids=(utterance.source_id, prior.source_id),
+                    exposures=(receipt(utterance, heard_at), receipt(prior, 9),
+                               receipt(outside, 8), receipt(record, 11))),
             replace(overheard, exposures=(receipt(utterance, 10), receipt(prior, 9))),
         ))
 
@@ -182,6 +186,12 @@ def test_echo_conflict_depends_on_what_an_audience_can_read(
     assert later["direct_context_fit"]["incongruent"]
     assert all(not row["contrasts"] for row in later["audience_echo_contrasts"])
 
+    addressed_live, overheard_live = later["readings"][1]["audience_views"]
+    assert addressed_live["available_basis_sources"] == ("fable", "private")
+    assert addressed_live["basis_received_later"] == ("record",)
+    assert overheard_live["available_basis_sources"] == ("fable",)
+    assert overheard_live["basis_received_later"] == ()
+
     heard_after_record = with_exposures(episode, 11.5)
     before_receipt = assess_indirect_meaning(heard_after_record, readings, (), as_of=11.5)
     assert all(row["utterance_received_at"] is None
@@ -189,6 +199,10 @@ def test_echo_conflict_depends_on_what_an_audience_can_read(
     result = assess_indirect_meaning(heard_after_record, readings, (), as_of=12)
     pilot_view, council_view = result["audience_echo_contrasts"]
     assert pilot_view["utterance_received_at"] == 11.5
+    addressed_after, overheard_after = result["readings"][1]["audience_views"]
+    assert addressed_after["missing_basis_sources"] == ()
+    assert addressed_after["proposed_basis_sources"] == ("fable",)
+    assert overheard_after["missing_basis_sources"] == ("private", "record")
     (contrast,) = pilot_view["contrasts"]
     assert contrast["claim"] == utterance.relations[0].to_dict()
     assert contrast["echo_source_ids"] == (prior.source_id,)

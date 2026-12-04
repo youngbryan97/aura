@@ -391,6 +391,20 @@ def assess_indirect_meaning(
             or len({(row.proposition, row.value, row.source_id, row.kind)
                     for row in evidence}) != len(evidence)):
         raise ValueError("pragmatic evidence needs distinct sourced propositions")
+    # Establish what each person could draw on when the utterance reached
+    # them. The source proposing an audience may describe a likely vantage
+    # point. Only delivery observations can establish access to the evidence.
+    hearings = {}
+    for audience in episode.audiences:
+        deliveries = {
+            row.source_id: row.received_at for row in audience.exposures
+            if row.evidence_source_id in available_sources and row.received_at <= as_of
+        }
+        hearing = deliveries.get(episode.utterance.source_id)
+        prior = {source: received for source, received in deliveries.items()
+                 if hearing is not None and received <= hearing}
+        hearings[audience.identity] = (hearing, prior, deliveries)
+
     observed = {}
     reported = {}
     for item in evidence:
@@ -437,18 +451,23 @@ def assess_indirect_meaning(
                          and name not in stable_observed)
         missing_basis = tuple(source for source in reading.basis_source_ids
                               if source not in available_sources)
-        audience_views = tuple({
-            "audience": audience.identity,
-            "access": audience.access,
-            "function_hypotheses": tuple(item.function for item in reading.functions
-                                          if item.audience == audience.identity),
-            "available_basis_sources": tuple(source for source in reading.basis_source_ids
-                                               if source in audience.known_source_ids
-                                               and source in available_sources),
-            "missing_basis_sources": tuple(source for source in reading.basis_source_ids
-                                             if source not in audience.known_source_ids
-                                             or source not in available_sources),
-        } for audience in episode.audiences)
+        audience_views = []
+        for audience in episode.audiences:
+            hearing, observed_at_hearing, delivered_by_cutoff = hearings[audience.identity]
+            basis = reading.basis_source_ids
+            audience_views.append({
+                "audience": audience.identity,
+                "access": audience.access,
+                "utterance_received_at": hearing,
+                "function_hypotheses": tuple(item.function for item in reading.functions
+                                             if item.audience == audience.identity),
+                "proposed_basis_sources": tuple(source for source in basis if source in audience.known_source_ids
+                                                and source in available_sources),
+                "available_basis_sources": tuple(source for source in basis if source in observed_at_hearing),
+                "missing_basis_sources": tuple(source for source in basis if source not in observed_at_hearing),
+                "basis_received_later": tuple(source for source in basis if hearing is not None
+                                              and source in delivered_by_cutoff and source not in observed_at_hearing),
+            })
         results.append({
             "reading_id": reading.identity,
             "kind": reading.kind,
@@ -458,7 +477,7 @@ def assess_indirect_meaning(
             "audience_access": tuple((item.identity, item.access)
                                      for item in episode.audiences),
             "audience_claims_status": "proposed_not_verified",
-            "audience_views": audience_views,
+            "audience_views": tuple(audience_views),
             "basis_source_ids": reading.basis_source_ids,
             "missing_basis_at_cutoff": missing_basis,
             "analogy": bridge,
@@ -484,16 +503,12 @@ def assess_indirect_meaning(
     ) if len(readings) > 1 else ()
     audience_echo_contrasts = []
     for audience in episode.audiences:
-        if audience.access == "unknown" or audience.source_id not in available_sources:
-            continue
-        receipt_times = {row.source_id: row.received_at for row in audience.exposures
-                         if row.evidence_source_id in available_sources}
-        heard_at = receipt_times.get(episode.utterance.source_id)
+        heard_at, receipts_at_hearing, _ = hearings[audience.identity]
         contrasts = ()
         if heard_at is not None:
             contrasts = compare_echoed_claims(
                 episode.utterance,
-                tuple((events[source], received) for source, received in receipt_times.items()),
+                tuple((events[source], received) for source, received in receipts_at_hearing.items()),
                 as_of=heard_at,
             )
         audience_echo_contrasts.append({
@@ -502,7 +517,7 @@ def assess_indirect_meaning(
             "contrasts": contrasts,
         })
     return {
-        "schema": "aura.indirect_meaning_assessment.v2",
+        "schema": "aura.indirect_meaning_assessment.v3",
         "utterance_source_id": episode.utterance.source_id,
         "literal_case_id": _case_id(episode.literal_case),
         "situation_case_id": _case_id(episode.situation_case),
