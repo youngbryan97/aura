@@ -1104,8 +1104,8 @@ class _AnswersTheDesktopDirectly:
         if not (continuation_contract or obligation_contract):
             stated = await self._direct_desktop_quick_reply_note_a_stated_answer(context, visible_user_message)
         recent_conversation_context = str(context.get("recent_conversation_context") or "").strip()
-        history_messages, history_reach_note = _desktop_history_messages_from_context(
-            context,
+        history_messages, history_reach_note = await asyncio.to_thread(
+            _desktop_history_messages_from_context, context,
         )
         discourse_repair_contract = context.get("discourse_repair_contract")
         if isinstance(discourse_repair_contract, dict):

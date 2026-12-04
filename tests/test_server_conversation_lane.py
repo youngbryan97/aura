@@ -9548,6 +9548,8 @@ async def test_cognitive_engine_quick_reply_places_self_condition_evidence_in_mo
 async def test_self_condition_prompt_keeps_delivered_history_and_one_fresh_projection(
     monkeypatch,
 ):
+    from threading import get_ident
+
     from core.brain import cognitive_engine as ce_module
     from core.brain.cognitive_engine import CognitiveEngine
     from core.brain.types import ThinkingMode
@@ -9570,26 +9572,18 @@ async def test_self_condition_prompt_keeps_delivered_history_and_one_fresh_proje
         def get(name, default=None):
             return _Router() if name == "llm_router" else default
 
+    event_loop_thread = get_ident()
+    history_threads = []
+
+    def read_history(_context):
+        history_threads.append(get_ident())
+        return [
+            {"role": "user", "content": "How are you doing?"},
+            {"role": "assistant", "content": "Draft one. This is not accurate. Draft two."},
+        ], ""
+
     monkeypatch.setattr(ce_module, "get_container", lambda: _Container)
-    monkeypatch.setattr(
-        ce_module,
-        "_desktop_history_messages_from_context",
-        # (messages, note). The real one gained the note when history got a
-        # reading budget; this double kept returning a bare list, so the
-        # unpack handed `history_messages` a single dict and the prompt
-        # builder iterated its KEYS — "'str' object has no attribute 'get'",
-        # swallowed as a degraded desktop generation.
-        lambda _context: (
-            [
-                {"role": "user", "content": "How are you doing?"},
-                {
-                    "role": "assistant",
-                    "content": "Draft one. This is not accurate. Draft two.",
-                },
-            ],
-            "",
-        ),
-    )
+    monkeypatch.setattr(ce_module, "_desktop_history_messages_from_context", read_history)
     evidence = (
         "Aura has a fresh self-condition sample. The direct runtime evidence "
         "supports a steady condition. Future persistence is an inference."
@@ -9625,6 +9619,7 @@ async def test_self_condition_prompt_keeps_delivered_history_and_one_fresh_proje
         timeout_s=60.0,
     )
 
+    assert len(history_threads) == 1 and history_threads[0] != event_loop_thread
     assert thought is not None
     messages = calls[0]["messages"]
     joined = "\n".join(str(message["content"]) for message in messages)
