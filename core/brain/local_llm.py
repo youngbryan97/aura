@@ -394,12 +394,15 @@ class LocalBrain:
         Resolved from the service container, never constructed: a second
         NucleusManager is a second owner of the same model weights, and on a
         64GB host a duplicated 32B lane is how the runtime dies. The
-        container's instance is the one that already holds them.
+        container's instance is the one that already holds them, and
+        ``peek`` returns it only once it is built. Until 4 December 2026 this
+        imported a ``container`` that core.container never defined, so there
+        was no stream at all.
         """
         try:
-            from core.container import container
+            from core.container import ServiceContainer
 
-            nucleus = container.get("nucleus", None)
+            nucleus = ServiceContainer.peek("nucleus", default=None)
         # not a failure: no service here, so the caller falls back to its own default.
         except _RECOVERABLE_ERRORS:
             return None

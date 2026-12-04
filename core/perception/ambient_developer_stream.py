@@ -767,28 +767,28 @@ class AmbientDeveloperStream:
         except (OSError, RuntimeError, ValueError, TypeError) as exc:
             record_degradation("ambient_developer_stream.resources", exc)
 
-        # psutil does not expose macOS thermal pressure; surface the platform so
-        # callers know whether this was directly measured or unavailable.
+        # psutil does not expose macOS thermal pressure. core/runtime/thermal.py reads it from the OS (NSProcessInfo,
+        # then pmset), and says when it had no source. Until 4 December 2026 this imported a reader that never existed,
+        # so no thermal interrupt was ever raised.
         if platform.system() == "Darwin":
             try:
-                from core.runtime.pressure import get_pressure_snapshot
+                from core.runtime.thermal import thermal_state
 
-                snapshot = get_pressure_snapshot()
-                thermal = str(getattr(snapshot, "thermal_pressure", "") or "")
-                if thermal and thermal.lower() not in {"nominal", "0", "none"}:
+                reading = thermal_state()
+                if not reading.blind and reading.level >= 1:
                     interrupts.append(
                         AmbientResourceInterrupt(
                             kind="thermal_pressure",
                             severity="warning",
-                            value=1.0,
-                            threshold=0.0,
-                            detail=thermal,
+                            value=float(reading.level),
+                            threshold=1.0,
+                            detail=f"{reading.source}: {reading.detail}".rstrip(": "),
                         )
                     )
             except _RUNTIME_ERRORS as exc:
                 logger.debug(
                     "%s unavailable (%s: %s); no thermal interrupt is raised from this pass",
-                    "get_pressure_snapshot",
+                    "thermal_state",
                     type(exc).__name__,
                     exc,
                 )

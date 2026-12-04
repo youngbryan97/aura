@@ -32,8 +32,8 @@ def _bind_fetched_content_to_the_contract(
         build_response_contract,
         get_task_tracker,
         logger,
-        stamp_grounding,
     )
+    from core.utils.injected_blocks import stamp_grounding
 
     if fetched_content_parts:
         # Inject fetched content into working memory as a grounded context message

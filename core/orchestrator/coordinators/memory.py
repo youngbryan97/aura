@@ -47,40 +47,17 @@ class MemoryCoordinator:
                 from core.container import ServiceContainer
 
                 facade = ServiceContainer.get("memory_facade", default=None)
+                # Only the facade offers what this coordinator calls (get_hot_memory, commit_interaction,
+                # prune_low_salience). The vault it fell back to had no getter to import, and has none of the
+                # three, so without the facade there is no memory here and every caller already checks for that.
                 if facade is None:
-                    logger.warning(
-                        "MemoryCoordinator: memory_facade not found! Falling back to vault directly."
-                    )
-                    from core.memory.black_hole_vault import get_vault
-
-                    try:
-                        self._memory = get_vault()
-                    except (RuntimeError, AttributeError, TypeError, ValueError) as e:
-                        _record_memory_degradation(
-                            e,
-                            action="left memory facade unavailable after vault fallback failed",
-                            severity="error",
-                        )
-                        logger.error("Fallback to vault failed: %s", e)
-                        self._memory = None
-                    return self._memory
+                    logger.warning("MemoryCoordinator: memory_facade not found; no memory until it is registered.")
+                    return None
 
                 # Prevent infinite recursion if the facade is mistakenly resolved to the coordinator itself
                 if facade is self:
-                    logger.warning(
-                        "MemoryCoordinator: memory_facade resolved to self! Bypassing to main memory system."
-                    )
-                    from core.memory.black_hole_vault import get_vault
-
-                    try:
-                        self._memory = get_vault()
-                    except (RuntimeError, AttributeError, TypeError, ValueError) as e:
-                        _record_memory_degradation(
-                            e,
-                            action="left memory facade unavailable after self-resolution vault fallback failed",
-                            severity="error",
-                        )
-                        self._memory = None
+                    logger.warning("MemoryCoordinator: memory_facade resolved to this coordinator; no memory.")
+                    self._memory = None
                 else:
                     self._memory = facade
             finally:

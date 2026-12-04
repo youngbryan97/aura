@@ -12,8 +12,8 @@ from core.runtime.errors import FallbackClassification, Severity, record_degrada
 if TYPE_CHECKING:
     from core.brain.cognitive_context_manager import CognitiveContextManager
     from core.brain.llm.llm_router import IntelligentLLMRouter
-    from core.brain.narrative_memory import NarrativeMemory
-    from core.conversation.memory import ConversationMemory
+    from core.brain.narrative_memory import NarrativeEngine
+    from core.memory.episodic_memory import EpisodicMemory
 
 logger = logging.getLogger(__name__)
 
@@ -53,9 +53,9 @@ class HierarchicalMemoryOrchestrator:
     def __init__(
         self,
         black_hole: Any,
-        narrative_memory: NarrativeMemory,
+        narrative_memory: NarrativeEngine | None,
         context_manager: CognitiveContextManager,
-        conversation_memory: ConversationMemory,
+        conversation_memory: EpisodicMemory,
         llm_router: IntelligentLLMRouter,
     ):
         self.black_hole = black_hole

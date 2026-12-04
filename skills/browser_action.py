@@ -192,7 +192,7 @@ class UnifiedBrowserSkill(BaseSkill):
         self.profile_dir = str(Path(os.getcwd()) / "autonomy_engine/data/browser_profile")
         self.download_dir = str(Path.home() / "Downloads")
         os.makedirs(self.profile_dir, exist_ok=True)
-        from infrastructure import HealthMonitor
+        from infrastructure.hardening import HealthMonitor
         self.monitor = HealthMonitor()
         
     async def execute(self, goal: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:

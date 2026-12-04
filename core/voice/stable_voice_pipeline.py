@@ -72,9 +72,9 @@ class StableVoicePipeline:
         self._bridge = VoiceConversationBridge(orchestrator, conv_engine)
         
         # Phase III: Resilience - Circuit Breakers
-        from core.resilience.circuit_breaker import NeuroCircuitBreaker
-        self._stt_breaker = NeuroCircuitBreaker("SovereignVoice_STT", orchestrator, failure_threshold=4, recovery_timeout=45.0)
-        self._tts_breaker = NeuroCircuitBreaker("StableVoice_TTS", orchestrator, failure_threshold=3, recovery_timeout=60.0)
+        from core.resilience.circuit_breaker import CircuitBreaker
+        self._stt_breaker = CircuitBreaker("SovereignVoice_STT", failure_threshold=4, base_recovery_timeout=45.0)
+        self._tts_breaker = CircuitBreaker("StableVoice_TTS", failure_threshold=3, base_recovery_timeout=60.0)
 
         # Core components (lazy loaded)
         self._stt = None
@@ -298,7 +298,7 @@ class StableVoicePipeline:
                     await asyncio.sleep(0.5)
                     return None
                     
-            return await self._stt_breaker.execute(_do_capture)
+            return await self._stt_breaker.call(_do_capture)
             
         # not a failure: the wait ran out, which is what the timeout was set to decide.
         except TimeoutError:
@@ -453,7 +453,7 @@ class StableVoicePipeline:
                 await self._tts.stream_text(text)
                 
         try:
-            await self._tts_breaker.execute(_do_speak)
+            await self._tts_breaker.call(_do_speak)
         except (sqlite3.Error, OSError) as e:
             record_degradation('stable_voice_pipeline', e)
             logger.warning("TTS pipeline bypassed due to breaker: %s", e)

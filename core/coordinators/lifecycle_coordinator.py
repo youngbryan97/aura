@@ -461,7 +461,7 @@ class LifecycleCoordinator:
                 ServiceContainer.register_instance("cognitive_engine", ce)
                 logger.info("Cognitive Engine ONLINE — Safe Mode deactivated")
                 try:
-                    from .thought_stream import get_emitter
+                    from core.thought_stream import get_emitter
                     get_emitter().emit("System", "Cognitive Connection Re-established", level="success")
                 except (ImportError, AttributeError, RuntimeError) as e:
                     _record_lifecycle_degradation(

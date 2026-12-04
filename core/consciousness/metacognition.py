@@ -262,7 +262,7 @@ class OmniReflector:
         prompt = f"""REFLECTIVE CONTEXT: {experience['type'].upper()} - {experience['content']}
 TASK: Deeply reflect on this experience. What does it remind you of? What conclusions can be drawn? Output a concise 'Internal Insight' without meta-commentary."""
 
-        from ..cognitive_engine import ThinkingMode
+        from core.brain.types import ThinkingMode
         thought = await self.brain.think(prompt, mode=ThinkingMode.REFLECTIVE)
         
         reflection = Reflection(

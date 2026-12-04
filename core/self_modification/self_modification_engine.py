@@ -522,33 +522,15 @@ class AutonomousSelfModificationEngine:
             logger.warning("Fix generation or sandbox testing failed: %s", reason)
             return None
 
-        # Issue 96: Deep Validation via Branching Futures
-        logger.info("Initiating Branching Futures Validation for %s...", sample_event.file_path)
-        from core.skills.branching_futures import BranchingFuturesInput, BranchingFuturesSkill
-
-        branching_skill = BranchingFuturesSkill()
-
-        # Ask the ghost thread to apply the fix and verify the system stays stable
-        branch_params = BranchingFuturesInput(
-            branch_name=f"test_fix_{int(time.time())}",
-            task=f"Apply the following code fix to {sample_event.file_path} and verify the system does not crash:\n\n{fix.fixed_code}",
-            timeout_seconds=60,
+        # Issue 96 asked that a fix which passed the sandbox be run once more in a branch of her source before it goes
+        # on. What it called (core/skills/branching_futures.py) runs a goal in a copy of her tree and takes no fix, and
+        # the input it named never existed, so since 2 May every fix that reached here raised ImportError and none went
+        # on. Nothing yet runs a fix in a branch. That gap is left open: no fix goes on from here until one does.
+        logger.warning(
+            "Fix for %s passed the sandbox and stops here: running it in a branch of her source is not built yet.",
+            sample_event.file_path,
         )
-
-        try:
-            branch_result = await branching_skill.safe_execute(branch_params)
-            if not branch_result.get("ok"):
-                logger.error(
-                    "Branching Futures Validation FAILED: %s", branch_result.get("error")
-                )
-                return None
-        except (OSError, ConnectionError, TimeoutError) as e:
-            logger.error("Branching Futures Validation CRASHED: %s", e)
-            return None
-
-        logger.info("Branching Futures Validation PASSED.")
-
-        return {"bug": bug, "fix": fix, "test_results": test_results, "ready_to_apply": success}
+        return None
 
     async def apply_fix(
         self,

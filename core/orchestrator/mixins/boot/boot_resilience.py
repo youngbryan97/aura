@@ -1044,17 +1044,10 @@ class BootResilienceMixin:
             container.register_instance("curiosity_engine", self.curiosity)
         # Metadata registration complete
         logger.info("✓ Global registration complete")
-
-        # Capability Mapping
-        try:
-            from ...capability_map import get_capability_map
-
-            self.capability_map = get_capability_map()
-            engine = ServiceContainer.get("capability_engine", default=None)
-            self.capability_map.ping_all(engine)
-        # not a failure: no service here, so the caller falls back to its own default.
-        except (ImportError, AttributeError, RuntimeError):
-            self.capability_map = None
+        # A capability map was built here from ...capability_map, a module the orchestrator package never had, so it
+        # was None at every boot, and nothing reads it. Removed 4 December 2026 rather than made to reach core.skills,
+        # which this package may not.
+        self.capability_map = None
 
     async def _recover_wal_state(self):
         """Recover any interrupted cognitive intents from the WAL."""

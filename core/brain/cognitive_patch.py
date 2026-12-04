@@ -34,9 +34,11 @@ class CognitivePatchStrategy(PatchStrategy):
     name = "cognitive_fix"
 
     def __init__(self):
-        # Lazy import avoids a module-load circular dependency with the engine.
-        from .cognitive_engine import cognitive_engine
-        self.brain = cognitive_engine
+        # No model is given a repair to write (CLAUDE.md, 1 December 2026): this strategy asks for a shell command that
+        # fixes a fault, which is work for her own repair, not for her model. It imported a ``cognitive_engine`` that
+        # core.brain.cognitive_engine never defined, so it never ran; it now declines instead, and the gap stays open
+        # until a repair of hers stands here. A caller may still hand it a brain, as the tests do.
+        self.brain = None
 
     def match(self, failure_reason: str) -> bool:
         # Fallback strategy: applies to any real failure, but not to an empty
@@ -61,6 +63,9 @@ Environment: macOS (Apple Silicon), zsh, python3.
 Constraints: Do NOT use apt-get, yum, systemctl, or wget (use curl).
 Return only the code — no markdown, no explanation."""
 
+        if self.brain is None:
+            logger.info("Cognitive patch declined: no repair of hers writes this yet, and her model is not asked to.")
+            return False
         # Always ask the real brain — no hardcoded fixture-specific shortcut
         # (43fab1bc removed: a magic failure string must not bypass cognition).
         try:

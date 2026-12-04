@@ -140,9 +140,8 @@ class OutputFormatterMixin:
 
         async def _run_eternal_snapshot():
             try:
-                from core.utils.run_bound import run_io_bound
-
                 from core.resilience.eternal_record import EternalRecord
+                from core.utils.concurrency import run_io_bound
 
                 # We use the configured data dir for the record store
                 record_store = config.paths.home_dir / "eternal_archive"

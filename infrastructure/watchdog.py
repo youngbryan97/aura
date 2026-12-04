@@ -187,7 +187,7 @@ class SystemWatchdog:
                         name,
                     )
                     try:
-                        from core.observability.degradation import record_degradation
+                        from core.runtime.errors import record_degradation
 
                         record_degradation(
                             "watchdog",

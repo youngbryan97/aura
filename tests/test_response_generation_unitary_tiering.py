@@ -1583,9 +1583,7 @@ async def test_unitary_response_auto_browse_fetches_only_bounded_url_batch(monke
 
 
 @pytest.mark.asyncio
-async def test_unitary_response_skips_overlapping_manim_render(monkeypatch):
-    from core.phases import response_generation_unitary as response_module
-
+async def test_unitary_response_adds_no_render_to_a_reply_with_a_formula(monkeypatch):
     state = AuraState()
     state.cognition.current_origin = "api"
     state.cognition.current_objective = "Show me the integral form."
@@ -1606,11 +1604,8 @@ async def test_unitary_response_skips_overlapping_manim_render(monkeypatch):
         ),
     )
 
-    assert response_module._MANIM_RENDER_LOCK.acquire(blocking=False)
-    try:
-        new_state = await phase.execute(state, objective=state.cognition.current_objective, priority=True)
-    finally:
-        response_module._MANIM_RENDER_LOCK.release()
+    # The render left the response path in 665e21b77; what stays is that her reply is not added to.
+    new_state = await phase.execute(state, objective=state.cognition.current_objective, priority=True)
 
     assert new_state.cognition.last_response == llm_reply
     assert "autonomously rendering" not in new_state.cognition.last_response
