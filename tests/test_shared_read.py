@@ -3,7 +3,7 @@ import asyncio
 import pytest
 
 from core.runtime.evidence_ancestry import MODEL_ROOT, note_evidence, note_model_evidence, observe_evidence
-from core.runtime.shared_read import SharedRead
+from core.runtime.shared_read import SharedRead, SharedReadBusy
 from tests.clock_patch import patch_module_clock
 
 
@@ -33,6 +33,37 @@ async def test_late_result_survives_waiter_timeout_and_cancellation():
     assert await reads.read("owner", load, wait_s=1) == "durable result"
     assert await reads.read("owner", load, wait_s=1) == "durable result"
     assert calls == 1
+
+
+@pytest.mark.asyncio
+async def test_capacity_wait_uses_the_same_budget_and_preserves_the_current_owner():
+    reads = SharedRead(capacity=1)
+    release = asyncio.Event()
+    entered = asyncio.Event()
+    sequel = asyncio.Event()
+
+    async def current():
+        entered.set()
+        await release.wait()
+        return "first"
+
+    async def following():
+        sequel.set()
+        return "second"
+
+    owner = asyncio.create_task(reads.read(None, current, wait_s=1.0))
+    await entered.wait()
+    try:
+        with pytest.raises(SharedReadBusy):
+            await reads.read("next", following, wait_s=0.01, wait_for_slot=True)
+        assert not sequel.is_set()
+        follower = asyncio.create_task(reads.read("next", following, wait_s=1.0, wait_for_slot=True))
+        release.set()
+        assert await owner == "first"
+        assert await follower == "second"
+    finally:
+        release.set()
+        await owner
 
 
 @pytest.mark.asyncio

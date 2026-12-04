@@ -39,7 +39,6 @@ import hashlib
 import inspect
 import logging
 import time
-import weakref
 from collections import defaultdict, deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -48,7 +47,7 @@ from typing import Any
 
 from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import FallbackClassification, record_degradation
-from core.runtime.shared_read import SharedRead
+from core.runtime.shared_read import SharedRead, SharedReadBusy
 from core.utils.concurrency import cancel_and_join
 from core.utils.task_tracker import get_task_tracker
 
@@ -267,18 +266,12 @@ class AutopoiesisEngine:
     _ENERGY_HIGH_THRESHOLD: float = 70.0  # above this, awaken optional subsystems
     _REPAIR_HANDLER_TIMEOUT: float = 30.0 # seconds; repair handlers must not hang
     _PROBE_WORKERS = 4
-    _PROBE_CAPACITY = 256
 
     def __init__(self, *, tick_interval: float | None = None) -> None:
         # -- Component registry --
         self._health_fns: dict[str, Callable[[], float | ComponentHealth]] = {}
-        self._probe_reads = SharedRead(capacity=self._PROBE_CAPACITY, retention_s=0)
-        # One bound per event loop that samples: a semaphore belongs to the first loop that waits on it. LIVE 4
-        # December 2026, one made here was bound to one loop and sampled from another, and every sample from the second
-        # raised: 223 degradations in 30 minutes, each one counted as a failure of hers.
-        self._probe_workers: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
-            weakref.WeakKeyDictionary()
-        )
+        self._probe_reads = SharedRead(capacity=self._PROBE_WORKERS, retention_s=0)
+        self._probe_cursor = 0
         self._component_observations: dict[str, ComponentHealth] = {}
         #: For a component nothing monitors, what a repair of it is judged by, read before and after the repair only.
         self._repair_measures: dict[tuple[RepairStrategy, str], Callable[[], float]] = {}
@@ -615,27 +608,53 @@ class AutopoiesisEngine:
 
     async def _observe_component(
         self, component: str, probe: Callable[[], float | ComponentHealth], *, after: float | None = None,
+        wait_s: float | None = None,
     ) -> ComponentHealth | Exception:
         async def sample() -> tuple[float, ComponentHealth | Exception]:
-            loop = asyncio.get_running_loop()
-            workers = self._probe_workers.get(loop)
-            if workers is None:
-                workers = self._probe_workers[loop] = asyncio.Semaphore(self._PROBE_WORKERS)
-            async with workers:
-                return await asyncio.to_thread(_sample_health, probe)
+            return await asyncio.to_thread(_sample_health, probe)
 
         try:
             # One worker per registered probe, even after a caller stops waiting.
             started, reading = await self._probe_reads.read(
-                (component, id(probe)), sample, wait_s=self._tick_interval,
+                (component, id(probe)), sample, wait_s=self._tick_interval if wait_s is None else wait_s,
+                wait_for_slot=True,
             )
         except TimeoutError:
             return ComponentHealth(None, "the component health probe exceeded its monitoring interval")
+        except SharedReadBusy:
+            return ComponentHealth(None, "all component health probes still have active owners")
         except RuntimeError as exc:
             return exc
         if after is not None and started <= after:
             return ComponentHealth(None, "the probe began before the repair finished")
         return reading
+
+    async def _read_registered_health(
+        self, providers: dict[str, Callable[[], float | ComponentHealth]],
+    ) -> dict[str, ComponentHealth | Exception]:
+        """Pull from the registry with one round deadline and at most four waiters."""
+        if not providers:
+            return {}
+        entries = deque(providers.items())
+        start = self._probe_cursor % len(entries)
+        entries.rotate(-start)
+        readings: dict[str, ComponentHealth | Exception] = {}
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self._tick_interval
+
+        async def sample_until_deadline() -> None:
+            while entries:
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    break
+                name, probe = entries.popleft()
+                readings[name] = await self._observe_component(name, probe, wait_s=remaining)
+
+        await asyncio.gather(*(sample_until_deadline() for _ in range(min(len(entries), self._PROBE_WORKERS))))
+        self._probe_cursor = (start + len(readings)) % len(providers)
+        for name, _ in entries:
+            readings[name] = ComponentHealth(None, "the monitoring interval ended before this probe could start")
+        return readings
 
     def get_repair_history(self, limit: int = 50) -> list[RepairResult]:
         """Return the most recent repair results."""
@@ -722,8 +741,7 @@ class AutopoiesisEngine:
             # they run on a thread: LIVE 11 November 2026, lockdep measured this tick holding her event loop 19.6 s in
             # adaptive immunity's status and 2.7 s loading the capability catalog.
             providers = self._health_fns.copy()
-            observed = await asyncio.gather(*(self._observe_component(name, probe) for name, probe in providers.items()))
-            readings = dict(zip(providers, observed, strict=True))
+            readings = await self._read_registered_health(providers)
             snapshots = self._collect_snapshots(readings, providers=providers)
 
             # 2. Spend energy for this tick.

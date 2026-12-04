@@ -26,6 +26,10 @@ class _Read:
     roots: frozenset[str] = frozenset()
 
 
+class SharedReadBusy(RuntimeError):
+    """All read slots still have an owner."""
+
+
 class SharedRead:
     """One loader per scope; completed values survive the next polling interval.
 
@@ -46,20 +50,37 @@ class SharedRead:
         loader: Callable[[], Awaitable[Any]],
         *,
         wait_s: float,
+        wait_for_slot: bool = False,
     ) -> Any:
         loop = asyncio.get_running_loop()
         entries: OrderedDict = self._loops.setdefault(loop, OrderedDict())
-        now = time.monotonic()
-        for old_key, entry in list(entries.items()):
-            if entry.task is None and now - entry.completed_at >= self._retention_s:
-                entries.pop(old_key)
-        entry = entries.get(key)
-        if entry is None:
-            if len(entries) >= self._capacity:
-                completed = [k for k, v in entries.items() if v.task is None]
-                if not completed:
-                    raise RuntimeError("shared_read_capacity_busy")
+        deadline = loop.time() + wait_s
+        while True:
+            now = time.monotonic()
+            for old_key, entry in list(entries.items()):
+                if entry.task is None and now - entry.completed_at >= self._retention_s:
+                    entries.pop(old_key)
+            entry = entries.get(key)
+            if entry is not None or len(entries) < self._capacity:
+                break
+            completed = [k for k, v in entries.items() if v.task is None]
+            if completed:
                 entries.pop(completed[0])
+                break
+            if not wait_for_slot:
+                raise SharedReadBusy("shared_read_capacity_busy")
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                raise SharedReadBusy("shared_read_capacity_busy")
+            done, _ = await asyncio.wait(
+                {v.task for v in entries.values() if v.task is not None},
+                timeout=remaining,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if not done or loop.time() >= deadline:
+                raise SharedReadBusy("shared_read_capacity_busy")
+
+        if entry is None:
             entry = _Read()
             entries[key] = entry
 
@@ -95,7 +116,7 @@ class SharedRead:
         if pending is None:
             value = entry.value
         else:
-            value = await asyncio.wait_for(asyncio.shield(pending), timeout=wait_s)
+            value = await asyncio.wait_for(asyncio.shield(pending), timeout=deadline - loop.time())
         snapshot = deepcopy(value)
         note_evidence(entry.roots)
         return snapshot

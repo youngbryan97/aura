@@ -101,6 +101,43 @@ async def test_a_slow_health_provider_does_not_starve_other_probes_or_restart_it
         release.set()
 
 
+@pytest.mark.asyncio
+async def test_large_health_registry_does_not_turn_into_a_task_per_probe():
+    from threading import Event
+
+    loop = asyncio.get_running_loop()
+    engine = AutopoiesisEngine(tick_interval=0.2)
+    release = Event()
+    entered = [asyncio.Event() for _ in range(engine._PROBE_WORKERS)]
+
+    def blocking_probe(observed):
+        loop.call_soon_threadsafe(observed.set)
+        release.wait(2.0)
+        return 0.6
+
+    for index, event in enumerate(entered):
+        engine.register_component(f"blocked:{index}", lambda event=event: blocking_probe(event))
+    for index in range(100):
+        engine.register_component(f"healthy:{index}", lambda: 0.9)
+
+    running_at_start = asyncio.all_tasks()
+    first = asyncio.create_task(engine.tick())
+    try:
+        await asyncio.wait_for(asyncio.gather(*(event.wait() for event in entered)), timeout=1.0)
+        pending = asyncio.all_tasks() - running_at_start
+        assert sum(task.get_name() == "shared_read" for task in pending) == engine._PROBE_WORKERS
+        assert len(pending) <= 2 * engine._PROBE_WORKERS + 3
+        await asyncio.wait_for(first, timeout=1.0)
+        assert engine.get_component_health("healthy:0") is None
+        assert "before this probe could start" in engine.get_status()["component_health_gaps"]["healthy:0"]
+        release.set()
+        await asyncio.wait_for(engine.tick(), timeout=1.0)
+        assert engine.get_component_health("healthy:0") == 0.9
+    finally:
+        release.set()
+        await first
+
+
 def test_governance_unavailable_denies_repair(monkeypatch):
     import core.will as will_module
 
