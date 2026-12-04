@@ -127,7 +127,11 @@ def test_reasoning_stays_blind_rather_than_using_a_proxy(registry):
 def test_metacognition_reads_actual_class_completion_without_counting_members_as_trials(registry):
     from core.cognition.floor_classes import OpenFloorProgram, classify_floor_program
     from core.cognition.the_floor_she_stands_on import V
-    from core.verify.turn_receipt import recent_receipts, recording_turn, reset_turn_receipts_for_test
+    from core.verify.turn_receipt import (
+        recent_receipts,
+        recording_turn,
+        reset_turn_receipts_for_test,
+    )
 
     probe = registry.get("exact_class_computation").metrics[0].probe
     reset_turn_receipts_for_test()

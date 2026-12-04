@@ -36,7 +36,6 @@ from core.runtime.resource_observation import (  # noqa: E402
     ResourceObserver,
     get_resource_observer,
 )
-
 from core.runtime.state_ownership import BENCHMARK_INSTANCE_HEADER  # noqa: E402
 
 # Write to a NON-tracked, unique-per-run path. The old default was a

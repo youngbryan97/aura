@@ -15,7 +15,6 @@ from core.capabilities.document_service import DocumentService
 from core.capabilities.file_broker import SandboxedFileBroker
 from core.capabilities.os_settings import OSSettingsAdapter
 from core.capabilities.web_asset_handler import WebAssetHandler
-from core.container import ServiceContainer
 from core.perception.screen_perception import ScreenPerception
 from core.self.mind_state_export import MindStateExporter
 from core.voice.voice_session import VoiceSessionManager
@@ -411,8 +410,8 @@ async def test_voice_session_timeout_keeps_spoken_text_out_of_degradation(monkey
     from core.voice import voice_session as module
 
     class Gateway:
-        async def run_async(self, argv, *, timeout, **kwargs):
-            raise TimeoutExpired(argv, timeout)
+        async def run_async(self, argv, **kwargs):
+            raise TimeoutExpired(argv, kwargs["timeout"])
 
     recorded = []
     monkeypatch.setattr(module, "get_subprocess_gateway", lambda: Gateway())
