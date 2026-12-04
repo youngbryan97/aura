@@ -334,3 +334,70 @@ def test_dependency_search_matches_exhaustive_constant_effect_plans(seed):
             Backend.TOOL: lambda p, s, c: BackendResult({e.key: e.value for e in p.signature.effects}),
         })
         assert run.completed
+
+
+@pytest.mark.parametrize("origin,destination", [
+    ("document:staged", "document:published"),
+    ("reservation:tentative", "reservation:confirmed"),
+])
+def test_planning_and_binding_share_explicit_absence(origin, destination):
+    from core.cognition.semantic_argument_options import EffectForecast, RequestedEffects
+
+    registry = ProcedureRegistry()
+    initial = {origin: "ref-17", destination: None}
+    origin_gone = Precondition(origin, "string", negated=True)
+    requirements = (origin_gone, Precondition(destination, "string", "ref-17"))
+    original = Precondition(origin, "string", "ref-17")
+    copy = _register(
+        registry, "copy", (original,), (Effect(destination, "string", "ref-17"),), value=20,
+    )
+    transfer = _register(
+        registry, "transfer", (original,),
+        (Effect(origin, "string", absent=True), Effect(destination, "string", "ref-17")),
+    )
+    finish = _register(
+        registry, "check downstream", requirements, (Effect("checked", "boolean", True),),
+    )
+    goal = RequestedEffects(required=requirements)
+    assert EffectForecast(transfer.signature).satisfies(goal, initial)
+    assert not EffectForecast(copy.signature, unchanged={origin}).satisfies(goal, initial)
+    assert transfer.signature.apply(initial) == {origin: None, destination: "ref-17"}
+
+    plan = plan_procedure(
+        registry, initial, (Precondition("checked", "boolean", True),), max_steps=2, max_expansions=10,
+    )
+    assert plan.procedure_ids == (transfer.procedure_id, finish.procedure_id)
+    assert not plan.value_obligations
+
+    called = []
+
+    def execute(procedure, state, _context):
+        called.append(procedure.procedure_id)
+        if procedure == transfer:
+            return BackendResult({origin: None, destination: state[origin]})
+        assert state[origin] is None
+        return BackendResult({"checked": True})
+
+    ran = execute_procedure_plan(registry, plan, initial, backends={Backend.TOOL: execute})
+    assert ran.completed and called == list(plan.procedure_ids)
+
+    for invalid in ({destination: "ref-17"}, {origin: False, destination: "ref-17"}):
+        rejected = execute_procedure_plan(
+            registry, plan, initial, backends={Backend.TOOL: lambda *_: BackendResult(invalid)},
+        )
+        assert not rejected.completed
+        assert rejected.execution.resulting_state == initial
+        assert len(rejected.execution.steps) == 1
+
+
+def test_a_computed_forecast_discards_the_stale_value_without_claiming_absence():
+    from core.cognition.semantic_argument_options import EffectForecast, RequestedEffects
+
+    signature = Signature(effects=(Effect("setting"),))
+    before = {"setting": "previous"}
+    request = RequestedEffects(required=(Precondition("setting", "any", negated=True),))
+    assert signature.apply(before) == {}
+    partial = EffectForecast(signature).assess(request, before)
+    assert partial.unobserved == {"setting"} and not partial.contradicted
+    with pytest.raises(ValueError, match="absent effect"):
+        Effect("setting", "boolean", False, absent=True)

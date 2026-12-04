@@ -206,22 +206,36 @@ class Precondition:
 
 @dataclass(frozen=True, slots=True)
 class Effect:
-    """One thing that becomes true. The half a planner composes on."""
+    """A declared output: a fixed value, an explicitly absent resource, or a value to observe."""
 
     key: str
     kind: str = "any"
     value: Any = None
+    absent: bool = False
+
+    def __post_init__(self) -> None:
+        if type(self.absent) is not bool or (self.absent and self.value is not None):
+            raise ValueError("an absent effect cannot also declare a value")
+
+    @property
+    def requires_observation(self) -> bool:
+        return self.value is None and not self.absent
 
     def applied_to(self, state: Mapping[str, Any]) -> dict[str, Any]:
         out = dict(state)
-        out[self.key] = True if self.value is None else self.value
+        if self.requires_observation:
+            out.pop(self.key, None)
+        else:
+            out[self.key] = self.value
         return out
 
 
 def _effect_may_meet(effect: Effect, requirement: Precondition) -> bool:
     if effect.key != requirement.key:
         return False
-    if effect.value is not None:
+    if effect.absent:
+        return requirement.negated
+    if not effect.requires_observation:
         return _kind_accepts_value(effect.kind, effect.value) and requirement.satisfied_by(
             {effect.key: effect.value},
         )
@@ -484,7 +498,10 @@ class Procedure:
                 {"key": p.key, "kind": p.kind, "negated": p.negated}
                 for p in self.signature.preconditions
             ],
-            "effects": [{"key": e.key, "kind": e.kind} for e in self.signature.effects],
+            "effects": [
+                {"key": effect.key, "kind": effect.kind, **({"absent": True} if effect.absent else {})}
+                for effect in self.signature.effects
+            ],
             "value": self.value.to_dict(),
             "origin": self.origin.to_dict() if self.origin else None,
             "reversibility": self.reversibility.value,

@@ -114,9 +114,13 @@ def _check_effects(procedure: Procedure, outputs: Mapping[str, Any]) -> None:
         if effect.key not in outputs:
             raise PlanFailed(f"{procedure.procedure_id}: missing output {effect.key!r}")
         actual = outputs[effect.key]
-        if not _kind_accepts_value(effect.kind, actual):
+        if effect.absent:
+            if actual is not None:
+                raise PlanFailed(f"{procedure.procedure_id}: output {effect.key!r} is still present")
+            continue
+        if actual is None or not _kind_accepts_value(effect.kind, actual):
             raise PlanFailed(f"{procedure.procedure_id}: wrong output type for {effect.key!r}")
-        if effect.value is not None and not _same_constant(actual, effect.value):
+        if not effect.requires_observation and not _same_constant(actual, effect.value):
             raise PlanFailed(f"{procedure.procedure_id}: wrong output value for {effect.key!r}")
 
 

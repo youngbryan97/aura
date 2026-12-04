@@ -109,7 +109,7 @@ def _regress(
             return None
         else:
             contributed = True
-            if effect.value is None and requirement.equals is not None:
+            if effect.requires_observation and requirement.equals is not None:
                 obligations.append((procedure.procedure_id, requirement))
     if not contributed:
         return None

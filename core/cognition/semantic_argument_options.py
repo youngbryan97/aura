@@ -200,12 +200,10 @@ class EffectForecast:
         if unobserved or contradicted:
             return EffectAssessment(frozenset(unobserved), frozenset(contradicted))
 
-        # A procedure can forecast the exact constants it produces and the
-        # observations it declares unchanged. A computed output needs an
-        # independent evaluation before it can settle a request constraint.
-        after = {key: before[key] for key in self.unchanged if key in before}
-        after.update(dict.fromkeys(self.absent))
-        after.update((effect.key, effect.value) for effect in self.signature.effects if effect.value is not None)
+        # Keep only observed preservation and explicit signature effects.
+        # Applying a computed output removes any old value for that key.
+        preserved = {key: before[key] for key in self.unchanged if key in before}
+        after = self.signature.apply(preserved | dict.fromkeys(self.absent))
         for requirement in request.required:
             record(requirement.key, _observed_constraint(requirement, after))
         for prohibition in request.prohibited:
