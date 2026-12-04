@@ -46,6 +46,7 @@ def test_work_design_wins_over_the_latest_different_request(catalogue):
 
 @pytest.mark.asyncio
 async def test_named_status_reads_her_project_without_resuming_any_work(catalogue, monkeypatch):
+    from core.brain import reasoning_amplifier_v2 as amplifier
     from core.brain.observable_registry import _matches_corpus
     from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
 
@@ -54,6 +55,7 @@ async def test_named_status_reads_her_project_without_resuming_any_work(catalogu
     recorded = []
     monkeypatch.setattr(chat_carrying_out, "hold", lambda *_: None)
     monkeypatch.setattr(chat_carrying_out, "_recorded", lambda said, payload, **kwargs: recorded.append(payload))
+    monkeypatch.setattr(amplifier, "classify_task_type", lambda _text: pytest.fail("search reopened a settled Work read"))
     with (
         bind_shared_past_scope(SharedPastScope(SESSION, "local-owner", "owner")),
         bind_turn_evidence_custody(session_id=SESSION, turn_id="observed-work-status"),
@@ -65,6 +67,7 @@ async def test_named_status_reads_her_project_without_resuming_any_work(catalogu
             his=True, on_admitted=lambda *_: pytest.fail("reading the work must not start it"),
         )
         assert not _matches_corpus(message)
+        assert amplifier.is_amplifiable(message) is None
         assert _matches_corpus("How does a physical computer interpret an instruction?")
     assert _matches_corpus(message)
     assert recorded[0]["named_work"][0]["id"] == own.id

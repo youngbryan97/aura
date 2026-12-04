@@ -1844,6 +1844,7 @@ def is_amplifiable(objective: str) -> str | None:
     the tool path owns commands and chat is never slowed down.
     """
     from core.conversation.session_scope import is_her_own_turn
+    from core.conversation.turn_evidence_custody import turn_work_status_answers
     from core.utils.injected_blocks import strip_injected_blocks
 
     # The person's words, not the readings the turn attached: LIVE 17 November 2026 "What is on my screen right now?"
@@ -1853,7 +1854,7 @@ def is_amplifiable(objective: str) -> str | None:
     # A turn of hers answers no question to check: its words are what she saw and heard (session_scope.py). LIVE 7
     # November 2026, dress rehearsal: watching turns ran math and code searches of up to eight candidates on her one
     # 27B, cued by the numbers in a video, and a batch of them timed out holding the lane her answer was waiting on.
-    if len(q) < 8 or is_her_own_turn():
+    if len(q) < 8 or is_her_own_turn() or turn_work_status_answers(q):
         return None
     # Actions are dispatched, not answered — never amplify them.
     if is_action_request(q):

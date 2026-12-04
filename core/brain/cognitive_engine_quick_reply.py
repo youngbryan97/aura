@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -808,6 +809,8 @@ class _AnswersTheDesktopDirectly:
         router: Any,
         router_kwargs: dict[str, Any],
         context: dict[str, Any],
+        *,
+        first_generation_s: float = 0.0,
     ) -> str | None:
         """Her draft, searched past by the verifier-backed amplifier when the question can be checked.
 
@@ -852,14 +855,17 @@ class _AnswersTheDesktopDirectly:
         from core.verify.turn_receipt import current_receipt
 
         spent = current_receipt().latency_s if current_receipt() is not None else {}
-        candidate_s = float(spent.get("prefill", 0.0)) + float(spent.get("decode", 0.0))
+        candidate_s = max(first_generation_s, float(spent.get("prefill", 0.0)) + float(spent.get("decode", 0.0)))
         if candidate_s <= 0.0:
             candidate_s = await asyncio.to_thread(_time_the_answer_needs, request)
         deadline = context.get("cognitive_cycle_deadline_monotonic")
         try:
-            from core.runtime.the_turn_clock import ROOM_KEPT_FOR_DELIVERY_S
+            from core.runtime.the_turn_clock import ROOM_KEPT_FOR_DELIVERY_S, the_turn_clock
 
             left_s = float(deadline) - _time.monotonic() - ROOM_KEPT_FOR_DELIVERY_S
+            clock = the_turn_clock()
+            if clock is not None:
+                left_s = min(left_s, clock.remaining(reserve=ROOM_KEPT_FOR_DELIVERY_S))
         except (TypeError, ValueError):
             # not a failure: a turn with no deadline has no measured time to give; the stand-down below says so
             left_s = 0.0
@@ -1495,7 +1501,9 @@ class _AnswersTheDesktopDirectly:
                 ],
                 speakers=(her_name, *her_name.split()) if her_name else (),
             ):
+                generation_started = time.monotonic()
                 content, router_generation_metadata = await self._direct_desktop_quick_reply_part_6(context, live_mind_generation_controls, obligation_contract, obligation_segment, origin, request_timeout, router, router_generation_metadata, router_kwargs)
+                first_generation_s = time.monotonic() - generation_started
         except _COGNITIVE_ENGINE_RECOVERABLE_ERRORS as exc:
             record_degradation(
                 "cognitive_engine",
@@ -1570,7 +1578,8 @@ class _AnswersTheDesktopDirectly:
         elif not (continuation_contract or obligation_contract):
             await self._direct_desktop_quick_reply_queue_for_programs(user_prompt)
             amplified = await self._direct_desktop_quick_reply_amplify(
-                user_prompt, "" if notice else text, router, router_kwargs, context
+                user_prompt, "" if notice else text, router, router_kwargs, context,
+                first_generation_s=first_generation_s,
             )
             if amplified is not None:
                 text = amplified

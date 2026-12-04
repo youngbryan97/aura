@@ -96,6 +96,25 @@ def test_no_time_left_means_no_search(priced, monkeypatch):
     assert out is None
 
 
+def test_the_elapsed_draft_and_route_clock_bound_optional_search(priced, monkeypatch):
+    from core.runtime.the_turn_clock import close_the_turn_clock, open_a_turn_clock
+
+    async def unexpected(*args, **kwargs):
+        pytest.fail("a second decode cannot fit before delivery")
+
+    monkeypatch.setattr(amp, "amplify_turn", unexpected)
+
+    async def run():
+        open_a_turn_clock(55.0)
+        try:
+            return await _amplify(None, QUESTION, "draft", _Router(), {"messages": []},
+                                  _context(300.0), first_generation_s=70.0)
+        finally:
+            close_the_turn_clock()
+
+    assert asyncio.run(run()) is None
+
+
 def test_ordinary_chat_is_not_searched(monkeypatch):
     monkeypatch.setattr(amp, "is_amplifiable", lambda q: None)
 
