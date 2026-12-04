@@ -1920,6 +1920,8 @@ def is_amplifiable(objective: str) -> str | None:
 
         if asks_for_code_work(q) is False:
             return None
+    if task_type == "math" and _a_fact_of_the_world(q):
+        return None
     if task_type in {"code", "math", "repo_audit", "architecture"}:
         return task_type
     if task_type in {"logic", "planning", "factual"}:
@@ -1933,9 +1935,22 @@ def is_amplifiable(objective: str) -> str | None:
         # dropped, so the verifier-backed amplifier — the thing that catches a
         # wrong total in an otherwise correct derivation — never ran on the
         # kind of question it exists for.
-        if _looks_like_a_quantitative_puzzle(q):
+        if _looks_like_a_quantitative_puzzle(q) and not _a_fact_of_the_world(q):
             return task_type
     return None
+
+
+def _a_fact_of_the_world(q: str) -> bool:
+    """Whether her reading by meaning says the request asks for a fact of the world, which no program checks, where its
+    words read as a computation (core/intent/asks_for_a_computation.py). Undecided, the words stand.
+
+    LIVE 4 December 2026: "How tall is Mount Everest, exactly? I've seen 8,848 m ... 8,849 m ... 8,844 too. Which is
+    right ...?" was math by its shape, and four programs were asked for after her answer was drafted; none could be
+    checked, and the turn took 7 minutes 16 seconds.
+    """
+    from core.intent.asks_for_a_computation import asks_for_a_computation
+
+    return asks_for_a_computation(q) is False
 
 
 async def amplify_turn(

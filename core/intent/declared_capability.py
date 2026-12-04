@@ -786,8 +786,13 @@ def settles_by_computation(message: object) -> bool:
     """
     try:
         from core.brain.reasoning_amplifier_v2 import _looks_like_a_quantitative_puzzle
+        from core.intent.asks_for_a_computation import asks_for_a_computation
 
-        return bool(_looks_like_a_quantitative_puzzle(str(message or "")))
+        # A question about the world can have the shape of a puzzle; her reading by meaning may say so, and nothing
+        # else (LIVE 4 December 2026: a mountain's height, asked with the three figures seen for it, was offered her
+        # code runners).
+        text = str(message or "")
+        return bool(_looks_like_a_quantitative_puzzle(text)) and asks_for_a_computation(text) is not False
     # not a failure: the reader could not be asked, so nothing here claims it holds.
     except (ImportError, AttributeError, TypeError, ValueError):
         return False
