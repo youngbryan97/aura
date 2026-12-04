@@ -258,47 +258,6 @@ def build_conversational_context_blocks(state: Any, objective: str = "") -> list
         logger.debug("Interpersonal injection failed: %s", exc)
 
     try:
-        dialogue = service_access.resolve_dialogue_cognition(default=None)
-        if dialogue and hasattr(dialogue, "get_context_injection"):
-            source_ids = (
-                dialogue.default_source_ids() if hasattr(dialogue, "default_source_ids") else None
-            )
-            if relational_memory_allows(user_id, "dialogue_preference", "prompt"):
-                dialogue_block = dialogue.get_context_injection(
-                    user_id,
-                    current_text=objective or "",
-                    source_ids=source_ids,
-                )
-            elif hasattr(dialogue, "get_source_context_injection"):
-                dialogue_block = dialogue.get_source_context_injection(source_ids)
-            else:
-                dialogue_block = ""
-            if dialogue_block:
-                blocks.append(dialogue_block)
-    except (RuntimeError, AttributeError, TypeError) as exc:
-        _record_conversation_degradation(
-            exc,
-            action="continued context assembly without dialogue cognition block",
-        )
-        logger.debug("DialogueCognition injection failed: %s", exc)
-
-    try:
-        humor = service_access.optional_service("humor_engine", default=None)
-        if humor and relational_memory_allows(user_id, "style_preference", "prompt"):
-            humor_guide = humor.get_humor_guidance(user_id)
-            if humor_guide:
-                blocks.append(humor_guide)
-            banter = humor.get_banter_directive(user_id)
-            if banter:
-                blocks.append(banter)
-    except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
-        _record_conversation_degradation(
-            exc,
-            action="continued context assembly without humor guidance block",
-        )
-        logger.debug("HumorEngine injection failed: %s", exc)
-
-    try:
         conv_intel = service_access.optional_service("conversation_intelligence", default=None)
         if conv_intel and hasattr(conv_intel, "get_context_injection"):
             ci_block = conv_intel.get_context_injection()

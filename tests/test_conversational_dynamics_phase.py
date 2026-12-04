@@ -117,7 +117,7 @@ def test_phase_preserves_core_dynamics_when_optional_context_modules_fail(monkey
     assert "continued without intersubjectivity context for this turn" in recent_actions
 
 
-def test_humor_phase_uses_recall_and_prompt_without_requiring_persistence(monkeypatch):
+def test_humor_phase_updates_observed_banter_without_emitting_style_guidance(monkeypatch):
     phase = ConversationalDynamicsPhase(kernel=None)
     phase._engine = FakeDynamicsEngine()
     state = AuraState()
@@ -164,10 +164,8 @@ def test_humor_phase_uses_recall_and_prompt_without_requiring_persistence(monkey
 
     result = asyncio.run(phase.execute(state, "continue", origin="user"))
 
-    assert operations == ["recall", "prompt"]
+    assert operations == ["recall"]
     assert humor.updated_for == "bryan"
-    assert humor.guidance_for == "bryan"
-    assert humor.banter_for == "bryan"
-    assert result.response_modifiers["humor_guidance"] == (
-        "calibrated humor\nland the bit"
-    )
+    assert not humor.guidance_for
+    assert not humor.banter_for
+    assert "humor_guidance" not in result.response_modifiers

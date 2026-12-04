@@ -456,14 +456,8 @@ class AffectVector:
     markers: dict[str, Any] = field(default_factory=dict)
     
     updated_at: float = field(default_factory=lambda: time.time())
+    # Compatibility for affect snapshots written before character weights were retired.
     resonance: dict[str, float] = field(default_factory=dict)
-
-    def get_resonance_string(self) -> str:
-        """Returns a formatted string representing the current personality blend."""
-        if not self.resonance:
-            return "Aura Luna (Core) 100%"
-        items = [f"{v*100:.0f}% {k}" for k, v in self.resonance.items()]
-        return " + ".join(items)
 
     def get_summary(self) -> str:
         """One-line phenomenological summary for system prompt injection."""
@@ -530,7 +524,6 @@ class AffectVector:
             "physiological_strain": round(self.physiological_strain(), 3),
             "affective_complexity": round(self.affective_complexity(), 3),
             "memory_salience": round(self.memory_salience(), 3),
-            "resonance": self.get_resonance_string(),
         }
 
     def get_rich_summary(self) -> str:

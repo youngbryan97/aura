@@ -825,27 +825,10 @@ class ConversationalDynamicsPhase(Phase):
                     dynamics,
                     user_id=active_user_id,
                 )
-            if humor and relational_memory_allows(
-                active_user_id,
-                "style_preference",
-                "prompt",
-            ):
-                guidance = (
-                    humor.get_humor_guidance(active_user_id)
-                    if hasattr(humor, "get_humor_guidance")
-                    else ""
-                )
-                banter = (
-                    humor.get_banter_directive(active_user_id)
-                    if hasattr(humor, "get_banter_directive")
-                    else ""
-                )
-                if guidance or banter:
-                    new_state.response_modifiers["humor_guidance"] = f"{guidance}\n{banter}".strip()
         except (ImportError, AttributeError, RuntimeError) as exc:
             _record_conversational_degradation(
                 exc,
-                action="continued without humor guidance for this turn",
+                action="could not update the turn’s banter state",
             )
             logger.debug("ConversationalDynamics: humor engine skipped: %s", exc)
 

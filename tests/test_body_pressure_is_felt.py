@@ -213,7 +213,7 @@ def test_the_lifetime_blend_survives_the_rest_of_the_affect_phase():
 
     source = inspect.getsource(AffectUpdatePhase.execute)
     blend = source.index("_advance_lifetime")
-    derived = source.index("_update_resonance")
+    derived = source.index("_derive_metrics")
     assert blend > derived, "the lifetime blend must run after affect is settled"
 
     from core.state.aura_state import AuraState

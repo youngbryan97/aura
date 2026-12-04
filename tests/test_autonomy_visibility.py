@@ -196,7 +196,7 @@ def test_motivation_growth_goals_rotate_and_stay_concrete():
     from core.motivation.engine import MotivationEngine
 
     engine = MotivationEngine()
-    goals = [engine._get_weighted_growth_goal("EDI") for _ in range(3)]
+    goals = [engine._next_growth_goal() for _ in range(3)]
 
     assert len(set(goals)) == len(goals)
     assert all("complex adaptive systems" not in goal.lower() for goal in goals)

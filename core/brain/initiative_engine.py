@@ -244,9 +244,6 @@ class ProactiveInitiativeEngine:
                 )
                 logger.debug("InitiativeEngine: Last entry recall failed: %s", e)
 
-        # Personality Resonance (The Mind behind the choice)
-        resonance = self.affect.get_resonance_string() if hasattr(self.affect, "get_resonance_string") else "Aura (Core) 100%"
-
         # Context-aware prompt: if she just said something and got no reply,
         # she should check in — not just change the subject randomly.
         if awaiting_user_response and last_aura_said:
@@ -265,7 +262,6 @@ class ProactiveInitiativeEngine:
 
         prompt = f"""
         System State: {current_vibe}
-        Personality Resonance: {resonance}
 
         CONTEXT: {context_note}
 

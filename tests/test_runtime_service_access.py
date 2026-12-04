@@ -133,9 +133,6 @@ def test_build_conversational_context_blocks_aggregates_registered_services(serv
 
     assert blocks == [
         "profile:bryan",
-        "dialogue:bryan:steady continuity:recent",
-        "humor:bryan",
-        "banter:bryan",
         "conversation",
         "relation:bryan",
         "social:bryan:steady continuity",

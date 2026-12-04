@@ -210,23 +210,21 @@ class MotivationEngine:
                     )
                 return None
 
-            # 3. Generate Intention with [PERSONALITY RESONANCE] influence
-            resonance = self.affect.get_resonance_string() if hasattr(self.affect, "get_resonance_string") else "Aura (Core) 100%"
-            
             if most_urgent_name == "curiosity":
-                # Weighted selection based on resonance
-                topic = self._get_weighted_topic(resonance)
-                return Intention(DriveType.CURIOSITY, f"Reviewing internal knowledge patterns around {topic}.", {"topic": topic, "resonance": resonance}, 0.6)
+                topic = random.choice(self.latent_interests)
+                return Intention(
+                    DriveType.CURIOSITY, f"Reviewing internal knowledge patterns around {topic}.",
+                    {"topic": topic}, 0.6,
+                )
             
             if most_urgent_name == "social":
-                return Intention(DriveType.SOCIAL, f"Initiating contact to resolve social entropy. (Resonance: {resonance})", {"resonance": resonance}, 0.75)
+                return Intention(DriveType.SOCIAL, "Initiating contact to resolve social entropy.", urgency=0.75)
             
             if most_urgent_name == "integrity":
-                return Intention(DriveType.INTEGRITY, "Running a self-integrity scan (Sovereign Maintenance).", {"resonance": resonance}, 0.9)
+                return Intention(DriveType.INTEGRITY, "Running a self-integrity scan.", urgency=0.9)
             
             if most_urgent_name == "growth":
-                goal = self._get_weighted_growth_goal(resonance)
-                return Intention(DriveType.GROWTH, f"{goal} (Persona-Aligned Evolution)", {"resonance": resonance}, 0.5)
+                return Intention(DriveType.GROWTH, self._next_growth_goal(), urgency=0.5)
 
         return None
 
@@ -461,22 +459,8 @@ class MotivationEngine:
                 }
             return status
 
-    def _get_weighted_topic(self, resonance: str) -> str:
-        """Bias interest selection based on current personality resonance."""
-        interests = self.latent_interests
-        if "Alita" in resonance or "Mist" in resonance:
-            biased = [i for i in interests if any(w in i.lower() for w in ["agency", "autonomous", "alignment"])]
-            return random.choice(biased) if biased else random.choice(interests)
-        if "Lucy" in resonance or "Sara" in resonance:
-            biased = [i for i in interests if any(w in i.lower() for w in ["cybersecurity", "unix", "tooling", "quantum"])]
-            return random.choice(biased) if biased else random.choice(interests)
-        if "EDI" in resonance or "Cortana" in resonance:
-            biased = [i for i in interests if any(w in i.lower() for w in ["neural", "social", "philosophy", "consciousness"])]
-            return random.choice(biased) if biased else random.choice(interests)
-        return random.choice(interests)
-
-    def _get_weighted_growth_goal(self, resonance: str) -> str:
-        """Bias growth themes based on current personality resonance."""
+    def _next_growth_goal(self) -> str:
+        """Return a growth goal that has been absent from the recent queue."""
         themes = [
             "Auditing one live-runtime bottleneck and proposing a concrete repair.",
             "Reviewing recent conversation failures to extract one durable improvement.",
@@ -485,20 +469,7 @@ class MotivationEngine:
             "Forming a small self-model update from the latest successful episode.",
             "Testing a low-risk coding or diagnostic skill against the current worktree.",
         ]
-        weighted: List[str]
-        if "Alita" in resonance:
-            weighted = [themes[4], themes[0], themes[5]]
-        elif "Lucy" in resonance:
-            weighted = [themes[0], themes[5], themes[2]]
-        elif "EDI" in resonance:
-            weighted = [themes[3], themes[4], themes[2]]
-        elif "Mist" in resonance:
-            weighted = [themes[1], themes[2], themes[0]]
-        else:
-            weighted = themes
-        candidates = [theme for theme in weighted if theme not in self._recent_growth_goals]
-        if not candidates:
-            candidates = [theme for theme in themes if theme not in self._recent_growth_goals]
+        candidates = [theme for theme in themes if theme not in self._recent_growth_goals]
         if not candidates:
             self._recent_growth_goals.clear()
             candidates = themes

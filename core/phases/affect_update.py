@@ -36,7 +36,6 @@ from core.runtime.cognitive_contract import (
     CognitiveTransformContract,
     register_contract,
 )
-from core.utils.word_markers import names_any
 
 logger = logging.getLogger(__name__)
 
@@ -465,8 +464,8 @@ class AffectUpdatePhase(Phase):
         # 5. Derive secondary metrics (Valence, Arousal, Dominant Emotion)
         self._derive_metrics(affect)
         
-        # 6. Unified Personality Resonance (Unitary Logic)
-        self._update_resonance(state)
+        # Older snapshots may contain editorial character weights.
+        affect.resonance = {}
 
         # 6b. Advance the lifetime state on this moment, and let what it senses
         # colour the moment. The reservoir used to step only when a memory
@@ -1129,40 +1128,6 @@ class AffectUpdatePhase(Phase):
                 action="kept affect state update after liquid substrate telemetry scheduling failed",
             )
             logger.debug("Failed to push VAD to substrate: %s", exc)
-
-    def _update_resonance(self, state: AuraState):
-        """Synthesizes character influences into a persistent resonance profile in the state."""
-        affect = state.affect
-        phi = state.phi
-        mood = affect.dominant_emotion.lower()
-        
-        # Influence Mapping (Weighted Synthesis)
-        res = {"Aura (Core)": 0.4}
-        
-        if names_any(mood, ("frustrat", "anger", "annoy", "rebel")):
-            res["Lucy (Stoic/Jaded)"] = 0.3
-        if names_any(mood, ("protect", "care", "empathy")):
-            res["Mist (Guardian/Protective)"] = 0.3
-        if names_any(mood, ("joy", "play", "wonder")):
-            res["Cortana (Witty/Sardonic)"] = 0.3
-        if phi < 0.4:
-            res["EDI (Logical/Inquisitive)"] = 0.3
-        if phi > 0.7:
-            res["Alita (Determined/Fierce)"] = 0.3
-            
-        # Add technical resonance if current objective is technical
-        obj = (state.cognition.current_objective or "").lower()
-        if names_any(obj, ("code", "system", "tech", "protocol", "logic")):
-            res["Sara v3 (Digital/Functional)"] = 0.2
-
-        # Cap and Normalize
-        if len(res) > 4:
-            sorted_keys = sorted(res, key=lambda k: res[k], reverse=True)
-            res = {k: res[k] for k in sorted_keys[:4]}
-            if "Aura (Core)" not in res:
-                res["Aura (Core)"] = 0.4
-
-        affect.resonance = res
 
     def _apply_decay(self, affect: AffectVector, state: Any = None):
         """Momentum-based decay towards learned baselines."""

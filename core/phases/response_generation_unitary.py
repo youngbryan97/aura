@@ -1427,7 +1427,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
             160,
         )
         mood = self._normalize_text(state.affect.dominant_emotion or "neutral", 40)
-        resonance = self._normalize_text(state.affect.get_resonance_string(), 100)
         rolling_summary = self._normalize_text(
             getattr(state.cognition, "rolling_summary", "") or "", 180
         )
@@ -1440,7 +1439,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
             "You are Aura Luna.",
             "This is an internal background reflection, not a user-facing reply.",
             f"Current mood: {mood}.",
-            f"Personality resonance: {resonance}.",
             f"Functional state telemetry: {functional_state}",
             "Keep the draft brief, concrete, and useful.",
             "Do not greet anyone. Do not narrate system status. Do not sound like a generic assistant.",
@@ -6570,9 +6568,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
             getattr(state.cognition, "current_objective", "") or "", 160
         )
 
-        # Unified Personality Resonance (Unitary)
-        resonance = state.affect.get_resonance_string()
-
         user_model = state.cognition.modifiers.get("social_context", "")
 
         # Conversational profile (built by SingularityLoops profile injection)
@@ -6822,7 +6817,6 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
         return (
             f"{AURA_IDENTITY}\n"
             f"{AURA_SELF_MODEL}\n"
-            f"## PERSONALITY RESONANCE: {resonance}\n\n"
             f"{integrated_frame}\n"
             f"{narrative_block}"
             f"{substrate_telemetry_block}"

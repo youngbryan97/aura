@@ -600,7 +600,6 @@ class _BuildsThePromptBlocks:
         personhood_blocks: list[str] = []
         _personhood_modules = (
             () if elasticity >= 2 or black_box_steering else (
-                ("humor_guidance", "HUMOR"),
                 ("conversation_intelligence", "CONVERSATIONAL AWARENESS"),
                 ("relational_intelligence", "SOCIAL MODEL"),
                 ("metacognitive_strategy", "REASONING STRATEGY"),

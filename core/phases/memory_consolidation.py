@@ -540,7 +540,6 @@ class MemoryConsolidationPhase(BasePhase):
                             or response_modifiers.get("verification_pressure")
                         ),
                         "bicameral_verification_pressure": bicameral_verification_pressure,
-                        "resonance": affect_signature.get("resonance", getattr(new_state.affect, "get_resonance_string", lambda: "")()),
                         # The whole feeling, not only its valence, so what
                         # arrives later can find the memories made in it.
                         # From this turn's state rather than the repository's
