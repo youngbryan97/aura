@@ -12,13 +12,20 @@ import hashlib
 import json
 import math
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Any
 
-from core.cognition.floor_classes import FloorPartition, OpenFloorProgram, classify_floor_program, prove_floor_constant
+from core.cognition.floor_classes import (
+    FloorPartition,
+    IntegerChoices,
+    OpenFloorProgram,
+    classify_floor_program,
+    integer_choices,
+    prove_floor_constant,
+)
 from core.cognition.the_floor_she_stands_on import ENOUGH_STEPS
 from core.cognition.procedure import (
     Precondition,
@@ -235,7 +242,7 @@ class EffectForecast:
     unchanged: frozenset[str] = frozenset()
     absent: frozenset[str] = frozenset()
     integer_outputs: tuple[tuple[str, OpenFloorProgram], ...] = ()
-    input_domains: Mapping[str, tuple[int, ...]] = field(default_factory=dict)
+    input_domains: Mapping[str, Iterable[int]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self.signature.validate_structural_types()
@@ -244,9 +251,8 @@ class EffectForecast:
                     if effect.kind == "integer" and effect.requires_observation}
         computed = {key for key, _ in self.integer_outputs}
         scope = {name for _, program in self.integer_outputs for name in program.scope}
-        domains = {key: tuple(values) for key, values in self.input_domains.items()}
-        if (computed - integers or len(computed) != len(self.integer_outputs) or domains.keys() - scope
-                or any(not values or any(type(value) is not int for value in values) for values in domains.values())):
+        domains = {key: integer_choices(values) for key, values in self.input_domains.items()}
+        if computed - integers or len(computed) != len(self.integer_outputs) or domains.keys() - scope:
             raise ValueError("computed effects require declared integer outputs and typed input domains")
         object.__setattr__(self, "input_domains", MappingProxyType(domains))
         if (any(not isinstance(key, str) or not key for key in (*outputs, *self.unchanged, *self.absent))
@@ -281,14 +287,13 @@ class EffectForecast:
             if type(observed) is not int or observed not in values:
                 record(key, None)
             else:
-                domains[key] = (observed,)
+                domains[key] = frozenset({observed})
         for requirement in self.signature.preconditions:
             values = domains.get(requirement.key)
             if values is None:
                 record(requirement.key, _observed_constraint(requirement, before))
             else:
-                states = {_observed_constraint(requirement, {requirement.key: value}) for value in values}
-                record(requirement.key, next(iter(states)) if len(states) == 1 else None)
+                record(requirement.key, requirement.over_integers(values))
         if unobserved or contradicted:
             return EffectAssessment(frozenset(unobserved), frozenset(contradicted))
 
@@ -296,33 +301,44 @@ class EffectForecast:
         # Applying a computed output removes any old value for that key.
         preserved = {key: before[key] for key in self.unchanged if key in before}
         after = self.signature.apply(preserved | dict.fromkeys(self.absent))
-        computed = {}
-        for key, program in self.integer_outputs:
-            if key not in request.keys:
-                continue
+        computed = dict(self.integer_outputs)
+
+        def across(
+            key: str, check: Callable[[Mapping[str, Any]], bool | None], *, target: int | None = None,
+        ) -> bool | None:
+            program = computed.get(key)
+            if program is None:
+                return check(after)
             inputs = tuple(
-                domains.get(name, (before[name],) if type(before.get(name)) is int else ())
+                domains.get(name, frozenset({before[name]}) if type(before.get(name)) is int else frozenset())
                 for name in program.scope
             )
-            computed[key] = evaluation.evaluate(program, inputs) if all(inputs) else None
-
-        def across(key: str, check: Callable[[Mapping[str, Any]], bool | None]) -> bool | None:
-            if key not in computed:
-                return check(after)
-            prediction = computed[key]
+            query = program if target is None else program.matches_integer(target)
+            prediction = evaluation.evaluate(query, inputs) if all(inputs) else None
             if prediction is None or not prediction.complete:
                 return None
-            outcomes = {check({key: value}) for value, _ in prediction.counts}
+            outcomes = {bool(value) if target is not None else check({key: value}) for value, _ in prediction.counts}
             return next(iter(outcomes)) if len(outcomes) == 1 else None
 
+        def observe(requirement: Precondition) -> bool | None:
+            use_equality = (
+                not requirement.negated and type(requirement.equals) is int
+                and _kind_accepts_value(requirement.kind, requirement.equals)
+            )
+            return across(
+                requirement.key, lambda state: _observed_constraint(requirement, state),
+                target=requirement.equals if use_equality else None,
+            )
+
         for requirement in request.required:
-            record(requirement.key, across(requirement.key, lambda state: _observed_constraint(requirement, state)))
+            record(requirement.key, observe(requirement))
         for prohibition in request.prohibited:
-            holds = across(prohibition.key, lambda state: _observed_constraint(prohibition, state))
+            holds = observe(prohibition)
             record(prohibition.key, None if holds is None else not holds)
         for key in request.preserved:
             record(key, across(
                 key, lambda state: _same_constant(before[key], state[key]) if key in before and key in state else None,
+                target=before[key] if type(before.get(key)) is int else None,
             ))
         return EffectAssessment(frozenset(unobserved), frozenset(contradicted))
 
@@ -332,10 +348,10 @@ class _EffectEvaluation:
 
     def __init__(self) -> None:
         self.remaining = ENOUGH_STEPS
-        self.proofs: dict[tuple[OpenFloorProgram, tuple[frozenset[int], ...]], FloorPartition] = {}
+        self.proofs: dict[tuple[OpenFloorProgram, tuple[IntegerChoices, ...]], FloorPartition] = {}
 
-    def evaluate(self, program: OpenFloorProgram, inputs: tuple[tuple[int, ...], ...]) -> FloorPartition | None:
-        domain = tuple(map(frozenset, inputs))
+    def evaluate(self, program: OpenFloorProgram, inputs: tuple[Iterable[int], ...]) -> FloorPartition | None:
+        domain = tuple(map(integer_choices, inputs))
         key = program, domain
         try:
             cached = self.proofs.get(key)

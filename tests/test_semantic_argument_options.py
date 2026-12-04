@@ -424,6 +424,23 @@ def test_varying_outputs_can_all_refute_a_requirement_or_all_exclude_a_prohibiti
     assert forecast.assess(mixed, {"choice": 5}).contradicted == {"out"}
 
 
+def test_effect_obligation_checks_the_class_without_listing_distinct_outputs():
+    from core.cognition.floor_classes import OpenFloorProgram
+    from core.cognition.the_floor_she_stands_on import V
+
+    forecast = EffectForecast(
+        Signature(preconditions=(Precondition("choice", "integer"),), effects=(Effect("out", "integer"),)),
+        integer_outputs=(("out", OpenFloorProgram.from_expression(V("choice"), ("choice",))),),
+        input_domains={"choice": range(0, 10**30, 2)},
+    )
+    impossible = Precondition("out", "integer", 3)
+    supported = Precondition("out", "integer", 4)
+    assert forecast.assess(RequestedEffects(required=(impossible,)), {}).contradicted == {"out"}
+    assert forecast.assess(RequestedEffects(prohibited=(impossible,)), {}).satisfied
+    assert forecast.assess(RequestedEffects(required=(supported,)), {}).unobserved == {"out"}
+    assert forecast.assess(RequestedEffects(required=(supported,)), {"choice": 4}).satisfied
+
+
 def test_effect_checks_reuse_a_proof_across_distinct_candidate_operations(monkeypatch):
     from core.cognition import semantic_argument_options as options
     from core.cognition.floor_classes import OpenFloorProgram

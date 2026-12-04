@@ -42,10 +42,16 @@ def _choices_size(choices: IntegerChoices) -> int:
     return len(choices)
 
 
-def _ordered_choices(values: Iterable[int]) -> IntegerChoices:
+def integer_choices(values: Iterable[int]) -> IntegerChoices:
+    """Normalize a nonempty integer domain without expanding a progression."""
     if isinstance(values, range):
-        return values if values.step > 0 else values[::-1]
-    return frozenset(values)
+        if values:
+            return values if values.step > 0 else values[::-1]
+    else:
+        choices = frozenset(values)
+        if choices and all(type(value) is int for value in choices):
+            return choices
+    raise ValueError("floor inputs need named, nonempty integer domains")
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +70,12 @@ class OpenFloorProgram:
     @classmethod
     def from_expression(cls, expression: object, scope: tuple[str, ...]) -> OpenFloorProgram:
         return cls(build(expression, scope), scope)
+
+    def matches_integer(self, expected: int) -> OpenFloorProgram:
+        """Compute a predicate on this result without enumerating result values."""
+        if type(expected) is not int:
+            raise TypeError("a Floor integer comparison requires an integer target")
+        return OpenFloorProgram(Code("same as", (self.code, Code("a number", value=expected))), self.scope)
 
 
 @dataclass(frozen=True, slots=True)
@@ -283,10 +295,7 @@ def classify_floor_program(
         raise ValueError("floor class budgets must be positive integers")
     if inputs.keys() != set(program.scope):
         raise ValueError("the finite domain must cover exactly the program's input names")
-    domain = tuple((name, _ordered_choices(inputs[name])) for name in program.scope)
-    if any(not values or (not isinstance(values, range) and any(type(v) is not int for v in values))
-           for _, values in domain):
-        raise ValueError("floor inputs need named, nonempty integer domains")
+    domain = tuple((name, integer_choices(inputs[name])) for name in program.scope)
 
     env = tuple(
         next(iter(values)) if _choices_size(values) == 1 else UndeterminedInput(index)

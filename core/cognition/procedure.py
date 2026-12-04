@@ -203,6 +203,19 @@ class Precondition:
             self.equals is None or _same_constant(value, self.equals)
         )
 
+    def over_integers(self, values: frozenset[int] | range) -> bool | None:
+        """Read a precondition over a nonempty, validated integer domain."""
+        if not values or not _kind_accepts_value(self.kind, 0):
+            return None
+        if self.negated:
+            return False
+        if self.equals is None:
+            return True
+        if type(self.equals) is not int or self.equals not in values:
+            return False
+        single = values[0] == values[-1] if isinstance(values, range) else len(values) == 1
+        return True if single else None
+
 
 @dataclass(frozen=True, slots=True)
 class Effect:

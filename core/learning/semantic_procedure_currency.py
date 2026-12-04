@@ -15,7 +15,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Final
 
-from core.cognition.floor_classes import FloorPartition, classify_floor_program
+from core.cognition.floor_classes import FloorPartition, classify_floor_program, integer_choices
 from core.cognition.procedure import (
     Backend,
     Effect,
@@ -366,12 +366,9 @@ def classify_semantic_procedure_outputs(
         raise TypeError("semantic class execution requires an RLC procedure")
     if stored.output_type != "integer" or any(kind != "integer" for kind in stored.input_types):
         raise ValueError("semantic class execution requires integer inputs and output")
-    values = {key: tuple(domain) for key, domain in domains.items()}
+    values = {key: integer_choices(domain) for key, domain in domains.items()}
     if any(
-        precondition.key not in values or any(
-            not precondition.satisfied_by({precondition.key: value})
-            for value in values[precondition.key]
-        )
+        precondition.key not in values or precondition.over_integers(values[precondition.key]) is not True
         for precondition in procedure.signature.preconditions
     ):
         raise ValueError("the supplied domain includes inputs outside the procedure's preconditions")

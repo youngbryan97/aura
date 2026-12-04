@@ -306,3 +306,17 @@ def test_registered_procedure_classification_preserves_execution_and_observed_re
     assert partition.counts == ((4, 1), (5, 1), (6, 1), (8, 1), (9, 1), (10, 1))
     assert procedure.value.uses == 0
     assert not classify_semantic_procedure_outputs(procedure, inputs, max_cells=1).complete
+
+
+def test_registered_procedure_accepts_a_compact_integer_domain():
+    procedure = from_semantic_program(
+        _ir(1, (("sub", (0, 0)),)),
+        input_keys=("quantity",),
+        output_key="difference",
+        registry=reset_procedure_registry_for_test(),
+    )
+    inputs = {"quantity": range(10**30)}
+    partition = classify_semantic_procedure_outputs(procedure, inputs, max_cells=1, fuel=100)
+    assert partition.complete
+    assert partition.counts == ((0, 10**30),)
+    assert execute_semantic_procedure(procedure, {"quantity": 10**30 - 1}).result == 0
