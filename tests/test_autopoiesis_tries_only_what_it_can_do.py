@@ -43,3 +43,26 @@ def test_an_escalation_says_whether_it_had_any_repair_to_try(caplog):
     said = [r.getMessage() for r in caplog.records if "HUMAN ESCALATION" in r.getMessage()]
     assert "'autopoiesis' has no automated repair registered for it" in said[0]
     assert "'memory' has exhausted the repairs registered for it (heal)" in said[1]
+
+
+def test_health_is_sampled_from_more_than_one_event_loop():
+    """LIVE 4 December 2026: one semaphore made for every sample was bound to the first loop that waited on it, and each
+    sample from another loop raised, 223 times in 30 minutes, each taken by her resilience as a failure of hers."""
+    import asyncio
+    import time
+
+    from core.runtime.component_health import ComponentHealth
+
+    engine = AutopoiesisEngine(tick_interval=5.0)
+
+    def slow() -> float:
+        time.sleep(0.02)
+        return 1.0
+
+    async def more_than_the_workers() -> list:
+        return await asyncio.gather(*(engine._observe_component(f"part {i}", slow)
+                                      for i in range(engine._PROBE_WORKERS * 2)))
+
+    for _loop in range(2):
+        readings = asyncio.run(more_than_the_workers())
+        assert all(isinstance(reading, ComponentHealth) for reading in readings), readings

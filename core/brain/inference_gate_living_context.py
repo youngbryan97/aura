@@ -423,6 +423,17 @@ class _BuildsTheLivingContext:
                     turn.record_receipt("capability_not_dispatched", unbound)
                 except AlreadyFinalized:
                     pass
+            # No one action could be named, and the turn has read the world for its answer: nothing was asked of the
+            # runtime that it can name, and what was read is in her hands. LIVE 4 December 2026, 05:23, typed into her
+            # window, "How tall is Mount Everest, exactly? ...": the search ran and read mount-everest.org and
+            # Wikipedia, what was left after the lookups could not be narrowed to one, and "The runtime could not
+            # identify one action to perform" stood in for her answer, so her model was never asked.
+            from core.conversation.turn_evidence_custody import turn_world_evidence
+
+            if unbound.get("reason") == "unresolved_capability" and turn_world_evidence():
+                logger.info("Tool handoff: no one action among %s, and the turn read the world for its answer; "
+                            "nothing dispatched.", ",".join(unbound.get("candidates") or ()))
+                return ForegroundDispatch()
             return ForegroundDispatch(notice=the_runtimes_notice(str(unbound["detail"])))
 
         called = tuple(call for call in (result.get("tool_calls") or ()) if isinstance(call, dict))

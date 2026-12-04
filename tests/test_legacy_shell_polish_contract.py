@@ -264,6 +264,15 @@ def test_shell_lexicon_translates_every_blocker_the_shell_can_raise():
         assert f"blockers.push('{token}')" in js or f"['{token}']" in js, token
         assert token in lex, f"lexicon missing {token}"
 
+    # Added whenever a reading does not show the reply path ready; it reached
+    # the header as 'Aura reported "conversation_ready", which this window does
+    # not have a description for' on 4 December 2026.
+    assert "blockers.concat('conversation_ready')" in js
+    assert "conversation_ready: {" in lex, "lexicon missing conversation_ready"
+    ws = (PROJECT_ROOT / "interface" / "websocket_manager.py").read_text(encoding="utf-8")
+    assert 'blockers.append(f"conversation_reason:' in ws
+    assert "/^conversation_reason:/" in lex, "lexicon missing conversation_reason:"
+
     # Every probe group the shell requires needs a description.
     assert "REQUIRED_RUNTIME_PROBES = ['kernel', 'inference', 'memory', 'scheduler', 'tool_governance']" in js
     for group in ("kernel", "inference", "memory", "scheduler", "tool_governance"):

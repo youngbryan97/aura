@@ -77,6 +77,14 @@
             meaning: 'The authorization layer that has to approve any action on your machine is still starting. Aura will not touch anything until it is up.',
             next: '',
         },
+        // Added by runtimeHealthBlockers whenever a reading does not show the
+        // reply path ready, and by the websocket heartbeat beside the lane's
+        // own state; the lane token, when there is one, says more and wins.
+        conversation_ready: {
+            title: 'Reply path not ready',
+            meaning: 'Aura is running, but the path that produces her replies has not said it is ready.',
+            next: '',
+        },
         'conversation_lane:failed': {
             title: 'Reply path down',
             meaning: 'Aura is running but the path that produces her replies has failed.',
@@ -116,6 +124,11 @@
         [/^conversation_lane:/, {
             title: 'Reply path not ready',
             meaning: 'Aura is reachable but the path that produces her replies is not ready.',
+            next: '',
+        }],
+        [/^conversation_reason:/, {
+            title: 'Reply path not ready',
+            meaning: 'The path that produces her replies gave a reason it is not ready; the reason is in the details.',
             next: '',
         }],
         [/^runtime_shell_revision/, {

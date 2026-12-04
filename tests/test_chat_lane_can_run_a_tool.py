@@ -244,6 +244,30 @@ def test_an_unresolved_action_leaves_a_receipt_without_model_dispatch(gate, monk
     assert held["reason"] == "unresolved_capability" and held["candidates"] == sorted(names)
 
 
+def test_no_one_action_once_the_world_was_read_leaves_the_answer_to_her(gate, monkeypatch):
+    """LIVE 4 December 2026: a height question was searched and read, what was left could not be narrowed to one
+    action, and the runtime's notice stood in for her answer."""
+    from core.conversation import turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+
+    names = ["code_repl", "local_reference_search"]
+    monkeypatch.setattr("core.phases.response_contract.derive_capability_set", lambda *a, **kw: names)
+    monkeypatch.setattr(
+        "core.brain.llm.runtime_wiring.build_agentic_tool_map",
+        lambda *a, **k: {name: {"name": name} for name in names},
+    )
+    monkeypatch.setattr("core.brain.inference_gate_living_context.the_one_asked_for", lambda *a: None)
+    monkeypatch.setattr("core.brain.inference_gate_living_context.what_is_left_once_the_world_was_read",
+                        lambda required, _text: list(required))
+    monkeypatch.setattr(turn_evidence_custody, "turn_world_evidence", lambda: ("source 1: web, mount-everest.org",))
+    client = _Client({"content": "unused", "tool_calls": []})
+    with bind_turn(TurnOutcome(origin="user")) as turn:
+        assert _answer(gate, client, "How tall is Mount Everest, exactly?") is None
+    assert not client.calls
+    (held,) = [read["payload"] for read in turn.receipts() if read["kind"] == "capability_not_dispatched"]
+    assert held["reason"] == "unresolved_capability"
+
+
 def test_native_dispatch_failure_leaves_the_outcome_unconfirmed(gate, monkeypatch):
     from core.conversation.runtime_notice import is_the_runtimes_notice
 

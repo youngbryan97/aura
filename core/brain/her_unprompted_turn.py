@@ -116,10 +116,16 @@ def what_she_finished(text: str) -> str:
 
     It was cut at 400 characters. LIVE 14 November 2026, 15:03, her remark in the bubble ended "Both ran the same
     command:" and an opened code fence: her allowance ran out mid-sentence, and then the slice cut it again.
+
+    What came before her private channel ended is not said, nor a call she wrote out as words, which nothing ran: it is
+    cut where her replies are cut (core/conversation/response_reliability.strip_prompt_artifacts). LIVE 30 November to
+    3 December 2026, her remarks on work asked of her reached the chat ending "<tool_call> <function=read_file> <path>
+    .../hedgehog-hill/index.", and on 3 December one was her reasoning with a "</think>" in the middle of it.
     """
+    from core.conversation.response_reliability import strip_prompt_artifacts
     from core.utils.an_answer import was_cut_off
 
-    said = text.strip()
+    said = strip_prompt_artifacts(text.rpartition("</think>")[2]).strip()
     if said.count("```") % 2:
         said = said[: said.rfind("```")].rstrip()  # a code block she did not close is not said
     if not was_cut_off(said) and not said.endswith(":"):  # a colon at the end introduces what was not said

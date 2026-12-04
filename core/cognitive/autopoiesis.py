@@ -39,6 +39,7 @@ import hashlib
 import inspect
 import logging
 import time
+import weakref
 from collections import defaultdict, deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -272,7 +273,12 @@ class AutopoiesisEngine:
         # -- Component registry --
         self._health_fns: dict[str, Callable[[], float | ComponentHealth]] = {}
         self._probe_reads = SharedRead(capacity=self._PROBE_CAPACITY, retention_s=0)
-        self._probe_workers = asyncio.Semaphore(self._PROBE_WORKERS)
+        # One bound per event loop that samples: a semaphore belongs to the first loop that waits on it. LIVE 4
+        # December 2026, one made here was bound to one loop and sampled from another, and every sample from the second
+        # raised: 223 degradations in 30 minutes, each one counted as a failure of hers.
+        self._probe_workers: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
+            weakref.WeakKeyDictionary()
+        )
         self._component_observations: dict[str, ComponentHealth] = {}
         #: For a component nothing monitors, what a repair of it is judged by, read before and after the repair only.
         self._repair_measures: dict[tuple[RepairStrategy, str], Callable[[], float]] = {}
@@ -611,7 +617,11 @@ class AutopoiesisEngine:
         self, component: str, probe: Callable[[], float | ComponentHealth], *, after: float | None = None,
     ) -> ComponentHealth | Exception:
         async def sample() -> tuple[float, ComponentHealth | Exception]:
-            async with self._probe_workers:
+            loop = asyncio.get_running_loop()
+            workers = self._probe_workers.get(loop)
+            if workers is None:
+                workers = self._probe_workers[loop] = asyncio.Semaphore(self._PROBE_WORKERS)
+            async with workers:
                 return await asyncio.to_thread(_sample_health, probe)
 
         try:
