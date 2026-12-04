@@ -155,6 +155,14 @@ class FragmentationReport:
     safe_to_act: bool = True
     safe_to_self_report: bool = True
 
+    def signal_reading(self, *, limit: int) -> str:
+        """The report's ranked input signals, with their measured scope."""
+        readings = ", ".join(
+            f"{name.replace('_', ' ')} {strength:.2f}"
+            for name, strength, _explanation in self.top_causes[:limit]
+        )
+        return f"Fragmentation signals: {readings}" if readings else ""
+
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
 
@@ -380,6 +388,13 @@ class UnityState:
     will_receipt_id: str | None = None
     state_version: int | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
+
+    def fragmentation_report(self) -> FragmentationReport | None:
+        """Open the report captured with this reading."""
+        report = self.metadata.get("fragmentation_report")
+        if not isinstance(report, dict) or report.get("unity_id") != self.unity_id:
+            return None
+        return FragmentationReport.from_dict(report)
 
     def to_dict(self) -> Dict[str, Any]:
         return {

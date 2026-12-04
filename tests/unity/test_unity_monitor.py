@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 
 from core.state.aura_state import AuraState
 from core.unity.co_presence_graph import CoPresenceGraphBuilder
@@ -57,5 +58,9 @@ def test_monitor_detects_fragmentation_causes():
     assert unity_state.level in {"fragmented", "dissociated", "strained"}
     cause_names = [name for name, _weight, _text in report.top_causes]
     assert any(name in cause_names for name in {"draft_conflict", "ownership_ambiguity", "workspace_conflict"})
+    held = replace(unity_state, metadata={"fragmentation_report": report.to_dict()})
+    signals = held.fragmentation_report().signal_reading(limit=1)
+    assert signals == f"Fragmentation signals: {cause_names[0].replace('_', ' ')} {report.top_causes[0][1]:.2f}"
+    assert replace(held, unity_id="another observation").fragmentation_report() is None
     if unity_state.level in {"fragmented", "dissociated"}:
         assert report.safe_to_act is False

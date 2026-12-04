@@ -8093,15 +8093,15 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
 
         try:
             unity_state = ServiceContainer.get("unity_state", default=None)
-            unity_report = ServiceContainer.get("unity_fragmentation_report", default=None)
             if unity_state:
                 parts = [
                     f"Level: {getattr(unity_state, 'level', 'unknown')}",
                     f"Unity: {float(getattr(unity_state, 'unity_score', 0.0) or 0.0):.2f}",
+                    f"Fragmentation: {unity_state.fragmentation_score:.2f}",
                 ]
-                if unity_report and getattr(unity_report, "top_causes", None):
-                    name, weight, _text = list(unity_report.top_causes)[0]
-                    parts.append(f"Top cause: {str(name).replace('_', ' ')}={float(weight):.2f}")
+                report = unity_state.fragmentation_report()
+                if report and (signals := report.signal_reading(limit=1)):
+                    parts.append(signals)
                 segments.add("unity", f"## UNITY\n{' | '.join(parts)}", priority=PRIORITY_GATING)
         except _INFERENCE_RECOVERABLE_ERRORS as exc:
             segments.omit("unity", exc)

@@ -661,9 +661,10 @@ class UnityRuntime:
 
     def render_phenomenal_claim(self, unity_state: UnityState | None = None, report: FragmentationReport | None = None) -> str:
         unity_state = unity_state or self._last_unity_state
-        report = report or self._last_report
         if unity_state is None:
             return "I am present, but I do not have a grounded unity reading yet."
+        if report is None or report.unity_id != unity_state.unity_id:
+            report = unity_state.fragmentation_report()
 
         focus_summary = ""
         for item in unity_state.contents:

@@ -895,9 +895,9 @@ class _BuildsTheLivingContext:
         safe_to_self_report = True
         try:
             unity_state = ServiceContainer.get("unity_state", default=None)
-            unity_report = ServiceContainer.get("unity_fragmentation_report", default=None)
             unity_repair = ServiceContainer.get("unity_repair_plan", default=None)
             if unity_state:
+                unity_report = unity_state.fragmentation_report()
                 lines = [
                     "## UNITY",
                     f"- Level: {getattr(unity_state, 'level', 'unknown')}",
@@ -912,12 +912,8 @@ class _BuildsTheLivingContext:
                         getattr(unity_report, "safe_to_self_report", True)
                     )
                     lines.append(f"- Safe to self-report: {safe_to_self_report}")
-                if unity_report and getattr(unity_report, "top_causes", None):
-                    rendered = ", ".join(
-                        f"{str(name).replace('_', ' ')}={float(weight):.2f}"
-                        for name, weight, _text in list(unity_report.top_causes)[:3]
-                    )
-                    lines.append(f"- Top causes: {rendered}")
+                if unity_report and (signals := unity_report.signal_reading(limit=3)):
+                    lines.append(f"- {signals}")
                 if unity_repair and getattr(unity_repair, "steps", None):
                     lines.append(f"- Repair bias: {str(unity_repair.steps[0])[:180]}")
                 segments.add("unity", "\n".join(lines), priority=PRIORITY_GATING)

@@ -1508,10 +1508,9 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
             )
             if unity_state is not None:
                 unity_runtime = ServiceContainer.get("unity_runtime", default=None)
-                unity_report = ServiceContainer.get("unity_fragmentation_report", default=None)
                 if unity_runtime and hasattr(unity_runtime, "render_phenomenal_claim"):
                     claim = self._normalize_text(
-                        unity_runtime.render_phenomenal_claim(unity_state, unity_report), limit
+                        unity_runtime.render_phenomenal_claim(unity_state, unity_state.fragmentation_report()), limit
                     )
                     if claim:
                         return claim
@@ -1536,7 +1535,7 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
         unity_state = getattr(state.cognition, "unity_state", None) or _optional_service(
             "unity_state"
         )
-        unity_report = _optional_service("unity_fragmentation_report")
+        unity_report = unity_state.fragmentation_report() if unity_state is not None else None
         repair_plan = _optional_service("unity_repair_plan")
 
         claim = self._integrated_phenomenal_claim(state, limit=180 if compact else 240)
@@ -1574,9 +1573,8 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
             lines.append(
                 f"Unity level: {self._normalize_text(getattr(unity_state, 'level', 'unknown'), 40)}."
             )
-        if unity_report is not None and getattr(unity_report, "top_causes", None):
-            cause_name = str(unity_report.top_causes[0][0]).replace("_", " ")
-            lines.append(f"If you mention strain or fog, ground it in {cause_name}.")
+        if unity_report is not None and (signals := unity_report.signal_reading(limit=1)):
+            lines.append(f"{signals}.")
         if unity_report is not None and not bool(
             getattr(unity_report, "safe_to_self_report", True)
         ):
