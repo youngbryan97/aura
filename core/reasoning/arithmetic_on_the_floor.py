@@ -2,13 +2,19 @@
 from __future__ import annotations
 
 import ast
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from core.verify.invariants import invariant
 
 
-def integer_expression(expression: str) -> int | None:
-    """Exact arithmetic without eval, generated Python, a model, or an expected answer."""
-    from core.cognition.the_floor_she_stands_on import LEFTOVER, LET, MINUS, N, OVER, PLUS, TIMES, V, build, run
+if TYPE_CHECKING:
+    from core.cognition.floor_classes import OpenFloorProgram
+    from core.cognition.the_floor_she_stands_on import Code
+
+
+def compile_open_integer_expression(expression: str) -> OpenFloorProgram | None:
+    """Lower bounded integer notation and infer its free integer inputs."""
+    from core.cognition.floor_classes import OpenFloorProgram
+    from core.cognition.the_floor_she_stands_on import LEFTOVER, LET, MINUS, N, OVER, PLUS, TIMES, V, build
 
     if not isinstance(expression, str) or len(expression) > 4096:
         return None
@@ -17,6 +23,7 @@ def integer_expression(expression: str) -> int | None:
         if sum(1 for _ in ast.walk(tree)) > 128:
             return None
         bindings = []
+        symbols: dict[str, str] = {}
 
         def bind(value: Any) -> Any:
             name = f"number_{len(bindings)}"
@@ -24,6 +31,8 @@ def integer_expression(expression: str) -> int | None:
             return V(name)
 
         def compile_node(node: ast.AST) -> Any:
+            if isinstance(node, ast.Name):
+                return V(symbols.setdefault(node.id, f"input_{len(symbols)}"))
             if isinstance(node, ast.Constant) and type(node.value) is int and node.value.bit_length() <= 4096:
                 return bind(N(node.value))
             if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
@@ -46,10 +55,28 @@ def integer_expression(expression: str) -> int | None:
         term = compile_node(tree.body)
         for name, value in reversed(bindings):
             term = LET(name, value, term)
-        result = run(build(term), fuel=10000)
-        return result if type(result) is int and result.bit_length() <= 12000 else None
-    except (SyntaxError, ValueError, TypeError, RuntimeError, ZeroDivisionError, OverflowError, RecursionError):
-        return None  # not a failure: an expression the floor cannot compute has no value here
+        return OpenFloorProgram(build(term, tuple(symbols.values())), tuple(symbols))
+    except (SyntaxError, ValueError, TypeError, RuntimeError, OverflowError):
+        return None
+
+
+def compile_integer_expression(expression: str) -> Code | None:
+    program = compile_open_integer_expression(expression)
+    return program.code if program is not None and not program.scope else None
+
+
+def integer_expression(expression: str) -> int | None:
+    """Compute an exact result in the bounded written integer grammar."""
+    from core.cognition.the_floor_she_stands_on import run
+
+    code = compile_integer_expression(expression)
+    if code is None:
+        return None
+    try:
+        result = run(code, fuel=10000)
+    except (RuntimeError, ValueError):
+        return None
+    return result if type(result) is int and result.bit_length() <= 12000 else None
 
 
 def arithmetic_canary() -> bool:

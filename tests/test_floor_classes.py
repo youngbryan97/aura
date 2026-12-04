@@ -148,3 +148,42 @@ def test_unaffordable_snapshot_leaves_unused_fuel_visible():
     assert not result.complete
     assert result.classes[0].status == "fuel"
     assert result.steps < 15
+
+
+def test_coupled_inputs_can_prove_a_constant_without_enumeration_or_a_domain():
+    from core.cognition.floor_classes import prove_floor_constant
+    from core.cognition.the_floor_she_stands_on import BELOW, MINUS
+
+    x, y = V("x"), V("y")
+    coupled = OpenFloorProgram.from_expression(
+        IF(BELOW(PLUS(x, y), PLUS(y, PLUS(x, N(1)))), MINUS(PLUS(x, y), PLUS(y, x)), N(9)),
+        ("x", "y"),
+    )
+    assert prove_floor_constant(coupled) == 0
+    [cell] = classify_floor_program(coupled, {"x": range(5000), "y": range(5000)}, max_cells=1).classes
+    assert cell.status == "computed" and cell.outcome == 0 and cell.size == 25_000_000
+
+
+def test_abstraction_can_use_bounds_but_cannot_skip_an_undefined_operation():
+    from core.cognition.floor_classes import prove_floor_constant
+    from core.cognition.the_floor_she_stands_on import BELOW, MINUS, OVER
+
+    inside = OpenFloorProgram.from_expression(IF(BELOW(V("x"), N(100)), N(7), N(0)), ("x",))
+    assert prove_floor_constant(inside) is None
+    assert classify_floor_program(inside, {"x": range(99)}, max_cells=1).counts == ((7, 99),)
+
+    partial = OpenFloorProgram.from_expression(
+        LET("unused", OVER(N(1), V("x")), MINUS(V("x"), V("x"))), ("x",),
+    )
+    assert prove_floor_constant(partial) is None
+    [cell] = classify_floor_program(partial, {"x": range(-10, 11)}, max_cells=1).classes
+    assert cell.outcome is None
+
+
+def test_an_intermediate_outside_the_integer_budget_cannot_be_cancelled_away():
+    from core.cognition.the_floor_she_stands_on import MINUS
+
+    multiplied = TIMES(V("x"), N(4))
+    expression = OpenFloorProgram.from_expression(MINUS(multiplied, multiplied), ("x",))
+    result = classify_floor_program(expression, {"x": range(60, 65)}, max_cells=1, integer_bits=8)
+    assert not result.complete and not result.counts

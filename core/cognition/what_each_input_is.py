@@ -161,7 +161,8 @@ class ArgumentComputations:
     source: str
     scope: tuple[str, ...]
     tick: int
-    expressions: tuple[ArgumentExpression, ...]
+    expressions: tuple[ArgumentExpression, ...] = ()
+    arithmetic_spans: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -859,11 +860,19 @@ _A_WORD = 1e-4
 
 def _read_computations(said: str, has: Iterable[Held], custody: ArgumentComputations) -> list[Held]:
     """Read the same utterance grammar around the result and retain its written span."""
-    from core.cognition.semantic_argument_options import evaluate_argument_expression
-    from core.cognition.the_floor_she_stands_on import OutOfFuel
+    from core.cognition.semantic_argument_options import (
+        converge_computed_arguments,
+        evaluate_argument_expression,
+        evaluate_written_argument,
+    )
+    from core.cognition.the_floor_she_stands_on import OutOfFuel, Stuck
 
     written = _written_in(said)
-    computed = {}
+    candidates = {}
+    for span in custody.arithmetic_spans:
+        candidates.setdefault(span, []).append(evaluate_written_argument(
+            said, source_id=custody.source, character_span=span, scope=custody.scope, tick=custody.tick,
+        ))
     for expression in custody.expressions:
         try:
             result = evaluate_argument_expression(
@@ -871,17 +880,20 @@ def _read_computations(said: str, has: Iterable[Held], custody: ArgumentComputat
                 source_token_ids=expression.source_token_ids, offset_mapping=expression.offset_mapping,
                 program=expression.program, scope=custody.scope, tick=custody.tick,
             )
-        except OutOfFuel as exc:
-            raise ValueError("the expression could not be computed within its execution budget") from exc
+        except (OutOfFuel, Stuck) as exc:
+            raise ValueError("the expression has no checked result within its execution budget") from exc
+        candidates.setdefault(result.character_span, []).append(result)
+    computed = {span: converge_computed_arguments(options) for span, options in candidates.items()}
+    previous_end = 0
+    for (begin, end), result in sorted(computed.items()):
         if type(result.value) is not int or result.referent.type_name != "integer":
             raise ValueError("the expression did not produce a scalar integer")
-        begin, end = result.character_span
-        if (not 0 <= begin < end <= len(said)
-                or any(begin < high and low < end for low, high in computed)
-                or any(begin < high and low < end and (kind != "number" or not begin <= low < high <= end)
-                       for kind, _, low, high in written)):
+        if (begin < previous_end or any(
+            begin < high and low < end and (kind != "number" or not begin <= low < high <= end)
+            for kind, _, low, high in written
+        )):
             raise ValueError("a computed expression overlaps another argument or literal")
-        computed[begin, end] = result
+        previous_end = end
 
     def overlaps_computation(start: int, end: int) -> bool:
         return any(start < right and left < end for left, right in computed)
@@ -914,7 +926,7 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
     """What an ability whose form is ``form`` is to be given, of what she ``has``. ``hers`` are the inputs for her own
     words. ``said`` is what was asked, which one of a set can be told from. ``finds_out`` is that all the ability does is
     find things out, so a question can be what it is given."""
-    if computations is not None and computations.expressions:
+    if computations is not None and (computations.expressions or computations.arithmetic_spans):
         try:
             has = _read_computations(said, has, computations)
         except ValueError as exc:

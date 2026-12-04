@@ -365,3 +365,41 @@ def test_floor_result_is_a_typed_candidate_bound_to_its_request(
         evaluate_argument_expression(prefix + expression.swapcase().replace("4", "5"), **observation)
     with pytest.raises(OutOfFuel):
         evaluate_argument_expression(prefix + expression, **observation, fuel=1)
+
+
+def test_a_computed_effect_can_refute_a_binding_over_all_observed_inputs():
+    from core.cognition.floor_classes import OpenFloorProgram
+    from core.cognition.the_floor_she_stands_on import MINUS, PLUS, V
+
+    correct = ContextReferent("operation", "settle", "Action", "procedure:settle")
+    incompatible = ContextReferent("operation", "clear", "Action", "procedure:clear")
+    context = BindingContext((correct, incompatible), {"Action": None})
+    request = RequestedEffects(required=(Precondition("level", "integer", 5),))
+    base, additional = V("base"), V("additional")
+    scope = ("base", "additional")
+    signature = Signature(
+        preconditions=(Precondition("base", "integer"), Precondition("additional", "integer")),
+        effects=(Effect("level", "integer"),),
+    )
+    forecasts = {
+        correct.key: EffectForecast(
+            signature, integer_outputs=(("level", OpenFloorProgram.from_expression(
+                MINUS(PLUS(base, additional), additional), scope,
+            )),), input_domains={"additional": tuple(range(2000))},
+        ),
+        incompatible.key: EffectForecast(
+            signature, integer_outputs=(("level", OpenFloorProgram.from_expression(
+                MINUS(additional, additional), scope,
+            )),), input_domains={"additional": tuple(range(2000))},
+        ),
+    }
+
+    interpretation = bind_argument_options(
+        context, BindingRole("operation", "effect", "Action"), (),
+        {correct.key: OptionArguments(), incompatible.key: OptionArguments()},
+        costs={("operation", correct.key): 1.0, ("operation", incompatible.key): 0.0},
+        effects=request, before={"base": 5}, forecast=lambda bindings: forecasts[dict(bindings)["operation"]],
+    )
+    assert interpretation.binding.bindings == (("operation", correct.key),)
+    assert interpretation.binding.executable and not interpretation.unobserved_effects
+    assert forecasts[correct.key].assess(request, {"base": 5, "additional": 3000}).unobserved == {"additional"}

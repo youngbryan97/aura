@@ -14,9 +14,11 @@ import math
 import time
 from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
+from types import MappingProxyType
 from typing import Any
 
+from core.cognition.floor_classes import OpenFloorProgram, classify_floor_program, prove_floor_constant
 from core.cognition.procedure import (
     Precondition,
     Signature,
@@ -60,6 +62,7 @@ class ComputedArgument:
     floor_execution_digest: str
     request_digest: str
     character_span: tuple[int, int]
+    interpretation_receipts: tuple[str, ...] = ()
 
 
 def evaluate_argument_expression(
@@ -81,12 +84,8 @@ def evaluate_argument_expression(
     Which expression the request means, which argument needs the result and
     whether the capability may run are decided outside this function.
     """
+    _check_argument_span(request, source_id, character_span, scope, tick)
     start, end = character_span
-    if (not isinstance(source_id, str) or not source_id or not scope
-            or any(not isinstance(part, str) or not part for part in scope)
-            or type(tick) is not int or tick < 0
-            or type(start) is not int or type(end) is not int or not 0 <= start < end <= len(request)):
-        raise ValueError("computed argument requires an addressed request span")
     if not isinstance(program, SemanticProgramIR):
         raise TypeError("computed argument requires a validated semantic program")
     tokens = tuple(source_token_ids)
@@ -118,6 +117,68 @@ def evaluate_argument_expression(
         attributes={"floor_execution_digest": execution_digest},
     )
     return ComputedArgument(referent, execution.result, execution_digest, request_digest, (start, end))
+
+
+def _check_argument_span(
+    request: str, source_id: str, span: tuple[int, int], scope: tuple[str, ...], tick: int,
+) -> None:
+    start, end = span
+    if (not isinstance(source_id, str) or not source_id or not scope
+            or any(not isinstance(part, str) or not part for part in scope)
+            or type(tick) is not int or tick < 0
+            or type(start) is not int or type(end) is not int or not 0 <= start < end <= len(request)):
+        raise ValueError("computed argument requires an addressed request span")
+
+
+def evaluate_written_argument(
+    request: str, *, source_id: str, character_span: tuple[int, int], scope: tuple[str, ...], tick: int,
+) -> ComputedArgument:
+    """Compile a span already admitted as written arithmetic by the caller."""
+    from core.reasoning.arithmetic_on_the_floor import compile_open_integer_expression
+
+    _check_argument_span(request, source_id, character_span, scope, tick)
+    expression = request[slice(*character_span)]
+    program = compile_open_integer_expression(expression)
+    if program is None:
+        raise ValueError("the observed span is outside the written integer grammar")
+    if program.scope:
+        result = prove_floor_constant(program, fuel=10000)
+        evidence = ("affine_identity", program.scope)
+    else:
+        proof = classify_floor_program(program, {}, fuel=10000)
+        result = proof.classes[0].outcome
+        evidence = ("concrete_execution", proof.steps)
+    if result is None:
+        raise ValueError("the written expression has no checked integer result")
+    request_digest = hashlib.sha256(request.encode("utf-8")).hexdigest()
+    execution_digest = _argument_digest("written_floor_integer.v1", expression, result, evidence)
+    referent = ContextReferent(
+        "semantic_floor", _argument_digest(source_id, scope, tick, request_digest, character_span, execution_digest),
+        "integer", source_id, scope=scope, available_from=tick,
+        attributes={"floor_execution_digest": execution_digest},
+    )
+    return ComputedArgument(referent, result, execution_digest, request_digest, character_span)
+
+
+def converge_computed_arguments(options: Sequence[ComputedArgument]) -> ComputedArgument:
+    """Keep any shared value with receipts from every grounded interpretation."""
+    first, *alternatives = options
+    if any(
+        alternative.value != first.value or alternative.referent.type_name != first.referent.type_name
+        for alternative in alternatives
+    ):
+        raise ValueError("the grounded interpretations compute different argument values")
+    identities = tuple(sorted({option.referent.identity for option in options}))
+    if len(identities) == 1:
+        return first
+    receipts = tuple(sorted({option.floor_execution_digest for option in options}))
+    identity = _argument_digest("converged_argument.v1", identities)
+    referent = replace(first.referent, identity=identity, attributes={"interpretation_set_digest": identity})
+    return replace(first, referent=referent, interpretation_receipts=receipts)
+
+
+def _argument_digest(*parts: object) -> str:
+    return hashlib.sha256(json.dumps(parts, ensure_ascii=True, separators=(",", ":")).encode("ascii")).hexdigest()
 
 
 type BoundRoles = tuple[tuple[str, SourceKey | None], ...]
@@ -172,10 +233,21 @@ class EffectForecast:
     signature: Signature
     unchanged: frozenset[str] = frozenset()
     absent: frozenset[str] = frozenset()
+    integer_outputs: tuple[tuple[str, OpenFloorProgram], ...] = ()
+    input_domains: Mapping[str, tuple[int, ...]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self.signature.validate_structural_types()
         outputs = {effect.key for effect in self.signature.effects}
+        integers = {effect.key for effect in self.signature.effects
+                    if effect.kind == "integer" and effect.requires_observation}
+        computed = {key for key, _ in self.integer_outputs}
+        scope = {name for _, program in self.integer_outputs for name in program.scope}
+        domains = {key: tuple(values) for key, values in self.input_domains.items()}
+        if (computed - integers or len(computed) != len(self.integer_outputs) or domains.keys() - scope
+                or any(not values or any(type(value) is not int for value in values) for values in domains.values())):
+            raise ValueError("computed effects require declared integer outputs and typed input domains")
+        object.__setattr__(self, "input_domains", MappingProxyType(domains))
         if (any(not isinstance(key, str) or not key for key in (*outputs, *self.unchanged, *self.absent))
                 or len(outputs) != len(self.signature.effects)
                 or outputs & (self.unchanged | self.absent) or self.unchanged & self.absent):
@@ -195,8 +267,17 @@ class EffectForecast:
             elif not holds:
                 contradicted.add(key)
 
+        domains = dict(self.input_domains)
+        for key, values in domains.items():
+            if key in before and (type(before[key]) is not int or before[key] not in values):
+                record(key, None)
         for requirement in self.signature.preconditions:
-            record(requirement.key, _observed_constraint(requirement, before))
+            values = domains.get(requirement.key)
+            if values is None:
+                record(requirement.key, _observed_constraint(requirement, before))
+            else:
+                states = {_observed_constraint(requirement, {requirement.key: value}) for value in values}
+                record(requirement.key, next(iter(states)) if len(states) == 1 else None)
         if unobserved or contradicted:
             return EffectAssessment(frozenset(unobserved), frozenset(contradicted))
 
@@ -204,6 +285,16 @@ class EffectForecast:
         # Applying a computed output removes any old value for that key.
         preserved = {key: before[key] for key in self.unchanged if key in before}
         after = self.signature.apply(preserved | dict.fromkeys(self.absent))
+        for key, program in self.integer_outputs:
+            if key not in request.keys:
+                continue
+            inputs = {name: domains.get(name, (before[name],) if type(before.get(name)) is int else ())
+                      for name in program.scope}
+            if all(inputs.values()):
+                prediction = classify_floor_program(program, inputs)
+                counts = prediction.counts
+                if prediction.complete and len(counts) == 1:
+                    after[key] = counts[0][0]
         for requirement in request.required:
             record(requirement.key, _observed_constraint(requirement, after))
         for prohibition in request.prohibited:

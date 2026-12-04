@@ -322,12 +322,13 @@ def how_long(code: Code) -> int:
 class _Meter:
     """Counts steps, so a term that will not stop is refused rather than run."""
 
-    __slots__ = ("limit", "used", "integer_bits")
+    __slots__ = ("limit", "used", "integer_bits", "algebra")
 
     def __init__(self, limit: int, *, integer_bits: int | None = None) -> None:
         self.limit = int(limit)
         self.used = 0
         self.integer_bits = integer_bits
+        self.algebra: Any = None
 
     def check_value(self, value: Any) -> Any:
         if isinstance(value, int) and self.integer_bits is not None and value.bit_length() > self.integer_bits:
@@ -361,12 +362,15 @@ class _FloorRead:
     code: Code
     scope: tuple[Any, ...]
     frames: tuple[tuple[Any, ...], ...]
-    supplied: tuple[tuple[int, int], ...]
+    supplied: tuple[tuple[int, Any], ...]
 
     def with_value(self, value: int, meter: _Meter) -> Any:
-        meter.step(len(self.frames) + len(self.supplied))
+        return self.with_values({self.index: value}, meter)
+
+    def with_values(self, values: dict[int, Any], meter: _Meter) -> Any:
+        meter.step(len(self.frames) + len(self.supplied) + len(values) - 1)
         supplied = dict(self.supplied)
-        supplied[self.index] = value
+        supplied.update(values)
         return _run(self.code, self.scope, list(self.frames), meter, supplied)
 
 
@@ -394,7 +398,7 @@ def _run(
     scope: tuple[Any, ...],
     stack: list[tuple[Any, ...]],
     counter: _Meter,
-    supplied: dict[int, int] | None = None,
+    supplied: dict[int, Any] | None = None,
 ) -> Any:
     value: Any = None
     returning = False
@@ -462,7 +466,9 @@ def _run(
                 raise Stuck(f"asked {work!r} to be a function")
             here, scope, returning = work.body, (value, *work.env), False
         elif kind == "branch":
-            taken = frame[1] if _an_integer(value, "a branch") else frame[2]
+            decision = (counter.algebra.truth(value) if counter.algebra is not None
+                        else _an_integer(value, "a branch"))
+            taken = frame[1] if decision else frame[2]
             here, scope, returning = taken, frame[3], False
         elif kind == "left":
             stack.append(("right", value))
@@ -479,10 +485,11 @@ def _run(
             stack.append(("arith2", frame[1], value))
             here, scope, returning = frame[2], frame[3], False
         elif kind == "arith2":
-            work = ARITHMETIC[frame[1]]
-            value = counter.check_value(work(
-                _an_integer(frame[2], frame[1]), _an_integer(value, frame[1])
-            ))
+            head, left = frame[1], frame[2]
+            if counter.algebra is not None:
+                value = counter.check_value(counter.algebra.compute(head, left, value))
+            else:
+                value = counter.check_value(ARITHMETIC[head](_an_integer(left, head), _an_integer(value, head)))
         else:  # pragma: no cover - the frame kinds are exhaustive
             raise Stuck(f"a frame nothing knows: {kind!r}")
 

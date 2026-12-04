@@ -919,3 +919,70 @@ def test_a_notification_sound_needs_an_installed_referent(monkeypatch) -> None:
     assert inputs._could_be(inputs.Held("an alert saying lunch", "words", "sound", "request"), field) == (
         False, None,
     )
+
+
+def test_the_binder_can_compile_an_observed_written_expression_without_a_program():
+    class Sampling(BaseModel):
+        sample_count: int
+
+    prefix = "Set the sample count to "
+    said = prefix + "(15 - 4) * 2"
+    custody = inputs.ArgumentComputations("request:4", ("owner", "session"), 4,
+                                          arithmetic_spans=((len(prefix), len(said)),))
+    result = what_each_input_is(Sampling, held_in(said), said=said, computations=custody,
+                                near=lambda _part, fields: dict.fromkeys(fields, 6.0))
+    assert result.ready and result.given == {"sample_count": 22}
+    assert result.came_from["sample_count"].computation.character_span == (len(prefix), len(said))
+
+
+def test_computed_readings_converge_by_value_with_independent_receipts():
+    import hashlib
+
+    from core.learning.semantic_program_ir import SemanticIRInstruction, SemanticProgramIR, TokenSpan
+
+    class Sampling(BaseModel):
+        sample_count: int
+
+    prefix, expression = "Set the sample count to ", "15 - 4"
+    said = prefix + expression
+    span = (len(prefix), len(said))
+    arguments = (TokenSpan(0, 1), TokenSpan(2, 3))
+
+    def interpretation(operation):
+        ir = SemanticProgramIR(
+            source_token_ids=(0, 1, 2), source_text_sha256=hashlib.sha256(expression.encode()).hexdigest(),
+            input_spans=arguments,
+            instructions=(SemanticIRInstruction(operation, (0, 1), TokenSpan(1, 2), arguments, ()),),
+            report_value=2, model_basis_receipt_sha256="1" * 64, transducer_receipt_sha256="2" * 64,
+        )
+        return inputs.ArgumentExpression(span, (0, 1, 2), ((0, 2), (3, 4), (5, 6)), ir)
+
+    def bind(operation):
+        custody = inputs.ArgumentComputations("request:4", ("owner", "session"), 4,
+                                              (interpretation(operation),), (span,))
+        return what_each_input_is(Sampling, held_in(said), said=said, computations=custody,
+                                  near=lambda _part, fields: dict.fromkeys(fields, 6.0))
+
+    agreed = bind("sub")
+    assert agreed.ready and agreed.given == {"sample_count": 11}
+    assert len(agreed.came_from["sample_count"].computation.interpretation_receipts) == 2
+    conflict = bind("add")
+    assert not conflict.ready and not conflict.given
+    assert conflict.open == {"sample_count": "the grounded interpretations compute different argument values"}
+
+
+def test_current_argument_can_be_an_invariant_of_unsupplied_integer_inputs():
+    class Sampling(BaseModel):
+        sample_count: int
+
+    prefix = "Set the sample count to "
+
+    def bind(expression):
+        said = prefix + expression
+        custody = inputs.ArgumentComputations("request:4", ("owner", "session"), 4,
+                                              arithmetic_spans=((len(prefix), len(said)),))
+        return what_each_input_is(Sampling, held_in(said), said=said, computations=custody,
+                                  near=lambda _part, fields: dict.fromkeys(fields, 6.0))
+
+    assert bind("(baseline + adjustment) - baseline - adjustment + 4").given == {"sample_count": 4}
+    assert not bind("baseline + adjustment").ready
