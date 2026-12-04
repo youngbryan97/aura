@@ -1,0 +1,81 @@
+from functools import reduce
+
+import pytest
+
+from core.cognition.factored_floor_game import FloorDecision, solve_factored_floor_game
+from core.cognition.floor_classes import OpenFloorProgram
+from core.cognition.the_floor_she_stands_on import IF, MINUS, N, PLUS, SAME, V, run
+
+
+def test_additive_rounds_are_discovered_from_the_payoff_term():
+    scope = tuple(name for index in range(75) for name in (f"offer{index}", f"response{index}"))
+    decisions = [
+        FloorDecision(name, "max" if index % 2 == 0 else "min", (0, 1)) for index, name in enumerate(scope)
+    ]
+    rewards = []
+    for offer, response in zip(scope[::2], scope[1::2], strict=True):
+        rewards.append(IF(SAME(V(offer), N(1)), MINUS(N(3), V(response)), V(response)))
+    payoff = OpenFloorProgram.from_expression(reduce(PLUS, rewards), scope)
+    solved = solve_factored_floor_game(decisions, payoff, max_table_entries=500, fuel=10_000)
+    assert solved.unresolved is None and solved.value == 150
+    assert solved.possible_sequences == 4**75
+    assert solved.payoff_evaluations == 300
+    assert solved.reduction_rows == 450
+    assert solved.largest_separator == 1
+    assert solved.peak_table_entries <= 500
+    play = {}
+    for rule in solved.policy:
+        assert set(rule.observes) <= play.keys()
+        play[rule.variable] = rule.action(play)
+    assert run(payoff.code, tuple(play[name] for name in reversed(scope))) == solved.value
+
+
+def test_coupled_decisions_preserve_adversarial_order():
+    first = FloorDecision("first", "max", range(2))
+    second = FloorDecision("second", "min", range(2))
+    payoff = OpenFloorProgram.from_expression(SAME(V("first"), V("second")), ("first", "second"))
+    ordinary = solve_factored_floor_game((first, second), payoff)
+    reversed_order = solve_factored_floor_game((second, first), payoff)
+    assert ordinary.value == 0
+    assert reversed_order.value == 1
+    assert ordinary.policy[1].action({"first": 0}) == 1
+    assert ordinary.policy[1].action({"first": 1}) == 0
+    assert ordinary.next_action((0,)) == ("second", 1)
+    assert ordinary.next_action((1,)) == ("second", 0)
+    assert ordinary.next_action((1, 0)) is None
+    with pytest.raises(ValueError, match="outside the decision domain"):
+        ordinary.next_action((2,))
+    assert reversed_order.policy[1].action({"second": 0}) == 0
+    assert reversed_order.policy[1].action({"second": 1}) == 1
+
+
+def test_overlapping_factors_match_exhaustive_minimax():
+    scope = ("allocation", "demand", "response")
+    decisions = (
+        FloorDecision(scope[0], "max", range(3)),
+        FloorDecision(scope[1], "min", range(3)),
+        FloorDecision(scope[2], "max", range(3)),
+    )
+    payoff = OpenFloorProgram.from_expression(
+        PLUS(SAME(V(scope[0]), V(scope[2])), SAME(V(scope[1]), V(scope[2]))), scope,
+    )
+    exact = max(min(max(run(payoff.code, (response, demand, allocation)) for response in range(3))
+                    for demand in range(3)) for allocation in range(3))
+    result = solve_factored_floor_game(decisions, payoff)
+    assert result.value == exact
+    assert result.payoff_evaluations == 18 and result.largest_separator == 2
+
+
+def test_an_oversized_factor_can_be_proved_constant_or_stay_unresolved():
+    names = ("supply", "use")
+    decisions = (FloorDecision(names[0], "max", range(10**30)), FloorDecision(names[1], "min", range(10**25)))
+    constant = OpenFloorProgram.from_expression(MINUS(V("supply"), V("supply")), names)
+    solved = solve_factored_floor_game(decisions, constant, max_table_entries=2, fuel=100)
+    assert solved.value == 0 and solved.possible_sequences == 10**55
+    assert solved.abstract_factors == 1 and solved.payoff_evaluations == 0
+    assert solved.peak_table_entries == 2
+
+    coupled = OpenFloorProgram.from_expression(SAME(V("supply"), V("use")), names)
+    limited = solve_factored_floor_game(decisions, coupled, max_table_entries=2, fuel=100)
+    assert limited.value is None and limited.policy == ()
+    assert "exceeds its entry budget" in limited.unresolved

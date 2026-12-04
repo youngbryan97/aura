@@ -1,0 +1,245 @@
+"""Exact variable elimination for additive integer payoffs on the Floor."""
+from __future__ import annotations
+
+import itertools
+import math
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Literal
+
+from core.cognition.floor_classes import (
+    IntegerChoices,
+    OpenFloorProgram,
+    _choices_size,
+    classify_floor_program,
+    integer_choices,
+)
+from core.cognition.the_floor_she_stands_on import ENOUGH_STEPS, Code, FloorResourceLimit, OutOfFuel, Stuck, _Meter, run
+
+
+@dataclass(frozen=True, slots=True)
+class FloorDecision:
+    name: str
+    objective: Literal["max", "min"]
+    choices: Iterable[int]
+
+    def __post_init__(self) -> None:
+        if type(self.name) is not str or not self.name or self.objective not in ("max", "min"):
+            raise ValueError("a decision requires a name and a min or max objective")
+        object.__setattr__(self, "choices", integer_choices(self.choices))
+
+
+@dataclass(frozen=True, slots=True)
+class FloorDecisionRule:
+    variable: str
+    observes: tuple[str, ...]
+    choices: Mapping[tuple[int, ...], int]
+
+    def action(self, observed: Mapping[str, int]) -> int:
+        state = tuple(observed[name] for name in self.observes)
+        if any(type(value) is not int for value in state):
+            raise ValueError("a policy requires observed integer choices")
+        return self.choices[state]
+
+
+@dataclass(frozen=True, slots=True)
+class FloorGameResult:
+    value: int | None
+    policy: tuple[FloorDecisionRule, ...]
+    possible_sequences: int
+    payoff_evaluations: int
+    abstract_factors: int
+    reduction_rows: int
+    work: int
+    peak_table_entries: int
+    largest_separator: int
+    unresolved: str | None
+    decisions: tuple[FloorDecision, ...]
+    payoff: OpenFloorProgram
+
+    def next_action(self, observed_prefix: Sequence[int]) -> tuple[str, int] | None:
+        """Apply the proved policy after a sequence of actual legal choices."""
+        if len(observed_prefix) > len(self.decisions):
+            raise ValueError("the observed history extends past the game")
+        observed = {}
+        for index, value in enumerate(observed_prefix):
+            decision = self.decisions[index]
+            if type(value) is not int or value not in decision.choices:
+                raise ValueError(f"the observation is outside the decision domain for {decision.name}")
+            observed[decision.name] = value
+        if self.unresolved is not None or len(observed_prefix) == len(self.decisions):
+            return None
+        rule = self.policy[len(observed_prefix)]
+        return rule.variable, rule.action(observed)
+
+
+@dataclass(slots=True)
+class _Factor:
+    positions: tuple[int, ...]
+    values: dict[tuple[int, ...], int]
+
+
+def _ordered(choices: IntegerChoices) -> Iterable[int]:
+    return choices if isinstance(choices, range) else sorted(choices)
+
+
+def _additive_terms(code: Code, meter: _Meter) -> Iterable[Code]:
+    pending = [code]
+    while pending:
+        meter.step()
+        term = pending.pop()
+        if term.head == "plus" and len(term.parts) == 2:
+            pending.extend(reversed(term.parts))
+        else:
+            yield term
+
+
+def _dependencies(code: Code, scope: tuple[str, ...], meter: _Meter) -> frozenset[str]:
+    """Find free reads in a term without renumbering it or inspecting quoted data."""
+    needed: set[str] = set()
+    pending = [(code, 0)]
+    while pending:
+        meter.step()
+        term, depth = pending.pop()
+        if term.head == "the one it was given":
+            lexical_index = int(term.value or 0)
+            if lexical_index < 0 or lexical_index >= depth + len(scope):
+                raise Stuck("the payoff reads outside its scope")
+            if lexical_index >= depth:
+                needed.add(scope[depth - lexical_index - 1])
+        elif term.head != "as it is written":
+            deeper = depth + (term.head == "given a thing")
+            pending.extend((child, deeper) for child in term.parts)
+    return frozenset(needed)
+
+
+def solve_factored_floor_game(
+    decisions: Sequence[FloorDecision],
+    payoff: OpenFloorProgram,
+    *,
+    fuel: int = ENOUGH_STEPS,
+    max_table_entries: int = 100_000,
+    integer_bits: int = 4096,
+) -> FloorGameResult:
+    """Solve ordered perfect-information choices with fixed integer domains.
+
+    The terminal payoff is a mathematical integer sum. Compilation reads its
+    additive structure and free inputs. Elimination proceeds in reverse decision
+    order, so max and min never commute across a shared dependency. The returned
+    policies only read variables already chosen. Budgets apply to this evaluation
+    and do not predict the cost of running the original expression in each state.
+    """
+    if any(type(value) is not int or value < 1 for value in (fuel, max_table_entries, integer_bits)):
+        raise ValueError("factored game budgets must be positive integers")
+    decisions = tuple(decisions)
+    names = tuple(decision.name for decision in decisions)
+    position_by_name = {name: index for index, name in enumerate(names)}
+    if len(names) != len(position_by_name) or set(payoff.scope) != position_by_name.keys():
+        raise ValueError("the declared decisions must cover the payoff scope exactly")
+    domains = tuple(integer_choices(decision.choices) for decision in decisions)
+    sizes = tuple(_choices_size(domain) for domain in domains)
+    leaves = math.prod(sizes)
+    meter = _Meter(fuel, integer_bits=integer_bits)
+    buckets: list[list[_Factor]] = [[] for _ in decisions]
+    rules: list[FloorDecisionRule] = []
+    payoff_evaluations = abstract_factors = reduction_rows = 0
+    table_entries = peak_table_entries = largest_separator = total = 0
+
+    def reserve(entries: int) -> None:
+        nonlocal table_entries, peak_table_entries
+        if table_entries + entries > max_table_entries:
+            raise FloorResourceLimit("the factor and policy tables exceed their entry budget")
+        table_entries += entries
+        peak_table_entries = max(peak_table_entries, table_entries)
+
+    def store(factor: _Factor) -> None:
+        nonlocal total, table_entries
+        first = next(iter(factor.values.values()))
+        if all(value == first for value in factor.values.values()):
+            total = meter.check_value(total + first)
+            table_entries -= len(factor.values)
+        else:
+            buckets[factor.positions[-1]].append(factor)
+
+    def rows(positions: tuple[int, ...]) -> Iterable[tuple[int, ...]]:
+        return itertools.product(*(_ordered(domains[position]) for position in positions))
+
+    phase = "compiling the payoff"
+    try:
+        for term in _additive_terms(payoff.code, meter):
+            needed = _dependencies(term, payoff.scope, meter)
+            positions = tuple(index for index, name in enumerate(names) if name in needed)
+            count = math.prod(sizes[position] for position in positions)
+            if table_entries + count > max_table_entries:
+                partition = classify_floor_program(
+                    OpenFloorProgram(term, payoff.scope),
+                    {name: domains[position_by_name[name]] if name in needed else (0,) for name in payoff.scope},
+                    fuel=max(1, meter.limit - meter.used), max_cells=1, integer_bits=integer_bits,
+                )
+                meter.step(partition.steps)
+                if not partition.complete or len(partition.counts) != 1:
+                    raise FloorResourceLimit("the payoff factor has no proved constant and exceeds its entry budget")
+                total = meter.check_value(total + partition.counts[0][0])
+                abstract_factors += 1
+                continue
+            reserve(count)
+            table = {}
+            input_names = tuple(names[index] for index in positions)
+            for row in rows(positions):
+                meter.step()
+                assignment = dict(zip(input_names, row, strict=True))
+                outcome = run(term, tuple(assignment.get(name, 0) for name in reversed(payoff.scope)), meter=meter)
+                payoff_evaluations += 1
+                if type(outcome) is not int:
+                    raise Stuck("the payoff factor does not have an integer value")
+                table[row] = outcome
+            store(_Factor(positions, table))
+            del table
+
+        for index, decision in reversed(tuple(enumerate(decisions))):
+            phase = f"eliminating {decision.name}"
+            meter.step()
+            bucket = buckets[index]
+            if not bucket:
+                reserve(1)
+                default = next(iter(_ordered(domains[index])))
+                rules.append(FloorDecisionRule(decision.name, (), MappingProxyType({(): default})))
+                continue
+            earlier = tuple(sorted({position for factor in bucket for position in factor.positions if position != index}))
+            largest_separator = max(largest_separator, len(earlier))
+            count = math.prod(sizes[position] for position in earlier)
+            reserve(2 * count)
+            values = {}
+            picked = {}
+            choose = max if decision.objective == "max" else min
+            for row in rows(earlier):
+                assignment = dict(zip(earlier, row, strict=True))
+                options = _ordered(domains[index])
+
+                def scored() -> Iterable[tuple[int, int]]:
+                    nonlocal reduction_rows
+                    for action in options:
+                        meter.step(len(bucket))
+                        assignment[index] = action
+                        amount = sum(factor.values[tuple(assignment[p] for p in factor.positions)] for factor in bucket)
+                        reduction_rows += 1
+                        yield meter.check_value(amount), action
+
+                values[row], picked[row] = choose(scored(), key=lambda pair: pair[0])
+            table_entries -= sum(len(factor.values) for factor in bucket)
+            bucket.clear()
+            store(_Factor(earlier, values))
+            observes = tuple(names[position] for position in earlier)
+            first = next(iter(picked.values()))
+            if all(value == first for value in picked.values()):
+                table_entries -= len(picked) - 1
+                observes, picked = (), {(): first}
+            rules.append(FloorDecisionRule(decision.name, observes, MappingProxyType(picked)))
+            del values, picked
+
+    except (FloorResourceLimit, OutOfFuel, Stuck) as exc:
+        return FloorGameResult(None, (), leaves, payoff_evaluations, abstract_factors, reduction_rows, meter.used,
+                               peak_table_entries, largest_separator, f"{phase}: {exc}", decisions, payoff)
+    return FloorGameResult(total, tuple(reversed(rules)), leaves, payoff_evaluations, abstract_factors, reduction_rows, meter.used,
+                           peak_table_entries, largest_separator, None, decisions, payoff)
