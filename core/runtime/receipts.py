@@ -594,6 +594,10 @@ class ReceiptStore:
             self._index.pop(receipt.receipt_id, None)
 
     def emit(self, receipt: AnyReceipt) -> AnyReceipt:
+        return self.emit_with_status(receipt)[0]
+
+    def emit_with_status(self, receipt: AnyReceipt) -> tuple[AnyReceipt, bool]:
+        """Persist an immutable receipt and tell the caller whether this call added it."""
         if self._closed:
             raise RuntimeError("receipt store is closed")
         if not getattr(receipt, "receipt_id", None):
@@ -606,7 +610,7 @@ class ReceiptStore:
                     raise ValueError(
                         f"receipt id is immutable and already exists: {receipt.receipt_id}"
                     )
-                return self._receipt_snapshot(existing)
+                return self._receipt_snapshot(existing), False
             if receipt.kind in _HIGH_VOLUME_RECEIPT_KINDS and self._ledger_available:
                 try:
                     self._ledger_put_locked(body)
@@ -676,7 +680,7 @@ class ReceiptStore:
                     )
                 except (ImportError, RuntimeError, AttributeError, TypeError, ValueError) as record_exc:
                     logger.debug("Receipt chain append degradation record failed: %s", record_exc)
-        return receipt
+        return receipt, True
 
     def get(self, receipt_id: str) -> AnyReceipt | None:
         with self._lock:

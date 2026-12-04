@@ -293,7 +293,9 @@ async def test_failed_turn_poll_reuses_immutable_answer_receipt(tmp_path, monkey
     store = get_receipt_store(tmp_path / "receipts")
     monkeypatch.setattr("core.runtime.receipts.get_receipt_store", lambda: store)
     monkeypatch.setattr(_chat_delivery, "_authenticated_chat_principal", lambda request: "bryan")
-    monkeypatch.setattr(_chat_delivery, "optional_service", lambda name: None)
+    observed = []
+    estimator = SimpleNamespace(record_response=lambda *args: observed.append(args))
+    monkeypatch.setattr(_chat_delivery, "optional_service", lambda name: estimator)
     degradations = []
     monkeypatch.setattr(_chat_delivery, "record_degradation", lambda *args, **kwargs: degradations.append(args))
     record = SimpleNamespace(turn_id="failed-turn", terminal_at=12345.0, http_status=503)
@@ -311,7 +313,35 @@ async def test_failed_turn_poll_reuses_immutable_answer_receipt(tmp_path, monkey
         receipt = store.get("output-chat-http-failed-turn")
         assert receipt.metadata["status_code"] == 503
         assert receipt.created_at == 12345.0
+        assert observed == [("bryan", "The operation failed.", receipt.receipt_id)]
         assert not degradations
+    finally:
+        reset_receipt_store()
+
+
+@pytest.mark.asyncio
+async def test_multiple_unbound_deliveries_receive_distinct_receipts(tmp_path, monkeypatch):
+    reset_receipt_store()
+    store = get_receipt_store(tmp_path / "receipts")
+    monkeypatch.setattr("core.runtime.receipts.get_receipt_store", lambda: store)
+    observed = []
+    estimator = SimpleNamespace(record_response=lambda *args: observed.append(args))
+    monkeypatch.setattr(_chat_delivery, "optional_service", lambda name: estimator)
+
+    try:
+        for principal, session in (("bryan", "session-1"), ("alice", "session-2"), ("bryan", "session-1")):
+            await _chat_delivery._record_http_chat_delivery(
+                "A reply.", principal=principal, session_key=session, status_code=200,
+                status="ok", turn_id="", terminal_at=12345.0,
+            )
+        assert [person for person, _, _ in observed] == ["bryan", "alice", "bryan"]
+        ids = {identifier for _, _, identifier in observed}
+        assert len(ids) == 3
+        for person, _, identifier in observed:
+            receipt = store.get(identifier)
+            assert receipt.metadata["turn_id"] == ""
+            expected = hashlib.sha256(person.encode()).hexdigest()
+            assert receipt.metadata["recipient_principal_digest"] == expected
     finally:
         reset_receipt_store()
 

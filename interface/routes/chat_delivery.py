@@ -685,9 +685,9 @@ async def _record_http_chat_delivery(
         from core.runtime.receipts import OutputReceipt, get_receipt_store
 
         principal_digest = digest_principal_binding(principal)
-        receipt = get_receipt_store().emit(
+        receipt, created = get_receipt_store().emit_with_status(
             OutputReceipt(
-                receipt_id=f"output-chat-http-{turn_id}",
+                receipt_id=f"output-chat-http-{turn_id}" if turn_id else "",
                 cause="chat_http_response",
                 created_at=terminal_at,
                 origin="api",
@@ -706,6 +706,8 @@ async def _record_http_chat_delivery(
                 },
             )
         )
+        if not created:
+            return
         estimator = optional_service("other_agent_model")
         if estimator is not None and hasattr(estimator, "record_response"):
             estimator.record_response(
