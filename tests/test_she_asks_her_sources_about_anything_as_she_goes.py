@@ -300,12 +300,14 @@ def test_unavailable_browser_and_corpus_are_retried_through_their_adapters(tmp_p
     address = "https://example.org/biology"
     resolved = "https://example.org/plants"
     mirror = "https://example.com/mirror"
+    canonical = "https://example.net/original-publication"
 
     def get(method, url, **kwargs):
         assert method == "GET" and kwargs["public_network_only"] and kwargs["read_only"]
         fetched.append(url)
         return {"ok": page_status == 200, "status_code": page_status, "url": resolved if url == address else url,
-                "content": f"<html><body><p>{material}</p></body></html>".encode()}
+                "content": (f'<html><head><link rel="canonical" href="{canonical}#part"></head>'
+                            f"<body><p>{material}</p></body></html>").encode()}
 
     pipeline_class = ResearchSearchPipeline
     monkeypatch.setattr("core.search.research_pipeline.ResearchSearchPipeline",
@@ -332,6 +334,8 @@ def test_unavailable_browser_and_corpus_are_retried_through_their_adapters(tmp_p
     web, library = asyncio.run(asked(question, sources=(WEB, LIBRARY)))
     assert (web.source, library.source) == (WEB, LIBRARY)
     assert web.address == resolved
+    assert web.canonical_url == canonical
+    assert web.related_urls == (mirror,)
     assert "Plants capture energy" in web.words and "search page only" not in web.words
     assert web.material_digest == source_text_digest(material)
     assert library.address.startswith("library:document/")

@@ -224,6 +224,11 @@ class Attestation:
     read_at: str = field(default_factory=lambda: time.strftime("%Y-%m-%d"))
     source_digest: str = ""
     claim_identity: str = ""
+    canonical_url: str = ""
+    related_urls: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "related_urls", tuple(self.related_urls))
 
     @property
     def tier(self) -> str:
@@ -304,11 +309,11 @@ def _keep_once(fact: Fact, reading: Attestation) -> None:
     fact.attestations.append(reading)
 
 
-def _independent_pair(ranked: list[tuple[int, Attestation]]) -> tuple[Attestation, ...]:
+def _independent_pair(ranked: list[tuple[int, Attestation]], origins: dict[Attestation, str]) -> tuple[Attestation, ...]:
     """Find the strongest actual pair, with distinct publishers and material."""
     distinct = {}
     for tier, reading in ranked:
-        owner, material = reading.publisher, reading.source_digest
+        owner, material = reading.publisher, origins.get(reading)
         if owner and material:
             distinct.setdefault((owner, material), (tier, reading))
     owners = Counter(owner for owner, _ in distinct)
@@ -324,25 +329,63 @@ def _independent_pair(ranked: list[tuple[int, Attestation]]) -> tuple[Attestatio
 
 def _independent_disagreement(
     supporting: list[tuple[int, Attestation]], opposing: list[tuple[int, Attestation]],
+    origins: dict[Attestation, str],
 ) -> tuple[Attestation, Attestation] | None:
     # The same material read both ways is an unresolved reading, even when mirrored.
-    ambiguous = {row.source_digest for _, row in supporting} & {
-        row.source_digest for _, row in opposing}
+    ambiguous = {origins.get(row) for _, row in supporting} & {origins.get(row) for _, row in opposing}
     for rank in dict.fromkeys(rank for rank, _ in opposing):
         publishers = {}
         for standing, row in opposing:
-            if standing == rank and row.publisher and row.source_digest and row.source_digest not in ambiguous:
+            material = origins.get(row)
+            if standing == rank and row.publisher and material and material not in ambiguous:
                 publishers.setdefault(row.publisher, row)
         if not publishers:
             continue
         for standing, source in supporting:
-            owner, material = source.publisher, source.source_digest
+            owner, material = source.publisher, origins.get(source)
             if standing > rank or not owner or not material or material in ambiguous:
                 continue
             if len(publishers) > int(owner in publishers):
                 other = next(row for who, row in publishers.items() if who != owner)
                 return source, other
     return None
+
+
+def _web_identity(url: str) -> str:
+    try:
+        parts = urlparse(url)
+        if parts.scheme in {"http", "https"} and parts.hostname and not (parts.username or parts.password):
+            return parts._replace(netloc=parts.netloc.lower(), path=parts.path or "/", fragment="").geturl()
+    except ValueError:
+        return ""
+    return ""
+
+
+def _material_origins(attestations: list[Attestation]) -> dict[Attestation, str]:
+    """Connect observed copies, including transitive publisher-declared links.
+
+    A declared link can remove independence. It grants no standing and does
+    not supply a digest for material that was never read.
+    """
+    roots: dict[str, str] = {}
+
+    def root(key: str) -> str:
+        roots.setdefault(key, key)
+        while roots[key] != key:
+            roots[key] = roots[roots[key]]
+            key = roots[key]
+        return key
+
+    materials = {}
+    for reading in attestations:
+        if not reading.source_digest:
+            continue
+        material = "digest:" + reading.source_digest
+        materials[reading] = material
+        for candidate in (reading.url, reading.canonical_url, *reading.related_urls):
+            if address := _web_identity(candidate):
+                roots[root(address)] = root(material)
+    return {reading: root(material) for reading, material in materials.items()}
 
 
 def _assess(attestations: list[Attestation]) -> Assessment:
@@ -358,27 +401,28 @@ def _assess(attestations: list[Attestation]) -> Assessment:
     for side in sides.values():
         side.sort(key=lambda item: item[0], reverse=True)
     for_it, against = sides[SUPPORTED], sides[CONTRADICTED]
+    observed = for_it + against
+    origins = _material_origins(attestations)
     best_for = for_it[0][0] if for_it else 0
     best_against = against[0][0] if against else 0
     strong = _STANDING["reference"]
     if for_it and against and best_against >= best_for:
-        if pair := _independent_disagreement(for_it, against):
+        if pair := _independent_disagreement(for_it, against, origins):
             return Assessment(DISPUTED, pair)
         return Assessment(UNSETTLED)
-    if best_for >= strong and (pair := _independent_pair(for_it)):
+    if best_for >= strong and (pair := _independent_pair(for_it, origins)):
         return Assessment(VERIFIED, pair)
-    if not for_it and best_against >= strong and (pair := _independent_pair(against)):
+    if not for_it and best_against >= strong and (pair := _independent_pair(against, origins)):
         return Assessment(REFUTED, pair)
-    observed = for_it + against
-    if observed and _source_count(observed) == 1:
+    if observed and _source_count(observed, origins) == 1:
         return Assessment(SINGLE_SOURCE, (observed[0][1],))
     return Assessment(UNSETTLED)
 
 
-def _source_count(readings: list[tuple[int, Attestation]]) -> int:
+def _source_count(readings: list[tuple[int, Attestation]], origins: dict[Attestation, str]) -> int:
     publishers = {reading.publisher for _, reading in readings}
-    digests = {reading.source_digest for _, reading in readings if reading.source_digest}
-    if len(publishers) == 1 or (len(digests) == 1 and all(reading.source_digest for _, reading in readings)):
+    materials = {origins.get(reading) for _, reading in readings}
+    if len(publishers) == 1 or (len(materials) == 1 and None not in materials):
         return 1
     return len(publishers)
 
@@ -439,12 +483,13 @@ class VerifiedFacts:
 
         atomic_write_text_behind(self.path, text)
 
-    def attest(self, claim: str, url: str, verdict: str, quote: str = "", *, source_digest: str = "") -> Fact | None:
+    def attest(self, claim: str, url: str, verdict: str, quote: str = "", *, source_digest: str = "",
+               canonical_url: str = "") -> Fact | None:
         """Keep what a source said of a checkable claim; a program's own reading is attested with it where it can."""
         if verdict not in (SUPPORTED, CONTRADICTED) or urlparse(url).scheme not in ("http", "https") or not checkable(claim):
             return None
         source = Attestation(url=url, verdict=verdict, quote=" ".join(str(quote).split())[:300],
-                             source_digest=source_digest)
+                             source_digest=source_digest, canonical_url=canonical_url)
         reading = _arithmetic_attestation(claim)
         return self._record(claim, (source, reading) if reading is not None else (source,))
 

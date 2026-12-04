@@ -25,7 +25,7 @@ import logging
 import math
 import time
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlsplit
 
@@ -65,6 +65,11 @@ class Told:
     at: float
     address: str = ""
     material_digest: str = ""
+    canonical_url: str = ""
+    related_urls: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "related_urls", tuple(self.related_urls))
 
 
 @dataclass(frozen=True)
@@ -254,7 +259,8 @@ async def consulted(question: str, *, knowing: str = "", told: Sequence[Told] = 
             continue
         if requires_current and read_at != today:
             continue
-        reading = Attestation(source.address, SUPPORTED, source.words, read_at, digest)
+        reading = Attestation(source.address, SUPPORTED, source.words, read_at, digest,
+                              canonical_url=source.canonical_url, related_urls=source.related_urls)
         if not counts(reading.tier):
             continue
         relation = await asyncio.to_thread(reading_of, source.words, answer)
@@ -287,15 +293,25 @@ async def _the_web(question: str, about: str) -> list[Told]:
     found = await search_in_her_browser([question], at_most=OF_EACH, principal="research_pipeline")
     pages = await pages_from_browser_results((found.get(question) or [])[:OF_EACH])
     told: list[Told] = []
-    seen: set[str] = set()
+    seen: dict[str, int] = {}
     for page in pages:
         digest = source_text_digest(page.text)
-        if not digest or digest in seen:
+        if not digest:
             continue
-        seen.add(digest)
         address = page.resolved_url or page.url
+        canonical = getattr(page, "canonical_url", "")
+        if digest in seen:
+            index = seen[digest]
+            original = told[index]
+            roots = tuple(dict.fromkeys(
+                value for value in (*original.related_urls, address, canonical)
+                if value and value not in (original.address, original.canonical_url)
+            ))
+            told[index] = replace(original, related_urls=roots)
+            continue
+        seen[digest] = len(told)
         told.append(Told(question, WEB, f"{_short(page.title, 90)} <{address}>", _short(page.text),
-                         page.fetched_at, address=address, material_digest=digest))
+                         page.fetched_at, address=address, material_digest=digest, canonical_url=canonical))
     if not told:
         raise LookupError("no result page could be read from the browser search")
     return told

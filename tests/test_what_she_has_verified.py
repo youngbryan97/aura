@@ -414,3 +414,18 @@ def test_the_boundary_is_measured_from_the_declared_pairs():
     claim = [w._BEARS_ON[0][1]]
     assert w._bearing_by_meaning("towards the claim", claim, features)[0][0] is True  # above every request not about it
     assert w._bearing_by_meaning("away from it", claim, features)[0][0] is False
+
+
+def test_canonical_origin_joins_reformatted_copies_and_their_transitive_mirrors():
+    from core.epistemics.what_she_has_verified import SINGLE_SOURCE, SUPPORTED, VERIFIED, Attestation, Fact
+
+    claim = "The Shuttle launched in 1981."
+    a = Attestation("https://earth.nasa.gov/report", SUPPORTED, source_digest="first",
+                    related_urls=("https://example.org/copy",))
+    b = Attestation("https://archive.noaa.gov/article", SUPPORTED, source_digest="reformatted",
+                    canonical_url="https://example.org/copy#section")
+    c = Attestation("https://en.wikipedia.org/wiki/Shuttle", SUPPORTED, source_digest="another format",
+                    canonical_url="https://archive.noaa.gov/article")
+    assert Fact(claim, [a, b, c]).status == SINGLE_SOURCE
+    separate = Attestation(c.url, SUPPORTED, source_digest="independent evidence")
+    assert Fact(claim, [a, b, separate]).status == VERIFIED
