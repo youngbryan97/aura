@@ -69,7 +69,7 @@ def test_generated_content_resolves_from_a_synthesis_step():
         {"success": True, "result": {"text": "Orcas are cultural.", "sources": []}},
     )
     node = TaskNode(
-        task_id="t2", action="create_pdf",
+        task_id="t2", action="create_pdf", preconditions=["t1"],
         params={"path": "/tmp/x.pdf", "title": "T", "body": "{{generated_content}}"},
     )
 
@@ -87,7 +87,7 @@ def test_sources_reach_the_pdf_as_structured_citations():
         "summarize_sources",
         {"success": True, "result": {"text": "Body.", "sources": citations}},
     )
-    node = TaskNode(task_id="t2", action="create_pdf",
+    node = TaskNode(task_id="t2", action="create_pdf", preconditions=["t1"],
                     params={"path": "/tmp/x.pdf", "body": "{{generated_content}}"})
 
     resolved = state._resolve_params(node, graph)
@@ -109,7 +109,7 @@ def test_summarize_sources_collects_the_articles_that_were_read():
                        "body": f"Article body {i}"},
         })
 
-    node = TaskNode(task_id="s", action="summarize_sources", params={})
+    node = TaskNode(task_id="s", action="summarize_sources", params={}, preconditions=list(graph.nodes))
     resolved = state._resolve_params(node, graph)
 
     assert len(resolved["sources"]) == 3
@@ -144,7 +144,8 @@ def test_earlier_unresolved_output_cannot_supply_a_later_argument():
         completed_at=graph.nodes["t1"].completed_at + 1,
         result={"result": {"text": "unresolved text"}},
     ))
-    node = TaskNode(task_id="pdf", action="create_pdf", params={"body": "{{generated_content}}"})
+    node = TaskNode(task_id="pdf", action="create_pdf", preconditions=["t1", "unresolved"],
+                    params={"body": "{{generated_content}}"})
     assert state._resolve_params(node, graph)["body"] == "verified text"
 
 
@@ -595,3 +596,51 @@ async def test_mission_notification_needs_the_native_delivery_receipt(monkeypatc
         assert result["receipt_id"] == "os-accepted"
     else:
         assert "result" not in result
+
+
+def test_independent_result_producers_need_an_explicit_binding():
+    from core.planning.mission_state import UnboundMissionArguments
+
+    state = MissionState.__new__(MissionState)
+    graph = _graph_with("summarize_sources", {
+        "result": {"text": "First report", "sources": [{"title": "First", "url": "https://example.org/1"}]},
+    })
+    graph.add_node(TaskNode(task_id="second-draft", action="summarize_sources"))
+    graph.mark_succeeded("second-draft", {
+        "result": {"text": "Second report", "sources": [{"title": "Second", "url": "https://example.org/2"}]},
+    })
+    node = TaskNode(task_id="build", action="create_pdf", preconditions=["t1", "second-draft"],
+                    params={"body": "{{generated_content}}"})
+
+    with pytest.raises(UnboundMissionArguments, match="generated_content"):
+        state._resolve_params(node, graph)
+    node.params["body"] = "{{second-draft.result.text}}"
+    assert state._resolve_params(node, graph) == {
+        "body": "Second report", "sources": [{"title": "Second", "url": "https://example.org/2"}],
+    }
+
+
+def test_references_require_graph_dependency_and_keep_prior_results_immutable():
+    from core.planning.mission_state import UnboundMissionArguments
+
+    state = MissionState.__new__(MissionState)
+    graph = _graph_with("summarize_sources", {
+        "result": {"text": "Report", "sources": [{"title": "Good source", "url": "https://example.org/1"}]},
+    })
+    node = TaskNode(task_id="build", action="create_pdf", params={"sources": "{{t1.result.sources}}"})
+    with pytest.raises(UnboundMissionArguments, match="t1.result.sources"):
+        state._resolve_params(node, graph)
+    node.preconditions = ["t1"]
+    resolved = state._resolve_params(node, graph)
+    resolved["sources"][0]["title"] = "Altered"
+    assert graph.nodes["t1"].result["result"]["sources"][0]["title"] == "Good source"
+
+
+def test_synthesis_sources_placeholder_binds_complete_extracted_bodies():
+    state = MissionState.__new__(MissionState)
+    graph = _graph_with("extract_article", {
+        "result": {"text": "Unused", "body": "The observed article body", "url": "https://example.org/1"},
+    })
+    node = TaskNode(task_id="synthesis", action="summarize_sources", preconditions=["t1"],
+                    params={"sources": "{{sources}}"})
+    assert state._resolve_params(node, graph)["sources"] == [graph.nodes["t1"].result["result"]]

@@ -23,6 +23,7 @@ import logging
 import re
 import sqlite3
 import time
+from copy import deepcopy
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -510,17 +511,8 @@ class MissionState:
         floor = self._ACTION_TIMEOUT_FLOOR_S.get(node.action, 0.0)
         return max(declared, floor, 5.0)
 
-    # ── Placeholder resolution ───────────────────────────────────────────
-    #
-    # The decomposer plans before the content exists, so it writes
-    # "{{generated_content}}" and the executor is supposed to fill it from
-    # whatever the earlier steps produced. Nothing ever did: the placeholder
-    # was emitted in three places and resolved in none, so a heuristic plan
-    # wrote the literal text "{{generated_content}}" into the user's PDF. The
-    # LLM decomposer is told to use placeholders too (rule 9 of its prompt),
-    # so this is the planned-for path, not an edge case.
-
-    #: Placeholder → the node results it can be satisfied from, richest first.
+    # Legacy field names denote output contracts. A new graph can refer to
+    # the exact producer and result field instead.
     _PLACEHOLDER_SOURCES: dict[str, tuple[str, ...]] = {
         "generated_content": ("summarize_sources", "extract_article", "get_screen_text"),
         "synthesis": ("summarize_sources",),
@@ -528,111 +520,118 @@ class MissionState:
         "sources": ("summarize_sources", "extract_article", "search_web"),
         "screen_text": ("get_screen_text",),
     }
+    _PLACEHOLDER_RE = re.compile(r"\{\{\s*([a-zA-Z_][a-zA-Z0-9_-]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*)\s*\}\}")
 
-    _PLACEHOLDER_RE = re.compile(r"\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}")
+    @staticmethod
+    def _ancestor_ids(node: TaskNode, nodes: dict[str, TaskNode]) -> set[str]:
+        scope: set[str] = set()
+        pending = list(node.preconditions)
+        while pending:
+            key = pending.pop()
+            if key == node.task_id or key in scope or key not in nodes:
+                continue
+            scope.add(key)
+            pending.extend(nodes[key].preconditions)
+        return scope
 
-    def _completed_results(self, graph: Any, node: TaskNode) -> list[tuple[str, Any]]:
-        """(action, result) for finished nodes, in completion order."""
-        nodes = getattr(graph, "nodes", None)
-        if not isinstance(nodes, dict):
-            return []
-        scope = set(nodes)
-        if node.preconditions:
-            scope.clear()
-            pending = list(node.preconditions)
-            while pending:
-                key = pending.pop()
-                if key in scope or key not in nodes or key == node.task_id:
-                    continue
-                scope.add(key)
-                pending.extend(nodes[key].preconditions)
-        done = [n for key, n in nodes.items() if key in scope
-                and n.status == TaskStatus.SUCCEEDED and n.result is not None
-                and not tool_requires_reconciliation(n.result)]
-        done.sort(key=lambda n: getattr(n, "completed_at", 0.0) or 0.0)
-        return [(getattr(n, "action", ""), n.result) for n in done]
-
-    def _placeholder_value(self, name: str, completed: list[tuple[str, Any]]) -> Any:
-        """What a named placeholder resolves to, or None if nothing produced it."""
-        wanted = self._PLACEHOLDER_SOURCES.get(name, ())
-        for action in wanted:
-            # Latest matching step wins — a re-run supersedes its predecessor.
-            for act, result in reversed(completed):
-                if act != action or not isinstance(result, dict):
-                    continue
-                value = result.get("result")
-                if name == "sources":
-                    if isinstance(value, dict) and value.get("sources"):
-                        return value["sources"]
-                    if isinstance(value, dict) and value.get("url"):
-                        return [{"title": value.get("title", ""), "url": value["url"]}]
-                    continue
-                if name in ("generated_content", "synthesis", "article_text", "screen_text"):
-                    if isinstance(value, dict):
-                        text = value.get("text") or value.get("body")
-                        if text:
-                            return text
-                    elif isinstance(value, str) and value.strip():
-                        return value
-        return None
+    @staticmethod
+    def _legacy_output(name: str, node: TaskNode) -> Any:
+        value = node.result.get("result")
+        if name == "sources":
+            if isinstance(value, dict):
+                if isinstance(value.get("sources"), list) and value["sources"]:
+                    return value["sources"]
+                if value.get("url"):
+                    return [{"title": value.get("title", ""), "url": value["url"]}]
+            return None
+        if isinstance(value, dict):
+            value = value.get("text") or value.get("body")
+        return value if isinstance(value, str) and value.strip() else None
 
     def _resolve_params(self, node: TaskNode, graph: Any) -> dict[str, Any]:
-        """Bind legacy result references before any effects are admitted."""
-        params = dict(node.params or {})
-        completed = self._completed_results(graph, node)
-
+        """Bind outputs of completed dependencies before authorizing a step."""
+        nodes = getattr(graph, "nodes", None)
+        if not isinstance(nodes, dict):
+            nodes = {}
+        scope = self._ancestor_ids(node, nodes)
+        completed = {
+            key: producer for key, producer in nodes.items()
+            if key in scope and producer.status == TaskStatus.SUCCEEDED
+            and isinstance(producer.result, dict)
+            and not tool_requires_reconciliation(producer.result)
+        }
+        articles = [
+            producer.result["result"] for producer in completed.values()
+            if producer.action == "extract_article"
+            and isinstance(producer.result.get("result"), dict)
+            and producer.result["result"].get("body")
+        ]
         unresolved: set[str] = set()
+        body_origins: set[str] = set()
 
-        def _resolve(value: Any) -> Any:
+        def read_reference(name: str) -> tuple[Any, str | None]:
+            producer, *path = name.split(".")
+            if path:
+                if producer not in completed:
+                    return None, None
+                value: Any = completed[producer].result
+                for field in path:
+                    if not isinstance(value, dict) or field not in value:
+                        return None, None
+                    value = value[field]
+                return value, producer
+
+            if name == "sources" and node.action == "summarize_sources":
+                return (articles or None), None
+            actions = self._PLACEHOLDER_SOURCES.get(name, ())
+            matches = {}
+            for key, candidate in completed.items():
+                if candidate.action in actions:
+                    value = self._legacy_output(name, candidate)
+                    if value is not None:
+                        matches[key] = value
+            # An explicitly downstream producer can supersede one it used.
+            # Completion order says nothing about independent branches.
+            superseded = set().union(*(self._ancestor_ids(nodes[key], nodes) for key in matches))
+            maximal = matches.keys() - superseded
+            if len(maximal) != 1:
+                return None, None
+            key = maximal.pop()
+            return matches[key], key
+
+        def resolve(value: Any, *, body: bool = False) -> Any:
             if isinstance(value, str):
-                # A string that is exactly one placeholder takes the value's
-                # own type, so a list of sources stays a list.
-                whole = self._PLACEHOLDER_RE.fullmatch(value.strip())
-                if whole:
-                    found = self._placeholder_value(whole.group(1), completed)
-                    if found is None:
-                        unresolved.add(whole.group(1))
-                    return value if found is None else found
-
-                def substitute(match: re.Match[str]) -> str:
+                def from_reference(match: re.Match[str], *, in_text: bool) -> Any:
                     name = match.group(1)
-                    found = self._placeholder_value(name, completed)
-                    if type(found) not in (str, int, float, bool):
+                    found, producer = read_reference(name)
+                    if found is None or (in_text and type(found) not in (str, int, float, bool)):
                         unresolved.add(name)
                         return match.group(0)
-                    return str(found)
+                    if body and producer is not None and isinstance(found, str):
+                        body_origins.add(producer)
+                    return str(found) if in_text else deepcopy(found)
 
-                return self._PLACEHOLDER_RE.sub(substitute, value)
+                whole = self._PLACEHOLDER_RE.fullmatch(value.strip())
+                if whole:
+                    return from_reference(whole, in_text=False)
+                return self._PLACEHOLDER_RE.sub(lambda match: from_reference(match, in_text=True), value)
             if isinstance(value, list):
-                return [_resolve(v) for v in value]
+                return [resolve(part) for part in value]
             if isinstance(value, dict):
-                return {k: _resolve(v) for k, v in value.items()}
+                return {key: resolve(part) for key, part in value.items()}
             return value
 
-        resolved = {k: _resolve(v) for k, v in params.items()}
+        resolved = {key: resolve(value, body=key == "body") for key, value in (node.params or {}).items()}
         if unresolved:
             raise UnboundMissionArguments(", ".join(sorted(unresolved)))
-        # A step that consumes sources gets them structurally, not as a string.
-        #
-        # A synthesis needs EVERY article that was read, with its body — so it
-        # collects the full set of extract_article results rather than taking
-        # the single most recent one the generic lookup would return. The PDF
-        # step only needs citations, so the generic lookup suits it.
-        if node.action == "summarize_sources" and not resolved.get("sources"):
-            articles = [
-                r["result"]
-                for act, r in completed
-                if act == "extract_article" and isinstance(r, dict)
-                and isinstance(r.get("result"), dict) and r["result"].get("body")
-            ]
-            if articles:
-                resolved["sources"] = articles
-        if node.action in ("summarize_sources", "create_pdf", "render_pdf"):
-            if not resolved.get("sources"):
-                found = self._placeholder_value("sources", completed)
-                if found:
-                    resolved["sources"] = found
 
+        if node.action == "summarize_sources" and not resolved.get("sources") and articles:
+            resolved["sources"] = deepcopy(articles)
+        if node.action in ("create_pdf", "render_pdf") and not resolved.get("sources") and len(body_origins) == 1:
+            producer = completed[next(iter(body_origins))]
+            citations = self._legacy_output("sources", producer)
+            if citations:
+                resolved["sources"] = deepcopy(citations)
         return resolved
 
     async def _execute_node(

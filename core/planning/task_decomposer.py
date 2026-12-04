@@ -106,7 +106,8 @@ Rules:
 6. Include fallback alternatives (another available app that does the same job).
 7. Use the most reliable method first (direct API > AppleScript > UI clicking).
 8. For long text, use create_text_file or clipboard+paste, NOT keystroke typing.
-9. Do NOT hardcode specific content — use placeholders like {{generated_content}}.
+9. Bind prior results to their exact ancestor step and field, for example {{research.result.text}}.
+   Declare the referenced step in depends_on, either directly or through an intermediate step.
 10. Keep the plan to 20 steps or fewer.
 """
 
