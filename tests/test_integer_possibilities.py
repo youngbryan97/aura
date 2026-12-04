@@ -1,5 +1,7 @@
 from itertools import product
 
+import pytest
+
 from core.cognition.floor_classes import OpenFloorProgram, classify_floor_program, observe_floor_result
 from core.cognition.integer_possibilities import IntegerPossibilities
 from core.cognition.the_floor_she_stands_on import A, BELOW, IF, L, N, V, Y
@@ -86,3 +88,33 @@ def test_constant_class_counts_only_worlds_that_survived_correlated_refutations(
     worlds.exclude_products((({}, "independent contradictory measurement"),))
     empty = classify_floor_program(check, worlds, max_cells=1)
     assert empty.complete and empty.counts == () and empty.steps == 0
+
+
+def test_a_measured_transition_moves_previous_refutations_into_the_new_state():
+    extent = 10**30
+    worlds = IntegerPossibilities({"level": range(0, extent, 2), "source": range(extent)})
+    scope = ("level", "source")
+    first = OpenFloorProgram.from_expression(BELOW(V("level"), N(10)), scope)
+    observe_floor_result(worlds, first, 1, because="verified initial range")
+
+    moved = worlds.affine_image({"level": (-3, 17), "source": (2, 1)})
+    assert moved.count() == worlds.count() == 5 * extent
+    assert moved.count(level=17, source=7) == 1
+    assert moved.count(level=-13, source=7) == 0
+    assert moved.count(level=11, source=6) == 0
+    assert len(moved.refutations) == 1
+
+    second = OpenFloorProgram.from_expression(BELOW(V("level"), N(0)), scope)
+    result = observe_floor_result(moved, second, 1, because="verified post-transition reading")
+    assert result.counts == ((0, 3 * extent), (1, 2 * extent))
+    assert moved.count() == 2 * extent and worlds.count() == 5 * extent
+
+
+def test_an_affine_image_refuses_a_merge_and_preserves_deferred_exclusions():
+    worlds = IntegerPossibilities({"x": range(20)}, max_terms=1)
+    worlds.exclude_products((({"x": range(0, 20, 2)}, "even observations do not match"),))
+    with pytest.raises(ValueError, match="nonzero"):
+        worlds.affine_image({"x": (0, 1)})
+    shifted = worlds.affine_image({"x": (1, 9)})
+    assert shifted.count() == 20
+    assert shifted.deferred[0].domain == (("x", range(9, 29, 2)),)

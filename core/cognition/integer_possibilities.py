@@ -138,6 +138,44 @@ class IntegerPossibilities:
         conditioned._deferred = self._deferred
         return conditioned
 
+    def affine_image(self, changes: Mapping[str, tuple[int, int]]) -> IntegerPossibilities:
+        """Move each changed axis by `scale * value + offset`, preserving exact counts.
+
+        The caller supplies the transition. A nonzero integer scale makes
+        each axis injective, so weights and refutations can move through it
+        without collisions. All other axes keep their existing values.
+        """
+        if changes.keys() - self.unknowns.keys():
+            raise KeyError("the transition belongs to a different possibility space")
+        if any(
+            type(pair) is not tuple or len(pair) != 2 or any(type(value) is not int for value in pair) or pair[0] == 0
+            for pair in changes.values()
+        ):
+            raise ValueError("affine transitions require a nonzero integer scale and an integer offset")
+
+        def image(domain: Domain) -> Domain:
+            mapped = []
+            for name, values in domain:
+                change = changes.get(name)
+                if change is None:
+                    mapped.append((name, values))
+                    continue
+                scale, offset = change
+                if isinstance(values, range):
+                    step = values.step * scale
+                    first, last = values.start * scale + offset, values[-1] * scale + offset
+                    moved = integer_choices(range(first, last + step, step))
+                else:
+                    moved = frozenset(value * scale + offset for value in values)
+                mapped.append((name, moved))
+            return tuple(mapped)
+
+        advanced = IntegerPossibilities(dict(image(self._domain)), max_terms=self._max_terms)
+        advanced._terms = {image(domain): coefficient for domain, coefficient in self._terms.items()}
+        advanced._applied = [IntegerRefutation(image(cut.domain), cut.because) for cut in self._applied]
+        advanced._deferred = tuple(IntegerRefutation(image(cut.domain), cut.because) for cut in self._deferred)
+        return advanced
+
     def exclude_products(self, exclusions: Iterable[tuple[Mapping[str, Iterable[int]], str]]) -> int:
         """Apply proved exclusions only, preserving unsupported and deferred worlds."""
         pending = []

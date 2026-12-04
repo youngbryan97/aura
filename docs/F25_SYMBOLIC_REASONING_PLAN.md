@@ -23,6 +23,9 @@ Subsequent Floor evaluations skip proved-empty branches and count outcomes again
 The offline binder can condition those worlds on observed input values and check an effect against the
 remaining correlated inputs, including observations from fields the effect program does not itself read.
 Conflicting observations leave the binding unresolved.
+For a supplied injective coordinate-wise affine transition, the space carries its previous cuts forward
+and intersects the resulting possibilities with the next observation. Transitions that merge states need
+an image representation that accounts for overlapping predecessors.
 
 For a finite additive objective, read the variable dependencies of each formal term. Eliminate decisions in reverse execution order and retain only the earlier variables each intermediate result needs. This preserves quantifier order across coupled choices. A certified policy can then use the observed prefix of the same problem without solving it again. A change in available actions, transition rules or payoff requires a fresh applicability check. [Dechter's bucket elimination](https://www.sciencedirect.com/science/article/pii/S0004370299000594).
 
