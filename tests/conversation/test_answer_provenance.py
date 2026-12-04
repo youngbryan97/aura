@@ -117,6 +117,9 @@ def test_appraisal_receipt_shows_the_measured_change_and_its_computational_depen
     assert interest.observed_delta == pytest.approx(affect.emotions["interest"] - 0.2)
     assert interest.checks == ("novelty", "coping")
     assert [path.checks for path in interest.paths] == [("novelty", "coping")]
+    assert {trial.withheld: trial.delta for trial in interest.counterfactuals} == {
+        ("novelty",): 0.0, ("coping",): 0.0, ("novelty", "coping"): 0.0,
+    }
     wording = affect_context_for_prior_answer(restored)
     assert "I felt more interest during that reply." in wording
     assert "how new it seemed and how much I could make of it or do about it" in wording
@@ -147,10 +150,15 @@ def test_equal_appraisal_paths_survive_the_delivered_reply_receipt(monkeypatch):
     restored = select_prior_delivered_answer([exchange], session_id="native")
     (pride,) = restored.appraisal
     assert [path.checks for path in pride.paths] == [("her_doing",), ("standards",)]
-    assert pride.observed_delta == pytest.approx(affect.emotions["pride"] - 0.2)
+    expected_delta = affect.emotions["pride"] - 0.2
+    assert pride.observed_delta == pytest.approx(expected_delta)
+    assert {trial.withheld: trial.delta for trial in pride.counterfactuals} == pytest.approx({
+        ("her_doing",): expected_delta, ("standards",): expected_delta, ("her_doing", "standards"): 0.0,
+    })
     wording = affect_context_for_prior_answer(restored)
     assert "I felt more pride" in wording
     assert "what I managed to do or how my choices fit what matters to me" in wording
+    assert "Withholding them together changed the result" in wording
     assert "Why I chose those words remains unmeasured" in wording
 
 

@@ -10,12 +10,14 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 from core.affect.appraisal import Appraisal, OutcomeReader, appraisal_check_meanings, coping_of, evaluate_appraisal
 from core.phases.affect_readings import AFFECT_UPDATE_ERRORS, RecordsADegradation, _her_agency
 from core.runtime.cognitive_provenance import (
     AppraisalContribution,
+    AppraisalCounterfactual,
     AppraisalPath,
     current_graph,
     record_appraisal_contributions,
@@ -176,6 +178,7 @@ class TurnAppraisal:
                 changed = {name: affect.emotions[name] - old for name, old in before.items()
                            if affect.emotions[name] != old}
                 contributions = []
+                without: dict[tuple[str, ...], dict[str, float]] = {}
                 for name, delta in sorted(changed.items(), key=lambda item: -abs(item[1])):
                     paths = tuple(
                         AppraisalPath(pattern.strength, pattern.checks,
@@ -183,7 +186,19 @@ class TurnAppraisal:
                         for pattern in basis.get(name, ())
                     )
                     checks = tuple(dict.fromkeys(check for path in paths for check in path.checks))
-                    contributions.append(AppraisalContribution(name, delta, checks, paths))
+                    counterfactuals = []
+                    alternatives = [(check,) for check in checks]
+                    if len(checks) > 1:
+                        alternatives.append(checks)
+                    for withheld in alternatives:
+                        if withheld not in without:
+                            reduced = replace(appraisal, **dict.fromkeys(withheld))
+                            without[withheld], _ = evaluate_appraisal(reduced)
+                        original = before[name]
+                        hypothetical = {name: original}
+                        self._bump(hypothetical, name, without[withheld].get(name, 0.0) * self._gain)
+                        counterfactuals.append(AppraisalCounterfactual(withheld, hypothetical[name] - original))
+                    contributions.append(AppraisalContribution(name, delta, checks, paths, tuple(counterfactuals)))
                 record_appraisal_contributions(tuple(contributions))
             strongest = sorted(felt.items(), key=lambda item: -abs(item[1]))
             affect.markers["appraisal"] = {

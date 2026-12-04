@@ -88,12 +88,21 @@ class AppraisalPath:
 
 
 @dataclass(frozen=True, slots=True)
+class AppraisalCounterfactual:
+    """The update the same appraisal would make with named inputs withheld."""
+
+    withheld: tuple[str, ...]
+    delta: float
+
+
+@dataclass(frozen=True, slots=True)
 class AppraisalContribution:
     emotion: str
     observed_delta: float
     # Historical records stored check names without the paths they formed.
     checks: tuple[str, ...]
     paths: tuple[AppraisalPath, ...] = ()
+    counterfactuals: tuple[AppraisalCounterfactual, ...] = ()
 
 
 def _affect_reading(state: Any) -> dict[str, float]:

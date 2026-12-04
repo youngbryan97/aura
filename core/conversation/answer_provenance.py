@@ -21,6 +21,7 @@ from core.conversation.discourse_repair_pursuit import question_focus
 from core.runtime.cognitive_provenance import (
     AFFECT_CHANNELS,
     AppraisalContribution,
+    AppraisalCounterfactual,
     AppraisalPath,
     turn_affect_change,
     turn_appraisal_contributions,
@@ -172,6 +173,20 @@ def _bounded_appraisal_path(value: Any) -> AppraisalPath | None:
     return AppraisalPath(float(strength), tuple(checks), tuple(meanings))
 
 
+def _bounded_appraisal_counterfactual(value: Any, checks: tuple[str, ...]) -> AppraisalCounterfactual | None:
+    if not isinstance(value, Mapping):
+        return None
+    withheld, delta = value.get("withheld"), value.get("delta")
+    if (
+        not isinstance(withheld, (tuple, list)) or not 1 <= len(withheld) <= len(checks)
+        or any(not isinstance(check, str) or check not in checks for check in withheld)
+        or len(withheld) != len(set(withheld))
+        or type(delta) not in (int, float) or not -1 <= delta <= 1
+    ):
+        return None
+    return AppraisalCounterfactual(tuple(withheld), float(delta))
+
+
 def _bounded_appraisal(value: Any) -> AppraisalContribution | None:
     if not isinstance(value, Mapping):
         return None
@@ -188,7 +203,12 @@ def _bounded_appraisal(value: Any) -> AppraisalContribution | None:
     paths = tuple(path for item in raw_paths[:16]
                   if (path := _bounded_appraisal_path(item)) is not None
                   and set(path.checks) <= set(checks)) if isinstance(raw_paths, (list, tuple)) else ()
-    return AppraisalContribution(emotion, float(delta), checks, paths)
+    raw_counterfactuals = value.get("counterfactuals")
+    counterfactuals = tuple(
+        contrast for row in raw_counterfactuals[:17]
+        if (contrast := _bounded_appraisal_counterfactual(row, checks)) is not None
+    ) if isinstance(raw_counterfactuals, (list, tuple)) else ()
+    return AppraisalContribution(emotion, float(delta), checks, paths, counterfactuals)
 
 
 def _bounded_world_readings(rows: Any) -> tuple[dict[str, str], ...]:
@@ -502,8 +522,23 @@ def affect_context_for_prior_answer(provenance: AnswerProvenance) -> str:
                 alternatives = " or ".join(" and ".join(branch) if len(branch) == 1
                                            else "the combination of " + " and ".join(branch)
                                            for branch in branches)
-                changes.append(f"What {wording} that feeling was {alternatives}. "
-                               "Each was enough to have that effect.")
+                changes.append(f"What {wording} that feeling was {alternatives}.")
+        if contribution.counterfactuals:
+            individual = [trial for trial in contribution.counterfactuals if len(trial.withheld) == 1]
+            joint = next((trial for trial in contribution.counterfactuals
+                          if len(trial.withheld) > 1 and set(trial.withheld) == set(contribution.checks)), None)
+            changed = [
+                trial.withheld[0] for trial in individual
+                if round(trial.delta, 2) != shift
+            ]
+            meanings = {check: meaning for path in contribution.paths
+                        for check, meaning in zip(path.checks, path.meanings, strict=True)}
+            if changed and all(check in meanings for check in changed):
+                changes.append("The appraisal would have moved that feeling differently without "
+                               + " or ".join(meanings[check] for check in changed) + ".")
+            elif joint is not None and round(joint.delta, 2) != shift:
+                changes.append("The readings could cover for one another in the appraisal. "
+                               "Withholding them together changed the result.")
     if not changes:
         return ""
     return "\n".join([
