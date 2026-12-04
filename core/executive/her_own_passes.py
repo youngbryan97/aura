@@ -195,11 +195,10 @@ def her_passes_allow(policy: str, tool_name: str, arguments: dict[str, Any]) -> 
             return False, "reminder_due_tool_mismatch"
         if {key for key, value in arguments.items() if value not in (None, "")} - _REMINDER_DUE_ARGUMENTS:
             return False, "reminder_due_arguments_unsupported"
-        from core.agency.reminders import due_reminders
+        from core.agency.reminders_delivered import authorizes_reminder_notification
 
-        said = " ".join(str(arguments.get("message") or "").split())
-        if not said or not any(reminder.text == said for reminder in due_reminders()):
-            return False, "reminder_due_is_no_reminder_now_due"
+        if not authorizes_reminder_notification(arguments.get("title"), arguments.get("message")):
+            return False, "reminder_due_has_no_matching_delivery_claim"
         return True, "reminder_due"
     if policy == "desk_company":
         if tool_name not in DESK_COMPANY_TOOLS:

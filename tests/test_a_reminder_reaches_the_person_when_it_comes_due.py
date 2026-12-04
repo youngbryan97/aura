@@ -90,18 +90,78 @@ def test_a_reminder_added_while_the_loop_waits_wakes_it():
     assert [reminder.text for reminder in pending_reminders()] == ["far off"]
 
 
-def test_the_grant_lets_out_only_the_text_of_a_reminder_now_due():
+@pytest.mark.asyncio
+async def test_the_grant_requires_the_schedulers_exact_claim(monkeypatch):
+    from core.container import ServiceContainer
+
     add_reminder("stretch my back", 0)
-    add_reminder("not yet", 3600)
+    add_reminder("another reminder also due", 0)
     allow = her_passes_allow
-    assert allow("reminder_due", "notify_user", {"title": "Reminder", "message": "stretch my back"}) == (
-        True, "reminder_due")
-    assert allow("reminder_due", "notify_user", {"title": "Reminder", "message": "not yet"})[0] is False
-    assert allow("reminder_due", "notify_user", {"message": "anything you like"})[0] is False
-    assert allow("reminder_due", "email_adapter", {"message": "stretch my back"})[0] is False
-    assert allow("reminder_due", "notify_user", {"message": "stretch my back", "url": "https://x.test"})[0] is False
+    tool_args = {"title": "Reminder", "message": "stretch my back"}
+    assert allow("reminder_due", "notify_user", tool_args)[0] is False
+
+    class Engine:
+        async def execute(self, name, args, context):
+            assert context["origin"] == REMINDER_DUE_ORIGIN
+            assert allow("reminder_due", name, args) == (True, "reminder_due")
+            assert context["idempotency_key"].startswith("reminder:")
+            assert allow("reminder_due", name, {**args, "title": "Other"})[0] is False
+            assert allow("reminder_due", name, {**args, "message": "another reminder also due"})[0] is False
+            assert allow("reminder_due", name, {**args, "url": "https://x.test"})[0] is False
+            return {"ok": True, "delivered": True}
+
+    original_get = ServiceContainer.get
+
+    def get_service(name, *args, **kwargs):
+        return Engine() if name == "capability_engine" else original_get(name, *args, **kwargs)
+
+    monkeypatch.setattr(ServiceContainer, "get", get_service)
+    first = pending_reminders()[0]
+    assert await delivered._notified(first) is False
+    claim = store_module.claim_due_reminder(first.id)
+    assert await delivered._notified(claim) is True
+    assert allow("reminder_due", "notify_user", tool_args)[0] is False
     assert carries_bryans_standing_yes(REMINDER_DUE_ORIGIN, "notify_user")
     assert not carries_bryans_standing_yes(REMINDER_DUE_ORIGIN, "email_adapter")
+
+
+def test_an_unacknowledged_attempt_is_held_after_restart():
+    stored = add_reminder("leave for the appointment", 0)
+    attempts = []
+
+    async def missing_receipt(reminder):
+        attempts.append(reminder.delivery_attempt)
+        return None
+
+    _run(missing_receipt, until=lambda: bool(attempts))
+    assert pending_reminders()[0].delivery_attempt == attempts[0]
+
+    async def unexpected_retry(reminder):
+        pytest.fail("A new runtime tried an unresolved notification again.")
+
+    _run(unexpected_retry, until=lambda: True)
+    assert not store_module.settle_reminder_delivery(stored.id, "incorrect-attempt", accepted=True)
+    assert store_module.settle_reminder_delivery(stored.id, attempts[0], accepted=True)
+    assert pending_reminders() == []
+
+
+@pytest.mark.asyncio
+async def test_a_reminder_becoming_due_during_another_send_wakes_the_loop():
+    add_reminder("first", 0)
+    add_reminder("second", 0.05)
+    sent = []
+
+    async def notify(reminder):
+        if reminder.text == "first":
+            await asyncio.sleep(0.08)
+        sent.append(reminder.text)
+        return True
+
+    await asyncio.wait_for(
+        delivered.deliver_reminders_as_they_come_due(notify, until=lambda: len(sent) == 2),
+        timeout=4,
+    )
+    assert sent == ["first", "second"]
 
 
 def test_the_grant_is_built_in_for_that_origin_and_that_tool_alone():
@@ -144,14 +204,29 @@ def test_a_reminder_that_went_out_and_could_not_be_marked_done_is_not_sent_again
     assert sent == ["stretch my back"]
 
 
-def test_marking_a_sent_reminder_done_is_her_own_governed_upkeep():
+def test_delivery_custody_is_her_own_governed_upkeep(monkeypatch):
     from core.governance_context import is_governed
 
-    seen: list[bool] = []
+    pending = add_reminder("check the oven", 0)
+    seen = []
+    original_claim = store_module.claim_due_reminder
+    original_settle = store_module.settle_reminder_delivery
 
-    def complete(reminder_id):
-        seen.append(is_governed())
+    def claim(*args, **kwargs):
+        seen.append(("claim", is_governed()))
+        return original_claim(*args, **kwargs)
+
+    def settle(*args, **kwargs):
+        seen.append(("settle", is_governed()))
+        return original_settle(*args, **kwargs)
+
+    async def notify(reminder):
+        assert reminder.id == pending.id
+        assert not is_governed()
         return True
 
-    assert not is_governed()
-    assert delivered._marked_done(complete, "r1") is True and seen == [True]
+    monkeypatch.setattr(store_module, "claim_due_reminder", claim)
+    monkeypatch.setattr(store_module, "settle_reminder_delivery", settle)
+    _run(notify, until=lambda: bool(seen))
+    assert seen == [("claim", True), ("settle", True)]
+    assert pending_reminders() == []

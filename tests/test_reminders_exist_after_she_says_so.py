@@ -72,7 +72,7 @@ def test_a_stored_reminder_survives_a_fresh_read(store) -> None:
     stored = add_reminder("check the oven", 1200)
 
     assert stored is not None
-    assert json.loads(store.read_text())[0]["text"] == "check the oven"
+    assert json.loads(store.read_text())["payload"][0]["text"] == "check the oven"
     assert [item.text for item in pending_reminders()] == ["check the oven"]
 
 
@@ -130,3 +130,22 @@ def test_the_skill_is_discovered_without_being_wired() -> None:
     assert engine._retrieved_tool_candidates(
         "remind me in 20 minutes to check the oven", 3
     )[0] == "reminder"
+
+
+def test_legacy_reminders_are_kept_when_claimed(store):
+    store.write_text(json.dumps([
+        {"id": "existing", "text": "check the oven", "due_at": 0, "created_at": 0, "completed": False},
+    ]))
+
+    claimed = module.claim_due_reminder("existing")
+
+    assert claimed is not None and claimed.delivery_attempt
+    assert pending_reminders() == [claimed]
+    assert module.claim_due_reminder("existing") is None
+
+
+def test_unreadable_reminder_store_is_preserved(store):
+    original = "[this could contain previously recorded reminders"
+    store.write_text(original)
+    assert add_reminder("buy milk", 0) is None
+    assert store.read_text() == original
