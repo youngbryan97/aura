@@ -18,6 +18,7 @@ include_rules = [
     "+core.engineering",
     "+core.memory",
     "+core.runtime",
+    "+core.verify.turn_receipt",
 
     # Everything else.
     "-core",

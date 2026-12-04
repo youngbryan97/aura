@@ -122,3 +122,27 @@ def test_reasoning_stays_blind_rather_than_using_a_proxy(registry):
     reasoning = next(f for f in registry.all() if f.faculty_id == "reasoning")
     assert reasoning.metrics[0].probe() is None
     assert "cache reuse" in (reasoning.metrics[0].probe.__doc__ or "")
+
+
+def test_metacognition_reads_actual_class_completion_without_counting_members_as_trials(registry):
+    from core.cognition.floor_classes import OpenFloorProgram, classify_floor_program
+    from core.cognition.the_floor_she_stands_on import V
+    from core.verify.turn_receipt import recent_receipts, recording_turn, reset_turn_receipts_for_test
+
+    probe = registry.get("exact_class_computation").metrics[0].probe
+    reset_turn_receipts_for_test()
+    try:
+        program = OpenFloorProgram.from_expression(V("amount"), ("amount", "other"))
+        inputs = {"amount": (1, 2), "other": range(512)}
+        classify_floor_program(program, inputs)
+        assert probe() is None
+        with recording_turn("verified-classes", phases_available=()):
+            assert classify_floor_program(program, inputs).complete
+            assert not classify_floor_program(program, inputs, max_cells=1).complete
+        assert probe() == 0.5
+        evidence = recent_receipts(1)[0]["floor_class_work"]
+        assert evidence["attempts"] == 2 and evidence["completed"] == 1
+        assert evidence["unresolved_classes"] == {"cells": 1}
+        assert evidence["steps"] > 0
+    finally:
+        reset_turn_receipts_for_test()

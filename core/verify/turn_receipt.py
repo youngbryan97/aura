@@ -34,7 +34,7 @@ from __future__ import annotations
 import functools
 import logging
 import time
-from collections.abc import Awaitable, Callable, Iterator, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -51,6 +51,8 @@ __all__ = [
     "record_phase",
     "record_response_path",
     "record_latency",
+    "record_floor_class_work",
+    "recent_floor_class_completion",
     "record_model_generation",
     "record_reached",
     "record_stopped",
@@ -58,6 +60,18 @@ __all__ = [
     "recent_receipts",
     "reset_turn_receipts_for_test",
 ]
+
+
+@dataclass(slots=True)
+class FloorClassWork:
+    attempts: int = 0
+    completed: int = 0
+    steps: int = 0
+    unresolved_classes: dict[str, int] = field(default_factory=dict)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"attempts": self.attempts, "completed": self.completed, "steps": self.steps,
+                "unresolved_classes": dict(self.unresolved_classes)}
 
 
 @dataclass
@@ -97,6 +111,7 @@ class TurnReceipt:
     reached: dict[str, float] = field(default_factory=dict)
     #: Why a turn that served no answer stopped, in the runtime's own word for it; "" when it served one.
     stopped: str = ""
+    floor_class_work: FloorClassWork = field(default_factory=FloorClassWork)
 
     @property
     def full_pipeline_ran(self) -> bool:
@@ -140,6 +155,7 @@ class TurnReceipt:
             "reached": {stage: round(seconds, 4) for stage, seconds in self.reached.items()},
             "stopped": self.stopped,
             "notes": list(self.notes),
+            **({"floor_class_work": self.floor_class_work.as_dict()} if self.floor_class_work.attempts else {}),
         }
 
     @property
@@ -415,6 +431,30 @@ def record_model_generation() -> None:
     receipt = _CURRENT.get()
     if receipt is not None:
         receipt.model_generation = True
+
+
+def record_floor_class_work(steps: int, unresolved: Mapping[str, int]) -> None:
+    """Record the computation once, without treating its assignments as separate trials."""
+    receipt = _CURRENT.get()
+    if receipt is None:
+        return
+    with _RECENT_LOCK:
+        if receipt.finished_at is not None:
+            return
+        work = receipt.floor_class_work
+        work.attempts += 1
+        work.completed += int(not unresolved)
+        work.steps += steps
+        for reason, count in unresolved.items():
+            work.unresolved_classes[reason] = work.unresolved_classes.get(reason, 0) + count
+
+
+def recent_floor_class_completion() -> float | None:
+    """Fraction of recorded class computations that reached results for their whole domain."""
+    with _RECENT_LOCK:
+        attempts = sum(receipt.floor_class_work.attempts for receipt in _RECENT)
+        completed = sum(receipt.floor_class_work.completed for receipt in _RECENT)
+    return completed / attempts if attempts else None
 
 
 def current_receipt() -> TurnReceipt | None:

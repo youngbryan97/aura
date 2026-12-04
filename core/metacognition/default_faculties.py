@@ -168,6 +168,12 @@ def _unmeasured(reason: str):
 # ── declarations ──────────────────────────────────────────────────────────
 
 
+def _floor_class_completion() -> float | None:
+    from core.verify.turn_receipt import recent_floor_class_completion
+
+    return recent_floor_class_completion()
+
+
 def declare_default_faculties(registry: FacultyRegistry | None = None) -> FacultyRegistry:
     """Declare Aura's faculties into ``registry`` (idempotent)."""
     target = registry if registry is not None else get_faculty_registry()
@@ -296,6 +302,25 @@ def declare_default_faculties(registry: FacultyRegistry | None = None) -> Facult
                     floor=0.0,
                     target=0.85,
                     ceiling=1.0,
+                ),
+            ),
+        )
+    )
+    target.declare(
+        Faculty(
+            faculty_id="exact_class_computation",
+            owner="core.cognition",
+            description="Working out exact results over classes of documented possibilities.",
+            metrics=(
+                ImprovementMetric(
+                    metric_id="domain_completion_rate",
+                    unit="",
+                    direction="higher_is_better",
+                    probe=_floor_class_completion,
+                    floor=0.0,
+                    target=1.0,
+                    ceiling=1.0,
+                    description="Share of recent class computations that resolved their entire supplied domain.",
                 ),
             ),
         )

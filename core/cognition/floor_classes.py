@@ -9,6 +9,7 @@ supplied floor term and input encoding.
 from __future__ import annotations
 
 import math
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Literal
@@ -271,6 +272,9 @@ def classify_floor_program(
                 classes.append(FloorClass(cell, result, "computed"))
             else:
                 classes.append(FloorClass(cell, None, "non_integer"))
+    from core.verify.turn_receipt import record_floor_class_work
+
+    record_floor_class_work(meter.used, Counter(cell.status for cell in classes if cell.status != "computed"))
     return FloorPartition(tuple(classes), meter.used)
 
 
