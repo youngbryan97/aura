@@ -7,8 +7,8 @@ than believed, and with where it came from:
 
 * ``a_person_gave_it``: a person stated the answer (``note_met`` from
   tools/teach_her_a_kind.py, or any caller a person's answer reaches);
-* ``independent_programs_agreed``: programs written by independent strategies
-  printed it and her verifier passed it (core/brain/reasoning_amplifier_v2.py).
+* ``checked_executable_answer``: a verifier reached the answer printed by an
+  executable candidate (core/brain/reasoning_amplifier_v2.py).
 
 Her own draft is not a source, however confident, and neither is a kept
 procedure's answer: a procedure checked against its own answers proves
@@ -71,7 +71,8 @@ __all__ = ["SOURCES", "SHOTS", "ROUNDS", "a_person_answered", "learn_one_step", 
            "met_examples", "next_to_check", "note_met", "note_met_async", "note_to_check_async"]
 
 #: Where a known answer may come from. Nothing else is noted.
-SOURCES = frozenset({"a_person_gave_it", "independent_programs_agreed"})
+CHECKED_EXECUTABLE = "checked_executable_answer"
+SOURCES = frozenset({"a_person_gave_it", CHECKED_EXECUTABLE})
 #: Examples a request shows: BIG-Bench Hard's three-shot protocol, as every induction run used.
 SHOTS = 3
 #: Requests a line gets per set of examples: the three rounds of the first G09 attempt's protocol
@@ -150,7 +151,7 @@ def _met_line(problem: str, answer: str, source: str) -> str | None:
         return None
     # A program's answer to a problem is kept beside a person's answer to it, not hidden behind it: it is what
     # settles whether the person was right (_settle_what_people_said).
-    key = _key(problem) if source == "a_person_gave_it" else f"{_key(problem)}~{source}"
+    key = _key(problem) if source == "a_person_gave_it" else f"{hashlib.sha256(problem.encode()).hexdigest()[:24]}~{source}"
     return json.dumps({"key": key, "problem": problem, "answer": answer, "source": source,
                        "at": round(time.time(), 3)}) + "\n"
 
@@ -191,11 +192,8 @@ async def note_met_async(problem: str, answer: str, source: str) -> bool:
 async def note_to_check_async(problem: str) -> bool:
     """Queue a request she answered, for independent programs to settle while she is idle.
 
-    Her answer in the turn is her own and is not a known answer. When programs
-    written by independent strategies print one answer and her verifier passes
-    it (core/brain/reasoning_amplifier_v2.py), it is noted as a solved example
-    she met, from the source ``independent_programs_agreed``. That search took
-    minutes on her model, too long for a turn, so it runs after it.
+    An executable answer becomes a solved example when a verifier reaches
+    that answer. The check can run after the reply.
     """
     from core.governance_context import local_internal_governed_scope
     from core.persistence.scoped_writes import write_private_state_async
@@ -246,7 +244,8 @@ def met_examples() -> list[dict[str, Any]]:
             row = json.loads(raw)
         except json.JSONDecodeError:
             continue
-        if isinstance(row, dict) and row.get("key") and row["key"] not in seen:
+        if (isinstance(row, dict) and isinstance(row.get("source"), str) and row["source"] in SOURCES
+                and row.get("key") and row["key"] not in seen):
             seen[row["key"]] = row
     return list(seen.values())
 
@@ -426,19 +425,22 @@ SET_ASIDE_RELATIVE = "procedures/set_aside.jsonl"
 
 
 def _settle_what_people_said(rows: Sequence[dict[str, Any]], learning: dict[str, Any]) -> list[dict[str, Any]]:
-    """A person's answer that independent programs answered otherwise is set aside; the rows set aside, new ones."""
+    """Set aside a conflicting claim only with evidence for the same request."""
     programs: dict[str, str] = {}
     for row in rows:
-        if row.get("source") == "independent_programs_agreed":
-            programs[_key(row["problem"])] = row["answer"]
+        if row.get("source") == CHECKED_EXECUTABLE:
+            programs[row["problem"]] = row["answer"]
     aside = learning.setdefault("set_aside", {})
+    for key, reason in tuple(aside.items()):
+        if reason in {"independent_programs_answered_otherwise", "does_not_fit_the_others"}:
+            aside.pop(key)
     new: list[dict[str, Any]] = []
     for row in rows:
-        settled = programs.get(_key(row["problem"]))
+        settled = programs.get(row["problem"])
         if row.get("source") != "a_person_gave_it" or settled is None or row["key"] in aside:
             continue
         if not answers_agree(row["answer"], settled):
-            aside[row["key"]] = "independent_programs_answered_otherwise"
+            aside[row["key"]] = "checked_executable_answer_conflicts"
             new.append({"problem": row["problem"], "person_said": row["answer"], "programs_said": settled,
                         "why": aside[row["key"]], "at": round(time.time(), 3)})
     return new
@@ -546,15 +548,9 @@ async def learn_one_step(propose_one: ProposeOne, *, documents: Embed | None, qu
         state["spent"] = state["requests"] >= ROUNDS
         if candidate is not None:
             out["agreed"] = [candidate.pool_agreed + candidate.sealed_agreed, len(pool) + len(sealed)]
-            # A function that fits every answer but one a person gave names that answer as the likely mistake:
-            # it is set aside, and the group, smaller by one, is tried again from the start.
             odd = await asyncio.to_thread(_the_one_that_does_not_fit, candidate.code, group, steps)
             if odd is not None:
-                learning.setdefault("set_aside", {})[odd["key"]] = "does_not_fit_the_others"
-                await _write(SET_ASIDE_RELATIVE, json.dumps({**odd, "why": "does_not_fit_the_others",
-                                                             "at": round(time.time(), 3)}) + "\n", append=True)
-                learning["groups"].pop(group[0]["key"], None)
-                out["set_aside"] = {"problem": odd["problem"], "person_said": odd["person_said"],
-                                    "procedure_said": odd["procedure_said"]}
+                await note_to_check_async(odd["problem"])
+                out["awaiting_check"] = odd
     await _write(LEARNING_RELATIVE, dumps(learning))
     return out

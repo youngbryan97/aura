@@ -928,10 +928,8 @@ class _AnswersTheDesktopDirectly:
         receipt = result.receipt.to_dict()
         authority = str(receipt.get("promotion_authority") or "none")
         promoted = ""
-        if authority == "checked_verifier":
+        if authority == "checked_verifier" and result.verified:
             promoted = str(result.answer or "").strip()
-        elif authority == "independent_executable_consensus":
-            promoted = str(result.source_answer or result.answer or "").strip()
         logger.info(
             "[AmplifyV2-chat] task=%s mode=%s candidates=%s authority=%s -> %s",
             task_type, receipt.get("mode"), receipt.get("num_candidates"), authority,

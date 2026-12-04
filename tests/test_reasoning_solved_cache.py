@@ -29,11 +29,12 @@ def test_miss_then_store_then_hit(cache):
     assert hit.hits == 1
 
 
-def test_normalization_collides_phrasings(cache):
-    cache.put("Compute  2 + 2", "math", answer="4", confidence=0.9, mode="fast", verified=True)
-    # different whitespace + case must hit the same entry
-    hit = cache.get("compute 2 + 2", "math")
-    assert hit is not None and hit.answer == "4"
+def test_cache_identity_preserves_case_and_whitespace_inside_the_problem(cache):
+    objective = "What does print('A  B') print?"
+    cache.put(objective, "code", answer="A  B", confidence=0.9, mode="fast", verified=True)
+    assert cache.get(objective, "code").answer == "A  B"
+    assert cache.get("What does print('a  b') print?", "code") is None
+    assert cache.get("What does print('A B') print?", "code") is None
 
 
 def test_refuses_unverified(cache):

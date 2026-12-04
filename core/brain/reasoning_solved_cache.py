@@ -27,7 +27,6 @@ import hashlib
 import json
 import logging
 import os
-import re
 import tempfile
 import sys
 import threading
@@ -53,7 +52,7 @@ DEFAULT_CACHEABLE_TASK_TYPES: frozenset[str] = frozenset({"math", "code", "logic
 # Bump to invalidate every existing key when the key definition changes.
 # Old entries simply stop being found, which is the correct outcome: they
 # answered a question posed under a definition we no longer use.
-_CACHE_KEY_SCHEMA = 2
+_CACHE_KEY_SCHEMA = 3
 
 _DEFAULT_MAX_ENTRIES = 2000
 _DEFAULT_TTL_S = 14 * 24 * 3600.0  # two weeks
@@ -61,14 +60,6 @@ _DEFAULT_TTL_S = 14 * 24 * 3600.0  # two weeks
 # correct math answer ("4") is legitimately short and must still be cacheable.
 _MIN_ANSWER_CHARS = 1
 _MIN_CONFIDENCE = 0.55
-
-_WS_RE = re.compile(r"\s+")
-
-
-def _normalize_objective(objective: str) -> str:
-    """Whitespace/case-normalize so trivially-different phrasings collide."""
-    return _WS_RE.sub(" ", str(objective or "").strip().lower())
-
 
 def _context_fingerprint() -> str:
     """The environment an answer was derived in, and is only valid within.
@@ -96,7 +87,7 @@ def _problem_key(objective: str, task_type: str) -> str:
     payload = (
         f"{str(task_type or '').strip().lower()}\n"
         f"{_context_fingerprint()}\n"
-        f"{_normalize_objective(objective)}"
+        f"{objective}"
     )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 

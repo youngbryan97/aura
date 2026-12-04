@@ -258,20 +258,17 @@ class AmplifiedAnswer:
         }
 
 
-async def _note_what_independent_programs_agreed(objective: str, answer: Any, context: Any) -> None:
-    """A problem whose answer independent programs printed and her verifier passed is a solved example she met.
-
-    It goes to core/learning/examples_she_meets.py, which learns kinds of
-    problem from such examples while she is idle. Only a one-line answer
-    outside a response contract is noted, the form a kept procedure returns.
-    """
+async def _note_checked_executable_answer(objective: str, answer: Any, context: Any, verdict: Any) -> None:
+    """Keep a one-line executable answer only when a verifier reached it."""
+    if not ReasoningAmplifierV2._executable_verdict_is_authoritative(verdict):
+        return
     text = str(answer or "").strip()
     if not text or "\n" in text or str((context or {}).get("response_contract") or "").strip():
         return
     try:
-        from core.learning.examples_she_meets import note_met_async
+        from core.learning.examples_she_meets import CHECKED_EXECUTABLE, note_met_async
 
-        await note_met_async(str(objective or ""), text, "independent_programs_agreed")
+        await note_met_async(str(objective or ""), text, CHECKED_EXECUTABLE)
     except (OSError, RuntimeError, TypeError, ValueError) as exc:
         record_degradation("amplifier_v2_examples_she_meets", exc, severity="warning",
                            action="the solved example was not noted for learning in use")
@@ -1206,19 +1203,10 @@ class ReasoningAmplifierV2:
         # Whether that pass reached the delivered answer itself, which is what "verified" claims to the person and
         # what a checked verifier's authority to replace a draft rests on.
         delivered_reached = delivered_pass and self._executable_verdict_is_authoritative(delivered_verdict)
-        # A draft a check proved wrong is replaced by an answer the same checks find nothing wrong in, though nothing
-        # confirms it: the one is known wrong and the other is not. It is not called verified.
-        incumbent_verdict = request.context.get("_incumbent_verdict")
-        incumbent_refuted = bool(
-            incumbent_verdict is not None
-            and getattr(incumbent_verdict, "checked", False)
-            and not getattr(incumbent_verdict, "ok", True)
-        )
-        replaces_a_refuted_draft = delivered_pass and incumbent_refuted
         if verified_pass and not delivered_pass:
             fallbacks.append("delivered_rewrite_not_verified")
         delivered_confidence = (
-            confidence if delivered_pass else round(min(confidence, 0.55), 4)
+            confidence if delivered_reached else round(min(confidence, 0.55), 4)
         )
 
         # 9b. learn from the outcome — memoize wins, queue losses for idle retry.
@@ -1227,36 +1215,30 @@ class ReasoningAmplifierV2:
         # arithmetic to evaluate) must never be cached, or a wrong answer gets served as
         # truth forever. The hard bench caught exactly this poisoning.
         if "solved_cache_hit" not in fallbacks and not read_only_evaluation:
-            # Learned and cached only from an answer a check reached, or one independent programs agreed on; a clean
-            # audit of the working is no reason to serve the same answer again as solved.
-            learned_pass = verified_pass and (
-                self._executable_verdict_is_authoritative(verdict) or strategy == "independent_executable_consensus"
-            )
+            learned_pass = verified_pass and self._executable_verdict_is_authoritative(verdict)
             self._amplify_cp126_d45893c2_verification(answer, calibrated_answer, confidence, mode, problem, request, strategy, learned_pass, verifiers_run)
 
         # 10. record the episode so the next one is wiser.
-        if not read_only_evaluation:
+        original_reached = self._executable_verdict_is_authoritative(verdict)
+        if not read_only_evaluation and (original_reached or getattr(verdict, "outcome", "") == "contradicted"):
             try:
                 self._ensure_memory().record(
                     task_type=problem.task_type,
                     objective=problem.objective,
-                    passed=verified_pass,
+                    passed=original_reached,
                     verifier_issues=verifier_issues,
                 )
             except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
                 record_degradation("amplifier_v2_record", exc)
 
         promotion_authority = (
-            "independent_executable_consensus"
-            if strategy == "independent_executable_consensus"
-            else (
-                "preserve_incumbent"
-                if strategy == "verified_incumbent"
-                # The authority goes with the text the person receives: a rewrite that failed its own check
-                # carries none, though the text before it passed.
-                else ("checked_verifier" if delivered_reached or replaces_a_refuted_draft else "none")
-            )
+            "none" if not delivered_reached
+            else "preserve_incumbent" if strategy == "verified_incumbent"
+            else "checked_verifier"
         )
+        delivered_outcome = str(getattr(delivered_verdict, "outcome", "") or "unsupported")
+        if delivered_outcome == "verified" and not delivered_reached:
+            delivered_outcome = "unsupported"
         receipt = ReasoningReceipt(
             mode=mode.value,
             strategy_used=strategy,
@@ -1270,11 +1252,7 @@ class ReasoningAmplifierV2:
             epistemic_status=calibration.overall.value,
             promotion_authority=promotion_authority,
             # Of the text the person receives, not of a draft before it.
-            verification_outcome=(
-                str(getattr(delivered_verdict, "outcome", "") or "unsupported")
-                if delivered_verdict is not None
-                else "verifier_failed"
-            ),
+            verification_outcome=delivered_outcome if delivered_verdict is not None else "verifier_failed",
             evidence_refs=evidence[:6],
             known_failures=verifier_issues[:6],
             budget_used={
@@ -1290,8 +1268,8 @@ class ReasoningAmplifierV2:
                 request.context.get("_cognitive_operation_receipts") or []
             ),
         )
-        if promotion_authority == "independent_executable_consensus" and delivered_pass:
-            await _note_what_independent_programs_agreed(problem.objective, calibrated_answer, request.context)
+        if strategy == "executable_reasoning" and delivered_reached and not read_only_evaluation:
+            await _note_checked_executable_answer(problem.objective, calibrated_answer, request.context, delivered_verdict)
         logger.info(
             "[AmplifyV2] mode=%s task=%s cands=%d verifier=%s conf=%.2f status=%s",
             mode.value,
@@ -1324,7 +1302,7 @@ class ReasoningAmplifierV2:
         )
         excluded_programs: list[str] = []
         excluded_candidates: list[str] = []
-        executable_candidates: list[tuple[str, Any, str, str]] = []
+        executable_candidates: dict[str, list[tuple[str, str]]] = {}
         executable_was_attempted = False
         executable_attempts = min(len(executable_strategies), max(1, sample_budget))
         for operation_index in range(executable_attempts):
@@ -1375,10 +1353,8 @@ class ReasoningAmplifierV2:
             if not passed and candidate_sha256:
                 excluded_candidates.append(candidate_sha256)
             if passed:
-                executable_candidates.append(
+                executable_candidates.setdefault(str(executable.candidate), []).append(
                     (
-                        str(executable.candidate),
-                        executable_verdict,
                         str(executable.receipt.get("executed_structure_sha256") or ""),
                         str(executable.receipt.get("strategy") or ""),
                     )
@@ -1393,28 +1369,12 @@ class ReasoningAmplifierV2:
                     "executable_reasoning",
                 )
             fallbacks.append("executable_reasoning_not_authoritative" if passed else "executable_reasoning_refuted")
-        consensus: dict[str, list[tuple[str, Any, str, str]]] = {}
-        for row in executable_candidates:
-            consensus.setdefault(row[0], []).append(row)
-        consensus_rows = sorted(
-            (
-                rows
-                for rows in consensus.values()
-                if len({row[2] for row in rows if row[2]}) >= 2
-                and len({row[3] for row in rows if row[3]}) >= 2
-            ),
-            key=lambda rows: (-len(rows), rows[0][0]),
-        )
-        if consensus_rows:
-            winner_rows = consensus_rows[0]
-            fallbacks.append("independent_executable_consensus")
-            return (
-                winner_rows[0][0],
-                len(winner_rows) / max(1, executable_attempts),
-                winner_rows[0][1],
-                executable_attempts,
-                "independent_executable_consensus",
-            )
+        if any(
+            len({structure for structure, _ in readings if structure}) >= 2
+            and len({strategy for _, strategy in readings if strategy}) >= 2
+            for readings in executable_candidates.values()
+        ):
+            fallbacks.append("executable_agreement_without_answer_proof")
         seed_candidates = list(context.get("seed_candidates") or [])
         if (
             executable_was_attempted
@@ -1473,11 +1433,11 @@ class ReasoningAmplifierV2:
                             # Training data. A candidate whose check partly
                             # crashed or ran out of time taught the harness
                             # it was verified.
-                            verified=bool(
-                                getattr(v, "ok", False)
-                                and getattr(v, "verification_was_possible", True)
+                            verified=self._executable_verdict_is_authoritative(v),
+                            checked=(
+                                self._executable_verdict_is_authoritative(v)
+                                or getattr(v, "outcome", "") == "contradicted"
                             ),
-                            checked=bool(getattr(v, "checked", False)),
                             confidence=float(getattr(v, "score", 0.0) or 0.0),
                         )
                         for c, v in zip(candidates, verdicts, strict=True)
@@ -1573,7 +1533,7 @@ class ReasoningAmplifierV2:
 
         if not bool(getattr(verdict, "ok", False)) or not bool(
             getattr(verdict, "checked", False)
-        ):
+        ) or not getattr(verdict, "verification_was_possible", True):
             return False
         detail = getattr(verdict, "detail", None)
         if isinstance(detail, dict) and "assessment" in detail:
@@ -1595,7 +1555,7 @@ class ReasoningAmplifierV2:
             answer, agreement, verdict, n_cand, strategy = await self._shallow_path(
                 problem, guard_text, max(3, sample_budget), deadline, ReasoningMode.NORMAL, context, fallbacks
             )
-            if strategy in {"executable_reasoning", "independent_executable_consensus"}:
+            if strategy == "executable_reasoning":
                 return answer, agreement, verdict, n_cand, strategy
             if answer and time.monotonic() < deadline:
                 repaired = await self._sandbox_repair(answer, problem)

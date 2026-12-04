@@ -209,19 +209,15 @@ class _AmplifiesTheDraft:
                 "adopted"
                 if (
                     result.answer
-                    and receipt.get("promotion_authority")
-                    in {"checked_verifier", "independent_executable_consensus"}
+                    and result.verified
+                    and receipt.get("promotion_authority") == "checked_verifier"
                 )
                 else "kept draft"
             ),
         )
         authority = str(receipt.get("promotion_authority") or "none")
-        if authority == "checked_verifier" and result.answer and len(result.answer.strip()) >= 3:
+        if authority == "checked_verifier" and result.verified and result.answer and len(result.answer.strip()) >= 1:
             return result.answer.strip()
-        if authority == "independent_executable_consensus":
-            consensus_answer = str(result.source_answer or result.answer or "").strip()
-            if len(consensus_answer) >= 1:
-                return consensus_answer
         return draft
 
     async def _maybe_amplify_conversation(

@@ -30,11 +30,14 @@ class _Router:
         return "829348951"
 
 
-def _result(authority: str, answer: str):
+def _result(authority: str, answer: str, *, verified: bool | None = None):
     receipt = SimpleNamespace(
         to_dict=lambda: {"promotion_authority": authority, "mode": "deep", "num_candidates": 3}
     )
-    return SimpleNamespace(receipt=receipt, answer=answer, source_answer=answer)
+    return SimpleNamespace(
+        receipt=receipt, answer=answer, source_answer=answer,
+        verified=authority == "checked_verifier" if verified is None else verified,
+    )
 
 
 @pytest.fixture
@@ -70,9 +73,10 @@ def test_a_checked_answer_replaces_the_draft(priced, monkeypatch):
     assert kwargs["messages"][-1]["content"] == QUESTION
 
 
-def test_an_unchecked_answer_leaves_her_draft(priced, monkeypatch):
+@pytest.mark.parametrize("authority", ["none", "independent_executable_consensus", "checked_verifier"])
+def test_an_unchecked_answer_leaves_her_draft(priced, monkeypatch, authority):
     async def _amplify_turn(objective, generate, **kwargs):
-        return _result("none", "something else")
+        return _result(authority, "something else", verified=False)
 
     monkeypatch.setattr(amp, "amplify_turn", _amplify_turn)
     out = asyncio.run(

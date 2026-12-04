@@ -445,7 +445,7 @@ async def test_exhausted_operations_retain_incumbent_without_extra_sampling(tmp_
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("same_execution", [False, True])
-async def test_consensus_requires_distinct_executed_program_structures(tmp_path, same_execution) -> None:
+async def test_agreement_tracks_distinct_structures_without_promoting_an_answer(tmp_path, same_execution) -> None:
     calls = 0
 
     async def generate(_prompt: str, _temperature: float) -> str:
@@ -501,14 +501,13 @@ async def test_consensus_requires_distinct_executed_program_structures(tmp_path,
 
     first, second = result.receipt.cognitive_operations
     assert first["program_sha256"] != second["program_sha256"]
-    expected = "executable_reasoning_retained_incumbent" if same_execution else "independent_executable_consensus"
-    assert result.receipt.strategy_used == expected
+    assert result.receipt.strategy_used == "executable_reasoning_retained_incumbent"
+    assert result.receipt.promotion_authority == "none"
+    assert result.source_answer == 'FINAL_ANSWER: {"answer":5}'
+    assert not result.verified
     if same_execution:
         assert first["executed_structure_sha256"] == second["executed_structure_sha256"]
-        assert result.receipt.promotion_authority != "independent_executable_consensus"
-    else:
-        assert result.source_answer == 'FINAL_ANSWER: {"answer":4}'
-        assert result.receipt.promotion_authority == "independent_executable_consensus"
+    assert ("executable_agreement_without_answer_proof" in result.receipt.fallbacks_used) is not same_execution
 
 
 @pytest.mark.asyncio
@@ -592,5 +591,7 @@ async def test_a_second_program_is_told_the_first_is_withheld_not_that_a_verifie
     # ... but its answer passed, so it is neither withheld nor called refuted.
     assert first["candidate_sha256"] not in prompts[1]
     assert "refuted" not in prompts[1] and "rejected" not in prompts[1]
-    assert result.receipt.promotion_authority == "independent_executable_consensus"
+    assert result.receipt.promotion_authority == "none"
+    assert "executable_agreement_without_answer_proof" in result.receipt.fallbacks_used
+    assert result.receipt.verification_outcome != "verified"
     assert "executable_reasoning_refuted" not in result.receipt.fallbacks_used

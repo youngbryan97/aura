@@ -1256,40 +1256,25 @@ class ResponseGenerationPhase(_RunsTheGenerationSteps, _RunsTheRequiredSearch, B
             return draft
 
         receipt = result.receipt.to_dict()
+        authority = str(receipt.get("promotion_authority") or "none")
+        adopted = bool(result.answer and result.verified and authority == "checked_verifier")
         self._last_reasoning_receipt = receipt
         state.response_modifiers["reasoning_receipt"] = receipt
         state.response_modifiers["reasoning_amplifier_v2_active_phase"] = {
             "task_type": task_type,
             "verified": bool(result.verified),
             "confidence": float(result.confidence),
-            "promotion_authority": str(
-                receipt.get("promotion_authority") or "none"
-            ),
-            "adopted": bool(
-                result.answer
-                and receipt.get("promotion_authority")
-                in {"checked_verifier", "independent_executable_consensus"}
-            ),
+            "promotion_authority": authority if adopted else "none",
+            "adopted": adopted,
         }
-        authority = str(receipt.get("promotion_authority") or "none")
         logger.info(
             "[AmplifyV2-active-phase] task=%s authority=%s conf=%.2f -> %s",
             task_type,
             authority,
             result.confidence,
-            "adopted"
-            if (
-                result.answer
-                and authority
-                in {"checked_verifier", "independent_executable_consensus"}
-            )
-            else "kept draft",
+            "adopted" if adopted else "kept draft",
         )
-        promoted_answer = ""
-        if authority == "checked_verifier":
-            promoted_answer = str(result.answer or "").strip()
-        elif authority == "independent_executable_consensus":
-            promoted_answer = str(result.source_answer or result.answer or "").strip()
+        promoted_answer = str(result.answer or "").strip() if adopted else ""
         if promoted_answer:
             amplified_text = attributed_text(
                 promoted_answer,

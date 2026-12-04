@@ -142,11 +142,10 @@ def _her_embedder() -> tuple[Any, Any]:
 
 
 async def _check_one_she_answered(router: Any) -> dict[str, Any]:
-    """Settle one request she answered in chat by independent programs, when it is one they can settle.
+    """Check one request she answered in chat with an executable candidate.
 
-    The amplifier notes a problem whose programs agree and whose answer her
-    verifier passes as a solved example she met (independent_programs_agreed);
-    learn_one_step then learns kinds from those. Her model is asked at
+    The amplifier notes independently verified executable answers as solved
+    examples. Her model is asked at
     background priority, so a person's turn comes first.
     """
     from core.brain.executable_reasoning import should_use_executable_reasoning

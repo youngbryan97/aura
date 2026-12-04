@@ -149,7 +149,7 @@ async def test_a_kind_she_met_is_learned_kept_and_answers_from_then_on(her_data)
     out = await meets.learn_one_step(propose_one, documents=_embed, queries=_embed)
     assert out["retired"] == [] and out["disputed"] == [name]
     # Independent programs that answer as the person did retire it, with the counterexample kept.
-    meets.note_met("orders total of 40 and 44", "85", "independent_programs_agreed")
+    meets.note_met("orders total of 40 and 44", "85", meets.CHECKED_EXECUTABLE)
     out = await meets.learn_one_step(propose_one, documents=_embed, queries=_embed)
     assert out["retired"] == [name]
     book = ProcedureBook.from_json(json.loads((her_data / KEPT_BOOK_RELATIVE).read_text()))
@@ -220,15 +220,19 @@ async def test_nothing_is_grouped_without_her_embedder(her_data) -> None:
 
 
 @pytest.mark.asyncio
-async def test_what_independent_programs_agreed_on_is_noted_once_and_only_as_one_line(her_data) -> None:
-    from core.brain.reasoning_amplifier_v2 import _note_what_independent_programs_agreed
+async def test_only_one_line_answers_reached_by_a_verifier_teach_a_procedure(her_data) -> None:
+    from core.brain.reasoning_amplifier_v2 import _note_checked_executable_answer
+    from core.brain.verifiers.base import VerificationResult
 
-    await _note_what_independent_programs_agreed("What is 6 times 7?", "42", {})
-    await _note_what_independent_programs_agreed("Explain 6 times 7.", "It is 42.\nBecause...", {})
-    await _note_what_independent_programs_agreed("Give JSON", "{\"a\": 1}", {"response_contract": "json"})
+    definite = VerificationResult("math", True, True, reaches_the_answer=True)
+    audit = VerificationResult("math", True, True)
+    await _note_checked_executable_answer("What is 6 times 7?", "42", {}, definite)
+    await _note_checked_executable_answer("Explain 6 times 7.", "It is 42.\nBecause...", {}, definite)
+    await _note_checked_executable_answer("Give JSON", "{\"a\": 1}", {"response_contract": "json"}, definite)
+    await _note_checked_executable_answer("What is 8 times 9?", "72", {}, audit)
     rows = meets.met_examples()
     assert [(r["problem"], r["answer"], r["source"]) for r in rows] == [
-        ("What is 6 times 7?", "42", "independent_programs_agreed")]
+        ("What is 6 times 7?", "42", meets.CHECKED_EXECUTABLE)]
 
 
 @pytest.mark.asyncio
@@ -308,7 +312,7 @@ async def test_a_person_who_contradicts_a_kept_procedure_disputes_it_and_does_no
     assert meets.next_to_check()["problem"] == "orders total of 40 and 44"  # programs will settle it
 
     # Programs agree with the procedure: the person's answer stays disputed and out of learning.
-    meets.note_met("orders total of 40 and 44", "84", "independent_programs_agreed")
+    meets.note_met("orders total of 40 and 44", "84", meets.CHECKED_EXECUTABLE)
     out = await meets.learn_one_step(propose_one, documents=_embed, queries=_embed)
     assert out["retired"] == [] and out["agreed_with_kept"] == 1
     learning = json.loads((her_data / meets.LEARNING_RELATIVE).read_text())
@@ -332,7 +336,7 @@ async def test_programs_that_contradict_a_kept_procedure_retire_it(her_data) -> 
         return ""
 
     assert (await meets.learn_one_step(propose_one, documents=_embed, queries=_embed))["disputed"] == ["orders"]
-    meets.note_met("orders total of 40 and 44", "84", "independent_programs_agreed")
+    meets.note_met("orders total of 40 and 44", "84", meets.CHECKED_EXECUTABLE)
     out = await meets.learn_one_step(propose_one, documents=_embed, queries=_embed)
     assert out["retired"] == ["orders"]
     learning = json.loads((her_data / meets.LEARNING_RELATIVE).read_text())
@@ -342,12 +346,23 @@ async def test_programs_that_contradict_a_kept_procedure_retire_it(her_data) -> 
 
 def test_a_persons_answer_that_programs_answer_otherwise_is_set_aside() -> None:
     rows = [{"key": "a", "problem": "orders total of 1 and 2", "answer": "4", "source": "a_person_gave_it"},
-            {"key": "a~p", "problem": "orders total of 1 and 2", "answer": "3", "source": "independent_programs_agreed"},
+            {"key": "a~p", "problem": "orders total of 1 and 2", "answer": "3", "source": meets.CHECKED_EXECUTABLE},
             {"key": "b", "problem": "orders total of 2 and 2", "answer": "4", "source": "a_person_gave_it"}]
     learning: dict = {}
     aside = meets._settle_what_people_said(rows, learning)
     assert [a["person_said"] for a in aside] == ["4"] and learning["set_aside"] == {
-        "a": "independent_programs_answered_otherwise"}
+        "a": "checked_executable_answer_conflicts"}
+
+
+def test_old_program_agreement_and_other_problem_text_do_not_set_aside_user_evidence() -> None:
+    rows = [
+        {"key": "a", "problem": "print('A')", "answer": "A", "source": "a_person_gave_it"},
+        {"key": "b", "problem": "print('A')", "answer": "B", "source": "independent_programs_agreed"},
+        {"key": "c", "problem": "print('a')", "answer": "a", "source": meets.CHECKED_EXECUTABLE},
+    ]
+    learning = {"set_aside": {"a": "independent_programs_answered_otherwise"}}
+    assert meets._settle_what_people_said(rows, learning) == []
+    assert not learning["set_aside"]
 
 
 @needs_boundary
