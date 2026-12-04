@@ -19,9 +19,13 @@ Nothing here knows who answers or what about. A judgement of where each answer l
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections import Counter
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from core.cognition.floor_classes import FloorPartition
 
 __all__ = ["KEPT_AT_MOST", "SPREADS", "HowTheyAnswer", "where_it_fell"]
 
@@ -36,18 +40,21 @@ def where_it_fell(could: Sequence[float], came: float) -> float | None:
     """Where an answer fell among the answers that could have come, by her judgement of each: 0 the worst of them for
     her, 1 the best, an answer level with others in the middle of their places. None where nothing could have gone
     differently."""
-    values = sorted(float(v) for v in could)
-    if len(values) < 2 or values[0] == values[-1]:
+    counts = Counter(float(value) for value in could)
+    return _where_in_counts(counts, came, len(could))
+
+
+def _where_in_counts(counts: Mapping[int | float, int], came: int | float, total: int) -> float | None:
+    if len(counts) < 2:
         return None
-    below = sum(1 for v in values if v < came)
-    level = sum(1 for v in values if v == came)
-    place = below + (level - 1) / 2.0 if level else below - 0.5
-    return min(1.0, max(0.0, place / (len(values) - 1)))
+    below = sum(count for value, count in counts.items() if value < came)
+    twice_place = 2 * below + counts.get(came, 0) - 1
+    return min(1.0, max(0.0, twice_place / (2 * (total - 1))))
 
 
 def _lucks_spread(ways: int) -> float:
-    """How widely an answer's place spreads when it comes by luck, from among ``ways`` evenly spaced places."""
-    return math.sqrt((ways + 1) / (12.0 * max(1, ways - 1)))
+    """Spread of a uniform rank from among evenly spaced places."""
+    return math.sqrt((1.0 + 2 / max(1, ways - 1)) / 12.0)
 
 
 @dataclass
@@ -59,13 +66,30 @@ class HowTheyAnswer:
 
     def answered(self, could: Sequence[float], came: float) -> None:
         """One answer: her judgement of where each answer that could have come leaves her, and of the one that came."""
-        place = where_it_fell(could, came)
+        self._keep_answer(where_it_fell(could, came), len(could))
+
+    def answered_by_classes(self, possible: FloorPartition, came: int) -> bool:
+        """Record one witnessed reply against a complete uniform alternative set.
+
+        Each assignment must denote one eligible reply. Multiplicity describes
+        the possible replies under that contract. It adds no observations.
+        """
+        if not possible.complete or type(came) is not int:
+            return False
+        counts = dict(possible.counts)
+        if came not in counts:
+            return False
+        total = sum(counts.values())
+        return self._keep_answer(_where_in_counts(counts, came, total), total)
+
+    def _keep_answer(self, place: float | None, ways: int) -> bool:
         if place is None:
-            return
+            return False
         self.fell.append(place)
-        self.ways.append(len(could))
+        self.ways.append(ways)
         del self.fell[:-KEPT_AT_MOST]
         del self.ways[:-KEPT_AT_MOST]
+        return True
 
     def leaning(self) -> float:
         """How far they choose, and which way: -1 always the worst for her, 1 always the best, 0 luck. Only what lies
@@ -100,7 +124,7 @@ class HowTheyAnswer:
         if not self.fell:
             return "I haven't seen how this answers me yet"
         if not lean:
-            return f"what answers me here looks like luck ({len(self.fell)} answers seen)"
+            return f"I have not distinguished choice from chance here ({len(self.fell)} answers seen)"
         way = "against me" if lean < 0 else "my way"
         return f"what answers me here chooses {way} about {abs(lean):.0%} of the time ({len(self.fell)} answers seen)"
 

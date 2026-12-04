@@ -11,10 +11,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Final
 
+from core.cognition.floor_classes import FloorPartition, classify_floor_program
 from core.cognition.procedure import (
     Backend,
     Effect,
@@ -33,6 +34,7 @@ from core.learning.procedure_induction import Instruction, Program
 from core.learning.semantic_program_floor import (
     DEFAULT_SEMANTIC_FLOOR_FUEL,
     SemanticFloorExecution,
+    compile_open_integer_program_to_floor,
     compile_source_independent_program_to_floor,
     execute_semantic_floor_program,
     semantic_primitive_type_signature,
@@ -349,6 +351,34 @@ def from_semantic_program(
     )
 
 
+def classify_semantic_procedure_outputs(
+    procedure: Procedure,
+    domains: Mapping[str, Iterable[int]],
+    **budgets: int,
+) -> FloorPartition:
+    """Measure a learned integer computation over its applicable input region.
+
+    The result is scoped execution evidence. Registration, observed reliability
+    and promotion continue to use their existing independent evidence.
+    """
+    stored = procedure.program
+    if procedure.backend is not Backend.RLC or not isinstance(stored, SemanticProcedureProgram):
+        raise TypeError("semantic class execution requires an RLC procedure")
+    if stored.output_type != "integer" or any(kind != "integer" for kind in stored.input_types):
+        raise ValueError("semantic class execution requires integer inputs and output")
+    values = {key: tuple(domain) for key, domain in domains.items()}
+    if any(
+        precondition.key not in values or any(
+            not precondition.satisfied_by({precondition.key: value})
+            for value in values[precondition.key]
+        )
+        for precondition in procedure.signature.preconditions
+    ):
+        raise ValueError("the supplied domain includes inputs outside the procedure's preconditions")
+    program = compile_open_integer_program_to_floor(stored.program, stored.input_keys)
+    return classify_floor_program(program, values, **budgets)
+
+
 def execute_semantic_procedure(
     procedure: Procedure,
     state: dict[str, Any],
@@ -426,6 +456,7 @@ __all__ = [
     "SEMANTIC_PROCEDURE_PROGRAM_SCHEMA",
     "SemanticProcedureExecution",
     "SemanticProcedureProgram",
+    "classify_semantic_procedure_outputs",
     "execute_semantic_procedure",
     "from_semantic_program",
     "semantic_procedure_backend",

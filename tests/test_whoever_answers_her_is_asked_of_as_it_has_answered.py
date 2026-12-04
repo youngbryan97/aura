@@ -13,6 +13,8 @@ import random
 import pytest
 
 from core.agency.looking_ahead import answers_ready, how_it_was_answered, look_ahead
+from core.cognition.floor_classes import OpenFloorProgram, classify_floor_program
+from core.cognition.the_floor_she_stands_on import V
 from core.cognition.how_they_answer import HowTheyAnswer, where_it_fell
 from core.perception.how_it_moves import RULES, HowItMoves
 from core.perception.what_is_there import Arrangement, Cell
@@ -139,3 +141,19 @@ def test_where_it_answers_against_her_the_move_is_said_with_her_answers_ready() 
     # By luck, nothing is added: a die is not answered.
     assert _with_her_answers_ready(ahead, knows=knows, laid_out=laid_out, choices=list(ACTS),
                                    world=_AWorldThatPutsThingsDown(), toward="", approach="", weights=None) == ahead
+
+
+def test_exact_reply_classes_preserve_ranks_without_inventing_observations() -> None:
+    reply = OpenFloorProgram.from_expression(V("worth"), ("identity", "worth"))
+    inputs = {"identity": range(4), "worth": (1, 5, 6)}
+    computed = classify_floor_program(reply, inputs)
+    partial = classify_floor_program(reply, inputs, max_cells=2)
+    exhaustive = HowTheyAnswer()
+    compressed = HowTheyAnswer()
+    assert not compressed.answered_by_classes(partial, 5)
+    assert not compressed.answered_by_classes(computed, 9)
+    assert compressed.answered_by_classes(computed, 5)
+    exhaustive.answered([value for value in inputs["worth"] for _ in inputs["identity"]], 5)
+    assert compressed.fell == exhaustive.fell == [0.5]
+    assert compressed.ways == exhaustive.ways == [12]
+    assert compressed.leaning() == exhaustive.leaning() == 0.0

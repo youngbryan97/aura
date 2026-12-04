@@ -17,7 +17,7 @@ import hashlib
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from core.cognition.the_floor_she_stands_on import (
     BELOW,
@@ -51,6 +51,9 @@ from core.learning.semantic_program_ir import (
     SemanticValue,
     normalize_semantic_value,
 )
+
+if TYPE_CHECKING:
+    from core.cognition.floor_classes import OpenFloorProgram
 
 SEMANTIC_FLOOR_PROGRAM_SCHEMA: Final = "aura.semantic_floor_program.v1"
 SEMANTIC_FLOOR_PROCEDURE_SCHEMA: Final = "aura.semantic_floor_procedure.v1"
@@ -576,24 +579,23 @@ def _semantic_value(value: Any) -> SemanticValue:
     raise ValueError("semantic floor emitted a value outside the exact algebra")
 
 
-def _compile_body(program: Program, public_inputs: tuple[SemanticValue, ...]) -> Any:
+def _compile_body(program: Program, inputs: tuple[tuple[str, Any], ...]) -> Any:
     registers = [f"register_{index}" for index in range(program.n_inputs)]
-    register_types = [_INT if isinstance(value, int) else _SEQUENCE for value in public_inputs]
-    body: Any = None
-    bindings: list[tuple[str, Any]] = [
-        (registers[index], _floor_value(public_inputs[index])) for index in range(program.n_inputs)
-    ]
+    register_types = [kind for kind, _ in inputs]
+    bindings = list(zip(registers, (expression for _, expression in inputs), strict=True))
     for ordinal, instruction in enumerate(program.instructions):
         primitive = PRIMITIVES_BY_NAME.get(instruction.op)
         signature = _TYPE_SIGNATURES.get(instruction.op)
+        output = program.n_inputs + ordinal
         if (
             primitive is None
             or signature is None
             or len(instruction.args) != primitive.arity
+            or any(type(arg) is not int or not 0 <= arg < output for arg in instruction.args)
             or tuple(register_types[argument] for argument in instruction.args) != signature[0]
         ):
             raise ValueError("semantic IR primitive signature has no floor meaning")
-        name = f"register_{program.n_inputs + ordinal}"
+        name = f"register_{output}"
         expression = _primitive(
             instruction.op,
             tuple(V(registers[argument]) for argument in instruction.args),
@@ -605,6 +607,24 @@ def _compile_body(program: Program, public_inputs: tuple[SemanticValue, ...]) ->
     for name, value in reversed(bindings):
         body = LET(name, value, body)
     return body
+
+
+def _compile_closed_body(program: Program, inputs: tuple[SemanticValue, ...]) -> Code:
+    return build(_compile_body(program, tuple(
+        (_INT if isinstance(value, int) else _SEQUENCE, _floor_value(value)) for value in inputs
+    )))
+
+
+def compile_open_integer_program_to_floor(program: Program, input_keys: tuple[str, ...]) -> OpenFloorProgram:
+    """Lower a typed integer procedure for diagnostics over caller-declared domains."""
+    from core.cognition.floor_classes import OpenFloorProgram
+
+    if len(input_keys) != program.n_inputs or not program.instructions:
+        raise ValueError("open semantic floor compilation requires matching inputs and a program")
+    _require_complete_floor()
+    names = tuple(f"argument_{index}" for index in range(program.n_inputs))
+    expression = _compile_body(program, tuple((_INT, V(name)) for name in names))
+    return OpenFloorProgram(build(expression, names), input_keys)
 
 
 @dataclass(frozen=True, slots=True)
@@ -657,7 +677,7 @@ def compile_semantic_program_to_floor(
         raise ValueError("semantic floor public inputs are invalid")
     inputs = tuple(normalize_semantic_value(value) for value in public_inputs)
     _require_complete_floor()
-    code = build(_compile_body(ir.to_program(), inputs))
+    code = _compile_closed_body(ir.to_program(), inputs)
     body = {
         "schema": SEMANTIC_FLOOR_PROGRAM_SCHEMA,
         "ir_receipt_sha256": ir.receipt()["receipt_sha256"],
@@ -699,21 +719,9 @@ def compile_source_independent_program_to_floor(
         and all(character in "0123456789abcdef" for character in provenance_receipt_sha256)
     ):
         raise ValueError("semantic procedure provenance receipt is invalid")
-    for ordinal, instruction in enumerate(program.instructions):
-        output = program.n_inputs + ordinal
-        primitive = PRIMITIVES_BY_NAME.get(instruction.op)
-        if (
-            primitive is None
-            or len(instruction.args) != primitive.arity
-            or any(
-                type(argument) is not int or not 0 <= argument < output
-                for argument in instruction.args
-            )
-        ):
-            raise ValueError("semantic procedure is not a validated forward program")
     inputs = tuple(normalize_semantic_value(value) for value in public_inputs)
     _require_complete_floor()
-    code = build(_compile_body(program, inputs))
+    code = _compile_closed_body(program, inputs)
     body = {
         "schema": SEMANTIC_FLOOR_PROCEDURE_SCHEMA,
         "program_sha256": program.sha(),
@@ -820,6 +828,7 @@ __all__ = [
     "SemanticFloorExecution",
     "SemanticFloorProgram",
     "compile_semantic_program_to_floor",
+    "compile_open_integer_program_to_floor",
     "compile_source_independent_program_to_floor",
     "execute_semantic_floor_program",
     "semantic_floor_primitive_coverage",

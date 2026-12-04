@@ -18,6 +18,7 @@ from core.cognition.procedure_execution import BackendResult, execute_procedure
 from core.cognition.procedure_planning import execute_procedure_plan, plan_procedure
 from core.learning.semantic_procedure_currency import (
     SemanticProcedureProgram,
+    classify_semantic_procedure_outputs,
     execute_semantic_procedure,
     from_semantic_program,
     semantic_procedure_backend,
@@ -287,3 +288,21 @@ def test_shared_execution_keeps_floor_resource_limits() -> None:
     )
     assert not result.completed
     assert "semantic:result" not in result.resulting_state
+
+
+def test_registered_procedure_classification_preserves_execution_and_observed_reliability():
+    procedure = from_semantic_program(
+        _ir(2, (("sub", (0, 1)),)),
+        input_keys=("register_0", "remaining"),
+        output_key="used",
+        registry=reset_procedure_registry_for_test(),
+    )
+    inputs = {"remaining": range(3), "register_0": (6, 10)}
+    partition = classify_semantic_procedure_outputs(procedure, inputs)
+    assert partition.complete
+    for cell in partition.classes:
+        witness = {key: next(iter(values)) for key, values in cell.domain}
+        assert execute_semantic_procedure(procedure, witness).result == cell.outcome
+    assert partition.counts == ((4, 1), (5, 1), (6, 1), (8, 1), (9, 1), (10, 1))
+    assert procedure.value.uses == 0
+    assert not classify_semantic_procedure_outputs(procedure, inputs, max_cells=1).complete
