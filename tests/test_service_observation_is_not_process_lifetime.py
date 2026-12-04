@@ -2,6 +2,7 @@ import asyncio
 
 import pytest
 
+from core.resilience.stability_guardian import StabilityGuardian
 from core.runtime.control_plane import (
     DesiredServiceSpec,
     PressureSnapshot,
@@ -110,4 +111,38 @@ async def test_desktop_wait_still_obeys_explicit_cancellation(monkeypatch):
         with pytest.raises(asyncio.CancelledError):
             await root
     finally:
+        await tree.stop()
+
+
+@pytest.mark.asyncio
+async def test_task_pressure_preserves_desktop_lifetime_and_pending_operations(monkeypatch):
+    tree = SupervisionTree()
+    monkeypatch.setattr(tree, "_register_with_control_plane", lambda: None)
+    monkeypatch.setattr(tree, "_publish_conditions", lambda: None)
+    guardian = StabilityGuardian(orchestrator=None)
+    monkeypatch.setattr(guardian, "MAX_TASK_COUNT", 1)
+    monkeypatch.setattr(guardian, "MAX_UNSUPERVISED_TASK_COUNT", 0)
+    stop = asyncio.Event()
+    release = asyncio.Event()
+    root = asyncio.create_task(tree.wait_forever(until=stop))
+    pending = asyncio.create_task(release.wait(), name="pending-operation")
+    try:
+        await asyncio.sleep(0)
+        report = await guardian._check_asyncio_tasks()
+        assert report.healthy is False
+        assert "Event.wait=" in report.message
+        assert "SupervisionTree.wait_forever=" in report.message
+        assert not root.cancelling()
+        assert not pending.cancelling()
+        release.set()
+        assert await asyncio.wait_for(pending, 1.0) is True
+        stop.set()
+        await asyncio.wait_for(root, 1.0)
+        await tree.stop()
+        assert (await guardian._check_asyncio_tasks()).healthy is True
+    finally:
+        for task in (root, pending):
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(root, pending, return_exceptions=True)
         await tree.stop()

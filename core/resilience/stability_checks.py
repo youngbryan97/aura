@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections import Counter
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -79,58 +80,29 @@ class _ChecksEachSubsystem:
         return HealthCheckResult("memory", True, f"Memory OK: {pct:.0f}%")
 
     async def _check_asyncio_tasks(self) -> HealthCheckResult:
-        from .stability_guardian import (
-            HealthCheckResult,
-            _record_guardian_degradation,
-            logger,
-        )
+        from .stability_guardian import HealthCheckResult
 
-        tasks = list(asyncio.all_tasks())
-        n     = len(tasks)
         current = asyncio.current_task()
-        supervised = sum(1 for t in tasks if getattr(t, "_aura_supervised", False))
-        anonymous_unsupervised = [
-            t for t in tasks
-            if t is not current
-            and not getattr(t, "_aura_supervised", False)
-            and (t.get_name().startswith("Task") or "Task-" in t.get_name())
-        ]
-
-        if n > self.MAX_TASK_COUNT or len(anonymous_unsupervised) > self.MAX_UNSUPERVISED_TASK_COUNT:
-            cancelled_count = 0
-            action = "repair_cooldown_active"
-            if self._repair_allowed("asyncio_task_shedding", 30.0):
-                action = "task_shedding_attempted"
-                for t in anonymous_unsupervised:
-                    try:
-                        t.cancel()
-                        cancelled_count += 1
-                    except (RuntimeError, AttributeError, TypeError, ValueError) as _exc:
-                        _record_guardian_degradation(_exc)
-                        logger.debug("Suppressed Exception: %s", _exc)
-                    if n - cancelled_count <= self.MAX_TASK_COUNT - 20:
-                        break
-
-            names = [t.get_name() for t in tasks[:20]]
-            try:
-                from core.utils.task_tracker import get_task_tracker
-
-                tracker_stats = get_task_tracker().get_stats()
-            except (ImportError, AttributeError, RuntimeError):
-                tracker_stats = {"active": 0, "high_water": 0}
+        tasks = tuple(task for task in asyncio.all_tasks() if task is not current)
+        unsupervised = tuple(task for task in tasks if not getattr(task, "_aura_supervised", False))
+        supervised_count = len(tasks) - len(unsupervised)
+        if len(tasks) > self.MAX_TASK_COUNT or len(unsupervised) > self.MAX_UNSUPERVISED_TASK_COUNT:
+            # The census observes pressure. Only the owner of an operation can
+            # decide if interrupting it is safe, including for implicit tasks.
+            by_coroutine = Counter(
+                getattr(task.get_coro(), "__qualname__", type(task.get_coro()).__name__)
+                for task in unsupervised
+            )
+            busiest = ", ".join(f"{name}={count}" for name, count in by_coroutine.most_common(8))
+            detail = f"; unsupervised coroutine counts: {busiest}" if busiest else ""
             return HealthCheckResult(
                 "asyncio_tasks", False,
-                f"Task explosion: {n} tasks ({supervised} supervised / {n - supervised} unsupervised, anonymous={len(anonymous_unsupervised)}). Sample: {names}",
+                f"Task pressure: {len(tasks)} tasks ({supervised_count} supervised / "
+                f"{len(unsupervised)} unsupervised){detail}",
                 severity="error",
-                action_taken=(
-                    f"{action}; cancelled={cancelled_count}; "
-                    f"tracker_active={tracker_stats.get('active', 0)} high_water={tracker_stats.get('high_water', 0)}"
-                ),
             )
 
-        # Check for tasks that look stuck (created a long time ago and still running)
-        # We can't easily check creation time in Python, so we just count
-        return HealthCheckResult("asyncio_tasks", True, f"Tasks: {n} (OK, supervised={supervised})")
+        return HealthCheckResult("asyncio_tasks", True, f"Tasks: {len(tasks)} (OK, supervised={supervised_count})")
 
     async def _check_lock_watchdog(self) -> HealthCheckResult:
         from .stability_guardian import (
