@@ -2031,7 +2031,8 @@ end tell
 
         payload = self._target_json(target)
         domain = str(payload.get("domain") or "").strip().lower()
-        raw_value = str(payload.get("value") or "").strip()
+        supplied = payload.get("value")
+        raw_value = str(supplied).strip() if supplied is not None else ""
         affordance = get_affordance(domain)
         if affordance is None:
             return {"ok": False, "error": f"No known OS affordance for '{domain}'."}
@@ -2064,9 +2065,18 @@ end tell
 
         previous = await _read()
         try:
-            await setter(affordance.to_setter_arg(value))
+            change = await setter(affordance.to_setter_arg(value))
         except (RuntimeError, OSError, TypeError, ValueError, TimeoutError) as exc:
             return {"ok": False, "error": f"{domain} change failed: {exc}", "domain": domain}
+
+        accepted = change if isinstance(change, bool) else getattr(change, "success", False)
+        if accepted is not True:
+            detail = getattr(change, "error", None) or "the adapter did not report a verified effect"
+            return {
+                "ok": False, "effect_verified": False, "action": "system_control",
+                "domain": domain, "value": value, "previous": previous[:300],
+                "error": f"{domain} does not confirm the goal-state: {detail}",
+            }
 
         # Goal-state read-back. It is racy on modern macOS (e.g. the
         # wallpaper store reports `missing value` for a moment after a

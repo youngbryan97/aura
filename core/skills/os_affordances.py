@@ -25,7 +25,6 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 from core.language.concepts import extract_object_description, object_class_pattern
@@ -181,22 +180,16 @@ def _extract_volume(text: str) -> str | None:
 # ── read-back confirmations ────────────────────────────────────────────
 
 def _confirm_wallpaper(readback: str, value: str) -> bool:
-    return bool(value) and Path(value).name.lower() in str(readback or "").lower()
+    return bool(value) and readback == value
 
 
 def _confirm_dark_mode(readback: str, value: str) -> bool:
     want = "dark" if value == "true" else "light"
-    return want in str(readback or "").lower()
+    return readback == want
 
 
 def _confirm_volume(readback: str, value: str) -> bool:
-    try:
-        # macOS quantizes volume to 16 steps (~6.25% each), so the read-back
-        # may differ from the request by up to one step.
-        return abs(int(str(readback).strip()) - int(value)) <= 5
-    # not a failure: a value that is not a number is not one this can read.
-    except (TypeError, ValueError):
-        return False
+    return readback == value
 
 
 # ── the registry ───────────────────────────────────────────────────────
@@ -270,7 +263,7 @@ def validate_value(affordance: OSAffordance, value: str) -> str | None:
     if affordance.value_kind == "toggle":
         return text if text in {"true", "false"} else None
     if affordance.value_kind == "level":
-        return str(max(0, min(100, int(text)))) if text.isdigit() else None
+        return str(max(0, min(100, int(text)))) if text.isascii() and text.isdecimal() else None
     if affordance.value_kind == "image":
         return text or None
     return text or None

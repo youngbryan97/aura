@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import tempfile
+import json
 from pathlib import Path
+from subprocess import CompletedProcess
 
 import pytest
 
@@ -101,8 +102,6 @@ class FakeSubprocessGateway:
         self.calls: list[dict[str, object]] = []
 
     async def run_async(self, argv, **kwargs):
-        from subprocess import CompletedProcess
-
         self.calls.append({"argv": list(argv), **kwargs})
         process = CompletedProcess(argv, self.returncode, self.stdout.decode("utf-8"), "")
         if kwargs.get("check"):
@@ -210,6 +209,123 @@ async def test_os_settings_read_probe_uses_subprocess_gateway(monkeypatch) -> No
     assert volume == 42
     assert gateway.calls[0]["read_only"] is True
     assert gateway.calls[0]["source"] == "os_settings.get_volume"
+
+
+@pytest.mark.asyncio
+async def test_os_settings_missing_reads_are_unknown_and_zero_is_observed(monkeypatch) -> None:
+    from core.capabilities import os_settings as module
+
+    gateway = FakeSubprocessGateway(stdout=b"50", returncode=1)
+    monkeypatch.setattr(module, "get_subprocess_gateway", lambda: gateway)
+    adapter = OSSettingsAdapter()
+
+    assert await adapter.get_volume() is None
+    assert await adapter.get_appearance_mode() == "unknown"
+    assert adapter.observe_health().score is None
+
+    gateway.stdout = b"0"
+    gateway.returncode = 0
+    assert await adapter.get_volume() == 0
+    assert adapter.observe_health().score == 1.0
+    assert adapter.observe_health().measurement_source == "os_settings.get_volume"
+
+    gateway.stdout = b"missing value"
+    assert await adapter.get_volume() is None
+    assert adapter.observe_health().score is None
+
+
+@pytest.mark.asyncio
+async def test_os_settings_scalar_success_and_undo_require_native_evidence(monkeypatch) -> None:
+    from core.capabilities import host_automation, os_settings
+
+    class VolumeHost(FakeSubprocessGateway):
+        level = 22
+        accept_writes = False
+        writes = 0
+
+        async def run_async(self, argv, **kwargs):
+            if kwargs["read_only"]:
+                return CompletedProcess(argv, 0, str(self.level), "")
+            predicate, mutation = argv[-1].splitlines()
+            expected = int(predicate.partition(" is not ")[2].split()[0])
+            if expected != self.level:
+                return CompletedProcess(argv, 1, "", "Volume changed")
+            self.writes += 1
+            if self.accept_writes:
+                self.level = int(mutation.rsplit(" ", 1)[1])
+            return CompletedProcess(argv, 0, "", "")
+
+    gateway = VolumeHost()
+    monkeypatch.setattr(os_settings, "get_subprocess_gateway", lambda: gateway)
+    monkeypatch.setattr(host_automation, "get_subprocess_gateway", lambda: gateway)
+    adapter = OSSettingsAdapter()
+
+    assert not await adapter.set_volume(0)
+    assert adapter.get_status()["changes"] == 0
+    gateway.accept_writes = True
+    assert await adapter.set_volume(0)
+    assert adapter.get_status()["changes"] == 1
+
+    gateway.level = 30
+    assert not (await adapter.rollback_last())["success"]
+    assert gateway.level == 30
+    assert adapter.get_status()["changes"] == 1
+
+    gateway.level = 0
+    assert (await adapter.rollback_last())["restored_to"] == "22"
+    assert gateway.level == 22
+    assert adapter.get_status()["changes"] == 0
+    assert gateway.writes == 3
+
+
+@pytest.mark.asyncio
+async def test_os_settings_wallpaper_undo_preserves_each_desktop(monkeypatch, tmp_path) -> None:
+    from core.capabilities import host_automation, os_settings
+
+    first, second = str(tmp_path / "first.jpg"), str(tmp_path / "second.jpg")
+    wallpaper = tmp_path / 'quot"ed wallpaper.jpg'
+    wallpaper.touch()
+
+    class DesktopHost(FakeSubprocessGateway):
+        observed = {11: first, 22: second}
+        fail_on: int | None = None
+
+        async def run_async(self, argv, **kwargs):
+            if kwargs["read_only"]:
+                assert argv[1:3] == ["-l", "JavaScript"]
+                return CompletedProcess(argv, 0, json.dumps(list(self.observed.items())), "")
+            assert str(wallpaper) not in argv[2]
+            data = argv[4:]
+            pairs = tuple(zip(data[::3], data[1::3], data[2::3], strict=True))
+            expectation = {int(screen): old for screen, old, _ in pairs}
+            if self.observed != expectation:
+                return CompletedProcess(argv, 0, "0", "")
+            for screen, _old, wanted in pairs:
+                if int(screen) == self.fail_on:
+                    return CompletedProcess(argv, 0, "-1", "")
+                self.observed[int(screen)] = wanted
+            return CompletedProcess(argv, 0, "1", "")
+
+    gateway = DesktopHost()
+    monkeypatch.setattr(os_settings, "get_subprocess_gateway", lambda: gateway)
+    monkeypatch.setattr(host_automation, "get_subprocess_gateway", lambda: gateway)
+    adapter = OSSettingsAdapter()
+
+    receipt = await adapter.set_wallpaper(str(wallpaper))
+    assert receipt.success
+    assert gateway.observed == {11: str(wallpaper), 22: str(wallpaper)}
+    gateway.observed[22] = second
+    assert not (await adapter.rollback_last())["success"]
+    assert gateway.observed[11] == str(wallpaper)
+    gateway.observed[22] = str(wallpaper)
+
+    gateway.fail_on = 22
+    assert not (await adapter.rollback_last())["success"]
+    assert gateway.observed == {11: first, 22: str(wallpaper)}
+    gateway.fail_on = None
+    assert (await adapter.rollback_last())["success"]
+    assert gateway.observed == {11: first, 22: second}
+    assert adapter.get_status()["changes"] == 0
 
 
 @pytest.mark.asyncio

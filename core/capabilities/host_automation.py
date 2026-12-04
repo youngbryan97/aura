@@ -282,6 +282,7 @@ class AppleScriptRunner:
         timeout: float = 10.0,  # noqa: ASYNC109
         *,
         read_only: bool = False,
+        arguments: tuple[str, ...] = (),
         source: str = "host_automation.applescript",
     ) -> AutomationReceipt:
         """Execute an AppleScript after AST validation."""
@@ -300,12 +301,15 @@ class AppleScriptRunner:
                 script_hash=hashlib.sha256(script.encode()).hexdigest()[:16],
             )
 
-        # Execute
+        # Values sent to the script are data in its run handler.
+        command = ["osascript", "-e", script]
+        if arguments:
+            command.extend(("--", *arguments))
         try:
             from core.governance_context import local_internal_governed_scope
             with local_internal_governed_scope(source, domain="tool_execution"):
                 completed = await get_subprocess_gateway().run_async(
-                    ["osascript", "-e", script],
+                    command,
                     timeout=timeout,
                     read_only=read_only,
                     capture_output=True,
