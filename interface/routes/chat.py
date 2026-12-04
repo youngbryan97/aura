@@ -7420,10 +7420,17 @@ def _api_chat_turn_notify_proactive_presence(_semantic_user_message, conversatio
     return allow_chat_fastpaths, allow_memory_state_fastpath
 
 async def _api_chat_turn_crash_safe_persistence(_chat_session_id, _qualified_state_serialization_owner, _semantic_user_message, action_episode_evidence, allow_chat_fastpaths, conversation_only_surface, desktop_memory_state_evidence):
-    # Crash-safe persistence: persist the user's message BEFORE calling
-    # the LLM. If the process dies mid-inference, the message is preserved
-    # and the conversation can be resumed. (Pattern from Claude Code.)
     effective_user_message = _semantic_user_message
+    if not conversation_only_surface and not _qualified_state_serialization_owner:
+        try:
+            awareness = await _chat_carrying_out.owner_work_awareness(_semantic_user_message, session_id=_chat_session_id)
+            if awareness is not None and (work_evidence := awareness.prompt_block()):
+                from core.conversation.turn_evidence_custody import record_turn_grounding
+
+                record_turn_grounding(work_evidence)
+                effective_user_message += f"\n\n{work_evidence}"
+        except _CHAT_RECOVERABLE_ERRORS as exc:
+            record_degradation("chat.work_awareness", exc, action="work records were unavailable for this turn")
     referential_anchor = (
         await _resolve_referential_followup_anchor(
             _semantic_user_message,
@@ -7438,7 +7445,7 @@ async def _api_chat_turn_crash_safe_persistence(_chat_session_id, _qualified_sta
     )
     if referential_anchor:
         effective_user_message = (
-            f"{_semantic_user_message}\n\n"
+            f"{effective_user_message}\n\n"
             "[REFERENTIAL ANCHOR]\n"
             "The user is referring to this earlier user question/request:\n"
             f"{referential_anchor}"

@@ -23,6 +23,7 @@ from core.making.experiment_browser import OFFLINE_CSP
 from core.understanding import project_lifecycle
 from core.understanding.requests_of_her import get_requests_of_her
 from core.understanding.workbench import Work, get_workbench
+from core.understanding.work_awareness import work_name
 from interface.auth import _require_internal, request_access_profile
 
 logger = logging.getLogger("Aura.Server.Work")
@@ -62,8 +63,7 @@ def _listed(work: Work) -> dict[str, Any]:
             "sandboxed": request.experiment,
         }
     # What it makes is named once it is designed: by that name it is known, and what was asked stands under it.
-    designed = next((row.get("design") for row in reversed(work._happened) if row.get("what") == "design"), None)
-    seen["name"] = str((designed or {}).get("name") or "") if isinstance(designed, dict) else ""
+    seen["name"] = work_name(request, work)
     return seen
 
 

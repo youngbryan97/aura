@@ -1,0 +1,148 @@
+"""Read the Work catalogue as evidence, without opening or resuming anything."""
+
+from __future__ import annotations
+
+import json
+import re
+import unicodedata
+from dataclasses import dataclass
+from typing import Any
+
+from core.understanding.project_lifecycle import project_design
+from core.understanding.requests_of_her import HERSELF, WORKING, Request, RequestsOfHer, line_of
+from core.understanding.workbench import Work, Workbench
+
+
+def work_design(work: Work | None) -> dict[str, Any]:
+    if work is not None:
+        for event in reversed(work._happened.copy()):
+            detail = event.get("design")
+            if event.get("what") == "design" and isinstance(detail, dict):
+                return detail
+    return {}
+
+
+def _design_identity(request: Request | None, work: Work | None) -> tuple[str, str]:
+    work_record = work_design(work)
+    name = work_record.get("name") or (request.project_name if request else "")
+    about = work_record.get("about") or (request.project_about if request else "")
+    if not name and request is not None and request.effect in {"program", "program_changed"}:
+        name, about = project_design(request)
+    return _excerpt(name, 120), _excerpt(about, 300)
+
+
+def work_name(request: Request | None, work: Work | None) -> str:
+    return _design_identity(request, work)[0]
+
+
+def _excerpt(value: object, length: int) -> str:
+    return " ".join(str(value or "").split())[:length]
+
+
+def _name_key(value: str) -> str:
+    return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+
+
+@dataclass(frozen=True, slots=True)
+class WorkObservation:
+    request: Request
+    name: str
+    description: str
+    phase: str
+    current_step: str
+
+    def evidence(self, *, details: bool) -> dict[str, Any]:
+        request = self.request
+        evidence = {
+            "id": request.id,
+            "name": self.name or _excerpt(request.said, 140),
+            "initiated_by_aura": request.conversation == HERSELF,
+            "progress": request.stands,
+            "activity": self.phase,
+            "current_step": self.current_step,
+        }
+        if details:
+            evidence.update(
+                recorded_objective=_excerpt(request.said, 360),
+                recorded_design_description=self.description,
+                checks_passed=sum(part.stands == "met" for part in request.parts),
+                checks_failed=sum(part.stands == "unmet" for part in request.parts),
+                checks_unknown=sum(part.stands == "unknown" for part in request.parts),
+                failed_checks=[_excerpt(part.what, 170) for part in request.parts if part.stands == "unmet"][:4],
+                latest_recorded_outcome=_excerpt(request.tries[-1].came_to, 420) if request.tries else "",
+                artifact_recorded=bool(request.made.get("page")),
+                sandboxed=request.experiment,
+            )
+        return evidence
+
+
+@dataclass(frozen=True, slots=True)
+class WorkAwareness:
+    named: tuple[WorkObservation, ...]
+    active: tuple[WorkObservation, ...]
+    previous_exchange: bool = False
+
+    def prompt_block(self) -> str:
+        if self.named:
+            evidence = {"named_work": [item.evidence(details=True) for item in self.named[:4]],
+                        "matched_records": len(self.named),
+                        "named_in_previous_exchange": self.previous_exchange}
+        elif self.active:
+            evidence = {"active_work": [item.evidence(details=False) for item in self.active[:4]],
+                        "active_count": len(self.active)}
+        else:
+            return ""
+        return "[WORK RECORD EVIDENCE]\n" + json.dumps(evidence, ensure_ascii=True) + "\n[END WORK RECORD EVIDENCE]"
+
+
+def asks_about_a_singular_referent(message: str) -> bool:
+    from core.language.english_grammar import parse
+    from core.language.what_she_is_asked_to_do import requested_predicates
+
+    document = parse(message)
+    if document is None:
+        return False
+    predicates = requested_predicates(document)
+    return any(
+        token.pos_ == "PRON" and "Sing" in token.morph.get("Number")
+        and ("Neut" in token.morph.get("Gender") or "Dem" in token.morph.get("PronType"))
+        and token.dep_ in {"nsubj", "nsubjpass", "obj", "dobj", "pobj"}
+        and any(head.i in predicates for head in token.ancestors)
+        for token in document
+    )
+
+
+def observe_work(message: str, *, conversation: str, ledger: RequestsOfHer, bench: Workbench) -> WorkAwareness:
+    """Read the admitted conversation's work and Aura's own projects by their recorded names."""
+    scope = line_of(conversation)
+    text = _name_key(message)
+    works = {work.id: work for work in bench.all()}
+    observations: list[WorkObservation] = []
+    matches: list[tuple[tuple[int, int], WorkObservation]] = []
+    for request in ledger.all():
+        if request.removed_at or request.legacy_model_offer or request.conversation not in {scope, HERSELF}:
+            continue
+        work = works.get(request.id)
+        name, description = _design_identity(request, work)
+        phase = work.state if work is not None else ""
+        step = _excerpt(work.now.get("what") if work is not None else request.now, 180) if (
+            phase in {"going", "held"} or request.stands == WORKING
+        ) else ""
+        observation = WorkObservation(
+            request, name, description, phase, step,
+        )
+        observations.append(observation)
+        if name:
+            pattern = rf"(?<!\w){re.escape(_name_key(name))}(?!\w)"
+            matches.extend((hit.span(), observation) for hit in re.finditer(pattern, text))
+
+    # A shorter name entirely inside a fully named project is part of that
+    # reference. Two records with the same name remain independently visible.
+    named = {}
+    for (start, end), observation in matches:
+        if any(left <= start and end <= right and (left, right) != (start, end) for (left, right), _ in matches):
+            continue
+        named[observation.request.id] = observation
+    observations.sort(key=lambda item: (item.request.changed_at, item.request.opened_at), reverse=True)
+    active = tuple(item for item in observations if item.phase in {"going", "held"} or item.request.stands == WORKING)
+    return WorkAwareness(tuple(named.values()), active)

@@ -123,6 +123,8 @@ class Request:
     #: Whether it is for the owner, or for her own ends, and not for somebody else who asked.
     his: bool = False
     purpose: str = ""
+    project_name: str = ""
+    project_about: str = ""
     experiment_basis: str = ""
     experiment: bool = False
     retained_at: float = 0.0

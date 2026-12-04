@@ -290,6 +290,8 @@ async def _as_it_came_out(request: Request, made: Any) -> CameTo:
     """What is so of a program that was made: each rule by its tests, how it runs, and where it is."""
     from core.making.trying import by_rule
 
+    request.project_name = made.design.name
+    request.project_about = made.design.about
     generic = made.trial.generic
     broken = [r for r in generic if not r.ok]
     parts = [Part("it runs, and does what it does when anything is pressed", "unmet" if broken else "met",

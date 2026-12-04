@@ -66,6 +66,34 @@ async def _the_turns_before(session_id: str, said: str) -> list[Turn]:
             if (words := str(exchange.get(key) or "").strip())]
 
 
+async def owner_work_awareness(said: str, *, session_id: str):
+    """Read the local Work catalogue only for its admitted owner."""
+    from core.conversation.our_shared_past import current_shared_past_scope
+    from core.conversation.turn_evidence_custody import record_turn_work_subjects
+    from core.understanding.work_awareness import WorkAwareness, asks_about_a_singular_referent, observe_work
+    from interface.routes import chat_memory_state
+
+    scope = current_shared_past_scope()
+    if scope is None or scope.session_id != session_id or scope.principal_surface != "owner" or not scope.principal_id:
+        return None
+
+    def read(message: str) -> WorkAwareness:
+        return observe_work(message, conversation=session_id, ledger=get_requests_of_her(), bench=get_workbench())
+
+    current = await asyncio.to_thread(read, said)
+    if not current.named and await asyncio.to_thread(asks_about_a_singular_referent, said):
+        recent = await chat_memory_state._recent_completed_conversation_exchanges(
+            current_user_message=said, session_id=session_id, limit=1, allow_cross_session=False,
+        )
+        prior_message = str(recent[-1].get("user") or "") if recent else ""
+        if prior_message:
+            prior = await asyncio.to_thread(read, prior_message)
+            if len(prior.named) == 1:
+                current = WorkAwareness(prior.named, current.active, previous_exchange=True)
+    record_turn_work_subjects(tuple(project.request.id for project in current.named))
+    return current
+
+
 async def take_up_what_is_asked(
     said: str, *, session_id: str, attachments: Sequence[str] = (), typed: str = "",
     on_admitted: Callable[[str], None] | None = None,
@@ -102,6 +130,15 @@ async def _take_up(
     from core.understanding.what_is_meant import what_it_goes_on_from
 
     ledger = get_requests_of_her()
+    if asked.effect == "status":
+        work = await owner_work_awareness(said, session_id=session_id)
+        if work is not None and work.named:
+            request = work.named[0].request if len(work.named) == 1 else None
+            if request is not None:
+                hold(dataclasses.replace(asked, request_id=request.id))
+            _recorded(said, {"named_work": [item.evidence(details=True) for item in work.named[:4]],
+                             "matched_records": len(work.named)}, request=request)
+            return True
     before = await _the_words_before(session_id, said)
     ledger.gave(session_id, said, attachments)
     settled = settle(asked, ledger, conversation=session_id, before=before, hers_stopped_at=_hers_stopped_at())

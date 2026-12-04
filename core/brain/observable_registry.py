@@ -705,6 +705,10 @@ def _asking_part(text: str) -> str:
 
 
 def _matches_queued_work(prompt: str) -> bool:
+    from core.conversation.turn_evidence_custody import turn_has_work_subject
+
+    if turn_has_work_subject():
+        return False
     text = str(prompt or "")
     if _PAST_TENSE.search(text):
         return False

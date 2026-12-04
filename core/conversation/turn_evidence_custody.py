@@ -109,6 +109,7 @@ class TurnEvidenceCustody:
         self._solved_answers: dict[str, str] = {}
         self._runtime_notices: set[str] = set()
         self._grounding: list[str] = []
+        self._work_subjects: tuple[str, ...] = ()
         self._world_evidence: list[str] = []
         self._world_sources: list[dict[str, str]] = []
         self._transcript: tuple[tuple[str, str], ...] | None = None
@@ -546,6 +547,22 @@ def turn_grounding_evidence() -> tuple[str, ...]:
 
     custody = current_turn_evidence_custody()
     return custody.grounding() if custody is not None else ()
+
+
+def record_turn_work_subjects(project_ids: tuple[str, ...]) -> None:
+    custody = current_turn_evidence_custody()
+    if custody is not None and custody.admits_current_execution() and project_ids:
+        with custody._lock:
+            if not custody._closed:
+                custody._work_subjects = project_ids
+
+
+def turn_has_work_subject() -> bool:
+    custody = current_turn_evidence_custody()
+    if custody is None or not custody.admits_current_execution():
+        return False
+    with custody._lock:
+        return not custody._closed and bool(custody._work_subjects)
 
 
 def record_turn_world_evidence(evidence: Any) -> bool:

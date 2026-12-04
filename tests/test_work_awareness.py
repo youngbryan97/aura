@@ -1,0 +1,143 @@
+"""Conversation reads the same work and design as the Work tab."""
+
+from __future__ import annotations
+
+import pytest
+
+from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+from core.runtime.what_this_turn_asks import Asked
+from core.understanding.requests_of_her import HERSELF, PARTLY, Part, RequestsOfHer
+from core.understanding.work_awareness import observe_work
+from core.understanding.workbench import Workbench
+from interface.routes import chat, chat_carrying_out
+
+SESSION = "127.0.0.1:aaaaaaaa:bbbbbbbb"
+
+
+@pytest.fixture
+def catalogue(tmp_path, monkeypatch):
+    ledger = RequestsOfHer(tmp_path / "requests.json")
+    bench = Workbench(tmp_path / "workbench.json")
+    own = ledger.asked("Explore how a computer works.", effect="program", conversation=HERSELF)
+    own.stands = PARTLY
+    own.parts = [Part("step a program", "met"), Part("restore debugger state", "unmet")]
+    own.experiment = True
+    work = bench.begin(own.id, own.said, own.effect)
+    work.state = "done"
+    work.happened("design", design={"name": "Little Virtual Computer", "about": "An offline simulator with a step debugger."})
+    other = ledger.asked("Track what I watch.", effect="program", conversation=SESSION)
+    other.project_name = "Watchlist"
+    bench.begin(other.id, other.said, other.effect).state = "done"
+    monkeypatch.setattr(chat_carrying_out, "get_requests_of_her", lambda: ledger)
+    monkeypatch.setattr(chat_carrying_out, "get_workbench", lambda: bench)
+    return ledger, bench, own, other
+
+
+def test_work_design_wins_over_the_latest_different_request(catalogue):
+    ledger, bench, own, _ = catalogue
+    found = observe_work("What's the “Little Virtual Computer” for?", conversation=SESSION, ledger=ledger, bench=bench)
+    (observation,) = found.named
+    assert observation.request.id == own.id
+    assert observation.evidence(details=True)["checks_failed"] == 1
+    context = found.prompt_block()
+    assert "offline simulator with a step debugger" in context
+    assert "Watchlist" not in context
+
+
+@pytest.mark.asyncio
+async def test_named_status_reads_her_project_without_resuming_any_work(catalogue, monkeypatch):
+    _, _, own, _ = catalogue
+    message = "Can you tell me about Little Virtual Computer?"
+    recorded = []
+    monkeypatch.setattr(chat_carrying_out, "hold", lambda *_: None)
+    monkeypatch.setattr(chat_carrying_out, "_recorded", lambda said, payload, **kwargs: recorded.append(payload))
+    with bind_shared_past_scope(SharedPastScope(SESSION, "local-owner", "owner")):
+        assert await chat_carrying_out._take_up(
+            Asked(message, "status", "act"), message, session_id=SESSION, attachments=[],
+            his=True, on_admitted=lambda *_: pytest.fail("reading the work must not start it"),
+        )
+    assert recorded[0]["named_work"][0]["id"] == own.id
+    assert own.stands == PARTLY
+
+
+@pytest.mark.asyncio
+async def test_ordinary_chat_passes_project_evidence_to_cognition(catalogue, monkeypatch):
+    async def empty(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(chat._chat_memory_state, "_what_the_conversation_holds_for", empty)
+    monkeypatch.setattr(chat, "_build_retained_memory_evidence_context", empty)
+    monkeypatch.setattr(chat, "_collect_named_url_evidence", empty)
+    message = "What is the purpose of Little Virtual Computer?"
+    with bind_shared_past_scope(SharedPastScope(SESSION, "local-owner", "owner")):
+        effective, _ = await chat._api_chat_turn_crash_safe_persistence(
+            SESSION, False, message, "", False, False, None,
+        )
+    assert effective.startswith(message)
+    assert "An offline simulator with a step debugger." in effective
+    assert '"progress": "partly"' in effective
+    assert "Watchlist" not in effective
+    with bind_shared_past_scope(SharedPastScope(SESSION, "paired", "paired_device")):
+        assert await chat_carrying_out.owner_work_awareness(message, session_id=SESSION) is None
+
+
+@pytest.mark.asyncio
+async def test_a_project_followup_keeps_the_same_subject_and_excludes_the_job_queue(catalogue, monkeypatch):
+    from core.brain.observable_registry import _matches_queued_work
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+
+    _, _, own, _ = catalogue
+    message = "What’s it used for? What do you think you planned to use it for?"
+
+    async def previous(**where):
+        assert where["session_id"] == SESSION
+        assert where["allow_cross_session"] is False
+        return [{"user": "Can you look at Little Virtual Computer and tell me how well it works?"}]
+
+    monkeypatch.setattr(chat._chat_memory_state, "_recent_completed_conversation_exchanges", previous)
+    with (
+        bind_shared_past_scope(SharedPastScope(SESSION, "local-owner", "owner")),
+        bind_turn_evidence_custody(session_id=SESSION, turn_id="work-followup"),
+    ):
+        observed = await chat_carrying_out.owner_work_awareness(message, session_id=SESSION)
+        assert observed is not None and observed.previous_exchange
+        assert tuple(item.request.id for item in observed.named) == (own.id,)
+        assert not _matches_queued_work("What jobs are queued?")
+    assert _matches_queued_work("What jobs are queued?")
+
+
+@pytest.mark.asyncio
+async def test_saved_project_stays_named_without_its_workbench_session(catalogue):
+    ledger, bench, own, _ = catalogue
+    own.project_name = "Little Virtual Computer"
+    own.project_about = "A browser experiment for learning how a computer works."
+    await ledger.keep()
+    restored = RequestsOfHer(ledger._where())
+    observation = observe_work(
+        "Little Virtual Computer", conversation=SESSION, ledger=restored, bench=Workbench(),
+    ).named[0]
+    assert observation.request.id == own.id
+    assert observation.description == own.project_about
+
+
+def test_legacy_project_manifest_supplies_the_name_after_workbench_eviction(catalogue, tmp_path, monkeypatch):
+    import json
+
+    from core.understanding import project_lifecycle
+
+    ledger, _, own, _ = catalogue
+    root = tmp_path.resolve() / "builds"
+    folder = root / "virtual-computer"
+    folder.mkdir(parents=True)
+    own.made["page"] = str(folder / "index.html")
+    manifest = folder / "program.json"
+    manifest.write_text(json.dumps({"design": {"name": "Little Virtual Computer", "about": "Run an offline simulator."}}))
+    monkeypatch.setattr(project_lifecycle, "_known_build_roots", lambda: (root,))
+    found = observe_work("Little Virtual Computer", conversation=SESSION, ledger=ledger, bench=Workbench())
+    assert found.named[0].description == "Run an offline simulator."
+
+    manifest.unlink()
+    unrelated = tmp_path / "unrelated.json"
+    unrelated.write_text(json.dumps({"title": "A private record"}))
+    manifest.symlink_to(unrelated)
+    assert not observe_work("A private record", conversation=SESSION, ledger=ledger, bench=Workbench()).named
