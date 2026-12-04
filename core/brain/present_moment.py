@@ -85,23 +85,19 @@ def _uptime_seconds() -> float:
 
 
 def _continuity_line() -> str:
-    """How long she was gone before this session, from her own record."""
+    """What actually survived the process boundary."""
     try:
         from core.continuity import get_continuity
 
-        tracker = get_continuity()
-    except _RECOVERABLE:
-        return ""
-    try:
-        gap = getattr(tracker, "_gap_seconds", None)
-        record = getattr(tracker, "_record", None)
-        if gap is None or record is None:
+        previous = get_continuity().prior_run
+        if previous is None:
             return ""
-        session = getattr(record, "session_count", None)
-        gap_text = _humanize(float(gap))
-        if session:
-            return f"- Session {int(session)}; down {gap_text} before it."
-        return f"- Down {gap_text} before this session."
+        interval = _humanize(previous.gap_s)
+        record = "checkpoint" if previous.checkpoint else "runtime record"
+        return (
+            "- Retained continuity: this process started with a record from an earlier run. "
+            f"The earlier {record} was {interval} before this start."
+        )
     except _RECOVERABLE as exc:
         record_degradation(
             "present_moment", exc, severity="info", action="omitted continuity from present moment"
@@ -170,7 +166,7 @@ def present_moment_block(*, now: datetime | None = None) -> str:
 
     uptime = _uptime_seconds()
     if uptime > 0:
-        lines.append(f"- Awake {_humanize(uptime)} this session.")
+        lines.append(f"- Current process uptime: {_humanize(uptime)}.")
 
     continuity = _continuity_line()
     if continuity:

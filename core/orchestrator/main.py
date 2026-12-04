@@ -1107,13 +1107,11 @@ class RobustOrchestrator(
                 from core.continuity import get_continuity
 
                 _continuity_engine = get_continuity()
-                record = _continuity_engine.load()
-                if record:
-                    self.status.cycle_count = getattr(record, "session_count", 0)
+                _continuity_engine.load()
             except _ORCHESTRATOR_RECOVERABLE_ERRORS as e:
                 _record_main_degradation(
                     e,
-                    action="continued startup without persisted continuity session count",
+                    action="continued startup without the persisted continuity record",
                 )
 
                 logger.error("Failed to load Continuity state: %s", e)

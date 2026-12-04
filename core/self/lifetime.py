@@ -21,12 +21,14 @@ anything a hedge could suggest.
 from __future__ import annotations
 
 import json
+import math
 import re
 import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from core.runtime.continuity_evidence import authentic_continuity, continuity_accounting
 from core.runtime.errors import record_degradation
 
 __all__ = ["Lifetime", "read_lifetime", "describe_lifetime", "turns_today"]
@@ -55,6 +57,7 @@ class Lifetime:
     current_uptime_s: float
     last_shutdown_at: float
     last_shutdown_reason: str
+    accounting_started_at: float | None = None
 
     def total(self) -> str:
         return _humanise(self.total_uptime_s)
@@ -112,14 +115,18 @@ def read_lifetime(path: Path | None = None) -> Lifetime | None:
             return None
         total = float(data.get("total_uptime_seconds") or 0.0)
         sessions = int(data.get("session_count") or 0)
-        if total <= 0.0 and sessions <= 0:
+        if not math.isfinite(total) or (total <= 0.0 and sessions <= 0):
             return None
+        scoped = None
+        if data.get("accounting_started_at") is not None and authentic_continuity(data, store):
+            scoped = continuity_accounting(data)
         return Lifetime(
             total_uptime_s=total,
             session_count=sessions,
             current_uptime_s=_current_uptime_s(),
             last_shutdown_at=float(data.get("last_shutdown") or 0.0),
             last_shutdown_reason=str(data.get("last_shutdown_reason") or "").strip(),
+            accounting_started_at=scoped[0] if scoped else None,
         )
     except _RECOVERABLE as exc:
         record_degradation(
@@ -153,21 +160,23 @@ def describe_lifetime() -> str:
     much of me is there, and how much of it was today.
     """
     lifetime = read_lifetime()
-    if lifetime is None:
-        return ""
-    parts = [
-        f"Awake {lifetime.total()} in total, across {lifetime.session_count} sessions"
-    ]
-    if lifetime.current_uptime_s > 0.0:
-        parts.append(f"{lifetime.current()} of it in this one")
+    parts = []
+    if lifetime is not None:
+        if lifetime.accounting_started_at is None:
+            parts.append("I have a retained runtime record, but its historical uptime and session totals are unverified.")
+        else:
+            since = datetime.fromtimestamp(lifetime.accounting_started_at).astimezone().date()
+            sessions = lifetime.session_count
+            parts.append(
+                f"The recorded checkpoints since {since:%B %d, %Y} cover {lifetime.total()} "
+                f"across {sessions} runtime run{'s' if sessions != 1 else ''}."
+            )
+        if lifetime.current_uptime_s > 0.0:
+            parts.append(f"This run has been up for {lifetime.current()}.")
     today = turns_today()
     if today:
-        # "you have said 1 things to me today" — a measured fact, delivered
-        # in a way that reads as a machine reading it out.
-        parts.append(
-            f"and you have said {today} thing{'' if today == 1 else 's'} to me today"
-        )
-    return ", ".join(parts) + "."
+        parts.append(f"You have sent {today} message{'s' if today != 1 else ''} today.")
+    return " ".join(parts)
 
 
 #: A claim about when she woke, in the shapes people write it.

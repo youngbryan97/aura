@@ -49,8 +49,12 @@ async def her_reply_while_waking(words: str, *, session_id: str, timeout_s: floa
     except (ImportError, RuntimeError, ValueError, OSError, TypeError) as exc:
         logger.debug("her recent conversation could not be read while she wakes: %s", exc)
         exchanges = []
-    prompt = (rendered(what_she_reads_first(exchanges or [])) + "<|im_start|>user\n" + the_turns_evidence() + said
-              + _ANSWER_OPENS)
+    retained = what_she_reads_first(exchanges or [])
+    readings = (
+        (f"- Retained conversation: {len(retained)} completed exchanges are available above this request.",)
+        if retained else ()
+    )
+    prompt = rendered(retained) + "<|im_start|>user\n" + the_turns_evidence(also=readings) + said + _ANSWER_OPENS
     remaining = deadline - monotonic_time()
     if remaining <= 0:
         return None

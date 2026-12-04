@@ -102,3 +102,59 @@ async def test_a_failed_checkpoint_is_recorded_not_swallowed(monkeypatch) -> Non
     coordinator = MetabolicCoordinator.__new__(MetabolicCoordinator)
     await coordinator._continuity_checkpoint()
     assert noted == ["continuity"]
+
+
+def test_checkpoints_replace_the_current_runs_contribution(monkeypatch, tmp_path):
+    import json
+    import time
+
+    from core import continuity
+    from core.brain.present_moment import _continuity_line
+    from core.self.lifetime import read_lifetime
+
+    path = tmp_path / "continuity.json"
+    path.write_text(json.dumps({
+        "last_shutdown": time.time() - 600,
+        "last_shutdown_reason": "checkpoint",
+        "total_uptime_seconds": 120_000_000.0,
+        "session_count": 27_000,
+        "last_conversation_summary": "",
+        "identity_hash": "",
+    }))
+    monkeypatch.setattr(continuity, "_CONTINUITY_PATH", path)
+    path.with_name(".continuity_hmac.key").write_bytes(b"x" * 32)
+    monkeypatch.setattr(
+        continuity, "_persist_continuity_record",
+        lambda target, record, source: target.write_text(json.dumps(continuity._signed_record_payload(record))),
+    )
+
+    first = ContinuityEngine()
+    first.load()
+    prior = first.prior_run
+    assert prior is not None and prior.checkpoint
+    monkeypatch.setattr(continuity, "get_continuity", lambda: first)
+    assert "record from an earlier run" in _continuity_line()
+    assert "was 10 minutes before this start" in _continuity_line()
+    assert "27,000" not in _continuity_line()
+
+    first._boot_monotonic -= 300
+    first.save(reason="checkpoint")
+    first.load(force=True)
+    first._boot_monotonic -= 300
+    first.save(reason="checkpoint")
+    first._boot_monotonic -= 40
+    first.save()
+    measured = read_lifetime(path)
+    assert measured is not None and measured.accounting_started_at is not None
+    assert first.prior_run is prior
+    assert measured.session_count == 1
+    assert measured.total_uptime_s == pytest.approx(640, abs=2)
+
+    next_run = ContinuityEngine()
+    next_run._boot_monotonic -= 20
+    next_run.save(reason="checkpoint")
+    after = read_lifetime(path)
+    assert after is not None
+    assert after.accounting_started_at == measured.accounting_started_at
+    assert after.session_count == 2
+    assert after.total_uptime_s == pytest.approx(measured.total_uptime_s + 20, abs=2)

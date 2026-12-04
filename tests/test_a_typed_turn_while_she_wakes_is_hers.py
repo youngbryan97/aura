@@ -27,9 +27,10 @@ def _patched(monkeypatch, *, waking: str, reply: str | None):
 
     monkeypatch.setattr(live_context, "still_waking", lambda: waking)
     monkeypatch.setattr(live_context, "_generate_on_her_cortex", generate)
-    monkeypatch.setattr(live_context, "the_turns_evidence",
-                        lambda: "[GROUNDING EVIDENCE FOR THIS TURN]\n- Still starting: the conversation lane reads "
-                                "'cold', not yet serving\n[END GROUNDING EVIDENCE FOR THIS TURN]\n\n" if waking else "")
+    monkeypatch.setattr(
+        live_context, "the_turns_evidence",
+        lambda *, also: "Still starting\n" + "\n".join(also) + "\n",
+    )
     monkeypatch.setattr(chat_memory_state, "_recent_completed_conversation_exchanges", exchanges)
     monkeypatch.setattr(chat_preflight, "_log_exchange", log)
     return asked, logged
@@ -50,3 +51,21 @@ def test_awake_or_with_nothing_formed_the_route_keeps_its_own_path(monkeypatch):
     assert asked == [], "awake, her chat lane answers; nothing is generated here"
     _patched(monkeypatch, waking="cold", reply=None)
     assert asyncio.run(chat_while_waking.her_reply_while_waking("Hi", session_id="s", timeout_s=30)) is None
+
+
+def test_startup_count_only_attests_history_actually_supplied(monkeypatch):
+    from core.utils.injected_blocks import stamp_runtime_payload
+
+    asked, _ = _patched(monkeypatch, waking="cold", reply="I can see our earlier exchange.")
+
+    async def exchanges(**_kwargs):
+        return [
+            stamp_runtime_payload({"user": "The old request", "aura": "The old reply"}),
+            {"user": "Unattested request", "aura": "Unattested reply"},
+        ]
+
+    monkeypatch.setattr(chat_memory_state, "_recent_completed_conversation_exchanges", exchanges)
+    asyncio.run(chat_while_waking.her_reply_while_waking("Hi again", session_id="s", timeout_s=30))
+    assert "The old request" in asked[0] and "The old reply" in asked[0]
+    assert "Unattested" not in asked[0]
+    assert "1 completed exchanges" in asked[0]

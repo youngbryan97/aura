@@ -5,10 +5,9 @@ somewhere else for a while and knows it.
 """
 
 import asyncio
-import hashlib
-import hmac
 import json
 import logging
+import math
 import os
 import re
 import time
@@ -20,6 +19,13 @@ from typing import Any
 
 from core.goals.objective_lifecycle import is_ephemeral_conversation_turn
 from core.governance_context import governed_scope_sync, local_internal_governed_scope
+from core.runtime.continuity_evidence import (
+    CONTINUITY_KEY_BYTES,
+    authentic_continuity,
+    continuity_accounting,
+    continuity_key_path,
+    sign_continuity,
+)
 from core.runtime.errors import record_degradation
 from core.runtime.file_write_gateway import get_file_write_gateway
 from core.runtime.task_ownership import create_owned_asyncio_task
@@ -162,14 +168,6 @@ def is_evaluation_contamination(value: Any) -> bool:
     return _looks_like_evaluation_contamination(value)
 
 
-#: Bytes of the local HMAC key that authenticates the continuity record.
-_CONTINUITY_KEY_BYTES = 32
-
-
-def _continuity_key_path() -> Path:
-    return _get_continuity_path().with_name(".continuity_hmac.key")
-
-
 def _continuity_key() -> bytes | None:
     """Local signing key, created on first use. None if unavailable.
 
@@ -178,13 +176,13 @@ def _continuity_key() -> bytes | None:
     consequence of None is that the record is treated as unauthenticated,
     which is handled explicitly at the read.
     """
-    path = _continuity_key_path()
+    path = continuity_key_path(_get_continuity_path())
     try:
         if path.exists():
             key = path.read_bytes()
-            if len(key) == _CONTINUITY_KEY_BYTES:
+            if len(key) == CONTINUITY_KEY_BYTES:
                 return key
-        candidate = os.urandom(_CONTINUITY_KEY_BYTES)
+        candidate = os.urandom(CONTINUITY_KEY_BYTES)
         with local_internal_governed_scope(
             "continuity.hmac_key",
             domain="file_write",
@@ -192,7 +190,7 @@ def _continuity_key() -> bytes | None:
             key = get_file_write_gateway().provision_private_bytes(
                 path,
                 candidate,
-                expected_size=_CONTINUITY_KEY_BYTES,
+                expected_size=CONTINUITY_KEY_BYTES,
                 mode=0o600,
                 source="continuity.hmac_key",
             )
@@ -200,16 +198,6 @@ def _continuity_key() -> bytes | None:
     except (OSError, ValueError) as exc:
         record_degradation("continuity", exc)
         return None
-
-
-def continuity_signature(payload: dict[str, Any]) -> str:
-    """HMAC over the record's canonical form, excluding the signature field."""
-    key = _continuity_key()
-    if key is None:
-        return ""
-    body = {k: v for k, v in payload.items() if k != "signature"}
-    canonical = json.dumps(body, sort_keys=True, separators=(",", ":"), default=str)
-    return hmac.new(key, canonical.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 def _signed_record_payload(record: Any) -> dict[str, Any]:
@@ -220,7 +208,8 @@ def _signed_record_payload(record: Any) -> dict[str, Any]:
     """
     payload = asdict(record)
     payload.pop("signature", None)
-    payload["signature"] = continuity_signature(payload)
+    key = _continuity_key()
+    payload["signature"] = sign_continuity(payload, key) if key is not None else ""
     return payload
 
 
@@ -319,6 +308,16 @@ class ContinuityRecord:
     subject_thread: str = ""
     pending_initiative_details: list[str] = field(default_factory=list)
     active_goal_details: list[str] = field(default_factory=list)
+    # Legacy totals counted each checkpoint as a new run. A measurement epoch
+    # identifies the counters produced by one contribution per process run.
+    accounting_started_at: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PriorRun:
+    recorded_at: float
+    gap_s: float
+    checkpoint: bool
 
 
 class ContinuityEngine:
@@ -330,6 +329,9 @@ class ContinuityEngine:
 
     def __init__(self):
         self._boot_time = time.time()
+        self._boot_monotonic = time.monotonic()
+        self._prior_run: PriorRun | None = None
+        self._accounted_prior: tuple[float, int, float] | None = None
         self._record: ContinuityRecord | None = None
         self._gap_seconds: float | None = None
         #: Whether this engine has already gone to look. Consumers guard their
@@ -347,11 +349,9 @@ class ContinuityEngine:
         """
         if self._looked and not force:
             return self._record
+        first_read = not self._looked
         self._looked = True
         path = _get_continuity_path()
-        if not path.exists():
-            logger.info("First awakening — no prior continuity record.")
-            return None
         try:
             with open(path) as f:
                 data = json.load(f)
@@ -372,13 +372,8 @@ class ContinuityEngine:
             # narrative fields that reach cognition are dropped, so an
             # unauthenticated file can influence timing and counters and
             # cannot put words in her mouth.
-            claimed_signature = str(data.pop("signature", "") or "")
-            expected_signature = continuity_signature(data)
-            authentic = bool(
-                expected_signature
-                and claimed_signature
-                and hmac.compare_digest(claimed_signature, expected_signature)
-            )
+            authentic = authentic_continuity(data, path)
+            data.pop("signature", None)
             if not authentic:
                 record_degradation(
                     "continuity",
@@ -397,8 +392,11 @@ class ContinuityEngine:
                 for narrative_field in (
                     "rolling_summary",
                     "subject_thread",
-                    "active_objectives",
-                    "open_commitments",
+                    "current_objective",
+                    "active_commitments",
+                    "last_conversation_summary",
+                    "active_goal_details",
+                    "pending_initiative_details",
                 ):
                     if narrative_field in data:
                         data[narrative_field] = (
@@ -412,20 +410,32 @@ class ContinuityEngine:
             self._record.subject_thread = sanitize_continuity_summary(
                 self._record.subject_thread
             )[:1200]
-            self._gap_seconds = self._boot_time - self._record.last_shutdown
-            logger.info(
-                "Continuity loaded: session %d, gap=%.1fh, uptime_total=%.1fh",
-                self._record.session_count,
-                self._gap_seconds / 3600,
-                self._record.total_uptime_seconds / 3600,
-            )
+            recorded_at = self._record.last_shutdown
+            if not math.isfinite(recorded_at) or recorded_at < 0:
+                raise ValueError("invalid continuity timestamp")
+            if first_read and recorded_at and recorded_at <= self._boot_time:
+                self._gap_seconds = self._boot_time - recorded_at
+                self._prior_run = PriorRun(
+                    recorded_at=recorded_at,
+                    gap_s=self._gap_seconds,
+                    checkpoint=self._record.last_shutdown_reason == "checkpoint",
+                )
+                if authentic:
+                    self._accounted_prior = continuity_accounting(data)
+            logger.info("Continuity loaded: previous record timestamp %.3f", recorded_at)
             return self._record
-        except (RuntimeError, AttributeError, TypeError, ValueError) as e:
-            record_degradation('continuity', e)
-            logger.warning("Continuity load failed (treating as first boot): %s", e)
-            self._record = None
-            self._gap_seconds = 0.0
-            return None
+        except FileNotFoundError:
+            logger.info("First awakening check found no prior continuity record.")
+        except (RuntimeError, AttributeError, TypeError, ValueError, OSError) as exc:
+            record_degradation('continuity', exc)
+            logger.warning("Continuity record could not be read: %s", exc)
+        self._record = None
+        return None
+
+    @property
+    def prior_run(self) -> PriorRun | None:
+        """The previous boot's reading, unchanged by this boot's writes."""
+        return self._prior_run
 
     def _build_reentry_profile(self) -> dict[str, Any]:
         if self._record is None:
@@ -596,13 +606,14 @@ class ContinuityEngine:
         )
         pending_initiatives = min(int(pending_initiatives or 0), len(pending_initiative_details))
 
-        session_count = (self._record.session_count + 1) if self._record else 1
-        prior_uptime = self._record.total_uptime_seconds if self._record else 0.0
+        self.load()
+        since, prior_runs, prior_uptime = self._accounted_prior or (self._boot_time, 0, 0.0)
         record = ContinuityRecord(
             last_shutdown=time.time(),
             last_shutdown_reason=reason,
-            total_uptime_seconds=prior_uptime + (time.time() - self._boot_time),
-            session_count=session_count,
+            total_uptime_seconds=prior_uptime + max(0.0, time.monotonic() - self._boot_monotonic),
+            session_count=prior_runs + 1,
+            accounting_started_at=since,
             last_conversation_summary=last_exchange[:500],
             identity_hash=belief_hash,
             active_commitments=list(active_commitments or []),
@@ -639,22 +650,24 @@ class ContinuityEngine:
         """Returns a string injected into Aura's first system prompt of the session.
         This is what makes her KNOW she was away, not just infer it."""
         if self.is_first_boot:
-            return "This is your first awakening. You have no prior history."
+            return "No earlier runtime record was available at startup."
 
-        gap_h = self._gap_seconds / 3600
+        gap_h = self.gap_seconds / 3600
         if gap_h < 0.1:
-            gap_str = f"{self._gap_seconds:.0f} seconds"
+            gap_str = f"{self.gap_seconds:.0f} seconds"
         elif gap_h < 2:
-            gap_str = f"{self._gap_seconds/60:.0f} minutes"
+            gap_str = f"{self.gap_seconds/60:.0f} minutes"
         else:
             gap_str = f"{gap_h:.1f} hours"
 
         reason = self._record.last_shutdown_reason
         reentry = self._build_reentry_profile()
-        shutdown_note = (
-            "Your last session ended gracefully." if reason == "graceful"
-            else f"Your last session ended unexpectedly ({reason})."
-        )
+        if reason == "checkpoint":
+            shutdown_note = "The earlier run was still active at its last checkpoint. Its end time is unknown."
+        elif reason == "graceful":
+            shutdown_note = "Your last session ended gracefully."
+        else:
+            shutdown_note = f"The earlier record reports its stop reason as {reason}."
         # The continuity record is written BEFORE a death, so its shutdown
         # reason can be stale. The flight recorder's black box is the ground
         # truth for how the previous life actually ended — when it recovered
@@ -683,9 +696,7 @@ class ContinuityEngine:
             ],
         )
         return (
-            f"Waking from a gap of {gap_str}. {shutdown_note} "
-            f"This is session #{self._record.session_count}. "
-            f"Accumulated uptime: {self._record.total_uptime_seconds/3600:.1f} hours. "
+            f"Startup followed the earlier runtime record by {gap_str}. {shutdown_note} "
             f"Last exchange summary: {self._record.last_conversation_summary or 'none recorded'}. "
             f"Policy mode at shutdown: {self._record.policy_mode or 'unknown'}. "
             f"Current objective at shutdown: {_sanitize_restored_objective(self._record.current_objective) or 'none'}. "
@@ -873,7 +884,7 @@ class ContinuityEngine:
 
         modifiers = dict(getattr(cognition, "modifiers", {}) or {})
         modifiers["continuity_obligations"] = {
-            "session_count": int(self._record.session_count or 0),
+            "session_count": self._accounted_prior[1] if self._accounted_prior else None,
             "last_shutdown_reason": self._record.last_shutdown_reason,
             "current_objective": restored_objective,
             "active_commitments": _sanitize_restored_items(self._record.active_commitments),
@@ -895,6 +906,7 @@ class ContinuityEngine:
         return state
 
     def note_failure_obligation(self, reason: str, goal: str = "") -> None:
+        self.load()
         if self._record is None:
             self._record = ContinuityRecord(
                 last_shutdown=time.time(),

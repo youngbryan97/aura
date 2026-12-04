@@ -9722,22 +9722,22 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                             reply_source="required_cognitive_lane_admission",
                         ),
                     )
+                _live_turn_trace["response_path"] = "startup_cortex_expression"
                 return JSONResponse(
                     {
                         "response": waking_reply,
                         "status": status,
                         "reason": admission_reason,
                         "conversation_lane": lane,
-                        "response_confidence": "not_generated",
+                        "response_confidence": "startup_reply",
                         "live_turn_contract": _live_turn_contract(
                             lane_status=lane,
-                            response_confidence="not_generated",
+                            response_confidence="startup_reply",
                             status=status,
-                            reply_source="required_cognitive_lane_admission",
+                            reply_source="startup_cortex_expression",
                         ),
                     },
                     status_code=503 if is_benchmark else 200,
-                    headers={"Retry-After": "2"},
                 )
             _live_turn_trace["cognitive_lane_admitted"] = True
 

@@ -1307,6 +1307,7 @@ const REPLY_CONFIDENCE_BADGES = {
     failed: ['Unreliable', 'She could not get to an answer she would stand behind.'],
     failed_closed: ['Unreliable', 'A check failed and she stopped rather than guess.'],
     fail_closed: ['Unreliable', 'A check failed and she stopped rather than guess.'],
+    startup_reply: ['Starting up', 'Aura replied while the full conversation path was starting.'],
     not_generated: ['No answer', 'No reply was produced for this turn.'],
     // Her main model could not finish the turn and the smaller one answered.
     // This said so in a parenthesis appended to the reply itself, a sentence

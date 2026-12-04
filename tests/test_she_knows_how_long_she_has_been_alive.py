@@ -67,16 +67,17 @@ def test_a_corrupt_record_does_not_break_the_turn(tmp_path: Path):
     assert read_lifetime(path) is None
 
 
-def test_the_answer_states_both_halves(monkeypatch, continuity: Path):
+def test_legacy_counters_are_not_reported_as_a_measured_lifetime(monkeypatch, continuity: Path):
     """The question is usually asked as one: how much of me, how much today."""
     import core.self.lifetime as module
 
     monkeypatch.setattr(module, "_continuity_path", lambda: continuity)
     monkeypatch.setattr(module, "turns_today", lambda: 26)
     described = describe_lifetime()
-    assert "40.4 days" in described
-    assert "1523 sessions" in described
-    assert "26 things" in described
+    assert "historical uptime and session totals are unverified" in described
+    assert "40.4 days" not in described
+    assert "1523" not in described
+    assert "26 messages" in described
 
 
 def test_this_session_is_a_different_question():
