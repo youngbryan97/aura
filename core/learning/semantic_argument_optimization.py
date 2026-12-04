@@ -31,6 +31,91 @@ class ArgumentOptimizationIncompleteError(RuntimeError):
     """A search limit or solver error is not a proof of graph infeasibility."""
 
 
+def solve_factored_binary_assignment(
+    objective: Any, matrix: Any, lows: Any, highs: Any, *, deadline: float, node_limit: int | None = None,
+) -> np.ndarray | None:
+    """Minimize a binary objective over independent constraint components."""
+    from scipy.optimize import Bounds, LinearConstraint, milp
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    cost = np.asarray(objective, dtype=float)
+    low, high = np.asarray(lows), np.asarray(highs)
+    if time.monotonic() >= deadline:
+        raise ArgumentOptimizationIncompleteError("argument_assignment_budget_exhausted")
+    if np.any(low > high) or np.any(np.isposinf(low)) or np.any(np.isneginf(high)):
+        return None
+    variables = len(cost)
+    coo = matrix.tocoo()
+    present = coo.data != 0
+    entries = np.flatnonzero(present)
+    graph = coo_matrix(
+        (np.ones(len(entries), dtype=bool), (coo.col[present], variables + coo.row[present])),
+        shape=(variables + matrix.shape[0], variables + matrix.shape[0]),
+    ).tocsr()
+    _, labels = connected_components(graph, directed=False)
+    columns_by_label: dict[int, list[int]] = defaultdict(list)
+    rows_by_label: dict[int, list[int]] = defaultdict(list)
+    for column, label in enumerate(labels[:variables]):
+        columns_by_label[label].append(column)
+    for row, label in enumerate(labels[variables:]):
+        if label in columns_by_label:
+            rows_by_label[label].append(row)
+        elif low[row] > 0 or high[row] < 0:
+            return None
+
+    # An isolated variable has only the sign of its objective coefficient to resolve.
+    chosen = (cost < 0).astype(float)
+    for label, columns in columns_by_label.items():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ArgumentOptimizationIncompleteError("argument_assignment_budget_exhausted")
+        rows = rows_by_label.get(label)
+        if not rows:
+            continue
+        submatrix = matrix[rows, :][:, columns]
+        if len(rows) == 1 and submatrix.nnz == len(columns) and np.all(submatrix.data == 1):
+            # One cardinality bound has an exact solution by sorting the costs.
+            lower = max(0, math.ceil(low[rows[0]])) if np.isfinite(low[rows[0]]) else 0
+            upper = min(len(columns), math.floor(high[rows[0]])) if np.isfinite(high[rows[0]]) else len(columns)
+            if lower > upper:
+                return None
+            local_costs = cost[columns]
+            count = min(upper, max(lower, int(np.count_nonzero(local_costs < 0))))
+            chosen[columns] = 0
+            chosen[np.asarray(columns)[np.argsort(local_costs, kind="stable")[:count]]] = 1
+            continue
+        options = {"time_limit": remaining, "mip_rel_gap": 0.0}
+        if node_limit is not None:
+            options["node_limit"] = node_limit
+        result = milp(
+            cost[columns], integrality=np.ones(len(columns)), bounds=Bounds(0, 1),
+            constraints=LinearConstraint(submatrix, low[rows], high[rows]),
+            options=options,
+        )
+        if result.status == 2:
+            return None
+        if result.status != 0 or result.x is None:
+            raise ArgumentOptimizationIncompleteError(f"argument_assignment_not_certified:{result.status}")
+        if node_limit is not None:
+            used = result.get("mip_node_count")
+            if used is None or not 0 <= used <= node_limit:
+                raise ArgumentOptimizationIncompleteError("argument_assignment_node_budget_unverified")
+            node_limit -= int(used)
+        point = np.asarray(result.x)
+        rounded = np.rint(point)
+        if (not np.all(np.isfinite(point)) or not np.allclose(point, rounded, rtol=0, atol=1e-6)
+                or np.any(rounded < 0) or np.any(rounded > 1)):
+            raise ArgumentOptimizationIncompleteError("argument_assignment_not_integral")
+        chosen[columns] = rounded
+    if time.monotonic() >= deadline:
+        raise ArgumentOptimizationIncompleteError("argument_assignment_budget_exhausted")
+    totals = matrix @ chosen
+    if np.any(totals < low - 1e-6) or np.any(totals > high + 1e-6):
+        raise ArgumentOptimizationIncompleteError("argument_assignment_not_feasible")
+    return chosen
+
+
 def _shortlist_mentions(
     options: Sequence[Sequence[Sequence[tuple[float, int, TokenSpan]]]],
     definition_options: Sequence[Sequence[Sequence[TokenSpan]]] | None,

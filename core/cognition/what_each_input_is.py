@@ -61,7 +61,10 @@ import numpy as np
 
 from core.engineering.units import QuantityInput, UnitMagnitude
 from core.language.english_grammar import parse
-from core.learning.semantic_argument_optimization import ArgumentOptimizationIncompleteError
+from core.learning.semantic_argument_optimization import (
+    ArgumentOptimizationIncompleteError,
+    solve_factored_binary_assignment,
+)
 from core.language.named_paths import trim_sentence_punctuation
 from core.language.what_she_is_asked_to_do import (
     requested_predicates,
@@ -704,7 +707,7 @@ def _placed(worth: np.ndarray, apart: Collection[tuple[int, int]] = (), *,
             deadline: float, require_one_of: Collection[tuple[int, int]] = (),
             require_rows: frozenset[int] = frozenset()) -> _Assignment:
     """Maximize the joint score subject to exclusive roles and evidence spans."""
-    from scipy.optimize import Bounds, LinearConstraint, linear_sum_assignment, milp
+    from scipy.optimize import linear_sum_assignment
     from scipy.sparse import coo_matrix
 
     if time.monotonic() >= deadline:
@@ -744,21 +747,9 @@ def _placed(worth: np.ndarray, apart: Collection[tuple[int, int]] = (), *,
     constraint_columns = [edge for group in groups for edge in group]
     matrix = coo_matrix((np.ones(len(constraint_columns)), (constraint_rows, constraint_columns)),
                         shape=(len(groups), len(keep))).tocsc()
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise ArgumentOptimizationIncompleteError("argument_assignment_budget_exhausted")
-    result = milp(-worth[edge_rows, edge_columns], integrality=np.ones(len(keep)), bounds=Bounds(0, 1),
-                  constraints=LinearConstraint(matrix, lows, highs),
-                  options={"time_limit": remaining, "mip_rel_gap": 0.0})
-    if result.status == 2:
+    point = solve_factored_binary_assignment(-worth[edge_rows, edge_columns], matrix, lows, highs, deadline=deadline)
+    if point is None:
         return -np.inf, {}
-    if result.status != 0 or result.x is None or time.monotonic() >= deadline:
-        raise ArgumentOptimizationIncompleteError("argument_assignment_not_certified")
-    point = np.rint(result.x)
-    counts = matrix @ point
-    if (not np.all(np.isfinite(result.x)) or not np.allclose(result.x, point, rtol=0, atol=1e-6)
-            or np.any(point < 0) or np.any(point > 1) or np.any(counts < lows) or np.any(counts > highs)):
-        raise ArgumentOptimizationIncompleteError("argument_assignment_not_integral")
     selected = np.flatnonzero(point)
     chosen = dict(zip(edge_rows[selected].tolist(), edge_columns[selected].tolist(), strict=True))
     return float(sum(worth[at, to] for at, to in chosen.items())), chosen

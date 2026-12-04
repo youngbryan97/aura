@@ -15,7 +15,10 @@ from types import MappingProxyType
 
 import numpy as np
 
-from core.learning.semantic_argument_optimization import ArgumentOptimizationIncompleteError
+from core.learning.semantic_argument_optimization import (
+    ArgumentOptimizationIncompleteError,
+    solve_factored_binary_assignment,
+)
 from core.verify.invariants import invariant
 
 SourceKey = tuple[str, str]
@@ -221,7 +224,6 @@ def bind_context_roles(context: BindingContext, roles: Sequence[BindingRole], *,
     Confidence chooses a supplied evidence source, never a type/scope bypass.
     The margin is an energy gap, not a calibrated probability of correctness.
     """
-    from scipy.optimize import Bounds, LinearConstraint, milp
     from scipy.sparse import coo_matrix
 
     roles, relations = tuple(roles), tuple(relations)
@@ -291,19 +293,11 @@ def bind_context_roles(context: BindingContext, roles: Sequence[BindingRole], *,
                 values.append(value)
         matrix = coo_matrix((values, (ri, ci)), shape=(len(constraints), len(objective))).tocsc()
         lows, highs = np.array([row[1] for row in constraints]), np.array([row[2] for row in constraints])
-        result = milp(objective, integrality=np.ones(len(objective)), bounds=Bounds(0., 1.),
-                      constraints=LinearConstraint(matrix, lows, highs),
-                      options={"time_limit": remaining, "node_limit": node_limit, "mip_rel_gap": 0.})
-        if result.status == 2:
+        point = solve_factored_binary_assignment(
+            objective, matrix, lows, highs, deadline=deadline, node_limit=node_limit,
+        )
+        if point is None:
             return None
-        if result.status != 0 or result.x is None:
-            raise ArgumentOptimizationIncompleteError(f"context_binding_solver_status:{result.status}")
-        point = np.asarray(result.x)
-        if (point.shape != (len(objective),) or not np.all(np.isfinite(point))
-                or np.any(np.abs(point - np.rint(point)) > 1e-6)
-                or np.any(point < -1e-6) or np.any(point > 1 + 1e-6)
-                or np.any(matrix @ point < lows - 1e-6) or np.any(matrix @ point > highs + 1e-6)):
-            raise ValueError("context binder returned an invalid integer assignment")
         selected = tuple(index for index in range(len(choices)) if point[index] > .5)
         bindings = tuple(sorted((choices[index][0], choices[index][1]) for index in selected))
         return selected, bindings, float(np.dot(objective, np.rint(point)))

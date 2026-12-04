@@ -437,6 +437,34 @@ def test_overlapping_evidence_is_equivalent_only_when_its_bound_value_agrees() -
     assert equivalent.given == {"count": 12}
 
 
+def test_independent_argument_groups_are_only_joined_when_a_constraint_connects_them(monkeypatch) -> None:
+    import time
+
+    import numpy as np
+    from scipy import optimize
+
+    solve = optimize.milp
+    solved_sizes = []
+
+    def traced_milp(objective, **kwargs):
+        solved_sizes.append(len(objective))
+        return solve(objective, **kwargs)
+
+    monkeypatch.setattr(optimize, "milp", traced_milp)
+    worth = np.diag(np.tile([6.0, 4.0], 32))
+    conflicts = tuple((index, index + 1) for index in range(0, len(worth), 2))
+    best, selected = inputs._placed(worth, conflicts, deadline=time.monotonic() + 5)
+    assert best == 32 * 6 and len(selected) == 32
+    assert not solved_sizes
+
+    rival, alternative = inputs._placed(
+        worth, conflicts, deadline=time.monotonic() + 5, require_one_of=((1, 1), (3, 3)),
+    )
+    assert rival == best - 2
+    assert (1 in alternative) != (3 in alternative)
+    assert solved_sizes == [4]
+
+
 def test_joint_assignment_and_forced_alternative_match_exhaustive_results() -> None:
     import itertools
     import time
