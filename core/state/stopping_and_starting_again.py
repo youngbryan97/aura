@@ -44,6 +44,7 @@ logger = logging.getLogger("Aura.StoppingAndStartingAgain")
 
 __all__ = [
     "AnInterruption",
+    "latest_resumable",
     "WhyItStopped",
     "interrupt",
     "resume",
@@ -68,6 +69,8 @@ class WhyItStopped(StrEnum):
     OUT_OF_TIME = "out of time"
     THE_RUNTIME_STOPPED = "the runtime stopped"
     REFUSED = "refused"
+    #: Someone took the machine her work was on: it goes on once they have finished with it, or when they say so.
+    SOMEONE_CAME = "someone came to the machine"
 
 
 #: Reasons that do not go away by themselves. Resuming into one of these is
@@ -315,6 +318,14 @@ def resume(what: str, *, channels: Any = None) -> tuple[Any, AnInterruption | No
         generation, body = _snapshot()
     _write(generation, body)
     return one.was_about_to, one
+
+
+def latest_resumable(why: WhyItStopped | None = None) -> AnInterruption | None:
+    """The work stopped most lately and not yet picked up that can be, of ``why`` where given."""
+    with _LOCK:
+        _load_if_needed()
+        kept = [one for one in _INTERRUPTED.values() if one.resumable and (why is None or one.why == why)]
+    return max(kept, key=lambda one: one.at, default=None)
 
 
 def what_was_interrupted() -> dict[str, Any]:

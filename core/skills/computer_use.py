@@ -1813,7 +1813,11 @@ end tell
                     "stalled": "the screen stopped changing",
                 }.get(outcome, outcome or "the goal was not reached")
             )
-            reason = f"{reason} (after {len(moves)} move(s))"
+            # A game handed to its own player counts the moves that player made, not the pursuit's steps around it.
+            # LIVE 3 December 2026 a game left after eight moves a side was reported "(after 0 move(s))".
+            handed = result.get("handed_over") or {}
+            counted = handed.get("moves", 0) if handed else len(moves)
+            reason = f"{reason} (after {counted} move(s))"
         # What she did, in words, so the turn can report it rather than
         # handing somebody a step count. General to any pursuit: how many
         # moves, how many did what she expected, and how it ended.

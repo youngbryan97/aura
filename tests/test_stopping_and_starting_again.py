@@ -311,3 +311,20 @@ def test_the_record_of_a_stop_is_written_under_a_governed_scope() -> None:
     source = inspect.getsource(mod._write)
     assert "local_internal_governed_scope" in source
     assert source.index("local_internal_governed_scope") < source.index("write_text")
+
+
+def test_the_latest_work_stopped_for_someone_is_found_until_it_goes_on(tmp_path, monkeypatch):
+    """What a turn saying go on is about: work of hers stopped for the person at the machine, the latest first, and none
+    once it has gone on."""
+    import core.state.stopping_and_starting_again as stops
+
+    monkeypatch.setenv("AURA_STATE_ROOT", str(tmp_path))
+    stops.reload_from_disk()
+    stops.interrupt("her game in a board app", stops.WhyItStopped.SOMEONE_CAME)
+    stops.interrupt("a long build", stops.WhyItStopped.OUT_OF_TIME)
+    found = stops.latest_resumable(stops.WhyItStopped.SOMEONE_CAME)
+    assert found is not None and found.what == "her game in a board app"
+    assert stops.latest_resumable().what == "a long build"
+    stops.resume("her game in a board app")
+    assert stops.latest_resumable(stops.WhyItStopped.SOMEONE_CAME) is None
+    stops.forget_everything()

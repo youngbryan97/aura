@@ -104,7 +104,7 @@ async def _take_up(
     ledger = get_requests_of_her()
     before = await _the_words_before(session_id, said)
     ledger.gave(session_id, said, attachments)
-    settled = settle(asked, ledger, conversation=session_id, before=before)
+    settled = settle(asked, ledger, conversation=session_id, before=before, hers_stopped_at=_hers_stopped_at())
     asked = settled.asked
     hold(asked)
     _offers_wait(ledger.of(session_id), taken=settled.request)
@@ -170,6 +170,14 @@ async def _take_up(
                      **({"how_it_stood": request.account()} if request.tries else {})}, ok=begun, request=request)
     logger.info("Request %s (%s) %s.", request.id, request.effect, "begun" if begun else "not begun")
     return True
+
+
+def _hers_stopped_at() -> float:
+    """When work of her own last stopped for the person at the machine and has not gone on since, or nought."""
+    from core.state.stopping_and_starting_again import WhyItStopped, latest_resumable
+
+    stopped = latest_resumable(WhyItStopped.SOMEONE_CAME)
+    return stopped.at if stopped is not None else 0.0
 
 
 def _what_is_met(request: Request) -> str:

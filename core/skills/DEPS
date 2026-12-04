@@ -6,7 +6,7 @@
 # `make deps-generate`; replace this file with a written one when this
 # package earns a real architectural rule, the way core/runtime/DEPS has.
 #
-# 56 outbound edges when this was generated.
+# 57 outbound edges when this was generated.
 
 description = "core.skills: may import only what it already imports; every new edge is an edit here."
 
@@ -62,6 +62,7 @@ include_rules = [
     "+core.senses",
     "+core.service_names",
     "+core.sovereign",
+    "+core.state",
     "+core.thought_stream",
     "+core.together",
     "+core.utils",

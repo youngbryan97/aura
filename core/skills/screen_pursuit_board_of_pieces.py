@@ -159,11 +159,52 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         learned.start = dict(seat.start)
     playing = retained or _WindowGame(owner, seat, BoardSession())
 
+    # A game of her own practice is played while nobody is at the machine: Bryan's standing yes to it is for while nobody
+    # is there (core/executive/her_own_passes.py). Someone who touches it has the screen while they use it, and she goes
+    # on once they have finished with it (core/cognition/when_someone_has_finished_with_it.py). Work somebody asked for
+    # is not waited out: the game is left to it.
+    from core.cognition.when_someone_has_finished_with_it import TheirUse
+
+    from .screen_pursuit_a_setting import FOR_HER_PRACTICE
+
+    still_hers = None
+    screen_back = None
+    their_use = None
+    if FOR_HER_PRACTICE.get():
+        from core.runtime.work_somebody_asked_for import under_way
+        from core.state.stopping_and_starting_again import WhyItStopped, interrupt, resume
+
+        waits_for_them = f"her game in {target_app}"
+        sat_down = [time.monotonic()]
+        their_use = TheirUse()
+
+        def still_hers() -> bool:
+            return (window_server.seconds_since_someone_touched_it() >= time.monotonic() - sat_down[0]
+                    and not under_way())
+
+        async def screen_back() -> bool:
+            if under_way():
+                return False
+            logger.info("someone is using the machine; her game in %r waits for them to finish", target_app)
+            # Stopped for them, where going on is looked for: what a turn of theirs saying go on is about.
+            await asyncio.to_thread(interrupt, waits_for_them, WhyItStopped.SOMEONE_CAME)
+            back = await their_use.finished(window_server.seconds_since_someone_touched_it, until=ends_at,
+                                            given_up=under_way)
+            if back:
+                await asyncio.to_thread(resume, waits_for_them)
+                sat_down[0] = time.monotonic()
+                logger.info("the machine has been quiet for longer than any pause in its use (%.1f s); her game in %r"
+                            " goes on", their_use.longest_pause_s, target_app)
+            return back
+
     async def look() -> Any:
         current = await asyncio.to_thread(window_server.window_of, target_app)
         return None if current is None or (current.pid, current.number) != owner else await _the_pixels_of(current)
 
     async def click(x: float, y: float) -> bool:
+        # Her press waits while someone uses the machine, so it never lands in their work (screen_back, above).
+        if still_hers is not None and not still_hers() and not (screen_back is not None and await screen_back()):
+            return False
         current = await asyncio.to_thread(window_server.window_of, target_app)
         if current is None or (current.pid, current.number) != owner:
             logger.info("the game's window in %r is %s, not the one she sat down at", target_app,
@@ -178,6 +219,8 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
             logger.info("the game's window in %r changed as it was brought forward", target_app)
             return False
         pressed = await click_normalized(x, y, expect_app=target_app, bounds=list(focused.bounds))
+        if pressed and their_use is not None:
+            their_use.acted()
         if not pressed:
             logger.info("a press on the game's window in %r was not made", target_app)
         return pressed
@@ -214,19 +257,6 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         return await what_the_window_says_of_the_end(target_app, before=await began, by_rules=by_rules,
                                                      first_is_hers=first_is_hers)
 
-    # A game of her own practice is played while nobody is at the machine, and left the moment someone touches it:
-    # Bryan's standing yes to it is for while nobody is there (core/executive/her_own_passes.py).
-    from .screen_pursuit_a_setting import FOR_HER_PRACTICE
-
-    still_hers = None
-    if FOR_HER_PRACTICE.get():
-        sat_down = time.monotonic()
-
-        def still_hers() -> bool:
-            from core.runtime.work_somebody_asked_for import under_way
-
-            return (window_server.seconds_since_someone_touched_it() >= time.monotonic() - sat_down
-                    and not under_way())
 
     came: dict[str, Any] = {}
     try:
@@ -236,7 +266,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
                                          they_answered=keep.get("pieces_they_answered") or kept.get("they_answered"),
                                          prepared=kept.get("prepared"), held=keep.get("pieces_held") or kept.get("held"),
                                          endings=kept.get("endings"), read_end=read_end, session=playing.session,
-                                         still_hers=still_hers)
+                                         still_hers=still_hers, screen_back=screen_back)
         if came.get("ended") == "resume unavailable":
             return came
         if retained is not None:

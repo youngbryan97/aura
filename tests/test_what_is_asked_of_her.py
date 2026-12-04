@@ -411,6 +411,25 @@ def test_going_on_with_what_was_asked_is_not_asked_about(tmp_path):
     assert settled.request is request and settled.what == "on_with"
 
 
+def test_going_on_means_the_work_that_stopped_last(tmp_path):
+    """LIVE 3 December 2026: Bryan touched the mouse in a game of hers, she stopped, and his "continue" took up a films
+    app asked for four days before and still standing as worked on."""
+    ledger = RequestsOfHer(tmp_path / "r.json")
+    request = ledger.asked("Make me an app for a list of films.", effect="program", conversation="c")
+    request.stands = WORKING
+    asked = Asked(said="continue", effect="resume", decision="act", by_effect=_p(resume=0.97, talk=0.03))
+    # Her own game stopped for him after the request was last touched: going on is the game's, not the request's.
+    settled = settle(asked, ledger, conversation="c", hers_stopped_at=request.changed_at + 60.0)
+    assert settled.request is None and settled.what == "hers_goes_on"
+    # Stopped before the request was last touched: the request is what goes on.
+    settled = settle(asked, ledger, conversation="c", hers_stopped_at=request.changed_at - 60.0)
+    assert settled.request is request and settled.what == "told_more"
+    # With nothing asked for at all, her stopped work still gives going on a meaning.
+    empty = RequestsOfHer(tmp_path / "empty.json")
+    settled = settle(asked, empty, conversation="c", hers_stopped_at=time.time())
+    assert settled.what == "hers_goes_on" and settled.asked.effect == "resume"
+
+
 def test_a_turn_that_likeliest_asks_for_nothing_takes_up_no_work(tmp_path):
     """LIVE 30 November 2026: a turn read at 0.26 as going on and 0.69 as talk took up an unfinished program."""
     ledger = RequestsOfHer(tmp_path / "r.json")

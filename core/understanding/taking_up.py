@@ -22,7 +22,8 @@ class Settled:
     asked: Asked
     #: The request the turn belongs to, where it belongs to one.
     request: Request | None = None
-    #: ``new``, ``on_with`` (taken up again), ``told_more`` (under way, and given more), ``how_it_stands``, or ``nothing``.
+    #: ``new``, ``on_with`` (taken up again), ``told_more`` (under way, and given more), ``how_it_stands``, ``hers_goes_on``
+    #: (work of her own she stopped for them, and nothing they asked for), or ``nothing``.
     what: str = "nothing"
 
 
@@ -37,13 +38,20 @@ def _without(asked: Asked, *kinds: str) -> Asked:
     return replace(asked, effect=effect, decision=decision, asking=asking, sure=p.get(effect, 0.0), by_effect=p)
 
 
-def settle(asked: Asked, ledger: RequestsOfHer, *, conversation: str, before: Sequence[str] = ()) -> Settled:
+def settle(asked: Asked, ledger: RequestsOfHer, *, conversation: str, before: Sequence[str] = (),
+           hers_stopped_at: float = 0.0) -> Settled:
     """The turn's reading, settled against what she has been asked in this conversation. ``before`` is the words of the
-    person's turns just before it, which is how a turn that adds to what was just asked is told from a new request."""
+    person's turns just before it, which is how a turn that adds to what was just asked is told from a new request.
+    ``hers_stopped_at`` is when work of her own last stopped for the person and has not gone on since (wall clock), or
+    nought.
+
+    Going on means the work that stopped last. LIVE 3 December 2026 Bryan touched the mouse in a game she was playing, she
+    stopped, and his "continue" took up a request for a films app four days old that still stood as being worked on: her
+    game was nothing she had been asked for, and so nothing a turn could go on with."""
     held = [request for request in ledger.of(conversation) if not request.legacy_model_offer]
     latest = held[-1] if held else None
     unfinished = next((request for request in reversed(held) if request.stands in UNFINISHED), None)
-    if not held:
+    if not held and not hers_stopped_at:
         asked = _without(asked, "resume", "status")
     if (asked.decision == "ask_first" and asked.effect == "resume" and unfinished is not None
             and asked.by_effect.get(TALK, 0.0) < 0.5):
@@ -59,7 +67,9 @@ def settle(asked: Asked, ledger: RequestsOfHer, *, conversation: str, before: Se
         return Settled(asked, latest, "how_it_stands")
     if asked.effect == "resume":
         request = unfinished or latest
-        assert request is not None
+        if request is None or hers_stopped_at > max(request.changed_at, request.opened_at):
+            # Her own work stopped for them after anything they asked for was last touched: it is what goes on.
+            return Settled(asked, None, "hers_goes_on")
         if request.stands == MET and request.effect == "program" and request.made.get("page"):
             return Settled(replace(asked, effect="program_changed"), request, "on_with")
         return Settled(replace(asked, effect=request.effect), request,
