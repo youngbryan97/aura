@@ -82,7 +82,8 @@ async def test_ordinary_chat_passes_project_evidence_to_cognition(catalogue, mon
 
 
 @pytest.mark.asyncio
-async def test_a_project_followup_keeps_the_same_subject_and_excludes_the_job_queue(catalogue, monkeypatch):
+@pytest.mark.parametrize("retained_id", [False, True])
+async def test_a_project_followup_keeps_the_same_subject_and_excludes_the_job_queue(catalogue, monkeypatch, retained_id):
     from core.brain.observable_registry import _matches_queued_work
     from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
 
@@ -91,12 +92,14 @@ async def test_a_project_followup_keeps_the_same_subject_and_excludes_the_job_qu
 
     async def previous(**where):
         assert where["session_id"] == SESSION
-        assert where["allow_cross_session"] is False
+        assert where["allow_cross_session"] is True
+        if retained_id:
+            return [{"user": "Does it work?", "work_subject_id": own.id}]
         return [{"user": "Can you look at Little Virtual Computer and tell me how well it works?"}]
 
     monkeypatch.setattr(chat._chat_memory_state, "_recent_completed_conversation_exchanges", previous)
     with (
-        bind_shared_past_scope(SharedPastScope(SESSION, "local-owner", "owner")),
+        bind_shared_past_scope(SharedPastScope(SESSION, "local-owner", "owner", desktop_continuity=True)),
         bind_turn_evidence_custody(session_id=SESSION, turn_id="work-followup"),
     ):
         observed = await chat_carrying_out.owner_work_awareness(message, session_id=SESSION)
@@ -104,6 +107,29 @@ async def test_a_project_followup_keeps_the_same_subject_and_excludes_the_job_qu
         assert tuple(item.request.id for item in observed.named) == (own.id,)
         assert not _matches_queued_work("What jobs are queued?")
     assert _matches_queued_work("What jobs are queued?")
+
+
+def test_reopened_transcript_returns_only_the_sealed_project_subject(tmp_path):
+    from core.conversation.persistence import ConversationPersistence
+    from interface.routes.chat_memory_state import _load_durable_conversation_exchanges_sync
+
+    database = tmp_path / "conversations.db"
+    writer = ConversationPersistence(database)
+    writer.record_turn("user", "Does it work?", session_id=SESSION, cid="work-turn:user")
+    writer.record_turn(
+        "aura", "Two checks still fail.", session_id=SESSION, cid="work-turn:aura",
+        metadata={"work_subject_id": "d59f82a5"},
+    )
+    writer.record_turn(
+        "user", "What was it for?", session_id=SESSION, cid="pending:user",
+        metadata={"work_subject_id": "unsealed"},
+    )
+    (record,) = _load_durable_conversation_exchanges_sync(
+        limit=1, session_id="127.0.0.1:cccccccc:dddddddd", desktop_host="127.0.0.1",
+        persistence=ConversationPersistence(database),
+    )
+    assert record["user"] == "Does it work?"
+    assert record["work_subject_id"] == "d59f82a5"
 
 
 @pytest.mark.asyncio

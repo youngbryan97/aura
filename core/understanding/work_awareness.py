@@ -112,7 +112,9 @@ def asks_about_a_singular_referent(message: str) -> bool:
     )
 
 
-def observe_work(message: str, *, conversation: str, ledger: RequestsOfHer, bench: Workbench) -> WorkAwareness:
+def observe_work(
+    message: str, *, conversation: str, ledger: RequestsOfHer, bench: Workbench, project_id: str = "",
+) -> WorkAwareness:
     """Read the admitted conversation's work and Aura's own projects by their recorded names."""
     scope = line_of(conversation)
     text = _name_key(message)
@@ -132,6 +134,10 @@ def observe_work(message: str, *, conversation: str, ledger: RequestsOfHer, benc
             request, name, description, phase, step,
         )
         observations.append(observation)
+        if project_id:
+            if request.id == project_id:
+                matches.append(((0, 0), observation))
+            continue
         if name:
             pattern = rf"(?<!\w){re.escape(_name_key(name))}(?!\w)"
             matches.extend((hit.span(), observation) for hit in re.finditer(pattern, text))

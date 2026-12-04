@@ -557,12 +557,12 @@ def record_turn_work_subjects(project_ids: tuple[str, ...]) -> None:
                 custody._work_subjects = project_ids
 
 
-def turn_has_work_subject() -> bool:
+def turn_work_subjects() -> tuple[str, ...]:
     custody = current_turn_evidence_custody()
     if custody is None or not custody.admits_current_execution():
-        return False
+        return ()
     with custody._lock:
-        return not custody._closed and bool(custody._work_subjects)
+        return () if custody._closed else custody._work_subjects
 
 
 def record_turn_world_evidence(evidence: Any) -> bool:

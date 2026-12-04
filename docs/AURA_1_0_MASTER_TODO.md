@@ -75,6 +75,11 @@ No percentage is meaningful until that inventory is reconciled.
   Restart tests preserve the authenticated prior-run orientation, the episode index, and measurement histories
   for distinct producers. Usual-affect comparisons now measure the settled phase output, including curiosity
   and engagement, without advancing the developmental reservoir a second time. The running app still needs a restart replay.
+- Work awareness. The December 4 Little Virtual Computer exchange selected Watchlist through the old latest-request
+  lookup. Owner chat now reads the same project design and checked outcomes as Work. A uniquely named work is retained
+  by ID in the completed transcript for grammatical follow-ups. Names remain available after the Work session ages out
+  through the project record or managed manifest. The offline replay recovered the Little Virtual Computer's recorded
+  objective and all eight check standings. Installed-app replay remains open.
 
 ## Architecture qualification added on 2 December
 

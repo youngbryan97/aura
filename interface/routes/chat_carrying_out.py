@@ -77,17 +77,20 @@ async def owner_work_awareness(said: str, *, session_id: str):
     if scope is None or scope.session_id != session_id or scope.principal_surface != "owner" or not scope.principal_id:
         return None
 
-    def read(message: str) -> WorkAwareness:
-        return observe_work(message, conversation=session_id, ledger=get_requests_of_her(), bench=get_workbench())
+    def read(message: str, project_id: str = "") -> WorkAwareness:
+        return observe_work(
+            message, conversation=session_id, ledger=get_requests_of_her(), bench=get_workbench(), project_id=project_id,
+        )
 
     current = await asyncio.to_thread(read, said)
     if not current.named and await asyncio.to_thread(asks_about_a_singular_referent, said):
         recent = await chat_memory_state._recent_completed_conversation_exchanges(
-            current_user_message=said, session_id=session_id, limit=1, allow_cross_session=False,
+            current_user_message=said, session_id=session_id, limit=1, allow_cross_session=scope.desktop_host is not None,
         )
-        prior_message = str(recent[-1].get("user") or "") if recent else ""
-        if prior_message:
-            prior = await asyncio.to_thread(read, prior_message)
+        if recent:
+            antecedent = recent[-1]
+            project_id = str(antecedent.get("work_subject_id") or "")
+            prior = await asyncio.to_thread(read, str(antecedent.get("user") or ""), project_id)
             if len(prior.named) == 1:
                 current = WorkAwareness(prior.named, current.active, previous_exchange=True)
     record_turn_work_subjects(tuple(project.request.id for project in current.named))

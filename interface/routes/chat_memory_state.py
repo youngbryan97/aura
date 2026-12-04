@@ -1688,6 +1688,7 @@ async def _recent_completed_conversation_exchanges(
         action_episode = None
         answer_provenance = None
         metadata = entry.get("metadata")
+        work_subject_id = metadata.get("work_subject_id") if isinstance(metadata, dict) else None
         if isinstance(metadata, dict) and isinstance(metadata.get("action_episode"), dict):
             action_episode = dict(metadata["action_episode"])
         if isinstance(metadata, dict) and isinstance(metadata.get("answer_provenance"), dict):
@@ -1705,6 +1706,7 @@ async def _recent_completed_conversation_exchanges(
                     "session_id": str(entry.get("session_id") or "")[:64],
                     "action_episode": action_episode,
                     "answer_provenance": answer_provenance,
+                    **({"work_subject_id": work_subject_id} if isinstance(work_subject_id, str) and work_subject_id else {}),
                     # Only where she said something after it: an exchange's shape is otherwise unchanged.
                     **(
                         {"said_after": _said_after(entry), "last_said_at": _last_said_at(entry)}
@@ -1988,6 +1990,8 @@ def _load_durable_conversation_exchanges_sync(
         aura_row = state.get("aura")
         if state.get("ambiguous") or user_row is None or aura_row is None:
             continue
+        aura_metadata = aura_row.get("metadata")
+        work_subject_id = aura_metadata.get("work_subject_id") if isinstance(aura_metadata, dict) else None
         candidates.append(
             (
                 int(state.get("position") or 0),
@@ -2011,6 +2015,7 @@ def _load_durable_conversation_exchanges_sync(
                         and isinstance(aura_row["metadata"].get("answer_provenance"), dict)
                         else None
                     ),
+                    **({"work_subject_id": work_subject_id} if isinstance(work_subject_id, str) and work_subject_id else {}),
                     **(
                         {
                             "said_after": [words for _nth, words in sorted(state["after"].items())],

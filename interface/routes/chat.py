@@ -8224,6 +8224,10 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             response_path: str = "",
         ) -> dict[str, Any] | None:
             metadata: dict[str, Any] = {}
+            from core.conversation.turn_evidence_custody import turn_work_subjects
+
+            if len(subjects := turn_work_subjects()) == 1:
+                metadata["work_subject_id"] = subjects[0]
             episode = _desktop_exec_state.get("action_episode")
             if isinstance(episode, dict):
                 metadata["action_episode"] = dict(episode)
