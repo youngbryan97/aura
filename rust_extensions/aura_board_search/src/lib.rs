@@ -209,6 +209,8 @@ struct Habits {
     flip_held: f64,
     flip_fell: f64,
     flip_depth: f64,
+    /// The curve's weight on the share of a depth's positions looked at under the move it chose.
+    flip_share: f64,
     /// How much history shortens a late move's look less, a ply for each so much of it (nought: history does not
     /// change how far a move is shortened). A quiet move that has often been best looks further; one that has often
     /// failed, less far.
@@ -238,6 +240,11 @@ struct Habits {
     /// How much a quiet move is put forward for having refuted, before, the move just made by the same piece to the
     /// same square (a history of answers to each arrival): nought leaves the order to the history of the move alone.
     follow_up: f64,
+    /// From how many plies a look asks first whether a take, looked at four plies shorter, already beats the bound
+    /// by `short_look_cuts_margins` margins: where one does, the position is past the bound and the full look is not
+    /// made. Nought never.
+    short_look_cuts_from: f64,
+    short_look_cuts_margins: f64,
 }
 
 impl Default for Habits {
@@ -285,6 +292,7 @@ impl Default for Habits {
             flip_held: 0.0,
             flip_fell: 0.0,
             flip_depth: 0.0,
+            flip_share: 0.0,
             history_lengthens_by: 0.0,
             passed_turn_margins: 0.0,
             singular_from: 0.0,
@@ -301,6 +309,8 @@ impl Default for Habits {
             // 0.520 +- 0.025 and 0.525 +- 0.025 over 300 games from two sets of openings at 20,000 nodes a move,
             // 0.528 +- 0.032 over 180 at 100,000; twice the weight 0.493. It costs 2.5 per cent of nodes a second.
             follow_up: 1.0,
+            short_look_cuts_from: 0.0,
+            short_look_cuts_margins: 2.0,
         }
     }
 }
@@ -345,7 +355,7 @@ struct Learned {
 }
 
 /// The most hidden units a learned judgement may have.
-const HIDDEN_AT_MOST: usize = 256;
+const HIDDEN_AT_MOST: usize = 1024;
 
 /// The learned layer's weights are kept in whole parts of this many to one.
 const WEIGHT_UNIT: f32 = 1000.0;
@@ -2109,8 +2119,9 @@ impl Table {
 struct Accounting {
     tt_hits: u64,
     qnodes: u64,
+    short_look_cuts: u64,
     seldepth: usize,
-    iterations: Vec<(i32, i32, bool, u64)>,
+    iterations: Vec<(i32, i32, bool, u64, f64)>,
 }
 
 /// The most entries a history of answers to arrivals may have (16 MB of them): a larger board does without.
@@ -2215,6 +2226,8 @@ struct Searcher<'a> {
     left_out: Vec<Option<u32>>,
     /// Which searcher beside the first this is (0 for the first): the phase it spreads over depths in.
     helper: usize,
+    /// Positions looked at under each first move in the pass under way.
+    root_effort: Vec<(Move, u64)>,
     g: &'a Game,
     b: Board,
     tt: &'a Table,
@@ -3160,6 +3173,55 @@ impl<'a> Searcher<'a> {
                 }
             }
         }
+        // A take that a look four plies shorter finds already past the bound by margins puts the position past it:
+        // what the full look would find is not worth looking for. Not where the table already says the position
+        // falls short of that at nearly this depth.
+        if habits.short_look_cuts_from > 0.0 && !checked && !pv_node && unit > 0 && ply > 0 && leaving_out.is_none()
+            && depth as f64 >= habits.short_look_cuts_from && beta.abs() < MATE - 1000
+        {
+            let above = beta + (habits.short_look_cuts_margins * unit as f64) as i32;
+            let table_says_short = entry.key == key && entry.depth as i32 >= depth - 3 && entry.score < above
+                && entry.flag != 1;
+            if !table_says_short && above < MATE - 1000 {
+                let mut takes = Vec::with_capacity(16);
+                self.b.possible(g, &mut takes, true);
+                self.order(&mut takes, tt_move, ply);
+                let mut scratch = std::mem::take(&mut self.scratch);
+                for m in takes {
+                    if m.taken_at == NONE && m.becomes == 0 {
+                        continue;
+                    }
+                    // A take that, once its square is fought over, cannot lift her from where she stands to the
+                    // raised bound is not asked.
+                    if stand > -INF && stand + self.exchange(&m, &mut scratch) < above {
+                        continue;
+                    }
+                    let u = self.b.make(g, m);
+                    if self.b.attacked_after(g, side, &m, checked, u.royal) {
+                        self.b.unmake(self.g, u);
+                        continue;
+                    }
+                    if ply < MAX_PLY {
+                        self.played[ply] = m;
+                    }
+                    let mut score = -self.quiesce_from(-above, -above + 1, ply + 1, true);
+                    if score >= above && !self.stop {
+                        score = -self.search(depth - 4, -above, -above + 1, ply + 1, true);
+                    }
+                    self.b.unmake(self.g, u);
+                    if self.stop {
+                        self.scratch = scratch;
+                        return 0;
+                    }
+                    if score >= above {
+                        self.scratch = scratch;
+                        self.acc.short_look_cuts += 1;
+                        return score - (above - beta);
+                    }
+                }
+                self.scratch = scratch;
+            }
+        }
         let mut moves = Vec::with_capacity(48);
         self.b.at_root = ply == 0;
         self.b.possible(g, &mut moves, false);
@@ -3238,6 +3300,7 @@ impl<'a> Searcher<'a> {
                 }
                 u = self.b.make(g, m);
             }
+            let looked_before = self.nodes;
             let mut score;
             if legal == 1 {
                 score = -self.search(depth - 1 + further, -beta, -alpha, ply + 1, true);
@@ -3261,6 +3324,13 @@ impl<'a> Searcher<'a> {
                 }
             }
             self.b.unmake(self.g, u);
+            if ply == 0 {
+                let looked = self.nodes - looked_before;
+                match self.root_effort.iter_mut().find(|e| e.0 == m) {
+                    Some(e) => e.1 += looked,
+                    None => self.root_effort.push((m, looked)),
+                }
+            }
             if self.stop {
                 return 0;
             }
@@ -3607,6 +3677,7 @@ impl<'a> Searcher<'a> {
             extended: vec![false; MAX_PLY + 1],
             left_out: vec![None; MAX_PLY + 1],
             helper: 0,
+            root_effort: Vec::new(),
         }
     }
 }
@@ -3668,7 +3739,17 @@ impl<'a> Searcher<'a> {
                 self.unsteady = (score - best_score).abs();
             }
             let changed = last_best.is_some_and(|b| b != best);
-            self.acc.iterations.push((depth, score, changed, (self.started.elapsed().as_secs_f64() * 1000.0) as u64));
+            // What share of the pass's positions were looked at under the move it chose: where nearly all, the
+            // others fell quickly and the answer is settled; where few, the others held out as long.
+            let spent: u64 = self.root_effort.iter().map(|e| e.1).sum();
+            let share = if spent > 0 {
+                self.root_effort.iter().find(|e| e.0 == best).map_or(0.0, |e| e.1 as f64 / spent as f64)
+            } else {
+                0.0
+            };
+            self.root_effort.clear();
+            self.acc.iterations.push((depth, score, changed, (self.started.elapsed().as_secs_f64() * 1000.0) as u64,
+                                      share));
             if self.soft > 0.0 && done > 0 {
                 // Between depths, given a soft time: go on while another depth is likely to change the answer.
                 let h = self.g.habits;
@@ -3685,7 +3766,7 @@ impl<'a> Searcher<'a> {
                 let wanted = if learned {
                     let fell_by = ((best_score - score) as f64 / unit as f64).clamp(-4.0, 4.0);
                     let z = h.flip_level + h.flip_changes * changes + h.flip_held * held.min(6) as f64
-                        + h.flip_fell * fell_by + h.flip_depth * depth as f64;
+                        + h.flip_fell * fell_by + h.flip_depth * depth as f64 + h.flip_share * share;
                     let chance = 1.0 / (1.0 + (-z.clamp(-30.0, 30.0)).exp());
                     self.soft * chance / h.flip_mean
                 } else {
@@ -4286,6 +4367,7 @@ fn search(
             for h in &helpers {
                 acc.tt_hits += h.acc.tt_hits;
                 acc.qnodes += h.acc.qnodes;
+                acc.short_look_cuts += h.acc.short_look_cuts;
                 acc.seldepth = acc.seldepth.max(h.acc.seldepth);
             }
             (Some(best), best_score, done, n, line, ms, main.unsteady, acc)
@@ -4332,6 +4414,7 @@ fn search_result(py: Python<'_>, g: &Game, result: (Option<Move>, i32, i32, u64,
     let (best, score, depth, n, line, ms, unsteady, acc) = result;
     d.set_item("tt_hits", acc.tt_hits)?;
     d.set_item("qnodes", acc.qnodes)?;
+    d.set_item("short_look_cuts", acc.short_look_cuts)?;
     d.set_item("seldepth", acc.seldepth)?;
     d.set_item("iterations", acc.iterations)?;
     d.set_item("margin", g.margin.load(Ordering::Relaxed))?;
