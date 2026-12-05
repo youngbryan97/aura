@@ -19,7 +19,16 @@ from core.runtime.what_this_turn_asks import Asked, hold, this_turn
 from core.understanding.effects import BY_NAME
 from core.understanding.examples import Turn
 from core.understanding.her_model_between_turns import ORIGIN, nobody_waiting
-from core.understanding.requests_of_her import ASKED, HERSELF, OFFERED, SET_ASIDE, Ask, Request, get_requests_of_her, line_of
+from core.understanding.requests_of_her import (
+    ASKED,
+    HERSELF,
+    OFFERED,
+    SET_ASIDE,
+    Ask,
+    Request,
+    get_requests_of_her,
+    line_of,
+)
 from core.understanding.what_is_meant import Meant
 from core.understanding.workbench import get_workbench
 from interface.routes.chat_common import _CHAT_RECOVERABLE_ERRORS
@@ -171,6 +180,28 @@ async def owner_work_awareness(said: str, *, session_id: str):
     current = await begun("work catalogue", key, read_current)
     record_turn_work_subjects(tuple(project.request.id for project in current.named), observed=True)
     return current
+
+
+async def read_named_work_record(said: str, *, session_id: str, effect: str) -> str:
+    """Answer a bounded question from the same saved project the turn has resolved."""
+    from core.conversation.turn_evidence_custody import (
+        record_turn_work_status,
+        turn_work_status_summary,
+    )
+    from core.understanding.work_awareness import asks_for_the_work_record
+
+    if effect not in {"talk", "status", "document_read"}:
+        return ""
+    work = await owner_work_awareness(said, session_id=session_id)
+    if work is None or len(work.named) != 1 or not await asyncio.to_thread(asks_for_the_work_record, said):
+        return ""
+    observation = work.named[0]
+    request = observation.request
+    record_turn_work_status(request.id, said, observation.runtime_summary())
+    summary = turn_work_status_summary(said)
+    if summary:
+        _recorded(said, {"named_work": [observation.evidence(details=True)]}, request=request, read_only=True)
+    return summary
 
 
 async def take_up_what_is_asked(

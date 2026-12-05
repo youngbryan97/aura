@@ -5392,6 +5392,10 @@ _VERIFIED_STATE_PROJECTION_AUTHORITIES: dict[str, tuple[str, str]] = {
         "longitudinal_self_report_serialization",
         "observed_self_forecasts_and_history",
     ),
+    "verified_named_work_record": (
+        "named_work_record_serialization",
+        "observed_work_design_and_outcomes",
+    ),
 }
 
 
@@ -7429,8 +7433,12 @@ async def _api_chat_turn_crash_safe_persistence(_chat_session_id, _qualified_sta
     effective_user_message = _semantic_user_message
     if not conversation_only_surface and not _qualified_state_serialization_owner:
         try:
+            from core.brain.observable_registry import _matches_queued_work
+
             awareness = await _chat_carrying_out.owner_work_awareness(_semantic_user_message, session_id=_chat_session_id)
-            if awareness is not None and (work_evidence := awareness.prompt_block()):
+            if awareness is not None and (work_evidence := awareness.prompt_block(
+                include_active=_matches_queued_work(_semantic_user_message),
+            )):
                 from core.conversation.turn_evidence_custody import record_turn_grounding
 
                 record_turn_grounding(work_evidence)
@@ -9212,6 +9220,16 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 else:
                     if self_report:
                         return await _finalize_fastpath(self_report, status="measured_longitudinal_self_report")
+            if reading is not None and not body.attachments:
+                try:
+                    work_record = await _chat_carrying_out.read_named_work_record(
+                        _semantic_user_message, session_id=_chat_session_id, effect=reading.effect,
+                    )
+                except _CHAT_RECOVERABLE_ERRORS as exc:
+                    record_degradation("chat.named_work_record", exc)
+                else:
+                    if work_record:
+                        return await _finalize_fastpath(work_record, status="verified_named_work_record")
 
         taken_up = (
             not is_benchmark

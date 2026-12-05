@@ -53,7 +53,10 @@ async def test_named_status_reads_her_project_without_resuming_any_work(catalogu
     from core.brain import reasoning_amplifier_v2 as amplifier
     from core.brain.observable_registry import _matches_corpus
     from core.conversation.surface_disposition import turn_tool_receipts
-    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody, record_turn_work_subjects
+    from core.conversation.turn_evidence_custody import (
+        bind_turn_evidence_custody,
+        record_turn_work_subjects,
+    )
     from core.runtime.begun_early import in_a_turn
     from core.understanding import work_awareness
     from interface.routes import chat_no_reply
@@ -138,6 +141,32 @@ async def test_work_admission_keeps_duplicate_names_ambiguous(catalogue, monkeyp
 
 
 @pytest.mark.asyncio
+async def test_a_document_read_question_can_be_answered_from_its_work_record(catalogue, monkeypatch):
+    from types import SimpleNamespace
+
+    from core.cognition import evidence_relevance
+    from core.conversation.surface_disposition import turn_tool_receipts
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.begun_early import in_a_turn
+
+    monkeypatch.setattr(evidence_relevance, "assess_evidence_alignments", lambda question, _descriptions: [
+        SimpleNamespace(measured=True, relevant="checks" in question),
+    ])
+    message = "What was Little Virtual Computer built to do, and how many of its saved checks pass?"
+    with (
+        bind_shared_past_scope(SharedPastScope(SESSION, "local-owner", "owner")),
+        bind_turn_evidence_custody(session_id=SESSION, turn_id="work-record-question"),
+        in_a_turn(),
+    ):
+        result = await chat_carrying_out.read_named_work_record(message, session_id=SESSION, effect="document_read")
+        assert "An offline simulator with a step debugger." in result and "3 of 4 passing" in result
+        (receipt,) = turn_tool_receipts()
+        assert receipt["action"] == "read_work_record" and not receipt["effect_observed"]
+        for unrelated in ("Does Little Virtual Computer have a cat?", message + " Open the project."):
+            assert await chat_carrying_out.read_named_work_record(unrelated, session_id=SESSION, effect="document_read") == ""
+
+
+@pytest.mark.asyncio
 async def test_ordinary_chat_passes_project_evidence_to_cognition(catalogue, monkeypatch):
     from core.brain.llm.mlx_client import _bounded_surface_grounding_evidence
     from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
@@ -164,6 +193,30 @@ async def test_ordinary_chat_passes_project_evidence_to_cognition(catalogue, mon
     assert _bounded_surface_grounding_evidence() == []
     with bind_shared_past_scope(SharedPastScope(SESSION, "paired", "paired_device")):
         assert await chat_carrying_out.owner_work_awareness(message, session_id=SESSION) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("message", "includes_work"), [("What's dusk like on Mars?", False), ("What work is queued?", True)])
+async def test_the_background_catalogue_reaches_only_turns_about_it(catalogue, monkeypatch, message, includes_work):
+    from core.brain.llm.mlx_client import _bounded_surface_grounding_evidence
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+
+    _, bench, _, other = catalogue
+    bench.get(other.id).state = "going"
+
+    async def empty(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(chat._chat_memory_state, "_what_the_conversation_holds_for", empty)
+    monkeypatch.setattr(chat, "_build_retained_memory_evidence_context", empty)
+    monkeypatch.setattr(chat, "_collect_named_url_evidence", empty)
+    with (
+        bind_shared_past_scope(SharedPastScope(SESSION, "local-owner", "owner")),
+        bind_turn_evidence_custody(session_id=SESSION, turn_id="work-catalogue-focus"),
+    ):
+        await chat._api_chat_turn_crash_safe_persistence(SESSION, False, message, "", False, False, None)
+        evidence = _bounded_surface_grounding_evidence()
+    assert any('"active_work"' in reading and "Watchlist" in reading for reading in evidence) is includes_work
 
 
 @pytest.mark.asyncio
@@ -196,7 +249,10 @@ async def test_a_project_followup_keeps_the_same_subject_and_excludes_the_job_qu
 
 @pytest.mark.asyncio
 async def test_a_work_context_survives_an_interlude_and_is_read_once_for_the_turn(catalogue, monkeypatch):
-    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody, turn_work_subjects
+    from core.conversation.turn_evidence_custody import (
+        bind_turn_evidence_custody,
+        turn_work_subjects,
+    )
     from core.runtime.begun_early import in_a_turn
     from core.utils.injected_blocks import stamp_runtime_payload
 

@@ -105,17 +105,40 @@ class WorkAwareness:
     active: tuple[WorkObservation, ...]
     previous_exchange: bool = False
 
-    def prompt_block(self) -> str:
+    def prompt_block(self, *, include_active: bool = False) -> str:
         if self.named:
             evidence = {"named_work": [item.evidence(details=True) for item in self.named[:4]],
                         "matched_records": len(self.named),
                         "named_in_previous_exchange": self.previous_exchange}
-        elif self.active:
+        elif include_active and self.active:
             evidence = {"active_work": [item.evidence(details=False) for item in self.active[:4]],
                         "active_count": len(self.active)}
         else:
             return ""
         return "[WORK RECORD EVIDENCE]\n" + json.dumps(evidence, ensure_ascii=True) + "\n[END WORK RECORD EVIDENCE]"
+
+
+_RECORDED_WORK_QUESTIONS = (
+    "What was this project built to do, what is it for, and what is its recorded design?",
+    "How many saved checks pass for this project, which requirements were met, and what is its recorded progress?",
+)
+
+
+def asks_for_the_work_record(message: str) -> bool:
+    """Recognize questions the saved design and check record can answer on their own."""
+    from core.cognition.evidence_relevance import assess_evidence_alignments
+    from core.language.what_she_is_asked_to_do import (
+        the_acts_asked_of_her,
+        the_questions_put_to_her,
+    )
+
+    if the_acts_asked_of_her(message) != []:
+        return False
+    questions = the_questions_put_to_her(message)
+    return bool(questions) and all(
+        any(verdict.measured and verdict.relevant for verdict in assess_evidence_alignments(question, list(_RECORDED_WORK_QUESTIONS)))
+        for question in questions
+    )
 
 
 def previous_work_subject(message: str, exchanges: list[dict[str, Any]]) -> str:
