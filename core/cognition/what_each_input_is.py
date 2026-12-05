@@ -209,6 +209,7 @@ class Held:
     address_only: bool = False
     result_group: str | None = None
     component_index: int | None = None
+    component_spans: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -788,11 +789,58 @@ def _addressed_arguments(
     return bound, unresolved, [one for observations in mentions.values() for one in observations]
 
 
+# Product notation is a literal tuple only for a schema that declares it,
+# and only as a separate annotation. Text like "a 2 by 4 shelf" stays text.
+_PRODUCT_NOTATION = re.compile(
+    r"(?P<left>^|[,:\(])\s*(?P<tuple>[0-9]+(?:[ \t]*(?:[x×]|\bby\b)[ \t]*[0-9]+)+)"
+    r"(?=[ \t]*(?P<right>[.,](?![0-9])|[);!?]|$))",
+    re.IGNORECASE,
+)
+_COMPONENT_LITERAL = re.compile(r"[0-9]+")
+
+
+def _written_sequences(said: str, has: Sequence[Held], fields: Mapping[str, Any]) -> list[Held]:
+    """Read written tuples against the schema and the current utterance's literal spans."""
+    groups: dict[str, list[SequenceComponent]] = {}
+    for info in fields.values():
+        for declaration in _argument_metadata(info):
+            if isinstance(declaration, SequenceComponent):
+                groups.setdefault(declaration.group, []).append(declaration)
+    product_groups = {group: len(declarations) for group, declarations in groups.items()
+                      if len(declarations) > 1 and all(one.written_as == "product" for one in declarations)}
+    if not product_groups or not said:
+        return []
+    digest = hashlib.sha256(said.encode("utf-8")).hexdigest()
+    sources = {item.source for item in has if not item.outside and item.utterance_digest == digest
+               and item.at is not None and item.computation is None}
+    if len(sources) != 1:
+        return []
+    source, = sources
+    protected = [(start, end) for sort, _, start, end in _written_in(said) if sort != "number"]
+    tuples = []
+    for notation in _PRODUCT_NOTATION.finditer(said):
+        begin, end = notation.span("tuple")
+        if (notation["left"] == "(") != (notation["right"] == ")"):
+            continue
+        if any(begin < high and low < end for low, high in protected):
+            continue
+        numbers = list(_COMPONENT_LITERAL.finditer(notation["tuple"]))
+        matching = [group for group, size in product_groups.items() if size == len(numbers)]
+        if len(matching) != 1 or any(len(number[0]) > 4096 for number in numbers):
+            continue
+        spans = tuple((begin + number.start(), begin + number.end()) for number in numbers)
+        group, = matching
+        tuples.append(Held(tuple(int(number[0]) for number in numbers), "product notation", group,
+                           source, (begin, end), utterance_digest=digest,
+                           result_group=group, component_spans=spans))
+    return tuples
+
+
 def _bind_sequence_components(
     grouped: Sequence[Held], fields: Mapping[str, Any], addressed: dict[str, tuple[Any, Held]],
     address_gaps: dict[str, str], hers: Collection[str],
 ) -> None:
-    """Project an addressed computation through the schema as one unit."""
+    """Project a source-bound sequence through the schema as one unit."""
     by_group: dict[str, list[tuple[int, str]]] = {}
     for name, info in fields.items():
         declarations = [entry for entry in _argument_metadata(info) if isinstance(entry, SequenceComponent)]
@@ -813,8 +861,8 @@ def _bind_sequence_components(
             raise ValueError("a computed sequence cannot supply fields reserved for her own words")
         first = observations[0]
         values = first.value
-        if type(values) is not tuple or first.computation is None:
-            raise ValueError("the sequence has no computed observation")
+        if type(values) is not tuple or (first.computation is None and len(first.component_spans) != len(values)):
+            raise ValueError("the sequence has no source observation")
         error = ""
         if any(not _same_value(values, one.value) for one in observations[1:]):
             error = "observations of the same sequence disagree"
@@ -823,7 +871,8 @@ def _bind_sequence_components(
         else:
             projected = {}
             for (index, name), value in zip(members, values, strict=True):
-                component = replace(first, value=value, sort="number", component_index=index)
+                at = first.component_spans[index] if first.component_spans else first.at
+                component = replace(first, value=value, sort="number", component_index=index, at=at)
                 info = fields[name]
                 compatible, taken = _could_be(component, info, _semantic_type(info))
                 if not compatible:
@@ -1134,7 +1183,7 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
             return Inputs(open=dict.fromkeys(fields, str(exc)), assignment_complete=False)
     else:
         has = tuple(has)
-        if any(item.computation is not None or item.result_group is not None or item.component_index is not None
+        if any(item.computation is not None or item.result_group is not None or item.component_index is not None or item.component_spans
                for item in has):
             fields = getattr(form, "model_fields", None) or {}
             return Inputs(open=dict.fromkeys(fields, "the computed argument has no current request custody"),
@@ -1167,11 +1216,27 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
     if grouped:
         has = [one for one in has if one.result_group is None]
     addressed, address_gaps, reserved = _addressed_arguments(said, has, named_fields, hers)
-    if grouped:
+    written = _written_sequences(said, has, named_fields)
+    if grouped or written:
         try:
-            _bind_sequence_components(grouped, named_fields, addressed, address_gaps, hers)
+            _bind_sequence_components([*grouped, *written], named_fields, addressed, address_gaps, hers)
         except ValueError as exc:
             return Inputs(open=dict.fromkeys(fields, str(exc)), assignment_complete=False)
+    if written:
+        # Parsing may have attached a trailing annotation to the noun phrase.
+        # Keep the same source span up to the annotation; reserve the tuple so
+        # neither the prompt nor another numeric field can also consume it.
+        for sequence in written:
+            begin, end = sequence.at
+            for one in list(has):
+                if (one.sort != "words" or one.at is None or one.utterance_digest != sequence.utterance_digest
+                        or one.source != sequence.source or not one.at[0] < begin < end <= one.at[1]):
+                    continue
+                start = one.at[0]
+                text = said[start:begin].rstrip(" ,:(")
+                if text:
+                    has.append(replace(one, value=text, at=(start, start + len(text))))
+        reserved.extend(written)
     for name, (value, source) in addressed.items():
         given[name], came_from[name] = value, source
     ambiguous.update(address_gaps)

@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from core.brain.llm.models_let_go_when_idle import holds_a_model, not_idle_yet
 from core.config import config
-from core.runtime.argument_types import ArgumentRole, ArgumentType
+from core.runtime.argument_types import ArgumentRole, ArgumentType, SequenceComponent
 from core.runtime.errors import FallbackClassification, record_degradation
 from core.runtime.file_write_gateway import get_file_write_gateway
 from core.runtime.wall_clock import monotonic_time
@@ -87,8 +87,12 @@ class ImageGenInput(BaseModel):
         None,
         description="Visual style guidance (e.g., 'photorealistic', 'anime', 'oil painting').",
     )
-    width: int = Field(1024, ge=256, le=2048, description="Image width in pixels.")
-    height: int = Field(1024, ge=256, le=2048, description="Image height in pixels.")
+    width: Annotated[int, SequenceComponent("dimensions", 0, written_as="product")] = Field(
+        1024, ge=256, le=2048, description="Image width in pixels.",
+    )
+    height: Annotated[int, SequenceComponent("dimensions", 1, written_as="product")] = Field(
+        1024, ge=256, le=2048, description="Image height in pixels.",
+    )
     # Lower bounds widened for distilled/turbo models, which are trained for
     # 1-4 steps at guidance 0 and are the only way to get interactive latency on
     # this hardware. The old floors (steps>=10, guidance>=1.0) made those models

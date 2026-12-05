@@ -1264,3 +1264,41 @@ def test_one_checked_sequence_binds_a_group_of_scalar_inputs_atomically(computed
     disagreement = replace(custody, expressions=(expression, *custody.expressions))
     conflicting = what_each_input_is(Calibration, held_in(said), said=said, computations=disagreement)
     assert not conflicting.assignment_complete and not conflicting.given
+
+
+@pytest.mark.parametrize("notation", ["9 by 6 by 3", "9×6×3", "9 x 6 x 3"])
+def test_ordered_literal_components_are_bound_with_their_own_source_spans(notation):
+    class Packing(BaseModel):
+        height: Annotated[int, SequenceComponent("case dimensions", 2, written_as="product")] = 1
+        length: Annotated[int, SequenceComponent("case dimensions", 0, written_as="product")] = 1
+        width: Annotated[int, SequenceComponent("case dimensions", 1, written_as="product")] = 1
+
+    said = f"Plan a packing case ({notation})"
+    result = what_each_input_is(Packing, held_in(said), said=said, near=lambda *_: {})
+    assert result.given == {"length": 9, "width": 6, "height": 3}
+    assert [said[slice(*result.came_from[name].at)] for name in ("length", "width", "height")] == ["9", "6", "3"]
+
+
+def test_literal_sequence_cannot_consume_quoted_text_or_commit_a_bad_component():
+    class Packing(BaseModel):
+        width: Annotated[int, SequenceComponent("size", 0, written_as="product")] = 1
+        height: Annotated[int, SequenceComponent("size", 1, written_as="product"), Field(ge=2)] = 2
+
+    for said in ('Label the crate "9 by 1"', "Plan a 9 by 1 crate", "Plan a crate, 9 by 1.5"):
+        result = what_each_input_is(Packing, held_in(said), said=said, near=lambda *_: {})
+        assert not result.given
+    said = "Plan a crate, 9 by 1"
+    result = what_each_input_is(Packing, held_in(said), said=said, near=lambda *_: {})
+    assert not result.given
+    assert set(result.open) == {"width", "height"}
+
+
+def test_competing_literal_sequences_keep_the_whole_group_open():
+    class Packing(BaseModel):
+        width: Annotated[int, SequenceComponent("size", 0, written_as="product")] = 1
+        height: Annotated[int, SequenceComponent("size", 1, written_as="product")] = 1
+
+    said = "Plan a crate, 9 by 6, 7 by 6"
+    result = what_each_input_is(Packing, held_in(said), said=said, near=lambda *_: {})
+    assert not result.given
+    assert set(result.open) == {"width", "height"}

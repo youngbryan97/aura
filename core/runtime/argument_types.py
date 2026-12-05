@@ -50,10 +50,13 @@ class SequenceComponent:
 
     group: str
     index: int
+    written_as: Literal["product"] | None = None
 
     def __post_init__(self) -> None:
         if type(self.group) is not str or not self.group.strip() or type(self.index) is not int or self.index < 0:
             raise ValueError("a sequence component needs a group and a nonnegative index")
+        if self.written_as not in (None, "product"):
+            raise ValueError("a sequence component needs a supported notation")
 
 
 @dataclass(frozen=True, slots=True)
