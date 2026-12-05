@@ -276,7 +276,14 @@ def _check_relation(what: dict, relation: _IndexedTable) -> None:
         _check_structure(what, relation, structure)
 
 
-def validate_indexed_state(what: Mapping[str, Any], *, indexed_tables: Sequence[Mapping[str, Any]] = ()) -> dict[str, Any]:
+def _reported_indexed_rejection(why: Exception, action: str) -> None:
+    record_degradation("what_she_learned", why, severity="info", action=action)
+
+
+def validate_indexed_state(
+    what: Mapping[str, Any], *, indexed_tables: Sequence[Mapping[str, Any]] = (),
+    on_rejection: Callable[[Exception, str], None] = _reported_indexed_rejection,
+) -> dict[str, Any]:
     """Copy a record, rejecting damaged relation groups while keeping unrelated knowledge.
 
     Callers can declare older records' tables without rewriting their files.
@@ -299,7 +306,7 @@ def validate_indexed_state(what: Mapping[str, Any], *, indexed_tables: Sequence[
             held[_INDEXED_TABLES] = declared
         relations = _relations(held)
     except (TypeError, ValueError) as why:
-        record_degradation("what_she_learned", why, severity="info", action="rejected knowledge with an invalid indexed-state declaration")
+        on_rejection(why, "rejected knowledge with an invalid indexed-state declaration")
         return {}
     for relation in relations:
         try:
@@ -307,8 +314,7 @@ def validate_indexed_state(what: Mapping[str, Any], *, indexed_tables: Sequence[
         except (TypeError, ValueError) as why:
             for path in (relation.table, *relation.keyed_by, *relation.references):
                 _drop(held, path)
-            record_degradation("what_she_learned", why, severity="info",
-                               action=f"excluded damaged indexed state at {'.'.join(relation.table)}; kept unrelated knowledge")
+            on_rejection(why, f"excluded damaged indexed state at {'.'.join(relation.table)}; kept unrelated knowledge")
     return held
 
 
@@ -527,8 +533,10 @@ def _retained_structure_invariant() -> tuple:
                "structures": [{"path": ["layouts", "*"], "length": 4}]}]
     source = {"sensors": [{"axes": [1, 2]}], "calibration": {"0": [0] * 6},
               "documents": ["a measured page"], "layouts": {"0": [10, 20, 30, 40]}, "note": "independent"}
-    held = validate_indexed_state(source, indexed_tables=schema)
+    rejections = []
+    held = validate_indexed_state(source, indexed_tables=schema, on_rejection=lambda why, action: rejections.append((why, action)))
     assert "sensors" not in held and "calibration" not in held, "a damaged positional vector reached its reader"
+    assert len(rejections) == 1, "the fixture must reject its deliberately damaged table exactly once"
     assert held["documents"] == source["documents"] and held["layouts"] == source["layouts"], "an unrelated closure was lost"
     assert held["note"] == source["note"] and source["sensors"][0]["axes"] == [1, 2], "validation changed its source"
     return ()

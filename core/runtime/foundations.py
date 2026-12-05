@@ -521,7 +521,7 @@ async def _activate_verification(*, foreground_only: bool) -> ActivationResult:
     try:
         from core.verify.influence_campaign import load_persisted_ledger
 
-        load_persisted_ledger()
+        await asyncio.to_thread(load_persisted_ledger)
     except Exception as exc:  # noqa: BLE001 — evidence must not break boot
         from core.runtime.errors import record_degradation
 
@@ -543,7 +543,7 @@ async def _activate_verification(*, foreground_only: bool) -> ActivationResult:
     # The first verification runs over the runtime as boot left it. This is
     # the moment a structural regression is cheapest to see: before any
     # traffic, with the boot path still on the stack.
-    report = verify()
+    report = await asyncio.to_thread(verify)
     declared = len(get_registry().specs())
 
     return ActivationResult(

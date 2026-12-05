@@ -243,3 +243,10 @@ def test_shape_claim_runs_its_registered_measurement_and_detects_a_disabled_vali
     monkeypatch.setattr(what_she_learned, "_check_structure", lambda *_args: None)
     with pytest.raises(AssertionError, match="damaged positional vector"):
         check.predict(None)
+
+
+def test_the_structural_probe_keeps_its_synthetic_rejection_out_of_runtime_faults(monkeypatch):
+    reported = []
+    monkeypatch.setattr(what_she_learned, "record_degradation", lambda *args, **kwargs: reported.append((args, kwargs)))
+    assert what_she_learned._retained_structure_invariant() == ()
+    assert not reported
