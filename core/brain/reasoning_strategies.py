@@ -728,10 +728,13 @@ class ReasoningStrategies:
         if not challenger.strip() or challenger.strip() == response.strip():
             return response
         from core.brain.reasoning_revision_gate import RevisionVerdict, decide_revision
+        from core.brain.verifiers.base import verifies_answer
 
-        context = {"question": query, "read_only_evaluation": True}
-        incumbent = await registry.verify(response, task_type=kind, context=context)
+        context = {"objective": query, "question": query, "read_only_evaluation": True}
         proposed = await registry.verify(challenger, task_type=kind, context=context)
+        if not verifies_answer(proposed):
+            return response
+        incumbent = await registry.verify(response, task_type=kind, context=context)
         decision = decide_revision(incumbent, proposed)
         if decision.verdict is RevisionVerdict.ACCEPT_CHALLENGER:
             return challenger

@@ -199,10 +199,11 @@ def test_curriculum_deliberation_never_regresses_a_verified_answer(monkeypatch):
         checked: bool
         score: float
         engine: str = "registry"
+        reaches_the_answer: bool = False
 
     attempts = iter(["correct", "wrong", "wrong"])
     verdicts = {
-        "correct": _V(True, True, 0.95),
+        "correct": _V(True, True, 0.95, reaches_the_answer=True),
         "wrong": _V(False, True, 0.1),
     }
 
@@ -221,3 +222,25 @@ def test_curriculum_deliberation_never_regresses_a_verified_answer(monkeypatch):
 
     assert answer == "correct"
     assert verdict.ok is True
+
+
+@pytest.mark.parametrize("with_grader", [False, True])
+def test_curriculum_requires_independent_verification_of_the_answer(monkeypatch, with_grader):
+    from core.brain.verifier_curriculum import CurriculumTask, _a_verified_win
+    from core.brain.verifiers.base import VerificationResult
+
+    task = CurriculumTask(
+        prompt="How many messages remain after removing two from five?",
+        task_type="math",
+        source="explore",
+        difficulty=0.2,
+        grade=(lambda answer: answer == "3") if with_grader else None,
+    )
+
+    async def working_only(answer, *, task_type, context):
+        assert context["objective"] == task.prompt
+        return VerificationResult(task_type, ok=True, checked=True, score=0.99)
+
+    monkeypatch.setattr("core.brain.verifiers.registry.verify_candidate", working_only)
+    assert asyncio.run(_a_verified_win(task, "2 + 3 = 5. I haven't answered.")) is None
+    assert asyncio.run(_a_verified_win(task, "3")) == (0.99 if with_grader else None)

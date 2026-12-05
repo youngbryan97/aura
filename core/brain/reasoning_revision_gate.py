@@ -35,6 +35,8 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
+from core.brain.verifiers.base import verifies_answer
+
 # Tunables, chosen to be conservative (favor the incumbent under doubt).
 # The interval half-width for a check we trust completely; scaled UP by a
 # verifier's unreliability.
@@ -190,7 +192,8 @@ def decide_revision(
     Returns a :class:`RevisionDecision`. The rule, in order:
 
     1. No incumbent → adopt the challenger (nothing to regress from).
-    2. Challenger provably fails a check while the incumbent is clean → keep
+    2. An answer verified on the objective outranks a candidate without that evidence.
+       Challenger provably fails a check while the incumbent is clean → keep
        the incumbent. A regression can never be "accepted."
     3. Incumbent is clean-checked, challenger is unchecked → keep the
        incumbent; unchecked is not evidence of improvement.
@@ -220,6 +223,18 @@ def decide_revision(
         )
 
     incumbent = quality_bound(incumbent_verdict, reliability=incumbent_reliability)
+    incumbent_verified = verifies_answer(incumbent_verdict)
+    challenger_verified = verifies_answer(challenger_verdict)
+    if incumbent_verified and not challenger_verified:
+        return RevisionDecision(
+            RevisionVerdict.KEEP_INCUMBENT, "incumbent_answer_verified",
+            incumbent, challenger, margin,
+        )
+    if challenger_verified and not incumbent_verified:
+        return RevisionDecision(
+            RevisionVerdict.ACCEPT_CHALLENGER, "challenger_answer_verified",
+            incumbent, challenger, margin,
+        )
 
     # 2. A clean incumbent is never displaced by a provably-failing challenger.
     if incumbent.hard_ok and incumbent.checked and challenger.checked and not challenger.hard_ok:
@@ -446,13 +461,6 @@ async def deliberate_best_of(
     """
     import inspect
 
-    from core.brain.llm.latent_cortex.commitment_ratchet import (
-        CommitmentRatchet,
-        Constraint,
-        ConstraintKind,
-        _normalize,
-    )
-
     async def _maybe_await(value: Any) -> Any:
         if inspect.isawaitable(value):
             return await value
@@ -478,9 +486,7 @@ async def deliberate_best_of(
     accepted = 0
     rejected_revisions = 0
     trail: list[dict[str, Any]] = []
-    ratchet = CommitmentRatchet()
     seen_answers: set[str] = set()
-    exclusions = 0
     solve_takes_conditioning = _accepts_conditioning(solve)
 
     refuted_answers: set[str] = set()
@@ -505,13 +511,12 @@ async def deliberate_best_of(
         if not answer:
             generation_failures += 1
             continue
-        normalized_answer = _normalize(answer)
-        if exclude_refuted and normalized_answer in refuted_answers:
+        if exclude_refuted and answer in refuted_answers:
             # Already checked and refuted. Redraw rather than paying a
             # verifier call to reach the same verdict twice.
             rejected_redraws += 1
             continue
-        seen_answers.add(normalized_answer)
+        seen_answers.add(answer)
         verdict = await _maybe_await(verify(answer))
         reliability = _reliability(verdict)
         decision = decide_revision(
@@ -542,39 +547,22 @@ async def deliberate_best_of(
             and getattr(verdict, "ok", None) is False
             and getattr(verdict, "checked", False) is True
         ):
-            refuted_answers.add(normalized_answer)
-            if ratchet.commit(
-                Constraint(
-                    kind=ConstraintKind.EXCLUDES,
-                    subject=answer[:120],
-                    source="deliberate_best_of",
-                    step=index,
-                )
-            ).committed:
-                exclusions += 1
-                trail[-1]["excluded"] = True
+            refuted_answers.add(answer)
+            trail[-1]["excluded"] = True
 
-        verified = bool(
-            have_best
-            and getattr(best_verdict, "ok", False)
-            and getattr(best_verdict, "checked", False)
-        )
-        if stop_when_verified and verified:
+        if stop_when_verified and verifies_answer(best_verdict):
             break
 
-    verified = bool(
-        have_best and getattr(best_verdict, "ok", False) and getattr(best_verdict, "checked", False)
-    )
     return DeliberationResult(
         answer=best_answer,
         verdict=best_verdict,
         passes=len(trail),
         accepted_revisions=accepted,
         rejected_revisions=rejected_revisions,
-        verified=verified,
+        verified=verifies_answer(best_verdict),
         trail=trail,
         distinct_answers=len(seen_answers),
-        exclusions=exclusions,
+        exclusions=len(refuted_answers),
         rejected_redraws=rejected_redraws,
         generations=generations,
         generation_failures=generation_failures,

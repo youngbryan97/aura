@@ -45,7 +45,7 @@ def test_a_correction_a_truth_engine_bears_out_replaces_an_answer_it_refutes(mon
     asked: list[str] = []
     _registry(monkeypatch, engines=["math", "logic"], verdicts={
         ANSWER: VerificationResult(domain="math", ok=False, checked=True, score=0.1, engine="math"),
-        "391": VerificationResult(domain="math", ok=True, checked=True, score=0.95, engine="math")})
+        "391": VerificationResult(domain="math", ok=True, checked=True, score=0.95, engine="math", reaches_the_answer=True)})
     assert asyncio.run(_strategies(asked)._self_critique(QUESTION, ANSWER)) == "391"
     # Her model's prompt names no trick question's answer.
     assert asked and "haystack" not in asked[0].lower() and "electric train" not in asked[0].lower()

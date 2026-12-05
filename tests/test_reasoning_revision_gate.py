@@ -23,6 +23,7 @@ class V:
     ok: bool
     checked: bool
     score: float = 0.5
+    reaches_the_answer: bool = False
 
 
 CLEAN = V(ok=True, checked=True, score=0.9)
@@ -180,7 +181,7 @@ def test_deliberate_keeps_the_first_verified_answer_against_worse_passes():
     verified-correct answer — spending more passes can only help."""
     answers = ["correct", "wrong", "unchecked", "meh"]
     verdicts = {
-        "correct": CLEAN,
+        "correct": V(ok=True, checked=True, score=0.9, reaches_the_answer=True),
         "wrong": FAILED,
         "unchecked": UNCHECKED,
         "meh": V(ok=True, checked=True, score=0.6),
@@ -227,7 +228,7 @@ def test_deliberate_can_stop_early_when_verified():
         return "correct"
 
     async def verify(answer):
-        return CLEAN
+        return V(ok=True, checked=True, reaches_the_answer=True)
 
     result = asyncio.run(
         deliberate_best_of(solve, verify, max_passes=5,
@@ -247,3 +248,21 @@ def test_deliberate_tolerates_sync_callables_and_empty_answers():
 
     result = asyncio.run(deliberate_best_of(solve, verify, max_passes=2))
     assert result.answer == "correct"
+
+
+def test_exact_answer_overrides_a_high_scoring_working_check():
+    from core.brain.verifiers.base import VerificationResult
+
+    responses = iter(["all workings true", "correct answer", "convincing wrong answer"])
+    verdicts = {
+        "all workings true": VerificationResult("math", ok=True, checked=True, score=1.0),
+        "correct answer": VerificationResult("math", ok=True, checked=True, score=0.2, reaches_the_answer=True),
+        "convincing wrong answer": VerificationResult("math", ok=True, checked=True, score=1.0),
+    }
+    result = asyncio.run(deliberate_best_of(
+        lambda _: next(responses), verdicts.__getitem__, max_passes=3, stop_when_verified=True,
+    ))
+    assert result.verified
+    assert result.answer == "correct answer"
+    assert result.passes == 2
+    assert not decide_revision(verdicts["correct answer"], verdicts["convincing wrong answer"]).accept

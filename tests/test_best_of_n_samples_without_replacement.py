@@ -28,6 +28,7 @@ class _Verdict:
     checked: bool = True
     score: float = 0.0
     issues: tuple = ()
+    reaches_the_answer: bool = False
 
 
 def _run(**kwargs):
@@ -290,7 +291,7 @@ def test_a_repeated_refuted_answer_is_redrawn_not_reverified():
 
     async def verify(answer):
         verify_calls.append(answer)
-        return _Verdict(ok=answer == "right", checked=True)
+        return _Verdict(ok=answer == "right", checked=True, reaches_the_answer=answer == "right")
 
     result = _run(
         solve=solve,
@@ -353,9 +354,25 @@ def test_two_argument_solver_never_receives_refuted_answer_text():
         return answers[min(index, len(answers) - 1)]
 
     async def verify(answer):
-        return _Verdict(ok=answer == "right", checked=True)
+        return _Verdict(ok=answer == "right", checked=True, reaches_the_answer=answer == "right")
 
     result = _run(solve=solve, verify=verify, max_passes=2)
 
     assert result.answer == "right"
     assert blocks == ["", "", ""]
+
+
+def test_a_refutation_does_not_remove_case_sensitive_alternatives():
+    from core.brain.verifiers.base import VerificationResult
+
+    responses = iter(["false", "false", "False"])
+
+    def verify(answer):
+        passed = answer == "False"
+        return VerificationResult("code", ok=passed, checked=True, reaches_the_answer=passed)
+
+    result = _run(solve=lambda _: next(responses), verify=verify, max_passes=2)
+    assert result.answer == "False"
+    assert result.verified
+    assert result.exclusions == 1
+    assert result.rejected_redraws == 1

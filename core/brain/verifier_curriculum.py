@@ -87,11 +87,14 @@ async def _a_verified_win(task: CurriculumTask, answer: str) -> float | None:
     The engines are handed the question so a check can reach the answer at all; a clean working alone is no check of
     an answer (core/brain/verifiers/math_engine.py).
     """
+    from core.brain.verifiers.base import verifies_answer
     from core.brain.verifiers.registry import verify_candidate
 
     verdict = await verify_candidate(answer, task_type=task.task_type, context={"objective": task.prompt})
-    reached = bool(task.grade(str(answer))) if task.grade is not None else bool(verdict.checked)
-    return float(verdict.score) if verdict.ok and reached else None
+    if not verdict.ok or not verdict.verification_was_possible:
+        return None
+    reached = bool(task.grade(answer)) if task.grade is not None else verifies_answer(verdict)
+    return float(verdict.score) if reached else None
 
 
 @dataclass
@@ -229,7 +232,7 @@ class VerifierCurriculumLoop:
         async def _verify(answer: str) -> Any:
             from core.brain.verifiers.registry import verify_candidate
 
-            return await verify_candidate(answer, task_type=task_type)
+            return await verify_candidate(answer, task_type=task_type, context={"objective": prompt})
 
         def _reliability(verdict: Any) -> float:
             try:

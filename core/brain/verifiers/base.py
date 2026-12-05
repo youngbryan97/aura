@@ -5,6 +5,16 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
 
+def verifies_answer(verdict: Any) -> bool:
+    """Whether a completed, passing check independently reached the answer."""
+    return (
+        getattr(verdict, "ok", None) is True
+        and getattr(verdict, "checked", None) is True
+        and getattr(verdict, "verification_was_possible", True) is True
+        and getattr(verdict, "reaches_the_answer", None) is True
+    )
+
+
 @dataclass
 class VerificationResult:
     """The verdict of one truth engine over a candidate answer.
