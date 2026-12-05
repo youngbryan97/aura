@@ -242,7 +242,10 @@ struct Habits {
     follow_up: f64,
     /// From how many plies a look asks first whether a take, looked at four plies shorter, already beats the bound
     /// by `short_look_cuts_margins` margins: where one does, the position is past the bound and the full look is not
-    /// made. Nought never.
+    /// made. Nought never. MEASURED 4 December 2026 against Stockfish to depth 6, her judgement learned from it, half
+    /// a second a move, 360 openings paired: from five plies she scored 0.636 where she scored 0.595 without, +0.041
+    /// +- 0.027 a game (1.5 standard errors), better in both runs of 180; a look to fifteen plies took 41% fewer
+    /// positions. Set from five, so that her trials of how she looks can move it, as they move only habits above nought.
     short_look_cuts_from: f64,
     short_look_cuts_margins: f64,
 }
@@ -309,7 +312,7 @@ impl Default for Habits {
             // 0.520 +- 0.025 and 0.525 +- 0.025 over 300 games from two sets of openings at 20,000 nodes a move,
             // 0.528 +- 0.032 over 180 at 100,000; twice the weight 0.493. It costs 2.5 per cent of nodes a second.
             follow_up: 1.0,
-            short_look_cuts_from: 0.0,
+            short_look_cuts_from: 5.0,
             short_look_cuts_margins: 2.0,
         }
     }
