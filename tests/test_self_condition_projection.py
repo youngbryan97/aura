@@ -757,6 +757,26 @@ def test_a_predicative_condition_question_is_not_a_claim_of_personhood(question)
     assert _requires_self_claim_evidence_boundary(f"{question} Are you conscious?")
 
 
+@pytest.mark.parametrize(("question", "admitted"), [
+    ("I'm ok... Do you feel any different from usual today?", True),
+    ("How do you feel compared with usual?", True),
+    ("Do you feel the same as usual?", True),
+    ("Do you feel the same as usual about the project?", False),
+    ("How often do you feel different from usual?", False),
+    ("Do you feel any different from usual when you restart?", False),
+    ("Do you feel different from usual, and why?", False),
+    ("Do you feel different from usual? Could you get the date?", False),
+    ('She asked, "Do you feel different from usual?"', False),
+    ("Did you feel different from usual yesterday?", False),
+    ("Would you feel different from usual?", False),
+    ("Do you feel calmer than usual?", False),
+])
+def test_current_condition_baseline_binds_both_sides_and_the_whole_request(question, admitted):
+    from core.language.condition_question import asks_for_usual_condition
+
+    assert asks_for_usual_condition(question) is admitted
+
+
 def test_condition_only_recovery_uses_the_canonical_record(monkeypatch):
     from interface.routes import chat_self_reply
 

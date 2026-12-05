@@ -1564,6 +1564,24 @@ def render_self_condition_reply(
     )
 
 
+def render_settled_affect_baseline(
+    reading: FeatureObservation | None, *, observed_at: float,
+) -> str:
+    """Serialize only fresh comparisons from the same durable feature schema."""
+    if reading is None or not 0 <= observed_at - reading.sampled_at <= SELF_CONDITION_FRESH_MAX_AGE_S:
+        return ""
+    dimensions = []
+    for feature in reading.comparisons:
+        name = feature.name.replace("_", " ").capitalize()
+        count = feature.earlier_samples
+        samples = "one earlier reading" if count == 1 else f"the average of {count:,} earlier readings"
+        dimensions.append(
+            f"{name} was {feature.observed:.2f}, compared with "
+            f"{feature.earlier_mean:.2f} from {samples}."
+        )
+    return "My latest affect reading can be compared with the earlier record. " + " ".join(dimensions) if dimensions else ""
+
+
 def render_self_condition_comparison_reply(
     current: SelfConditionProjection,
     comparison: SelfConditionComparison | None,
@@ -1572,21 +1590,7 @@ def render_self_condition_comparison_reply(
     historical_affect: FeatureObservation | None = None,
 ) -> str:
     """Render changes supported by turn samples or the durable affect record."""
-    history = ""
-    if historical_affect is not None:
-        age = current.observed_at - historical_affect.sampled_at
-        if 0 <= age <= SELF_CONDITION_FRESH_MAX_AGE_S:
-            dimensions = []
-            for feature in historical_affect.comparisons:
-                name = feature.name.replace("_", " ").capitalize()
-                count = feature.earlier_samples
-                samples = "one earlier reading" if count == 1 else f"the average of {count:,} earlier readings"
-                dimensions.append(
-                    f"{name} was {feature.observed:.2f}, compared with "
-                    f"{feature.earlier_mean:.2f} from {samples}."
-                )
-            if dimensions:
-                history = "My latest affect reading can be compared with the earlier record. " + " ".join(dimensions)
+    history = render_settled_affect_baseline(historical_affect, observed_at=current.observed_at)
     if comparison is None or not comparison.available:
         if history:
             return history

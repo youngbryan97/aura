@@ -385,6 +385,23 @@ def _build_self_condition_evidence(
     }
 
 
+def read_usual_condition(user_message: str) -> str:
+    """Read the admitted comparison from the completed affect phase."""
+    from datetime import UTC, datetime
+
+    from core.language.condition_question import asks_for_usual_condition
+    from core.self.self_condition import render_settled_affect_baseline
+
+    if not asks_for_usual_condition(user_message):
+        return ""
+    from core.brain.present_moment import settled_affect_observation
+
+    history = render_settled_affect_baseline(
+        settled_affect_observation(), observed_at=datetime.now(UTC).timestamp(),
+    )
+    return history or "I don't have a recent reading I can compare with my usual state yet."
+
+
 def _read_self_condition_for_recovery(user_message: str, *, session_id: str) -> str:
     """Render the condition record only when it covers every request."""
     from core.conversation.response_reliability import is_self_condition_turn

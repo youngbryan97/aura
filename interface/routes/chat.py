@@ -5392,6 +5392,10 @@ _VERIFIED_STATE_PROJECTION_AUTHORITIES: dict[str, tuple[str, str]] = {
         "longitudinal_self_report_serialization",
         "observed_self_forecasts_and_history",
     ),
+    "measured_usual_condition": (
+        "settled_affect_baseline_serialization",
+        "same_schema_affect_observations",
+    ),
     "verified_integer_arithmetic": (
         "exact_computation_serialization",
         "complete_numeric_expression",
@@ -9226,8 +9230,17 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
         if not is_benchmark and not conversation_only_surface and not _qualified_state_serialization_owner:
             from core.conversation.her_operational_self import longitudinal_self_report
             from core.runtime.what_this_turn_asks import this_turn
+            from interface.routes.chat_self_reply import read_usual_condition
 
             reading = this_turn()
+            if not body.attachments:
+                try:
+                    condition_report = await asyncio.to_thread(read_usual_condition, _semantic_user_message)
+                except _CHAT_RECOVERABLE_ERRORS as exc:
+                    record_degradation("chat.usual_condition", exc)
+                else:
+                    if condition_report:
+                        return await _finalize_fastpath(condition_report, status="measured_usual_condition")
             if reading is not None and reading.effect in {"talk", "status"}:
                 try:
                     self_report = await asyncio.to_thread(longitudinal_self_report, _semantic_user_message)

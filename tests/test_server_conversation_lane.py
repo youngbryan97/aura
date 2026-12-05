@@ -18530,3 +18530,54 @@ async def test_whole_arithmetic_delivers_the_exact_expression_without_a_draft(mo
     assert contract["semantic_completion_satisfied"] is True
     assert contract["model_native_output"] is False
     assert contract["final_text_authorship"] == "exact_computation_serialization"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fresh", [True, False])
+async def test_usual_condition_uses_the_settled_record_without_a_draft(monkeypatch, fresh):
+    import time
+
+    from core.brain import present_moment
+    from core.ontogeny import lifetime
+    from core.ontogeny.state import FeatureComparison, FeatureObservation
+    from interface import server as server_module
+    from interface.routes import chat as chat_routes
+
+    def reading():
+        return FeatureObservation(
+            lifetime.SETTLED_AFFECT_SCHEMA.schema_id,
+            time.time() - (1 if fresh else 60),
+            (FeatureComparison("curiosity", 0.8, 4, 0.2, 0.1),),
+        )
+
+    async def no_draft(*_args, **_kwargs):
+        pytest.fail("the measured condition report should be served before generation")
+
+    monkeypatch.setattr(present_moment, "settled_affect_observation", reading)
+    patch_chat_lane(monkeypatch, "_restore_owner_session_from_request", lambda *_args, **_kwargs: None)
+    patch_chat_lane(monkeypatch, "_run_cognitive_engine_chat_turn", no_draft)
+    patch_chat_lane(monkeypatch, "_anything_better_than_giving_up", no_draft)
+    _force_full_mind_runtime(monkeypatch, chat_routes)
+
+    response = await server_module.api_chat(
+        server_module.ChatRequest(
+            message="I'm ok... Do you feel any different from usual today?", session_id="usual-condition",
+        ),
+        SimpleNamespace(
+            headers={"X-Aura-Surface": "desktop-ui", "X-Aura-Require-CognitiveEngine": "true"},
+            client=SimpleNamespace(host="test"),
+        ),
+        None,
+        None,
+    )
+    assert response.status_code == 200
+    payload = json.loads(response.body)
+    assert payload["status"] == "measured_usual_condition"
+    if fresh:
+        assert "Curiosity was 0.80, compared with 0.20 from the average of 4 earlier readings." in payload["response"]
+    else:
+        assert payload["response"] == "I don't have a recent reading I can compare with my usual state yet."
+    contract = payload["live_turn_contract"]
+    assert contract["answer_delivery_proven"] is True
+    assert contract["model_native_output"] is False
+    assert contract["final_text_authorship"] == "settled_affect_baseline_serialization"
