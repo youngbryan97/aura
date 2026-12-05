@@ -1600,8 +1600,9 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                                if (choices := {end for end in ends if (start, end) not in untaken})}
             if not offers_left:
                 if untaken:
-                    return {"ended": "result unconfirmed", "moves": game.made, "theirs": game.theirs,
-                            "learned": game.learned, "acts": game.did.as_record()}
+                    # What she sent here was offered and never taken, so her rules are not asked whether the game is
+                    # over; the window still is, as at every end, and what the board did not take is not learned.
+                    return await _finish_game("result unconfirmed", game, tell, read_end)
                 return await _finish_game(await _when_the_game_offers_no_move(game), game, tell, read_end)
             logger.info("her rules leave her no move and the game offers %d", sum(len(v) for v in offers_left.values()))
             family = game.learned.family(unseen_go_every_way=True)
