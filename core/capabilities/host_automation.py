@@ -1535,10 +1535,17 @@ class HostAutomationProvider(_ReadsTheScreen):  # type: ignore[misc]
         return receipt
 
     async def click_at(self, x: int, y: int, button: str = "left") -> AutomationReceipt:
-        """Click at screen coordinates using cliclick (fast) or PyAutoGUI (fallback)."""
+        """Click at screen coordinates: posted from her own process where Quartz takes it, else by cliclick, else by
+        PyAutoGUI."""
         start = time.time()
+        from core.capabilities import window_server
+
+        if window_server.post_click(x, y, button):
+            receipt = AutomationReceipt(action="click", target=f"{x},{y}", adapter="quartz", success=True,
+                                        duration_ms=(time.time() - start) * 1000)
+            self._log_receipt(receipt)
+            return receipt
         try:
-            # Try cliclick first (faster, no Python dependency)
             click_type = "c" if button == "left" else "rc"
             proc = await get_subprocess_gateway().spawn_async(
                 ["cliclick", f"{click_type}:{x},{y}"],

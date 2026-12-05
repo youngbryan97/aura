@@ -41,6 +41,7 @@ __all__ = [
     "capture",
     "front_owner",
     "key_code",
+    "post_click",
     "post_keys",
     "window_of",
     "windows",
@@ -287,6 +288,41 @@ _HER_OWN_LAST = [0.0]
 def her_hands_posted() -> None:
     """Note that her own hands just posted an input event."""
     _HER_OWN_LAST[0] = time.monotonic()
+
+
+def post_click(x: float, y: float, button: str = "left") -> bool:
+    """A click at a point of the display, posted where a mouse posts it: the pointer moved there, then pressed and let
+    go, each a single click. False where Quartz is not here or would not take it, for the caller to click another way.
+
+    From her own process, in a millisecond. Each click of hers had started cliclick as a process of its own: in game 6
+    of 5 December 2026 her 338 clicks took a median of 0.95 s and 384 s in all, and a sample of her process that
+    morning caught a thread of hers forking it."""
+    quartz = _quartz()
+    if quartz is None:
+        return False
+    return _post_click(quartz, float(x), float(y), button)
+
+
+def _post_click(quartz: Any, x: float, y: float, button: str) -> bool:
+    right = button == "right"
+    which = quartz.kCGMouseButtonRight if right else quartz.kCGMouseButtonLeft
+    kinds = (quartz.kCGEventMouseMoved,
+             quartz.kCGEventRightMouseDown if right else quartz.kCGEventLeftMouseDown,
+             quartz.kCGEventRightMouseUp if right else quartz.kCGEventLeftMouseUp)
+    try:
+        events = [quartz.CGEventCreateMouseEvent(None, kind, (x, y), which) for kind in kinds]
+        if any(event is None for event in events):
+            return False
+        for event in events[1:]:
+            # One click each, said so: two of hers on one square in quick succession are two clicks, not a double one.
+            quartz.CGEventSetIntegerValueField(event, quartz.kCGMouseEventClickState, 1)
+        for event in events:
+            quartz.CGEventPost(quartz.kCGHIDEventTap, event)
+    except (AttributeError, RuntimeError, TypeError, ValueError) as why:
+        logger.info("a click was not posted at (%.0f, %.0f): %s", x, y, why)
+        return False
+    her_hands_posted()
+    return True
 
 
 def seconds_since_someone_touched_it() -> float:

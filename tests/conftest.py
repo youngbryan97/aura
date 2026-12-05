@@ -1591,6 +1591,20 @@ def _no_test_moves_the_real_pointer(monkeypatch):
     if runtime is not None:
         monkeypatch.setattr(runtime, "_PYAUTOGUI_MODULE", None, raising=False)
         monkeypatch.setattr(runtime, "_PYAUTOGUI_ERROR", None, raising=False)
+    # Her clicks are posted through Quartz from her own process first (window_server.post_click). Here they are
+    # recorded and refused, so a click goes the way it went before Quartz did it and never reaches the real screen.
+    try:
+        from core.capabilities import window_server
+    except ImportError:
+        window_server = None
+    if window_server is not None:
+        stand_in.posted_clicks = []
+
+        def _not_posted(x, y, button="left"):
+            stand_in.posted_clicks.append((x, y, button))
+            return False
+
+        monkeypatch.setattr(window_server, "post_click", _not_posted)
     yield stand_in
 
 
