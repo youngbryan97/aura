@@ -170,14 +170,18 @@ def _verified_desktop_task_result(result: dict[str, Any]) -> tuple[bool, str]:
     or future OS actions, but the invariant is the same: every requested step
     needs a verified receipt with observable effect evidence.
     """
-    if not bool(result.get("ok")):
+    from core.runtime.tool_result_contracts import tool_requires_reconciliation
+
+    if tool_requires_reconciliation(result):
+        return False, "effect_requires_reconciliation"
+    if result.get("ok") is not True:
         return False, "desktop_task_result_not_ok"
 
     requested = result.get("steps_requested")
     completed = result.get("steps_completed")
-    if not isinstance(requested, int) or requested <= 0:
+    if type(requested) is not int or requested <= 0:
         return False, "missing_positive_steps_requested"
-    if not isinstance(completed, int):
+    if type(completed) is not int or completed > requested:
         return False, "missing_steps_completed"
     # A task that completed nothing has not been done, whatever else the
     # result says. LIVE 2026-08-18: "make a file on my desktop called
@@ -198,7 +202,7 @@ def _verified_desktop_task_result(result: dict[str, Any]) -> tuple[bool, str]:
     for index, receipt in enumerate(receipts[:requested], start=1):
         if not isinstance(receipt, dict):
             return False, f"step_{index}_receipt_not_structured"
-        if not bool(receipt.get("ok")):
+        if receipt.get("ok") is not True:
             if bool(receipt.get("critical", True)):
                 return False, f"step_{index}_not_ok"
             continue

@@ -175,6 +175,22 @@ def test_unverified_success_episode_cannot_author_a_state_projection() -> None:
     assert ActionEpisode.from_dict({**episode.to_dict(), "succeeded": "false"}) is None
 
 
+def test_an_unreconciled_effect_cannot_be_remembered_as_failure_or_success() -> None:
+    from interface.routes.chat_desktop_objective import _verified_desktop_task_result
+
+    result = {
+        "ok": True, "steps_requested": 1, "steps_completed": 1,
+        "receipts": [{"ok": True, "effect_verified": True, "effect_evidence": "destination observed"}],
+    }
+    assert _verified_desktop_task_result(result) == (True, "verified")
+    result["manual_reconciliation_required"] = True
+    assert _verified_desktop_task_result(result) == (False, "effect_requires_reconciliation")
+    episode = action_episode_from_execution("Export the draft", {"ok": False, "result": result},
+                                            capability="desktop_task", authority_proven=True)
+    assert episode is not None and not episode.authority_proven
+    assert action_episode_reply("Did the export work?", episode) is None
+
+
 @pytest.mark.asyncio
 async def test_owner_keeps_a_verified_action_across_desktop_epochs(monkeypatch):
     from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope

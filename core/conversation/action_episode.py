@@ -169,12 +169,20 @@ def action_episode_from_execution(
     authority_reason: str = "",
 ) -> ActionEpisode | None:
     """Build an episode from a governed capability result."""
+    from core.runtime.tool_result_contracts import tool_requires_reconciliation
 
     outer = _mapping(execution)
     if not outer:
         return None
     result = _mapping(outer.get("result"))
-    succeeded = bool(outer.get("ok"))
+    outcome = outer.get("ok")
+    succeeded = outcome is True
+    if tool_requires_reconciliation(outer):
+        authority_proven = False
+        authority_reason = "effect_requires_reconciliation"
+    elif type(outcome) is not bool:
+        authority_proven = False
+        authority_reason = "missing_explicit_outcome"
     status = _text(
         outer.get("status") or result.get("status") or ("completed" if succeeded else "failed"),
         limit=160,
