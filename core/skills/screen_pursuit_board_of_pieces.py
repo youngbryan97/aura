@@ -47,6 +47,61 @@ def _the_words_shown(seen: dict[str, Any] | None) -> tuple[str, ...]:
                  for region in ((seen or {}).get("layout") or []))
 
 
+#: Where in each application a board has taken no move and where one has, by the words shown around it.
+WHERE_BOARDS_TOOK_NO_MOVE = "where-boards-took-no-move"
+#: Surfaces kept for one application, the latest last: room for every surface of an application that shows a board.
+SURFACES_KEPT_AT_MOST = 40
+#: How often a board among the same words is to have taken no move, and none taken one, before it is not sat down at
+#: there: once may have been a screen caught as it changed; twice among the same words is the surface.
+REFUSED_TO_BELIEVE = 2
+
+
+def _among(words: tuple[str, ...] | list[str]) -> list[dict[str, str]]:
+    return [{"text": word} for word in dict.fromkeys(words) if word]
+
+
+def _what_boards_did_among(target_app: str, words: tuple[str, ...]) -> tuple[int, int]:
+    """How often a board shown among words like these in ``target_app`` took no move, and how often one took moves."""
+    from core.runtime.what_she_learned import recall
+
+    from .screen_pursuit_a_way_on import _the_words_differ
+
+    here = _among(words)
+    refused = took = 0
+    for surface in (recall(WHERE_BOARDS_TOOK_NO_MOVE).get(target_app.casefold().strip()) or []):
+        there = _among(surface.get("words") or [])
+        if here and there and not _the_words_differ(here, there):
+            refused, took = refused + int(surface.get("refused", 0)), took + int(surface.get("took", 0))
+    return refused, took
+
+
+def _noted_what_the_board_did(target_app: str, words: tuple[str, ...], took: bool) -> None:
+    """Whether a board shown among ``words`` in ``target_app`` took moves, kept with what boards among the same words
+    did before."""
+    from core.runtime.what_she_learned import change
+
+    from .screen_pursuit_a_way_on import _the_words_differ
+
+    key, here = target_app.casefold().strip(), list(dict.fromkeys(word for word in words if word))
+    if not key or not here:
+        return
+
+    def counted(kept: dict[str, Any]) -> dict[str, Any]:
+        surfaces = list(kept.get(key) or [])
+        for at, surface in enumerate(surfaces):
+            if not _the_words_differ(_among(here), _among(surface.get("words") or [])):
+                count = "took" if took else "refused"
+                surface = {**surface, count: int(surface.get(count, 0)) + 1}
+                del surfaces[at]
+                break
+        else:
+            surface = {"words": here, "refused": int(not took), "took": int(took)}
+        kept[key] = [*surfaces, surface][-SURFACES_KEPT_AT_MOST:]
+        return kept
+
+    change(WHERE_BOARDS_TOOK_NO_MOVE, counted)
+
+
 def _other_kinds_than_it_begins_with(start: dict, learned: Any) -> bool:
     """Whether a board read as two sides at their start names most of its pieces otherwise than her record's start
     names the pieces on those squares, as it stands or turned for the other side's seat. Everything she learned of a
@@ -168,6 +223,17 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         # not now. Sitting down at it again cost twenty seconds a time: LIVE 26 November 2026 she tried a finished
         # game's board four times in two minutes before pressing "New Game".
         return None
+    if words:
+        refused, took = await asyncio.to_thread(_what_boards_did_among, target_app, words)
+        if refused >= REFUSED_TO_BELIEVE and not took:
+            # Among these words a board has taken no move each time she sat down at it: a picture of a board, as a
+            # form that sets up a game shows one. The way on is looked for instead. LIVE 5 December 2026 she spent
+            # thirty seconds on En Croissant's setup board before every game, before pressing "Start game".
+            logger.info("a board among these words in %r has taken no move %d time(s) and never taken one: the way "
+                        "on is looked for instead", target_app, refused)
+            keep["board_would_not_take"] = True
+            keep["board_refused_with_words"] = words
+            return None
     if seen is not None and a_finished_board_is_showing(seen):
         # The result belongs to the board that was already open. A fresh
         # pursuit must reach the setup controls before it can take a seat.
@@ -475,6 +541,10 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         from .screen_pursuit_a_setting import what_was_asked_began
 
         what_was_asked_began(keep)
+    shown = _the_words_shown(seen)
+    if shown and (came.get("ended") == "not taking moves" or came.get("moves") or came.get("theirs")):
+        took = bool(came.get("moves") or came.get("theirs"))
+        await asyncio.to_thread(_noted_what_the_board_did, target_app, shown, took)
     if came.get("ended") in ("not taking moves", "not answered"):
         keep["board_left_until"] = time.monotonic() + LEFT_UNTIL_S
         # Until the board takes a move, it has not answered her (screen_pursuit.nothing_has_answered).
