@@ -24,6 +24,7 @@ Boundaries (deliberate, honest):
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from collections.abc import Mapping
 from itertools import islice
@@ -88,27 +89,20 @@ class ReasoningTrace:
         )
 
 
-def _feed_was_accepted(result: Any, *, expected: int) -> tuple[bool, str]:
-    """Whether a training feed positively confirmed it took the traces.
+def training_cohort_sha256(examples: list[dict[str, str]]) -> str:
+    payload = json.dumps(examples, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(payload.encode()).hexdigest()
 
-    Marking a trace fed retires it permanently, so this requires a positive
-    statement rather than the absence of an exception (CP126 2aaf46cd).
-    A feed that returns nothing meaningful has not confirmed anything.
-    """
-    if result is None:
-        return False, "feed returned None"
-    if result is False:
-        return False, "feed returned False"
-    if isinstance(result, Mapping):
-        if result.get("ok") is False or result.get("error"):
-            return False, f"feed reported an error: {str(result.get('error'))[:120]}"
-        accepted = result.get("accepted", result.get("count", result.get("fed")))
-        if isinstance(accepted, int) and not isinstance(accepted, bool):
-            if accepted < expected:
-                return False, f"feed accepted {accepted} of {expected}"
-        return True, ""
-    # A non-mapping, non-falsey result (including True) is taken as
-    # acceptance: several governed pipes return only a truthy handle.
+
+def _feed_was_accepted(result: Any, *, expected: int, cohort_sha256: str) -> tuple[bool, str]:
+    """Retire only the exact cohort that the durable feed confirmed."""
+    if not isinstance(result, Mapping) or result.get("ok") is not True or result.get("error"):
+        return False, "feed did not confirm a durable write"
+    accepted = result.get("fed")
+    if type(accepted) is not int or accepted != expected:
+        return False, f"feed did not accept all {expected} offered examples"
+    if result.get("cohort_sha256") != cohort_sha256:
+        return False, "feed confirmed a different cohort"
     return True, ""
 
 
@@ -192,33 +186,9 @@ class ReasoningSelfImprovement:
 
     @staticmethod
     def _domain_admitted(task_type: str) -> bool:
-        """Consult the Verifier Foundry and fail closed without its evidence.
+        from core.adaptation.finetune_pipe import verifier_domain_admitted
 
-        Self-improvement is a durable mutation path. Availability is not
-        evidence of verifier reliability, so an absent or failed Foundry may
-        delay learning but can never admit self-generated training data.
-        """
-        try:
-            from core.runtime.service_access import optional_service
-
-            foundry = optional_service("verifier_foundry", default=None)
-            if foundry is None:
-                record_degradation(
-                    "reasoning_self_improvement",
-                    RuntimeError("verifier_foundry_unavailable"),
-                    severity="warning",
-                    action="refused self-training admission without verifier reliability evidence",
-                )
-                return False
-            return bool(foundry.domain_admitted(task_type).admitted)
-        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
-            record_degradation(
-                "reasoning_self_improvement",
-                exc,
-                severity="warning",
-                action="refused self-training admission after verifier reliability check failed",
-            )
-            return False
+        return verifier_domain_admitted(task_type)
 
     def pending_count(self) -> int:
         with self._lock:
@@ -293,6 +263,7 @@ class ReasoningSelfImprovement:
                 }
 
             fed_fn = feed_fn or self._default_feed
+            cohort_sha256 = await asyncio.to_thread(training_cohort_sha256, pending)
             try:
                 result = fed_fn(pending)
                 if hasattr(result, "__await__"):
@@ -306,7 +277,7 @@ class ReasoningSelfImprovement:
             # or a partial count all retired the traces. A trace marked fed is
             # never offered again, so a feed that silently did nothing discarded
             # the work permanently while reporting success.
-            accepted, reason = _feed_was_accepted(result, expected=len(pending))
+            accepted, reason = _feed_was_accepted(result, expected=len(batch), cohort_sha256=cohort_sha256)
             if not accepted:
                 record_degradation(
                     "reasoning_self_improvement_feed",
@@ -357,7 +328,9 @@ class ReasoningSelfImprovement:
 
         pipe = get_finetune_pipe()
         taken = await pipe.record_verified_reasoning(examples)
-        return {"ok": True, "fed": taken, "dataset_path": str(pipe.dataset_path)}
+        cohort_sha256 = await asyncio.to_thread(training_cohort_sha256, examples)
+        return {"ok": True, "fed": taken, "cohort_sha256": cohort_sha256,
+                "dataset_path": str(pipe.dataset_path)}
 
     def stats(self) -> dict[str, Any]:
         with self._lock:

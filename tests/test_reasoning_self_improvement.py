@@ -5,7 +5,7 @@ import asyncio
 
 import pytest
 
-from core.brain.reasoning_self_improvement import ReasoningSelfImprovement
+from core.brain.reasoning_self_improvement import ReasoningSelfImprovement, training_cohort_sha256
 
 
 @pytest.fixture(autouse=True)
@@ -75,7 +75,7 @@ def test_maybe_improve_feeds_and_marks(si, monkeypatch):
 
     async def _feed(examples):
         fed["n"] = len(examples)
-        return {"ok": True, "fed": len(examples)}
+        return {"ok": True, "fed": len(examples), "cohort_sha256": training_cohort_sha256(examples)}
 
     result = asyncio.run(si.maybe_improve(min_traces=2, feed_fn=_feed))
     assert result["status"] == "fed"
@@ -124,7 +124,7 @@ def test_only_the_confirmed_cohort_is_retired_while_new_traces_arrive(si, monkey
             assert await si.maybe_improve(min_traces=1) == {"status": "feed_in_progress"}
             assert await asyncio.to_thread(si.record_win, "new", "math", answer="2", confidence=0.9,
                                            mode="deep", verified=True)
-            return {"ok": True, "fed": 1}
+            return {"ok": True, "fed": 1, "cohort_sha256": training_cohort_sha256(batch)}
 
         assert (await si.maybe_improve(min_traces=1, feed_fn=feed))["status"] == "fed"
         assert checking_threads and checking_threads[0] != owner
@@ -172,3 +172,33 @@ def test_optimizer_input_reopens_only_content_bound_reasoning_rows(tmp_path):
         stream.write(json.dumps(tampered) + "\n")
 
     assert verified_reasoning_examples(pipe.dataset_path) == [{"text": "User: Add 2 and 2.\nAura: 4"}]
+
+
+def test_a_wrong_cohort_ack_preserves_the_verified_trace(si, monkeypatch):
+    import core.adaptation.online_lora_governor as gov
+
+    class Governor:
+        def active_lora_processes(self):
+            return []
+
+    monkeypatch.setattr(gov, "get_online_lora_governor", Governor)
+    assert si.record_win("original", "math", answer="1", confidence=0.9, mode="deep", verified=True)
+
+    async def wrong_cohort(_batch):
+        return {"ok": True, "fed": 1, "cohort_sha256": training_cohort_sha256([])}
+
+    result = asyncio.run(si.maybe_improve(min_traces=1, feed_fn=wrong_cohort))
+    assert result["status"] == "feed_unconfirmed"
+    assert si.pending_count() == 1
+
+
+def test_a_revoked_verifier_domain_is_excluded_at_training_read(tmp_path):
+    from core.adaptation.finetune_pipe import FinetunePipe, verified_reasoning_examples
+
+    pipe = FinetunePipe(str(tmp_path))
+    examples = [{"prompt": "add", "completion": "4", "task_type": "math"},
+                {"prompt": "which branch", "completion": "left", "task_type": "code"}]
+    assert asyncio.run(pipe.record_verified_reasoning(examples)) == 2
+    assert verified_reasoning_examples(pipe.dataset_path, admitted=lambda task: task == "math") == [
+        {"text": "User: add\nAura: 4"},
+    ]

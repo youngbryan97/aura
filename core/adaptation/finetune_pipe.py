@@ -13,7 +13,7 @@ import hashlib
 import json
 import logging
 import asyncio
-from typing import Dict, Any, List
+from typing import Callable, Dict, Any, List
 from pathlib import Path
 
 logger = logging.getLogger("Aura.FinetunePipe")
@@ -56,9 +56,25 @@ def _verified_rows(path: Path) -> dict[str, dict[str, Any]]:
     return rows
 
 
-def verified_reasoning_examples(path: Path) -> list[dict[str, str]]:
-    """Return only content-bound rows in the schema the verified writer owns."""
-    texts = dict.fromkeys(row["text"] for row in _verified_rows(path).values())
+def verifier_domain_admitted(task_type: str) -> bool:
+    """The current reliability admission of the verifier that produced an example."""
+    from core.runtime.service_access import optional_service
+
+    try:
+        foundry = optional_service("verifier_foundry", default=None)
+        if foundry is None:
+            raise LookupError("verifier_foundry_unavailable")
+        return foundry.domain_admitted(task_type).admitted is True
+    except (LookupError, ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
+        record_degradation("finetune_pipe", exc, severity="warning", action="held data without current verifier admission")
+        return False
+
+
+def verified_reasoning_examples(path: Path, *, admitted: Callable[[str], bool] | None = None) -> list[dict[str, str]]:
+    """Return content-bound training rows from verifier domains still admitted to the run."""
+    rows = _verified_rows(path).values()
+    allowed = {task: admitted(task) for task in {row["_meta"]["task_type"] for row in rows}} if admitted is not None else None
+    texts = dict.fromkeys(row["text"] for row in rows if allowed is None or allowed[row["_meta"]["task_type"]])
     return [{"text": text} for text in texts]
 
 

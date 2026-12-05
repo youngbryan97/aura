@@ -14,7 +14,11 @@ import time
 from pathlib import Path
 from typing import Any
 
-from core.adaptation.finetune_pipe import verified_reasoning_examples, verified_reasoning_path
+from core.adaptation.finetune_pipe import (
+    verified_reasoning_examples,
+    verified_reasoning_path,
+    verifier_domain_admitted,
+)
 from core.learning.cortex_generation_upgrade import record_upgrade_candidate
 from core.runtime import resource_psutil as psutil
 from core.runtime.background_policy import background_activity_reason
@@ -79,7 +83,7 @@ class SelfOptimizer:
             return {"ok": False, "error": "insufficient RAM (need 8 GB free)"}
             
         try:
-            data = await asyncio.to_thread(verified_reasoning_examples, self.dataset_path)
+            data = await asyncio.to_thread(verified_reasoning_examples, self.dataset_path, admitted=verifier_domain_admitted)
         except (OSError, UnicodeError) as exc:
             record_degradation("self_optimizer", exc, severity="warning", action="training dataset could not be read")
             return {"ok": False, "error": "verified_training_dataset_unreadable"}
