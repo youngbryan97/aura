@@ -39,6 +39,16 @@ they gave in her games are. A situation of theirs the copy has not been asked ab
 spend a look on, weighed by the share of her games that reach it as her own situations are. An answer foretold by a
 copy run another way than the world now runs it is not counted.
 
+Where her record shows a judge better than her own look (core/cognition/who_judges_better.py), her answers are worked
+out by that judge (``a_better_ones_look``), looking at as many positions as her look's time affords it. Her own search
+cannot examine a better one: MEASURED 3 December 2026 on 1,699 positions of her games, every examiner made of her
+search judged worse two judgements that Stockfish and 240 games each showed better (learning_from_a_better_one_at_a_
+board._the_examiner). So an answer a better one worked out stands at the board under the rules it was worked out by,
+and is not put to her look at game pace to check, which would turn a stronger answer back for a weaker one. On 4
+December 2026, in a game in her model against the program at full strength, one move of hers cost 190 hundredths of a
+piece by Stockfish to depth 24; her look chose it at 2.5 s and again at 10 s, and only under a judgement Stockfish had
+taught her did a 10 s look find Stockfish's own best.
+
 Nothing here knows a game: a situation is a position written out, an answer a move named, and another player a way
 to choose among moves.
 """
@@ -48,12 +58,13 @@ import hashlib
 import json
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 logger = logging.getLogger("Aura.ThinkingBeforeItComes")
 
-__all__ = ["LOOKS_FOR_S", "Prepared", "among", "judged_by", "the_rules_of"]
+__all__ = ["LOOKS_FOR_S", "Prepared", "a_better_ones_look", "among", "judged_by", "the_rules_of"]
 
 #: How long she looks at each situation she prepares: the look measured above to choose better than her game pace.
 LOOKS_FOR_S = 30.0
@@ -104,6 +115,36 @@ def judged_by(weights: Any) -> str:
     return hashlib.sha1(weights.as_json().encode()).hexdigest()[:16] if weights is not None else ""
 
 
+def a_better_ones_look(choose: Callable[[Any, list[tuple[Any, Any, Any]], float], int | None], named: str, *,
+                       at_least: int) -> Callable[..., Any]:
+    """A look made of another player, ``choose`` (core/skills/a_judge_her_world_keeps.Choosing) named ``named``, in
+    the shape of her search: its choice among the moves offered, looking at as many positions as the time given
+    affords it at the pace its last look went, and at ``at_least`` before its pace is known. It says nothing of how
+    it judged the move or what it expects back: the copy of the other side, where there is one, is asked that."""
+    from core.agency.games_against_another_player import place_of
+    from core.agency.pieces_by_their_kind import moves
+    from core.agency.searching_by_kind import Found
+
+    pace: list[float] = []
+
+    def look(family: Any, position: Any, *, seconds: float = LOOKS_FOR_S, set_aside: Any = None,
+             **_how_she_would_look: Any) -> Any:
+        legal = [m for m in moves(family, position) if not set_aside or m not in set_aside]
+        if not legal:
+            return Found(None, 0, 0, 0, [])
+        setting = max(int(at_least), int(pace[-1] * seconds)) if pace else int(at_least)
+        began = time.monotonic()
+        chosen = choose(place_of(position), [(m.start, m.end, m.becomes) for m in legal], setting)
+        took = time.monotonic() - began
+        if took > 0:
+            pace[:] = [setting / took]
+        move = legal[chosen] if chosen is not None and 0 <= chosen < len(legal) else None
+        return Found(move, 0, 0, setting if move is not None else 0, [move] if move is not None else [],
+                     by=f"looked at by {named}")
+
+    return look
+
+
 @dataclass
 class Prepared:
     """Her answers, worked out ahead, to the situations she expects to meet: each with the move, how deep the look
@@ -144,15 +185,16 @@ class Prepared:
     @staticmethod
     def certified(held: dict[str, Any], family: Any, weights: Any = None) -> bool:
         """Whether an answer was worked out under the rules she plays by now (``the_rules_of``) and, given her
-        ``weights``, under the judgement she plays by now (``judged_by``): else it is a hint."""
+        ``weights``, under the judgement she plays by now (``judged_by``), or by a judge her record showed better than
+        her look (``by_a_better_one``), whose answer her judgement does not change: else it is a hint."""
         if held.get("rules") != the_rules_of(family):
             return False
-        return weights is None or held.get("judged_by") == judged_by(weights)
+        return weights is None or bool(held.get("by_a_better_one")) or held.get("judged_by") == judged_by(weights)
 
     def prepare(self, family: Any, start: Any, weights: Any, *, they_answered: Any = None, went_wrong: Any = None,
                 positions: int, plies: int, seconds: float = LOOKS_FOR_S, threads: int = 1, search: Any = None,
                 doubtful: Any = None, among_equals: bool = False, answering: Any = None,
-                answering_named: str = "") -> int:
+                answering_named: str = "", by_a_better_one: str = "") -> int:
         """Spends up to ``positions`` looks of ``seconds`` on the situations she expects to meet and has not worked
         out, walking from ``start`` through her own answers and the other side's, ``plies`` turns deep at most: each
         look goes to the one the largest share of her games reach, by the answers they have given on the way. A move
@@ -165,8 +207,10 @@ class Prepared:
         the copy gives where they have given none she has seen, and a situation of theirs the copy has not been asked
         about is asked about where it is reached by as large a share of her games as any of hers left to work out.
         An ask costs the share of a look its time comes to: against a program that answers at once, asking takes
-        none of her looks, and against one that thinks for a few seconds, a few seconds' worth. How many situations it
-        worked out or asked about."""
+        none of her looks, and against one that thinks for a few seconds, a few seconds' worth. With
+        ``by_a_better_one`` (the name of the judge her record shows better than her look whose look ``search`` is),
+        each answer is kept as that judge's, to stand at the board whatever her own judgement becomes. How many
+        situations it worked out or asked about."""
         from core.agency.pieces_by_their_kind import FIRST, after, moves
         from core.agency.playing_pieces_by_kind import _a_place as _a_place_alone
         from core.agency.playing_pieces_by_kind import _named
@@ -217,7 +261,7 @@ class Prepared:
                 if among_equals else None
             if self._looked(search, family, position, earlier, weights, seconds, threads,
                             aside if len(aside) < len(legal) else [], place, ply, among(legal),
-                            covered=covered) is None:
+                            covered=covered, by_a_better_one=by_a_better_one) is None:
                 break
             done += 1
         for kept in (self.answers, self.otherwise, self.foretold):
@@ -294,7 +338,7 @@ class Prepared:
 
     def _looked(self, search: Any, family: Any, position: Any, earlier: list[Any], weights: Any, seconds: float,
                 threads: int, aside: list[Any], place: str, ply: int, choices: str,
-                covered: Any = None) -> tuple[Any, Any] | None:
+                covered: Any = None, by_a_better_one: str = "") -> tuple[Any, Any] | None:
         """One look at a situation of hers, kept as her answer to it: the move, and the reply her look expects. With
         ``covered`` (of a situation: whether she has worked it out), a second look of half the time finds the best
         move besides; where her looks cannot tell the two apart (their judgements differ by less than either moved
@@ -337,7 +381,8 @@ class Prepared:
         self.answers[_key(place)] = {"move": _named(move), "depth": int(found.depth), "score": int(found.score),
                                      "among": choices, "reply": reply, "at": time.time(),
                                      "seconds": float(seconds), "ply": int(ply), "rules": the_rules_of(family),
-                                     "judged_by": judged_by(weights), "count": int(position.count),
+                                     "judged_by": judged_by(weights), "by_a_better_one": by_a_better_one,
+                                     "count": int(position.count),
                                      "line": [_named(m) for m in line[:LINE_KEPT]]}
         logger.info("worked out ahead a situation %d turn(s) from the start in %.0f s: %s (looked %d deep)",
                     ply, time.monotonic() - began, _named(move), found.depth)

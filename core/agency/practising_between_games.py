@@ -33,7 +33,9 @@ _HELD: dict[str, Any] = {}
 _WAITING = ""
 #: Situations worked out ahead in one round of preparing, and how many turns from the start she walks at most: a
 #: round of preparing takes about as long as a round of rehearsal (two minutes), and the opening is where situations
-#: come back.
+#: come back. Against a program the world runs, with a copy of it to foretell its answers, they come back as far into
+#: a game as it answers alike, and the walk goes as deep as her games go (what_a_kind_is_worth.GAME_PLIES_AT_MOST):
+#: it works out first what the most games reach, so a deeper limit is spent only once nearer situations are worked out.
 PREPARED_A_ROUND = 4
 PREPARES_TURNS = 20
 #: The kinds of round: rehearsing, preparing, looking into where a lost game went wrong, working a small ending out
@@ -120,19 +122,38 @@ def _prepare_some(name: str) -> int:
     if rules is None or not rules.start:
         return 0
     family = rules.family(unseen_go_every_way=True)
-    weights = _Rehearsing(_HELD.get("rehearsal") or kept.get("rehearsal")).weights_for(family)
+    rehearsing = _Rehearsing(_HELD.get("rehearsal") or kept.get("rehearsal"))
+    weights = rehearsing.weights_for(family)
     prepared = kept.get("prepared") or Prepared()
     start = Position(cells=dict(rules.start), turn=SECOND if rules.first_was_hers is False else FIRST,
                      unmoved=frozenset(rules.start))
     began = time.monotonic()
     answering, answering_named, close = _the_other_side_as_the_world_runs_it(kept, name, family, start.turn)
+    from core.agency.what_a_kind_is_worth import GAME_PLIES_AT_MOST, LONGER_LOOK_NODES
+
+    # Her answers worked out by the judge her record shows better than her look, where it shows one the world keeps.
+    examined_by, close_judge = _the_examiner_of_how_she_looks(name, kept, family, rehearsing, copies=1,
+                                                              first=start.turn)
+    held_judge, look, judge = None, None, ""
     try:
+        if examined_by is not None:
+            from core.agency.thinking_before_it_comes import a_better_ones_look
+
+            judge, player = examined_by
+            held_judge = player()
+            look = a_better_ones_look(held_judge.__enter__(), judge, at_least=LONGER_LOOK_NODES)
         done = prepared.prepare(family, start, weights, they_answered=kept.get("they_answered"),
                                 went_wrong=_HELD.get("went_wrong") or kept.get("went_wrong"),
-                                positions=PREPARED_A_ROUND, plies=PREPARES_TURNS, threads=_cores_to_practise_with(),
+                                positions=PREPARED_A_ROUND,
+                                plies=GAME_PLIES_AT_MOST if answering is not None else PREPARES_TURNS,
+                                threads=_cores_to_practise_with(),
                                 doubtful=lambda position, move: rules.seen_going_there(position, move) < SEEN_TO_BELIEVE,
-                                answering=answering, answering_named=answering_named)
+                                answering=answering, answering_named=answering_named, search=look,
+                                by_a_better_one=judge)
     finally:
+        if held_judge is not None:
+            held_judge.__exit__(None, None, None)
+        close_judge()
         close()
     if done and not _PLAYING:
         remember_beside(name, _PREPARED, prepared.as_bytes())
@@ -470,11 +491,14 @@ def _investigate_some(name: str, written: tuple[int, int]) -> int:
     return 2 if worse else 1
 
 
-def _the_examiner_of_how_she_looks(name: str, kept: dict[str, Any], family: Any,
-                                   rehearsal: Any) -> tuple[tuple[str, Any] | None, Any]:
+def _the_examiner_of_how_she_looks(name: str, kept: dict[str, Any], family: Any, rehearsal: Any,
+                                   copies: int | None = None,
+                                   first: int | None = None) -> tuple[tuple[str, Any] | None, Any]:
     """The examiner her record of learning from a better one shows (learning_from_a_better_one_at_a_board.
     _the_examiner) and a way to play it, for judging how she looks by games against it; and what closes the programs
-    opened for it. None where her record shows no examiner the world she played in keeps as a player."""
+    opened for it. None where her record shows no examiner the world she played in keeps as a player. Each program
+    is started ``copies`` times, as many as practice thinks with where not given, and lined up with the side that
+    moves first at the board (``first``), hers in her model of the game where not given."""
     better = getattr(rehearsal, "better_one", None)
     if better is None:
         return None, lambda: None
@@ -483,8 +507,10 @@ def _the_examiner_of_how_she_looks(name: str, kept: dict[str, Any], family: Any,
     from core.skills.a_judge_her_world_keeps import players_her_world_keeps
 
     players, close = players_her_world_keeps(kept.get("app") or name, dict(kept["rules"].start),
-                                             first=family.the_start().turn, royal=royal_kinds(family),
-                                             named_at=JUDGES_LOOK_AT, copies=_cores_to_practise_with())
+                                             first=family.the_start().turn if first is None else first,
+                                             royal=royal_kinds(family),
+                                             named_at=JUDGES_LOOK_AT,
+                                             copies=_cores_to_practise_with() if copies is None else copies)
     examiner = _the_examiner(better.learning.record, players)
     if examiner is None:
         close()

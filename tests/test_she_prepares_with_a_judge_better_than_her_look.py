@@ -1,0 +1,151 @@
+"""Where her record shows a judge better than her own look, the situations she prepares are worked out by it, and what
+it worked out stands at the board (core/agency/thinking_before_it_comes.py).
+
+Her own search cannot examine a better one: measured 3 December 2026, every examiner made of her search judged worse
+two judgements that a stronger program and 240 games each showed better. A prepared answer put to her game-pace look
+to check would be turned back exactly where the better one saw further.
+"""
+from __future__ import annotations
+
+import time
+from dataclasses import replace
+
+import pytest
+
+import core.agency.practising_between_games as practice
+from core.agency.how_the_pieces_move import HowThePiecesMove
+from core.agency.pieces_by_their_kind import after, moves
+from core.agency.playing_pieces_by_kind import _a_place, _Game, _named, _worked_out_ahead
+from core.agency.searching_by_kind import Found, first_weights
+from core.agency.thinking_before_it_comes import Prepared, a_better_ones_look, among
+from tests.fixtures.a_game_of_pieces_to_learn import CHESS
+
+JUDGE = "a program looking at 30000 positions"
+
+
+def _the_last_offered(asked: list) -> object:
+    def choose(place, offered, setting):
+        asked.append((place, list(offered), setting))
+        time.sleep(setting * 1e-6)
+        return len(offered) - 1
+    return choose
+
+
+def test_an_answer_a_better_one_worked_out_stands_whatever_her_judgement_and_falls_with_her_rules() -> None:
+    start, weights = CHESS.the_start(), first_weights(CHESS)
+    prepared = Prepared()
+    prepared.prepare(CHESS, start, weights, positions=1, plies=2, search=a_better_ones_look(
+        _the_last_offered([]), JUDGE, at_least=1_000), by_a_better_one=JUDGE)
+    held = prepared.answer(_a_place(start), among(moves(CHESS, start)))
+    assert held["by_a_better_one"] == JUDGE
+    game = _Game(learned=HowThePiecesMove.from_the_start(CHESS.rows, CHESS.columns, dict(start.cells)),
+                 believed=start)
+    assert _worked_out_ahead(prepared, game, CHESS, weights, moves(CHESS, start)).by == "worked out ahead"
+    # Her own judgement changed since: the better one's answer does not rest on it.
+    other = replace(weights, tempo=weights.tempo + 7)
+    assert _worked_out_ahead(prepared, game, CHESS, other, moves(CHESS, start)).by == "worked out ahead"
+    # Her rules changed elsewhere: it was worked out under rules she no longer plays by, and is a hint.
+    grown = replace(CHESS, count_to_draw=CHESS.count_to_draw + 1)
+    assert _worked_out_ahead(prepared, game, grown, weights, moves(grown, start)).by == "worked out ahead, to check"
+    # Its move would bring back a situation of this game, which the better one was not shown.
+    move = next(m for m in moves(CHESS, start) if _named(m) == held["move"])
+    game.believed = replace(start, seen=(after(CHESS, start, move).key(),))
+    assert _worked_out_ahead(prepared, game, CHESS, weights, moves(CHESS, game.believed)).by == \
+        "worked out ahead, to check"
+
+
+def test_her_own_answers_are_still_held_to_the_judgement_they_were_worked_out_under() -> None:
+    start, weights = CHESS.the_start(), first_weights(CHESS)
+
+    def mine(family, position, **_):
+        first = sorted(moves(family, position), key=_named)[0]
+        return Found(first, 0, 1, 1, [first])
+
+    prepared = Prepared()
+    prepared.prepare(CHESS, start, weights, positions=1, plies=2, search=mine)
+    game = _Game(learned=HowThePiecesMove.from_the_start(CHESS.rows, CHESS.columns, dict(start.cells)),
+                 believed=start)
+    other = replace(weights, tempo=weights.tempo + 7)
+    assert _worked_out_ahead(prepared, game, CHESS, other, moves(CHESS, start)).by == "worked out ahead, to check"
+
+
+def test_a_better_ones_look_plays_its_choice_among_what_is_left_and_looks_as_long_as_the_time_affords_it() -> None:
+    start = CHESS.the_start()
+    asked: list = []
+    look = a_better_ones_look(_the_last_offered(asked), JUDGE, at_least=1_000)
+    legal = moves(CHESS, start)
+    aside = [legal[-1]]
+    found = look(CHESS, start, seconds=0.05, set_aside=aside)
+    assert found.move == legal[-2] and found.by == f"looked at by {JUDGE}"
+    assert all(tuple(o) != (aside[0].start, aside[0].end, aside[0].becomes) for o in asked[0][1])
+    assert asked[0][2] == 1_000
+    # Its pace is known from the first look: the next looks at as many positions as its time affords.
+    look(CHESS, start, seconds=0.05)
+    assert asked[1][2] > 10 * asked[0][2]
+
+
+@pytest.mark.parametrize("hers_first", [True, False])
+def test_practice_prepares_with_the_examiner_her_record_shows_and_lets_its_copy_go(monkeypatch, hers_first) -> None:
+    import core.agency.thinking_before_it_comes as before
+    import core.runtime.what_she_learned as learned
+    import core.skills.screen_pursuit_board_of_pieces as board
+    from core.agency.pieces_by_their_kind import FIRST, SECOND
+
+    start = CHESS.the_start()
+    rules = HowThePiecesMove.from_the_start(CHESS.rows, CHESS.columns, dict(start.cells))
+    rules.first_was_hers = hers_first
+    monkeypatch.setattr(board, "_kept_under", lambda name: {"rules": rules, "app": "anything"})
+    monkeypatch.setattr(learned, "remember_beside", lambda *a, **k: None)
+    monkeypatch.setattr(practice, "_the_other_side_as_the_world_runs_it",
+                        lambda kept, name, family, first: (None, "", lambda: None))
+    events: list = []
+    asked: list = []
+
+    class _Hold:
+        def __enter__(self):
+            events.append("held")
+            return _the_last_offered(asked)
+
+        def __exit__(self, *exc):
+            events.append("let go")
+
+    monkeypatch.setattr(practice, "_the_examiner_of_how_she_looks",
+                        lambda name, kept, family, rehearsal, copies=None, first=None:
+                        events.append(("lined up with", first)) or ((JUDGE, _Hold), lambda: events.append("closed")))
+    seen: dict = {}
+    real = before.Prepared.prepare
+
+    def prepare(self, family, start, weights, **how):
+        seen.update(how)
+        return real(self, family, start, weights, **{**how, "positions": 1})
+
+    monkeypatch.setattr(before.Prepared, "prepare", prepare)
+    assert practice._prepare_some("anything-board-of-pieces") == 1
+    assert seen["by_a_better_one"] == JUDGE and asked
+    # Without a copy of the other side, the walk stays in the opening.
+    assert seen["plies"] == practice.PREPARES_TURNS
+    # The judge's board is lined up with the side that moves first at this board, as the copy's is.
+    assert events == [("lined up with", FIRST if hers_first else SECOND), "held", "let go", "closed"]
+
+
+def test_practice_prepares_with_her_own_look_where_her_record_shows_no_better_one(monkeypatch) -> None:
+    import core.agency.thinking_before_it_comes as before
+    import core.runtime.what_she_learned as learned
+    import core.skills.screen_pursuit_board_of_pieces as board
+
+    start = CHESS.the_start()
+    rules = HowThePiecesMove.from_the_start(CHESS.rows, CHESS.columns, dict(start.cells))
+    monkeypatch.setattr(board, "_kept_under", lambda name: {"rules": rules, "app": "anything"})
+    monkeypatch.setattr(learned, "remember_beside", lambda *a, **k: None)
+    monkeypatch.setattr(practice, "_the_other_side_as_the_world_runs_it",
+                        lambda kept, name, family, first: (lambda *a: None, "a copy", lambda: None))
+    monkeypatch.setattr(practice, "_the_examiner_of_how_she_looks",
+                        lambda name, kept, family, rehearsal, copies=None, first=None: (None, lambda: None))
+    seen: dict = {}
+    monkeypatch.setattr(before.Prepared, "prepare", lambda self, family, start, weights, **how: seen.update(how) or 0)
+    practice._prepare_some("anything-board-of-pieces")
+    assert seen["search"] is None and seen["by_a_better_one"] == ""
+    # With a copy of the other side to foretell its answers, the walk may go as deep as her games go.
+    from core.agency.what_a_kind_is_worth import GAME_PLIES_AT_MOST
+
+    assert seen["plies"] == GAME_PLIES_AT_MOST
