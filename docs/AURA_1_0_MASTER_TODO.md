@@ -9225,6 +9225,12 @@ needs her 27B free (her app down, or her app's own influence trials).
         written stays, since it was meant to be used.
       Tried on 15 of her programs, none of this changes which checks hold; it changes what her mend is told. Whether her
       mends then land is seen only when she next goes on with them, since her model runs only in her.
+    - 5 December, 02:57. Each rule is tested twice, the second test written apart from the first, and the one that fails
+      where the other holds may be the wrong one. Only a first test was doubted, where its second held. A hedgehog game's
+      second test asked for the 500 of its design's example and was never read again. Now either is. The message of
+      3dabc06dc says this the wrong way round; what changed is as written here. A lighthouse game still held three tests
+      of a hedgehog game made before it, each asking for what it has not. They are let go (85bb1e6b0), leaving the two
+      faults that are its own: "Saved" drawn again, and a wreck counted as a win.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her

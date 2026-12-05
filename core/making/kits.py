@@ -19,6 +19,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, create_model, model_validator
 
+from core.runtime.page_gateway import PageScript, page_script
+
 __all__ = ["CATCHING", "FLYING", "WORLD", "WorldGame", "ABOUT", "ABOVE", "BETWEEN", "BOARD", "KEEPING", "KITS", "ON_A_BOARD", "ONWARD", "PLATFORMS", "RECKON", "RECORDS", "SIDE", "WORKING",
            "AboveCourse", "Sums",
            "BoardCourse", "Kit", "PlatformsCourse", "RecordPractise", "Records", "SideCourse", "examples_of", "kit_for", "kit_named", "kit_program", "records_program", "side_controls", "side_course", "side_program",
@@ -612,8 +614,9 @@ class Kit:
     #: How what is painted for it is seen, said to her painter.
     seen: str = "seen from the side, whole"
     #: What its page proves of what it is made of, as a function of the program run there: what it is made of once mended, where
-    #: it moved, and what was proved ({"data", "moved", "proved"}); nothing where it proves nothing.
-    proves: str = ""
+    #: it moved, and what was proved ({"data", "moved", "proved"}); nothing where it proves nothing. Declared with page_script()
+    #: where the kit is, for a page runs no other script.
+    proves: PageScript | None = None
 
     def written(self, data: dict[str, Any]) -> dict[str, str]:
         """Its program, written from what it is made of."""
@@ -669,7 +672,7 @@ KITS: dict[str, Kit] = {kit.played: kit for kit in (
         of="app", program=records_program),
     Kit(RECKON, WORKING, "an app that works something out from what is put in", Sums, sums_taken, _reckon_controls, _reckon_said,
         of="app", program=reckon_program,
-        proves="() => { const m = reckon.mended(PROGRAM.sums()); return { data: m.sums, moved: m.moved, proved: m.proved }; }"),
+        proves=page_script("() => { const m = reckon.mended(PROGRAM.sums()); return { data: m.sums, moved: m.moved, proved: m.proved }; }")),
 )}
 
 
@@ -716,10 +719,14 @@ def kit_for(design: Any) -> Kit | None:
     return kit if kit is not None and kit.of == kind else None
 
 
+#: The state a program begins in, read in its page.
+_BEGUN = page_script("() => JSON.parse(JSON.stringify(PROGRAM.initial()))")
+
+
 async def what_it_begins_as(design: Any, code: str, browser: Any) -> dict[str, Any] | None:
     """The state a program begins in, as it begins in its page: for a game on a kit, what the kit makes of its course. None where
     it could not be begun."""
-    return await _read_in_its_page(design, code, browser, "() => JSON.parse(JSON.stringify(PROGRAM.initial()))")
+    return await _read_in_its_page(design, code, browser, _BEGUN)
 
 
 async def what_its_page_proves(design: Any, kit: Kit, data: dict[str, Any], browser: Any) -> dict[str, Any] | None:
@@ -749,15 +756,15 @@ def proof_said(kit: Kit, got: dict[str, Any]) -> str:
     return (f"On the {kit.name} kit, every value at once, none tried one at a time: " + "; ".join(said) + ".") if said else ""
 
 
-async def _read_in_its_page(design: Any, code: str, browser: Any, script: str) -> dict[str, Any] | None:
+async def _read_in_its_page(design: Any, code: str, browser: Any, script: PageScript) -> dict[str, Any] | None:
     """What ``script``, a function run in the program's page, gives; None where it gives no object or the page could not run it."""
     from core.making.trying import page_of
-    from core.runtime.page_gateway import get_page_gateway, page_script
+    from core.runtime.page_gateway import get_page_gateway
 
     page = await get_page_gateway().new_page(browser, source="making.kits")
     try:
         await page.set_content(page_of(design, code, tests=""), wait_until="load")
-        got = await get_page_gateway().read(page, page_script(script), source="making.kits")
+        got = await get_page_gateway().read(page, script, source="making.kits")
         return got if isinstance(got, dict) else None
     except Exception as why:  # noqa: BLE001 - a course the kit cannot begin is no state, and the game is made without the kit
         logger.info("%s could not be read on its kit: %s", getattr(design, "name", "it"), why)

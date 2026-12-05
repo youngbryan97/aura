@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from core.runtime.lockdep import checked_lock
+from core.runtime.page_gateway import page_script
 
 logger = logging.getLogger("Making.HerWays")
 
@@ -196,20 +197,29 @@ _TRY = """(way, name, seen, thing) => {
   return "";
 }"""
 
+#: Before it: what stops the way being read at all, kept to be said.
+_HEARD = "window.addEventListener('error', (e) => { window.__wayBroke = window.__wayBroke || String(e.message); });"
+
+#: The way tried. Her way stands in the page as a script of its own (page_of's ``after``), as the programs she writes do, and
+#: what it is tried on goes in as values.
+_TRIED = page_script(
+    "({ name, seen, thing }) => typeof window.__way !== 'function' && window.__wayBroke ? `it broke as it ran: ${window.__wayBroke}`"
+    f" : ({_TRY})(window.__way, name, seen, thing)")
+
 
 async def checked(code: str, name: str, seen: str, browser: Any, thing: dict[str, Any] | None = None) -> str:
     """Why a way of moving does not hold, tried in a page as the world engine runs it, with the frame's own chance and sounds;
     "" where it holds."""
     from core.making.design import Design
     from core.making.trying import page_of
-    from core.runtime.page_gateway import get_page_gateway, page_script
+    from core.runtime.page_gateway import get_page_gateway
 
     page = await get_page_gateway().new_page(browser, source="making.her_ways")
     try:
         await page.set_content(page_of(Design(name="A way of moving", kind="game", about="", pieces=["world"]),
-                                       "({ initial() { return {}; }, update() {}, draw() {} })", tests=""), wait_until="load")
-        said = await get_page_gateway().read(page, page_script(f"() => ({_TRY})(({code}), {json.dumps(name)}, {json.dumps(seen)}, {json.dumps(thing or {})})"),
-                                             source="making.her_ways")
+                                       "({ initial() { return {}; }, update() {}, draw() {} })", tests="", before=_HEARD,
+                                       after=f"window.__way = ({code});"), wait_until="load")
+        said = await get_page_gateway().read(page, _TRIED, {"name": name, "seen": seen, "thing": thing or {}}, source="making.her_ways")
         return str(said or "")
     except Exception as why:  # noqa: BLE001 - what breaks as it is tried is why it does not hold
         return f"it broke as it ran: {str(why)[:200]}"

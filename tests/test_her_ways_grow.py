@@ -100,3 +100,20 @@ def test_a_way_that_does_not_hold_is_not_kept_and_the_thing_moves_as_it_comes(tm
     assert asked == []
     assert her_ways.kept() == [] and made.design.course["things"][0]["moves"] == "" and "ways" not in made.parts.functions
     assert [r.name for r in trial.generic if not r.ok] == []
+
+
+def test_a_way_stands_in_the_page_as_its_own_script_and_what_it_is_tried_on_goes_in_as_values():
+    """A page runs only text its module declared (tests/test_her_page_owner.py), so her way is not written into the script that
+    tries it: it stands in the page as the programs she writes do. One that does not read is said to have broken, with why;
+    one that is no function is said to be none; one that sends a thing where no number is is refused; one that moves holds."""
+    leaf = {"name": "Leaves", "count": 4, "comes": "from above"}
+
+    async def run(browser):
+        return [await her_ways.checked(code, "drifts", "from the side", browser, leaf)
+                for code in ("(s, o, k, dt) => { o.x += 40 * dt;", "42", _NOWHERE, "(s, o, k, dt) => { o.x += 40 * dt; o.y += 60 * dt; }")]
+
+    broke, none, nowhere, moves = _in_a_browser(run)
+    assert broke.startswith("it broke as it ran: ") and len(broke) > len("it broke as it ran: ")
+    assert none == "it is not a function"
+    assert nowhere == "a thing it moves goes to where no number is (NaN or Infinity)"
+    assert moves == ""
