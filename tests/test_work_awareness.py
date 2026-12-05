@@ -141,7 +141,8 @@ async def test_work_admission_keeps_duplicate_names_ambiguous(catalogue, monkeyp
 
 
 @pytest.mark.asyncio
-async def test_a_document_read_question_can_be_answered_from_its_work_record(catalogue, monkeypatch):
+@pytest.mark.parametrize("effect", ["document_read", "status"])
+async def test_a_question_can_be_answered_from_its_work_record(catalogue, monkeypatch, effect):
     from types import SimpleNamespace
 
     from core.cognition import evidence_relevance
@@ -150,7 +151,7 @@ async def test_a_document_read_question_can_be_answered_from_its_work_record(cat
     from core.runtime.begun_early import in_a_turn
 
     monkeypatch.setattr(evidence_relevance, "assess_evidence_alignments", lambda question, _descriptions: [
-        SimpleNamespace(measured=True, relevant="checks" in question),
+        SimpleNamespace(measured=True, relevant=effect == "document_read" and "checks" in question),
     ])
     message = "What was Little Virtual Computer built to do, and how many of its saved checks pass?"
     with (
@@ -158,12 +159,13 @@ async def test_a_document_read_question_can_be_answered_from_its_work_record(cat
         bind_turn_evidence_custody(session_id=SESSION, turn_id="work-record-question"),
         in_a_turn(),
     ):
-        result = await chat_carrying_out.read_named_work_record(message, session_id=SESSION, effect="document_read")
+        result = await chat_carrying_out.read_named_work_record(message, session_id=SESSION, effect=effect)
         assert "An offline simulator with a step debugger." in result and "3 of 4 passing" in result
         (receipt,) = turn_tool_receipts()
         assert receipt["action"] == "read_work_record" and not receipt["effect_observed"]
         for unrelated in ("Does Little Virtual Computer have a cat?", message + " Open the project."):
             assert await chat_carrying_out.read_named_work_record(unrelated, session_id=SESSION, effect="document_read") == ""
+        assert await chat_carrying_out.read_named_work_record(message + " Open the project.", session_id=SESSION, effect=effect) == ""
 
 
 @pytest.mark.asyncio

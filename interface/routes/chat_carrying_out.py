@@ -193,7 +193,9 @@ async def read_named_work_record(said: str, *, session_id: str, effect: str) -> 
     if effect not in {"talk", "status", "document_read"}:
         return ""
     work = await owner_work_awareness(said, session_id=session_id)
-    if work is None or len(work.named) != 1 or not await asyncio.to_thread(asks_for_the_work_record, said):
+    if work is None or len(work.named) != 1 or not await asyncio.to_thread(
+        asks_for_the_work_record, said, is_status=effect == "status",
+    ):
         return ""
     observation = work.named[0]
     request = observation.request

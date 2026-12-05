@@ -124,7 +124,7 @@ _RECORDED_WORK_QUESTIONS = (
 )
 
 
-def asks_for_the_work_record(message: str) -> bool:
+def asks_for_the_work_record(message: str, *, is_status: bool = False) -> bool:
     """Recognize questions the saved design and check record can answer on their own."""
     from core.cognition.evidence_relevance import assess_evidence_alignments
     from core.language.what_she_is_asked_to_do import (
@@ -135,6 +135,9 @@ def asks_for_the_work_record(message: str) -> bool:
     if the_acts_asked_of_her(message) != []:
         return False
     questions = the_questions_put_to_her(message)
+    if is_status and questions and len(questions) == 1:
+        # The executive already read this as asking about the state of Work.
+        return True
     return bool(questions) and all(
         any(verdict.measured and verdict.relevant for verdict in assess_evidence_alignments(question, list(_RECORDED_WORK_QUESTIONS)))
         for question in questions
