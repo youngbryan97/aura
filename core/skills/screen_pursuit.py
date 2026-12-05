@@ -1238,7 +1238,7 @@ async def pursue_on_screen(
             return {**seen, "surface": "a board of pieces"}
         return seen
 
-    def satisfied(observation: dict[str, Any]) -> bool:
+    async def satisfied(observation: dict[str, Any]) -> bool:
         if _a_handed_over_run_is_over(observation, can_do):
             return True
         if (observation.get("board_of_pieces") or {}).get("ended"):
@@ -1251,7 +1251,9 @@ async def pursue_on_screen(
             success_when,
             region_top=region_top,
             region_bottom=region_bottom,
-        ) or the_end_read_as_reached(goal, observation)
+        )
+        if not reached:
+            reached = await asyncio.to_thread(the_end_read_as_reached, goal, observation)
         # Met where she is acting, or only in the furniture around it.
         #
         # A window that names its own purpose says the finishing words from
@@ -1689,7 +1691,7 @@ async def pursue_on_screen(
         # person named a finish, theirs stands.
         if first.get("ok") and not success_when:
             success_when = _the_finish_the_place_says(first, goal, narrate, region_top, region_bottom)
-        if first.get("ok") and satisfied(first):
+        if first.get("ok") and await satisfied(first):
             already["value"] = False
             fresh = restart_control(first)
             if fresh is not None:

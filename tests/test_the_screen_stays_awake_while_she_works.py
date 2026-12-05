@@ -110,11 +110,21 @@ def test_hold_uses_registered_process_owner_with_fixed_command(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_a_run_on_screen_holds_it(monkeypatch):
+    import threading
+
     from screen_pursuit_support import patch_pursuit
 
     from core.skills import screen_pursuit as sp
 
     held: list[str] = []
+    loop_thread = threading.get_ident()
+    goal_read_threads: list[int] = []
+
+    def read_goal(*_):
+        goal_read_threads.append(threading.get_ident())
+        return False
+
+    patch_pursuit(monkeypatch, "the_end_read_as_reached", read_goal)
 
     class _Awake:
         def __init__(self, why: str) -> None:
@@ -154,3 +164,5 @@ async def test_a_run_on_screen_holds_it(monkeypatch):
     )
     assert held and "Some Game" in held[0]
     assert held[-1] == "let go"
+    assert len(goal_read_threads) >= 2
+    assert loop_thread not in goal_read_threads
