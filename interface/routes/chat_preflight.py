@@ -2544,43 +2544,24 @@ async def _run_chat_preflight(
                 )
             _finish_timing("self_knowledge")
 
-            # Decidable arithmetic is COMPUTED, never predicted.
-            #
-            # A transformer does not calculate; it predicts the next token, and
-            # a four-by-four-digit product in one forward pass is a coin toss
-            # at any parameter count. Live 2026-08-10, "what is 7919 times
-            # 6421? just the number." returned 50864799 — the true product is
-            # 50847899 — and "just the number" had removed the intermediate
-            # steps that are the only reason a model ever gets these right.
-            #
-            # The runtime could already do this sum. requested_arithmetic_result
-            # is how a later gate KNOWS the answer is wrong, and its only use
-            # was to refuse after the fact. Handing the value over before she
-            # answers turns a guess into a reading, and leaves her the part she
-            # is actually good at: saying it like a person.
+            # The complete expression has a mechanical answer. Keep it with
+            # the turn's own evidence, including for recovery after a draft fails.
             try:
-                from core.conversation.response_reliability import (
-                    requested_arithmetic_result,
-                )
+                from core.conversation.arithmetic_check import requested_arithmetic_result
+                from core.conversation.session_scope import record_solved_answer
+                from core.conversation.turn_evidence_custody import record_turn_grounding
 
-                _computed = requested_arithmetic_result(_original_user_message)
-                if _computed is not None and not conversation_only_surface:
-                    _shown = int(_computed) if float(_computed).is_integer() else _computed
-                    body.message = (
-                        "[This runtime computed the answer to the arithmetic in "
-                        f"their message directly: {_shown}. That value is "
-                        "correct — use it and do not recalculate it.]\n\n"
-                        f"{body.message}"
-                    )
-                    logger.info(
-                        "Chat preflight: computed the requested arithmetic (%s).",
-                        _shown,
-                    )
-            except _CHAT_RECOVERABLE_ERRORS as _calc_exc:
+                if not conversation_only_surface:
+                    computed = requested_arithmetic_result(_original_user_message)
+                    if computed is not None:
+                        shown = int(computed) if isinstance(computed, float) and computed.is_integer() else computed
+                        record_solved_answer("computed arithmetic", f"{shown}.")
+                        record_turn_grounding(f"Runtime arithmetic result: {shown}.")
+                        logger.info("Chat preflight: computed the requested arithmetic (%s).", shown)
+            except _CHAT_RECOVERABLE_ERRORS as exc:
                 record_degradation(
-                    "chat.arithmetic_preflight",
-                    _calc_exc,
-                    action="let the model answer the arithmetic unaided",
+                    "chat.arithmetic_preflight", exc,
+                    action="continued without a computed arithmetic result",
                 )
             _finish_timing("arithmetic")
 

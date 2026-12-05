@@ -30,12 +30,14 @@ import ast
 import math
 import operator
 import re
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 __all__ = [
     "operation_outside",
+    "evaluate_closed_arithmetic",
     "COMPUTABLE_FORMS",
     "ComputedNumber",
     "computable_result",
@@ -148,22 +150,37 @@ _WORD_OPERATORS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\braised\s+to\b", re.IGNORECASE), "**"),
     (re.compile(r"\b(?:multiplied\s+by|times)\b", re.IGNORECASE), "*"),
     (re.compile(r"\b(?:divided\s+by|over)\b", re.IGNORECASE), "/"),
-    (re.compile(r"\bplus\b", re.IGNORECASE), "+"),
+    (re.compile(r"\b(?:plus|added\s+to)\b", re.IGNORECASE), "+"),
     (re.compile(r"\bminus\b", re.IGNORECASE), "-"),
     (re.compile(r"\bmodulo\b", re.IGNORECASE), "%"),
-    (re.compile(r"\b[x×]\b", re.IGNORECASE), "*"),
-    (re.compile(r"[÷]"), "/"),
+    (re.compile(r"(?<=[\d)])\s*[xX]\s*(?=[\d(])"), "*"),
     # A caret is exponentiation everywhere except Python. Without this,
     # "what is 2^31 - 1?" matched the FRAGMENT "31 - 1" and answered 30.
     (re.compile(r"\^"), "**"),
 )
 
-#: An expression: numbers joined by operators, at least one operator present.
+# Lex the complete notation before the AST checks precedence and grouping.
+# Numbers with commas must have complete thousands groups. Decimal points
+# belong to the number only when followed by digits.
+_NUMBER = r"(?:[0-9]{1,3}(?:,[0-9]{3})+(?![0-9])|[0-9]+)(?:\.[0-9]+)?|\.[0-9]+"
+_ARITHMETIC_MARKS = r"[+*/%()^-]"
 _ARITHMETIC_EXPRESSION_RE = re.compile(
-    r"(?<![\w.])"
-    r"\(*\s*-?\d[\d,]*(?:\.\d+)?\s*\)*"
-    r"(?:\s*(?:\*\*|//|[-+*/%])\s*\(*\s*-?\d[\d,]*(?:\.\d+)?\s*\)*)+"
+    rf"(?<![\w./-])(?=(?:[+(\-]\s*)*(?:{_NUMBER}))"
+    rf"(?:{_NUMBER}|{_ARITHMETIC_MARKS}|[ \t])+"
 )
+_EXPRESSION_NOTATION = str.maketrans({"−": "-", "×": "*", "÷": "/"})
+
+
+def _normalize_notation(text: str) -> str:
+    # Compatibility normalization over all of Unicode would silently convert
+    # superscripts such as 2² to 22. Only full-width ASCII and decimal digits
+    # have the same value in this grammar.
+    return "".join(
+        chr(ord(char) - 0xFEE0) if "！" <= char <= "～"
+        else str(unicodedata.decimal(char)) if char.isdecimal()
+        else char
+        for char in text
+    ).translate(_EXPRESSION_NOTATION)
 
 
 def _evaluate_node(node: ast.AST) -> int | float | None:
@@ -196,15 +213,17 @@ def _evaluate_node(node: ast.AST) -> int | float | None:
     return None
 
 
-def _arithmetic(match: re.Match[str]) -> int | float | None:
-    """Evaluate the expression this question is asking for."""
-    raw = match.group(0).replace(",", "").strip()
-    if not raw:
+def evaluate_closed_arithmetic(expression: str) -> int | float | None:
+    """Compute a complete, bounded literal expression."""
+    raw = expression.replace(",", "").strip().replace("^", "**")
+    if not raw or len(raw) > 4096 or not re.fullmatch(r"[0-9. +*/%()\t-]+", raw):
         return None
     try:
         tree = ast.parse(raw, mode="eval")
     # not a failure: text that does not parse is not the shape this was reading for.
     except (SyntaxError, ValueError, MemoryError, RecursionError):
+        return None
+    if not isinstance(tree.body, (ast.BinOp, ast.UnaryOp)) or sum(1 for _ in ast.walk(tree)) > 128:
         return None
     value = _evaluate_node(tree)
     if value is None:
@@ -220,6 +239,10 @@ def _arithmetic(match: re.Match[str]) -> int | float | None:
     if isinstance(value, int):
         return _renderable(value)
     return value
+
+
+def _arithmetic(match: re.Match[str]) -> int | float | None:
+    return evaluate_closed_arithmetic(match.group(0))
 
 
 #: Asking for a sum, rather than containing one.
@@ -248,53 +271,52 @@ class _ArithmeticPattern:
     """
 
     def search(self, text: str) -> re.Match[str] | None:
-        body = str(text or "")
+        body = _normalize_notation(str(text or "")).strip()
         for pattern, symbol in _WORD_OPERATORS:
             body = pattern.sub(symbol, body)
+        # Remove whitespace introduced by replacing a word at the beginning
+        # or end. Offsets refer exclusively to this normalized body.
+        body = body.strip()
         found = _ARITHMETIC_EXPRESSION_RE.search(body)
         if found is None:
             return None
-        # Never answer a FRAGMENT. An expression that begins immediately after
-        # an operator is the tail of a longer one, and its value is not the
-        # answer to anything that was asked.
-        before = body[: found.start()].rstrip()
-        if before and before[-1] in "+-*/%^(":
+        before = body[:found.start()].rstrip()
+        after = body[found.end():].lstrip()
+        if before.endswith("=") or _notation_touches(before[-1:]) or _notation_touches(after[:1]):
             return None
-        # A bare expression IS the request; anything else has to ask for one,
-        # and the asking has to come first.
-        if found.group(0).strip() == body.strip().rstrip("?=. "):
+        if after and after[0] == "=":
+            # An equals sign can be a blank for the result. A right-hand side
+            # makes it a relation, not a request to evaluate one side.
+            if after[1:].strip() not in ("", "?"):
+                return None
+        elif after and (after[0].isalnum() or after[0] == "_"):
+            return None
+        elif after.startswith((".", ",")) and (after[1:2].isdecimal() or _notation_touches(after[1:].lstrip()[:1])):
+            return None
+        if not before and _blank_result_suffix(after):
             return found
-        asked = _ASKS_TO_COMPUTE_RE.search(body)
-        if asked is None or asked.start() > found.start():
+        # A second written expression is another obligation even when it
+        # follows a question mark. One number cannot discharge both.
+        further_expression = _ARITHMETIC_EXPRESSION_RE.search(after)
+        if further_expression is not None and _arithmetic(further_expression) is not None:
             return None
-        # The expression has to be what the question is ABOUT, not something
-        # inside the noun phrase it asks about.
-        #
-        # LIVE, 2026-08-19: "what is the optimal total time for the classic
-        # 1/2/7/10 bridge and torch puzzle" was answered "0.0071428571." — the
-        # slashes read as division, "what is" satisfied the gate, and because a
-        # computed answer replaces the draft, that number became the entire
-        # reply to a logic puzzle. Seven words stood between the question and
-        # those digits; a real arithmetic question has almost none.
-        if len(body[asked.end() : found.start()].split()) > _MAX_WORDS_BEFORE_EXPRESSION:
+        asked = _ASKS_TO_COMPUTE_RE.search(before)
+        if asked is None or len(before[asked.end():].split()) > _MAX_WORDS_BEFORE_EXPRESSION:
             return None
-        # Digits that MODIFY a noun are a label, not a sum: a 2/3/5 split, a
-        # 4/4 time signature, the 1/2/7/10 puzzle. A real computation is
-        # followed by punctuation or by nothing at all.
-        if re.match(r"\s*[A-Za-z]", body[found.end() :]):
-            return None
-        # The mirror of the fragment check above. An expression FOLLOWED by an
-        # operator is the head of a longer one, and its value is not the answer
-        # either.
-        #
-        # "What is 144 / 6 + seven?" captured "144 / 6" — the operand after the
-        # plus is a word, so the expression regex stopped short — and answered
-        # 24. The real answer is 31. A confidently wrong arithmetic check is
-        # worse than none: it would have rejected a correct reply and accepted
-        # a wrong one.
-        if re.match(r"\s*[-+*/%^]", body[found.end() :]):
+        if operation_outside(body, *found.span()) is not None:
             return None
         return found
+
+
+def _notation_touches(character: str) -> bool:
+    return bool(character) and (
+        character in "+-*/%!^([{}])" or
+        (character != "=" and unicodedata.category(character) == "Sm")
+    )
+
+
+def _blank_result_suffix(text: str) -> bool:
+    return text in ("", "?", ".", "=") or (text.startswith("=") and text[1:].strip() == "?")
 
 
 
@@ -666,7 +688,13 @@ def operation_outside(text: str, start: int, end: int) -> str | None:
 
     The word is returned rather than a flag so a refusal can name what it saw.
     """
-    for found in _UNCONSUMED_OPERATION_RE.finditer(str(text or "")):
+    text = str(text or "")
+    before = _normalize_notation(text[:start]).rstrip()
+    after = _normalize_notation(text[end:]).lstrip()
+    for adjacent in (before[-1:], after[:1]):
+        if _notation_touches(adjacent):
+            return adjacent
+    for found in _UNCONSUMED_OPERATION_RE.finditer(text):
         if found.end() <= start or found.start() >= end:
             return found.group(0)
     return None

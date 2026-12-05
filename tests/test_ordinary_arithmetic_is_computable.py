@@ -109,3 +109,43 @@ def test_a_fragment_of_a_longer_expression_is_never_answered():
     from core.conversation.computable_math import _ArithmeticPattern
 
     assert _ArithmeticPattern().search("what is 2 ** 31 - 1").group(0).strip() == "2 ** 31 - 1"
+
+
+@pytest.mark.parametrize(
+    "question,expected",
+    [
+        ("What is (37 × 19) − 4?", 699),
+        ("Compute −(4 × (11 − 2)) + ＋７", -29),
+        ("Calculate （４＋２）×（７−３）", 24),
+        ("What is 1,000 ÷ (3 + 2) − .25?", 199.75),
+        ("(2 + 3) × (+4)", 20),
+        ("Compute 9,007,199,254,740,993 + 2", 9_007_199_254_740_995),
+    ],
+)
+def test_every_chat_arithmetic_reader_computes_the_complete_notation(question, expected):
+    from core.conversation.arithmetic_check import requested_arithmetic_result
+
+    assert computable_answer(question) == expected
+    assert requested_arithmetic_result(question) == expected
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "What is (37 × 19) − unknown?",
+        "What is (37 × 19) ± 4?",
+        "What is 37 × 19²?",
+        "What is (37 × 19) − (4?",
+        "What is 37 × 19 + 12,34?",
+        "What is 37 × 19 = 4?",
+        "What is 37 × 19? What is 2 + 3?",
+        "What is the square root of 144 − 4?",
+        "Calculate 5 factorial × 2",
+        "Multiply 12 by 9 − 5",
+    ],
+)
+def test_a_partial_or_ambiguous_read_cannot_produce_arithmetic_evidence(question):
+    from core.conversation.arithmetic_check import requested_arithmetic_result
+
+    assert computable_answer(question) is None
+    assert requested_arithmetic_result(question) is None

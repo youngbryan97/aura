@@ -349,7 +349,7 @@ async def _reanswer_when_the_runtime_contradicts_her(
             # it had supplied the right one.
             #
             # A computed value is not a matter of opinion. It is served.
-            shown = int(expected) if float(expected).is_integer() else expected
+            shown = int(expected) if isinstance(expected, float) and expected.is_integer() else expected
             logger.warning(
                 "Served the computed arithmetic result (%s) over the generated one.",
                 shown,
