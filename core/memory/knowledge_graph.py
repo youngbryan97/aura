@@ -281,6 +281,24 @@ class PersistentKnowledgeGraph:
         logger.info("Learned: %s...", content[:80])
         return KnowledgeWrite(node_id, digest, committed=True)
     
+    @staticmethod
+    def _knowledge_view(row: sqlite3.Row) -> dict:
+        record = dict(row)
+        try:
+            metadata = json.loads(record.get("metadata") or "{}")
+        except (TypeError, ValueError):
+            metadata = {}
+        if not isinstance(metadata, dict):
+            metadata = {}
+        if metadata.get("category") == "core_identity" or metadata.get("claim_status") == "validated":
+            from core.memory.experience_provenance import GENERATED, provenance_of
+
+            evidence = {"type": record.get("type"), **metadata}
+            if provenance_of(evidence) == GENERATED:
+                metadata.update(category="unverified_narrative", claim_status="unverified")
+        record["metadata"] = metadata
+        return record
+
     def get_knowledge(self, node_id: str) -> dict | None:
         """Get knowledge by ID"""
         with self._get_conn() as conn:
@@ -288,20 +306,8 @@ class PersistentKnowledgeGraph:
             c = conn.cursor()
             c.execute("SELECT * FROM knowledge WHERE id = ?", (node_id,))
             row = c.fetchone()
-            if not row:
-                return None
-            d = dict(row)
-            # metadata is stored as JSON TEXT — parse it back to a dict
-            raw_meta = d.get("metadata")
-            if isinstance(raw_meta, str):
-                try:
-                    d["metadata"] = json.loads(raw_meta)
-                except (json.JSONDecodeError, ValueError):
-                    d["metadata"] = {}
-            elif raw_meta is None:
-                d["metadata"] = {}
-            return d
-    
+            return self._knowledge_view(row) if row is not None else None
+
     @staticmethod
     def _fts_query(query: str) -> str:
         """Sanitize free text into an FTS5 AND-of-terms query."""
@@ -336,21 +342,8 @@ class PersistentKnowledgeGraph:
                 c.execute("""SELECT * FROM knowledge WHERE content LIKE ?
                             ORDER BY confidence DESC LIMIT ?""",
                          (f"%{query}%", limit))
-            results = []
-            for row in c.fetchall():
-                d = dict(row)
-                # metadata is stored as JSON TEXT — parse it back to a dict
-                raw_meta = d.get("metadata")
-                if isinstance(raw_meta, str):
-                    try:
-                        d["metadata"] = json.loads(raw_meta)
-                    except (json.JSONDecodeError, ValueError):
-                        d["metadata"] = {}
-                elif raw_meta is None:
-                    d["metadata"] = {}
-                results.append(d)
-            return results
-    
+            return [self._knowledge_view(row) for row in c.fetchall()]
+
     def _update_knowledge_access(self, node_id: str, confidence_boost: float = 0.0):
         """Update access — caller must hold _lock or call within with self._lock."""
         with self._get_conn() as conn:
@@ -852,19 +845,7 @@ class PersistentKnowledgeGraph:
             else:
                 c.execute("""SELECT * FROM knowledge 
                             ORDER BY last_accessed DESC LIMIT ?""", (limit,))
-            results = []
-            for row in c.fetchall():
-                d = dict(row)
-                raw_meta = d.get("metadata")
-                if isinstance(raw_meta, str):
-                    try:
-                        d["metadata"] = json.loads(raw_meta)
-                    except (json.JSONDecodeError, ValueError):
-                        d["metadata"] = {}
-                elif raw_meta is None:
-                    d["metadata"] = {}
-                results.append(d)
-            return results
+            return [self._knowledge_view(row) for row in c.fetchall()]
 
 # Alias for compatibility
 KnowledgeGraph = PersistentKnowledgeGraph

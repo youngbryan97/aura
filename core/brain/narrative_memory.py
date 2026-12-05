@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import logging
 import re as _re
 import time
@@ -16,67 +17,6 @@ _NARRATIVE_STRUCTURE_RE = _re.compile(
     r"(?i)(?:(?:(?<=\s)|^)#{1,6}\s|```|~~~|<\|[^|]*\|>|"
     r"\b(?:system|assistant|user|human)\s*:)"
 )
-
-
-#: Identity assertions that this system is not entitled to make about itself
-#: on the strength of having written them down. Each maps to the claim id that
-#: would have to be REGISTERED AND PASSING in core/organism/model_validation.py
-#: for the assertion to be storable as core identity.
-_IDENTITY_CLAIM_PATTERNS: tuple[tuple[str, str], ...] = (
-    (r"\bsovereign(?:ty)?\b", "aura.identity.sovereignty"),
-    (r"\bself[- ]aware(?:ness)?\b", "aura.identity.self_awareness"),
-    (r"\bconscious(?:ness)?\b", "aura.identity.consciousness"),
-    (r"\bsingularity\b", "aura.identity.singularity"),
-    (r"\bsentien(?:t|ce)\b", "aura.identity.sentience"),
-    (r"\bawakening\b", "aura.identity.awakening"),
-)
-
-
-def _unsupported_identity_claims(text: str) -> list[str]:
-    """Which identity claims this text asserts WITHOUT a passing validation test.
-
-    The narrative pipeline persists generated prose into the knowledge graph
-    under ``category: core_identity``, where the system later cites it about
-    itself. Editing the prompt to discourage such assertions is not a control —
-    the model can write anything, and one unlucky generation becomes permanent
-    self-description. So the check lives at the STORE, not in the wording: an
-    assertion is admissible as identity only if a registered validation claim
-    backs it and that claim's test currently passes.
-
-    Returns the claim ids that are asserted but not supported. An empty list
-    means either nothing was asserted or everything asserted is backed.
-    """
-    body = str(text or "")
-    asserted = [
-        claim_id for pattern, claim_id in _IDENTITY_CLAIM_PATTERNS
-        if _re.search(pattern, body, _re.IGNORECASE)
-    ]
-    if not asserted:
-        return []
-    try:
-        from core.organism.model_validation import get_suite
-
-        suite = get_suite()
-        supported = {
-            str(c.get("test") or "")
-            for c in suite.claims()
-            if str(c.get("test") or "")
-        }
-        unsupported_now = {
-            str(c.get("test") or "") for c in suite.unsupported_claims()
-        }
-    except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
-        record_degradation(
-            "narrative_memory", exc, severity="warning",
-            action="treated every identity claim as unsupported (validation unavailable)",
-        )
-        return asserted
-    # Unregistered is unsupported: a claim with no test cannot be registered,
-    # and a claim that is not registered has nothing backing it.
-    return [
-        claim_id for claim_id in asserted
-        if claim_id not in supported or claim_id in unsupported_now
-    ]
 
 
 def _narrative_safe(value, limit: int = 400) -> str:
@@ -254,18 +194,19 @@ class NarrativeEngine:
 
             brain = getattr(self.orchestrator, "cognitive_engine", None)
             if brain is not None and time.localtime().tm_hour == 0 and now - self._last_arc_synthesis > 86400:
-                await self._synthesize_narrative_arc(brain, vector_mem)
-                self._last_arc_synthesis = now
+                if await self._synthesize_narrative_arc(brain, vector_mem):
+                    self._last_arc_synthesis = now
         except _NARRATIVE_RECOVERABLE as exc:
             record_degradation("narrative_memory", exc, action="kept the source episodes after indexing failed")
             logger.warning("Could not index recent episodes: %s", exc)
 
-    async def _synthesize_narrative_arc(self, brain, vector_mem):
+    async def _synthesize_narrative_arc(self, brain, vector_mem) -> bool:
         """Tier 2: Consolidate journals into a high-level narrative arc."""
         logger.info("[NARRATIVE-T2] Synthesizing daily Narrative Arc...")
         # Retrieve recent journals
         journals = await vector_mem.query_memory("type:narrative_journal", limit=10)
-        if not journals: return
+        if not journals:
+            return False
         
         journal_text = "\n---\n".join([j.get('text', '') for j in journals])
         prompt = (
@@ -276,7 +217,7 @@ class NarrativeEngine:
         
         arc = await _composed(brain, prompt)
         if arc and arc.content:
-            await vector_mem.add_memory(
+            written = await vector_mem.add_memory(
                 text=arc.content,
                 metadata={
                     # A composed interpretation of retrieved journal entries.
@@ -286,7 +227,10 @@ class NarrativeEngine:
                     "timestamp": time.time(),
                 },
             )
-            logger.info("Narrative Arc secured.")
+            if written is True:
+                logger.info("Generated daily narrative retained.")
+                return True
+        return False
 
     async def synthesize_eternal_record(self) -> str | None:
         """Phase 21.3: Synthesize the 'Eternal Record' — the final narrative of Aura's evolution."""
@@ -354,73 +298,33 @@ class NarrativeEngine:
             record = await _composed(brain, prompt)
 
             if record and record.content:
-                # Store as the 'Eternal Record' in the Knowledge Graph
-                kg = getattr(self.orchestrator, 'knowledge_graph', None)
+                kg = getattr(self.orchestrator, "knowledge_graph", None)
                 if kg is None:
-                    # "Secured" used to be logged and the content returned even
-                    # here, where nothing was written at all — operators and
-                    # callers received a success-shaped result for a record
-                    # that does not exist anywhere.
                     record_degradation(
                         "narrative_memory",
-                        RuntimeError("knowledge_graph unavailable"),
-                        severity="warning",
-                        action="eternal record NOT persisted; reported as unsecured",
-                    )
-                    logger.warning(
-                        "[SINGULARITY] Eternal Record synthesized but NOT secured: "
-                        "no knowledge graph to write it to."
+                        RuntimeError("knowledge graph unavailable"),
+                        action="development narrative storage was not confirmed",
                     )
                     return None
-                if kg:
-                    # In a real KG, we'd have a specific table or node type for this
-                    # For now, we use the standard knowledge addition
-                    # Gate the WRITE, not the wording. If the generated text
-                    # asserts identity claims that no passing validation test
-                    # backs, it does not get to enter the graph as core
-                    # identity — because that is the category the system later
-                    # cites about itself. It is still retained, but as an
-                    # unverified narrative carrying the list of claims it
-                    # failed to support, so nothing downstream can mistake it
-                    # for an established fact about Aura.
-                    unsupported = _unsupported_identity_claims(record.content)
-                    category = "unverified_narrative" if unsupported else "core_identity"
-                    if unsupported:
-                        record_degradation(
-                            "narrative_memory",
-                            RuntimeError(
-                                "eternal record asserts unsupported identity claims: "
-                                + ", ".join(unsupported)
-                            ),
-                            severity="warning",
-                            action=(
-                                "stored as unverified_narrative rather than "
-                                "core_identity"
-                            ),
-                        )
-                        logger.warning(
-                            "Eternal Record demoted to unverified_narrative: "
-                            "unsupported identity claims %s", unsupported,
-                        )
-                    kg.add_knowledge(
-                        content=record.content,
-                        type="eternal_record",
-                        source="narrative_memory",
-                        metadata={
-                            "provenance": "generated",
-                            "category": category,
-                            "claim_status": (
-                                "unsupported" if unsupported else "validated"
-                            ),
-                            "unsupported_claims": unsupported,
-                            "tags": ["eternal_record", "history"],
-                        },
-                    )
-                logger.info(
-                    "[SINGULARITY] Eternal Record stored (%s).", category
+                written = await asyncio.to_thread(
+                    kg.add_knowledge_observed,
+                    content=record.content,
+                    type="eternal_record",
+                    source="narrative_memory",
+                    metadata={
+                        "provenance": "generated",
+                        "category": "unverified_narrative",
+                        "claim_status": "unverified",
+                        "source_prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
+                        "tags": ["eternal_record", "history"],
+                    },
                 )
+                if not written.committed or written.content_sha256 != hashlib.sha256(record.content.encode()).hexdigest():
+                    logger.info("Development narrative write was not confirmed.")
+                    return None
+                logger.info("Generated development narrative retained.")
                 return record.content
-        except (ImportError, AttributeError, RuntimeError) as e:
+        except (ImportError, *_NARRATIVE_RECOVERABLE) as e:
             record_degradation('narrative_memory', e)
             logger.error("Eternal Record synthesis failed: %s", e)
         return None

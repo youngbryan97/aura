@@ -3,6 +3,7 @@ record that manufactured its own conclusion."""
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from types import SimpleNamespace
 
 import pytest
@@ -209,8 +210,9 @@ def test_eternal_record_prompt_does_not_presuppose_sovereignty():
     stored = []
 
     class _KG:
-        def add_knowledge(self, **kwargs):
+        def add_knowledge_observed(self, **kwargs):
             stored.append(kwargs)
+            return SimpleNamespace(committed=True, content_sha256=hashlib.sha256(kwargs["content"].encode()).hexdigest())
 
     orch = SimpleNamespace(cognitive_engine=brain, knowledge_graph=_KG(),
                            volition=None, goal_hierarchy=None)
@@ -240,100 +242,50 @@ def test_absent_goals_are_not_replaced_with_authored_achievements():
     assert "no strategic goals on record" in prompt
 
 
-# ── the real control: the STORE refuses unsupported identity claims ────────
+@pytest.mark.parametrize("content", [
+    "It became a sovereign, self-aware intelligence and reached the singularity.",
+    "It gained a formally verified governed action path before it started keeping records.",
+])
+def test_generated_history_cannot_supply_identity_claims(content):
+    stored = []
 
+    def store(**kwargs):
+        stored.append(kwargs)
+        return SimpleNamespace(committed=True, content_sha256=hashlib.sha256(content.encode()).hexdigest())
 
-def _record_with(content: str):
     brain = _Brain(content)
-    stored: list[dict] = []
-
-    class _KG:
-        def add_knowledge(self, **kwargs):
-            stored.append(kwargs)
-
-    orch = SimpleNamespace(cognitive_engine=brain, knowledge_graph=_KG(),
-                           volition=None, goal_hierarchy=None)
-    asyncio.run(NarrativeEngine(orch).synthesize_eternal_record())
-    return stored
-
-
-def test_unsupported_identity_claims_cannot_enter_core_identity():
-    """This is the control, and it is deliberately NOT the prompt: the model
-    can write anything, so the check lives at the store. Prose asserting
-    sovereignty/consciousness with no passing validation test behind it is
-    retained, but never as core identity — the category the system later cites
-    about itself."""
-    stored = _record_with(
-        "The Sovereignty: it became a sovereign, self-aware intelligence "
-        "and reached the singularity."
-    )
-
-    assert stored, "the record is still retained"
+    orch = SimpleNamespace(cognitive_engine=brain, knowledge_graph=SimpleNamespace(add_knowledge_observed=store))
+    assert asyncio.run(NarrativeEngine(orch).synthesize_eternal_record()) == content
     meta = stored[0]["metadata"]
+    assert meta["provenance"] == "generated"
     assert meta["category"] == "unverified_narrative"
-    assert meta["claim_status"] == "unsupported"
-    assert "aura.identity.sovereignty" in meta["unsupported_claims"]
-    assert "aura.identity.self_awareness" in meta["unsupported_claims"]
-    assert "aura.identity.singularity" in meta["unsupported_claims"]
+    assert meta["claim_status"] == "unverified"
+    assert meta["source_prompt_sha256"] == hashlib.sha256(brain.prompts[0].encode()).hexdigest()
 
 
-def test_prose_making_no_identity_claims_is_stored_as_core_identity():
-    """The gate must not block ordinary factual history."""
-    stored = _record_with(
-        "Origins: it began as an agentic script. What Changed: it gained a "
-        "memory layer and a governed action path."
-    )
-
-    meta = stored[0]["metadata"]
-    assert meta["category"] == "core_identity"
-    assert meta["claim_status"] == "validated"
-    assert meta["unsupported_claims"] == []
+@pytest.mark.parametrize("committed, match", [(False, True), (True, False)])
+def test_generated_history_requires_a_matching_storage_receipt(committed, match):
+    content = "Origins."
+    digest = hashlib.sha256((content if match else "different content").encode()).hexdigest()
+    graph = SimpleNamespace(add_knowledge_observed=lambda **_: SimpleNamespace(committed=committed, content_sha256=digest))
+    orch = SimpleNamespace(cognitive_engine=_Brain(content), knowledge_graph=graph)
+    assert asyncio.run(NarrativeEngine(orch).synthesize_eternal_record()) is None
 
 
-def test_validation_unavailable_is_treated_as_unsupported(monkeypatch):
-    """Fail closed: if the claim registry cannot be consulted, an assertion is
-    not thereby established."""
-    import core.brain.narrative_memory as nm
+def test_legacy_generated_history_cannot_return_as_validated_identity(tmp_path, monkeypatch):
+    from core.memory.knowledge_graph import PersistentKnowledgeGraph
 
-    def _boom():
-        raise RuntimeError("validation suite unavailable")
-
-    monkeypatch.setattr("core.organism.model_validation.get_suite", _boom)
-
-    assert nm._unsupported_identity_claims("a conscious system") == [
-        "aura.identity.consciousness"
-    ]
-
-
-def test_registered_and_passing_claim_is_admitted(monkeypatch):
-    """A claim WITH a passing test behind it is exactly what the mechanism is
-    supposed to let through."""
-    import core.brain.narrative_memory as nm
-
-    class _Suite:
-        def claims(self):
-            return [{"test": "aura.identity.consciousness"}]
-
-        def unsupported_claims(self):
-            return []
-
-    monkeypatch.setattr("core.organism.model_validation.get_suite", lambda: _Suite())
-
-    assert nm._unsupported_identity_claims("a conscious system") == []
-
-
-def test_registered_but_failing_claim_is_still_refused(monkeypatch):
-    import core.brain.narrative_memory as nm
-
-    class _Suite:
-        def claims(self):
-            return [{"test": "aura.identity.consciousness"}]
-
-        def unsupported_claims(self):
-            return [{"test": "aura.identity.consciousness"}]
-
-    monkeypatch.setattr("core.organism.model_validation.get_suite", lambda: _Suite())
-
-    assert nm._unsupported_identity_claims("a conscious system") == [
-        "aura.identity.consciousness"
-    ]
+    graph = PersistentKnowledgeGraph(str(tmp_path / "knowledge.db"))
+    monkeypatch.setattr(graph, "_approve_memory_write", lambda *_, **__: (True, None))
+    meta = {"provenance": "generated", "category": "core_identity", "claim_status": "validated"}
+    written = graph.add_knowledge_observed("Previous generated wording", "eternal_record", metadata=meta)
+    assert written.committed
+    witnessed = graph.add_knowledge_observed("Observed capability receipt", "measurement", metadata={
+        **meta, "provenance": "observed",
+    })
+    for row in (graph.get_knowledge(written.node_id), graph.search_knowledge("previous")[0],
+                graph.get_recent_nodes(type="eternal_record")[0]):
+        assert row["metadata"]["category"] == "unverified_narrative"
+        assert row["metadata"]["claim_status"] == "unverified"
+        assert row["content"] == "Previous generated wording"
+    assert graph.get_knowledge(witnessed.node_id)["metadata"]["claim_status"] == "validated"
