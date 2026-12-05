@@ -47,7 +47,7 @@ from core.making.design import (
     with_an_icon,
     with_every_ask,
 )
-from core.making.kits import Kit, kit_for, kit_named
+from core.making.kits import Kit, kit_named
 from core.making.many_ways import FORCED, SORTS
 from core.making.many_ways import made as made_with
 from core.making.pieces import bundle, calls, catalogue, near, pieces, used_in, with_needs
@@ -291,6 +291,8 @@ class _Maker:
         #: Each version of it, with its tests, whose tests were held to changes of what they run (tests_made_to_tell).
         self._made_to_tell: set[str] = set()
         self.at_its_end = False
+        #: What her mind heard when it chose which kit this is built on (core/making/which_kit.py), until what came of it is told.
+        self._kit_heard: Any = None
         self.began = time.monotonic()
 
     # ── 1. the design ────────────────────────────────────────────────
@@ -343,11 +345,22 @@ class _Maker:
             if not wrong:
                 break
             self.work.trouble("The design is not whole: " + "; ".join(wrong))
-        # How it is played is read from what was asked, as the design has it; which kit a game played so is built on is the
-        # system's (core/making/kits.py). LIVE 30 November 2026 a fox's run was designed as "a side-scrolling runner", and was
-        # written by hand from scene, bodies and camera, for nothing chose the kit.
-        if best is not None and not best.course and (kit := kit_for(best)) is not None:
-            best = await self._on_a_kit(best, kit)
+        # Which kit it is built on, or none, is asked of her whole mind (core/making/which_kit.py), and her model's design is
+        # heard there and decides nothing. LIVE 30 November 2026 a fox's run was designed as "a side-scrolling runner", and was
+        # written by hand from scene, bodies and camera, for nothing chose the kit. Bryan, 5 December 2026: "F25 on any model
+        # decision". What kind of program it is stays her model's, and only a game or an app is asked about.
+        if best is not None and not best.course and best.kind in {"game", "app"}:
+            from core.making.which_kit import came_of_the_kit, which_kit
+
+            kit, self._kit_heard = await which_kit(self.asked, best)
+            if kit is not None:
+                on_it = await self._on_a_kit(best if kit.of == best.kind else best.model_copy(update={"kind": kit.of}), kit)
+                if on_it.course:
+                    best = on_it
+                elif self.browser is not None:
+                    # It could not be begun on the kit chosen, which is what came of choosing it, and it is made by hand.
+                    came_of_the_kit(self._kit_heard, False)
+                    self._kit_heard = None
         if best is not None:
             # Designed again, its tests are still tried on the day they were written to.
             best.tried_on = best.tried_on or (before.tried_on if before is not None else "")
@@ -2608,9 +2621,16 @@ async def _run(maker: _Maker, first: Callable[[], Awaitable[None]]) -> Made | No
     await maker.painted()
     path = await maker.kept()
     checks = [*maker.trial.generic, *maker.trial.rules]
-    if checks and not maker.trial.failing():
+    finished = bool(checks) and not maker.trial.failing()
+    if finished:
         # Said where it is so, and only then: what was asked is done, and the work stops here.
         work.says(f"Finished: all {len(checks)} of its checks hold.")
+    if finished or maker.at_its_end:
+        from core.making.which_kit import came_of_the_kit
+
+        # What came of the kit it was built on, or of writing it by hand, is told to her mind once the build has ended.
+        came_of_the_kit(maker._kit_heard, finished)
+        maker._kit_heard = None
     return maker.made(path)
 
 

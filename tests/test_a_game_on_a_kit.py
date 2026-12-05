@@ -161,14 +161,20 @@ def test_without_a_course_the_program_is_made_as_before(tmp_path):
     assert _COURSE.player.picture == "hedgehog"
 
 
-@pytest.mark.parametrize(("played", "kit"), [(ONWARD, WORLD), (ABOUT, WORLD), (BETWEEN, WORLD), (CATCHING, WORLD), (FLYING, WORLD), (ON_A_BOARD, BOARD),
-                                         ("something else", None), ("", None)])
-def test_how_a_game_is_played_puts_it_on_its_kit_by_the_system_whatever_pieces_her_model_named(tmp_path, monkeypatch, played, kit):
-    """LIVE 30 November 2026 a fox's run was designed as "a side-scrolling runner" from scene, bodies and camera, and written by hand,
-    for nothing chose the kit. How it is played is a closed choice in its design, and which kit a game played so is built on is
-    the system's."""
+def _designed_with(tmp_path, monkeypatch, read, played, begun=True):
+    """A fox's run designed by a stand-in for her model as played ``played``, with her readers reading what was asked as
+    ``read`` (an option, or None where they cannot be had); the kits it was put on, the maker, and what was designed."""
+    from core.cognition import a_decision_asked_of_her_mind as mind
+    from core.making import which_kit
     from core.making.design import Asked
 
+    monkeypatch.setattr(mind, "_kept", lambda: {})
+    monkeypatch.setattr(mind, "_publish", lambda *_how: None)
+    told = []
+    monkeypatch.setattr(mind, "came_of_it", lambda heard, option, good, **_how: told.append((option, good)))
+    monkeypatch.setattr(which_kit, "came_of_it", mind.came_of_it)
+    monkeypatch.setattr(which_kit, "read_as_wanted",
+                        lambda _asked: None if read is None else {o: 0.9 if o == read else 0.1 / 8 for o in which_kit.OPTIONS})
     design = Design(name="Fox Run", kind="game", about="A fox runs through a forest for acorns.", played=played, pieces=["scene", "bodies"],
                     rules=[Rule(says="the fox jumps over logs"), Rule(says="the fox collects acorns")],
                     pictures=[Picture(name="icon", kind="icon", shows="a fox"), Picture(name="fox", kind="thing", shows="a fox")])
@@ -179,8 +185,8 @@ def test_how_a_game_is_played_puts_it_on_its_kit_by_the_system_whatever_pieces_h
     put = []
 
     async def on_the_kit(self, d, k):
-        put.append(k.name)
-        return d.model_copy(update={"pieces": [k.name], "course": {"length": 1}})
+        put.append((k.name, d.kind))
+        return d.model_copy(update={"pieces": [k.name], "course": {"length": 1}}) if begun else d
 
     async def nothing(self, _about):
         return ""
@@ -188,8 +194,34 @@ def test_how_a_game_is_played_puts_it_on_its_kit_by_the_system_whatever_pieces_h
     monkeypatch.setattr(maker._Maker, "_on_a_kit", on_the_kit)
     monkeypatch.setattr(maker._Maker, "_what_her_sources_say", nothing)
     made = maker._Maker("a fox game", ask=ask, write=None, work=Work("w", "fox"), folder=tmp_path, browser=object())
-    got = asyncio.run(made.designed())
-    assert put == ([kit] if kit else []) and (got.pieces == [kit]) is bool(kit), (played, put, got.pieces)
+    return put, made, asyncio.run(made.designed()), told
+
+
+@pytest.mark.parametrize(("read", "played", "kit"), [(ONWARD, ONWARD, WORLD), (ON_A_BOARD, ONWARD, BOARD), (CATCHING, "something else", WORLD),
+                                                    ("on none of them, written by hand", ONWARD, None), (None, ONWARD, None), (None, "", None)])
+def test_which_kit_it_is_built_on_is_her_minds_and_her_models_design_decides_nothing(tmp_path, monkeypatch, read, played, kit):
+    """LIVE 30 November 2026 a fox's run was designed as "a side-scrolling runner" from scene, bodies and camera, and written by hand,
+    for nothing chose the kit. Then her model's design chose it. Bryan, 5 December 2026: "F25 on any model decision". Which kit,
+    or none, is asked of her whole mind: what her readers read of what was asked decides, and her model's design is heard and
+    decides nothing, whatever kit it names. Where her readers cannot be had, nothing is chosen and it is made by hand."""
+    put, made, got, _told = _designed_with(tmp_path, monkeypatch, read, played)
+    assert [name for name, _kind in put] == ([kit] if kit else []) and (got.pieces == [kit]) is bool(kit), (read, played, put, got.pieces)
+    heard = made._kit_heard
+    model = [a for a in heard.answers if a.faculty == "her model's design"]
+    assert model and not model[0].decides, "her model's design is heard, and has no part in what is chosen"
+
+
+def test_a_kit_chosen_for_an_app_makes_it_one(tmp_path, monkeypatch):
+    """What her mind chose decides what kind of program is built on it: a kit for keeping things makes the program an app,
+    whatever her model designed it as."""
+    put, _made, got, _told = _designed_with(tmp_path, monkeypatch, "keeping things and what is so of each", ONWARD)
+    assert put == [("records", "app")] and got.kind == "app"
+
+
+def test_what_came_of_the_kit_chosen_is_told_to_her_mind(tmp_path, monkeypatch):
+    """A kit that could not begin what was read came to nothing, and that is told at once; the program is made by hand."""
+    put, made, got, told = _designed_with(tmp_path, monkeypatch, ONWARD, ONWARD, begun=False)
+    assert put == [("world", "game")] and not got.course and told == [(ONWARD, False)] and made._kit_heard is None
 
 
 def test_each_kit_takes_a_course_of_its_own_shape():
