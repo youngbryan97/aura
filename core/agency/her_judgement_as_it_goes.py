@@ -69,6 +69,7 @@ class Reading:
     known: dict[str, float]
     #: Whether her last judgement held by this one; None where there was none to hold.
     held: bool | None
+    cumulative_fall: float = 0.0
 
 
 @dataclass
@@ -84,10 +85,43 @@ class HerJudgement:
     #: What she did at the last pause, the judgement she went on with, and how unsteady its look was.
     waiting: tuple[Any, float, float] | None = None
 
+    def as_memory(self) -> dict[str, Any]:
+        """Accumulated observations that govern the next decision in the same undertaking."""
+        from dataclasses import asdict
+
+        record = {"unsteadiness": self.unsteadiness, "falls": self.falls, "last": self.last}
+        if self.waiting is not None:
+            paused, value, unsteady = self.waiting
+            if paused.chosen is not None and not paused.told:
+                record["waiting"] = {"kind": paused.kind, "what": paused.what, "chosen": asdict(paused.chosen),
+                                     "cost_s": paused.cost_s, "took_s": paused.took_s,
+                                     "value": value, "unsteady": unsteady}
+        return record
+
+    @classmethod
+    def from_memory(cls, task: str, instance: str, data: dict[str, Any]) -> HerJudgement:
+        from core.agency.in_the_middle_of_something import Paused
+        from core.agency.what_she_does_next import Chosen
+
+        history = cls(task, instance, unsteadiness=list(data["unsteadiness"]), falls=list(data["falls"]), last=data["last"])
+        if (held := data.get("waiting")) is not None:
+            paused = Paused(task, held["kind"], held["what"], took_s=held["took_s"], cost_s=held["cost_s"],
+                            chosen=Chosen(**held["chosen"]))
+            history.waiting = (paused, held["value"], held["unsteady"])
+        return history
+
     def read(self, value: float, unsteady: float) -> Reading:
         """A judgement she has made, read against the rest of this task's; and kept among them."""
         unsteady = abs(float(unsteady))
         fell = (self.last - value) if self.last is not None else 0.0
+        accumulated = 0.0
+        if fell > 0 and self.falls and self.falls[-1] > 0:
+            start = len(self.falls) - 1
+            while start > 0 and self.falls[start - 1] > 0:
+                start -= 1
+            run = fell + sum(self.falls[start:])
+            if run > max(unsteady, max(self.falls[:start], default=0.0), max(self.falls[start:])):
+                accumulated = run
         held = None
         if self.waiting is not None:
             _paused, judged, unsteady_then = self.waiting
@@ -96,7 +130,9 @@ class HerJudgement:
         reading = Reading(value, unsteady, fell, stands_out(unsteady, self.unsteadiness),
                           self.last is not None and stands_out(fell, self.falls),
                           {"unsteady": rank(unsteady, self.unsteadiness),
-                           "fallen": rank(fell, self.falls) if self.last is not None else 0.5}, held)
+                           "fallen": rank(fell, self.falls) if self.last is not None else 0.5,
+                           "cumulative decline": rank(accumulated, self.falls) if accumulated else 0.0}, held,
+                          cumulative_fall=accumulated)
         self.unsteadiness.append(unsteady)
         if self.last is not None:
             self.falls.append(fell)
@@ -112,14 +148,17 @@ class HerJudgement:
         """What stands out in ``reading``, as a concern of hers; None where nothing does."""
         from core.cognition.invoking_herself import Concern
 
-        if not (reading.hard or reading.surprise):
+        if not (reading.hard or reading.surprise or reading.cumulative_fall):
             return None
         what = ((f"Her judgement fell by {reading.fell:.0f} since the last, far more than it has in this; "
                  if reading.surprise else "")
                 + (f"her look at what she is to decide is unsteady: its answer moved by {reading.unsteady:.0f} as "
                    f"she looked further, far more than her looks in this have."
                    if reading.hard else f"her look says {reading.value:.0f}."))
-        return Concern(what=what, kind="a surprise" if reading.surprise else "a hard decision", task=self.task, instance=self.instance,
+        if reading.cumulative_fall:
+            what = f"Her judgement has fallen by {reading.cumulative_fall:.0f} across successive decisions. {what}"
+        kind = "a surprise" if reading.surprise else ("a cumulative decline" if reading.cumulative_fall else "a hard decision")
+        return Concern(what=what, kind=kind, task=self.task, instance=self.instance,
                        situation={**dict(situation or {}), "judged": reading.value}, has_s=has_s)
 
     async def at_a_judgement(self, value: float, unsteady: float, *, has_s: float, of_s: float, situation: str,

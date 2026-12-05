@@ -757,6 +757,7 @@ class BoardSession:
     confirmed_move: Move | None = None
     pending: tuple[Move, int] | None = None
     checkpoint: Callable[[], Awaitable[None]] | None = None
+    undertaking: dict[str, Any] = field(default_factory=dict)
 
     @property
     def in_progress(self) -> bool:
@@ -842,8 +843,10 @@ async def play_pieces_by_kind(seat: Seat, look: Look, click: Click, *, seconds: 
     from core.agency.in_the_middle_of_something import ended as it_ended
     from core.agency.where_her_results_vary import POINTS
 
-    points = POINTS.get(_as_an_ending(str(came.get("ended") or "")))
-    await it_ended(PLAYING, None if points is None else 2.0 * points - 1.0, str(came.get("ended") or ""), instance=this)
+    ending = str(came.get("ended") or "")
+    points = POINTS.get(ending)
+    if points is not None or session is None or not session.in_progress:
+        await it_ended(PLAYING, None if points is None else 2.0 * points - 1.0, ending, instance=this)
     came["rehearsal"] = rehearsing.rehearsal
     # Where no rehearsal of the game has begun, as in a first game of a world before her model has one, there is
     # nothing to keep where she was shown wrong beside.
@@ -1040,6 +1043,11 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
         if game.believed.turn == FIRST and before_input is not None and (
                 before_input.shape != still[0].shape or _marked(seat, before_input, still[0], None)):
             return {"ended": "resume unavailable", "moves": 0, "theirs": 0}
+        if session.undertaking:
+            from core.agency.in_the_middle_of_something import return_to_the_undertaking
+
+            return_to_the_undertaking(PLAYING, game.instance, session.undertaking)
+            session.undertaking = {}
         if read_end is not None:
             ended, observed = await read_end("", game.first_is_hers)
             if ended:
@@ -1453,8 +1461,9 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 # Her turn, with time to spare, is a pause in what she is doing: what she does there is hers
                 # (core/agency/in_the_middle_of_something.py).
                 if not on_her_clock:
-                    spare = _time_to_spare(began + seconds - monotonic_time(), share,
-                                           rehearsing.moves_left(game.made), thinks)
+                    spare = min(_time_to_spare(began + seconds - monotonic_time(), share,
+                                               rehearsing.moves_left(game.made), thinks),
+                                 max(0.0, search_deadline - monotonic_time() - game.finish_s))
 
                     def looking_longer(for_s: float) -> Found:
                         return search(family, game.believed, seconds=for_s, weights=weights, earlier=game.earlier,
@@ -2518,6 +2527,10 @@ async def _at_her_turn(game: _Game, found: Any, spare_s: float, of_s: float,
 
     if game.judgement is None:
         game.judgement = HerJudgement(PLAYING, instance=game.instance)
+    elif not isinstance(game.judgement, HerJudgement):
+        previous = game.judgement
+        game.judgement = HerJudgement(PLAYING, game.instance, previous.unsteadiness, previous.falls, previous.last,
+                                     previous.waiting)
     score, unsteady = float(getattr(found, "score", 0) or 0), float(getattr(found, "unsteady", 0) or 0)
     deciding = getattr(found, "move", None) is not None and not getattr(found, "mate", False)
 

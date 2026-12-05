@@ -129,6 +129,19 @@ def test_her_judgement_held_is_measured_against_how_much_it_usually_moves() -> N
     assert judgement.read(-13.0, 1.0).held is False
 
 
+def test_successive_small_declines_still_matter_after_a_restart() -> None:
+    judgement = HerJudgement("an undertaking", "same one")
+    judgement.read(20, 2)
+    assert judgement.read(18, 2).cumulative_fall == 0
+    resumed = HerJudgement.from_memory(judgement.task, judgement.instance, judgement.as_memory())
+
+    reading = resumed.read(16, 2)
+    assert not reading.surprise
+    assert reading.cumulative_fall == 4
+    assert resumed.concern(reading, has_s=1).instance == "same one"
+    assert resumed.read(19, 2).cumulative_fall == 0
+
+
 def test_where_her_judgement_fell_furthest_is_read_from_her_judgements_alone() -> None:
     from core.agency.her_judgement_as_it_goes import where_it_fell_furthest
 

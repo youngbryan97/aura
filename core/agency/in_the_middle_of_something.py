@@ -122,16 +122,16 @@ class Paused:
         return self.kind.startswith(MEANWHILE)
 
 
-_CHOOSER: WhatSheDoesNext | None = None
+_CHOOSER: WhatSheDoesNext | None = globals().get("_CHOOSER")
 _LOCK = checked_lock("agency.in_the_middle_of_something")
 #: Plans she made, by which task, to be judged by what it came to: the choice, what it took, and whether one was made.
 #: This, and how many pauses it has come to, are of one task and not of its sort: each is the sort and which of it.
-_UNTIL_THE_END: dict[tuple[str, str], list[tuple[Chosen, float, bool]]] = {}
+_UNTIL_THE_END: dict[tuple[str, str], list[tuple[Chosen, float, bool]]] = globals().get("_UNTIL_THE_END", {})
 #: What she put down, to be judged by what she did next.
-_PUT_DOWN_FOR: list[tuple[Chosen, float]] = []
+_PUT_DOWN_FOR: list[tuple[Chosen, float]] = globals().get("_PUT_DOWN_FOR", [])
 #: How many pauses each task has come to, and at which she last made her plan of it.
-_PAUSES: dict[tuple[str, str], int] = {}
-_PLANNED_AT: dict[tuple[str, str], int] = {}
+_PAUSES: dict[tuple[str, str], int] = globals().get("_PAUSES", {})
+_PLANNED_AT: dict[tuple[str, str], int] = globals().get("_PLANNED_AT", {})
 
 
 def get_chooser() -> WhatSheDoesNext:
@@ -144,6 +144,34 @@ def get_chooser() -> WhatSheDoesNext:
 
             _CHOOSER = WhatSheDoesNext(Path(state_root()) / "data" / "agency" / "in_the_middle_of_something.json")
         return _CHOOSER
+
+
+def keep_the_undertaking(task: str, instance: str) -> dict[str, Any]:
+    """State carried by any undertaking with a durable checkpoint."""
+    from core.cognition.how_she_goes_about_it import plan_of
+
+    key = (task, instance)
+    plan = plan_of(*key)
+    return {"pauses": _PAUSES.get(key, 0), "planned_at": _PLANNED_AT.get(key, -1),
+            "plan": dataclasses.asdict(plan) if plan is not None else None,
+            "awaiting_outcome": [[dataclasses.asdict(chosen), cost, made]
+                                  for chosen, cost, made in _UNTIL_THE_END.get(key, ())]}
+
+
+def return_to_the_undertaking(task: str, instance: str, data: dict[str, Any]) -> None:
+    """Attach durable decisions to their original task before its executive runs again."""
+    from core.cognition.how_she_goes_about_it import Plan, return_to_plan
+
+    if not instance or not data:
+        return
+    key = (task, instance)
+    plan = data.get("plan")
+    awaiting = [(Chosen(**chosen), float(cost), bool(made)) for chosen, cost, made in data["awaiting_outcome"]]
+    if plan is not None:
+        return_to_plan(*key, Plan(**plan))
+    _PAUSES.setdefault(key, int(data["pauses"]))
+    _PLANNED_AT.setdefault(key, int(data["planned_at"]))
+    _UNTIL_THE_END.setdefault(key, awaiting)
 
 
 async def _nothing() -> CameOf:

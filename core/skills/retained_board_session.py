@@ -9,9 +9,11 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from core.agency.her_judgement_as_it_goes import HerJudgement
 from core.agency.how_the_pieces_move import HowThePiecesMove
+from core.agency.in_the_middle_of_something import keep_the_undertaking
 from core.agency.pieces_by_their_kind import Move, Position
-from core.agency.playing_pieces_by_kind import BoardSession, Seat, _Game
+from core.agency.playing_pieces_by_kind import PLAYING, BoardSession, Seat, _Game
 from core.agency.searching_by_kind import _position_data
 from core.agency.thinking_on_their_time import WhatTheyAnsweredWhere
 from core.agency.what_she_did import WhatSheDid
@@ -87,6 +89,8 @@ def _record(playing: WindowGame) -> dict[str, Any]:
         "pending": [asdict(pending[0]), pending[1]] if pending is not None else None,
         "confirmed_move": asdict(session.confirmed_move) if session.confirmed_move is not None else None,
         "judged": game.judged,
+        "judgement": HerJudgement.as_memory(game.judgement) if game.judgement is not None else None,
+        "undertaking": getattr(session, "undertaking", {}) or keep_the_undertaking(PLAYING, game.instance),
         "held": game.held.as_memory(),
         "went_wrong": game.went_wrong.as_memory(),
         "they_answered": json.loads(game.they_answered.as_bytes()),
@@ -124,10 +128,12 @@ def _restore(data: dict[str, Any], owner: tuple[int, int]) -> WindowGame | None:
         their_last=data["their_last"],
     )
     pending = data["pending"]
+    if data.get("judgement") is not None:
+        game.judgement = HerJudgement.from_memory(PLAYING, game.instance, data["judgement"])
     confirmed = _move(data["confirmed_move"])
     if confirmed is not None:
         game.follow(confirmed)
-    session = BoardSession(game=game)
+    session = BoardSession(game=game, undertaking=data.get("undertaking") or {})
     if pending is not None:
         move, act = _move(pending[0]), pending[1]
         if move is None or not 0 <= act < len(game.did.acts) or confirmed is not None:

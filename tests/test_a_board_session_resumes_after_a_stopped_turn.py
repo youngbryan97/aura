@@ -9,7 +9,10 @@ from types import SimpleNamespace
 import pytest
 
 from core.agency import playing_pieces_by_kind as playing
+from core.agency.her_judgement_as_it_goes import HerJudgement
+from core.agency.in_the_middle_of_something import return_to_the_undertaking
 from core.agency.pieces_by_their_kind import SECOND, moves
+from core.cognition import how_she_goes_about_it
 from core.resilience.cognitive_governor import CognitiveGovernor
 from core.skills import retained_board_session as checkpoints
 from core.skills import screen_pursuit as pursuit
@@ -166,16 +169,27 @@ async def test_an_interrupted_dispatch_can_advance_the_board_without_inventing_c
     })
     rules = _learned_by_playing(observed_family, plies=180, seed=1)
     game = playing._Game(rules, observed_family.the_start(), instance="same-game")
+    game.judgement = HerJudgement(playing.PLAYING, game.instance)
+    game.judgement.read(12, 3)
+    game.judgement.read(8, 2)
     move = moves(app.family, app.position)[0]
     act = game.did.proposed("the first move")
     game.did.attempted(act)
     if acknowledged:
         game.did.dispatched(act)
-    window_game = checkpoints.WindowGame((1, 2), seat, playing.BoardSession(game=game, pending=(move, act)))
+    undertaking = {"pauses": 2, "planned_at": 1, "awaiting_outcome": [],
+                   "plan": {"task": playing.PLAYING, "after": "protect the options that are still open"}}
+    window_game = checkpoints.WindowGame((1, 2), seat, playing.BoardSession(game=game, pending=(move, act),
+                                                                            undertaking=undertaking))
     monkeypatch.setattr(checkpoints, "state_root", lambda: tmp_path)
     await checkpoints.save("fixture board", window_game.owner, 1000.0, window_game)
     assert checkpoints.load("fixture board", window_game.owner, 1001.0) is None
     held = checkpoints.load("fixture board", window_game.owner, 1000.0)
+    assert held.session.game.judgement.read(5, 1).fell == 3
+    assert held.session.undertaking == undertaking
+    return_to_the_undertaking(playing.PLAYING, game.instance, held.session.undertaking)
+    assert how_she_goes_about_it.plan_of(playing.PLAYING, game.instance).after == undertaking["plan"]["after"]
+    how_she_goes_about_it.over(playing.PLAYING, game.instance)
 
     app.make(move)
     app.make(moves(app.family, app.position)[0])

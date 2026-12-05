@@ -56,12 +56,18 @@ class Plan:
 
 #: Her plans, each by what it is a plan of: the sort of thing, and which one of its sort. By the sort alone, a plan of
 #: one project was the plan of any other, until 29 November 2026.
-_PLANS: dict[tuple[str, str], Plan] = {}
+_PLANS: dict[tuple[str, str], Plan] = globals().get("_PLANS", {})
 
 
 def plan_of(task: str, instance: str = "") -> Plan | None:
     """Her plan of this one ``task`` as it stands, where she has made one."""
     return _PLANS.get((task, instance))
+
+
+def return_to_plan(task: str, instance: str, plan: Plan) -> None:
+    """Restore a plan at its existing undertaking without replaying its public announcement."""
+    if instance and plan.task == task:
+        _PLANS.setdefault((task, instance), plan)
 
 
 def helped_before(task: str, names: Sequence[str]) -> list[str]:

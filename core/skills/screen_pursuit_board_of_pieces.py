@@ -134,7 +134,8 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         previous = retained.session
         retained.session = BoardSession(game=previous.game, rehearsal=previous.rehearsal,
                                         before_input=previous.before_input, confirmed_move=previous.confirmed_move,
-                                        pending=getattr(previous, "pending", None))
+                                        pending=getattr(previous, "pending", None),
+                                        undertaking=getattr(previous, "undertaking", {}))
     if resume and (retained is None or retained.owner != owner
                    or not (retained.session.in_progress or retained.session.pending is not None)):
         return None
