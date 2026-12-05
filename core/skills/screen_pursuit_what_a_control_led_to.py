@@ -103,17 +103,16 @@ def transitions_known_here(application: str, present: Iterable[str]) -> dict[str
     return found
 
 
-def reached_a_known_destination(application: str, present: Iterable[str]) -> bool:
+def reached_a_known_destination(application: str, present: Iterable[str], via: str) -> bool:
     """A prior transition removed its control and repeatedly brought the labels visible now."""
     here = {_plain(label) for label in present}
-    for label, held in _record(application).items():
-        support = int((held.get("went") or {}).get(label, 0))
-        if label in here or support < 2 or 2 * support < int(held.get("pressed", 0)):
-            continue
-        arrived = {words for words, n in (held.get("appeared") or {}).items() if len(words) > 2 and 2 * int(n) >= support}
-        if len(here & arrived) >= 3 and len(here & arrived) * 2 >= len(arrived):
-            return True
-    return False
+    held = _record(application).get(via) or {}
+    support = int((held.get("went") or {}).get(via, 0))
+    if via in here or support < 2 or 2 * support < int(held.get("pressed", 0)):
+        return False
+    arrived = {words for words, n in (held.get("appeared") or {}).items() if len(words) > 2 and 2 * int(n) >= support}
+    matches = len(here & arrived)
+    return matches >= 3 and matches * 2 >= len(arrived)
 
 
 def labels_to_weigh(application: str, present: Iterable[str]) -> list[str]:

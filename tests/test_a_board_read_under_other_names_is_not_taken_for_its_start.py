@@ -59,7 +59,9 @@ def test_refreshing_an_opening_checks_another_grid_without_replacing_retained_ki
     monkeypatch.setattr(play, "squares_of_one_ground", lambda _: bad)
     monkeypatch.setattr(play, "_ruled_by_its_period", lambda _: good)
 
-    def read(_, current, *, lattice):
+    def read(_, current=None, *, lattice):
+        if current is None:
+            return None
         assert current.cut_before == retained.cut and current.before == retained.kinds
         return SimpleNamespace(start=_start("12345321", "6") if lattice is bad else KEPT.start, lattice=lattice)
 

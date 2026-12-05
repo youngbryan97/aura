@@ -599,6 +599,20 @@ class Looks:
             return None
         return self._kind_of(_look(silhouette, square), among)
 
+    def resemblance_when_named(self, kept: Looks, by_kind: dict[int, int]) -> float:
+        """Mean visual disagreement for a proposed mapping from current to retained kinds."""
+        return float(np.mean([_apart(self.kinds[new], kept.kinds[old]) for new, old in by_kind.items()]))
+
+    def named_for_the_opening(self, kept: Looks, by_kind: dict[int, int]) -> Looks:
+        """Bind refreshed drawings to the IDs used by the retained world model."""
+        from dataclasses import replace
+
+        kinds = list(kept.kinds)
+        for current, previous in by_kind.items():
+            kinds[previous] = self.kinds[current]
+        return replace(self, kinds=kinds, side_of_kind={by_kind[k]: side for k, side in self.side_of_kind.items()
+                                                       if k in by_kind})
+
     def _kind_of(self, look: np.ndarray, among: set[int] | None = None) -> int:
         """The kind a look is, a new one where it is like none kept; a kind's look is kept as the first seen of it."""
         choices = [i for i in range(len(self.kinds)) if among is None or i in among]

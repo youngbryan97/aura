@@ -291,6 +291,7 @@ async def _pressed(region: dict[str, Any], before: list[dict[str, Any]], target_
     _what_it_led_to(target_app, before, region, after)
     if after and after.get("ok") is not False and _the_words_differ(before, _regions(after)):
         keep.setdefault("ways_on_answered", []).append(region["text"])
+        keep["last_control_transition"] = region["text"]
         _tell(f"I pressed \"{region['text']}\": it's the next step here toward what you asked.")
         return True
     return False
@@ -407,11 +408,13 @@ async def took_a_way_on(target_app: str, goal: str, keep: dict[str, Any], *, not
     from .screen_pursuit_what_a_control_led_to import reached_a_known_destination, transitions_known_here
 
     labels = [region["text"] for region in _regions(reading)]
-    if keep.get("board_kinds_unresolved") and await asyncio.to_thread(reached_a_known_destination, target_app, labels):
+    transitions = await asyncio.to_thread(transitions_known_here, target_app, labels)
+    via = keep.get("last_control_transition")
+    if (keep.get("board_kinds_unresolved") and not transitions and via
+            and await asyncio.to_thread(reached_a_known_destination, target_app, labels, via)):
         logger.info("%r shows a known destination while the board is being read again", target_app)
         keep["surface_is_controls"] = False
         return False
-    transitions = await asyncio.to_thread(transitions_known_here, target_app, labels)
     if from_a_window and transitions:
         keep["surface_is_controls"] = True
 
@@ -609,6 +612,7 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
             return False
         if _the_words_differ(regions, _regions(after)):
             keep.setdefault("ways_on_answered", []).append(control_label)
+            keep["last_control_transition"] = region["text"]
             if heard is not None:
                 keep.setdefault("ways_on_heard", []).append((heard, texts[chosen]))
             _tell(f"I pressed \"{region['text']}\": it's the nearest thing here to what you asked.")

@@ -245,6 +245,7 @@ def a_board_of_two_sides_at_its_start(picture: Any, looks: Looks | None = None, 
 def a_start_known_again(picture: Any, looks: Looks, learned: HowThePiecesMove) -> Seat | None:
     """Refresh the visual templates on a grid whose complete opening position matches the retained kinds."""
     from core.agency.how_the_pieces_move import turned_round_from
+    from core.cognition.the_same_start_under_other_names import the_same_start
 
     opening = learned.start
     turned = turned_round_from(opening, learned.rows, learned.columns)
@@ -256,6 +257,29 @@ def a_start_known_again(picture: Any, looks: Looks, learned: HowThePiecesMove) -
         seat = a_board_of_two_sides_at_its_start(picture, current, lattice=grid)
         if seat is not None and (seat.start == opening or seat.start == turned):
             return seat
+        fresh = a_board_of_two_sides_at_its_start(picture, lattice=grid)
+        if fresh is None or any(kind is None for _, kind in fresh.start.values()):
+            continue
+        options = []
+        for expected in (opening, turned):
+            names = the_same_start(fresh.start, expected)
+            if not names or not all(k is not None and str(k).isdecimal() for k in (*names, *names.values())):
+                continue
+            mapping = {int(new): int(old) for new, old in names.items()}
+            if not all(new < len(fresh.looks.kinds) and old < len(looks.kinds) for new, old in mapping.items()):
+                continue
+            options.append((fresh.looks.resemblance_when_named(looks, mapping), mapping, expected))
+        options.sort(key=lambda option: option[0])
+        if not options or (len(options) > 1 and options[0][1] != options[1][1]
+                           and options[1][0] - options[0][0] <= max(fresh.looks.cut, looks.cut) / 4):
+            continue
+        distance, mapping, expected = options[0]
+        if distance > max(fresh.looks.cut, looks.cut):
+            continue
+        rebound = fresh.looks.named_for_the_opening(looks, mapping)
+        checked = a_board_of_two_sides_at_its_start(picture, rebound, lattice=grid)
+        if checked is not None and checked.start == expected:
+            return checked
     return None
 
 

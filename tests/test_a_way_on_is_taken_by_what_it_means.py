@@ -182,6 +182,7 @@ def test_a_mixed_surface_uses_what_previously_worked_before_reopening_it(monkeyp
     noted(app, before, "New recording", before)
     for _ in range(3):
         noted(app, before, "Send", after)
+        noted(app, ["Home", "Open editor", "My recordings"], "Open editor", before)
     assert not transitions_known_here(app, ["Send", "Help", "Exit"])
     assert set(transitions_known_here(app, before)) == {"Send"}
 
@@ -209,7 +210,8 @@ def test_a_mixed_surface_uses_what_previously_worked_before_reopening_it(monkeyp
     monkeypatch.setattr(way_on, "_touch_control", touch)
     monkeypatch.setattr("core.language.what_she_is_asked_to_do.the_parts_that_ask_her", lambda said: [said])
     monkeypatch.setattr("core.language.learned_matcher.embed_sentences", meaning)
-    keep = {"board_would_not_take": True, "ways_on_taken": ["New recording"]}
+    keep = {"board_would_not_take": True, "board_kinds_unresolved": True, "ways_on_taken": ["New recording"],
+            "last_control_transition": "Open editor"}
     assert asyncio.run(way_on.took_a_way_on(app, goal, keep, nothing_answered=True, seen=current))
     assert pressed == ["Send"]
     assert keep["surface_is_controls"]
