@@ -30,7 +30,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -164,23 +164,31 @@ def _engine() -> Any:
     return ServiceContainer.get("capability_engine", default=None)
 
 
+def discoverable_skills(*, explicit: Iterable[str] = ()) -> Mapping[str, Any]:
+    """Read the capability engine's discovery view; support providers with a plain skill registry."""
+    engine = _engine()
+    discover = getattr(engine, "discoverable_skills", None)
+    if discover is not None:
+        return discover(explicit=explicit)
+    skills = getattr(engine, "skills", None)
+    return skills if isinstance(skills, Mapping) else {}
+
+
 def her_ways(concern: Concern, offered: tuple[AWay, ...] = ()) -> list[AWay]:
     """Every way she has of addressing ``concern``: those what she is doing offers for it, bound to what it holds now;
     those her cognition registered that belong to what she is doing; and every skill her capability engine holds and
-    has enabled."""
+    has enabled in the discovery view."""
     from core.cognition import her_ways_of_thinking  # noqa: F401 - read, it registers them
 
     ways = [*offered, *[w for w in _WAYS.values() if (w.in_tasks is None or concern.task in w.in_tasks)
                         and w.name not in {o.name for o in offered}]]
-    engine = _engine()
-    skills = getattr(engine, "skills", None) if engine is not None else None
-    if isinstance(skills, Mapping):
-        for name, meta in skills.items():
-            description = str(getattr(meta, "description", "") or "").strip()
-            if (getattr(meta, "enabled", True) and description and name not in {w.name for w in ways}
-                    and _can_stay_within(meta, _most_there_is(concern))):
-                ways.append(AWay(str(name), description, _a_skill(str(name)),
-                                 available=lambda query, name=str(name), meta=meta: _bound_skill(name, meta, query) is not None))
+    known = {way.name for way in ways}
+    for name, meta in discoverable_skills(explicit=concern.skill_arguments).items():
+        description = str(getattr(meta, "description", "") or "").strip()
+        if (getattr(meta, "enabled", True) and description and name not in known
+                and _can_stay_within(meta, _most_there_is(concern))):
+            ways.append(AWay(str(name), description, _a_skill(str(name)),
+                             available=lambda query, name=str(name), meta=meta: _bound_skill(name, meta, query) is not None))
     return ways
 
 

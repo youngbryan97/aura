@@ -144,12 +144,12 @@ def _usable(meta: Any) -> tuple[bool | None, tuple[str, ...]]:
 
 
 def _skills(did: Mapping[str, Any], took: Mapping[str, Any]) -> list[Can]:
-    from core.cognition.invoking_herself import _engine, form_of
+    from core.cognition.invoking_herself import discoverable_skills, form_of
     from core.skills.catalog_policy import effect_scope_of
     from core.skills.what_each_gives import what_each_has_given
 
     found, gave = [], _read("what each skill has given", what_each_has_given, {}, [])
-    for name, meta in dict(getattr(_engine(), "skills", None) or {}).items():
+    for name, meta in discoverable_skills().items():
         unread: list[str] = []
         given = _read("what it takes", lambda meta=meta: _schema_of(form_of(meta)), None, unread)
         gives = _read("what it gives", lambda meta=meta: _in(_schema_of(getattr(meta, "output_model", None)) or meta.result_schema_def), None, unread)

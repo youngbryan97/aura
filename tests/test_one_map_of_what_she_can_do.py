@@ -261,7 +261,9 @@ def test_every_skill_she_has_can_be_read(monkeypatch):
     engine.reload_skills()
     monkeypatch.setattr(invoking, "_engine", lambda: engine)
     found = [one for one in what_she_can_do().values() if one.sort == SKILL]
-    assert len(found) == len(engine.skills) > 50
+    catalogued = {item["name"] for item in engine.iter_tool_catalog() if item["name"] in engine.skills}
+    assert {one.name for one in found} == catalogued
+    assert len(found) > 50
     assert not {one.name: one.unread for one in found if one.unread}
     assert all(one.what_for and one.usable is not None and (one.usable or one.why_not) for one in found)
     assert f"{SKILL}:notify_user" not in feeds({one.key: one for one in found}).get(f"{SKILL}:local_reference_search", ())

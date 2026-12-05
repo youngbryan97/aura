@@ -29,6 +29,7 @@ import logging
 class _Meta:
     def __init__(self, enabled=True):
         self.enabled = enabled
+        self.description = "Look up information in external sources."
 
 
 class _Engine:
@@ -40,7 +41,8 @@ class _Engine:
         self.skills = {name: _Meta() for name in names}
         self.active_skills = set(names)
         self.quarantined_skills = {}
-        self._suppressed_aliases = CapabilityEngine._suppressed_aliases.__get__(self)
+        self._suppressed_aliases = CapabilityEngine._suppressed_aliases
+        self.discoverable_skills = CapabilityEngine.discoverable_skills.__get__(self)
         self.iter_tool_catalog = CapabilityEngine.iter_tool_catalog.__get__(self)
 
     def _catalog_item_for_skill(self, name, meta):
@@ -197,3 +199,22 @@ def test_the_search_aliases_are_still_subclasses():
 
     assert issubclass(WebSearchSkill, EnhancedWebSearchSkill)
     assert issubclass(FreeSearchSkill, EnhancedWebSearchSkill)
+
+
+def test_cognition_discovers_one_skill_and_preserves_caller_bound_alias(monkeypatch):
+    from core.cognition import invoking_herself as invoking
+
+    engine = _Engine(["web_search", "search_web", "free_search", "local_reference_search"])
+    monkeypatch.setattr(invoking, "_engine", lambda: engine)
+    concern = invoking.Concern("Look up a subject", "inquiry", "test")
+    names = {way.name for way in invoking.her_ways(concern)}
+    assert names.intersection(engine.skills) == {"web_search", "local_reference_search"}
+
+    explicit = invoking.Concern(concern.what, concern.kind, concern.task, skill_arguments={"free_search": {"query": "subject"}})
+    names = {way.name for way in invoking.her_ways(explicit)}
+    assert names.intersection(engine.skills) == {"free_search", "local_reference_search"}
+    assert set(engine.skills) == {"web_search", "search_web", "free_search", "local_reference_search"}
+
+    engine.skills["free_search"].enabled = False
+    names = {way.name for way in invoking.her_ways(explicit)}
+    assert names.intersection(engine.skills) == {"web_search", "local_reference_search"}

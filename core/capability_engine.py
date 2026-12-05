@@ -3923,26 +3923,29 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
             "validation_state": "quarantined",
         }
 
-    def _suppressed_aliases(self) -> set[str]:
-        """Alias names to hide because their canonical skill is registered.
+    @staticmethod
+    def _suppressed_aliases(skills: Mapping[str, SkillMetadata]) -> set[str]:
+        """Advertise a registered capability once, retaining callable compatibility aliases."""
+        return {alias for alias, canonical in _SKILL_ALIASES.items() if canonical in skills and alias in skills}
 
-        Computed per call rather than stored: whether an alias may be hidden
-        depends on the canonical skill being present RIGHT NOW, and a registry
-        that lost the canonical must fall back to showing the alias rather
-        than losing the capability entirely.
-        """
-        return {
-            alias
-            for alias, canonical in _SKILL_ALIASES.items()
-            if alias != canonical and canonical in self.skills and alias in self.skills
-        }
+    def discoverable_skills(self, *, explicit: Iterable[str] = ()) -> dict[str, SkillMetadata]:
+        """The discovery view of one registry generation, with exact caller-bound contracts retained."""
+        skills = dict(self.skills)
+        aliases = self._suppressed_aliases(skills)
+        bound = set(explicit)
+        # A caller supplying a registered alias's arguments is using that alias's own input contract.
+        # Keep its canonical sibling if the caller also bound that contract explicitly.
+        replaced = {_SKILL_ALIASES[alias] for alias in aliases & bound if skills[alias].enabled}
+        hidden = (aliases | replaced) - bound
+        return {name: meta for name, meta in skills.items() if name not in hidden}
 
     def iter_tool_catalog(self, *, include_inactive: bool = True) -> Iterable[dict[str, Any]]:
         """Stream catalog items without materializing the full registry."""
         yielded: set[str] = set()
-        aliases = self._suppressed_aliases()
+        skills = dict(self.skills)
+        aliases = self._suppressed_aliases(skills)
         for skill_name in sorted(self.active_skills):
-            meta = self.skills.get(skill_name)
+            meta = skills.get(skill_name)
             if meta is None:
                 continue
             if not meta.enabled and not include_inactive:
@@ -3952,7 +3955,7 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
             yielded.add(skill_name)
             yield self._catalog_item_for_skill(skill_name, meta)
 
-        for skill_name, meta in self.skills.items():
+        for skill_name, meta in skills.items():
             if skill_name in yielded or skill_name in aliases:
                 continue
             if not meta.enabled and not include_inactive:
