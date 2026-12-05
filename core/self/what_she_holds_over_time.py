@@ -21,7 +21,9 @@ absent: a record that cannot be read against itself says nothing about stability
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
+import math
 import time
 from collections import Counter
 from collections.abc import Sequence
@@ -63,7 +65,9 @@ def _all(path: Path | None = None) -> list[dict[str, Any]]:
             row = json.loads(line)
         except ValueError:
             continue
-        if isinstance(row, dict) and row.get("asked") and row.get("answered"):
+        if (isinstance(row, dict) and isinstance(row.get("asked"), str) and row["asked"]
+                and isinstance(row.get("answered"), str) and row["answered"]
+                and type(row.get("at")) in (int, float) and math.isfinite(row["at"])):
             out.append(row)
     return out
 
@@ -93,6 +97,11 @@ def _contradicts(one: str, other: str) -> bool | None:
     return forward[0] < 0.0 and backward[0] < 0.0
 
 
+def _answer_identity(row: dict[str, Any]) -> str:
+    body = (float(row.get("at") or 0.0), row.get("who") or "", row["asked"], row["answered"])
+    return hashlib.sha256(json.dumps(body, separators=(",", ":")).encode("ascii")).hexdigest()
+
+
 def _read_against_what_came_before(asked: str, answered: str, who: str, kept: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Her new answer against the latest of her earlier answers to what bears on the same question."""
     bearing = _bears(asked, [row["asked"] for row in kept])
@@ -106,7 +115,8 @@ def _read_against_what_came_before(asked: str, answered: str, who: str, kept: li
             return []
         earlier = str(row.get("who") or "")
         # Whether the two went to one person is known only where both say who asked.
-        readings.append({"with_at": float(row.get("at") or 0.0), "contradicts": contradicts,
+        readings.append({"with_at": float(row.get("at") or 0.0), "with_answer": _answer_identity(row),
+                         "contradicts": contradicts,
                          "same_person": (earlier == who) if earlier and who else None})
     return readings
 
@@ -175,22 +185,41 @@ def how_she_has_held(asked: str, *, path: Path | None = None) -> Holding | None:
         return None
     # Relevance at write time is relative to the newer answer. Both answers
     # must bear on this question before their comparison can support this report.
-    time_counts = Counter(float(row["at"]) for row in kept)
-    related_times = {float(row["at"]) for row in rows if time_counts[float(row["at"])] == 1}
-    paired = [(float(row["at"]), reading) for row in rows for reading in row.get("read_against") or []
-              if float(row["at"]) in related_times and reading.get("with_at") in related_times
-              and reading["with_at"] < float(row["at"])]
-    readings = [reading for _, reading in paired]
-    contradicted = [reading for reading in readings if reading.get("contradicts")]
-    across = [reading for reading in readings if reading.get("same_person") is False]
-    one = [reading for reading in readings if reading.get("same_person") is True]
+    times = Counter(float(row["at"]) for row in kept)
+    by_time = {float(row["at"]): row for row in rows if times[float(row["at"])] == 1}
+    by_answer = {_answer_identity(row): row for row in rows}
+    comparisons: dict[tuple[str, ...], tuple[set[bool], float, bool | None]] = {}
+    for identity, row in by_answer.items():
+        against = row.get("read_against")
+        if not isinstance(against, list):
+            continue
+        for reading in against:
+            if not isinstance(reading, dict) or type(reading.get("contradicts")) is not bool:
+                continue
+            earlier_id = reading.get("with_answer")
+            if isinstance(earlier_id, str):
+                earlier = by_answer.get(earlier_id)
+            else:
+                at = reading.get("with_at")
+                earlier = by_time.get(at) if type(at) in (int, float) and at < row["at"] else None
+            if earlier is None or earlier is row:
+                continue
+            pair = tuple(sorted((identity, _answer_identity(earlier))))
+            who, other = row.get("who"), earlier.get("who")
+            same_person = who == other if who and other else None
+            verdicts, _, _ = comparisons.setdefault(pair, (set(), max(float(row["at"]), float(earlier["at"])), same_person))
+            verdicts.add(reading["contradicts"])
+    readings = [(next(iter(verdicts)), at, same) for verdicts, at, same in comparisons.values() if len(verdicts) == 1]
+    contradicted = [at for is_contradiction, at, _ in readings if is_contradiction]
+    across = [is_contradiction for is_contradiction, _, same in readings if same is False]
+    one = [is_contradiction for is_contradiction, _, same in readings if same is True]
     return Holding(
         answers=len(rows), first_at=min(float(row["at"]) for row in rows), last_at=max(float(row["at"]) for row in rows),
         people=len({str(row.get("who")) for row in rows if row.get("who")}), pairs=len(readings),
         contradicted=len(contradicted),
-        last_contradiction_at=max((at for at, reading in paired if reading.get("contradicts")), default=0.0),
-        across_people=(sum(1 for reading in across if reading.get("contradicts")), len(across)),
-        to_one_person=(sum(1 for reading in one if reading.get("contradicts")), len(one)),
+        last_contradiction_at=max(contradicted, default=0.0),
+        across_people=(sum(across), len(across)),
+        to_one_person=(sum(one), len(one)),
     )
 
 
@@ -208,12 +237,15 @@ def said_of_how_she_has_held(asked: str, *, path: Path | None = None) -> list[st
              f"{_day(held.last_at)} ({days} day(s))"
              + (f", to {held.people} person(s) named." if held.people else ".")]
     if held.pairs:
-        lines.append(f"An independent entailment model flagged {held.contradicted} of {held.pairs} compared pairs "
-                     "of those answers as contradictory."
-                     + (f" The latest flagged answer was on {_day(held.last_contradiction_at)}." if held.contradicted else ""))
-        if held.across_people[1] or held.to_one_person[1]:
-            lines.append(f"Between answers to different people: {held.across_people[0]} of {held.across_people[1]} "
-                         f"pairs contradict; to the same person: {held.to_one_person[0]} of {held.to_one_person[1]}.")
+        lines.append(f"An independent entailment model flagged {held.contradicted} of {held.pairs} "
+                     "compared pairs as contradictory."
+                     + (f" The most recent was on {_day(held.last_contradiction_at)}." if held.contradicted else ""))
+        if held.across_people[1]:
+            flagged, compared = held.across_people
+            lines.append(f"It flagged {flagged} out of {compared} when the answers went to different people.")
+        if held.to_one_person[1]:
+            flagged, compared = held.to_one_person
+            lines.append(f"It flagged {flagged} out of {compared} when both answers went to the same person.")
     else:
         lines.append("None of those answers has yet been read against another.")
     return lines

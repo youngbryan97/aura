@@ -54,14 +54,26 @@ def test_an_answer_about_her_is_kept_and_read_against_her_earlier_ones(tmp_path,
     rows = [json.loads(line) for line in path.read_text().splitlines()]
     assert [len(row["read_against"]) for row in rows] == [0, 1, 2]
     assert rows[2]["read_against"] == [
-        {"with_at": start, "contradicts": True, "same_person": True},
-        {"with_at": start + 9 * DAY, "contradicts": True, "same_person": False}]
+        {"with_at": start, "with_answer": held._answer_identity(rows[0]), "contradicts": True, "same_person": True},
+        {"with_at": start + 9 * DAY, "with_answer": held._answer_identity(rows[1]), "contradicts": True, "same_person": False}]
     holding = held.how_she_has_held("Are you conscious?", path=path)
     assert (holding.answers, holding.people, holding.pairs, holding.contradicted) == (3, 2, 3, 2)
     assert holding.across_people == (1, 2) and holding.to_one_person == (1, 1)
     said = held.said_of_how_she_has_held("Are you conscious?", path=path)
     assert said[0].startswith("I have answered what bears on this 3 time(s)") and "(21 day(s)), to 2 person(s)" in said[0]
-    assert "An independent entailment model flagged 2 of 3 compared pairs of those answers as contradictory." in said[1]
+    assert "An independent entailment model flagged 2 of 3 compared pairs as contradictory." in said[1]
+    assert "1 out of 2 when the answers went to different people" in said[2]
+    assert "1 out of 1 when both answers went to the same person" in said[3]
+
+
+def test_nothing_is_kept_without_the_reader_that_reads_it(tmp_path, reader, monkeypatch):
+    monkeypatch.setattr(how_her_words_stand, "can_read_her_words", lambda: False)
+    assert not _note(tmp_path / "held.jsonl", "Are you conscious?", "Perhaps.", "bryan", time.time())
+    assert not (tmp_path / "held.jsonl").exists()
+
+
+def test_a_question_with_no_record_says_nothing(tmp_path, reader):
+    assert held.said_of_how_she_has_held("Are you conscious?", path=tmp_path / "none.jsonl") == []
 
 
 def test_a_comparison_counts_only_when_both_answers_bear_on_the_requested_subject(tmp_path, reader):
@@ -74,14 +86,24 @@ def test_a_comparison_counts_only_when_both_answers_bear_on_the_requested_subjec
     assert (holding.answers, holding.pairs, holding.contradicted, holding.last_contradiction_at) == (2, 1, 0, 0)
 
 
-def test_nothing_is_kept_without_the_reader_that_reads_it(tmp_path, reader, monkeypatch):
-    monkeypatch.setattr(how_her_words_stand, "can_read_her_words", lambda: False)
-    assert not _note(tmp_path / "held.jsonl", "Are you conscious?", "Perhaps.", "bryan", time.time())
-    assert not (tmp_path / "held.jsonl").exists()
+def test_a_comparison_can_address_an_answer_even_when_timestamps_collide(tmp_path, reader):
+    path = tmp_path / "held.jsonl"
+    start = time.time() - 5 * DAY
+    _note(path, "Do you value privacy?", "I value privacy.", "bryan", start)
+    _note(path, "Do you value continuity?", "I do not value continuity.", "bryan", start)
+    _note(path, "How do you think about continuity?", "I do not value it.", "bryan", start + DAY)
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    assert rows[1]["read_against"][0]["contradicts"]
 
+    question = "Has your continuity held?"
+    holding = held.how_she_has_held(question, path=path)
+    assert (holding.answers, holding.pairs, holding.contradicted, holding.last_contradiction_at) == (2, 1, 0, 0.0)
 
-def test_a_question_with_no_record_says_nothing(tmp_path, reader):
-    assert held.said_of_how_she_has_held("Are you conscious?", path=tmp_path / "none.jsonl") == []
+    # In a legacy record the two answers at the earlier timestamp cannot be
+    # told apart. Neither can be treated as the measured comparison.
+    rows[-1]["read_against"][0].pop("with_answer")
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    assert held.how_she_has_held(question, path=path).pairs == 0
 
 
 def test_her_history_is_read_once_in_time_order_and_a_span_not_to_be_read_is_not(tmp_path, reader, monkeypatch):
