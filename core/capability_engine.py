@@ -6394,8 +6394,14 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
         # reporting success without the predicted effect is recorded as
         # ACTION-CLAIM-MISMATCH (the confabulated-action class).
         try:
-            from core.grounding.sensorimotor_loop import ground_result, open_grounding
-            _sm_predicate, _sm_receipt = open_grounding(skill_name, params)
+            from core.grounding.sensorimotor_loop import (
+                ground_result,
+                has_grounding,
+                open_grounding,
+            )
+            _sm_predicate, _sm_receipt = (
+                await asyncio.to_thread(open_grounding, skill_name, params) if has_grounding(skill_name) else (None, None)
+            )
         except (ImportError, AttributeError, RuntimeError):
             _sm_predicate, _sm_receipt = None, None
             ground_result = None
@@ -6433,7 +6439,8 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
                 if self._check_success(output):
                     if _sm_predicate is not None and ground_result is not None:
                         try:
-                            ground_result(
+                            await asyncio.to_thread(
+                                ground_result,
                                 skill_name, params, output, _sm_predicate, _sm_receipt,
                             )
                         except (OSError, RuntimeError, TypeError, ValueError) as _sm_exc:

@@ -24,9 +24,11 @@ class TestPredicates:
         assert predicate is not None
         verified, detail = predicate()
         assert verified is False and "absent" in detail
-        target.write_text("dinosaur facts here")
+        target.write_text("dinosaur Facts")
+        assert predicate()[0] is False
+        target.write_text("dinosaur facts")
         verified, detail = predicate()
-        assert verified is True and "exists" in detail
+        assert verified is True and "exact file payload" in detail
 
     def test_mkdir_and_delete_predicates(self, tmp_path):
         folder = tmp_path / "Notes"
@@ -74,7 +76,7 @@ class TestClaimRealityDiff:
         predicate = build_predicate(
             "file_operation", {"action": "write", "path": str(target), "content": "hello"},
         )
-        target.write_text("hello world")
+        target.write_text("hello")
         ground_result("file_operation", {}, {"ok": True}, predicate, None)
         assert registry.fault_count("ACTION-CLAIM-MISMATCH") == 0
 
@@ -86,6 +88,8 @@ class TestLedgerCoupling:
         class _Ledger:
             def open(self, action, expected, **kw):
                 opened.append((action, expected))
+                assert kw["collapse_window_s"] == 0
+                assert kw["context"]["expectation"] == "postcondition"
                 return "rcpt-test"
 
             def resolve(self, receipt_id, observed, **kw):
@@ -100,9 +104,27 @@ class TestLedgerCoupling:
         )
         assert receipt == "rcpt-test"
         assert opened and opened[0][0].startswith("sensorimotor:file_operation")
-        target.write_text("abc content")
+        assert opened[0][1] == 1.0
+        target.write_text("abc")
         ground_result("file_operation", {}, {"ok": True}, predicate, receipt)
         assert resolved == [("rcpt-test", 1.0)]
+
+    def test_an_unreadable_observation_does_not_label_an_action(self, monkeypatch):
+        from core.resilience.fault_taxonomy import FaultRegistry
+
+        registry = FaultRegistry()
+        monkeypatch.setattr("core.resilience.fault_taxonomy.get_fault_registry", lambda: registry)
+
+        def unexpected_ledger():
+            raise AssertionError("an observation error must not reach the learning ledger")
+
+        monkeypatch.setattr("core.cognition.outcome_ledger.get_outcome_ledger", unexpected_ledger)
+
+        def unavailable():
+            raise PermissionError("unable to observe the target")
+
+        ground_result("file_operation", {}, {"ok": True}, unavailable, "pending-receipt")
+        assert registry.fault_count("ACTION-CLAIM-MISMATCH") == 0
 
     def test_engine_wiring(self):
         import inspect

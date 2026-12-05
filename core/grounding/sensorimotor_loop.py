@@ -22,36 +22,58 @@ extension seam for scripting/GUI observation lanes.
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
+import stat
 from collections.abc import Callable
 from typing import Any
 
 logger = logging.getLogger("Aura.Grounding.Sensorimotor")
 
-# Predicate: () -> (verified: bool, detail: str). Built BEFORE execution,
+# Predicate: () -> (verified: bool | None, detail: str). Built before execution,
 # closed over expected world-state, checked against reality AFTER.
-Predicate = Callable[[], tuple[bool, str]]
+Predicate = Callable[[], tuple[bool | None, str]]
 
 
 def _file_predicate(params: dict[str, Any]) -> Predicate | None:
     action = str(params.get("action") or params.get("operation") or "").lower()
     path = str(params.get("path") or params.get("full_path") or "").strip()
-    if not path:
+    if not os.path.isabs(path):
         return None
-    expanded = os.path.expanduser(path)
+    expanded = path
 
-    if action in {"write", "create", "append", "save", "export"}:
-        content = params.get("content") or params.get("text") or ""
-        min_size = max(0, len(str(content).encode("utf-8", errors="replace")) // 2)
+    if action == "write":
+        content = params.get("content", "")
+        if not isinstance(content, str):
+            return None
+        encoded = content.encode("utf-8")
+        expected_size = len(encoded)
+        expected_digest = hashlib.sha256(encoded).digest()
 
-        def _written() -> tuple[bool, str]:
-            if not os.path.exists(expanded):
-                return False, f"predicted file absent: {expanded}"
-            size = os.path.getsize(expanded)
-            if size < min_size:
-                return False, f"file exists but only {size}B (predicted ≥{min_size}B)"
-            return True, f"verified: {expanded} exists with {size}B"
+        def _written() -> tuple[bool | None, str]:
+            try:
+                descriptor = os.open(expanded, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            except FileNotFoundError:
+                return False, "predicted file absent"
+            with os.fdopen(descriptor, "rb") as target:
+                observed = os.fstat(target.fileno())
+                if not stat.S_ISREG(observed.st_mode) or observed.st_size != expected_size:
+                    return False, "observed file does not have the predicted type or length"
+                digest = hashlib.sha256()
+                remaining = expected_size
+                while remaining:
+                    chunk = target.read(min(remaining, 1024 * 1024))
+                    if not chunk:
+                        return None, "the file changed while observed"
+                    remaining -= len(chunk)
+                    digest.update(chunk)
+                current = os.lstat(expanded)
+                if (observed.st_dev, observed.st_ino, observed.st_ctime_ns, observed.st_mtime_ns) != (
+                        current.st_dev, current.st_ino, current.st_ctime_ns, current.st_mtime_ns):
+                    return None, "the file changed while observed"
+                equal = digest.digest() == expected_digest
+            return equal, "verified exact file payload" if equal else "observed file has a different payload"
 
         return _written
 
@@ -65,9 +87,11 @@ def _file_predicate(params: dict[str, Any]) -> Predicate | None:
 
     if action in {"delete", "remove"}:
         def _gone() -> tuple[bool, str]:
-            if os.path.exists(expanded):
-                return False, f"predicted deletion, but {expanded} still exists"
-            return True, f"verified: {expanded} removed"
+            try:
+                os.lstat(expanded)
+            except FileNotFoundError:
+                return True, "verified path absent"
+            return False, "predicted deletion, but the path still exists"
 
         return _gone
 
@@ -84,6 +108,11 @@ def register_predicate_builder(
 ) -> None:
     """Extension seam: new observation lanes plug in per tool."""
     _PREDICATE_BUILDERS[tool_name] = builder
+
+
+def has_grounding(tool_name: str) -> bool:
+    """Whether a tool declares an independent observation."""
+    return tool_name in _PREDICATE_BUILDERS
 
 
 def build_predicate(tool_name: str, params: Any) -> Predicate | None:
@@ -105,11 +134,15 @@ def ground_result(
     receipt_id: str | None,
 ) -> None:
     """Verify reality against the pre-execution prediction; learn from it."""
-    claimed_ok = bool(isinstance(result, dict) and result.get("ok", result.get("success")))
+    claimed_ok = isinstance(result, dict) and result.get("ok", result.get("success")) is True
     try:
         verified, detail = predicate()
     except (OSError, TypeError, ValueError) as exc:
-        verified, detail = False, f"observation failed: {exc}"
+        logger.info("Outcome of %s is unobserved (%s)", tool_name, type(exc).__name__)
+        return
+    if type(verified) is not bool:
+        logger.info("Outcome of %s is unobserved", tool_name)
+        return
 
     observed = 1.0 if verified else 0.0
     if receipt_id:
@@ -150,10 +183,11 @@ def open_grounding(tool_name: str, params: Any) -> tuple[Predicate | None, str |
 
         receipt_id = get_outcome_ledger().open(
             action=f"sensorimotor:{tool_name}:{str(params.get('action', ''))[:24]}",
-            expected=0.9,  # calibrated over time by the ledger itself
+            expected=1.0,  # The requested postcondition is true on success.
             category="sensorimotor",
             horizon_s=300.0,
-            context={"tool": tool_name},
+            context={"tool": tool_name, "expectation": "postcondition"},
+            collapse_window_s=0,
         )
     except (ImportError, AttributeError, RuntimeError) as exc:
         logger.debug("Outcome ledger open skipped: %s", exc)
