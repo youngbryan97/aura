@@ -1677,32 +1677,41 @@ async def _read_at_a_fresh_grid(seat: Seat, look: Look, picture: Any, game: _Gam
 async def _resume_from_the_visible_board(seat: Seat, look: Look, still: tuple[Any, PiecesSeen], session: BoardSession,
                                         tell: Callable[[str], None]) -> tuple[Any, PiecesSeen] | None:
     game = session.game
-    gap_end = next((i + 1 for i in range(len(game.played) - 1, -1, -1) if game.played[i] == UNSEEN), 0)
-    tail = game.played[gap_end:]
-    anchor_at = len(game.earlier) - len(tail) - 1
-    if gap_end and anchor_at >= 0:
-        anchor = game.earlier[anchor_at]
-        after_gap = [*game.earlier[anchor_at + 1:], game.believed]
-        if len(after_gap[0].cells) > len(anchor.cells):
-            restored = await _read_at_a_fresh_grid(seat, look, still[0], game, anchor, reply=False)
-            if restored is None:
-                return None
-            gap_start = gap_end - 1
-            while gap_start > 0 and game.played[gap_start - 1] == UNSEEN:
-                gap_start -= 1
-            game.did = WhatSheDid(game.did.acts)
-            for move, before in reversed(list(zip(tail, after_gap[:-1], strict=True))):
-                if before.turn == FIRST:
-                    game.made -= game.did.dispute(move, known_by="the fresh grid matches the position before the bad reading")
-                else:
-                    game.theirs = max(0, game.theirs - 1)
-            game.believed = anchor
-            del game.played[gap_start:]
-            del game.earlier[anchor_at:]
-            game.last_followed = game.becoming = None
-            session.pending = session.confirmed_move = session.before_input = None
-            tell("I had the board grid wrong. I checked the live board again and recovered the earlier position.")
-            return restored
+    # One jump in the position history can account for several unseen moves. Walk both records together so a repeat
+    # of the bad reading cannot erase the last independent position that could explain the live board.
+    positions = [*game.earlier, game.believed]
+    at_move, at_position = len(game.played), len(game.earlier)
+    disputed: list[tuple[str, int]] = []
+    had_bad_reading = False
+    while at_move and at_position:
+        at_move, at_position = at_move - 1, at_position - 1
+        move, anchor = game.played[at_move], positions[at_position]
+        if move != UNSEEN:
+            disputed.append((move, anchor.turn))
+            continue
+        while at_move and game.played[at_move - 1] == UNSEEN:
+            at_move -= 1
+        if len(positions[at_position + 1].cells) <= len(anchor.cells):
+            continue
+        had_bad_reading = True
+        restored = await _read_at_a_fresh_grid(seat, look, still[0], game, anchor, reply=False)
+        if restored is None:
+            continue
+        game.did = WhatSheDid(game.did.acts)
+        for claimed, side in disputed:
+            if side == FIRST:
+                game.made -= game.did.dispute(claimed, known_by="the fresh grid matches the position before the bad reading")
+            else:
+                game.theirs = max(0, game.theirs - 1)
+        game.believed = anchor
+        del game.played[at_move:]
+        del game.earlier[at_position:]
+        game.last_followed = game.becoming = None
+        session.pending = session.confirmed_move = session.before_input = None
+        tell("I had the board grid wrong. I checked the live board again and recovered the earlier position.")
+        return restored
+    if had_bad_reading:
+        return None
     if session.pending is not None:
         if await _reconcile_interrupted_move(seat, still[1], session):
             return still

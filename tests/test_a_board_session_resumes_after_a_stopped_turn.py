@@ -202,8 +202,8 @@ async def test_recovery_corrects_a_displaced_grid_and_withdraws_a_false_move(mon
     extra = next((r, c) for r in range(seat.rows) for c in range(seat.columns) if (r, c) not in known.cells)
     bad = replace(known, cells={**known.cells, extra: (playing.FIRST, next(iter(known.cells.values()))[1])})
     learned = playing.HowThePiecesMove.from_the_start(seat.rows, seat.columns, seat.start)
-    game = playing._Game(learned, replace(bad, turn=SECOND), earlier=[known, bad],
-                         played=[playing.UNSEEN, playing.UNSEEN, "a false move"], made=1)
+    game = playing._Game(learned, bad, earlier=[known, bad, replace(bad, turn=SECOND)],
+                         played=[playing.UNSEEN, playing.UNSEEN, "a false move", playing.UNSEEN], made=1)
     act = game.did.proposed("a false move")
     game.did.attempted(act)
     game.did.dispatched(act)
