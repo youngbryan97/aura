@@ -43,7 +43,7 @@ import json
 import logging
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -96,6 +96,7 @@ class ShedEvent:
             "victim": self.victim,
             "badness": self.badness,
             "freed_bytes": self.freed_bytes,
+            "reclaimed": self.freed_bytes > 0,
             "reason": self.reason,
             "table": self.table,
         }
@@ -106,6 +107,7 @@ class OomPolicy:
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
+        self._pass_lock = threading.Lock()
         self._organs: dict[str, OrganPolicy] = {}
         self._events: list[ShedEvent] = []
         self._restart_requested = False
@@ -196,11 +198,17 @@ class OomPolicy:
         rows.sort(key=lambda r: (-r["badness"], r["organ"]))
         return rows
 
-    def select_victim(self, total_bytes: int | None = None) -> OrganPolicy | None:
+    def select_victim(
+        self, total_bytes: int | None = None, *, attempted: Iterable[str] = (),
+    ) -> OrganPolicy | None:
         """Highest badness among organs that can actually be shed."""
         total = total_bytes if total_bytes is not None else _total_memory_bytes()
+        excluded = frozenset(attempted)
         with self._lock:
-            candidates = [p for p in self._organs.values() if p.shed is not None and not p.immune]
+            candidates = [
+                p for p in self._organs.values()
+                if p.shed is not None and not p.immune and p.name not in excluded
+            ]
         if not candidates:
             return None
         return max(candidates, key=lambda p: (self.badness(p, total), p.name))
@@ -220,7 +228,24 @@ class OomPolicy:
         single well-chosen victim usually ends it. Each shed is logged
         with the full scoring table that justified it.
         """
+        # The sentinel and the governor can observe the same pressure. One
+        # pass owns reclaim; the other can observe the resulting headroom.
+        if not self._pass_lock.acquire(blocking=False):
+            return []
+        try:
+            return self._shed_pass(
+                target_free_bytes=target_free_bytes, free_bytes_now=free_bytes_now,
+                reason=reason, max_victims=max_victims,
+            )
+        finally:
+            self._pass_lock.release()
+
+    def _shed_pass(
+        self, *, target_free_bytes: int, free_bytes_now: Callable[[], int],
+        reason: str, max_victims: int,
+    ) -> list[ShedEvent]:
         events: list[ShedEvent] = []
+        attempted: set[str] = set()
         total = _total_memory_bytes()
         for _ in range(max_victims):
             try:
@@ -228,7 +253,7 @@ class OomPolicy:
                     break
             except Exception:  # noqa: BLE001 — probe failure means keep shedding
                 logger.debug("free-memory probe failed", exc_info=True)
-            victim = self.select_victim(total)
+            victim = self.select_victim(total, attempted=attempted)
             if victim is None:
                 break
             table = self.scoring_table(total)
@@ -256,35 +281,29 @@ class OomPolicy:
                 self._events.append(event)
                 if len(self._events) > 256:
                     del self._events[:-256]
-            logger.warning(
-                "OOM shed: %s (badness=%d) freed %.1fMB — %s",
-                victim.name,
-                badness,
-                freed / 1e6,
-                reason,
-            )
-            taint(
-                TaintFlag.OOM_SHED,
-                f"shed {victim.name} (badness={badness}) under: {reason}",
-                subsystem="oom_policy",
-            )
+            if freed > 0:
+                logger.warning(
+                    "OOM shed: %s (badness=%d) freed %.1fMB — %s",
+                    victim.name, badness, freed / 1e6, reason,
+                )
+                taint(
+                    TaintFlag.OOM_SHED,
+                    f"shed {victim.name} (badness={badness}) under: {reason}",
+                    subsystem="oom_policy",
+                )
+            else:
+                attempted.add(victim.name)
+                logger.info("OOM reclaim attempt: %s released no measured bytes — %s", victim.name, reason)
             _append_shed_log(event)
-            if freed <= 0 and victim.shed is not None:
-                # A victim that frees nothing must not be picked again in
-                # this pass, or the loop degenerates.
-                with self._lock:
-                    self._organs[victim.name] = OrganPolicy(
-                        name=victim.name,
-                        oom_score_adj=victim.oom_score_adj,
-                        footprint=victim.footprint,
-                        shed=None,
-                        rationale=victim.rationale + " [shed returned nothing]",
-                        recoverable=victim.recoverable,
-                    )
         return events
 
-    def no_victim_available(self) -> bool:
-        return self.select_victim() is None
+    def no_victim_available(self, *, attempts: Iterable[ShedEvent] = ()) -> bool:
+        """Know whether this pressure check still has a candidate to try."""
+        if self._pass_lock.locked():
+            return False
+        return self.select_victim(
+            attempted=(event.victim for event in attempts if event.freed_bytes <= 0),
+        ) is None
 
     def request_controlled_restart(self, reason: str) -> bool:
         """Terminal path: nothing left to shed and pressure is still critical.

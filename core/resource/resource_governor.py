@@ -426,7 +426,7 @@ class ResourceGovernor:
                 reason=f"resource_governor:{tier.value}",
                 max_victims=steps.index(tier) + 1 if tier in steps else 1,
             )
-            return len(events)
+            return sum(event.freed_bytes > 0 for event in events)
         except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
             record_degradation(
                 "resource_governor", exc, severity="warning",

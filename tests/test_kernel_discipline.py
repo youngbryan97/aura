@@ -528,6 +528,37 @@ def test_oom_does_not_re_pick_a_victim_that_freed_nothing():
     assert "real" in victims
 
 
+def test_empty_reclaim_preserves_integrity_and_keeps_the_cache_registered():
+    policy = OomPolicy()
+    cache_bytes = 0
+
+    def shed():
+        nonlocal cache_bytes
+        freed, cache_bytes = cache_bytes, 0
+        assert not policy.no_victim_available(), "a concurrent check must see the owned pass"
+        assert policy.shed_until(target_free_bytes=1, free_bytes_now=lambda: 0, reason="overlap") == []
+        return freed
+
+    policy.register("cache", footprint=lambda: cache_bytes, shed=shed)
+    attempts = policy.shed_until(target_free_bytes=1, free_bytes_now=lambda: 0, reason="empty")
+    assert len(attempts) == 1
+    assert attempts[0].to_dict()["reclaimed"] is False
+    assert not taint_mod.is_tainted(TaintFlag.OOM_SHED)
+    assert policy.no_victim_available(attempts=attempts)
+    assert not policy.no_victim_available()
+
+    cache_bytes = 4096
+    attempts = policy.shed_until(
+        target_free_bytes=1, free_bytes_now=lambda: 4096 - cache_bytes, reason="populated",
+    )
+    # A fresh pass must actually request reclaim, so the first probe reports
+    # zero free bytes and the second observes that the cache is empty.
+    assert len(attempts) == 1
+    assert attempts[0].freed_bytes == 4096
+    assert attempts[0].to_dict()["reclaimed"] is True
+    assert taint_mod.is_tainted(TaintFlag.OOM_SHED)
+
+
 def test_oom_report_names_the_next_victim():
     policy = OomPolicy()
     _organ(policy, "speculative", adj=900, size=10_000)

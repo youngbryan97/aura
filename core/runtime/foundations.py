@@ -278,11 +278,11 @@ class MemorySentinel:
             free_bytes_now=lambda: (self._sample_memory() or (0, 1))[0],
             reason=reason,
         )
-        self.sheds += len(events)
+        self.sheds += sum(event.freed_bytes > 0 for event in events)
 
         after = self._sample_memory()
         after_fraction = (after[0] / float(after[1])) if after else fraction
-        if after_fraction <= HARD_PRESSURE_AVAILABLE_FRACTION and policy.no_victim_available():
+        if after_fraction <= HARD_PRESSURE_AVAILABLE_FRACTION and policy.no_victim_available(attempts=events):
             policy.request_controlled_restart(reason)
 
     async def _run(self) -> None:
