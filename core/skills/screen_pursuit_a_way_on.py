@@ -15,6 +15,7 @@ an application or a word on a button.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
@@ -31,6 +32,8 @@ __all__ = ["took_a_way_on"]
 LOOKED_EVERY_S = 3.0
 #: How long a press is given to change the screen.
 SHOWS_IN_S = 1.0
+#: Time available to weigh what the control means and what it did before.
+DECIDE_WITHIN_S = 20.0
 #: Presses a way on is given before it is taken not to answer: a second, for a press that did not land.
 PRESSES_OF_A_WAY_ON = 2
 #: Words this close, as shares of the window, belong to one control: across, the width of a column of text; down, a
@@ -401,10 +404,18 @@ async def took_a_way_on(target_app: str, goal: str, keep: dict[str, Any], *, not
     # What the goal sets comes before what it asks done: a form is filled in before it is sent
     # (core/skills/screen_pursuit_a_setting.py).
     from .screen_pursuit_a_setting import set_what_the_goal_sets, without_its_settings
+    from .screen_pursuit_what_a_control_led_to import transitions_known_here
+
+    transitions = await asyncio.to_thread(
+        transitions_known_here, target_app, [region["text"] for region in _regions(reading)],
+    )
+    if from_a_window and transitions:
+        keep["surface_is_controls"] = True
 
     if await set_what_the_goal_sets(target_app, goal, keep, reading, read_screen, from_a_window):
         return True
-    pressed = await _a_way_on_pressed(target_app, without_its_settings(goal), keep, reading, read_screen, from_a_window)
+    pressed = await _a_way_on_pressed(target_app, without_its_settings(goal), keep, reading, read_screen, from_a_window,
+                                      transitions=transitions)
     keep["way_on_found_nothing"] = not pressed
     if pressed:
         from .screen_pursuit_a_setting import note_a_way_on_pressed
@@ -439,7 +450,7 @@ async def _which_leads_on(target_app: str, act: str, texts: list[str], meant: st
     # Given up after as many presses as one pursuit gives a way on, across pursuits as within one.
     return await ask_her_mind(Asked(kind=WAY_ON, options=tuple(dict.fromkeys(texts)), key=f"{target_app}|{act}",
                                     situation={"application": target_app, "meant": meant},
-                                    given_up_after=PRESSES_OF_A_WAY_ON, within_s=SHOWS_IN_S * 20))
+                                    given_up_after=PRESSES_OF_A_WAY_ON, within_s=DECIDE_WITHIN_S))
 
 
 def ways_on_came_to(keep: dict[str, Any], *, led_on: bool | None) -> None:
@@ -457,7 +468,8 @@ def ways_on_came_to(keep: dict[str, Any], *, led_on: bool | None) -> None:
 
 
 async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], reading: dict[str, Any],
-                            read_screen: Any, from_a_window: bool) -> bool:
+                            read_screen: Any, from_a_window: bool, *,
+                            transitions: dict[str, tuple[str, ...]] | None = None) -> bool:
     """The control on a reading whose words mean most nearly ``goal``, or her model's choice where none stands out,
     pressed; whether the screen changed for it."""
     import asyncio
@@ -479,16 +491,29 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
     from core.language.what_she_is_asked_to_do import the_parts_that_ask_her
 
     acts = [act for act in (the_parts_that_ask_her(goal) or [goal]) if not _names(act, target_app)] or [goal]
-    vectors = await asyncio.to_thread(embed_sentences, [*acts, *texts])
-    if len(vectors) != len(acts) + len(texts):
+    transitions = transitions or {}
+    spent = {text for done in [*taken, *keep.get("ways_on_answered", [])] for text in str(done).split(" / ")}
+    eligible = {label: after for label, after in transitions.items() if label not in spent}
+    remembered_words = list(dict.fromkeys(words for label, after in eligible.items() for words in (label, *after)))
+    candidates = [*texts, *remembered_words]
+    vectors = await asyncio.to_thread(embed_sentences, [*acts, *candidates])
+    if len(vectors) != len(acts) + len(candidates):
         return False
     matrix = np.asarray(vectors, dtype=np.float64)
     matrix /= np.linalg.norm(matrix, axis=1, keepdims=True) + 1e-12
-    by_act = matrix[len(acts):] @ matrix[:len(acts)].T
     # The act to find a way on for is the first one still to do: a person says what to do in the order it is done,
     # and "open it" is done once she is in it. "Tell me each move" and "close it when you're done" come after.
     act = 0
-    scores = [float(v) for v in by_act[:, act]]
+    similarity = [float(v) for v in matrix[len(acts):] @ matrix[act]]
+    scores = similarity[:len(texts)]
+    if eligible:
+        meaning = dict(zip(remembered_words, similarity[len(texts):], strict=True))
+        value, label = max((max(meaning[words] for words in (name, *after)), name)
+                           for name, after in eligible.items())
+        if value >= max(scores) and value > float(np.median(scores)):
+            region = next(r for r in regions if r["text"] == label)
+            logger.info("a way on in %r by its observed outcome: %r for %r", target_app, label, acts[act][:60])
+            return await _pressed(region, regions, target_app, reading, keep, read_screen, from_a_window)
     chosen = _stands_out(scores)
     # What is drawn to be pressed first. A person looking for the way on looks at the buttons and the cards, and reads
     # the words set among other words (a heading, a name, a date) as things to read. Among the controls in a box of

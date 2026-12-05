@@ -161,6 +161,8 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         # reading to.
         logger.warning("two sides in %r read under other names than the game she knows begins with: not played as it",
                        target_app)
+        keep["board_would_not_take"] = True
+        keep["board_refused_with_words"] = words
         return None
     # The rehearsal she has in hand from a game this sitting, or the one kept with her record, whichever has run more
     # rounds: practice between games (core/agency/practising_between_games.py) keeps its rounds with the record.

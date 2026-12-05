@@ -173,6 +173,48 @@ def test_where_the_way_on_does_not_answer_the_next_best_is_not_pressed(monkeypat
     assert keep["ways_on_taken"].count(keep["ways_on_taken"][0]) == way_on.PRESSES_OF_A_WAY_ON
 
 
+def test_a_mixed_surface_uses_what_previously_worked_before_reopening_it(monkeypatch, screen):
+    from core.skills.screen_pursuit_what_a_control_led_to import noted, transitions_known_here
+
+    app, goal = "studio", "Publish the finished recording"
+    before = ["New recording", "Audio devices", "Channel settings", "Send", "1", "2", "3", "4", "5", "6"]
+    after = ["Recording published", "Open publication", "Edition number"]
+    noted(app, before, "New recording", before)
+    for _ in range(3):
+        noted(app, before, "Send", after)
+    assert not transitions_known_here(app, ["Send", "Help", "Exit"])
+    assert set(transitions_known_here(app, before)) == {"Send"}
+
+    def reading(labels):
+        return {"ok": True, "window_number": 7,
+                "layout": [{"text": label, "x": 0.05 + i * 0.09, "y": 0.5} for i, label in enumerate(labels)]}
+
+    current = reading(before)
+    assert not way_on._a_surface_of_controls(current["layout"])
+    pressed = []
+
+    async def touch(region, *_args, **_kwargs):
+        pressed.append(region["text"])
+        current.update(reading(after if region["text"] == "Send" else before))
+        return True
+
+    async def read(*_args, **_kwargs):
+        return current.copy()
+
+    def meaning(texts):
+        scores = {goal: 1.0, "New recording": 0.7, "Send": 0.3, "Recording published": 0.9}
+        return [[score, (1 - score ** 2) ** 0.5] for score in (scores.get(word, 0.1) for word in texts)]
+
+    monkeypatch.setattr(way_on, "_a_reading", read)
+    monkeypatch.setattr(way_on, "_touch_control", touch)
+    monkeypatch.setattr("core.language.what_she_is_asked_to_do.the_parts_that_ask_her", lambda said: [said])
+    monkeypatch.setattr("core.language.learned_matcher.embed_sentences", meaning)
+    keep = {"board_would_not_take": True, "ways_on_taken": ["New recording"]}
+    assert asyncio.run(way_on.took_a_way_on(app, goal, keep, nothing_answered=True, seen=current))
+    assert pressed == ["Send"]
+    assert keep["surface_is_controls"]
+
+
 def test_a_retry_uses_the_matching_native_control_when_the_pointer_did_not_change_the_view(monkeypatch):
     from types import SimpleNamespace
     import sys

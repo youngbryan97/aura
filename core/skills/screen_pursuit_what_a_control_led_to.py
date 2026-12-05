@@ -83,6 +83,26 @@ def _record(application: str) -> dict[str, Any]:
     return dict((recall(KEPT) or {}).get(_plain(application)) or {})
 
 
+def transitions_known_here(application: str, present: Iterable[str]) -> dict[str, tuple[str, ...]]:
+    """Controls that repeatedly left this kind of surface, and the stable new labels they brought."""
+    here = {_plain(label) for label in present}
+    found = {}
+    for label, held in _record(application).items():
+        went = held.get("went") or {}
+        support = int(went.get(label, 0))
+        if label not in here or support < 2 or 2 * support < int(held.get("pressed", 0)):
+            continue
+        # The control itself and other departing labels identify where the transition began.
+        departing = {words for words, n in went.items() if 2 * int(n) >= support}
+        if len(here & departing) < 3:
+            continue
+        arrived = tuple(words for words, n in (held.get("appeared") or {}).items()
+                        if words not in here and 2 * int(n) >= support and len(words) > 2)
+        if arrived:
+            found[label] = arrived
+    return found
+
+
 def labels_to_weigh(application: str, present: Iterable[str]) -> list[str]:
     """The labels whose meaning a way through is weighed by: those on the screen now, what each of them has brought,
     and every label a press of hers in this application has brought or taken away."""
