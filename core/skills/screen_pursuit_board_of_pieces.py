@@ -233,7 +233,11 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         keep["board_would_not_take"] = True
         keep["board_refused_with_words"] = words
         keep["board_kinds_unresolved"] = True
+        # What stopped her is her own reading, and the account of the run says so (screen_pursuit_steps).
+        keep["her_reading_refused"] = ("she saw a board of two sides at their start, but read its pieces under other "
+                                       "names than the game she knows begins with, and did not play it as that game")
         return None
+    keep.pop("her_reading_refused", None)
     named = getattr(learned, "names", {})
     if retained is None and not named.keys() >= {kind for _, kind in seat.start.values()}:
         try:

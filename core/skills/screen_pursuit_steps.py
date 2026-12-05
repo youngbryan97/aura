@@ -265,6 +265,11 @@ def _pursue_on_screen_part_5(
         which_way_to_win,
     )
 
+    if pending.get("her_reading_refused") and not result.get("completed"):
+        # What ended it was her own reading refusing what she saw, and not the screen. Told only "nothing on screen
+        # offered a move", her reply said "En Croissant isn't presenting an interactive board on the screen right now"
+        # with the board in front of her (LIVE 5 December 2026, 01:50 local): her record of its pieces was broken.
+        result["her_reading_refused"] = pending["her_reading_refused"]
     if plan["changes"]:
         result["changed_approach"] = plan["changes"]
     if plan["held"] is not None:

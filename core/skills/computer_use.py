@@ -1798,6 +1798,7 @@ end tell
         if not result.get("completed"):
             reason = (
                 str(result.get("cannot_see") or "")
+                or str(result.get("her_reading_refused") or "")
                 or str(result.get("cannot_decide") or "")
                 or str(result.get("needs_person") or "")
                 or str(result.get("blocked_by") or "")
