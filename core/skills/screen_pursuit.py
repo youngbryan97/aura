@@ -1695,7 +1695,11 @@ async def pursue_on_screen(
                     goal,
                     f"the finishing condition ({success_when}) is already true, "
                     "and nothing here was done by me",
-                    ways_out(first),
+                    # By this task's own measure the attempt in front of her has ended: what finishes it holds.
+                    # Offered as still going, seeing it through stood beside starting again, and starting again
+                    # needs words, which decide nothing since 1 December 2026: she took the old game's result as
+                    # it stood every time, and began again never.
+                    ways_out(first, ended=True),
                     think=_within_the_run(think or _her_reasoning(stakes), ends_at),
                     control_point="screen_pursuit.pre_met",
                     lived=lived,

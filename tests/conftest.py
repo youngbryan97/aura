@@ -1613,6 +1613,22 @@ def _no_test_reads_the_real_window_list(request, monkeypatch):
         yield
         return
     monkeypatch.setattr(screen_capture_policy, "_visible_windows_and_foreground", lambda: ([], 0))
+    # Which application is in front is read from the same desktop. On 5 December 2026, with En Croissant in front
+    # for a live game, two screen-pursuit tests that name no application took their run to be about En Croissant and
+    # failed here while they pass on a machine with no windows. A test with no windows sees none in front.
+    try:
+        from core.capabilities import host_automation, window_server
+    except ImportError:
+        yield
+        return
+    monkeypatch.setattr(window_server, "windows", lambda **_kwargs: ())
+
+    async def _nothing_known_in_front(self):
+        return host_automation.AutomationReceipt(
+            action="get_frontmost_app", target="", adapter="applescript", success=False,
+            error="a test sees no windows")
+
+    monkeypatch.setattr(host_automation.HostAutomationProvider, "get_frontmost_app", _nothing_known_in_front)
     yield
 
 
