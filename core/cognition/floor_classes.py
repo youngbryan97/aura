@@ -81,7 +81,7 @@ class FloorClass:
 @dataclass(frozen=True, slots=True)
 class FloorPartition:
     classes: tuple[FloorClass, ...]
-    #: Charged evaluation and continuation work. Refused work is unspent.
+    #: Charged evaluation, continuation and restriction work. Refused work is unspent.
     steps: int
     #: Signed products visited to establish whether a branch still has worlds.
     restriction_terms: int = 0
@@ -324,25 +324,49 @@ def classify_floor_program(
     if not set(program.scope).issubset(axes) or (restricted is None and len(axes) != len(program.scope)):
         raise ValueError("the finite domain must cover exactly the program's input names")
     domain = tuple((name, integer_choices(axes[name])) for name in program.scope)
+    meter = _Meter(fuel, integer_bits=integer_bits)
     restriction_terms = 0
 
     def size_within(cell: Domain) -> int | None:
         nonlocal restriction_terms
         if restricted is None:
             return None
-        restriction_terms += restricted.term_count
+        work = restricted.term_count
+        meter.step(work)
+        restriction_terms += work
         return restricted.count_product(cell)
 
     env = tuple(
         next(iter(values)) if _choices_size(values) == 1 else UndeterminedInput(index)
         for index, (_, values) in enumerate(reversed(domain))
     )
-    population = size_within(domain)
-    pending: list[tuple[Domain, _FloorRead | None, int | None, int | None]] = (
-        [(domain, None, None, population)] if population != 0 else []
-    )
+    pending: list[tuple[Domain, _FloorRead | None, int | None, int | None]] = []
     classes: list[FloorClass] = []
-    meter = _Meter(fuel, integer_bits=integer_bits)
+    try:
+        population = size_within(domain)
+    except OutOfFuel:
+        classes.append(FloorClass(domain, None, "fuel"))
+    else:
+        if population != 0:
+            pending.append((domain, None, None, population))
+
+    def mark_unresolved(cell: Domain, population: int | None) -> None:
+        classes.append(FloorClass(cell, None, "fuel", population))
+        classes.extend(
+            FloorClass(unread, None, "fuel", retained) for unread, _, _, retained in reversed(pending)
+        )
+
+    def branches_for(
+        cell: Domain, axis: int, choices: Iterable[IntegerChoices], read: _FloorRead, *, suspend: bool,
+    ) -> list[tuple[Domain, _FloorRead, int | None, int | None]]:
+        branches = []
+        for values in choices:
+            branch = (*cell[:axis], (cell[axis][0], values), *cell[axis + 1 :])
+            retained = size_within(branch)
+            if retained != 0:
+                branches.append((branch, read, None if suspend else next(iter(values)), retained))
+        return branches
+
     while pending:
         cell, continuation, chosen, population = pending.pop()
         try:
@@ -355,7 +379,7 @@ def classify_floor_program(
         except InputDemand as demand:
             read = demand.continuation
             at = len(cell) - 1 - read.index
-            name, values = cell[at]
+            _, values = cell[at]
             remaining_cells = max_cells - len(classes) - len(pending)
             size = _choices_size(values)
             needs_abstraction = size > remaining_cells
@@ -364,15 +388,14 @@ def classify_floor_program(
                     outcome = _prove_large_class(read, cell, meter)
                 except _AffineBoundary as boundary:
                     split_at = len(cell) - 1 - boundary.index
-                    axis, choices = cell[split_at]
+                    _, choices = cell[split_at]
                     pieces = _cut_choices(choices, boundary.cuts) if isinstance(choices, range) else ()
                     if len(pieces) > 1:
-                        branches = []
-                        for piece in reversed(pieces):
-                            branch = (*cell[:split_at], (axis, piece), *cell[split_at + 1 :])
-                            size_in_branch = size_within(branch)
-                            if size_in_branch != 0:
-                                branches.append((branch, read, None, size_in_branch))
+                        try:
+                            branches = branches_for(cell, split_at, reversed(pieces), read, suspend=True)
+                        except OutOfFuel:
+                            mark_unresolved(cell, population)
+                            break
                         if len(branches) <= remaining_cells:
                             pending.extend(branches)
                             continue
@@ -380,25 +403,19 @@ def classify_floor_program(
                 except (_UnknownAbstraction, FloorResourceLimit, Stuck):
                     outcome = None
                 except OutOfFuel:
-                    classes.append(FloorClass(cell, None, "fuel", population))
-                    classes.extend(
-                        FloorClass(unread, None, "fuel", retained) for unread, _, _, retained in reversed(pending)
-                    )
+                    mark_unresolved(cell, population)
                     break
                 if outcome is not None or needs_abstraction:
                     classes.append(FloorClass(cell, outcome, "cells" if outcome is None else "computed", population))
                     continue
             ordered = reversed(values) if isinstance(values, range) else sorted(values, reverse=True)
-            for value in ordered:
-                branch = (*cell[:at], (name, frozenset({value})), *cell[at + 1 :])
-                size_in_branch = size_within(branch)
-                if size_in_branch != 0:
-                    pending.append((branch, read, value, size_in_branch))
+            try:
+                pending.extend(branches_for(cell, at, (frozenset({value}) for value in ordered), read, suspend=False))
+            except OutOfFuel:
+                mark_unresolved(cell, population)
+                break
         except OutOfFuel:
-            classes.append(FloorClass(cell, None, "fuel", population))
-            classes.extend(
-                FloorClass(unread, None, "fuel", retained) for unread, _, _, retained in reversed(pending)
-            )
+            mark_unresolved(cell, population)
             break
         except FloorResourceLimit:
             classes.append(FloorClass(cell, None, "integer_size", population))

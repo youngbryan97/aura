@@ -188,6 +188,8 @@ class IntegerPossibilities:
             if overlap is not None:
                 pending.append(IntegerRefutation(overlap, reason))
 
+        if not pending:
+            return 0
         before = self.count()
         deferred = dict.fromkeys(self._deferred)
         for refutation in pending:

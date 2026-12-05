@@ -432,7 +432,7 @@ class _EffectEvaluation:
             return None
         evidence = domain if isinstance(domain, IntegerPossibilities) else dict(zip(program.scope, domain, strict=True))
         prediction = classify_floor_program(program, evidence, fuel=self.remaining)
-        self.remaining -= prediction.steps + prediction.restriction_terms
+        self.remaining -= prediction.steps
         # A fuel refusal may leave unused fuel if a snapshot was unaffordable.
         # That work stays available for another, smaller proof.
         if prediction.complete and key is not None:

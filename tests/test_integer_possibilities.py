@@ -90,6 +90,29 @@ def test_constant_class_counts_only_worlds_that_survived_correlated_refutations(
     assert empty.complete and empty.counts == () and empty.steps == 0
 
 
+@pytest.mark.parametrize("fuel, visits", [(1, 0), (5, 2)])
+def test_the_floor_meters_restrictions_before_visiting_signed_products(monkeypatch, fuel, visits):
+    worlds = IntegerPossibilities({"x": {0, 1, 2, 3}, "y": range(10**30)})
+    worlds.exclude_products((({"x": {3}}, "empirically excluded"),))
+    probe = OpenFloorProgram.from_expression(V("x"), ("x",))
+    count_product = worlds.count_product
+    inspected = []
+
+    def count(cell):
+        inspected.append(cell)
+        return count_product(cell)
+
+    monkeypatch.setattr(worlds, "count_product", count)
+    partial = observe_floor_result(worlds, probe, 0, because="verified reading", fuel=fuel)
+    assert not partial.complete and not partial.counts and len(partial.classes) == 1
+    assert len(inspected) == visits
+    assert partial.restriction_terms == visits * 2 <= partial.steps <= fuel
+    assert worlds.count() == 3 * 10**30
+
+    complete = observe_floor_result(worlds, probe, 0, because="verified reading", fuel=100)
+    assert complete.complete and worlds.count() == 10**30
+
+
 def test_a_measured_transition_moves_previous_refutations_into_the_new_state():
     extent = 10**30
     worlds = IntegerPossibilities({"level": range(0, extent, 2), "source": range(extent)})
