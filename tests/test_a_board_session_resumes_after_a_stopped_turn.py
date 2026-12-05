@@ -184,6 +184,7 @@ async def test_an_interrupted_dispatch_can_advance_the_board_without_inventing_c
     assert held.session.game.believed.turn == SECOND
     assert held.session.game.did.as_record()["done"] == held.session.game.made == int(acknowledged)
     assert held.session.pending is None
+    assert held.session.in_progress
 
     await checkpoints.save("fixture board", window_game.owner, 1000.0, None)
     assert checkpoints.load("fixture board", window_game.owner, 1000.0) is None

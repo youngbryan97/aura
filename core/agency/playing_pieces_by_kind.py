@@ -760,7 +760,7 @@ class BoardSession:
 
     @property
     def in_progress(self) -> bool:
-        return self.game is not None and bool(self.game.made or self.game.theirs)
+        return self.game is not None and bool(self.game.made or self.game.theirs or self.game.last_followed)
 
     async def save(self) -> None:
         if self.checkpoint is not None:
