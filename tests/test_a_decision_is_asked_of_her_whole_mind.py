@@ -329,9 +329,13 @@ def test_a_way_on_that_led_nowhere_is_given_up_across_pursuits(monkeypatch) -> N
     assert later.chosen is None
     assert "BLACK Stockfish" in later.retry_exhausted
     assert "BLACK Stockfish" not in {o for a in later.answers for o in a.rules_out}
-    # Somewhere else, or for something else, it is not given up.
+    # Somewhere else, or for something else, it is not given up: it may be pressed there. What it came to here is
+    # heard there as nearly as the one situation is like the other
+    # (tests/test_a_request_in_other_words_keeps_what_it_led_to.py).
     elsewhere = asyncio.run(way_on._which_leads_on("Another App", act, texts, "BLACK Stockfish"))
-    assert elsewhere.chosen == "BLACK Stockfish"
+    assert "BLACK Stockfish" not in elsewhere.retry_exhausted and "BLACK Stockfish" in elsewhere.standing
+    memory = next(a for a in elsewhere.answers if a.faculty == "her memory of situations like this one")
+    assert memory.favours["BLACK Stockfish"] < 0
 
 
 def test_the_ways_on_to_what_began_all_led_on() -> None:

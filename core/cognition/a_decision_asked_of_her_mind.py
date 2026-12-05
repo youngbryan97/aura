@@ -117,6 +117,8 @@ class Asked:
     in_the_stream: bool = True
     #: Historical counts read by the arbiter for this exact decision snapshot.
     prior_outcomes: Mapping[str, tuple[int, int]] = field(default_factory=dict, repr=False, compare=False)
+    #: What each option came to in the other situations of this kind, each counted by how nearly its key means this one.
+    outcomes_nearby: Mapping[str, tuple[float, float]] = field(default_factory=dict, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -368,6 +370,70 @@ def _prior_outcomes(asked: Asked, kept: Mapping[str, Any]) -> Mapping[str, tuple
     return MappingProxyType(counts)
 
 
+#: The vectors of the situations' keys read so far: the words of a key do not change, and a kind asked of every act she
+#: takes keeps as many situations as are read on each decision.
+_KEY_VECTORS: dict[str, np.ndarray] = {}
+_KEY_VECTORS_LOCK = checked_lock("cognition.a_decision_asked_of_her_mind.key_vectors")
+
+
+def _key_vectors(keys: list[str]) -> np.ndarray | None:
+    """Each key's vector by meaning, of unit length, from her encoder; None where it gives none."""
+    with _KEY_VECTORS_LOCK:
+        missing = [key for key in dict.fromkeys(keys) if key not in _KEY_VECTORS]
+    if missing:
+        from core.language.learned_matcher import embed_sentences
+
+        vectors = embed_sentences(missing)
+        if len(vectors) != len(missing):
+            return None
+        with _KEY_VECTORS_LOCK:
+            for key, vector in zip(missing, vectors, strict=True):
+                one = np.asarray(vector, dtype=np.float64)
+                _KEY_VECTORS[key] = one / (np.linalg.norm(one) + 1e-12)
+            for old in list(_KEY_VECTORS)[:max(0, len(_KEY_VECTORS) - 2 * SITUATIONS_KEPT)]:
+                del _KEY_VECTORS[old]
+    with _KEY_VECTORS_LOCK:
+        held = [_KEY_VECTORS.get(key) for key in keys]
+    if any(vector is None for vector in held) or len({len(vector) for vector in held}) != 1:
+        return None
+    return np.vstack(held)
+
+
+def _outcomes_nearby(asked: Asked, kept: Mapping[str, Any]) -> Mapping[str, tuple[float, float]]:
+    """What each option offered came to in the other situations of this kind where it was tried, each situation counted
+    by how nearly its key means this one's: a request put in other words is the same request, and what was learned of
+    it is not lost for the wording. LIVE 5 December 2026 she had pressed "Play Chess" 27 times for "Play a game against
+    the other player" and 26 times it led on; asked "Please start a fresh game of chess in En Croissant against
+    Stockfish", worded a little differently from the time before, she had no memory of it and pressed "Puzzles"."""
+    if not asked.key:
+        return MappingProxyType({})
+    situations = (kept.get(asked.kind) or {}).get("situations") or {}
+    offered = set(asked.options)
+    others = [(key, history) for key, history in situations.items()
+              if key != asked.key and isinstance(history, Mapping) and offered.intersection(history)]
+    if not others:
+        return MappingProxyType({})
+    vectors = _key_vectors([asked.key, *(key for key, _history in others)])
+    if vectors is None:
+        return MappingProxyType({})
+    counts: dict[str, tuple[float, float]] = {}
+    for (_key, history), likeness in zip(others, vectors[1:] @ vectors[0], strict=True):
+        # A situation unlike this one says nothing of it; one like it says as much as it is like it.
+        weight = max(0.0, float(likeness))
+        if weight <= 0.0:
+            continue
+        for option in offered.intersection(history):
+            pair = history[option]
+            if not (isinstance(pair, (list, tuple)) and len(pair) == 2):
+                continue
+            successes, attempts = pair
+            if type(successes) is not int or type(attempts) is not int or not 0 <= successes <= attempts:
+                continue
+            good, tried = counts.get(option, (0.0, 0.0))
+            counts[option] = (good + weight * successes, tried + weight * attempts)
+    return MappingProxyType(counts)
+
+
 def _exhausted_retries(asked: Asked) -> frozenset[str]:
     if asked.given_up_after <= 0:
         return frozenset()
@@ -461,7 +527,13 @@ async def ask_her_mind(asked: Asked) -> Heard:
             kept, source_reads = await asyncio.to_thread(_decision_evidence, asked)
     except TimeoutError:
         kept, source_reads = {}, ()
-    asked = replace(asked, source_reads=source_reads, prior_outcomes=_prior_outcomes(asked, kept))
+    try:
+        async with asyncio.timeout_at(deadline):
+            nearby = await asyncio.to_thread(_outcomes_nearby, asked, kept)
+    except TimeoutError:
+        nearby = {}
+    asked = replace(asked, source_reads=source_reads, prior_outcomes=_prior_outcomes(asked, kept),
+                    outcomes_nearby=nearby)
     retry_exhausted = _exhausted_retries(asked)
     publish = _publish if asked.in_the_stream else _not_published
     publish("a_decision_asked", {"schema": "aura.decision_asked.v1", "kind": asked.kind, "id": asked.id,
@@ -616,6 +688,18 @@ def _what_came_of_it_before(asked: Asked) -> Answer | None:
     }
     return Answer("her memory of her own decisions", favours,
                   because="what each option came to here before") if favours else None
+
+
+@answers("her memory of situations like this one", rests_on=(WHAT_CAME_OF_IT,))
+def _what_came_of_it_in_situations_like_this(asked: Asked) -> Answer | None:
+    """What each option came to in other situations of this kind, as nearly as they mean this one. It rests on what
+    came of her choices, as her memory of this very situation does, so where both speak they count between them once."""
+    favours = {
+        option: 2 * (good + 1) / (tried + 2) - 1
+        for option, (good, tried) in asked.outcomes_nearby.items()
+    }
+    return Answer("her memory of situations like this one", favours,
+                  because="what each option came to in situations like this one") if favours else None
 
 
 @answers("her sense of what can be done", rests_on=(WHAT_CAME_OF_IT,))

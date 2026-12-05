@@ -1001,6 +1001,34 @@ class HostAutomationProvider(_ReadsTheScreen):  # type: ignore[misc]
         self._log_receipt(receipt)
         return receipt
 
+    async def menu_items(self, app_name: str) -> AutomationReceipt:
+        """The items of an application's menu bar menus, as (menu, item) pairs in the order shown; separators left
+        out. A read: nothing is pressed."""
+        script = f'''
+            tell application "System Events"
+                tell process {_as_applescript_string(app_name)}
+                    set out to ""
+                    repeat with m in menu bar items of menu bar 1
+                        set menuName to name of m
+                        try
+                            repeat with i in menu items of menu 1 of m
+                                set itemName to name of i
+                                if itemName is not missing value then set out to out & menuName & tab & itemName & linefeed
+                            end repeat
+                        end try
+                    end repeat
+                    return out
+                end tell
+            end tell
+        '''
+        receipt = await AppleScriptRunner.run(script, timeout=5.0, read_only=True, source="host_automation.menu_items")
+        receipt.action = "menu_items"
+        receipt.target = app_name
+        if receipt.success:
+            pairs = [line.split("\t", 1) for line in str(receipt.result or "").splitlines() if "\t" in line]
+            receipt.result = [(menu.strip(), item.strip()) for menu, item in pairs if menu.strip() and item.strip()]
+        return receipt
+
     async def type_text(
         self, text: str, use_clipboard: bool = True, *, expect_app: str = ""
     ) -> AutomationReceipt:

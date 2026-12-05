@@ -20,6 +20,7 @@ import logging
 import re
 import time
 import unicodedata
+from collections.abc import Mapping
 from typing import Any
 
 import numpy as np
@@ -455,21 +456,39 @@ def _register_what_reads_a_way_on() -> None:
     @answers("her sense of what the words mean", kinds=(WAY_ON,))
     def _by_meaning(asked: Any) -> Any:
         meant = asked.situation.get("meant")
-        return Answer("her sense of what the words mean", {meant: 1.0}, because="it means most nearly what was asked") \
-            if meant in asked.options else None
+        if meant not in asked.options:
+            return None
+        return Answer("her sense of what the words mean", _as_near_as_meant(meant, asked.situation.get("meaning")),
+                      because="it means most nearly what was asked")
+
+
+def _as_near_as_meant(meant: str, meaning: Any) -> dict[str, float]:
+    """How much the words say for each control the choice was made among: the one chosen by them fully, one that means
+    no more than the middle of what the screen says nothing, and the rest by where they stand between. Two controls
+    that mean what was asked as nearly as each other are both spoken for: LIVE 5 December 2026 at En Croissant's start
+    page "Puzzles" and "Play Chess" were both 0.85 from "start a fresh game of chess", and the words spoke for
+    "Puzzles" alone, so her memory of what "Play Chess" had led to 26 times could not be heard against them."""
+    if not isinstance(meaning, Mapping) or "middle" not in meaning or meant not in (meaning.get("of") or {}):
+        return {meant: 1.0}
+    scores, middle = dict(meaning["of"]), float(meaning["middle"])
+    top = float(scores[meant])
+    if top <= middle:
+        return {meant: 1.0}
+    return {text: max(-1.0, min(1.0, (float(score) - middle) / (top - middle))) for text, score in scores.items()}
 
 
 _register_what_reads_a_way_on()
 
 
-async def _which_leads_on(target_app: str, act: str, texts: list[str], meant: str) -> Any:
+async def _which_leads_on(target_app: str, act: str, texts: list[str], meant: str,
+                          meaning: Mapping[str, Any] | None = None) -> Any:
     """Which control leads on to ``act``, as her whole mind reads it: what the words mean, and her memory of where each
-    control led when it was pressed for this in this application before."""
+    control led when it was pressed for this in this application before, or for something like it."""
     from core.cognition.a_decision_asked_of_her_mind import Asked, ask_her_mind
 
     # Given up after as many presses as one pursuit gives a way on, across pursuits as within one.
     return await ask_her_mind(Asked(kind=WAY_ON, options=tuple(dict.fromkeys(texts)), key=f"{target_app}|{act}",
-                                    situation={"application": target_app, "meant": meant},
+                                    situation={"application": target_app, "meant": meant, "meaning": meaning or {}},
                                     given_up_after=PRESSES_OF_A_WAY_ON, within_s=DECIDE_WITHIN_S))
 
 
@@ -532,6 +551,8 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
             logger.info("a way on in %r by its observed outcome: %r for %r", target_app, label, acts[act][:60])
             return await _pressed(region, regions, target_app, reading, keep, read_screen, from_a_window)
     chosen = _stands_out(scores)
+    # The controls the choice is made among, and so those the words speak for when her whole mind is asked.
+    among_these = list(range(len(texts)))
     # What is drawn to be pressed first. A person looking for the way on looks at the buttons and the cards, and reads
     # the words set among other words (a heading, a name, a date) as things to read. Among the controls in a box of
     # their own, the one that stands out is taken, where it means more than the middle of what the screen says. LIVE
@@ -547,6 +568,7 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
                             target_app, texts[boxed[among]][:60], scores[boxed[among]], texts[chosen][:60],
                             scores[chosen])
             chosen = boxed[among]
+            among_these = list(boxed)
     # The control that means most nearly what was asked, pressed as often as a way on is given, without what was asked
     # coming of it, has been answered: it is not the way. Which other control does the next step is the question put
     # where nothing stands out. LIVE 25 November 2026 at a finished game "BLACK Stockfish" was pressed twice, the board
@@ -576,7 +598,19 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
         # Beside what the words mean, her memory of where each control led when pressed for this here before. LIVE 23,
         # 25, 26 and 29 November 2026 at a finished game "BLACK Stockfish" was pressed for a new game, and each pursuit
         # learned only for itself that it led nowhere.
-        heard = await _which_leads_on(target_app, acts[act], texts, texts[chosen])
+        meaning = {"middle": float(np.median(scores)), "of": {}}
+        for i in among_these:
+            meaning["of"][texts[i]] = max(scores[i], meaning["of"].get(texts[i], float("-inf")))
+        heard = await _which_leads_on(target_app, acts[act], texts, texts[chosen], meaning)
+        other = texts.index(heard.chosen) if heard.chosen in texts and heard.chosen != texts[chosen] else None
+        if other is not None:
+            other_label = " / ".join(r["text"] for r in controls[other])
+            if not (taken.count(other_label) >= PRESSES_OF_A_WAY_ON or other_label in keep.get("ways_on_answered", [])):
+                # Her whole mind chose another control here: what the words mean, weighed with what pressing each has
+                # come to for this and for what is like it. That one is pressed.
+                logger.info("her whole mind chose %r over %r in %r for %r", texts[other][:80], texts[chosen][:80],
+                            target_app, acts[act][:60])
+                chosen = other
         if heard.chosen != texts[chosen]:
             held_against = {a for answer in heard.answers for a in answer.rules_out} | {
                 o for answer in heard.answers for o, v in answer.favours.items() if v < 0}
@@ -584,6 +618,14 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
                         "to her", texts[chosen][:80], target_app)
             exhausted = True
     if chosen is None or exhausted:
+        # Where a press of hers brought this surface and nothing on it leads on, back to the one it left, where the
+        # other ways were (core/skills/screen_pursuit_the_way_back.py). LIVE 5 December 2026 "Train" brought puzzle
+        # training for "start a fresh game", and she pressed what had come with it for five minutes.
+        if from_a_window:
+            from .screen_pursuit_the_way_back import took_the_way_back
+
+            if await took_the_way_back(target_app, keep, reading, read_screen, from_a_window):
+                return True
         # What she has seen the controls here lead to, before anything else: a control that has brought one meaning
         # what was asked, or one that came when it went away (core/skills/screen_pursuit_what_a_control_led_to.py).
         # Bryan, 30 November 2026: at a game under way, pressing "Resign" would have let her start a new one.
