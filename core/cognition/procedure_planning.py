@@ -42,6 +42,17 @@ class ProcedurePlan:
     expanded: int
     reason: str
     value_obligations: tuple[tuple[str, Precondition], ...] = ()
+    execution_bindings: tuple[tuple, ...] | None = None
+
+    def verify_bindings(self, registry: ProcedureRegistry) -> None:
+        """Check that this plan still addresses the procedures it selected."""
+        if self.execution_bindings is None:
+            return
+        current = tuple(registry.plan_binding(identity) for identity in self.procedure_ids)
+        if None in current:
+            raise ValueError("planned procedure is no longer available")
+        if current != self.execution_bindings:
+            raise ValueError("planned procedure contract changed")
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,10 +234,13 @@ def _search_procedure_plans(
             path = (procedure.procedure_id, *suffix)
             pending_observations = (*added_obligations, *obligations)
             if all(item.satisfied_by(state) for _, item in canonical):
+                bindings = tuple(registry.plan_binding(identity) for identity in path)
+                if None in bindings:
+                    continue
                 plans.append(ProcedurePlan(
                     requested, path, True, expanded,
                     "value_observation_required" if pending_observations else "dependencies_satisfied",
-                    pending_observations,
+                    pending_observations, bindings,
                 ))
                 if len(plans) >= max_plans:
                     return ProcedurePlanSearch(requested, tuple(plans), expanded, False, "plan_limit")
@@ -271,6 +285,7 @@ def execute_procedure_plan(
         return ProcedureGoalExecution(
             plan, None, all(item.satisfied_by(state) for item in plan.requirements),
         )
+    plan.verify_bindings(registry)
     parts = [registry.get(identity) for identity in plan.procedure_ids]
     if any(part is None or part.retired for part in parts):
         raise ValueError("planned procedure is no longer available")

@@ -32,6 +32,7 @@ def plan_action_key(registry: ProcedureRegistry, plan: ProcedurePlan) -> str:
     """Bind the ordered computation and requested goal, never local IDs."""
     if not plan.found or not plan.procedure_ids:
         raise ValueError("feedback needs an executable nonempty plan")
+    plan.verify_bindings(registry)
     contracts = tuple(registry.execution_contract(identity) for identity in plan.procedure_ids)
     if None in contracts:
         raise ValueError("procedure feedback needs stable executable contracts")

@@ -258,6 +258,52 @@ def test_failed_or_retired_plan_never_runs_or_claims_success(monkeypatch):
     assert calls == []
 
 
+@pytest.mark.parametrize("interned", [False, True])
+def test_plan_cannot_dispatch_a_colliding_registration(interned):
+    from core.reasoning.procedure_value import plan_action_key
+
+    source, other = ProcedureRegistry(), ProcedureRegistry()
+    writes = (Effect("enabled", "boolean"),)
+    signature = Signature((), writes)
+    goal = (Precondition("enabled", "boolean", True),)
+    if interned:
+        intended = source.intern("enable", "a" * 64, "enable", Backend.TOOL, signature)
+        replacement = other.intern("enable", "b" * 64, "enable", Backend.TOOL, signature)
+    else:
+        intended = _register(source, "enable", writes=writes)
+        replacement = _register(other, "disable", writes=writes)
+    plan = _plan(source, {}, goal)
+    assert plan.procedure_ids == (intended.procedure_id,) == (replacement.procedure_id,)
+    calls = []
+
+    def backend(procedure, state, context):
+        calls.append(procedure.name)
+        return BackendResult({"enabled": True})
+
+    with pytest.raises(ValueError, match="contract changed"):
+        execute_procedure_plan(other, plan, {}, backends={Backend.TOOL: backend})
+    if interned:
+        with pytest.raises(ValueError, match="contract changed"):
+            plan_action_key(other, plan)
+    assert calls == []
+    assert execute_procedure_plan(source, plan, {}, backends={Backend.TOOL: backend}).completed
+    assert calls == ["enable"]
+
+
+def test_plan_can_reuse_the_same_executable_contract_in_another_registry():
+    from core.reasoning.procedure_value import plan_action_key
+
+    source, other = ProcedureRegistry(), ProcedureRegistry()
+    signature = Signature((), (Effect("answer", "integer"),))
+    for registry in (source, other):
+        registry.intern("compute", "a" * 64, "compute", Backend.TOOL, signature)
+    plan = _plan(source, {}, (Precondition("answer", "integer", 7),))
+    assert plan_action_key(source, plan) == plan_action_key(other, plan)
+    assert execute_procedure_plan(other, plan, {}, backends={
+        Backend.TOOL: lambda *args: BackendResult({"answer": 7}),
+    }).completed
+
+
 def test_backend_failure_and_stale_state_are_not_successful_goals():
     registry = ProcedureRegistry()
     _register(registry, "run", reads=(Precondition("x", "integer"),), writes=(Effect("answer", "integer"),))

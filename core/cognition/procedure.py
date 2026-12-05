@@ -51,6 +51,7 @@ possibly apply rather than with the number that exist.
 from __future__ import annotations
 
 import time
+import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
@@ -580,6 +581,7 @@ class ProcedureRegistry:
 
     def __init__(self, *, max_procedures: int=20000, clock: Any=lambda: time.time()) -> None:
         self._lock = checked_lock("core.cognition.procedure.ProcedureRegistry", reentrant=True)
+        self._instance_id = uuid.uuid4().hex
         self._procedures: dict[str, Procedure] = {}
         self._interned: dict[tuple[Backend, str], tuple[str, str]] = {}
         self._intern_key_by_procedure: dict[str, tuple[Backend, str]] = {}
@@ -702,6 +704,14 @@ class ProcedureRegistry:
     def get(self, procedure_id: str) -> Procedure | None:
         with self._lock:
             return self._procedures.get(procedure_id)
+
+    def plan_binding(self, procedure_id: str) -> tuple | None:
+        """Address a callable contract or one registration within this registry."""
+        with self._lock:
+            procedure = self._procedures.get(procedure_id)
+            if procedure is None or procedure.retired:
+                return None
+            return self.execution_contract(procedure_id) or ("registration", self._instance_id, procedure_id)
 
     def execution_contract(self, procedure_id: str) -> tuple | None:
         """Stable execution identity, without the registry's process-local IDs.
