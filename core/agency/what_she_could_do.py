@@ -210,7 +210,7 @@ def things_to_find_out(hers: HerOwnTime, looks: LooksInto) -> list[Option]:
                 came, _inquiry = await _look_into(hers, looks, f"want:{want.thing}", want.label)
             finally:
                 await asyncio.to_thread(record.stopped, "act", want.thing)
-            if came.put_down:
+            if came.put_down or came.declined:
                 return came
             await asyncio.to_thread(lambda: record.went(want.thing, FIND_OUT, label=want.label))
             if came.got <= 0.0:

@@ -276,13 +276,15 @@ def test_a_thing_she_wants_is_looked_into_and_only_what_she_had_not_read_counts(
 
     monkeypatch.setattr(what_she_wants, "get_what_she_wants", lambda: Record())
     hers = _hers(tmp_path)
-    stands = iter(["answered", "open", "open", None])
+    stands = iter(["answered", "open", "open", "deferred", None])
 
     async def looks(inquiry, seen):
         assert inquiry.about == "limpets"
         stood = next(stands)
-        if stood is None:
+        if stood == "deferred":
             raise NotNowError("its lane is held")
+        if stood is None:
+            return None
         question = Question("Where do limpets go?", "limpets homing", stood, "They home." if stood != "open" else "", "they home", "https://a.example" if stood != "open" else "")
         if stood == "answered":
             question.evidence = AnswerEvidence(question.question, question.answer, (Reading(question.where, "checked"),))
@@ -291,12 +293,17 @@ def test_a_thing_she_wants_is_looked_into_and_only_what_she_had_not_read_counts(
         return Answered(question, ("https://a.example", "https://b.example"))
 
     (option,) = what_she_could_do.things_to_find_out(hers, looks)
-    first, second, third, fourth = (asyncio.run(option.does()) for _ in range(4))
+    first, second, third, fourth, exhausted = (asyncio.run(option.does()) for _ in range(5))
     assert (first.got, second.got, third.got) == (1.0, 0.0, 0.0) and fourth.put_down
+    assert exhausted.declined
     assert went == ["subject:limpets"] * 3 and failed == ["subject:limpets"] * 2, "a deferred pass is not a failed pass"
     assert [f["where"] for f in hers.found] == ["https://a.example"] and hers.found[0]["about"] == "Where do limpets go?"
     (again,) = what_she_could_do.things_to_find_out(hers, looks)
     assert option.known["new"] == 0.25 and option.known["answered"] == 0.0 and again.known["answered"] == 1 / 3
+    for question in hers.inquiries["want:subject:limpets"].questions:
+        if not question.verified:
+            question.stands = "let go"
+    assert what_she_could_do.things_to_find_out(hers, looks) == []
 
 
 def test_what_somebody_asked_and_did_not_get_is_gone_on_with(tmp_path, monkeypatch):
