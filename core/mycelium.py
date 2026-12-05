@@ -779,6 +779,7 @@ class RootedFlowHandle:
             self._target,
             priority=self._priority,
             message=message,
+            copied=False,
         )
 
     def pulse(self, success: bool = True) -> None:
@@ -787,6 +788,7 @@ class RootedFlowHandle:
             self._target,
             priority=self._priority,
             success=success,
+            copied=False,
         )
 
     def __getattr__(self, name: str) -> Any:
@@ -1612,8 +1614,12 @@ class MycelialNetwork(_ReadsTheVault):
         priority: float,
         message: str | None = None,
         success: bool | None = None,
-    ) -> Hypha:
-        """Atomically bind one flow event to the currently published owner."""
+        copied: bool = True,
+    ) -> Hypha | None:
+        """Atomically bind one flow event to the currently published owner; a copy of the hypha where ``copied``.
+
+        A log or a pulse reads nothing back, and the deep copy of the hypha and its trace was made on her loop for every
+        one (stall dump of 5 December 2026, 16:32:26 UTC)."""
         hypha_id = self._hypha_id(source, target)
         with MycelialNetwork._lock:
             owner = self._active_owner_locked()
@@ -1626,6 +1632,7 @@ class MycelialNetwork(_ReadsTheVault):
                     priority=priority,
                     message=message,
                     success=success,
+                    copied=copied,
                 )
             hypha = self.hyphae.get(hypha_id)
             if hypha is None:
@@ -1637,7 +1644,7 @@ class MycelialNetwork(_ReadsTheVault):
             if message is not None:
                 hypha.log(message)
                 self._mark_topology_mutated_locked()
-            return hypha.model_copy(deep=True)
+            return hypha.model_copy(deep=True) if copied else None
 
     def set_hypha_strength(
         self,
