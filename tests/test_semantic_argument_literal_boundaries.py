@@ -7,7 +7,6 @@ import pytest
 
 from core.learning.semantic_program_ir import TokenSpan
 from core.learning.semantic_program_transducer_fitting import (
-    _argument_literal_boundaries,
     _argument_span_respects_literals,
 )
 
@@ -44,5 +43,17 @@ def test_boundary_policy_is_bound_and_does_not_change_learned_coefficients():
     assert compositional_semantic_program_transducer_from_dict(candidate.to_dict()).receipt_sha256 == candidate.receipt_sha256
 
 
-def test_registered_boundary_invariant():
-    assert _argument_literal_boundaries()
+@pytest.mark.parametrize("broken", [False, True])
+def test_registered_argument_invariants_use_verifier_contract(monkeypatch, broken):
+    from core.learning import semantic_program_transducer_fitting as fitting
+    from core.verify.invariants import verify
+
+    if broken:
+        monkeypatch.setattr(fitting, "_argument_span_respects_literals", lambda *_: True)
+        monkeypatch.setattr(fitting, "_retained_argument_mentions", lambda *_, **__: [])
+    names = {"semantic.argument_literal_boundaries", "semantic.mention_pruning_preserves_feasible_replacement"}
+    report = verify("semantic_program", record=False)
+    assert names.isdisjoint(report.skipped)
+    violations = [violation for violation in report.violations if violation.invariant in names]
+    assert {violation.invariant for violation in violations} == (names if broken else set())
+    assert all(violation.subject.startswith("TokenSpan(") for violation in violations)

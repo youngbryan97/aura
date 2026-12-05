@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Final
 
@@ -84,7 +84,7 @@ from core.learning.semantic_relation_tissue import (
 from core.learning.semantic_relation_tissue import (
     _RelationDecisionBatch as _RelationDecisionBatch,
 )
-from core.verify.invariants import invariant
+from core.verify.invariants import Violation, invariant
 
 from .semantic_program_transducer_fitting_chart_calibration import (  # noqa: F401  (re-exported: they were defined here)
     _calibrate_operation_charts,
@@ -1335,15 +1335,17 @@ def _retained_argument_mentions(
     "semantic.mention_pruning_preserves_feasible_replacement", scope="semantic_program",
     owner="core/learning/semantic_program_transducer_fitting.py", observational=False,
 )
-def _mention_pruning_preserves_feasible_replacement() -> tuple:
+def _mention_pruning_preserves_feasible_replacement() -> Iterator[Violation]:
     candidates = [(8., TokenSpan(0, 4)), (8., TokenSpan(1, 2)),
                   (9., TokenSpan(0, 5)), (1., TokenSpan(6, 7))]
     selected = _retained_argument_mentions(candidates, overlap_complete=True)
     for score, span in candidates:
-        assert any(value >= score and span.start <= other.start and other.end <= span.end
-                   for value, other in selected)
-    assert candidates[-1] in selected
-    return ("Every discarded mention has a no-worse subset with the same binding.",)
+        if not any(value >= score and span.start <= other.start and other.end <= span.end
+                   for value, other in selected):
+            yield Violation(
+                subject=str(span),
+                message=f"mention at score {score} has no retained subset at least as strong",
+            )
 
 
 def _argument_span_respects_literals(span: TokenSpan, literals: Sequence[TokenSpan]) -> bool:
@@ -1357,14 +1359,19 @@ def _argument_span_respects_literals(span: TokenSpan, literals: Sequence[TokenSp
 
 @invariant("semantic.argument_literal_boundaries", scope="semantic_program",
            owner="core/learning/semantic_program_transducer_fitting.py", observational=False)
-def _argument_literal_boundaries() -> tuple:
+def _argument_literal_boundaries() -> Iterator[Violation]:
     literal = TokenSpan(2, 5)
     for start in range(7):
         for end in range(start + 1, 8):
             span = TokenSpan(start, end)
-            if _argument_span_respects_literals(span, (literal,)):
-                assert end <= 2 or start >= 5 or (start <= 2 and end >= 5)
-    return ("Argument references do not split parsed literal atoms.",)
+            expected = end <= literal.start or start >= literal.end or (
+                start <= literal.start and end >= literal.end
+            )
+            if _argument_span_respects_literals(span, (literal,)) != expected:
+                yield Violation(
+                    subject=str(span),
+                    message=f"argument span should be {'accepted' if expected else 'rejected'} for {literal}",
+                )
 
 
 def _assign_typed_arguments_ranked_options(
