@@ -23,7 +23,7 @@ class Settled:
     #: The request the turn belongs to, where it belongs to one.
     request: Request | None = None
     #: ``new``, ``on_with`` (taken up again), ``told_more`` (under way, and given more), ``how_it_stands``, ``hers_goes_on``
-    #: (work of her own she stopped for them, and nothing they asked for), or ``nothing``.
+    #: (work of her own she stopped for them, and nothing they asked for), ``ambiguous``, or ``nothing``.
     what: str = "nothing"
 
 
@@ -60,6 +60,9 @@ def settle(asked: Asked, ledger: RequestsOfHer, *, conversation: str, before: Se
     # What a turn about work may be about, the work last touched last; and what one that names nothing may go on with, which
     # is no work the conversation has since left for something else.
     may_be = named or held
+    asked = _of_what_was_made(asked, may_be)
+    if len(named) > 1 and asked.effect in ABOUT_WORK_ASKED_FOR and asked.decision != "talk":
+        return Settled(replace(asked, effect=TALK, decision="talk", request_id=""), what="ambiguous")
     may_go_on = named or [request for request in held if request.id not in left]
     latest = may_be[-1] if may_be else None
     unfinished = next((request for request in reversed(may_go_on) if request.stands in UNFINISHED), None)
@@ -72,7 +75,6 @@ def settle(asked: Asked, ledger: RequestsOfHer, *, conversation: str, before: Se
         # an unfinished program it had nothing to do with. That turn was answered as that work's, and the program's
         # writing held her model through the rest of the conversation.
         asked = replace(asked, decision="act")
-    asked = _of_what_was_made(asked, may_be)
     if not asked.acts:
         return Settled(asked)
     if asked.effect == "status":

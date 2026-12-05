@@ -7428,7 +7428,6 @@ async def _api_chat_turn_crash_safe_persistence(_chat_session_id, _qualified_sta
                 from core.conversation.turn_evidence_custody import record_turn_grounding
 
                 record_turn_grounding(work_evidence)
-                effective_user_message += f"\n\n{work_evidence}"
         except _CHAT_RECOVERABLE_ERRORS as exc:
             record_degradation("chat.work_awareness", exc, action="work records were unavailable for this turn")
     referential_anchor = (

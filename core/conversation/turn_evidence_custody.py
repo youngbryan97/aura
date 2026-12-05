@@ -110,6 +110,8 @@ class TurnEvidenceCustody:
         self._runtime_notices: set[str] = set()
         self._grounding: list[str] = []
         self._work_subjects: tuple[str, ...] = ()
+        self._work_subject_confirmed = False
+        self._work_status_project: str = ""
         self._work_status_request: str = ""
         self._work_status_summary: str = ""
         self._world_evidence: list[str] = []
@@ -551,12 +553,14 @@ def turn_grounding_evidence() -> tuple[str, ...]:
     return custody.grounding() if custody is not None else ()
 
 
-def record_turn_work_subjects(project_ids: tuple[str, ...]) -> None:
+def record_turn_work_subjects(project_ids: tuple[str, ...], *, observed: bool = False) -> None:
+    """Keep catalogue matches until the route settles a Work subject."""
     custody = current_turn_evidence_custody()
     if custody is not None and custody.admits_current_execution() and project_ids:
         with custody._lock:
-            if not custody._closed:
+            if not custody._closed and not (observed and custody._work_subject_confirmed):
                 custody._work_subjects = project_ids
+                custody._work_subject_confirmed = not observed
 
 
 def turn_work_subjects() -> tuple[str, ...]:
@@ -573,6 +577,7 @@ def record_turn_work_status(project_id: str, request: str, summary: str) -> None
     if custody is not None and custody.admits_current_execution():
         with custody._lock:
             if not custody._closed and custody._work_subjects == (project_id,):
+                custody._work_status_project = project_id
                 custody._work_status_request = " ".join(request.split())
                 custody._work_status_summary = summary
 
@@ -583,7 +588,8 @@ def turn_work_status_summary(request: str) -> str:
     if custody is None or not custody.admits_current_execution():
         return ""
     with custody._lock:
-        if custody._closed or custody._work_status_request != " ".join(request.split()):
+        if (custody._closed or custody._work_status_request != " ".join(request.split())
+                or custody._work_subjects != (custody._work_status_project,)):
             return ""
         return custody._work_status_summary
 

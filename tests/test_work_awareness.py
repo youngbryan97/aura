@@ -52,14 +52,23 @@ def test_work_design_wins_over_the_latest_different_request(catalogue):
 async def test_named_status_reads_her_project_without_resuming_any_work(catalogue, monkeypatch):
     from core.brain import reasoning_amplifier_v2 as amplifier
     from core.brain.observable_registry import _matches_corpus
-    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.conversation.surface_disposition import turn_tool_receipts
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody, record_turn_work_subjects
+    from core.runtime.begun_early import in_a_turn
+    from core.understanding import work_awareness
     from interface.routes import chat_no_reply
 
-    _, _, own, _ = catalogue
+    _, _, own, other = catalogue
     message = "What was Little Virtual Computer built to do, and how many of its checks are passing?"
-    recorded = []
+    reads = []
+    read = work_awareness.observe_work
+
+    def counted(*args, **kwargs):
+        reads.append(args[0])
+        return read(*args, **kwargs)
+
+    monkeypatch.setattr(work_awareness, "observe_work", counted)
     monkeypatch.setattr(chat_carrying_out, "hold", lambda *_: None)
-    monkeypatch.setattr(chat_carrying_out, "_recorded", lambda said, payload, **kwargs: recorded.append(payload))
     monkeypatch.setattr(amplifier, "classify_task_type", lambda _text: pytest.fail("search reopened a settled Work read"))
     monkeypatch.setattr(chat, "_known_answer_for_this_turn", lambda: "")
     monkeypatch.setattr(chat, "_what_the_tools_found", lambda: "")
@@ -67,6 +76,7 @@ async def test_named_status_reads_her_project_without_resuming_any_work(catalogu
     with (
         bind_shared_past_scope(SharedPastScope(SESSION, "local-owner", "owner")),
         bind_turn_evidence_custody(session_id=SESSION, turn_id="observed-work-status"),
+        in_a_turn(),
     ):
         await chat_carrying_out.owner_work_awareness(message, session_id=SESSION)
         assert _matches_corpus(message)
@@ -82,14 +92,56 @@ async def test_named_status_reads_her_project_without_resuming_any_work(catalogu
         assert "Recorded requirements — 1 met, 1 unmet, 0 unresolved." in held
         assert chat_no_reply.what_the_runtime_held("How many checks does Watchlist pass?") == ""
         assert _matches_corpus("How does a physical computer interpret an instruction?")
+        (receipt,) = turn_tool_receipts()
+        assert receipt["action"] == "read_work_record" and receipt["ok"] and not receipt["effect_observed"]
+        assert own.id in receipt["observed_content"]
+        assert reads == [message]
+        record_turn_work_subjects((other.id,))
+        await chat_carrying_out.owner_work_awareness(message, session_id=SESSION)
+        assert chat_no_reply.what_the_runtime_held(message) == ""
     assert _matches_corpus(message)
     assert chat_no_reply.what_the_runtime_held(message) == ""
-    assert recorded[0]["named_work"][0]["id"] == own.id
     assert own.stands == PARTLY
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("effect", ["resume", "program_changed"])
+async def test_work_admission_keeps_duplicate_names_ambiguous(catalogue, monkeypatch, effect):
+    from core.conversation.surface_disposition import turn_tool_receipts
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime import watched_goal
+    from core.understanding import carrying_out
+
+    ledger, _, own, other = catalogue
+    other.project_name = "Little Virtual Computer"
+    other.made["page"] = "/owned/page"
+    message = "Go on with Little Virtual Computer."
+
+    async def no_previous(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(watched_goal, "read_named_continuation", lambda _: None)
+    monkeypatch.setattr(chat_carrying_out, "_the_exchange_before", no_previous)
+    monkeypatch.setattr(carrying_out, "begin", lambda *_, **__: pytest.fail("an ambiguous reference started work"))
+    with (
+        bind_shared_past_scope(SharedPastScope(SESSION, "local-owner", "owner")),
+        bind_turn_evidence_custody(session_id=SESSION, turn_id="ambiguous-work"),
+    ):
+        assert await chat_carrying_out._take_up(
+            Asked(message, effect, "act"), message, session_id=SESSION, attachments=[],
+            his=True, on_admitted=lambda *_: pytest.fail("an ambiguous reference admitted work"),
+        )
+        (receipt,) = turn_tool_receipts()
+        assert receipt["action"] == "read_work_record" and not receipt["effect_observed"]
+        assert own.id in receipt["observed_content"] and other.id in receipt["observed_content"]
+        assert len(ledger.all()) == 2 and own.stands == PARTLY
+
+
+@pytest.mark.asyncio
 async def test_ordinary_chat_passes_project_evidence_to_cognition(catalogue, monkeypatch):
+    from core.brain.llm.mlx_client import _bounded_surface_grounding_evidence
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+
     async def empty(*args, **kwargs):
         return None
 
@@ -97,14 +149,19 @@ async def test_ordinary_chat_passes_project_evidence_to_cognition(catalogue, mon
     monkeypatch.setattr(chat, "_build_retained_memory_evidence_context", empty)
     monkeypatch.setattr(chat, "_collect_named_url_evidence", empty)
     message = "What is the purpose of Little Virtual Computer?"
-    with bind_shared_past_scope(SharedPastScope(SESSION, "local-owner", "owner")):
+    with (
+        bind_shared_past_scope(SharedPastScope(SESSION, "local-owner", "owner")),
+        bind_turn_evidence_custody(session_id=SESSION, turn_id="work-evidence"),
+    ):
         effective, _ = await chat._api_chat_turn_crash_safe_persistence(
             SESSION, False, message, "", False, False, None,
         )
-    assert effective.startswith(message)
-    assert "An offline simulator with a step debugger." in effective
-    assert '"progress": "partly"' in effective
-    assert "Watchlist" not in effective
+        (work_evidence,) = _bounded_surface_grounding_evidence()
+    assert effective == message
+    assert "An offline simulator with a step debugger." in work_evidence
+    assert '"progress": "partly"' in work_evidence
+    assert "Watchlist" not in work_evidence
+    assert _bounded_surface_grounding_evidence() == []
     with bind_shared_past_scope(SharedPastScope(SESSION, "paired", "paired_device")):
         assert await chat_carrying_out.owner_work_awareness(message, session_id=SESSION) is None
 

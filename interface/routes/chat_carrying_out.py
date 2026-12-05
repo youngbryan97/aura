@@ -19,7 +19,7 @@ from core.runtime.what_this_turn_asks import Asked, hold, this_turn
 from core.understanding.effects import BY_NAME
 from core.understanding.examples import Turn
 from core.understanding.her_model_between_turns import ORIGIN, nobody_waiting
-from core.understanding.requests_of_her import ASKED, OFFERED, SET_ASIDE, Ask, Request, get_requests_of_her, line_of
+from core.understanding.requests_of_her import ASKED, HERSELF, OFFERED, SET_ASIDE, Ask, Request, get_requests_of_her, line_of
 from core.understanding.what_is_meant import Meant
 from core.understanding.workbench import get_workbench
 from interface.routes.chat_common import _CHAT_RECOVERABLE_ERRORS
@@ -30,7 +30,10 @@ __all__ = ["ORIGIN", "ask_them", "record_work_reply", "said_to_work", "take_up_w
 
 #: The least time her words on what a request came to may take to form.
 LEAST_S = 60.0
-def _recorded(said: str, returned: dict[str, Any], *, ok: bool = True, request: Request | None = None) -> None:
+def _recorded(
+    said: str, returned: dict[str, Any], *, ok: bool = True, request: Request | None = None,
+    read_only: bool = False,
+) -> None:
     """Her call, and what it came back with, where her turn reads its calls; with ``request``, each part of it that is not
     so yet, so that what she says of the work is held to it. LIVE 28 November 2026 she told somebody the one thing broken in
     a program of hers was "fixed and verified", and its record had that part not done in every try."""
@@ -42,8 +45,13 @@ def _recorded(said: str, returned: dict[str, Any], *, ok: bool = True, request: 
     # held, the account is read from the ledger. What the work comes to is its own, told when it ends. Recorded as only
     # asserted, every turn that began a work ended "requested_effect_observed_but_unconfirmed", a fault (LIVE 28 November 2026).
     not_so = [part.what for part in request.parts if part.stands != "met"] if request is not None else []
-    record_tool_receipt(ORIGIN, ok=ok, effect_observed=ok, verification="taken_up_as_work" if ok else "", evidence=text[:1000],
-                        observed_content=text, as_made={"arguments": {"request": said}, "returned": text}, not_so=not_so)
+    record_tool_receipt(
+        ORIGIN, ok=ok, effect_observed=ok and not read_only, mirror_to_turn=not read_only,
+        action="read_work_record" if read_only else ORIGIN,
+        verification=("work_record_read" if read_only else "taken_up_as_work") if ok else "",
+        evidence=text[:1000], observed_content=text,
+        as_made={"arguments": {"request": said}, "returned": text}, not_so=not_so,
+    )
     record_turn_grounding(text)
 
 
@@ -79,11 +87,20 @@ async def _what_it_is_about(said: str, session_id: str, exchange: dict[str, Any]
     from core.understanding.taking_up import left_since
 
     ledger = get_requests_of_her()
-    about = [request for subject in turn_work_subjects() if (request := ledger.get(subject)) is not None]
+    subjects = turn_work_subjects()
+    scope = {line_of(session_id), HERSELF}
+
+    def owned(subject: str) -> Request | None:
+        request = ledger.get(subject)
+        if request is None or request.removed_at or request.legacy_model_offer or request.conversation not in scope:
+            return None
+        return request
+
+    about = [request for subject in subjects if (request := owned(subject)) is not None]
     subject = str((exchange or {}).get("work_subject_id") or "")
-    if not about and subject and (request := ledger.get(subject)) is not None:
+    if not subjects and subject and (request := owned(subject)) is not None:
         about = [request]
-    if about or not exchange or subject:
+    if subjects or about or not exchange or subject:
         return about, frozenset()
     words = [str(exchange.get("user") or ""), str(exchange.get("aura") or "")]
     held = [request for request in ledger.of(session_id) if not request.legacy_model_offer]
@@ -112,6 +129,7 @@ async def owner_work_awareness(said: str, *, session_id: str):
     """Read the local Work catalogue only for its admitted owner."""
     from core.conversation.our_shared_past import current_shared_past_scope
     from core.conversation.turn_evidence_custody import record_turn_work_subjects
+    from core.runtime.begun_early import begin, begun
     from core.understanding.work_awareness import WorkAwareness, asks_about_a_singular_referent, observe_work
     from interface.routes import chat_memory_state
 
@@ -124,8 +142,10 @@ async def owner_work_awareness(said: str, *, session_id: str):
             message, conversation=session_id, ledger=get_requests_of_her(), bench=get_workbench(), project_id=project_id,
         )
 
-    current = await asyncio.to_thread(read, said)
-    if not current.named and await asyncio.to_thread(asks_about_a_singular_referent, said):
+    async def read_current() -> WorkAwareness:
+        current = await asyncio.to_thread(read, said)
+        if current.named or not await asyncio.to_thread(asks_about_a_singular_referent, said):
+            return current
         recent = await chat_memory_state._recent_completed_conversation_exchanges(
             current_user_message=said, session_id=session_id, limit=1, allow_cross_session=scope.desktop_host is not None,
         )
@@ -134,8 +154,13 @@ async def owner_work_awareness(said: str, *, session_id: str):
             project_id = str(antecedent.get("work_subject_id") or "")
             prior = await asyncio.to_thread(read, str(antecedent.get("user") or ""), project_id)
             if len(prior.named) == 1:
-                current = WorkAwareness(prior.named, current.active, previous_exchange=True)
-    record_turn_work_subjects(tuple(project.request.id for project in current.named))
+                return WorkAwareness(prior.named, current.active, previous_exchange=True)
+        return current
+
+    key = (scope.principal_id, session_id, said)
+    begin("work catalogue", key, read_current)
+    current = await begun("work catalogue", key, read_current)
+    record_turn_work_subjects(tuple(project.request.id for project in current.named), observed=True)
     return current
 
 
@@ -179,27 +204,34 @@ async def _take_up(
     from core.understanding.taking_up import settle
     from core.understanding.what_is_meant import what_it_goes_on_from
 
-    ledger = get_requests_of_her()
+    work = await owner_work_awareness(said, session_id=session_id) if (
+        asked.effect == "status" or asked.decision != "talk"
+    ) else None
     if asked.effect == "status":
-        work = await owner_work_awareness(said, session_id=session_id)
         if work is not None and work.named:
             request = work.named[0].request if len(work.named) == 1 else None
             if request is not None:
                 hold(dataclasses.replace(asked, request_id=request.id))
             _recorded(said, {"named_work": [item.evidence(details=True) for item in work.named[:4]],
-                             "matched_records": len(work.named)}, request=request)
+                             "matched_records": len(work.named)}, request=request, read_only=True)
             if request is not None:
                 from core.conversation.turn_evidence_custody import record_turn_work_status
 
                 record_turn_work_status(request.id, said, work.named[0].runtime_summary())
             return True
+    ledger = get_requests_of_her()
     exchange = await _the_exchange_before(session_id, said)
     before = [str(exchange.get("user") or "")] if exchange else []
     about, left = await _what_it_is_about(said, session_id, exchange)
-    ledger.gave(session_id, said, attachments)
     settled = settle(asked, ledger, conversation=session_id, before=before, hers_stopped_at=_hers_stopped_at(), about=about, left=left)
     asked = settled.asked
     hold(asked)
+    if settled.what == "ambiguous":
+        _recorded(said, {"work_subject_ambiguous": [item.evidence(details=True) for item in work.named[:4]]
+                         if work is not None else [],
+                         "matched_records": len(about)}, read_only=True)
+        return True
+    ledger.gave(session_id, said, attachments)
     _offers_wait(ledger.of(session_id), taken=settled.request)
     waiting = next((r for r in reversed(ledger.of(session_id)) if (ask := r.waits_on()) is not None and ask.about != OFFERED), None)
     # What a turn does for itself is carried out as work only where its own words do not say what is wanted.
@@ -228,7 +260,8 @@ async def _take_up(
     if settled.what == "how_it_stands" and settled.request is not None:
         hold(dataclasses.replace(asked, request_id=settled.request.id))
         _is_about(settled.request)
-        _recorded(said, {"how_it_stands": settled.request.account(), **_as_it_goes(settled.request)}, request=settled.request)
+        _recorded(said, {"how_it_stands": settled.request.account(), **_as_it_goes(settled.request)},
+                  request=settled.request, read_only=True)
         return True
     if asked.effect not in carrying_out.carriers() or (by_the_turn and meant is None):
         return False
