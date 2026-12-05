@@ -483,3 +483,34 @@ def test_the_judge_writes_its_verdict_and_not_applicable_when_no_call_reached_th
                                                       "result": {"doubts": ["a refusal moved"]}})
     assert real.main(["judge", "--repo", str(tmp_path), "--commit", "abc", "--result", str(written)]) == 0
     assert json.loads(written.read_text())["verdict"] == "PROBATION"
+
+
+def test_call_sample_save_keeps_new_arrivals_dirty_until_next_write(monkeypatch, tmp_path):
+    import threading
+
+    from core.runtime import file_write_gateway
+
+    sample = real.HerRealCalls()
+    sample._changes = 1
+    sample._functions["f"] = {"calls": [{"value": "old"}]}
+    monkeypatch.setattr(real, "her_real_calls", lambda: sample)
+    monkeypatch.setattr(real, "where_her_real_calls_are_kept", lambda: tmp_path / "sample.json")
+    written = []
+    owner = threading.get_ident()
+
+    def write(_path, data, **_kwargs):
+        assert threading.get_ident() != owner
+        written.append(json.loads(data))
+        if len(written) == 1:
+            with sample._lock:
+                sample._functions["f"]["calls"][0] = {"value": "new"}
+                sample._changes += 1
+
+    monkeypatch.setattr(file_write_gateway.get_file_write_gateway(), "write_text", write)
+
+    async def save():
+        assert await asyncio.gather(real.keep_her_real_calls(), real.keep_her_real_calls()) == [True, True]
+        assert await real.keep_her_real_calls() is False
+
+    asyncio.run(save())
+    assert [one["functions"]["f"]["calls"][0]["value"] for one in written] == ["old", "new"]

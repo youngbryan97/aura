@@ -24,6 +24,7 @@ often costs a count and a random draw.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import ast
 import dataclasses
 import hashlib
@@ -35,6 +36,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
@@ -172,6 +174,7 @@ class HerRealCalls:
         self.kept = kept
         self._draw = draw
         self._lock = checked_lock("her_real_calls")
+        self._write_lock = threading.Lock()
         self._tool: int | None = None
         self._watched: dict[int, str] = {}
         self._codes: dict[str, CodeType] = {}
@@ -309,9 +312,23 @@ class HerRealCalls:
 
     # ── what is kept ───────────────────────────────────────────────────
 
-    def corpus(self) -> dict[str, Any]:
+    def _corpus_snapshot(self, *, only_changed: bool = False) -> tuple[int, dict[str, Any]] | None:
         with self._lock:
-            return {"functions": json.loads(json.dumps(self._functions))}
+            if only_changed and self._changes == self._kept_at:
+                return None
+            # Recorded rows are replaced wholesale, so shallow-copying the
+            # containers detaches the snapshot before serialization.
+            functions = {
+                key: {name: value.copy() if isinstance(value, (list, dict)) else value
+                      for name, value in entry.items()}
+                for key, entry in self._functions.items()
+            }
+            return self._changes, {"functions": functions}
+
+    def corpus(self) -> dict[str, Any]:
+        snapshot = self._corpus_snapshot()
+        assert snapshot is not None
+        return json.loads(json.dumps(snapshot[1]))
 
     def take_up(self, corpus: Any) -> int:
         """A corpus kept before this process, continued: each function's count and sample. How many functions."""
@@ -370,21 +387,27 @@ def her_real_calls() -> HerRealCalls:
         return _THE_SAMPLE[0]
 
 
-async def keep_her_real_calls() -> bool:
-    """Write the sample to her state when a call was kept since the last write."""
+def _keep_real_calls() -> bool:
     from core.governance_context import local_internal_governed_scope
     from core.runtime.file_write_gateway import get_file_write_gateway
 
     sample = her_real_calls()
-    if not sample.unkept_changes():
-        return False
-    changes, corpus = sample.changes(), sample.corpus()
-    with local_internal_governed_scope("her_real_calls.keep", domain="file_write", receipt_prefix="her-real-calls",
-                                       constraints={"artifact": "aura.her_real_calls.v1", "operation": "write"}):
-        await get_file_write_gateway().write_text_async(where_her_real_calls_are_kept(), json.dumps(corpus),
-                                                        source="her_real_calls")
-    sample.mark_kept(changes)
-    return True
+    with sample._write_lock:
+        snapshot = sample._corpus_snapshot(only_changed=True)
+        if snapshot is None:
+            return False
+        changes, corpus = snapshot
+        with local_internal_governed_scope("her_real_calls.keep", domain="file_write", receipt_prefix="her-real-calls",
+                                           constraints={"artifact": "aura.her_real_calls.v1", "operation": "write"}):
+            get_file_write_gateway().write_text(where_her_real_calls_are_kept(), json.dumps(corpus),
+                                                source="her_real_calls")
+        sample.mark_kept(changes)
+        return True
+
+
+async def keep_her_real_calls() -> bool:
+    """Serialize and keep a new sample without holding the event loop."""
+    return await asyncio.to_thread(_keep_real_calls)
 
 
 # ── what she may change ─────────────────────────────────────────────────

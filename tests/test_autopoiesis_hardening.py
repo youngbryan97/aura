@@ -154,8 +154,13 @@ def test_governance_unavailable_denies_repair(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_repair_handler_failure_records_result_and_error():
+async def test_repair_handler_failure_records_result_and_error(monkeypatch):
+    import threading
+
     engine = AutopoiesisEngine()
+    seen = []
+    monkeypatch.setattr(engine, "_feed_adaptive_immunity",
+                        lambda component, error: seen.append((component, error, threading.get_ident())))
     engine._request_governance_approval = lambda _component, _strategy: True
     engine.register_component("memory", lambda: 0.4)
     engine._component_snapshots["memory"].append(ComponentSnapshot("memory", 0.4, 0))
@@ -174,6 +179,8 @@ async def test_repair_handler_failure_records_result_and_error():
     assert "RuntimeError" in result.error_message
     assert engine._repair_attempts["memory"] == 1
     assert any(component == "memory" for component, _, _ in engine._error_buffer)
+    assert len(seen) == 1 and seen[0][:2] == ("memory", "RuntimeError")
+    assert seen[0][2] != threading.get_ident()
 
 
 @pytest.mark.asyncio

@@ -500,6 +500,10 @@ class AutopoiesisEngine:
             component:      Which subsystem had the error.
             exception_type: The name of the exception class (e.g. "ValueError").
         """
+        self._record_local_error(component, exception_type)
+        self._feed_adaptive_immunity(component, exception_type)
+
+    def _record_local_error(self, component: str, exception_type: str) -> None:
         now = time.time()
         self._error_buffer.append((component, exception_type, now))
 
@@ -519,6 +523,8 @@ class AutopoiesisEngine:
                 occurrence_count=1,
             )
 
+    @staticmethod
+    def _feed_adaptive_immunity(component: str, exception_type: str) -> None:
         try:
             from core.container import ServiceContainer
 
@@ -1140,7 +1146,9 @@ class AutopoiesisEngine:
                 severity="degraded",
                 extra={"component": component, "strategy": strategy.value},
             )
-            self.record_error(component, type(exc).__name__)
+            exception_type = type(exc).__name__
+            self._record_local_error(component, exception_type)
+            await asyncio.to_thread(self._feed_adaptive_immunity, component, exception_type)
             error_msg = f"{type(exc).__name__}: {exc}"
             logger.error("Repair handler failed: %s / %s -- %s", strategy.value, component, error_msg)
 
