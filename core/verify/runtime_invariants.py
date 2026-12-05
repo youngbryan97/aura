@@ -249,7 +249,9 @@ def _no_open_splats() -> Iterator[Violation]:
         yield Violation(
             subject=splat["acquiring"],
             message=splat["message"],
-            remedy="fix the ordering; a latent deadlock is still a deadlock",
+            occurrence=splat.get("signature"),
+            remedy=("move blocking work off the event loop" if splat["kind"] == "loop_blocking_hold"
+                    else "fix the lock acquisition order"),
         )
 
 
@@ -1074,6 +1076,7 @@ def _channels_not_silent() -> Iterator[Violation]:
 )
 def _no_red_channels() -> Iterator[Violation]:
     from core.fsw.telemetry_dictionary import telemetry_report
+    from core.runtime.taint import TAINT_FLAGS_CHANNEL
 
     for entry in telemetry_report()["violations"]:
         if not str(entry["state"]).startswith("red"):
@@ -1085,6 +1088,9 @@ def _no_red_channels() -> Iterator[Violation]:
                 f"{entry['unit']} and has been for {entry['for_s']:.0f}s"
             ),
             remedy=f"owner: {entry['owner']}",
+            occurrence=entry["state"],
+            # This channel reads the effects of earlier breaches.
+            taints_runtime=entry["channel"] != TAINT_FLAGS_CHANNEL,
         )
 
 

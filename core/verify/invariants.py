@@ -42,7 +42,7 @@ import logging
 import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Any
 
@@ -71,6 +71,8 @@ class Violation:
     remedy: str = ""
     invariant: str = ""
     severity: Severity | None = None
+    occurrence: str | None = None
+    taints_runtime: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -333,14 +335,12 @@ def verify(
             # Fill in what the check left to its spec. A check that yields something with no subject or message is
             # broken, and is said as its own violation: raised here, it ended the pass for every other invariant.
             try:
-                normalized = Violation(
-                    subject=item.subject,
-                    message=item.message,
-                    remedy=item.remedy,
+                normalized = replace(
+                    item,
                     invariant=item.invariant or spec.name,
                     severity=item.severity or spec.severity,
                 )
-            except AttributeError as exc:
+            except (AttributeError, TypeError) as exc:
                 normalized = Violation(
                     invariant=spec.name,
                     severity=Severity.ERROR,
@@ -378,27 +378,28 @@ def _record(
     global _LAST_REPORT
     _LAST_REPORT = report
     checked_at = time.time()
+    def occurrence(violation: Violation) -> tuple:
+        return (violation.invariant, violation.severity, violation.subject,
+                violation.occurrence or violation.message)
+
     with _LAST_RESULTS_LOCK:
         already = {
-            str(violation)
+            occurrence(violation)
             for _, result in (_LAST_RESULTS.get(name) or (0.0, ()) for name in outcomes)
             for violation in result
         }
         for name, result in outcomes.items():
             _LAST_RESULTS[name] = (checked_at, result)
-    if report.ok and not report.warnings:
-        return
-    # Said when it appears, not on every pass it is still there. One claim
-    # with no evidence was logged 130 times in a morning (live, 2026-09-19),
-    # once a pass, and the lines about it crowded out everything new. The
-    # report and last_results() still carry every standing violation.
-    for violation in report.errors:
-        if str(violation) not in already:
-            logger.error("VERIFIER %s", violation)
+    # A red condition stays in the report, but its duration can change
+    # without a new failure. Count a recurrence only after recovery.
+    fresh_errors = [v for v in report.errors if occurrence(v) not in already]
+    for violation in fresh_errors:
+        logger.error("VERIFIER %s", violation)
     for violation in report.warnings:
-        if str(violation) not in already:
+        if occurrence(violation) not in already:
             logger.warning("verifier %s", violation)
-    if not report.errors:
+    causal_errors = [v for v in fresh_errors if v.taints_runtime]
+    if not causal_errors:
         return
     try:
         from core.runtime.errors import record_degradation
@@ -406,8 +407,8 @@ def _record(
 
         taint(
             TaintFlag.ASSERTION,
-            f"structural verifier found {len(report.errors)} error(s): "
-            + "; ".join(v.invariant for v in report.errors[:4]),
+            f"structural verifier found {len(causal_errors)} new error(s): "
+            + "; ".join(f"{v.invariant} @ {v.subject}" for v in causal_errors[:4]),
             subsystem="verifier",
         )
         record_degradation(
@@ -415,7 +416,7 @@ def _record(
             AssertionError(report.summary()),
             severity="degraded",
             action="recorded structural violations; runtime continued",
-            extra={"violations": [v.to_dict() for v in report.errors[:16]]},
+            extra={"violations": [v.to_dict() for v in causal_errors[:16]]},
             enforce_failure_policy=False,
         )
     except Exception:  # noqa: BLE001 — reporting must not break verification

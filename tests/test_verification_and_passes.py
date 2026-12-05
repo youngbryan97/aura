@@ -72,6 +72,41 @@ def test_verifier_fills_invariant_name_and_severity_from_the_spec(monkeypatch):
     assert violation.severity is Severity.ERROR
 
 
+def test_red_taint_telemetry_does_not_record_another_assertion(monkeypatch):
+    from core.fsw import telemetry_dictionary
+    from core.verify.runtime_invariants import _no_red_channels
+
+    _isolated_registry(monkeypatch)
+    monkeypatch.setattr("core.verify.invariants._LAST_RESULTS", {})
+    incidents = []
+    monkeypatch.setattr("core.runtime.errors.record_degradation", lambda *a, **k: incidents.append(k))
+    invariant("demo.red_telemetry", scope="demo")(_no_red_channels)
+
+    def red(channel, duration):
+        return {"channel": channel, "state": "red_high", "value": 3, "unit": "count",
+                "for_s": duration, "owner": "instrument"}
+
+    readings = [red(taint_mod.TAINT_FLAGS_CHANNEL, 100)]
+    monkeypatch.setattr(telemetry_dictionary, "telemetry_report", lambda: {"violations": readings})
+    assert verify("demo").errors[0].subject == taint_mod.TAINT_FLAGS_CHANNEL
+    assert not taint_mod.is_tainted(taint_mod.TaintFlag.ASSERTION)
+    readings.append(red("demo.temperature", 1))
+    assert len(verify("demo").errors) == 2
+    assert len(incidents) == 1
+    assert incidents[0]["extra"]["violations"][0]["subject"] == "demo.temperature"
+    readings[-1]["for_s"] = 10
+    assert len(verify("demo").errors) == 2
+    assert len(incidents) == 1
+    assert taint_mod.taint_report()["flags"][0]["count"] == 1
+
+    recovered = readings.pop()
+    verify("demo")
+    readings.append(recovered)
+    verify("demo")
+    assert len(incidents) == 2
+    assert taint_mod.taint_report()["flags"][0]["count"] == 2
+
+
 def test_a_check_that_raises_is_itself_a_violation(monkeypatch):
     _isolated_registry(monkeypatch)
 

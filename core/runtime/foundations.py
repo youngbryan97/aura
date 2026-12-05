@@ -900,6 +900,7 @@ def _declare_standard_telemetry() -> tuple[list[str], list[str]]:
     rather than a threshold somebody remembered to check at a read site.
     """
     from core.fsw.telemetry_dictionary import ChannelType, EventSeverity, channel, event
+    from core.runtime.taint import TAINT_FLAGS_CHANNEL
 
     channels = (
         dict(
@@ -943,7 +944,7 @@ def _declare_standard_telemetry() -> tuple[list[str], list[str]]:
         ),
         dict(
             identifier=0x0201,
-            name="runtime.taint_flags",
+            name=TAINT_FLAGS_CHANNEL,
             type=ChannelType.INT,
             unit="count",
             description="number of taint flags set on this process",
@@ -1161,9 +1162,9 @@ def _sample_standard_telemetry() -> None:
         from core.fsw.assertions import assertions_report
         from core.runtime.lockdep import lockdep_report
         from core.runtime.sanitizers import sanitizer_report
-        from core.runtime.taint import taint_flags
+        from core.runtime.taint import TAINT_FLAGS_CHANNEL, taint_flags
 
-        write("runtime.taint_flags", len(taint_flags()))
+        write(TAINT_FLAGS_CHANNEL, len(taint_flags()))
         write("runtime.lockdep_splats", len(lockdep_report()["splats"]))
         write("runtime.assertion_failures", assertions_report()["distinct_sites"])
         write("runtime.sanitizer_findings", sanitizer_report()["distinct_findings"])

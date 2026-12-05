@@ -45,6 +45,7 @@ from enum import StrEnum
 from typing import Any
 
 logger = logging.getLogger("Aura.Taint")
+TAINT_FLAGS_CHANNEL = "runtime.taint_flags"
 
 
 class TaintFlag(StrEnum):
