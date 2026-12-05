@@ -465,7 +465,9 @@ async def _seen_still(seat: Seat, look: Look, *, within_s: float | None = None) 
     taken, or the board did not stand still within ``within_s`` (SETTLES_WITHIN_S): what kept it from standing still
     is said, so that a board that would not settle can be told from one that went."""
     within_s = SETTLES_WITHIN_S if within_s is None else within_s
-    # Standing still is two readings alike: a wait that cannot hold two looks can never see it.
+    # Standing still is two readings alike: a wait that cannot hold two looks can never see it. Two looks are taken
+    # however long one takes (the loop below): LIVE 5 December 2026 a look took most of the 3 s a move was given to
+    # show, and "the board did not stand still in 3 s: 1 look(s)" three moves in a row.
     within_s = max(within_s, 2 * seat.settles.wait() + 0.3)
     last = ""
     began = monotonic_time()
@@ -474,7 +476,7 @@ async def _seen_still(seat: Seat, look: Look, *, within_s: float | None = None) 
     unread, looks = 0, 0
     before_cells: list | None = None
     changing: dict[tuple[int, int], int] = {}
-    while monotonic_time() - began < within_s:
+    while monotonic_time() - began < within_s or looks < 2:
         picture = await look()
         if picture is None:
             return None
@@ -2485,6 +2487,16 @@ async def _comes_to_show(seat: Seat, look: Look, game: _Game, move: Move) -> boo
                                   _held_by_each(game.learned), move.end)
             if _agrees(_without_marks_where_nothing_stood(shown, expected.cells), expected.cells):
                 return True
+            # Or her move and the answer to it, already made: what the board shows came of her move first. LIVE 5
+            # December 2026, game 6, a look took most of the time her move is given to show, the reply was on the
+            # board by then, and three moves in a row were made and answered and never counted as hers.
+            shown = _read_against(seat.as_rules(seen), game.believed.cells, _only_the_others(game.learned),
+                                  _held_by_each(game.learned), move.end)
+            shown = _without_marks_where_nothing_stood(shown, expected.cells | game.believed.cells)
+            if not _agrees(shown, game.believed.cells):
+                seen_moves = moves_seen(game.believed, shown, FIRST, family)
+                if seen_moves and seen_moves[0] == move:
+                    return True
         still = await _seen_still(seat, look, within_s=MOVE_SHOWS_S)
         if still is None:
             await asyncio.sleep(0.15)

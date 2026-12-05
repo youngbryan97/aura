@@ -127,3 +127,36 @@ def test_her_clock_is_read_from_one_picture(monkeypatch) -> None:
     monkeypatch.setattr(pixels, "look_at_window", look_at_window)
     assert asyncio.run(board_of_pieces._her_clock("en-croissant")) == 19.4
     assert asked["wait"] is False
+
+
+def test_one_slow_look_that_shows_her_move_answered_is_enough(monkeypatch) -> None:
+    """LIVE 5 December 2026, game 6 against Stockfish: with her loop short of the interpreter, one look took most of the
+    3 s her move is given to show, and by then the reply was on the board too. Three moves in a row were made, taken
+    by the game and answered, and logged "the board did not stand still in 3 s: 1 look(s)": none was said or counted
+    as hers. A look that shows her move and the answer to it shows her move made."""
+    from core.agency.pieces_by_their_kind import after, moves
+
+    app = BoardApplication(NOBODYS_GAME, seed=5)
+    monkeypatch.setattr(playing, "MOVE_SHOWS_S", 0.2)
+
+    async def run() -> tuple[bool, int]:
+        picture = app.draw()
+        seat = playing.a_board_of_two_sides_at_its_start(picture)
+        game = playing._Game(learned=HowThePiecesMove.from_the_start(seat.rows, seat.columns, seat.start),
+                             believed=Position(cells=dict(seat.start), turn=FIRST, unmoved=frozenset(seat.start)))
+        move = next(one for one in moves(NOBODYS_GAME, NOBODYS_GAME.the_start()) if one.taken_at is None)
+        await app.click(*seat.centre_share(move.start, picture))
+        await app.click(*seat.centre_share(move.end, picture))
+        answered = after(NOBODYS_GAME, NOBODYS_GAME.the_start(), move)
+        app.make(next(one for one in moves(NOBODYS_GAME, answered) if one.taken_at is None))
+        looks = {"n": 0}
+
+        async def look():
+            looks["n"] += 1
+            await asyncio.sleep(0.25)  # longer than all the time her move is given to show
+            return await app.look()
+
+        return await playing._comes_to_show(seat, look, game, move), looks["n"]
+
+    shown, looks = asyncio.run(run())
+    assert shown and looks == 1, looks
