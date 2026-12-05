@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 import core.cognition.what_each_input_is as inputs
 from core.cognition.what_each_input_is import Held, found, held_in, what_each_input_is
 from core.runtime.argument_types import (
-    ArgumentType, FilesystemPath, OperationField, PythonDistribution, operation_argument_contracts,
+    ArgumentType, FilesystemPath, OperationField, OperationInput, PythonDistribution, operation_argument_contracts,
 )
 from core.runtime.evidence_ancestry import MODEL_ROOT
 from tests.fixtures.inputs_to_work_out import BLIND, FORMS, HELD_OUT, SETTLED_ON, Case
@@ -658,6 +658,27 @@ def test_only_the_declared_operation_contract_can_limit_supplied_inputs() -> Non
     fields = _Acts.model_fields
     assert inputs._one_of("Check it", fields["act"], _nearness({}), {"move", "copy"}) == (None, False)
     assert inputs._one_of("Move it", fields["act"], _nearness({}), {"move", "copy"}) == ("move", False)
+
+
+def test_an_enumerated_field_participates_in_the_same_operation_contract() -> None:
+    class Display(OperationInput):
+        action: Literal["show", "hide"] = "hide"
+        layout: Annotated[
+            Literal["wide", "compact"] | None,
+            OperationField("action", frozenset({"show"}), frozenset({"show"})),
+        ] = None
+
+    near = _nearness({})
+    bound = what_each_input_is(Display, (), said="Show it with the wide layout", near=near)
+    assert bound.ready
+    assert Display.model_validate(bound.given).validate_operation("action").layout == "wide"
+
+    missing = what_each_input_is(Display, (), said="Show it", near=near)
+    assert not missing.ready and "layout" in missing.open
+    for said in ("Hide it with the wide layout", "Use the wide layout"):
+        conflict = what_each_input_is(Display, (), said=said, near=near)
+        assert conflict.given == {"layout": "wide"}
+        assert not conflict.ready and "action" in conflict.open
 
 
 def test_a_question_put_to_her_is_told_from_talk_and_commands() -> None:

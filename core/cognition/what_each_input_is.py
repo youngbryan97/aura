@@ -983,6 +983,7 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
     names = [name for name, info in fields.items() if not _set_of(info.annotation)]
     selectors = {rule.selector for info in fields.values() for rule in info.metadata if isinstance(rule, OperationField)}
     operations = {name: operation_argument_contracts(form, name) for name in sorted(selectors)}
+    enumerated = {name: info for name, info in fields.items() if _set_of(info.annotation) and name not in selectors}
     named_operations = {name: _one_of(said, fields[name], near, named_only=True)[0] for name in operations}
     excluded_fields = {
         field_name for name, option in named_operations.items() if option is not None
@@ -1132,15 +1133,18 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
         if name not in given and name not in why and near(one.part, {name: for_what[name]}).get(name, -np.inf) > FITS:
             why[name] = ambiguous[name] = "the computed value does not fit the input's type or limits"
 
-    requested = (given.keys() | ambiguous.keys() | to_find_out.keys() | unresolved_references.keys()
-                 | incompatible_operation_fields).intersection(names)
+    for name, info in enumerated.items():
+        chosen, _ = _one_of(said, info, near)
+        if chosen is not None:
+            given[name] = chosen
+            came_from[name] = Held(chosen, "one of a set", said, "what was said")
+
+    requested = given.keys() | ambiguous.keys() | to_find_out.keys() | unresolved_references.keys() | incompatible_operation_fields
     operation_gaps: dict[str, str] = {}
     required_arguments: set[str] = set()
-    for name, info in fields.items():
-        if not _set_of(info.annotation):
-            continue
-        contracts = operations.get(name)
-        served = None if contracts is None else {
+    for name, contracts in operations.items():
+        info = fields[name]
+        served = {
             option.casefold().replace("_", " ") for option, contract in contracts.items()
             if contract.accepts_supplied(requested)
         }
@@ -1148,10 +1152,8 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
         if chosen is not None:
             given[name] = chosen
             came_from[name] = Held(chosen, "one of a set", said, "what was said")
-        if name not in selectors:
-            continue
         default_name = info.default if may_default and not info.is_required() else None
-        effective = operations[name].get(chosen if chosen is not None else default_name)
+        effective = contracts.get(chosen if chosen is not None else default_name)
         if effective is not None and effective.accepts_supplied(requested):
             required_arguments.update(effective.required)
         elif chosen is None:
