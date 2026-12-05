@@ -30,7 +30,7 @@ import math
 import time
 from datetime import datetime
 
-from core.ontogeny.lifetime import affect_history_grounding
+from core.ontogeny.lifetime import affect_history_grounding, settled_affect_observation
 from core.runtime.errors import record_degradation
 
 _RECOVERABLE = (RuntimeError, AttributeError, TypeError, ValueError, OSError, ImportError)
@@ -235,7 +235,7 @@ def _machine_line() -> str:
     return f"- Machine (host hardware): {', '.join(parts)}." if parts else ""
 
 
-__all__ = ["PRESENT_MOMENT_HEADER", "affect_history_grounding", "present_moment_block"]
+__all__ = ["PRESENT_MOMENT_HEADER", "affect_history_grounding", "present_moment_block", "settled_affect_observation"]
 
 
 #: The tail of her retained web reading last parsed, keyed by the file's size and modification time.

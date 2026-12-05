@@ -430,6 +430,29 @@ class TestOntogeneticState:
         assert "curiosity +0.300" not in grounding
         assert lifetime.affect_history_grounding(now=after.sampled_at - 1) == ""
 
+        from core.self.self_condition import (
+            build_self_condition_projection,
+            render_self_condition_comparison_reply,
+        )
+
+        # A new chat has no same-session comparison. Its first recent affect
+        # sample can still be compared with the restored measurement history.
+        current = build_self_condition_projection(
+            observed_at=after.sampled_at + 2, resolve_runtime=False,
+        )
+        reply = render_self_condition_comparison_reply(
+            current, None, historical_affect=lifetime.settled_affect_observation(),
+        )
+        assert "Valence was 0.80, compared with 0.10 from the average of 2 earlier readings." in reply
+        assert "Arousal was 0.70, compared with 0.50 from one earlier reading." in reply
+        assert "Curiosity" not in reply
+        stale = build_self_condition_projection(
+            observed_at=after.sampled_at + 31, resolve_runtime=False,
+        )
+        assert "0.80" not in render_self_condition_comparison_reply(
+            stale, None, historical_affect=lifetime.settled_affect_observation(),
+        )
+
     def test_interleaved_measurement_streams_and_state_motion_survive_restart(self, sandbox: Path):
         left = FeatureSchema("left", ("level", "load"))
         right = FeatureSchema("right", ("level", "load"))

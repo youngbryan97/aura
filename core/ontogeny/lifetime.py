@@ -35,7 +35,8 @@ if TYPE_CHECKING:
 
 __all__ = [
     "LIFETIME", "LIFETIME_SCHEMA", "SETTLED_AFFECT_SCHEMA", "advance",
-    "affect_history_grounding", "last_reading", "measure_settled_affect", "reset_for_test", "state",
+    "affect_history_grounding", "last_reading", "measure_settled_affect", "reset_for_test",
+    "settled_affect_observation", "state",
 ]
 
 logger = logging.getLogger("Aura.Ontogeny.Lifetime")
@@ -150,10 +151,15 @@ def measure_settled_affect(features: Mapping[str, float]) -> FeatureObservation 
     return reading
 
 
+def settled_affect_observation() -> FeatureObservation | None:
+    """The latest settled-affect readout and its same-schema historical baseline."""
+    with _lock:
+        return _last_affect
+
+
 def affect_history_grounding(*, now: float | None = None) -> str:
     """One comparison of observed affect with readings in the same schema."""
-    with _lock:
-        reading = _last_affect
+    reading = settled_affect_observation()
     if reading is None:
         return ""
     reference = time.time() if now is None else now

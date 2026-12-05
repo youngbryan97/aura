@@ -288,7 +288,7 @@ def _chat_delivery_request_contract(
 
 
 #: Confidences that mean a reply was served, however the turn got there.
-_SERVED_ANSWER_CONFIDENCES = frozenset({"fallback", "computed"})
+_SERVED_ANSWER_CONFIDENCES = frozenset({"fallback", "computed", "observed"})
 
 
 def _chat_delivery_state_for_response(

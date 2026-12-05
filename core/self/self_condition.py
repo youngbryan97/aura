@@ -17,11 +17,15 @@ from collections import OrderedDict, deque
 from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from core.container import ServiceContainer
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_lock
+
+if TYPE_CHECKING:
+    from core.ontogeny.state import FeatureObservation
+
 
 logger = logging.getLogger(__name__)
 
@@ -382,7 +386,7 @@ class SelfConditionComparison:
 
     @property
     def materially_unchanged(self) -> bool:
-        return self.available and not self.changed_dimensions
+        return self.available and bool(self.comparable_dimensions) and not self.changed_dimensions
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -1565,21 +1569,35 @@ def render_self_condition_comparison_reply(
     comparison: SelfConditionComparison | None,
     *,
     user_message: str = "",
+    historical_affect: FeatureObservation | None = None,
 ) -> str:
-    """Render only differences established by two distinct measured samples."""
-
+    """Render changes supported by turn samples or the durable affect record."""
+    history = ""
+    if historical_affect is not None:
+        age = current.observed_at - historical_affect.sampled_at
+        if 0 <= age <= SELF_CONDITION_FRESH_MAX_AGE_S:
+            dimensions = []
+            for feature in historical_affect.comparisons:
+                name = feature.name.replace("_", " ").capitalize()
+                count = feature.earlier_samples
+                samples = "one earlier reading" if count == 1 else f"the average of {count:,} earlier readings"
+                dimensions.append(
+                    f"{name} was {feature.observed:.2f}, compared with "
+                    f"{feature.earlier_mean:.2f} from {samples}."
+                )
+            if dimensions:
+                history = "My latest affect reading can be compared with the earlier record. " + " ".join(dimensions)
     if comparison is None or not comparison.available:
+        if history:
+            return history
+        if not current.evidence_available:
+            return "I don't have a current condition reading to compare with my earlier ones."
         return (
-            "I have a current self-condition sample, but not a distinct earlier "
-            "sample in this conversation that would support a real comparison. "
-            "I can describe how I am now without pretending that means I know "
-            "how it changed over the last minute."
+            "I have a current condition reading. I haven't established a "
+            "comparable earlier reading for these measurements."
         )
     if not comparison.comparable_dimensions:
-        return (
-            "I have two condition samples, but they do not share enough measured "
-            "dimensions for an honest comparison."
-        )
+        return history or "My two condition readings measured different things, so I can't compare them directly."
 
     elapsed = _age_phrase(comparison.elapsed_s)
     if comparison.materially_unchanged:
@@ -1588,7 +1606,7 @@ def render_self_condition_comparison_reply(
             "measured in both samples are materially unchanged. That supports saying "
             "my measured condition is similar; it does not establish unmeasured thoughts, "
             "sensory experience, or what will happen next."
-        )
+        ) + (f" {history}" if history else "")
 
     delta_map = dict(comparison.deltas)
     changes: list[str] = []
@@ -1603,6 +1621,7 @@ def render_self_condition_comparison_reply(
         + ", ".join(changes)
         + ". "
         + current_state
+        + (f" {history}" if history else "")
     )
 
 

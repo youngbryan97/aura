@@ -345,7 +345,7 @@ def _build_self_condition_evidence(
             re.IGNORECASE,
         )
     )
-    from core.brain.present_moment import affect_history_grounding
+    from core.brain.present_moment import affect_history_grounding, settled_affect_observation
 
     prompt_block = projection.to_language_grounding()
     if affect_history := affect_history_grounding():
@@ -374,6 +374,7 @@ def _build_self_condition_evidence(
                 projection,
                 comparison,
                 user_message=user_message,
+                historical_affect=settled_affect_observation(),
             )
             if comparison_request
             else render_self_condition_reply(
@@ -382,6 +383,19 @@ def _build_self_condition_evidence(
             )
         ),
     }
+
+
+def _read_self_condition_for_recovery(user_message: str, *, session_id: str) -> str:
+    """Render the condition record only when it covers every request."""
+    from core.conversation.response_reliability import is_self_condition_turn
+    from core.language.asking_clauses import asking_clauses
+
+    if not is_self_condition_turn(user_message):
+        return ""
+    requests = asking_clauses(user_message)
+    if requests and not all(is_self_condition_turn(part) for part in requests):
+        return ""
+    return str(_build_self_condition_evidence(user_message, session_id=session_id).get("reply") or "").strip()
 
 
 def _is_identity_challenge_request(user_message: str) -> bool:

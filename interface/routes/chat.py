@@ -9707,6 +9707,39 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             )
 
             if admission_reason:
+                from .chat_self_reply import _read_self_condition_for_recovery
+
+                condition_reading = ""
+                try:
+                    async with asyncio.timeout(_recovery_time_left()):
+                        condition_reading = await asyncio.to_thread(
+                            _read_self_condition_for_recovery,
+                            _semantic_user_message,
+                            session_id=_chat_session_id,
+                        )
+                except (TimeoutError, *_CHAT_RECOVERABLE_ERRORS) as exc:
+                    record_degradation(
+                        "chat.self_condition_recovery", exc, severity="debug",
+                        action="continued without a current self-condition reading",
+                    )
+                if condition_reading:
+                    status = "self_condition_runtime_reading"
+                    _live_turn_trace.update({
+                        "response_path": status,
+                        "cognitive_lane_admitted": False,
+                        "cognitive_lane_admission_reason": admission_reason[:240],
+                    })
+                    return JSONResponse({
+                        "response": condition_reading,
+                        "status": status,
+                        "reason": admission_reason,
+                        "conversation_lane": lane,
+                        "response_confidence": "observed",
+                        "live_turn_contract": _live_turn_contract(
+                            lane_status=lane, response_confidence="observed",
+                            status=status, reply_source=status,
+                        ),
+                    })
                 # The cortex cannot serve this turn. That is a reason to answer
                 # with the smaller model, not a reason to talk about lane
                 # readiness.

@@ -755,3 +755,41 @@ def test_a_predicative_condition_question_is_not_a_claim_of_personhood(question)
     assert not _requires_self_claim_evidence_boundary(question)
     assert _requires_self_claim_evidence_boundary("Do you actually feel anything?")
     assert _requires_self_claim_evidence_boundary(f"{question} Are you conscious?")
+
+
+def test_condition_only_recovery_uses_the_canonical_record(monkeypatch):
+    from interface.routes import chat_self_reply
+
+    calls = []
+
+    def read(message, *, session_id):
+        calls.append((message, session_id))
+        return {"reply": "A measured condition reading."}
+
+    monkeypatch.setattr(chat_self_reply, "_build_self_condition_evidence", read)
+    question = "How are you doing right now?"
+    assert chat_self_reply._read_self_condition_for_recovery(question, session_id="current") == (
+        "A measured condition reading."
+    )
+    assert chat_self_reply._read_self_condition_for_recovery(
+        "How are you doing right now? What projects have you been working on?",
+        session_id="current",
+    ) == ""
+    assert chat_self_reply._read_self_condition_for_recovery(
+        "What projects have you been working on?",
+        session_id="current",
+    ) == ""
+    assert calls == [(question, "current")]
+
+
+def test_comparison_without_any_current_reading_keeps_the_gap_explicit():
+    from core.self.self_condition import (
+        build_self_condition_projection,
+        render_self_condition_comparison_reply,
+    )
+
+    current = build_self_condition_projection(observed_at=1_000.0, resolve_runtime=False)
+    assert not current.evidence_available
+    assert render_self_condition_comparison_reply(current, None) == (
+        "I don't have a current condition reading to compare with my earlier ones."
+    )
