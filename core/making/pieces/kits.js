@@ -603,8 +603,14 @@ const records = {
     return s;
   },
   due: (k, r) => { const a = k.again; if (!a || !r) return ""; const last = r[records.key(a.field)]; return last && dates.valid(last) ? dates.add(last, Math.max(1, a.every || 7)) : ""; },
+  // A field that points at other things kept: "one Guest" or "many Guests", the kind it points at, and whether one or many.
+  points: (c, f) => { const m = /^(one|many) (.+)$/.exec(String((f && f.kind) || "")); if (!m || m[2] === "words") return null; const k = records.kinds(c).find((x) => x.name === m[2] || x.many === m[2]); return k ? { k, many: m[1] === "many" } : null; },
+  // What a field holds where it points at other things: what each is called, in place of its id.
+  named: (s, c, f, v) => { const p = records.points(c, f); if (!p) return v; const list = s[records.key(p.k.many)] || [], title = records.key(records.title(p.k).name), name = (id) => { const r = list.find((x) => String(x.id) === String(id)); return r ? r[title] : ""; };
+    return p.many ? [].concat(v ?? []).map(name).filter(Boolean) : name(v); },
   // What a field holds, as it is shown in a row.
   shown: (f, v) => {
+    if (Array.isArray(v)) return v.filter((x) => x !== "" && x != null).join(", ");
     if (v === "" || v == null || v === false) return "";
     if (f.kind === "date") return dates.valid(v) ? dates.name(v, { short: true }) : String(v);
     if (f.kind === "money") return `${f.unit || "$"}${Number(v).toFixed(2)}`;
@@ -664,6 +670,7 @@ const records = {
     const at = (v) => { const [kind, id] = String(v || "").split(/:(.*)/s), k = records.kind(c, kind), list = s[records.key(k.many)] || []; return { k, list, r: list.find((r) => String(r.id) === id) }; };
     s.said = "";
     if (e.type === "input") {
+      if (name === "field" && s.open && /:/.test(rest)) { const [fk, id] = rest.split(":"), held = [].concat(s.open.values[fk] ?? []).filter((x) => x !== "").map(Number); s.open.values[fk] = value ? [...new Set([...held, Number(id)])] : held.filter((x) => x !== Number(id)); s.open.wrong = ""; return; }
       if (name === "field" && s.open) { const k = records.kind(c, s.open.kind), f = (k.fields || []).find((x) => records.key(x.name) === rest); s.open.values[rest] = f && ["number", "money", "stars"].includes(f.kind) && value !== "" ? Number(value) : value; s.open.wrong = ""; }
       else if (name === "find") s.find = String(value || "");
       else if (name === "order") s.order = { ...s.order, [rest]: String(value || "") };
@@ -671,12 +678,14 @@ const records = {
     }
     if (name === "tab") { s.tab = String(value); s.find = ""; return; }
     if (name === "only") { const [kind, choice] = String(value || "").split(/:(.*)/s); s.only = { ...s.only, [kind]: choice || "" }; return; }
-    if (name === "add") { const k = records.kind(c, value), values = {}; for (const f of k.fields || []) values[records.key(f.name)] = f.kind === "yes or no" ? false : f.kind === "date" && k.again && f.name === k.again.field ? dates.today() : ""; s.open = { kind: k.many, id: null, values, wrong: "" }; return; }
+    if (name === "add") { const k = records.kind(c, value), values = {}; for (const f of k.fields || []) values[records.key(f.name)] = f.kind === "yes or no" ? false : f.kind === "many words" || (records.points(c, f) || {}).many ? [] : f.kind === "date" && k.again && f.name === k.again.field ? dates.today() : ""; s.open = { kind: k.many, id: null, values, wrong: "" }; return; }
     if (name === "edit") { const { k, r } = at(value); if (r) s.open = { kind: k.many, id: r.id, values: { ...r }, wrong: "" }; return; }
     if (name === "cancel") { s.open = null; return; }
     if (name === "save" && s.open) {
       const k = records.kind(c, s.open.kind), list = s[records.key(k.many)], values = {};
-      for (const f of k.fields || []) { const v = s.open.values[records.key(f.name)]; values[records.key(f.name)] = typeof v === "string" ? v.trim() : v ?? ""; }
+      for (const f of k.fields || []) { const v = s.open.values[records.key(f.name)], p = records.points(c, f);
+        values[records.key(f.name)] = f.kind === "many words" ? (Array.isArray(v) ? v : String(v ?? "").split(",").map((x) => x.trim()).filter(Boolean))
+          : p && p.many ? [].concat(v ?? []).filter((x) => x !== "").map(Number) : p ? (v === "" || v == null ? "" : Number(v)) : typeof v === "string" ? v.trim() : v ?? ""; }
       const wrong = records.wrong(s, k, values, program);
       if (wrong) { s.open.wrong = wrong; return; }
       const called = values[records.key(records.title(k).name)];
@@ -703,7 +712,7 @@ const records = {
   },
   row: (s, ui, k, r, program) => {
     const key = `${k.many}:${r.id}`, title = records.title(k), called = r[records.key(title.name)];
-    const rest = (k.fields || []).filter((f) => f !== title && !["long words", "choice", "yes or no"].includes(f.kind) && !(k.again && f.name === k.again.field)).map((f) => { const v = records.shown(f, r[records.key(f.name)]); return v ? `${f.name}: ${v}` : ""; }).filter(Boolean);
+    const rest = (k.fields || []).filter((f) => f !== title && !["long words", "choice", "yes or no"].includes(f.kind) && !(k.again && f.name === k.again.field)).map((f) => { const v = records.shown(f, records.named(s, program ? program.kept() : {}, f, r[records.key(f.name)])); return v ? `${f.name}: ${v}` : ""; }).filter(Boolean);
     const badges = (k.fields || []).filter((f) => (f.kind === "choice" && r[records.key(f.name)]) || (f.kind === "yes or no" && f.name !== k.done && r[records.key(f.name)])).map((f) => ui.badge(records.shown(f, r[records.key(f.name)])));
     const due = records.due(k, r), late = due ? dates.between(due, dates.today()) : 0;
     if (due) badges.push(ui.badge(late > 0 ? `${late} ${late === 1 ? "day" : "days"} late` : late === 0 ? "due today" : `due ${dates.ago(due)}`, late > 0 ? "bad" : late === 0 ? "warm" : ""));
@@ -727,6 +736,11 @@ const records = {
       if (f.kind === "date") return ui.date(label, n, x);
       if (f.kind === "choice") return ui.select(label, n, x, [["", "Choose…"], ...(f.choices || [])]);
       if (f.kind === "yes or no") return ui.check(f.name, n, !!x);
+      const p = records.points(c, f);
+      if (p) { const them = s[records.key(p.k.many)] || [], t = records.key(records.title(p.k).name);
+        if (!p.many) return ui.select(label, n, x === "" || x == null ? "" : String(x), [["", "Choose…"], ...them.map((r) => [String(r.id), String(r[t])])]);
+        return ui.column(ui.note(label), ...(them.length ? them.map((r) => ui.check(String(r[t]), `${n}:${r.id}`, [].concat(x ?? []).map(String).includes(String(r.id)))) : [ui.note(`No ${p.k.many.toLowerCase()} yet`)])); }
+      if (f.kind === "many words") return ui.input(`${label}, with commas between`, n, Array.isArray(x) ? x.join(", ") : x);
       return ui.input(label, n, x, { placeholder: f === title ? `What the ${k.name.toLowerCase()} is called` : "", enter: f === title ? "save" : null, type: f.kind === "link" ? "url" : "text" }); };
     return ui.dialog(adding ? `Add a ${k.name.toLowerCase()}` : `Change ${v[records.key(title.name)] || k.name.toLowerCase()}`,
       ...(k.fields || []).map(field), ...(s.open.wrong ? [ui.badge(s.open.wrong, "bad")] : []),
