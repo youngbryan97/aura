@@ -43,6 +43,43 @@ def _joined(heading: str, items: Iterable[str]) -> str:
 _HER_STATE = ("How I am right now: my live internals, my mood, my runtime state, my sense of agency and of presence, my continuity, "
               "how much memory I am using, my health and how I am running.")
 
+_LONGITUDINAL_READINGS = {
+    "forecasts": "How reliably I can judge myself from outcomes observed later, my self-prediction errors, and independent evidence about my reports.",
+    "development": "My developmental history across sessions, what accumulated experience survives a restart, and how my current state relates to that history.",
+    "perspective": "Independent measurements of whether my reported perspective holds over time, how long I have held it, and whether my answers contradict each other.",
+}
+
+
+def longitudinal_self_report(question: str) -> str:
+    """Answer a bounded request for measured longitudinal evidence directly from its owners."""
+    from core.cognition.evidence_relevance import EVIDENCE_MATCHED_FLOOR, assess_evidence_alignments
+    from core.language.what_she_is_asked_to_do import the_questions_put_to_her
+    from core.self.what_she_holds_over_time import said_of_how_she_has_held
+
+    asked = the_questions_put_to_her(question)
+    if not asked or len(asked) > 3:
+        return ""
+    matched = set()
+    for part in asked:
+        verdicts = assess_evidence_alignments(part, list(_LONGITUDINAL_READINGS.values()))
+        relevant = {key for key, verdict in zip(_LONGITUDINAL_READINGS, verdicts, strict=True)
+                    if verdict.measured and verdict.relevant and verdict.score is not None
+                    and verdict.score >= EVIDENCE_MATCHED_FLOOR}
+        if not relevant:
+            return ""
+        matched.update(relevant)
+    sections = []
+    if "perspective" in matched:
+        held = said_of_how_she_has_held("Has my perspective and what I say about myself held across conversations?")
+        sections.append("**My recorded perspective**\n" + "\n".join(held or [
+            "I could not measure how my past answers on this subject agree with one another.",
+        ]))
+    if "development" in matched:
+        sections.append("**Developmental history**\n" + "\n".join(_development_evidence()))
+    if "forecasts" in matched:
+        sections.append("**Self-forecast checks**\n" + "\n".join(_forecast_evidence()))
+    return "\n\n".join(sections)
+
 
 def _forecast_evidence() -> list[str]:
     from core.runtime.service_access import resolve_self_prediction
@@ -114,10 +151,7 @@ async def inject_operational_self_context(objective: str = "") -> str:
         # Read by her encoder, off the loop: nothing else of the turn goes on while the loop is held.
         bears = await asyncio.to_thread(what_of_herself_bears, objective, {
             "state": _HER_STATE,
-            "forecasts": "How reliably I can judge myself from outcomes observed later, my self-prediction errors, and independent evidence about my reports.",
-            "development": "My developmental history across sessions, what accumulated experience I carry, and how my current state relates to that history.",
-            "perspective": "Whether what I say about myself holds over time and whoever asks: how long I have held it, how "
-                           "often I have been asked, and whether my answers have contradicted each other.",
+            **_LONGITUDINAL_READINGS,
             "what_i_am": _joined("What I am:", _SUBSTRATE_FACTS),
             "capacities": _joined("Architectural capacities:", _ARCHITECTURAL_CAPACITIES),
             "what_i_can_do_now": "What I can do right now: the capabilities and tools I have available this turn, "

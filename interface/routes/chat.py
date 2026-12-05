@@ -5388,6 +5388,10 @@ _VERIFIED_STATE_PROJECTION_AUTHORITIES: dict[str, tuple[str, str]] = {
         "verified_answer_provenance_serialization",
         "answer_bound_turn_evidence",
     ),
+    "measured_longitudinal_self_report": (
+        "longitudinal_self_report_serialization",
+        "observed_self_forecasts_and_history",
+    ),
 }
 
 
@@ -9194,6 +9198,20 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             _chat_delivery.register_chat_delivery_commit_hook(
                 request, lambda payload: _chat_carrying_out.record_work_reply(request_id, payload),
             )
+
+        if not is_benchmark and not conversation_only_surface and not _qualified_state_serialization_owner:
+            from core.conversation.her_operational_self import longitudinal_self_report
+            from core.runtime.what_this_turn_asks import this_turn
+
+            reading = this_turn()
+            if reading is not None and reading.effect in {"talk", "status"}:
+                try:
+                    self_report = await asyncio.to_thread(longitudinal_self_report, _semantic_user_message)
+                except _CHAT_RECOVERABLE_ERRORS as exc:
+                    record_degradation("chat.longitudinal_self_report", exc)
+                else:
+                    if self_report:
+                        return await _finalize_fastpath(self_report, status="measured_longitudinal_self_report")
 
         taken_up = (
             not is_benchmark

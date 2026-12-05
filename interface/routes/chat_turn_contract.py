@@ -268,6 +268,7 @@ _RUNTIME_GROUNDING_RESPONSE_PATHS = frozenset(
         "cognitive_engine_context_evidence_repair",
         "cognitive_engine_own_source_grounding",
         "verified_action_episode",
+        "measured_longitudinal_self_report",
     }
 )
 

@@ -137,3 +137,22 @@ def test_development_context_reports_restored_influence_from_decision_receipts(m
     block = _render(monkeypatch, {"development"})
     assert "3 of 9 recent decisions in this session" in block
     assert "obligations restored from an earlier session" in block
+
+
+def test_a_longitudinal_measurement_request_is_answered_with_recorded_values(monkeypatch):
+    import core.cognition.evidence_relevance as relevance
+    import core.language.what_she_is_asked_to_do as grammar
+    import core.self.what_she_holds_over_time as perspective
+
+    question = "What has your record shown about your perspective and your development?"
+    monkeypatch.setattr(grammar, "the_questions_put_to_her", lambda text: text.split(" | "))
+    monkeypatch.setattr(relevance, "assess_evidence_alignments", lambda text, _passages: [
+        SimpleNamespace(measured=True, relevant=text == question, score=score)
+        for score in (0.5, 0.8, 0.88)
+    ])
+    monkeypatch.setattr(perspective, "said_of_how_she_has_held", lambda _: ["Three of sixteen comparisons disagree."])
+    monkeypatch.setattr(her, "_development_evidence", lambda: ["2,443 accumulated updates in era 1."])
+    report = her.longitudinal_self_report(question)
+    assert "Three of sixteen" in report and "2,443 accumulated updates" in report
+    assert "Self-forecast checks" not in report
+    assert her.longitudinal_self_report(question + " | What changed in the browser?") == ""
