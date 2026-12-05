@@ -1,0 +1,113 @@
+"""What an app asked for keeps is read from what was asked by her own readers, and her model fills in none of it
+(core/making/what_an_app_keeps.py).
+
+Her encoder and her entailment reader are stood in for here, so that what is done with what they read is what is tested.
+How well they read is measured on requests written down before the reader was: see the module's own account.
+"""
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from core.language.english_grammar import prewarm_english_grammar
+from core.making import what_an_app_keeps as keeps
+from core.making.kits import records_taken
+
+_RUNS = ("Could you make me a little app for keeping track of my running: each run with its distance and time, my pace worked "
+         "out, and how this week compares with last week?")
+_FLAT = ("Three of us share a flat and nobody can work out who owes what. Can you make an app where we put in who paid for "
+         "something, how much, and who it was for, and it tells us the fewest payments that settle everyone up?")
+_FILMS = ("Could you make me a little app for keeping a list of films I want to watch, where I can mark the ones I've seen and "
+          "give each a score out of five?")
+_MEDICINES = "Make an app for keeping track of my medicines: each one's name, how many pills a day, and when I last took it."
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _grammar():
+    prewarm_english_grammar()
+
+
+@pytest.fixture
+def stand_ins(monkeypatch):
+    """Her encoder reads a piece as the kind of field whose words are in it (``reads``), and as no part of what is kept
+    where none are; her entailment reader bears out a sentence where the words of a pair in ``follows`` are both in it."""
+    from core.cognition import what_a_sentence_asks
+    from core.epistemics import what_her_record_refutes
+
+    reads: dict[str, str] = {}
+    follows: list[tuple[str, str]] = []
+    seen: list[str] = []
+
+    def nearness_to(texts, choices):
+        names = list(choices)
+        seen.extend(texts)
+
+        def row(text):
+            said = next((kind for words, kind in reads.items() if words in text.lower()), "not kept")
+            return [0.9 if name == said else 0.1 for name in names]
+
+        return np.array([row(text) for text in texts])
+
+    def how_far_each_follows(premise, hypotheses):
+        return [0.9 if any(a in h.lower() and b in h.lower() for a, b in follows) else -0.5 for h in hypotheses]
+
+    monkeypatch.setattr(what_a_sentence_asks, "nearness_to", nearness_to)
+    monkeypatch.setattr(what_her_record_refutes, "how_far_each_follows", how_far_each_follows)
+    return reads, follows, seen
+
+
+def _fields(kept, name):
+    kind = next(k for k in kept.kinds if k["name"] == name)
+    return {f["name"]: f["kind"] for f in kind["fields"]}
+
+
+def test_each_thing_kept_is_read_with_its_fields_and_what_is_worked_out_is_set_aside(stand_ins):
+    reads, follows, seen = stand_ins
+    reads.update({"distance": "number", "time": "number", "pace": "worked out", "week": "worked out"})
+    follows += [("run", "distance"), ("run", "time")]
+    kept = keeps.read(_RUNS)
+    assert kept is not None and [k["name"] for k in kept.kinds] == ["Run"]
+    assert _fields(kept, "Run") == {"Run": "words", "Distance": "number", "Time": "number"}, \
+        "each is called something, and what each is called is words where nothing read is"
+    assert kept.worked == ["pace worked out", "how this week compares with last week"]
+    assert not any("make" in text.lower() or "app" in text.lower() for text in seen), "the request itself is no piece of what is kept"
+
+
+def test_who_did_something_points_at_the_people_kept(stand_ins):
+    reads, follows, _seen = stand_ins
+    reads.update({"who paid": "one person", "how much": "money", "who it was for": "many person", "settle": "worked out", "owes": "worked out"})
+    follows += [("payment", "who paid"), ("payment", "how much"), ("payment", "who it was for")]
+    kept = keeps.read(_FLAT)
+    assert kept is not None and [k["name"] for k in kept.kinds] == ["Payment", "Person"]
+    fields = _fields(kept, "Payment")
+    assert fields["Who paid for something"] == "one Person" and fields["Who it was for"] == "many People" and fields["How much"] == "money"
+    assert "where we put in" not in " ".join(fields).lower(), "the asker's own doing is left off what is kept"
+    taken = records_taken(kept.records())
+    assert [f["kind"] for f in taken["kinds"][0]["fields"]].count("one Person") == 1, "the kit keeps a field that points at the people kept"
+
+
+def test_the_askers_doing_is_left_off_only_where_something_is_done_to_it(stand_ins):
+    reads, follows, _seen = stand_ins
+    reads.update({"seen": "yes or no", "score": "stars", "pills": "number", "took": "date", "name": "words"})
+    follows += [("film", "seen"), ("film", "score"), ("medicine", "pills"), ("medicine", "took"), ("medicine", "name")]
+    films = _fields(keeps.read(_FILMS), "Film")
+    assert films.get("Seen") == "yes or no", "marking the ones seen keeps whether each was seen"
+    assert any(name.startswith("Score") and kind == "stars" for name, kind in films.items()), "giving each a score keeps a score"
+    medicines = _fields(keeps.read(_MEDICINES), "Medicine")
+    assert any("took" in name.lower() and kind == "date" for name, kind in medicines.items()), "in when I last took it, the doing is what is kept"
+
+
+def test_nothing_is_read_where_nothing_borne_out_is_kept(stand_ins):
+    reads, _follows, _seen = stand_ins
+    reads.update({"distance": "number", "time": "number"})
+    assert keeps.read(_RUNS) is None, "a field her entailment reader does not bear out of any thing is kept of none"
+    assert keeps.read("Could you make me an app that tells me a joke?") is None
+
+
+def test_a_field_pointing_at_what_is_not_kept_is_left_out():
+    from core.making.kits import RecordField, RecordKind, Records
+
+    lone = Records(kinds=[RecordKind(name="Trip", many="Trips", fields=[RecordField(name="Where", kind="words"), RecordField(name="Driver", kind="one Person")])])
+    assert [f["name"] for f in records_taken(lone)["kinds"][0]["fields"]] == ["Where"]
+    with pytest.raises(ValueError):
+        RecordField(name="Colour", kind="a colour")

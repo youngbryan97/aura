@@ -437,13 +437,28 @@ ICONS = Literal["list", "leaf", "drop", "book", "star", "heart", "clock", "calen
                 "home", "cart", "pin", "bell", "sun", "moon", "play", "check"]
 
 
+#: What a field of a thing kept may hold, besides pointing at other things kept.
+FIELD_HOLDS = ("words", "long words", "number", "money", "date", "choice", "yes or no", "stars", "link", "many words")
+#: A field that points at other things kept: "one Person" or "many People", by what the kind pointed at is called.
+_POINTS = re.compile(r"^(one|many) (\S.*)$")
+
+
 class RecordField(BaseModel):
     name: str = Field(max_length=40, description="what it is called, as a person says it: Name, Last watered, Distance, Rating")
-    kind: Literal["words", "long words", "number", "money", "date", "choice", "yes or no", "stars", "link"] = Field(description=(
-        "what it holds: a few words; a note; a number; an amount of money; a day; one of a few choices; yes or no; a rating out of five; a web address"))
+    kind: str = Field(description=(
+        "what it holds: words, a few words; long words, a note; number; money, an amount of money; date, a day; choice, one of a few "
+        "choices; yes or no; stars, a rating out of five; link, a web address; many words, a list of words; or one Guest or many "
+        "Guests, the guest or guests kept elsewhere that it is of"))
     choices: list[str] = Field(default_factory=list, max_length=12, description="for a choice, what can be chosen, as a person says each")
     needed: bool = Field(False, description="true where one cannot be kept without it")
     unit: str = Field("", max_length=12, description="for a number, what it is counted in (km, min, cups); for money, its sign ($, £)")
+
+    @model_validator(mode="after")
+    def _holds_what_a_field_can(self) -> RecordField:
+        points = _POINTS.match(self.kind)
+        if self.kind not in FIELD_HOLDS and not (points and points.group(2) != "words"):
+            raise ValueError(f"a field holds one of {', '.join(FIELD_HOLDS)}, or one or many of a kind kept: not {self.kind!r}")
+        return self
 
 
 class RecordAgain(BaseModel):
@@ -487,6 +502,10 @@ def records_taken(kept: Records) -> dict[str, Any]:
     data = kept.model_dump()
     kinds = {k["many"]: k for k in data["kinds"]}
     data["figures"] = [f for f in data["figures"] if f["of"] in kinds and (not f["field"] or f["field"] in {x["name"] for x in kinds[f["of"]]["fields"]})]
+    # A field that points at a kind not kept points at nothing, and is left out.
+    called = {k["name"] for k in data["kinds"]} | {k["many"] for k in data["kinds"]}
+    for k in data["kinds"]:
+        k["fields"] = [f for f in k["fields"] if not (_POINTS.match(f["kind"]) and _POINTS.match(f["kind"]).group(2) not in called)] or k["fields"][:1]
     for k in data["kinds"]:
         names = {f["name"] for f in k["fields"]}
         if k["done"] not in names or next(f for f in k["fields"] if f["name"] == k["done"])["kind"] != "yes or no":
@@ -686,8 +705,12 @@ def examples_of(kit: Kit, data: dict[str, Any]) -> dict[str, Any]:
     key = _key
 
     def one(field: dict[str, Any], kind: dict[str, Any]) -> Any:
+        points = _POINTS.match(field["kind"])
+        if points:
+            return 1 if points.group(1) == "one" else [1]
         return {"words": f"{kind['name']} one", "long words": "A few words of it.", "number": 1, "money": 1, "stars": 3, "yes or no": False,
-                "date": datetime.date.today().isoformat(), "link": "https://example.com", "choice": (field["choices"] or [""])[0]}.get(field["kind"], "")
+                "date": datetime.date.today().isoformat(), "link": "https://example.com", "choice": (field["choices"] or [""])[0],
+                "many words": [f"{kind['name']} one", f"{kind['name']} two"]}.get(field["kind"], "")
 
     return {key(k["many"]): [{"id": 1, **{key(f["name"]): one(f, k) for f in k["fields"]}}] for k in data.get("kinds") or []}
 

@@ -1,5 +1,5 @@
-"""An app that keeps things is built on the records kit: her model says what is kept, and the kit makes it a whole app
-(core/making/kits.py, core/making/pieces/kits.js).
+"""An app that keeps things is built on the records kit: her readers read what is kept (core/making/what_an_app_keeps.py),
+and the kit makes it a whole app (core/making/kits.py, core/making/pieces/kits.js). Her model is not asked what it keeps.
 
 Bryan, 30 November 2026, of what was left to build: "honestly, 9 & 10 take priority": a design system for apps beside the kits
 for games. A dinner planner of 29 November opened on Save and Copy Plan with no way to put a guest or a dish in it; each app
@@ -65,11 +65,33 @@ _WORDS = Records(kinds=[RecordKind(name="Word", many="Words", icon="book", field
     RecordField(name="Topic", kind="choice", choices=["Food", "Home", "Travel"])], practise=RecordPractise(ask="Spanish", answer="English"))],
     figures=[RecordFigure(label="Words", how="how many", of="Words")])
 
+_FLAT = Records(kinds=[
+    RecordKind(name="Payment", many="Payments", icon="money", fields=[RecordField(name="What", kind="words", needed=True), RecordField(name="Paid by", kind="one Person"),
+                                                                       RecordField(name="Amount", kind="money"), RecordField(name="For", kind="many People")]),
+    RecordKind(name="Person", many="People", icon="users", fields=[RecordField(name="Name", kind="words", needed=True)])])
+_PANTRY = Records(kinds=[RecordKind(name="Recipe", many="Recipes", icon="food", fields=[
+    RecordField(name="Name", kind="words", needed=True), RecordField(name="Ingredients", kind="many words")])])
+
 _APPS = [("Plant Care", "Keeps my plants and when each was watered.", _PLANTS, ["Add plant"]),
          ("Spanish Words", "Spanish words I am learning, practised as they come due.", _WORDS, ["Add word"]),
          ("Watchlist", "Films to see and whether each was seen.", _FILMS, ["Add film"]),
          ("Run Log", "Each run, how far and how long.", _RUNS, ["Add run"]),
-         ("Dinner Party", "The guests, their allergies and the dishes.", _DINNER, ["Add guest", "Add dish"])]
+         ("Dinner Party", "The guests, their allergies and the dishes.", _DINNER, ["Add guest", "Add dish"]),
+         ("Flat Share", "Who paid for what, and who it was for.", _FLAT, ["Add payment", "Add person"]),
+         ("Recipes", "Each recipe and what is in it.", _PANTRY, ["Add recipe"])]
+
+
+class _Read:
+    """What her readers read an app keeps, stood in for: how well they read is measured apart, on requests written for it."""
+
+    def __init__(self, kept):
+        self.kept = kept
+
+    def records(self):
+        return self.kept
+
+    def said(self):
+        return "Read from what was asked."
 
 
 def _app(name: str, about: str) -> Design:
@@ -78,12 +100,13 @@ def _app(name: str, about: str) -> Design:
 
 
 @pytest.mark.parametrize(("name", "about", "kept", "controls"), _APPS, ids=[a[0] for a in _APPS])
-def test_an_app_that_keeps_things_is_whole_on_the_kit_and_every_check_of_an_app_holds(tmp_path, name, about, kept, controls):
-    asked = []
+def test_an_app_that_keeps_things_is_whole_on_the_kit_and_every_check_of_an_app_holds(tmp_path, monkeypatch, name, about, kept, controls):
+    from core.making import what_an_app_keeps
+
+    monkeypatch.setattr(what_an_app_keeps, "read", lambda asked: _Read(kept))
 
     async def ask(prompt, schema, n, **_how):
-        asked.append(prompt)
-        return kept if schema is Records else None
+        raise AssertionError("what an app keeps is read by her readers, and her model is not asked it")
 
     async def write(*_a, **_k):
         raise AssertionError("an app on the kit is written from what it keeps, and her model writes none of it")
@@ -106,7 +129,6 @@ def test_an_app_that_keeps_things_is_whole_on_the_kit_and_every_check_of_an_app_
     for k in kept.kinds:
         many = k.many.lower()
         assert got.state[many] and got.state[many][0]["id"] == 1, "its design has one of each thing it keeps, as an example"
-    assert "built on the records kit" in asked[0]
     failing = [(r.name, r.why[:240]) for r in trial.generic if not r.ok]
     assert failing == [], failing
 
@@ -125,7 +147,10 @@ def test_what_is_kept_is_taken_as_the_kit_can_keep_it():
     assert examples_of(KITS[KEEPING], data) == {"books": [{"id": 1, "title": "Book one", "read": "Book one"}]}
 
 
-def test_an_app_used_some_other_way_is_made_as_before(tmp_path):
+def test_an_app_used_some_other_way_is_made_as_before(tmp_path, monkeypatch):
+    from core.making import what_an_app_keeps
+
+    monkeypatch.setattr(what_an_app_keeps, "read", lambda asked: None)
     design = _app("Tip", "Works out a tip.").model_copy(update={"used": "something else"})
     assert kit_for(design) is None
     assert kit_for(design.model_copy(update={"kind": "game", "used": KEEPING})) is None, "a kit for apps is never a game's"

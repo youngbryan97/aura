@@ -375,12 +375,24 @@ class _Maker:
         """A program built on a kit (core/making/kits.py): what it is made of is data the kit takes and checks, the system
         writes the program from that, and its state is what the kit makes of it in its page. A game of figures and things is
         read from what was asked by her own system (core/making/what_a_game_is_made_of.py), and so is a game on a board; her
-        model fills in none of either. For an app's kits her model still says what it is made of, a gap left open. Where nothing can be had of what it is
-        made of, or the kit cannot begin it, it is made as before."""
+        model fills in none of either. What an app that keeps things keeps is read by her own readers as well
+        (core/making/what_an_app_keeps.py). For an app that works something out her model still says what it is made of,
+        a gap left open. Where nothing can be had of what it is made of, or the kit cannot begin it, it is made as before."""
         if self.browser is None:
             return design
         if kit.name == "world":
             return await self._on_the_world(design, kit)
+        if kit.name == "records":
+            import asyncio
+
+            from core.making import what_an_app_keeps
+
+            kept = await asyncio.to_thread(what_an_app_keeps.read, self.asked)
+            if kept is None:
+                self.work.says("What the app keeps could not be read from what was asked, so it is made as before.")
+                return design
+            self.work.says(kept.said())
+            return await self._begun_on(design, kit, kit.taken(kept.records()))
         if kit.name == "board":
             import asyncio
 

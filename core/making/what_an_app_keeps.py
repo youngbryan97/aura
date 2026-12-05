@@ -1,0 +1,312 @@
+"""What an app asked for keeps, read from what was asked by her own readers: the things kept, and what is kept of each.
+
+Her model said what an app on the records kit keeps (core/making/kits.py ``Records``). Bryan, 1 December 2026, the
+standing rule: her model reads words and gives words, and does not fill in what something is given. So what an app keeps
+is read here, and the kit takes the reading.
+
+What was asked is cut where English cuts a list: at commas, colons, the ends of sentences and every "and" or "or". The
+things that may be kept are the nouns said of many ("the books I am reading") or of each one ("each run"), and whoever is
+said to do something ("who paid"). Each piece is read for what of the app it is by her encoder, beside examples of each
+kind of field the records piece keeps and of what is worked out or is no part of what is kept. Each field is then held
+against each thing it may be of by her entailment reader ("Each run has a distance"), and is kept of the thing it is borne
+out of most, where it is borne out at all. Its kind is read again beside that thing, for "time" alone may be a day, and
+the time of a run is how long it took. A field that says who did something points at the people kept.
+
+The asker's own doing is left off a piece only where something is done to it: "where we put in who paid" keeps who paid,
+and in "when I last took it" the doing is what is kept. A clause that says which things are kept ("the books I am
+reading") is no field of them.
+
+Measured 5 December 2026, on requests whose readings were written down before this was written. On her own eight requests
+for apps, which it was settled on, it found all 11 things kept, 16 of 18 fields and the kind of 13 of the 16. Her model's
+designs of the same eight, judged by meaning, found the 11 things and 17 of the 18 fields, but kept whoever paid or ate as
+plain words. On 15 written for it and run once, it found all 15 things, adding a thing that is none in 4; 45 of 55
+fields; and the kind of 41 of the 45. Where it does no better: a thing named two ways ("the birthdays of my friends"), a
+field said only as something done ("I tap to say I've watered it"), and fields that are worked out of others, which are
+set aside here and are not yet read into what the engine works out.
+
+Nothing here knows a subject. The words it reads by are English's own: the determiners that take one of many ("each",
+"every"), the quantifiers that count a field ("how many"), "who" for whoever does something, and "one" for a thing said
+before. Her model fills in none of it.
+"""
+from __future__ import annotations
+
+import logging
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+logger = logging.getLogger("Making.WhatAnAppKeeps")
+
+__all__ = ["FIELD_KINDS", "HELD_AT_LEAST", "NOT_KEPT", "WORKED_OUT", "Kept", "read"]
+
+#: The kinds of field the records piece keeps, each by examples in other words. What decides is what a piece means beside
+#: them, not a word looked for.
+FIELD_KINDS: dict[str, tuple[str, ...]] = {
+    "words": ("a name", "its title", "the author", "which room it is in", "the colour", "who it is by", "the place", "where it is"),
+    "long words": ("a note on what I thought of it", "a few lines about it", "a description", "why I like it", "my thoughts on it"),
+    "number": ("how many there are", "how far it went", "how long it took", "how many days it can go", "its distance", "the time in minutes",
+               "how much it weighs", "the page I am on", "its age", "the year", "how many people it serves"),
+    "money": ("how much it cost", "the price", "what I paid for it", "how much was paid", "the amount owed", "how much it costs"),
+    "date": ("the day", "when it happened", "the date", "when it was last done", "when it is due", "the day of it"),
+    "yes or no": ("whether I have done it", "the ones I have seen", "whether it is finished", "if it has been opened", "whether it was adopted",
+                  "mark the ones that are done"),
+    "stars": ("a score out of five", "a rating", "how many stars I give it", "how good I thought it was"),
+    "link": ("a link to it", "its web address", "the website"),
+    "many words": ("what is in it", "the ingredients", "what each of them cannot eat", "its tags", "the foods they avoid", "what it is made of"),
+    "one person": ("who paid for it", "who drove", "who brought it", "who it is to", "who did it"),
+    "many person": ("who it was for", "who is coming", "who played", "who shared it", "who it was split between"),
+}
+#: What is worked out of what is kept, by examples in other words: no field of anything, and set aside.
+WORKED_OUT: tuple[str, ...] = ("my average speed worked out", "how this month compares with the last", "who owes whom",
+                               "a warning when two things clash", "everything needed, more of it for more people", "the overdue ones shown first",
+                               "which I most often get wrong", "the total spent so far", "how many days late it is")
+#: A piece of a request that is none of what is kept of anything: what the app is, who asks, what is done with it.
+NOT_KEPT: tuple[str, ...] = ("could you make me a little app", "I am having friends over on Saturday", "it should tell me straight away",
+                             "put it on my desktop", "I keep forgetting", "it quizzes me on them", "I tap to say I have done it")
+#: How far what was asked must bear out that a field is kept of a thing, -1 to 1, for it to be kept.
+HELD_AT_LEAST = 0.5
+
+#: Where English cuts a list, besides "and" and "or".
+_CUT_AT = frozenset({",", ":", ";", ".", "?", "!"})
+#: The determiners that take one of many at a time: what follows one is one of the things kept.
+_ONE_AT_A_TIME = frozenset({"each", "every"})
+#: The words that count what they stand before ("how many lengths"): what they count is a field, not a thing kept.
+_COUNTING = frozenset({"many", "much"})
+#: A field of one of these points at whoever is said to do something.
+_PEOPLE = ("one person", "many person")
+#: The longest name a field is given.
+_LONGEST_NAME = 40
+
+
+@dataclass
+class Kept:
+    """What an app keeps, as it was read: the things kept and the fields of each, in the records piece's terms, and the
+    pieces read as worked out of them, which nothing takes yet."""
+
+    kinds: list[dict[str, Any]]
+    worked: list[str] = field(default_factory=list)
+
+    def records(self) -> Any:
+        """What is kept, as the records kit takes it."""
+        from core.making.kits import RecordField, RecordKind, Records
+
+        return Records(kinds=[RecordKind(name=k["name"], many=k["many"], fields=[RecordField(name=f["name"], kind=f["kind"]) for f in k["fields"]])
+                              for k in self.kinds])
+
+    def said(self) -> str:
+        """What was read, said."""
+        return "Read from what was asked: " + "; ".join(
+            f"{k['many'].lower()}, each with {', '.join(f['name'].lower() for f in k['fields'])}" for k in self.kinds) + "."
+
+
+def _person(t: Any) -> str:
+    return (t.morph.get("Person") or [""])[0]
+
+
+def _pieces(doc: Any) -> list[list[Any]]:
+    """The request cut where English cuts a list."""
+    out: list[list[Any]] = [[]]
+    for t in doc:
+        if t.text in _CUT_AT or t.pos_ == "CCONJ":
+            out.append([])
+        else:
+            out[-1].append(t)
+    return [p for p in out if p]
+
+
+def _many(t: Any) -> str:
+    """A noun as more than one of it is said."""
+    if t.tag_ in {"NNS", "NNPS"}:
+        return t.text.lower()
+    lemma = t.lemma_.lower()
+    if lemma.endswith(("s", "x", "ch", "sh")):
+        return lemma + "es"
+    if lemma.endswith("y") and lemma[-2:-1] not in set("aeiou"):
+        return lemma[:-1] + "ies"
+    return lemma + "s"
+
+
+def _could_be_kept(t: Any, made: set[int]) -> bool:
+    """A noun more than one of which may be kept: said of many and not counted, or of each one."""
+    if t.pos_ != "NOUN" or t.i in made or t.lemma_ == "one":
+        return False
+    each = any(c.lower_ in _ONE_AT_A_TIME and all(x.pos_ in {"ADJ", "NOUN", "PROPN"} or x.dep_ in {"amod", "compound"} for x in c.doc[c.i + 1:t.i])
+               for c in t.children if c.i < t.i)
+    counted = any(c.dep_ == "amod" and c.lower_ in _COUNTING for c in t.children)
+    return (t.tag_ == "NNS" and not counted) or each
+
+
+def _asks(v: Any) -> bool:
+    """Whether a verb is one a request is made with: said to whoever is asked ("could you make"), asked of them ("make me"),
+    or what the asker wants ("I'd like an app")."""
+    subject = next((c for c in v.children if c.dep_ in {"nsubj", "nsubjpass"}), None)
+    if subject is not None and _person(subject) == "2":
+        return True
+    if subject is None and v.tag_ == "VB" and not any(c.dep_ == "aux" and c.tag_ == "TO" for c in v.children) and v.dep_ in {"ROOT", "ccomp", "advcl"}:
+        return any(c.dep_ in {"dobj", "ccomp", "dative", "nsubj"} for c in v.children)
+    thing = next((c for c in v.children if c.dep_ == "dobj" and c.tag_ == "NN"), None)
+    return (v.dep_ == "ROOT" and subject is not None and _person(subject) == "1" and thing is not None
+            and any(d.dep_ == "det" and (d.morph.get("Definite") or [""])[0] == "Ind" for d in thing.children))
+
+
+def _past_the_askers_doing(piece: list[Any]) -> list[Any]:
+    """A piece with the asker's own doing at its start left off, where something is done to it: "where we put in who paid"
+    is who paid, and "give each a score" is a score. In "when I last took it" or "why I want to go" the doing is what is
+    kept, and it stays."""
+    i = 0
+    while i < len(piece) and piece[i].pos_ in {"SCONJ", "ADV", "CCONJ", "PART"} and piece[i].dep_ in {"advmod", "mark", "cc", "aux"}:
+        i += 1
+    j = i
+    if j < len(piece) and piece[j].pos_ == "PRON" and _person(piece[j]) in {"1", "2"} and piece[j].dep_ in {"nsubj", "nsubjpass"}:
+        j += 1
+    while j < len(piece) and piece[j].pos_ == "AUX":
+        j += 1
+    content = {"NOUN", "PROPN", "NUM", "ADJ", "VERB"}
+    if not (j < len(piece) and piece[j].pos_ == "VERB" and (j > i or piece[j].tag_ == "VB")
+            and any(c.dep_ in {"dobj", "ccomp", "advcl", "dative", "pcomp"} and any(d.pos_ in content or d.tag_ in {"WP", "WRB"} for d in c.subtree)
+                    for c in piece[j].children if c.i > piece[j].i)):
+        return piece
+    j += 1
+    while j < len(piece) and (piece[j].dep_ in {"prt", "dative"} or (piece[j].pos_ == "PRON" and piece[j].dep_ == "dative")):
+        j += 1
+    while j + 1 < len(piece) and piece[j].lower_ in _ONE_AT_A_TIME and piece[j + 1].pos_ == "DET":
+        j += 1
+    return piece[j:]
+
+
+def _said_of_it(piece: list[Any], kinds: dict[str, Any], also: dict[str, str]) -> list[Any]:
+    """What a piece says is kept, with the thing it is of left off where it says it ("each run with its distance" is the
+    distance of each run), and with what says which things are kept left out ("the dishes I'm thinking of")."""
+    at = [i for i, t in enumerate(piece) if t.lemma_.lower() in kinds or t.lemma_.lower() in also
+          or (t.lemma_ == "one" and i > 0 and piece[i - 1].lower_ in _ONE_AT_A_TIME)]
+    if at and at[-1] == len(piece) - 1:
+        return []
+    rest = piece[at[-1] + 1:] if at else piece
+    if at:
+        thing = piece[at[-1]]
+        which = {d.i for c in thing.children if c.dep_ == "relcl"
+                 and any(s.dep_ in {"nsubj", "nsubjpass"} and _person(s) in {"1", "2"} for s in c.children)
+                 for d in c.subtree if not any(a.dep_ == "prep" and a.head.i == c.i and a.i > c.i for a in [d, *d.ancestors])}
+        rest = [t for t in rest if t.i not in which]
+    while rest and (rest[0].pos_ in {"ADP", "PART", "DET", "CCONJ"} or rest[0].dep_ == "poss" or rest[0].lemma_ == "have"):
+        rest = rest[1:]
+    return rest
+
+
+def _named(rest: Sequence[Any], kind: str) -> str:
+    """What a field is called: what it is said to be, or for yes or no, what is so of one."""
+    if kind == "yes or no":
+        verbs = [t for t in rest if t.pos_ in {"VERB", "ADJ"} and t.dep_ not in {"aux", "auxpass"}]
+        if verbs:
+            return verbs[-1].text.capitalize()
+    nouns = [t for t in rest if t.pos_ == "NOUN"]
+    if rest and rest[0].tag_ not in {"WP", "WRB", "WDT", "IN"} and nouns:
+        inside = {t.i for t in rest}
+        return " ".join(t.text for t in nouns[0].subtree if t.i in inside and t.pos_ != "DET" and t.dep_ != "poss")[:_LONGEST_NAME].capitalize()
+    return " ".join(t.text for t in rest)[:_LONGEST_NAME].capitalize()
+
+
+def _best(row: Sequence[float]) -> int:
+    return max(range(len(row)), key=lambda i: float(row[i]))
+
+
+def read(asked: str) -> Kept | None:
+    """What an app asked for keeps, read by her readers; None where nothing kept can be read, or her readers cannot read
+    now. Not on the event loop: it parses and may load her readers."""
+    from core.cognition.what_a_sentence_asks import nearness_to
+    from core.epistemics.what_her_record_refutes import how_far_each_follows
+    from core.language.english_grammar import LARGE, parse
+
+    doc = parse(asked, LARGE)
+    if doc is None:
+        return None
+    asked_with = [t for t in doc if t.pos_ == "VERB" and _asks(t)]
+    made = {c.i for v in asked_with for c in v.children if c.dep_ in {"dobj", "ccomp", "oprd"} and c.pos_ == "NOUN"}
+    kinds: dict[str, Any] = {}
+    for t in doc:
+        if _could_be_kept(t, made):
+            kinds.setdefault(t.lemma_.lower(), t)
+        after = doc[t.i + 1] if t.i + 1 < len(doc) else None
+        # "each run": what follows a word for each one of many is one of them, however the parse tagged it.
+        if t.lower_ in _ONE_AT_A_TIME and after is not None and after.pos_ in {"NOUN", "VERB", "PROPN"} and after.i not in made and after.lemma_ != "one":
+            kinds.setdefault(after.lemma_.lower(), after)
+    # A thing named one way inside another ("houseplants" and "plant") is one thing, kept by the longer name.
+    also: dict[str, str] = {}
+    for name in sorted(kinds, key=len, reverse=True):
+        shorter = next((other for other in kinds if other != name and name.endswith(other)), None)
+        if shorter is not None:
+            also[shorter] = name
+            kinds.pop(shorter)
+    if not kinds:
+        return None
+    pieces: list[list[Any]] = []
+    for piece in _pieces(doc):
+        # Of the piece a request is made in, only what is said after what it makes ("an app where we put in who paid").
+        making = [i for i, t in enumerate(piece) if t.i in made]
+        if making:
+            piece = piece[making[-1] + 1:]
+        elif any(t in asked_with for t in piece):
+            continue
+        rest = _said_of_it(_past_the_askers_doing(piece), kinds, also)
+        if any(t.pos_ in {"NOUN", "PROPN", "VERB", "ADJ", "NUM"} or t.tag_ in {"WP", "WRB", "WDT"} for t in rest):
+            pieces.append(rest)
+    if not pieces:
+        return None
+    said = [" ".join(t.text for t in p) for p in pieces]
+    choices = {**FIELD_KINDS, "not kept": NOT_KEPT, "worked out": WORKED_OUT}
+    near = nearness_to(said, choices)
+    if near is None:
+        return None
+    named = list(choices)
+    owners = list(kinds)
+    fields: dict[str, list[dict[str, Any]]] = {k: [] for k in owners}
+    worked: list[str] = []
+    for text, rest, row in zip(said, pieces, near, strict=True):
+        what = named[_best(row)]
+        if what == "worked out":
+            worked.append(text)
+        if what in {"not kept", "worked out"}:
+            continue
+        both = how_far_each_follows(asked, [f"Each {k} has {text}." for k in owners] + [f"For each {k}, the app keeps {text}." for k in owners])
+        if both is None:
+            return None
+        held = [max(a, b) for a, b in zip(both[:len(owners)], both[len(owners):], strict=True)]
+        if held[_best(held)] >= HELD_AT_LEAST:
+            fields[owners[_best(held)]].append({"kind": what, "rest": rest})
+    owned = [(k, f) for k, fs in fields.items() for f in fs]
+    if not owned:
+        return None
+
+    def beside(k: str, f: dict[str, Any]) -> str:
+        words = " ".join(_many(kinds[k]) if t.lemma_ == "one" and t.tag_ == "NNS" else k if t.lemma_ == "one" else t.text for t in f["rest"])
+        return f"the {words} of a {k}" if f["rest"][0].pos_ in {"NOUN", "ADJ", "DET"} and f["rest"][0].lemma_ != "one" else words
+
+    again = nearness_to([beside(k, f) for k, f in owned], FIELD_KINDS)
+    if again is not None:
+        for (_k, f), row in zip(owned, again, strict=True):
+            f["kind"] = list(FIELD_KINDS)[_best(row)]
+    people = any(f["kind"] in _PEOPLE for _k, f in owned)
+    person = "person" if "person" not in kinds else "someone"
+    out: list[dict[str, Any]] = []
+    for k, fs in fields.items():
+        if not fs:
+            continue
+        made_of: list[dict[str, str]] = []
+        for f in fs:
+            kind = f["kind"]
+            if kind in _PEOPLE:
+                kind = f"one {person.capitalize()}" if kind == "one person" else f"many {_many_named(person)}"
+            name = _named(f["rest"], f["kind"])
+            if name and name.lower() not in {x["name"].lower() for x in made_of}:
+                made_of.append({"name": name, "kind": kind})
+        if not any(f["kind"] == "words" for f in made_of):
+            made_of.insert(0, {"name": k.capitalize(), "kind": "words"})
+        out.append({"name": k.capitalize(), "many": _many(kinds[k]).capitalize(), "fields": made_of[:10]})
+    if people:
+        out.append({"name": person.capitalize(), "many": _many_named(person), "fields": [{"name": "Name", "kind": "words"}]})
+    return Kept(kinds=out[:3], worked=worked)
+
+
+def _many_named(name: str) -> str:
+    """Whoever does something, more than one of them."""
+    return "People" if name == "person" else name.capitalize() + "s"
