@@ -1622,6 +1622,26 @@ function updateLanePlaceholder() {
     }
 }
 
+function applyConversationHistory(payload) {
+    if (!Array.isArray(payload?.recent)) return;
+    hydrateRecentConversation(payload.recent);
+    const status = payload.history_status;
+    const label = $('conversation-history-status');
+    if (label) {
+        const message = status === 'loading' ? 'Loading earlier messages…'
+            : status === 'unavailable' ? 'Earlier messages are temporarily unavailable.' : '';
+        if (label.textContent !== message) label.textContent = message;
+        label.hidden = !message;
+    }
+    if (status === 'loading' && !document.hidden) {
+        const delay = state.bootstrapHistoryRetryMs || 1000;
+        scheduleBootstrapPoll(delay);
+        state.bootstrapHistoryRetryMs = Math.min(delay * 2, BOOTSTRAP_POLL_MS);
+    } else {
+        state.bootstrapHistoryRetryMs = 0;
+    }
+}
+
 function hydrateRecentConversation(entries) {
     const messages = DOM.messages || $('messages');
     if (!messages || !Array.isArray(entries) || !entries.length) return;
@@ -2267,9 +2287,7 @@ function applyBootstrapPayload(payload, { hydrateConversationHistory = false } =
     setConnectionVisual(connectionMode, !runtimeHealthy ? runtimeHealthStatusText(payload) : laneLabel);
     syncSplashState(payload);
 
-    if (hydrateConversationHistory && payload.conversation && Array.isArray(payload.conversation.recent)) {
-        hydrateRecentConversation(payload.conversation.recent);
-    }
+    if (hydrateConversationHistory) applyConversationHistory(payload.conversation);
     startProfileBoundFeatures();
 }
 

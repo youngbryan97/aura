@@ -43,10 +43,12 @@ async def test_the_history_both_windows_read_carries_her_remarks(monkeypatch):
     from interface.routes import chat_history, chat_memory_state
 
     async def durable(**_kwargs):
-        return [{"exchange_id": "e1", "user": "Hi.", "aura": "Hello.", "timestamp": "1", "session_id": "s",
-                 "said_after": ["That form wants one thing you built, five levels down."]}]
+        return chat_memory_state.ConversationHistorySnapshot(
+            [{"exchange_id": "e1", "user": "Hi.", "aura": "Hello.", "timestamp": "1", "session_id": "s",
+              "said_after": ["That form wants one thing you built, five levels down."]}], "ready",
+        )
 
-    monkeypatch.setattr(chat_memory_state, "_load_durable_conversation_exchanges", durable)
+    monkeypatch.setattr(chat_memory_state, "_read_durable_conversation_history", durable)
     async with chat_memory_state._get_convo_lock():
         chat_memory_state._conversation_log.clear()
 

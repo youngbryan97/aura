@@ -8,9 +8,10 @@ claims, and repairs one that does not.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 from collections.abc import Callable, Sequence
 from contextvars import ContextVar, copy_context
+from dataclasses import dataclass
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pathlib import Path
 from core.memory.session_pin_cipher import (
@@ -2035,13 +2036,19 @@ def _load_durable_conversation_exchanges_sync(
     return [stamp_runtime_payload(exchange) for _position, exchange in candidates[-limit:]]
 
 
-async def _load_durable_conversation_exchanges(
+@dataclass(frozen=True, slots=True)
+class ConversationHistorySnapshot:
+    exchanges: list[dict[str, Any]]
+    status: Literal["ready", "loading", "unavailable"]
+
+
+async def _read_durable_conversation_history(
     *,
     limit: int,
     session_id: str = "",
     allow_cross_session: bool = True,
     desktop_host: str | None = None,
-) -> list[dict[str, Any]]:
+) -> ConversationHistorySnapshot:
     from core.runtime.executors import run_durable_receipt_io
 
     # Reconnection reads share the foreground receipt lane. Boot work can
@@ -2080,15 +2087,28 @@ async def _load_durable_conversation_exchanges(
             )
             if (ServiceContainer.get("persistence", default=None) is store
                     and getattr(store, "history_revision", None) == revision):
-                return [dict(row) for row in rows]
-        return []
+                return ConversationHistorySnapshot([dict(row) for row in rows], "ready")
     except (TimeoutError, SharedReadBusy):
         logger.info("Conversation history read remains owned; the next poll can receive it.")
-        return []
     except _CHAT_RECOVERABLE_ERRORS as exc:
         record_degradation("chat.conversation_persistence", exc)
         logger.debug("Durable conversation context load skipped: %s", exc)
-        return []
+        return ConversationHistorySnapshot([], "unavailable")
+    return ConversationHistorySnapshot([], "loading")
+
+
+async def _load_durable_conversation_exchanges(
+    *,
+    limit: int,
+    session_id: str = "",
+    allow_cross_session: bool = True,
+    desktop_host: str | None = None,
+) -> list[dict[str, Any]]:
+    snapshot = await _read_durable_conversation_history(
+        limit=limit, session_id=session_id, allow_cross_session=allow_cross_session,
+        desktop_host=desktop_host,
+    )
+    return snapshot.exchanges
 
 
 async def _recall_durable_conversation_snippets(user_message: str, *, limit: int = 3) -> list[str]:

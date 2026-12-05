@@ -101,9 +101,11 @@ async def test_completion_during_disk_read_uses_newest_live_state(history_store,
     async def read(**kwargs):
         await asyncio.sleep(0)
         chat_memory_state._conversation_log[0].update(aura="complete answer", status="complete")
-        return [{"exchange_id": "active", "user": "question", "aura": "old answer"}]
+        return chat_memory_state.ConversationHistorySnapshot(
+            [{"exchange_id": "active", "user": "question", "aura": "old answer"}], "ready",
+        )
 
-    monkeypatch.setattr(chat_memory_state, "_load_durable_conversation_exchanges", read)
+    monkeypatch.setattr(chat_memory_state, "_read_durable_conversation_history", read)
     rows = await chat_history.recent_ui_conversation(owner_request())
     assert len(rows) == 1
     assert rows[0]["aura"] == "complete answer"
@@ -117,7 +119,7 @@ async def test_full_live_window_needs_no_disk_read(history_store, monkeypatch):
     async def forbidden(**kwargs):
         pytest.fail("a full live window should not read older disk history")
 
-    monkeypatch.setattr(chat_memory_state, "_load_durable_conversation_exchanges", forbidden)
+    monkeypatch.setattr(chat_memory_state, "_read_durable_conversation_history", forbidden)
     rows = await chat_history.recent_ui_conversation(owner_request())
     assert [row["id"] for row in rows] == [str(i) for i in range(5, count)]
 
@@ -141,7 +143,7 @@ async def test_cancellation_restores_request_identity(history_store, monkeypatch
         assert _CHAT_REQUEST_PRINCIPAL.get() == "owner-a"
         raise asyncio.CancelledError
 
-    monkeypatch.setattr(chat_memory_state, "_load_durable_conversation_exchanges", interrupted)
+    monkeypatch.setattr(chat_memory_state, "_read_durable_conversation_history", interrupted)
     with pytest.raises(asyncio.CancelledError):
         await chat_history.recent_ui_conversation(owner_request())
     assert (_CHAT_REQUEST_PRINCIPAL.get(), _CHAT_REQUEST_SURFACE.get()) == previous
@@ -153,7 +155,9 @@ async def test_real_bootstrap_route_uses_the_durable_reader(history_store, servi
 
     record(history_store, "route-saved", user="before restart", answer="still here")
     response = await api_ui_bootstrap(request=owner_request())
-    rows = json.loads(response.body)["conversation"]["recent"]
+    conversation = json.loads(response.body)["conversation"]
+    assert conversation["history_status"] == "ready"
+    rows = conversation["recent"]
     assert [(row["id"], row["aura"]) for row in rows] == [("route-saved", "still here")]
 
 
@@ -200,6 +204,10 @@ async def test_history_restores_scoped_rows_while_default_executor_is_occupied(
 async def test_timed_out_history_read_is_delivered_on_the_next_poll(history_store, monkeypatch):
     record(history_store, "saved", user="before reboot", answer="still here")
     record(history_store, "private", principal="owner-b", session="private-session")
+    chat_memory_state._conversation_log.append({
+        "id": "live", "session_id": DESKTOP, "user": "question", "aura": "answer",
+        "principal_id": "owner-a", "principal_surface": "owner",
+    })
     original = chat_memory_state._load_durable_conversation_exchanges_sync
     release = threading.Event()
     finished = threading.Event()
@@ -216,16 +224,21 @@ async def test_timed_out_history_read_is_delivered_on_the_next_poll(history_stor
     monkeypatch.setattr(chat_memory_state, "_load_durable_conversation_exchanges_sync", slow_read)
     monkeypatch.setattr(chat_memory_state, "_DURABLE_CONVERSATION_CONTEXT_TIMEOUT_S", 0.01)
     try:
-        assert await chat_history.recent_ui_conversation(owner_request()) == []
-        assert await chat_history.recent_ui_conversation(owner_request()) == []
+        for _ in range(2):
+            partial = await chat_history.ui_conversation_snapshot(owner_request())
+            assert partial.status == "loading"
+            assert [row["id"] for row in partial.exchanges] == ["live"]
         assert calls == [("owner-a", "owner")]
     finally:
         release.set()
     async with asyncio.timeout(5):
         while not finished.is_set():
             await asyncio.sleep(0.001)
-    rows = await chat_history.recent_ui_conversation(owner_request())
-    assert [(row["id"], row["aura"]) for row in rows] == [("saved", "still here")]
+    snapshot = await chat_history.ui_conversation_snapshot(owner_request())
+    assert snapshot.status == "ready"
+    assert [(row["id"], row["aura"]) for row in snapshot.exchanges] == [
+        ("saved", "still here"), ("live", "answer"),
+    ]
     assert calls == [("owner-a", "owner")]
 
 

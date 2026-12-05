@@ -5705,10 +5705,13 @@ async def api_ui_bootstrap(request: Request = None):
     )
     status_obj = getattr(orch, "status", None)
     recent_conversation: list[dict[str, Any]] = []
+    history_status = "unavailable"
     try:
-        from interface.routes.chat_history import recent_ui_conversation
+        from interface.routes.chat_history import ui_conversation_snapshot
 
-        recent_conversation = await recent_ui_conversation(request)
+        history = await ui_conversation_snapshot(request)
+        recent_conversation = history.exchanges
+        history_status = history.status
     except _SYSTEM_RECOVERABLE_ERRORS as exc:
         record_degradation("system", exc)
         logger.debug("Bootstrap conversation log snapshot failed: %s", exc)
@@ -5778,6 +5781,7 @@ async def api_ui_bootstrap(request: Request = None):
         "conversation": {
             "recent": recent_conversation,
             "count": len(recent_conversation),
+            "history_status": history_status,
             "lane": conversation_lane,
         },
         "voice": _collect_voice_summary(),
@@ -5863,6 +5867,7 @@ async def api_ui_bootstrap(request: Request = None):
         payload["conversation"] = {
             "recent": recent_conversation,
             "count": len(recent_conversation),
+            "history_status": history_status,
             "lane": public_lane,
         }
     payload = _runtime_revision_response_projection(
