@@ -2019,12 +2019,23 @@ def _doubted(tmp_path, *, asks: bool, twin_holds: bool, corrected_holds: bool):
 @pytest.mark.parametrize("asks, twin_holds, corrected_holds, taken", [
     (True, False, False, True),    # it asked for what there is not, and now asks for what there is, holding or not
     (False, True, True, True),     # its second test, written apart, holds, and the corrected one holds as that one does
-    (False, True, False, False),   # its second test holds, and the corrected one does not
+    (False, True, False, False),   # its other test holds, and the corrected one does not
 ])
 def test_a_corrected_test_is_taken_only_where_trying_it_bears_out_what_it_was_doubted_on(tmp_path, asks, twin_holds, corrected_holds, taken):
     made, doubted = _doubted(tmp_path, asks=asks, twin_holds=twin_holds, corrected_holds=corrected_holds)
     assert asyncio.run(made._tests_read_again([doubted])) is taken
     assert ("t.s.n === 1" in made.parts.tests) is taken and ("it counts" in made.corrected) is taken
+
+
+def test_of_two_tests_of_a_rule_the_one_that_fails_where_the_other_holds_is_doubted_whichever_came_first(tmp_path):
+    """LIVE 5 December 2026 a hedgehog game's first test of its rolling held, and its second, which asked for the 500 of the
+    design's example, was never doubted."""
+    from core.making.trying import AGAIN, Result, Trial
+
+    made = maker._Maker("a counter", ask=None, write=None, work=Work("w", "counter"), folder=tmp_path, browser=None)
+    for first, second, doubted in ((True, False, [f"it counts{AGAIN}"]), (False, True, ["it counts"]), (False, False, [])):
+        made.trial = Trial(rules=[Result("it counts", first), Result(f"it counts{AGAIN}", second)])
+        assert [r.name for r in made._to_be_doubted(made.trial.failing())] == doubted
 
 
 @pytest.mark.parametrize("tells", [True, False])

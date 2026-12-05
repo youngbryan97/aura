@@ -2078,11 +2078,14 @@ class _Maker:
         return []
 
     def _to_be_doubted(self, failing: list[Result]) -> list[Result]:
-        """Of the tests that fail, those that may be what is wrong: what asks for what there is not, and what no version of
-        the program has held to, of two or more tried. One that some version held to can be held to, and is the program's
-        (CodeT, Chen and others 2023; core/rebuilding/what_versions_agree_on.py)."""
-        twice = {rule_of(r.name) for r in self.trial.rules if r.ok and r.name.endswith(AGAIN)}
-        return [r for r in failing if r.the_test or r.name in twice or (not self._held_by.get(r.name) and len(self._failed_by.get(r.name, ())) >= 2)]
+        """Of the tests that fail, those that may be what is wrong: what asks for what there is not, what the other test of its
+        rule, written apart from it, holds where it fails, and what no version of the program has held to, of two or more tried.
+        One that some version held to can be held to, and is the program's (CodeT, Chen and others 2023;
+        core/rebuilding/what_versions_agree_on.py). Which of the two tests of a rule was written first says nothing of which is
+        right: LIVE 5 December 2026 a hedgehog game's first test of its rolling held, its second asked for the 500 of the
+        design's example, and that one was never doubted, for only a first test was."""
+        holds = {r.name for r in self.trial.rules if r.ok}
+        return [r for r in failing if r.the_test or _twin(r.name) in holds or (not self._held_by.get(r.name) and len(self._failed_by.get(r.name, ())) >= 2)]
 
     def tests_of_another_shape(self, before: Design | None) -> list[str]:
         """The rules whose tests set or read what the state has no longer, or has as another kind of thing, those tests taken
@@ -2125,8 +2128,8 @@ class _Maker:
             return True
         before, tests = each_test_in(self.parts.tests)
         held = dict(tests)
-        # What each test that fails was doubted on (_to_be_doubted): it asked for what there is not, or its second test holds.
-        twice = {rule_of(r.name) for r in self.trial.rules if r.ok and r.name.endswith(AGAIN)}
+        # What each test that fails was doubted on (_to_be_doubted): it asked for what there is not, or the other test of its rule holds.
+        holds = {r.name for r in self.trial.rules if r.ok}
         proposed: dict[str, str] = {}
         grounds: dict[str, str] = {}
         read: dict[str, str] = {}
@@ -2151,7 +2154,7 @@ class _Maker:
                 self._read_as_right.add(read_as)
             if new and new[0][1] != held[result.name]:
                 proposed[result.name] = _named(new[0][1], result.name)
-                grounds[result.name] = "asks for what there is not" if result.the_test else "its second test holds" if result.name in twice else ""
+                grounds[result.name] = "asks for what there is not" if result.the_test else "its other test holds" if _twin(result.name) in holds else ""
                 read[result.name] = read_as
         if not proposed:
             return False
@@ -2163,7 +2166,7 @@ class _Maker:
         written = "\n\n".join([*([before.strip()] if before.strip() else []), *(f"{text};" for text in trying.values())])
         now = {r.name: r for r in (await self.tried(Parts(dict(self.parts.functions), self.parts.text, written, list(self.parts.cases)), quiet=True)).rules}
         taken = [name for name, ground in grounds.items() if (r := now.get(name)) is not None
-                 and ((ground == "asks for what there is not" and not r.the_test) or (ground == "its second test holds" and r.ok))]
+                 and ((ground == "asks for what there is not" and not r.the_test) or (ground == "its other test holds" and r.ok))]
         left = [name for name in proposed if name not in taken]
         for name in left:
             self._read_as_right.add(read[name])
@@ -2184,7 +2187,7 @@ class _Maker:
         """What her model says of one test that fails, read against its rule and the program: which of them is wrong and why, and
         the test corrected where it is the test. ``change`` is told first: a change to the program that the test fails with."""
         assert self.design is not None
-        twin = rule_of(result.name) if result.name.endswith(AGAIN) else f"{result.name}{AGAIN}"
+        twin = _twin(result.name)
         other = held.get(twin, "")
         holds = any(r.ok and r.name == twin for r in trial.rules)
         beside = f"Another test of the same rule {'holds' if holds else 'fails too'}:\n```js\n{other}\n```\n" if other else ""
@@ -2410,6 +2413,11 @@ def shape_of(state: Any) -> dict[str, tuple[str, ...]]:
 
     of(state)
     return {name: tuple(sorted(kinds)) for name, kinds in found.items()}
+
+
+def _twin(name: str) -> str:
+    """The name of the other test of a test's rule, written apart from it."""
+    return rule_of(name) if name.endswith(AGAIN) else f"{name}{AGAIN}"
 
 
 def _bare(says: str) -> str:
