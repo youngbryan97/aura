@@ -640,6 +640,30 @@ def test_the_turn_is_read_before_any_door_and_taken_up_before_any_lane():
     assert "and not taken_up" in body
 
 
+@pytest.mark.parametrize("decision", ("act", "ask_first"))
+def test_resume_in_an_installed_game_leaves_background_work_alone(monkeypatch, decision):
+    from unittest.mock import AsyncMock
+
+    from core.runtime import watched_goal
+    from interface.routes import chat_carrying_out as chat
+
+    monkeypatch.setattr(watched_goal, "_an_application_here",
+                        lambda said, **_kwargs: "Logic Board" if "Logic Board" in said else "")
+    monkeypatch.setattr(watched_goal, "_a_game_here",
+                        lambda said: "Logic Board" if "Logic Board" in said else "")
+    take_up = AsyncMock(return_value=True)
+    monkeypatch.setattr(chat, "_take_up", take_up)
+    asked = "Continue the current game in Logic Board."
+    hold(_read(asked, "resume", decision))
+    assert not asyncio.run(chat.take_up_what_is_asked(asked, session_id="c"))
+    take_up.assert_not_awaited()
+
+    asked = "Continue working on the lantern app."
+    hold(_read(asked, "resume"))
+    assert asyncio.run(chat.take_up_what_is_asked(asked, session_id="c"))
+    take_up.assert_awaited_once()
+
+
 # ── her model, between people's turns ────────────────────────────────
 
 def _between(monkeypatch, texts, waiting):
