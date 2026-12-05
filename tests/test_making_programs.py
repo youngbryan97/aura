@@ -300,6 +300,17 @@ def test_its_tests_are_tried_on_the_day_they_were_written_to(tmp_path):
     assert not _tried(page_of(design, GOOD, tests=tests), tmp_path).rules[0].ok, "on any other day it is not the day it was written to"
 
 
+def test_a_test_written_to_the_designs_example_and_not_to_where_it_begins_is_the_tests_fault(tmp_path):
+    """The design's state is an example some way in. LIVE 5 December 2026 a hedgehog game's test asked for the 500 of the
+    example where the game begins at 450."""
+    tests = ('test("the hand begins at the side", t => { t.s.next = 9; t.tick(0.1); t.expect(t.s.x === 0, "x " + t.s.x); });'
+             'test("the hand begins far off", t => { t.s.next = 9; t.tick(0.1); t.expect(t.s.x === 7, "x " + t.s.x); });')
+    got = {r.name: r for r in _tried(page_of(_design(pieces=["vec"]), GOOD, tests=tests), tmp_path).rules}
+    example, neither = got["the hand begins at the side"], got["the hand begins far off"]
+    assert not example.ok and example.the_test and "written to the example" in example.why
+    assert not neither.ok and not neither.the_test, "what fails from the example too says nothing of it"
+
+
 def test_a_test_that_sets_a_state_sets_it_over_one_that_has_begun(tmp_path):
     tests = 'test("set", t => { t.s = { moths: [{ x: 500, y: 100 }], next: 9 }; t.point(500, 100, 0.1); t.expect(t.s.lamp === 3 && t.score === 1); });'
     assert _tried(page_of(_design(pieces=["vec"]), GOOD, tests=tests), tmp_path).rules[0].ok

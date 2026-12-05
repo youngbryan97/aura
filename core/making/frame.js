@@ -862,9 +862,18 @@ const Frame = (() => {
     try { return (tests || []).map(([name, body]) => { ran = new Set(); const one = ruled(name, body, nothing); one.ran = [...ran]; return one; }); }
     finally { for (const k of own) P[k] = was[k]; ran = null; }
   }
-  function ruled(name, body, nothing) { const was = tryOne(name, () => once(body)); if (was.ok || was.broke || was.theTest || nothing || !isGame()) return was;
+  function ruled(name, body, nothing) { const was = tryOne(name, () => once(body)); if (!was.ok && !was.broke && !was.theTest && !nothing) writtenToTheExample(name, body, was);
+    if (was.ok || was.broke || was.theTest || nothing || !isGame()) return was;
     // What the test does not name may be what came between: a crow that was near takes the letter before it is had. So it is tried again with nothing else about.
     const alone = tryOne(name, () => { try { once(body, readIn(body).filter((k) => !setEmpty(body, k))); } finally { emptied = null; } return "with nothing else about"; }); return alone.ok ? alone : was; }
+  // A test that fails from where the program begins and holds from where its design's example of its state is, some way in, is
+  // written to the example, and the fault is the test's. LIVE 5 December 2026 a hedgehog game's second test of its rolling
+  // asked for its y to be the 500 of the example, where it begins at 450, and its program was mended to that for ten days.
+  function writtenToTheExample(name, body, was) {
+    if (!P.designed || typeof P.initial !== "function") return;
+    const begins = P.initial, had = cameTo; P.initial = function (...a) { return { ...begins.apply(this, a), ...copy(P.designed) }; };
+    let from; try { from = tryOne(name, () => once(body)); } finally { P.initial = begins; cameTo = had; }
+    if (from.ok) { was.theTest = true; was.why += "; it holds where it begins from the design's example of its state, which is some way in and not where it begins: the test is written to the example"; } }
   // Whether all a test says of a list is that it is empty.
   function setEmpty(body, k) { const src = String(body), all = src.match(new RegExp(`\\.s\\.${k}(?![\\w$])`, "g")) || [], none = src.match(new RegExp(`\\.s\\.${k}\\s*=\\s*\\[\\s*\\]`, "g")) || []; return all.length > 0 && all.length === none.length; }
   // What the program came to in the last test that was run: what it holds, and what it shows.
