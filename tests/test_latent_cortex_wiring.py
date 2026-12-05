@@ -12,6 +12,7 @@ import copy
 import hashlib
 import json
 import queue
+import threading
 from types import SimpleNamespace
 
 import numpy as np
@@ -3369,15 +3370,17 @@ def test_resident_32b_interactive_allocation_keeps_full_stack_inside_live_budget
 def test_service_applies_resident_identity_profile_before_worker_ipc(monkeypatch):
     svc = LatentCortexService()
     monkeypatch.setattr(svc, "_body_pressure", lambda: 0.1)
-    monkeypatch.setattr(
-        svc,
-        "_runtime_pressure_snapshot",
-        lambda: {
+    pressure_threads = []
+
+    def observed_pressure():
+        pressure_threads.append(threading.get_ident())
+        return {
             "observation_source": "test_probe",
             "resource_observation_available": True,
             "memory_percent": 40.0,
-        },
-    )
+        }
+
+    monkeypatch.setattr(svc, "_runtime_pressure_snapshot", observed_pressure)
     captured: dict = {}
 
     class Resident32Client:
@@ -3409,6 +3412,7 @@ def test_service_applies_resident_identity_profile_before_worker_ipc(monkeypatch
 
     assert result["ok"] is False
     assert result["reason"] == "profile_observed"
+    assert len(pressure_threads) == 1 and pressure_threads[0] != threading.get_ident()
     # CP126 5879d2b5: a refusal now carries a bounded receipt tying
     # it to this call, so exact-dict equality is no longer the contract.
     assert result["refusal_receipt"]["reason"] == result["reason"]
@@ -5553,7 +5557,7 @@ def test_service_passes_only_surplus_window_to_worker(monkeypatch):
     )
 
     assert result["reason"] == "measured_stub_stop"
-    assert captured["timeout_s"] == 37.0
+    assert 0 < captured["timeout_s"] < 37.0
     assert svc.get_status()["last_allocation"]["foreground_surplus_admission"][
         "latent_surplus_s"
     ] == 37.0

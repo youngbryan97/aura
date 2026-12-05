@@ -949,6 +949,7 @@ class LatentCortexService(_ReasonsDeeply, _ChecksTheReceiptEvidence, _ChecksTheR
         timeout_s: float | None = None,
         requested_decode_tokens: int | None = None,
         private_reasoning_tokens: int = 0,
+        resource_snapshot: Mapping[str, Any] | None = None,
     ) -> tuple[dict, dict]:
         """(config, budget) for one episode: a POLICY allocation.
 
@@ -1195,7 +1196,7 @@ class LatentCortexService(_ReasonsDeeply, _ChecksTheReceiptEvidence, _ChecksTheR
                 if owner_timeout_s is not None
                 else float(budget["wall_clock_s"])
             ),
-            resource_snapshot=self._runtime_pressure_snapshot(),
+            resource_snapshot=self._runtime_pressure_snapshot() if resource_snapshot is None else resource_snapshot,
             foreground_request=foreground_request,
             model_parameter_count=model_parameter_count,
             requested_decode_tokens=int(config["decode_max_tokens"]),
@@ -2462,6 +2463,15 @@ class LatentCortexService(_ReasonsDeeply, _ChecksTheReceiptEvidence, _ChecksTheR
                     or requested_decode_tokens <= 0
                 ):
                     return self._record_failure("invalid_decode_token_override")
+            sample_started = time.monotonic()
+            try:
+                async with asyncio.timeout(timeout_s):
+                    resource_snapshot = await asyncio.to_thread(self._runtime_pressure_snapshot)
+            except TimeoutError:
+                return self._record_failure("resource_snapshot_deadline", stage="resource_admission")
+            timeout_s -= time.monotonic() - sample_started
+            if timeout_s <= 0.0:
+                return self._record_failure("resource_snapshot_deadline", stage="resource_admission")
             config, budget = self.allocate(
                 stakes=stakes,
                 uncertainty=uncertainty,
@@ -2471,6 +2481,7 @@ class LatentCortexService(_ReasonsDeeply, _ChecksTheReceiptEvidence, _ChecksTheR
                 timeout_s=timeout_s,
                 requested_decode_tokens=requested_decode_tokens,
                 private_reasoning_tokens=private_reasoning_tokens,
+                resource_snapshot=resource_snapshot,
             )
         except (TypeError, ValueError, OverflowError):
             return self._record_failure("invalid_cognitive_economy")
