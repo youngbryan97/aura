@@ -88,6 +88,19 @@ def test_an_unsized_measurement_cannot_raise_from_cache_retention(encoder):
     assert not module._DOCUMENT_CACHE
 
 
+@pytest.mark.parametrize("invalid", [[1.0], [1.0, float("nan")], [0.0, 0.0], [float("inf"), 1.0]])
+def test_an_incompatible_vector_cannot_certify_evidence_alignment(encoder, monkeypatch, invalid):
+    engine, _ = encoder
+    module._bind_cache_to_engine(engine)
+    monkeypatch.setattr(module, "semantic_routing_ready", lambda: True)
+    monkeypatch.setattr(module, "_embed", lambda *args, **kwargs: [1.0, 0.0])
+    engine.embed_batch = lambda texts: [invalid, [1.0, 0.0]]
+
+    bad, good = module.assess_evidence_alignments("Do we have an observation?", ["bad evidence", "good evidence"])
+    assert not bad.measured and bad.score is None
+    assert good.measured and good.score == pytest.approx(1.0)
+
+
 def test_document_vector_retention_is_bounded(encoder, monkeypatch):
     _engine, calls = encoder
     monkeypatch.setattr(module, '_REQUEST_CACHE_MAX', 2)

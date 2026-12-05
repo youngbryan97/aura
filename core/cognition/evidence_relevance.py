@@ -688,20 +688,20 @@ def document_cache_is_bounded():
         yield Violation(subject='texts-read-by-meaning', message=f'{meant} retained vectors exceed {_MEANT_MAX}.')
 
 
-def _cosine(left: Any, right: Any) -> float:
+def _cosine(left: Any, right: Any) -> float | None:
+    """Compare two complete vectors in the same finite-dimensional space."""
     try:
-        dot = float(
-            sum(float(a) * float(b) for a, b in zip(left, right, strict=False))
-        )
-        left_norm = math.sqrt(sum(float(a) * float(a) for a in left))
-        right_norm = math.sqrt(sum(float(b) * float(b) for b in right))
-    except (TypeError, ValueError):
-        # not a failure: vectors that are not numbers have no cosine, and
-        # zero is the no-similarity the caller already handles.
-        return 0.0
-    if left_norm <= 0.0 or right_norm <= 0.0:
-        return 0.0
-    return dot / (left_norm * right_norm)
+        dot = left_energy = right_energy = 0.0
+        for first, second in zip(left, right, strict=True):
+            a, b = float(first), float(second)
+            dot += a * b
+            left_energy += a * a
+            right_energy += b * b
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not (left_energy > 0 and right_energy > 0 and all(map(math.isfinite, (dot, left_energy, right_energy)))):
+        return None
+    return dot / math.sqrt(left_energy) / math.sqrt(right_energy)
 
 
 def _centroid(vectors: Sequence[Any]) -> tuple[float, ...]:
@@ -809,10 +809,10 @@ def assess_evidence_alignments(request: Any, passages: Sequence[Any]) -> list[Ev
     boundary = _EVIDENCE_ALIGNMENT_BOUNDARY
     verdicts = []
     for text, overlap, vector in zip(texts, overlaps, vectors, strict=True):
+        score = _cosine(query_vector, vector) if same_engine and query_vector is not None and vector is not None else None
         if not query or not text:
             verdicts.append(EvidenceAlignment(False, False, None, None, overlap, "empty"))
-        elif same_engine and query_vector is not None and vector is not None:
-            score = _cosine(query_vector, vector)
+        elif score is not None:
             verdicts.append(EvidenceAlignment(
                 score >= boundary,
                 True,
@@ -928,10 +928,9 @@ def _relevance_once(text: str, kind: str) -> tuple[float, bool]:
     baseline_center = _centroid(baseline)
     if not concept_center or not baseline_center:
         return 0.0, True
-    return (
-        _cosine(vector, concept_center) - _cosine(vector, baseline_center),
-        True,
-    )
+    matched = _cosine(vector, concept_center)
+    unrelated = _cosine(vector, baseline_center)
+    return (matched - unrelated if matched is not None and unrelated is not None else 0.0), True
 
 
 def relevance(request: Any, kind: str) -> float:
