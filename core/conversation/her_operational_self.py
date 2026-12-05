@@ -161,7 +161,7 @@ async def inject_operational_self_context(objective: str = "") -> str:
         def wanted(part: str) -> bool:
             return bears is None or part in bears
 
-        reference = _reference_corpus_summary(objective)
+        reference = await asyncio.to_thread(_reference_corpus_summary, objective)
         if bears is not None and not bears and not reference:
             return ""
 
@@ -175,9 +175,11 @@ async def inject_operational_self_context(objective: str = "") -> str:
                       "Evidence boundary: this is live runtime telemetry, "
                       "not proof of private qualia, literal personhood, or proven consciousness."]
         if wanted("forecasts"):
-            lines += ["", "Measured self-forecast outcomes:", *(f"  • {item}" for item in _forecast_evidence())]
+            forecasts = await asyncio.to_thread(_forecast_evidence)
+            lines += ["", "Measured self-forecast outcomes:", *(f"  • {item}" for item in forecasts)]
         if wanted("development"):
-            lines += ["", "Developmental history:", *(f"  • {item}" for item in _development_evidence())]
+            development = await asyncio.to_thread(_development_evidence)
+            lines += ["", "Developmental history:", *(f"  • {item}" for item in development)]
         if wanted("perspective"):
             from core.self.what_she_holds_over_time import said_of_how_she_has_held
 
@@ -191,7 +193,7 @@ async def inject_operational_self_context(objective: str = "") -> str:
             lines += ["", "Architectural capacities (current availability is listed separately):",
                       *(f"  • {capability}" for capability in _ARCHITECTURAL_CAPACITIES)]
         if wanted("what_i_can_do_now"):
-            affordance_block = _live_capability_affordance_block(objective)
+            affordance_block = await asyncio.to_thread(_live_capability_affordance_block, objective)
             lines += ["", "Current actionable affordances:"]
             if affordance_block:
                 lines.extend(f"  {line}" for line in affordance_block.splitlines())
@@ -206,8 +208,10 @@ async def inject_operational_self_context(objective: str = "") -> str:
             )
             lines.extend(f"  • {item}" for item in reference)
 
-        if wanted("state") and (internals := _live_internals_summary()):
-            lines += ["", "Current internals (live):", *(f"  • {item}" for item in internals)]
+        if wanted("state"):
+            internals = await asyncio.to_thread(_live_internals_summary)
+            if internals:
+                lines += ["", "Current internals (live):", *(f"  • {item}" for item in internals)]
 
         if wanted("what_i_am") and self_state is not None and self_state.identity_commitments:
             lines += ["", "My commitments in this conversation:",

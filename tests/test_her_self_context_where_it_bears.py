@@ -156,3 +156,29 @@ def test_a_longitudinal_measurement_request_is_answered_with_recorded_values(mon
     assert "Three of sixteen" in report and "2,443 accumulated updates" in report
     assert "Self-forecast checks" not in report
     assert her.longitudinal_self_report(question + " | What changed in the browser?") == ""
+
+
+def test_operational_reads_do_not_hold_the_event_loop(monkeypatch):
+    import threading
+
+    from core.conversation import chat_preflight as preflight
+
+    owner = threading.get_ident()
+    seen = []
+
+    def reading(name, value):
+        def read(*_args):
+            seen.append((name, threading.get_ident()))
+            return value
+        return read
+
+    monkeypatch.setattr(her, "what_of_herself_bears", lambda *_: {"forecasts", "development", "what_i_can_do_now"})
+    monkeypatch.setattr(preflight, "_reference_corpus_summary", reading("corpus", []))
+    monkeypatch.setattr(her, "_forecast_evidence", reading("forecasts", ["Forecast sample"]))
+    monkeypatch.setattr(her, "_development_evidence", reading("development", ["Development sample"]))
+    monkeypatch.setattr(preflight, "_live_capability_affordance_block", reading("catalogue", "Current ability"))
+    block = asyncio.run(her.inject_operational_self_context("A request about Aura's capability and development"))
+
+    assert {name for name, _ in seen} == {"corpus", "forecasts", "development", "catalogue"}
+    assert all(thread != owner for _, thread in seen)
+    assert all(value in block for value in ("Forecast sample", "Development sample", "Current ability"))
