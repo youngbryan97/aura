@@ -12,7 +12,7 @@ import json
 import os
 import sqlite3
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -25,8 +25,8 @@ from core.runtime.sqlite_support import connecting
 class ResourceSnapshot:
     timestamp: float
     cpu_seconds: float
-    memory_rss_mb: float
-    free_disk_mb: float
+    memory_rss_mb: float | None
+    free_disk_mb: float | None
     process_id: int
     observation_source: str = "unavailable"
     observation_scenario_id: str = ""
@@ -50,8 +50,8 @@ class ResourceSnapshot:
                 if process is None
                 else float(process.cpu_user_seconds + process.cpu_system_seconds)
             ),
-            memory_rss_mb=float(memory.process_rss_bytes) / float(1024**2),
-            free_disk_mb=float(disk.free_bytes) / float(1024**2),
+            memory_rss_mb=float(memory.process_rss_bytes) / float(1024**2) if memory.available else None,
+            free_disk_mb=float(disk.free_bytes) / float(1024**2) if disk.available else None,
             process_id=os.getpid(),
             observation_source=provenance.source.value,
             observation_scenario_id=provenance.scenario_id,
@@ -126,18 +126,10 @@ class ResourceStakesLedger:
         self._observer = observer
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_db()
-        if initial is not None and self._load_state() is None:
-            self._save_state(initial)
-        elif self._load_state() is None:
-            self._save_state(
-                ViabilityState(
-                    energy=1.0,
-                    tool_budget=1.0,
-                    memory_budget=1.0,
-                    storage_budget=1.0,
-                    integrity=1.0,
-                )
-            )
+        with connecting(sqlite3.connect(self.db_path)) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if self._load_state(conn) is None:
+                self._save_state(conn, initial or ViabilityState(1.0, 1.0, 1.0, 1.0, 1.0))
 
     def state(self) -> ViabilityState:
         loaded = self._load_state()
@@ -152,9 +144,9 @@ class ResourceStakesLedger:
         )
         state = self.state()
         penalties: dict[str, float] = {}
-        if snapshot.free_disk_mb < 512:
+        if snapshot.free_disk_mb is not None and snapshot.free_disk_mb < 512:
             penalties["storage_budget"] = 0.15
-        if snapshot.memory_rss_mb > 12_000:
+        if snapshot.memory_rss_mb is not None and snapshot.memory_rss_mb > 12_000:
             penalties["memory_budget"] = 0.10
         if penalties:
             state = self.degrade("resource_probe", penalties, suspend=("background_exploration",))
@@ -170,24 +162,23 @@ class ResourceStakesLedger:
         memory_budget: float = 0.0,
         storage_budget: float = 0.0,
     ) -> ViabilityState:
-        state = self.state()
-        new_state = ViabilityState(
-            energy=_clamp01(state.energy - max(0.0, energy)),
-            tool_budget=_clamp01(state.tool_budget - max(0.0, tool_budget)),
-            memory_budget=_clamp01(state.memory_budget - max(0.0, memory_budget)),
-            storage_budget=_clamp01(state.storage_budget - max(0.0, storage_budget)),
-            integrity=state.integrity,
-            suspended_capabilities=state.suspended_capabilities,
-            degradation_events=state.degradation_events,
-        )
-        if new_state.viability < 0.30:
-            new_state = self._with_degradation(
-                new_state,
-                integrity_penalty=0.08,
-                suspend=("large_model_cortex", "nonessential_tools"),
+        def consume_from(state: ViabilityState) -> ViabilityState:
+            new_state = ViabilityState(
+                energy=_clamp01(state.energy - max(0.0, energy)),
+                tool_budget=_clamp01(state.tool_budget - max(0.0, tool_budget)),
+                memory_budget=_clamp01(state.memory_budget - max(0.0, memory_budget)),
+                storage_budget=_clamp01(state.storage_budget - max(0.0, storage_budget)),
+                integrity=state.integrity,
+                suspended_capabilities=state.suspended_capabilities,
+                degradation_events=state.degradation_events,
             )
-        self._save_state(new_state)
-        self._append_event(
+            if new_state.viability < 0.30:
+                return self._with_degradation(
+                    new_state, integrity_penalty=0.08, suspend=("large_model_cortex", "nonessential_tools"),
+                )
+            return new_state
+
+        return self._transition(
             "consume",
             {
                 "action": action,
@@ -197,10 +188,9 @@ class ResourceStakesLedger:
                     "memory_budget": memory_budget,
                     "storage_budget": storage_budget,
                 },
-                "state": _state_dict(new_state),
             },
+            consume_from,
         )
-        return new_state
 
     def earn(self, reason: str, rewards: Mapping[str, float]) -> ViabilityState:
         """Recover budgets through successful work.
@@ -208,25 +198,19 @@ class ResourceStakesLedger:
         Integrity is intentionally not restored here.  That requires explicit
         repair, so "damage" is not wiped away by a casual reward.
         """
-        state = self.state()
-        new_state = ViabilityState(
-            energy=_clamp01(state.energy + max(0.0, float(rewards.get("energy", 0.0)))),
-            tool_budget=_clamp01(
-                state.tool_budget + max(0.0, float(rewards.get("tool_budget", 0.0)))
-            ),
-            memory_budget=_clamp01(
-                state.memory_budget + max(0.0, float(rewards.get("memory_budget", 0.0)))
-            ),
-            storage_budget=_clamp01(
-                state.storage_budget + max(0.0, float(rewards.get("storage_budget", 0.0)))
-            ),
-            integrity=state.integrity,
-            suspended_capabilities=state.suspended_capabilities,
-            degradation_events=state.degradation_events,
-        )
-        self._save_state(new_state)
-        self._append_event("earn", {"reason": reason, "rewards": dict(rewards), "state": _state_dict(new_state)})
-        return new_state
+        rewards = dict(rewards)
+        def add_to(state: ViabilityState) -> ViabilityState:
+            return ViabilityState(
+                energy=_clamp01(state.energy + max(0.0, float(rewards.get("energy", 0.0)))),
+                tool_budget=_clamp01(state.tool_budget + max(0.0, float(rewards.get("tool_budget", 0.0)))),
+                memory_budget=_clamp01(state.memory_budget + max(0.0, float(rewards.get("memory_budget", 0.0)))),
+                storage_budget=_clamp01(state.storage_budget + max(0.0, float(rewards.get("storage_budget", 0.0)))),
+                integrity=state.integrity,
+                suspended_capabilities=state.suspended_capabilities,
+                degradation_events=state.degradation_events,
+            )
+
+        return self._transition("earn", {"reason": reason, "rewards": dict(rewards)}, add_to)
 
     def degrade(
         self,
@@ -235,48 +219,37 @@ class ResourceStakesLedger:
         *,
         suspend: tuple[str, ...] = (),
     ) -> ViabilityState:
-        state = self.state()
-        new_state = ViabilityState(
-            energy=_clamp01(state.energy - max(0.0, float(penalties.get("energy", 0.0)))),
-            tool_budget=_clamp01(
-                state.tool_budget - max(0.0, float(penalties.get("tool_budget", 0.0)))
-            ),
-            memory_budget=_clamp01(
-                state.memory_budget - max(0.0, float(penalties.get("memory_budget", 0.0)))
-            ),
-            storage_budget=_clamp01(
-                state.storage_budget - max(0.0, float(penalties.get("storage_budget", 0.0)))
-            ),
-            integrity=_clamp01(state.integrity - max(0.0, float(penalties.get("integrity", 0.0)))),
-            suspended_capabilities=tuple(sorted(set(state.suspended_capabilities).union(suspend))),
-            degradation_events=state.degradation_events + 1,
+        penalties = dict(penalties)
+        def subtract_from(state: ViabilityState) -> ViabilityState:
+            return ViabilityState(
+                energy=_clamp01(state.energy - max(0.0, float(penalties.get("energy", 0.0)))),
+                tool_budget=_clamp01(state.tool_budget - max(0.0, float(penalties.get("tool_budget", 0.0)))),
+                memory_budget=_clamp01(state.memory_budget - max(0.0, float(penalties.get("memory_budget", 0.0)))),
+                storage_budget=_clamp01(state.storage_budget - max(0.0, float(penalties.get("storage_budget", 0.0)))),
+                integrity=_clamp01(state.integrity - max(0.0, float(penalties.get("integrity", 0.0)))),
+                suspended_capabilities=tuple(sorted(set(state.suspended_capabilities).union(suspend))),
+                degradation_events=state.degradation_events + 1,
+            )
+
+        return self._transition(
+            "degrade", {"reason": reason, "penalties": dict(penalties), "suspend": list(suspend)}, subtract_from,
         )
-        self._save_state(new_state)
-        self._append_event(
-            "degrade",
-            {"reason": reason, "penalties": dict(penalties), "suspend": list(suspend), "state": _state_dict(new_state)},
-        )
-        return new_state
 
     def repair(self, reason: str, *, integrity: float = 0.0, restore: tuple[str, ...] = ()) -> ViabilityState:
-        state = self.state()
-        suspended = set(state.suspended_capabilities)
-        suspended.difference_update(restore)
-        new_state = ViabilityState(
-            energy=state.energy,
-            tool_budget=state.tool_budget,
-            memory_budget=state.memory_budget,
-            storage_budget=state.storage_budget,
-            integrity=_clamp01(state.integrity + max(0.0, integrity)),
-            suspended_capabilities=tuple(sorted(suspended)),
-            degradation_events=state.degradation_events,
+        def restore_from(state: ViabilityState) -> ViabilityState:
+            return ViabilityState(
+                energy=state.energy,
+                tool_budget=state.tool_budget,
+                memory_budget=state.memory_budget,
+                storage_budget=state.storage_budget,
+                integrity=_clamp01(state.integrity + max(0.0, integrity)),
+                suspended_capabilities=tuple(sorted(set(state.suspended_capabilities).difference(restore))),
+                degradation_events=state.degradation_events,
+            )
+
+        return self._transition(
+            "repair", {"reason": reason, "integrity": integrity, "restore": list(restore)}, restore_from,
         )
-        self._save_state(new_state)
-        self._append_event(
-            "repair",
-            {"reason": reason, "integrity": integrity, "restore": list(restore), "state": _state_dict(new_state)},
-        )
-        return new_state
 
     def action_envelope(self, requested_effort: str = "normal") -> ActionEnvelope:
         state = self.state()
@@ -376,10 +349,12 @@ class ResourceStakesLedger:
                 """
             )
 
-    def _load_state(self) -> ViabilityState | None:
+    def _load_state(self, conn: sqlite3.Connection | None = None) -> ViabilityState | None:
         try:
-            with connecting(sqlite3.connect(self.db_path)) as conn:
-                row = conn.execute("SELECT payload FROM resource_state WHERE id = 1").fetchone()
+            if conn is None:
+                with connecting(sqlite3.connect(self.db_path)) as reader:
+                    return self._load_state(reader)
+            row = conn.execute("SELECT payload FROM resource_state WHERE id = 1").fetchone()
             if row is None:
                 return None
             payload = json.loads(row[0])
@@ -405,23 +380,41 @@ class ResourceStakesLedger:
             record_degradation("resource_stakes", exc)
             return None
 
-    def _save_state(self, state: ViabilityState) -> None:
-        with connecting(sqlite3.connect(self.db_path)) as conn:
-            conn.execute(
-                """
-                INSERT INTO resource_state (id, payload, updated_at)
-                VALUES (1, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at
-                """,
-                (json.dumps(_state_dict(state), sort_keys=True), time.time()),
-            )
+    def _save_state(self, conn: sqlite3.Connection, state: ViabilityState) -> None:
+        conn.execute(
+            """
+            INSERT INTO resource_state (id, payload, updated_at)
+            VALUES (1, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at
+            """,
+            (json.dumps(_state_dict(state), sort_keys=True), time.time()),
+        )
 
-    def _append_event(self, kind: str, payload: Mapping[str, object]) -> None:
+    def _transition(
+        self, kind: str, payload: Mapping[str, object], change: Callable[[ViabilityState], ViabilityState],
+    ) -> ViabilityState:
+        """Serialize budget transitions and commit the corresponding event together."""
         with connecting(sqlite3.connect(self.db_path)) as conn:
-            conn.execute(
-                "INSERT INTO resource_events (kind, payload, created_at) VALUES (?, ?, ?)",
-                (kind, json.dumps(payload, sort_keys=True), time.time()),
-            )
+            conn.execute("BEGIN IMMEDIATE")
+            current = self._load_state(conn)
+            if current is None:
+                raise RuntimeError("resource stakes ledger has no readable state")
+            after = change(current)
+            self._save_state(conn, after)
+            self._append_event(kind, {**payload, "state": _state_dict(after)}, conn=conn)
+            return after
+
+    def _append_event(
+        self, kind: str, payload: Mapping[str, object], *, conn: sqlite3.Connection | None = None,
+    ) -> None:
+        if conn is None:
+            with connecting(sqlite3.connect(self.db_path)) as writer:
+                self._append_event(kind, payload, conn=writer)
+            return
+        conn.execute(
+            "INSERT INTO resource_events (kind, payload, created_at) VALUES (?, ?, ?)",
+            (kind, json.dumps(payload, sort_keys=True), time.time()),
+        )
 
 
 def _state_dict(state: ViabilityState) -> dict[str, object]:

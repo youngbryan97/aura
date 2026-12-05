@@ -1710,17 +1710,13 @@ def _settle_the_token_ceilings(
     protected_compact_capability_contract: Any,
     requested_tier: Any,
     self: Any,
-    stakes: Any,
     stakes_token_ceiling: Any,
     surface_completion_floor: Any,
 ) -> tuple[Any, Any, Any, Any]:
-    """Settle the token ceilings this request runs under.
+    """Read the durable viability state and apply its envelope to the request."""
+    from core.container import ServiceContainer
 
-    Moved out of ``InferenceGate.generate`` by tools/extract_seam.py, which
-    checks the body against the original token for token before
-    writing. It reads 9 name(s) from the turn and hands back
-    4.
-    """
+    stakes = ServiceContainer.get("resource_stakes", default=None)
     if stakes is not None and hasattr(stakes, "action_envelope"):
         envelope = stakes.action_envelope("high" if deep_handoff else "normal")
         protected_surface_completion = bool(
@@ -8759,11 +8755,11 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
             return _seam_early_response
 
         max_tokens, stakes_token_ceiling = self._generate_with_metadata_sink_resource_stakes_scale(benchmark_request, health_probe, isolated_generation_contract, max_tokens, strict_answer_contract)
-        try:
-            from core.container import ServiceContainer
+        from core.container import ServiceContainer
 
-            stakes = ServiceContainer.get("resource_stakes", default=None)
-            deep_handoff, max_tokens, requested_tier, stakes_token_ceiling = _settle_the_token_ceilings(
+        try:
+            deep_handoff, max_tokens, requested_tier, stakes_token_ceiling = await asyncio.to_thread(
+                _settle_the_token_ceilings,
                 context=context,
                 deep_handoff=deep_handoff,
                 desktop_cognitive_engine_contract=desktop_cognitive_engine_contract,
@@ -8772,7 +8768,6 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                 protected_compact_capability_contract=protected_compact_capability_contract,
                 requested_tier=requested_tier,
                 self=self,
-                stakes=stakes,
                 stakes_token_ceiling=stakes_token_ceiling,
                 surface_completion_floor=surface_completion_floor,
             )

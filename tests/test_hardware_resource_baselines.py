@@ -1,4 +1,8 @@
-from core.autonomic.resource_stakes import ResourceStakesLedger, ViabilityState
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+
+from core.autonomic.resource_stakes import ResourceSnapshot, ResourceStakesLedger, ViabilityState
 from core.evaluation.baselines import (
     ControllerObservation,
     LinearStateParameterMimic,
@@ -97,6 +101,45 @@ def test_resource_stakes_can_deny_outward_action(tmp_path):
     assert envelope.allowed is False
     assert envelope.max_tokens == 0
     assert "llm_generation" in envelope.disabled_capabilities
+
+
+def test_resource_debits_are_atomic_across_ledger_instances(tmp_path):
+    db = tmp_path / "stakes.sqlite3"
+    ledgers = [ResourceStakesLedger(db) for _ in range(4)]
+
+    def consume(index):
+        return ledgers[index % len(ledgers)].consume(f"operation {index}", energy=0.01).energy
+
+    with ThreadPoolExecutor(max_workers=len(ledgers)) as pool:
+        energies = list(pool.map(consume, range(20)))
+
+    assert sorted(energies) == pytest.approx([0.80 + 0.01 * i for i in range(20)])
+    assert ResourceStakesLedger(db).state().energy == pytest.approx(0.80)
+    assert {event["payload"]["action"] for event in ledgers[0].events()} == {f"operation {i}" for i in range(20)}
+
+
+def test_failed_resource_event_rolls_back_its_debit(tmp_path, monkeypatch):
+    db = tmp_path / "stakes.sqlite3"
+    ledger = ResourceStakesLedger(db)
+
+    def fail(*args, **kwargs):
+        raise OSError("event write failed")
+
+    monkeypatch.setattr(ledger, "_append_event", fail)
+    with pytest.raises(OSError, match="event write failed"):
+        ledger.consume("load", energy=0.25)
+
+    assert ResourceStakesLedger(db).state().energy == 1.0
+    assert ledger.events() == []
+
+
+def test_missing_hardware_measurement_does_not_degrade_resources(tmp_path):
+    ledger = ResourceStakesLedger(tmp_path / "stakes.sqlite3")
+    baseline = ledger.state()
+    assert ledger.observe(ResourceSnapshot(1.0, 0.0, None, None, 1)) == baseline
+    assert ledger.action_envelope().disabled_capabilities == ()
+    assert ledger.observe(ResourceSnapshot(2.0, 0.0, None, 1.0, 1)).storage_budget < baseline.storage_budget
+    assert "background_exploration" in ledger.action_envelope().disabled_capabilities
 
 
 def test_organism_status_exposes_resource_stakes(tmp_path, service_container):
