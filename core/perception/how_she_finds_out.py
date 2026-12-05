@@ -116,6 +116,9 @@ class WayOfFindingOut:
     #: sensor that is not running is not an inaccurate sensor.
     unavailable: int = 0
     last_used: float = 0.0
+    #: Translate a caller's hypothesis identity to the instrument's declared
+    #: outcome. Exact identity works without an adapter.
+    predicts_outcome: Callable[[str, str], str | None] | None = None
 
     @property
     def used(self) -> int:
@@ -202,6 +205,8 @@ def register_a_way(way: WayOfFindingOut) -> WayOfFindingOut:
             f"{way.name} has {len(way.outcomes)} outcome(s); a way of finding "
             "out that can only come back one way discriminates nothing"
         )
+    if len(set(way.outcomes)) != len(way.outcomes):
+        raise ValueError("an instrument needs distinct outcome identities")
     with _LOCK:
         held = _INVENTORY.get(way.name)
         if held is not None:
@@ -278,31 +283,52 @@ def clear_the_inventory() -> None:
         _THE_BODY_HAS_SPOKEN = True
 
 
-def _instrument(way: WayOfFindingOut, hypotheses: Sequence[str], reliability: float) -> Observation:
-    """P(outcome | hypothesis), from the one thing that is measured about it.
+def _predicted_outcomes(
+    way: WayOfFindingOut, subject: str, hypotheses: Sequence[str],
+) -> dict[str, str]:
+    """Bind each hypothesis to a predicted reading by identity or an owner callback."""
+    predictions = {}
+    for hypothesis in hypotheses:
+        try:
+            outcome = (way.predicts_outcome(subject, hypothesis)
+                       if way.predicts_outcome is not None else hypothesis)
+        except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
+            logger.debug("Could not bind an observation outcome for %s: %s", way.name, type(exc).__name__)
+            continue
+        if outcome in way.outcomes:
+            predictions[hypothesis] = outcome
+    return predictions
 
-    A way of finding out is a test: asked about a hypothesis, it comes back
-    supporting it with probability r when it is true, and with probability
-    (1 - r) spread over the others when it is not. That is the weakest
-    instrument model that still says something, and its single parameter is
-    counted rather than chosen.
-    """
 
-    others = max(1, len(way.outcomes) - 1)
-    likelihoods: dict[str, dict[str, float]] = {}
-    for index, outcome in enumerate(way.outcomes):
-        row: dict[str, float] = {}
-        for place, hypothesis in enumerate(hypotheses):
-            #: Outcome i is the one this way returns when hypothesis i holds.
-            agrees = (place % len(way.outcomes)) == index
-            row[hypothesis] = reliability if agrees else (1.0 - reliability) / others
-        likelihoods[outcome] = row
+def _instrument(way: WayOfFindingOut, predictions: Mapping[str, str], reliability: float) -> Observation:
+    """P(outcome | hypothesis), using typed outcomes and measured reliability."""
+    others = len(way.outcomes) - 1
     return Observation(
         name=way.name,
-        likelihoods=likelihoods,
+        likelihoods={outcome: {
+            hypothesis: reliability if expected == outcome else (1.0 - reliability) / others
+            for hypothesis, expected in predictions.items()
+        } for outcome in way.outcomes},
         cost=way.cost,
         description=way.description,
     )
+
+
+def _inquiry_candidates(
+    beliefs: Mapping[str, float], about: str, value_per_bit: float,
+    draw: Callable[[float, float], float] | None,
+) -> tuple[tuple[Score, ...], dict[str, tuple[WayOfFindingOut, Observation]]]:
+    ways = the_inventory(about)
+    if not ways or len(beliefs) < 2:
+        return (), {}
+    sample = draw or random.Random(_seed_for(about, beliefs)).betavariate
+    instruments = {}
+    observations = []
+    for way in ways:
+        predictions = _predicted_outcomes(way, about, sorted(beliefs))
+        instruments[way.name] = (way, _instrument(way, predictions, way.reliability))
+        observations.append(_instrument(way, predictions, way.drawn_reliability(sample)))
+    return choose(beliefs, observations, value_per_bit=value_per_bit), instruments
 
 
 def what_to_look_at(
@@ -313,16 +339,8 @@ def what_to_look_at(
     draw: Callable[[float, float], float] | None = None,
 ) -> tuple[Score, ...]:
     """Rank the ways of finding out, best first. Empty when there are none."""
-
-    ways = the_inventory(about)
-    if not ways or len(beliefs) < 2:
-        return ()
-    sample = draw or random.Random(_seed_for(about, beliefs)).betavariate
-    hypotheses = sorted(beliefs)
-    observations = [
-        _instrument(way, hypotheses, way.drawn_reliability(sample)) for way in ways
-    ]
-    return choose(beliefs, observations, value_per_bit=value_per_bit)
+    ranked, _ = _inquiry_candidates(beliefs, about, value_per_bit, draw)
+    return ranked
 
 
 def _seed_for(about: str, beliefs: Mapping[str, float]) -> int:
@@ -387,9 +405,7 @@ def _find_out(
     draw: Callable[[float, float], float] | None,
     spent: dict[str, Any],
 ) -> Finding:
-    ranked = what_to_look_at(
-        beliefs, about=subject, value_per_bit=value_per_bit, draw=draw
-    )
+    ranked, instruments = _inquiry_candidates(beliefs, subject, value_per_bit, draw)
     if not ranked:
         return Finding(
             subject=subject,
@@ -410,9 +426,10 @@ def _find_out(
             after=dict(beliefs),
             because=ranked[0].because,
         )
+    way, instrument = instruments[best.observation]
     with _LOCK:
-        way = _INVENTORY.get(best.observation)
-    if way is None:
+        still_registered = _INVENTORY.get(best.observation) is way
+    if not still_registered:
         return Finding(
             subject=subject,
             considered=ranked,
@@ -451,8 +468,9 @@ def _find_out(
                 "outcomes it declared; a way that cannot say what it saw saw nothing"
             ),
         )
-    hypotheses = sorted(beliefs)
-    updated = _after_seeing(beliefs, hypotheses, way, saw)
+    from core.perception.expected_information_gain import posterior
+
+    updated = posterior(beliefs, instrument.likelihoods[saw], exact=True)
     spent["admitted"] = f"{way.name} said {saw}"
     return Finding(
         subject=subject,
@@ -462,19 +480,6 @@ def _find_out(
         before=dict(beliefs),
         after=updated,
         because=best.because,
-    )
-
-
-def _after_seeing(
-    beliefs: Mapping[str, float],
-    hypotheses: Sequence[str],
-    way: WayOfFindingOut,
-    saw: str,
-) -> dict[str, float]:
-    from core.perception.expected_information_gain import posterior
-
-    return posterior(
-        beliefs, _instrument(way, hypotheses, way.reliability).likelihoods[saw]
     )
 
 

@@ -40,9 +40,8 @@ from typing import Any
 
 logger = logging.getLogger("Aura.Perception.EIG")
 
-#: Probability floor. A hypothesis at exactly zero contributes nothing to
-#: entropy and cannot be revived by evidence, which is not a belief state
-#: anybody should be in.
+#: Default noise allowance for the legacy soft posterior. Declared
+#: predictive models are scored using their supplied probabilities.
 EPSILON = 1e-9
 
 #: Bits of expected gain below which an observation is not discriminating.
@@ -67,6 +66,8 @@ class Recommendation(StrEnum):
     TOO_EXPENSIVE = "too_expensive"
     #: Every hypothesis predicts the same thing. Taking it changes nothing.
     UNINFORMATIVE = "uninformative"
+    #: There is no probability distribution for at least one live hypothesis.
+    UNMODELED = "unmodeled"
     #: There is nothing left to be unsure about.
     SETTLED = "settled"
 
@@ -131,62 +132,74 @@ class Score:
         }
 
 
-def _normalise(beliefs: Mapping[str, float]) -> dict[str, float]:
-    total = sum(max(EPSILON, float(p)) for p in beliefs.values())
-    if total <= 0.0:
-        count = max(1, len(beliefs))
-        return {k: 1.0 / count for k in beliefs}
-    return {k: max(EPSILON, float(p)) / total for k, p in beliefs.items()}
+def _normalise(weights: Mapping[str, float], *, floor: float = 0.0) -> dict[str, float]:
+    masses = {key: float(value) for key, value in weights.items()}
+    if any(not math.isfinite(value) or value < 0.0 for value in masses.values()):
+        raise ValueError("hypothesis mass must be finite and nonnegative")
+    masses = {key: max(floor, value) for key, value in masses.items()}
+    scale = max(masses.values(), default=0.0)
+    if not scale:
+        return {}
+    scaled = {key: value / scale for key, value in masses.items()}
+    total = math.fsum(scaled.values())
+    return {key: value / total for key, value in scaled.items()}
+
+
+def _entropy(probabilities: Mapping[str, float]) -> float:
+    return -math.fsum(p * math.log2(p) for p in probabilities.values() if p > 0.0)
 
 
 def entropy(beliefs: Mapping[str, float]) -> float:
     """Shannon entropy in bits. Zero when one hypothesis has all the mass."""
-    normalised = _normalise(beliefs)
-    return -sum(p * math.log2(p) for p in normalised.values() if p > 0.0)
+    return _entropy(_normalise(beliefs))
 
 
 def posterior(
-    beliefs: Mapping[str, float], likelihoods: Mapping[str, float]
+    beliefs: Mapping[str, float], likelihoods: Mapping[str, float], *, exact: bool = False,
 ) -> dict[str, float]:
-    """Beliefs after seeing one outcome."""
-    prior = _normalise(beliefs)
-    weighted = {
-        h: prior[h] * max(EPSILON, float(likelihoods.get(h, EPSILON))) for h in prior
-    }
-    return _normalise(weighted)
+    """Condition on a reading. An exact contradiction requires revisiting the model."""
+    prior = _normalise(beliefs, floor=0.0 if exact else EPSILON)
+    if exact and any(p > 0 and key not in likelihoods for key, p in prior.items()):
+        raise ValueError("exact conditioning needs every live hypothesis's likelihood")
+    floor = 0.0 if exact else EPSILON
+    measured = {key: float(likelihoods.get(key, floor)) for key in prior}
+    if any(not math.isfinite(value) or not 0.0 <= value <= 1.0 for value in measured.values()):
+        raise ValueError("likelihood must be a finite probability")
+    weights = {key: p * max(floor, measured[key]) for key, p in prior.items()}
+    after = _normalise(weights, floor=floor)
+    if exact and not after:
+        raise ValueError("observed result contradicts every live hypothesis")
+    return after
 
 
-def expected_information_gain(
-    beliefs: Mapping[str, float], observation: Observation
-) -> float:
-    """Bits the entropy is expected to fall by if this observation is made.
-
-    Averaged over the outcomes weighted by how likely they are *under her
-    current beliefs*, which is what makes it an expectation she can act on
-    rather than a best case she cannot.
-    """
-    prior = _normalise(beliefs)
-    before = entropy(prior)
+def _modeled_gain(prior: Mapping[str, float], observation: Observation) -> float | None:
+    live = {key: value for key, value in prior.items() if value > 0.0}
+    if not live or not observation.likelihoods:
+        return None
+    by_outcome = []
+    for likelihoods in observation.likelihoods.values():
+        if not live.keys() <= likelihoods.keys():
+            return None
+        values = {key: float(likelihoods[key]) for key in live}
+        if any(not math.isfinite(value) or not 0.0 <= value <= 1.0 for value in values.values()):
+            return None
+        by_outcome.append(values)
+    if any(not math.isclose(math.fsum(row[key] for row in by_outcome), 1.0, rel_tol=1e-12)
+           for key in live):
+        return None
     expected_after = 0.0
-    for outcome in observation.outcomes:
-        per_hypothesis = observation.likelihoods[outcome]
-        marginal = sum(
-            prior[h] * max(EPSILON, float(per_hypothesis.get(h, EPSILON)))
-            for h in prior
-        )
-        if marginal <= 0.0:
-            continue
-        expected_after += marginal * entropy(posterior(prior, per_hypothesis))
-    total = sum(
-        sum(
-            prior[h] * max(EPSILON, float(observation.likelihoods[o].get(h, EPSILON)))
-            for h in prior
-        )
-        for o in observation.outcomes
-    )
-    if total > 0.0:
-        expected_after /= total
-    return max(0.0, before - expected_after)
+    for likelihoods in by_outcome:
+        joint = {key: prior[key] * likelihoods[key] for key in live}
+        marginal = math.fsum(joint.values())
+        if marginal:
+            expected_after += marginal * _entropy({key: value / marginal for key, value in joint.items()})
+    return max(0.0, _entropy(prior) - expected_after)
+
+
+def expected_information_gain(beliefs: Mapping[str, float], observation: Observation) -> float:
+    """Return the information gain established by a complete likelihood model."""
+    modeled = _modeled_gain(_normalise(beliefs), observation)
+    return 0.0 if modeled is None else modeled
 
 
 def score(
@@ -196,11 +209,13 @@ def score(
     value_per_bit: float = 1.0,
 ) -> Score:
     """What this observation is worth, and whether to make it."""
-    prior_bits = entropy(beliefs)
-    gain = expected_information_gain(beliefs, observation)
+    prior = _normalise(beliefs)
+    prior_bits = _entropy(prior)
+    modeled = _modeled_gain(prior, observation)
+    gain = 0.0 if modeled is None else modeled
     value = gain * float(value_per_bit) - float(observation.cost)
 
-    if prior_bits <= SETTLED_BELOW_BITS:
+    if prior and prior_bits <= SETTLED_BELOW_BITS:
         return Score(
             observation=observation.name,
             expected_bits=gain,
@@ -212,6 +227,16 @@ def score(
                 f"{prior_bits:.4f} bits of uncertainty is under the "
                 f"{SETTLED_BELOW_BITS} that would make looking worthwhile"
             ),
+        )
+    if modeled is None:
+        return Score(
+            observation=observation.name,
+            expected_bits=0.0,
+            prior_bits=prior_bits,
+            cost=observation.cost,
+            value=value,
+            recommendation=Recommendation.UNMODELED,
+            because="The observation has no complete likelihood for the live hypotheses.",
         )
     if gain <= MIN_INFORMATIVE_BITS:
         return Score(

@@ -304,3 +304,44 @@ def test_one_hypothesis_is_nothing_to_tell_apart():
     found = beliefs.find_out_about("x")
     assert not found.looked
     assert "nothing to tell apart" in found.because
+
+
+def test_competing_hypotheses_need_an_outcome_mapping_before_an_instrument_runs():
+    seen = []
+    register_a_way(WayOfFindingOut(
+        name="file observation", about=("report",), cost=0.0,
+        outcomes=("absent", "present"), take=lambda subject: seen.append(subject) or "present",
+        right=40,
+    ))
+    beliefs = {"report exists": 0.5, "report was removed": 0.5}
+    declined = find_out("report", beliefs, draw=_fixed(0.99))
+    assert declined.considered[0].recommendation is Recommendation.UNMODELED
+    assert not declined.looked
+    assert seen == []
+
+    way = register_a_way(WayOfFindingOut(
+        name="file observation", about=("report",), cost=0.0,
+        outcomes=("absent", "present"), take=lambda subject: seen.append(subject) or "present",
+        predicts_outcome=lambda _, hypothesis: {
+            "report exists": "present", "report was removed": "absent",
+        }.get(hypothesis),
+    ))
+    assert way.right == 40
+    found = find_out("report", beliefs, draw=_fixed(0.99))
+    assert found.looked
+    assert found.after["report exists"] > 0.9
+    assert seen == ["report"]
+
+
+def test_reordering_instrument_outcomes_cannot_invert_a_belief_update():
+    beliefs = {"a": 0.5, "b": 0.5}
+    results = []
+    for outcomes in (("a", "b"), ("b", "a")):
+        register_a_way(WayOfFindingOut(
+            name="labeled observation", about=("x",), cost=0.0,
+            outcomes=outcomes, take=lambda _: "a", right=40,
+        ))
+        results.append(find_out("x", beliefs, draw=_fixed(0.99)).after)
+
+    assert results[0] == results[1]
+    assert results[0]["a"] > 0.9

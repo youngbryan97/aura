@@ -159,3 +159,28 @@ def test_the_ranking_does_not_depend_on_the_order_they_were_written_down():
 def test_every_recommendation_reports_why():
     for candidate in choose(THREE_WAY, [CAMERA, TEMPERATURE, SCAN]):
         assert candidate.because
+
+
+def test_partial_likelihoods_and_no_outcomes_do_not_make_an_informative_probe():
+    for probe in (
+        Observation("no readings", {}),
+        Observation("missing hypothesis", {"yes": {"a": 1.0}}),
+        Observation("missing mass", {"yes": {"a": 0.7, "b": 0.0}, "no": {"a": 0.0, "b": 1.0}}),
+    ):
+        result = score({"a": 0.5, "b": 0.5}, probe)
+        assert result.expected_bits == 0.0
+        assert result.recommendation is Recommendation.UNMODELED
+
+
+def test_proved_outcomes_can_eliminate_worlds_and_can_refute_the_instrument_model():
+    prior = {"a": 1.0, "b": 1.0, "refuted": 0.0}
+    test = Observation("exact computation", {
+        "yes": {"a": 1.0, "b": 0.0},
+        "no": {"a": 0.0, "b": 1.0},
+    })
+
+    assert expected_information_gain(prior, test) == 1.0
+    after = posterior(prior, test.likelihoods["yes"], exact=True)
+    assert after == {"a": 1.0, "b": 0.0, "refuted": 0.0}
+    with pytest.raises(ValueError, match="contradicts"):
+        posterior(after, test.likelihoods["no"], exact=True)
