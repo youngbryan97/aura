@@ -200,6 +200,9 @@ def test_what_she_makes_of_what_she_did_is_hers_kept_and_hers_to_tell(tmp_path, 
     again = _hers(tmp_path)
     again._load()
     assert again.thoughts[-1]["thinks"].startswith("The moon half"), "what she thought is there after she is closed"
+    assert "what you made of it: The moon half" in again.where_she_is()
+    again.before["decision"] = {**again.before["decision"], "at": 0}
+    assert "The moon half" not in again.where_she_is()
 
 
 def test_a_long_reflection_is_shared_without_the_storage_cut(tmp_path):

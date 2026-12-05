@@ -330,9 +330,11 @@ class HerOwnTime:
         if self.before and now - float(self.before.get("ended") or 0.0) < 2 * 86400:
             at = time.strftime("%H:%M", time.localtime(self.before["ended"]))
             parts.append(f"last {self.before['what']} (until {at}" + (f", {self.before['came']}" if self.before.get("came") else "") + ")")
-        last = self.thoughts[-1] if self.thoughts else None
-        if last is not None and now - float(last.get("at") or 0.0) < 2 * 86400 and (thought := _complete_excerpt(last['thinks'], 300)):
-            parts.append(f"what you made of it: {thought}")
+            decision = self.before.get("decision")
+            recent = next((thought for thought in reversed(self.thoughts)
+                           if decision and (thought.get("outcome") or {}).get("decision") == decision), None)
+            if recent is not None and (thought := _complete_excerpt(recent["thinks"], 300)):
+                parts.append(f"what you made of it: {thought}")
         return "; ".join(" ".join(str(p).split()) for p in parts)[:760]
 
     def _where(self) -> Path:
