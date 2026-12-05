@@ -475,6 +475,7 @@ def test_joint_assignment_and_forced_alternative_match_exhaustive_results() -> N
     for _trial in range(12):
         worth = rng.integers(-2, 8, size=(5, 3))
         apart = ((0, 1), (1, 3), (2, 4))
+        excluded = (((0, 2), (2, 0)), ((0, 1), (4, 2)))
         alternatives = ((0, 0), (3, 1))
         all_scores = []
         alternative_scores = []
@@ -482,6 +483,7 @@ def test_joint_assignment_and_forced_alternative_match_exhaustive_results() -> N
             selected = {row: col for row, col in enumerate(choices) if col >= 0}
             if (len(set(selected.values())) != len(selected)
                     or any(a in selected and b in selected for a, b in apart)
+                    or any(left in selected.items() and right in selected.items() for left, right in excluded)
                     or any(worth[edge] <= 0 for edge in selected.items())):
                 continue
             score = sum(worth[edge] for edge in selected.items())
@@ -489,8 +491,10 @@ def test_joint_assignment_and_forced_alternative_match_exhaustive_results() -> N
             if any(selected.get(row) == col for row, col in alternatives):
                 alternative_scores.append(score)
         deadline = time.monotonic() + 5.0
-        got, _assignment = inputs._placed(worth, apart, deadline=deadline)
-        rival, _assignment = inputs._placed(worth, apart, deadline=deadline, require_one_of=alternatives)
+        got, _assignment = inputs._placed(worth, apart, deadline=deadline, excluded_pairs=excluded)
+        rival, _assignment = inputs._placed(
+            worth, apart, deadline=deadline, require_one_of=alternatives, excluded_pairs=excluded,
+        )
         assert got == max(all_scores)
         assert rival == max(alternative_scores, default=-np.inf)
 
@@ -506,8 +510,12 @@ def test_uncertified_assignment_cannot_emit_a_binding(monkeypatch) -> None:
 def test_language_observation_time_is_separate_from_assignment_budget(monkeypatch) -> None:
     from types import SimpleNamespace
 
+    from core.learning import semantic_argument_optimization
+
     now = 0.0
-    monkeypatch.setattr(inputs, "time", SimpleNamespace(monotonic=lambda: now))
+    clock = SimpleNamespace(monotonic=lambda: now)
+    monkeypatch.setattr(inputs, "time", clock)
+    monkeypatch.setattr(semantic_argument_optimization, "time", clock)
 
     def observe(*_args):
         nonlocal now
@@ -521,6 +529,29 @@ def test_language_observation_time_is_separate_from_assignment_budget(monkeypatc
     assert now > inputs._ASSIGNMENT_BUDGET_S
     assert result.assignment_complete
     assert result.given == {"what": "/tmp/a", "into": "/tmp/b"}
+
+
+def test_relational_evidence_excludes_only_the_pair_of_placements_it_compares() -> None:
+    class Allocation(BaseModel):
+        left: int
+        right: int
+        reserve: int
+
+    values = [Held(number, "number", f"measure {number}", "user") for number in (1, 2, 3)]
+    near = _nearness({
+        ("measure 1", "left"): 6.0, ("measure 1", "right"): 8.5,
+        ("measure 2", "left"): 5.0, ("measure 2", "right"): 5.0, ("measure 2", "reserve"): 9.0,
+        ("measure 3", "left"): 10.0,
+    })
+
+    def order(first, second, one, other):
+        if (first.value, second.value, one, other) == (1, 2, "left", "right"):
+            return True
+        return None
+
+    got = what_each_input_is(Allocation, values, near=near, order=order)
+    assert got.ready
+    assert got.given == {"left": 3, "right": 1, "reserve": 2}
 
 
 def test_an_ambiguous_optional_value_is_not_silently_replaced_by_its_default() -> None:

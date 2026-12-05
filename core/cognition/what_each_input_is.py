@@ -712,10 +712,12 @@ def _either_way(said: str) -> Order:
 
 _ASSIGNMENT_BUDGET_S = 5.0
 _Assignment = tuple[float, dict[int, int]]
+_Edge = tuple[int, int]
+_ExcludedPair = tuple[_Edge, _Edge]
 
 
 def _placed(worth: np.ndarray, apart: Collection[tuple[int, int]] = (), *,
-            deadline: float, require_one_of: Collection[tuple[int, int]] = (),
+            deadline: float, require_one_of: Collection[_Edge] = (), excluded_pairs: Collection[_ExcludedPair] = (),
             require_rows: frozenset[int] = frozenset()) -> _Assignment:
     """Maximize the joint score subject to exclusive roles and evidence spans."""
     from scipy.optimize import linear_sum_assignment
@@ -728,6 +730,8 @@ def _placed(worth: np.ndarray, apart: Collection[tuple[int, int]] = (), *,
     rows, columns = linear_sum_assignment(whole, maximize=True)
     placed = {int(at): int(to) for at, to in zip(rows, columns, strict=True) if to < inputs and worth[at, to] > 0}
     clashes = any(one in placed and other in placed for one, other in apart)
+    clashes = clashes or any(placed.get(one) == left and placed.get(other) == right
+                             for (one, left), (other, right) in excluded_pairs)
     if (not clashes and require_rows.issubset(placed)
             and (not require_one_of or any(placed.get(row) == column for row, column in require_one_of))):
         return float(sum(worth[at, to] for at, to in placed.items())), placed
@@ -742,6 +746,7 @@ def _placed(worth: np.ndarray, apart: Collection[tuple[int, int]] = (), *,
         by_input[column].append(edge)
     groups = [group for group in (*by_thing, *by_input) if len(group) > 1]
     groups.extend([*by_thing[a], *by_thing[b]] for a, b in apart if by_thing[a] and by_thing[b])
+    groups.extend([keep[left], keep[right]] for left, right in sorted(excluded_pairs) if left in keep and right in keep)
     lows, highs = np.zeros(len(groups)), np.ones(len(groups))
     for row in sorted(require_rows):
         if not by_thing[row]:
@@ -829,15 +834,14 @@ def _placed_with(worth: np.ndarray, row: int, column: int, solve: Callable[..., 
 
 
 def _the_right_way_round(worth: np.ndarray, apart: Collection[tuple[int, int]], has: Sequence[Held], purposes: Sequence[str],
-                         order: Order, could: Collection[tuple[int, int]], solve: Callable[..., _Assignment]) -> np.ndarray:
-    """``worth`` with the wrong way round ruled out, for each two things that could each go where the other does, where
-    it is known which goes where.
+                         order: Order, could: Collection[_Edge], solve: Callable[..., _Assignment],
+                         excluded_pairs: set[_ExcludedPair]) -> None:
+    """Rule out the joint placements that contradict the measured relation.
 
-    Two things of one sort that is told from how they are written, that could each go in either of two inputs, are asked
-    about where either could be placed in either, and not only where both could be placed in both: her encoder tells
-    sorts apart and hardly two of one sort, so it can leave the right way round under FITS and the wrong way over it.
-    Two that are placed and could each go where the other does are asked too, whatever sort they are."""
-    worth, asked, could = worth.copy(), set(), frozenset(could)
+    An order observation addresses two values in two roles. Where only one
+    of those placements is used, the same observation has no conclusion.
+    """
+    asked, could = set(), frozenset(could)
     for one, other in ((a, b) for a in range(len(has)) for b in range(a + 1, len(has))):
         if (has[one].reference or has[other].reference or has[one].sort != has[other].sort
                 or has[one].sort == "words" or (one, other) in apart):
@@ -845,14 +849,16 @@ def _the_right_way_round(worth: np.ndarray, apart: Collection[tuple[int, int]], 
         for to, there in ((a, b) for a in range(worth.shape[1]) for b in range(a + 1, worth.shape[1])):
             if not {(one, to), (one, there), (other, to), (other, there)} <= could:
                 continue
-            if max(worth[one, to], worth[one, there], worth[other, to], worth[other, there]) <= 0:
+            direct = worth[one, to] > 0 and worth[other, there] > 0
+            crossed = worth[one, there] > 0 and worth[other, to] > 0
+            if not (direct or crossed):
                 continue
             asked.add((one, other, to, there))
             right = order(has[one], has[other], purposes[to], purposes[there])
             if right is None:
                 continue
             ones, others = (to, there) if right else (there, to)
-            worth[one, others] = worth[other, ones] = _NEVER
+            excluded_pairs.add(((one, others), (other, ones)))
     while True:
         placed = sorted(solve(worth)[1].items())
         turned = False
@@ -864,13 +870,12 @@ def _the_right_way_round(worth: np.ndarray, apart: Collection[tuple[int, int]], 
             asked.add(this)
             right = order(has[one], has[other], purposes[to], purposes[there])
             if right is not None:
-                for thing, where in ((one, there), (other, to)) if right else ((one, to), (other, there)):
-                    worth[thing, where] = _NEVER
-                turned = turned or not right
+                excluded_pairs.add(((one, there), (other, to)) if right else ((one, to), (other, there)))
+                turned = not right
             if turned:
                 break
         if not turned:
-            return worth
+            return
 
 
 _NEVER = -1e6
@@ -1053,6 +1058,7 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
         apart = [(one, other) for one in range(len(has)) for other in range(one + 1, len(has)) if _share(has[one], has[other])]
         remaining = _ASSIGNMENT_BUDGET_S
         required_rows = frozenset()
+        excluded_pairs: set[_ExcludedPair] = set()
 
         def solve(
             matrix: np.ndarray, *, require_one_of: Collection[tuple[int, int]] = (),
@@ -1063,13 +1069,14 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
             nonlocal remaining
             began = time.monotonic()
             result = _placed(matrix, apart, deadline=began + remaining, require_one_of=require_one_of,
+                             excluded_pairs=excluded_pairs,
                              require_rows=required_rows if pin_rows is None else pin_rows)
             remaining -= time.monotonic() - began
             if remaining < 0:
                 raise ArgumentOptimizationIncompleteError("argument_assignment_budget_exhausted")
             return result
 
-        worth = _the_right_way_round(worth, apart, has, [for_what[name] for name in names], order, as_taken.keys(), solve)
+        _the_right_way_round(worth, apart, has, [for_what[name] for name in names], order, as_taken.keys(), solve, excluded_pairs)
         if excluded_fields:
             worth, required_rows, incompatible_operation_fields = _with_operation_constraints(
                 worth, names, excluded_fields, solve,
