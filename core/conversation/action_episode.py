@@ -37,6 +37,11 @@ _RETRIEVAL_STOPWORDS = frozenset(
         "the", "there", "this", "to", "was", "what", "why", "you",
     }
 )
+_OUTCOME_TERMS = frozenset(
+    "attempt action task run operation process earlier before previous previously last time know tell exactly "
+    "again actually already once fail failed failing break broke broken wrong work worked happen happened "
+    "turn turned out go went stop stopped error crash crashed finish finished complete completed succeed succeeded".split()
+)
 
 
 def _text(value: Any, *, limit: int) -> str:
@@ -122,7 +127,8 @@ class ActionEpisode:
         objective = _text(value.get("objective"), limit=_MAX_OBJECTIVE_CHARS)
         capability = _text(value.get("capability"), limit=120)
         status = _text(value.get("status"), limit=160)
-        if not objective or not capability or not status:
+        succeeded = value.get("succeeded")
+        if not objective or not capability or not status or type(succeeded) is not bool:
             return None
         refs = value.get("evidence_refs")
         evidence_refs = tuple(
@@ -139,7 +145,7 @@ class ActionEpisode:
             objective=objective,
             capability=capability,
             status=status,
-            succeeded=bool(value.get("succeeded")),
+            succeeded=succeeded,
             failure_kind=_text(value.get("failure_kind"), limit=80),
             failure_detail=_text(value.get("failure_detail"), limit=_MAX_DETAIL_CHARS),
             summary=_text(value.get("summary"), limit=_MAX_SUMMARY_CHARS),
@@ -214,19 +220,16 @@ def select_action_episode(
     relation = action_outcome_question(question)
     if not relation.asks_about_outcome:
         return None
-    candidates = list(episodes)
-    if relation.asks_about_failure:
-        failed = [episode for episode in candidates if not episode.succeeded]
-        if failed:
-            candidates = failed
-    if not candidates:
+    question_terms = _tokens(question) - _OUTCOME_TERMS
+    scored = []
+    for recency, episode in enumerate(episodes):
+        terms = _tokens(episode.objective)
+        overlap = len(question_terms & terms)
+        if overlap or not question_terms:
+            scored.append((overlap, relation.asks_about_failure and not episode.succeeded, recency, episode))
+    if not scored:
         return None
-    question_terms = _tokens(question)
-    scored: list[tuple[int, int, ActionEpisode]] = []
-    for recency, episode in enumerate(candidates):
-        episode_terms = _tokens(f"{episode.objective} {episode.capability} {episode.status}")
-        scored.append((len(question_terms & episode_terms), recency, episode))
-    return max(scored, key=lambda item: (item[0], item[1]))[2]
+    return max(scored, key=lambda item: item[:3])[3]
 
 
 def is_action_episode_question(text: str) -> bool:

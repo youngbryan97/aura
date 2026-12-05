@@ -538,9 +538,10 @@ async def _resolve_action_episode(user_message: str, *, session_id: str='') -> A
     episodes = []
     for exchange in recent_exchanges:
         episode = ActionEpisode.from_dict(exchange.get("action_episode"))
-        if episode is not None and episode.authority_proven:
+        if episode is not None:
             episodes.append(episode)
-    return select_action_episode(user_message, episodes)
+    episode = select_action_episode(user_message, episodes)
+    return episode if episode is not None and episode.authority_proven else None
 
 
 async def _resolve_action_episode_projection(

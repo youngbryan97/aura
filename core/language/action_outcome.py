@@ -48,6 +48,10 @@ _OUTCOME_QUESTION_RE = re.compile(
     rf"|\bwhat\s+happened\b)",
     re.IGNORECASE,
 )
+_OUTCOME_CHECK_RE = re.compile(
+    rf"^did\s+[^?.!;]{{1,80}}?\s+(?:{_OUTCOME_PREDICATE}|work)\s*\??$",
+    re.IGNORECASE,
+)
 _REFERENTIAL_RE = re.compile(
     rf"\b{_REFERENCE}\b|\b(?:earlier|before|previous(?:ly)?|last\s+(?:time|attempt|run))\b",
     re.IGNORECASE,
@@ -76,7 +80,7 @@ def action_outcome_question(text: str) -> ActionOutcomeQuestion:
     if not normalized or _HYPOTHETICAL_RE.search(normalized):
         return ActionOutcomeQuestion()
     asks_failure = bool(_FAILURE_QUESTION_RE.search(normalized))
-    asks_outcome = asks_failure or bool(_OUTCOME_QUESTION_RE.search(normalized))
+    asks_outcome = asks_failure or bool(_OUTCOME_QUESTION_RE.search(normalized) or _OUTCOME_CHECK_RE.fullmatch(normalized))
     if not asks_outcome:
         return ActionOutcomeQuestion()
     return ActionOutcomeQuestion(

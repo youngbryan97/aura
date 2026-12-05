@@ -22,6 +22,7 @@ from core.runtime.turn_analysis import analyze_turn
         ("Could you explain why the wallpaper attempt failed?", True),
         ("How did that go?", False),
         ("What happened with the export?", False),
+        ("Did the export work?", False),
     ],
 )
 def test_action_outcome_questions_are_retrospective_chat(
@@ -117,6 +118,9 @@ def test_failure_question_selects_relevant_failed_episode_not_latest_success() -
     )
 
     assert selected is failed_wallpaper
+    assert select_action_episode("Did the export work?", [failed_wallpaper, failed_export, later_success]) is failed_export
+    assert select_action_episode("What happened with the archive?", [failed_wallpaper, later_success]) is None
+    assert select_action_episode("Why did Notes fail?", [failed_wallpaper, later_success]) is later_success
 
 
 def test_verified_failure_episode_projects_the_exact_cause_without_generation() -> None:
@@ -168,6 +172,7 @@ def test_unverified_success_episode_cannot_author_a_state_projection() -> None:
     )
 
     assert action_episode_reply("How did that go?", episode) is None
+    assert ActionEpisode.from_dict({**episode.to_dict(), "succeeded": "false"}) is None
 
 
 @pytest.mark.asyncio
@@ -191,6 +196,7 @@ async def test_owner_keeps_a_verified_action_across_desktop_epochs(monkeypatch):
     for surface in ("owner", "paired_device"):
         with bind_shared_past_scope(SharedPastScope(current, surface, surface, desktop_continuity=True)):
             found = await chat_lane_bookkeeping._resolve_action_episode("Why did the export fail?", session_id=current)
+            assert await chat_lane_bookkeeping._resolve_action_episode("Did the export work?", session_id=current) is None
         assert found == (episode if surface == "owner" else None)
 
 
