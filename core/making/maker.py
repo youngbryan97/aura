@@ -1182,6 +1182,10 @@ class _Maker:
             failing = self.trial.failing()
             # A test that asks for what there is not is a test to be put right, and no fault of the program's.
             amiss = [r for r in failing if r.the_test]
+            if amiss and self._tests_of_nothing_asked_let_go(amiss):
+                self._known = set()
+                self.trial = await self.tried(what="Trying it without the tests of nothing its design asks")
+                continue
             if amiss and not put_right:
                 put_right = True
                 if await self._tests_read_again(amiss):
@@ -2012,6 +2016,23 @@ class _Maker:
             return None
         return parts
 
+    def _tests_of_nothing_asked_let_go(self, amiss: list[Result]) -> bool:
+        """The tests that ask for what there is not and are of no rule its design has, let go: nothing asked of it now is what
+        they test, and so there is nothing to put them right to. A test that works out what a function gives another way is of
+        that function, and stays. LIVE 5 December 2026 a lighthouse game held three tests of a hedgehog and its puddles,
+        written from words of another game filed with its request, after its design was made again without them."""
+        design = self.design
+        if design is None or design.kind not in {"app", "game"}:
+            return False
+        rules = {_bare(rule.says) for rule in design.rules}
+        gone = {r.name for r in amiss if not r.name.endswith(ANOTHER_WAY) and _bare(rule_of(r.name)) not in rules}
+        if not gone:
+            return False
+        before, found = each_test_in(self.parts.tests)
+        self.parts.tests = "\n\n".join([*([before.strip()] if before.strip() else []), *(f"{text};" for name, text in found if name not in gone)]).strip()
+        self.work.says("Tests of nothing its design asks, and asking for what it has not, I let go: " + "; ".join(sorted(gone))[:600] + ".")
+        return True
+
     async def _left_over_taken_out(self) -> bool:
         """What nothing it does reaches, taken out where that leaves every check that held holding and less wrong: no mend of her
         model's is needed for it. One where a test that fails finds what it wants written, and nothing ran, was meant to be used,
@@ -2389,6 +2410,11 @@ def shape_of(state: Any) -> dict[str, tuple[str, ...]]:
 
     of(state)
     return {name: tuple(sorted(kinds)) for name, kinds in found.items()}
+
+
+def _bare(says: str) -> str:
+    """A rule as a test is named by it: the stop at its end left off."""
+    return says.strip().rstrip(".").strip()
 
 
 def _left_over(trial: Trial) -> list[str]:

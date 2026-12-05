@@ -584,6 +584,28 @@ def test_what_nothing_reaches_is_taken_out_where_that_leaves_it_no_worse(tmp_pat
     assert [r.name for r in made.trial.failing()] == ["what is written in it is used", "its loaves are named"]
 
 
+def test_a_test_of_nothing_its_design_asks_that_asks_for_what_there_is_not_is_let_go(tmp_path):
+    """LIVE 5 December 2026 a lighthouse game held three tests of a hedgehog and its puddles, from words of another game filed
+    with its request, after its design was made again without them."""
+    from core.making.code_parts import each_test_in, parts_in
+    from core.making.maker import Parts, _Maker
+
+    design = _design(name="Loaves", kind="app", controls=[], state={"name": "", "items": [{"name": "spelt"}]},
+                     rules=[Rule(says="Adding shows it.", of="keep loaves")])
+    hedgehog = 't.expect(t.s.hedgehog.y > 0, "it does not roll");'
+    tests = (f'test("Adding shows it", t => {{ {hedgehog} }});test("The hedgehog rolls", t => {{ {hedgehog} }});'
+             f'test("It counts, worked out another way", t => {{ {hedgehog} }});test("A loaf is shown", t => {{ t.expect(t.sees("rye"), "no rye"); }});')
+
+    async def go(browser):
+        made = _Maker("Loaves", ask=None, write=None, work=Work("w", "loaves"), folder=tmp_path, browser=browser)
+        made.design, made.parts = design, Parts(functions=parts_in(APP), tests=tests)
+        made.trial = await made.tried()
+        return made._tests_of_nothing_asked_let_go([r for r in made.trial.failing() if r.the_test]), made
+
+    gone, made = _in_a_browser(go)
+    assert gone and [name for name, _ in each_test_in(made.parts.tests)[1]] == ["Adding shows it", "It counts, worked out another way", "A loaf is shown"]
+
+
 def test_what_is_written_as_words_is_found_apart_from_the_code():
     from core.making.code_parts import literals_in
 
