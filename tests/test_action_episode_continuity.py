@@ -171,6 +171,30 @@ def test_unverified_success_episode_cannot_author_a_state_projection() -> None:
 
 
 @pytest.mark.asyncio
+async def test_owner_keeps_a_verified_action_across_desktop_epochs(monkeypatch):
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from interface.routes import chat_lane_bookkeeping, chat_memory_state
+
+    current = "127.0.0.1:aaaaaaaa:bbbbbbbb"
+    episode = ActionEpisode(objective="Export the draft", capability="desktop_task", status="failed",
+                            succeeded=False, failure_detail="destination folder was unavailable", authority_proven=True)
+    unverified = ActionEpisode(objective="Export the draft", capability="desktop_task", status="completed",
+                               succeeded=True)
+
+    async def previous(**where):
+        if not where["allow_cross_session"]:
+            return []
+        assert where["session_id"] == current
+        return [{"action_episode": episode.to_dict()}, {"action_episode": unverified.to_dict()}]
+
+    monkeypatch.setattr(chat_memory_state, "_recent_completed_conversation_exchanges", previous)
+    for surface in ("owner", "paired_device"):
+        with bind_shared_past_scope(SharedPastScope(current, surface, surface, desktop_continuity=True)):
+            found = await chat_lane_bookkeeping._resolve_action_episode("Why did the export fail?", session_id=current)
+        assert found == (episode if surface == "owner" else None)
+
+
+@pytest.mark.asyncio
 async def test_exchange_metadata_reaches_recent_context_and_unified_transcript(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

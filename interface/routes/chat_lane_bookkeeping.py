@@ -522,19 +522,23 @@ async def _resolve_action_episode(user_message: str, *, session_id: str='') -> A
 
     from core.conversation.action_episode import (
         ActionEpisode,
+        is_action_episode_question,
         select_action_episode,
     )
-
+    if not is_action_episode_question(user_message):
+        return None
+    scope = current_shared_past_scope()
+    host = scope.desktop_host if scope is not None and scope.session_id == session_id and scope.principal_id else None
     recent_exchanges = await _chat_memory_state._recent_completed_conversation_exchanges(
         current_user_message=user_message,
         session_id=session_id,
         limit=12,
-        allow_cross_session=False,
+        allow_cross_session=host is not None,
     )
     episodes = []
     for exchange in recent_exchanges:
         episode = ActionEpisode.from_dict(exchange.get("action_episode"))
-        if episode is not None:
+        if episode is not None and episode.authority_proven:
             episodes.append(episode)
     return select_action_episode(user_message, episodes)
 
