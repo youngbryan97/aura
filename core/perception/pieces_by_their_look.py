@@ -44,6 +44,8 @@ UNLIKE_GROUND = 36
 A_PIECE_COVERS = 0.06
 #: The side of the grid a look is compared on.
 LOOK_SIDE = 24
+#: What a kept look begins with where it is packed; a look kept before, unpacked, has none (base64 holds no colon).
+_PACKED = "z:"
 #: The longest side a picture is read at; a larger one is halved first.
 READ_AT_MOST = 1800
 
@@ -419,11 +421,15 @@ class Looks:
     def as_memory(self) -> dict:
         """The looks she knows on this board, kept with what she learned of the game, so the next sitting calls each
         kind by the same name. Each look is kept whole, as one string of bytes: kept as rows of numbers, a record too
-        big to keep lost the oldest rows of each, and a look cut in half is no look (LIVE 20 November 2026)."""
+        big to keep lost the oldest rows of each, and a look cut in half is no look (LIVE 20 November 2026). Each is
+        packed: unpacked, eleven looks were a third of the record En Croissant's board is kept in, and the record over
+        its bound lost its first five looks (LIVE 5 December 2026)."""
         import base64
+        import zlib
 
-        return {"kinds": [base64.b64encode(np.round(np.clip(kind, 0.0, 1.0) * 255).astype(np.uint8).tobytes())
-                          .decode("ascii") for kind in self.kinds],
+        return {"kinds": [_PACKED + base64.b64encode(zlib.compress(
+                              np.round(np.clip(kind, 0.0, 1.0) * 255).astype(np.uint8).tobytes(), 9)).decode("ascii")
+                          for kind in self.kinds],
                 "cut": self.cut, "sides": list(self.sides),
                 "empty": [{"shape": list(e.shape), "pixels": base64.b64encode(np.clip(e, 0, 255).astype(np.uint8)
                                                                                .tobytes()).decode("ascii")}
@@ -436,12 +442,15 @@ class Looks:
         """The looks kept, where they are looks as they are taken now; nothing where they were taken another way."""
         import base64
         import binascii
+        import zlib
 
         try:
             kinds = []
             for kind in kept.get("kinds", []):
                 if isinstance(kind, str):
-                    raw = np.frombuffer(base64.b64decode(kind), dtype=np.uint8)
+                    packed = kind.startswith(_PACKED)
+                    raw = base64.b64decode(kind.removeprefix(_PACKED))
+                    raw = np.frombuffer(zlib.decompress(raw) if packed else raw, dtype=np.uint8)
                     if raw.size != 2 * LOOK_SIDE * LOOK_SIDE:
                         return cls()
                     kinds.append(raw.reshape(2 * LOOK_SIDE, LOOK_SIDE).astype(np.float32) / 255.0)
@@ -454,7 +463,7 @@ class Looks:
             return cls(kinds=kinds, cut=float(kept.get("cut", 0.0)), sides=[float(s) for s in kept.get("sides", [])],
                        empty=empty, side_colours=[[float(v) for v in c] for c in kept.get("side_colours", [])],
                        side_of_kind={int(k): int(v) for k, v in kept.get("side_of_kind", {}).items()})
-        except (TypeError, ValueError, binascii.Error):
+        except (TypeError, ValueError, binascii.Error, zlib.error):
             return cls()
 
     def read(self, picture: np.ndarray, lattice: Lattice | None = None, *, settled: bool = False) -> PiecesSeen | None:

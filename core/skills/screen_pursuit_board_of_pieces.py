@@ -886,6 +886,12 @@ def _against_how_they_last_held(target_app: str, learned: Any) -> Any:
     return compared if compared.newer.answers else None
 
 
+#: The lists in her record of a board that grow as she goes, oldest first: the lengths of her rounds and what each trial
+#: came to. Every other list in it is a table whose places are names (her looks, the worth of a kind square by square,
+#: the scores beside the names tried) or a set (the steps a kind was seen to take), and none is shortened to fit.
+_LISTS_THAT_AGE = (("worth", "lengths"), ("worth", "trials", "*"))
+
+
 def _keep_what_she_learned(target_app: str, looks: Any, learned: Any, rehearsal: Any, went_wrong: Any = None,
                            they_answered: Any = None, held: Any = None) -> bool:
     """What she learned of this board this game, kept with her record of it; True where it was not kept, because her
@@ -1006,7 +1012,8 @@ def _keep_what_she_learned(target_app: str, looks: Any, learned: Any, rehearsal:
         # A rehearsal begun again has earned nothing, and the weights kept stand until it does; her points against the
         # world's other player are the world's, and are kept whatever her weights have earned.
         record["worth"] = {**record["worth"], "results_vary": dict(rehearsal.results_vary)}
-    if remember(_her_record(target_app), record) and (compared is not None or not as_it_held(_her_record(target_app))):
+    if remember(_her_record(target_app), record, lists_that_age=_LISTS_THAT_AGE) and (
+            compared is not None or not as_it_held(_her_record(target_app))):
         # Checked and holding, or never kept as it held: the version to go back to from now on. A round of practice
         # keeps her rules as they were and is not copied: what it changed since a game is lost if her record goes back.
         keep_as_it_held(_her_record(target_app))

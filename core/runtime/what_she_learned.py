@@ -69,6 +69,11 @@ _MOST_KEPT = 60_000
 #: One change to what she keeps at a time (``change``), wherever it is made from.
 _CHANGING = checked_lock("what_she_learned.changing")
 _INDEXED_TABLES = "_indexed_tables"
+#: The lists in a record that grow as she goes, oldest first, where the record names them: each a pattern of field
+#: names, "*" for any. A record that names them has no other list that may be shortened to fit it, because every other
+#: list's places or members say something. Halved, her looks of a board's pieces lost their first five, and every kind
+#: she knew there moved up five names: LIVE 5 December 2026 from 01:33 local, every game after it refused at its start.
+_LISTS_THAT_AGE = "_lists_that_age"
 _EVIDENCE_ANCESTRY = "_retained_evidence_ancestry"
 _BINARY_ANCESTRY = b"\x00Aura binary evidence v1\n"
 _MISSING = object()
@@ -354,18 +359,35 @@ def _fixed_structure(path: tuple[str, ...], relations: tuple[_IndexedTable, ...]
 
 
 def _protected(path: tuple[str, ...], relations: tuple[_IndexedTable, ...]) -> bool:
-    if path[:1] == (_INDEXED_TABLES,):
+    if path[:1] in ((_INDEXED_TABLES,), (_LISTS_THAT_AGE,)):
         return True
     return any(path[:len(root)] == root for relation in relations
                for root in (relation.table, *relation.keyed_by, *relation.references))
 
 
-def _the_longest_list(value: Any, path: tuple[str, ...] = (), *,
-                      relations: tuple[_IndexedTable, ...] = ()) -> tuple[tuple[str, ...], list] | None:
-    """The longest history that can be shortened without changing structure."""
+def _lists_that_age(what: Mapping[str, Any]) -> tuple[tuple[str, ...], ...] | None:
+    """The patterns of the lists a record says grow as she goes; None where it does not say."""
+    declared = what.get(_LISTS_THAT_AGE)
+    if declared is None:
+        return None
+    if not isinstance(declared, list):
+        raise ValueError("the lists that age in a record must be a list of field-name patterns")
+    return tuple(_path(pattern) for pattern in declared)
+
+
+def _ages(path: tuple[str, ...], ages: tuple[tuple[str, ...], ...]) -> bool:
+    return any(len(pattern) == len(path) and all(a == b or a == "*" for a, b in zip(pattern, path, strict=True))
+               for pattern in ages)
+
+
+def _the_longest_list(value: Any, path: tuple[str, ...] = (), *, relations: tuple[_IndexedTable, ...] = (),
+                      ages: tuple[tuple[str, ...], ...] | None = None) -> tuple[tuple[str, ...], list] | None:
+    """The longest history that can be shortened without changing structure: of a record that names the lists in it
+    that age, one of those."""
     best: tuple[tuple[str, ...], list] | None = None
     if isinstance(value, list):
-        if not _fixed_structure(path, relations) and (not _protected(path, relations) or _history(path, relations)):
+        if (not _fixed_structure(path, relations) and (not _protected(path, relations) or _history(path, relations))
+                and (ages is None or _ages(path, ages))):
             best = (path, value)
         items = enumerate(value)
     elif isinstance(value, dict):
@@ -373,7 +395,7 @@ def _the_longest_list(value: Any, path: tuple[str, ...] = (), *,
     else:
         return None
     for key, inner in items:
-        found = _the_longest_list(inner, (*path, str(key)), relations=relations)
+        found = _the_longest_list(inner, (*path, str(key)), relations=relations, ages=ages)
         if found is not None and (best is None or len(found[1]) > len(best[1])):
             best = found
     return best
@@ -435,11 +457,12 @@ def _fitted(what: dict[str, Any], most: int) -> tuple[dict[str, Any], list[str]]
     """
     fitted = json.loads(json.dumps(what))
     relations = _relations(fitted)
+    ages = _lists_that_age(fitted)
     for relation in relations:
         _check_relation(fitted, relation)
     let_go: list[str] = []
     while len(json.dumps(fitted)) > most:
-        found = _the_longest_list(fitted, relations=relations)
+        found = _the_longest_list(fitted, relations=relations, ages=ages)
         if found is None or len(found[1]) < 8:
             break
         path, longest = found
@@ -457,7 +480,7 @@ def _fitted(what: dict[str, Any], most: int) -> tuple[dict[str, Any], list[str]]
     # (1364611)" at the end of the run that reached 2048.
     while len(json.dumps(fitted)) > most and fitted:
         before = len(json.dumps(fitted))
-        biggest = max((part for part in fitted if part != _INDEXED_TABLES),
+        biggest = max((part for part in fitted if part not in (_INDEXED_TABLES, _LISTS_THAT_AGE)),
                       key=lambda part: len(json.dumps(fitted[part])), default=None)
         if biggest is None:
             fitted.clear()
@@ -551,11 +574,15 @@ def change(world: str, how: Callable[[dict[str, Any]], dict[str, Any] | None],
     loop.run_in_executor(None, copy_context().run, apply)
 
 
-def remember(world: str, what: dict[str, Any], *, indexed_tables: Sequence[Mapping[str, Any]] = ()) -> bool:
-    """Keep what she worked out about this thing."""
+def remember(world: str, what: dict[str, Any], *, indexed_tables: Sequence[Mapping[str, Any]] = (),
+             lists_that_age: Sequence[Sequence[str]] | None = None) -> bool:
+    """Keep what she worked out about this thing. ``lists_that_age``: the lists in it that grow as she goes, oldest
+    first, as patterns of field names ("*" for any); named, they are the only lists shortened where it is too big."""
     key = named(world)
     if not what:
         return False
+    if lists_that_age is not None:
+        what = {**what, _LISTS_THAT_AGE: [list(pattern) for pattern in lists_that_age]}
     try:
         from core.governance_context import local_internal_governed_scope
         from core.runtime.file_write_gateway import get_file_write_gateway
