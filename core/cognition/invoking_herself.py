@@ -303,11 +303,11 @@ def _a_skill(name: str) -> Callable[[Concern], Awaitable[Any]]:
         meta = engine.skills.get(name) if engine is not None else None
         if meta is None or not getattr(meta, "enabled", True):
             return None
-        params = _bound_skill(name, meta, concern)
+        params = await asyncio.to_thread(_bound_skill, name, meta, concern)
         if params is None:
             logger.info("%s was not used for %s: declared inputs were unbound", name, concern.kind)
             return None
-        if not _stays_within(meta, params, OF_HER_OWN) and not _surely_for(name, concern):
+        if not _stays_within(meta, params, OF_HER_OWN) and not await asyncio.to_thread(_surely_for, name, concern):
             logger.info("%s was not used for %s: scope requires a stronger capability match", name, concern.kind)
             return None
         into = await new_to_her(await places_of(_its_class(meta), params))
@@ -413,7 +413,9 @@ def times_taken() -> dict[str, list[tuple[float, bool]]]:
             for way, kept in (recall(KEPT) or {}).items()}
 
 
-def _chance_in_time(way: str, has_s: float) -> float | None:
+def _chance_in_time(
+    way: str, has_s: float, *, history: Mapping[str, Sequence[tuple[float, bool]]] | None = None,
+) -> float | None:
     """How likely ``way`` is to be done in ``has_s`` seconds, by the times it has taken her that say anything of that:
     (the share done by then, of so many times, + 1) / (times + 2), so a few say little. One cut off sooner says nothing
     of it. None where none says anything.
@@ -421,7 +423,7 @@ def _chance_in_time(way: str, has_s: float) -> float | None:
     Until 29 November 2026 one cut off was counted as done when it was. A way that never came back in ten seconds was
     then taken to come back in eleven.
     """
-    took = times_taken().get(way) or []
+    took = (times_taken() if history is None else history).get(way) or []
     say = sum(done or seconds >= has_s for seconds, done in took)
     return (done_by(took, has_s) * say + 1.0) / (say + 2.0) if say else None
 
@@ -506,13 +508,15 @@ def declare_what_she_does_faculties(registry: Any) -> None:
         )))
 
 
-def _asked_of(concern: Concern, ways: list[AWay], purposes: Mapping[str, str] | None = None) -> Any:
+def _asked_of(concern: Concern, ways: list[AWay], purposes: Mapping[str, str] | None = None, *,
+              timing_history: Mapping[str, Sequence[tuple[float, bool]]] | None = None) -> Any:
     from core.cognition.a_decision_asked_of_her_mind import Asked
 
     return Asked(kind=KIND, options=tuple(w.name for w in ways), key=f"{concern.task}|{concern.kind}",
                  situation={"task": concern.task, "instance": concern.instance, "concern": concern.kind, "what": concern.what,
                             "to_do": concern.to_do or concern.what,
                             "has_s": concern.has_s, "ways": dict(purposes) if purposes is not None else {w.name: w.what_for for w in ways},
+                            "timing_history": timing_history,
                             "undertaking_outcomes": outcomes_in_undertaking(concern.task, concern.instance),
                             "bound_calls": tuple(w.name for w in ways if w.name in concern.skill_arguments),
                             "exact_problems": tuple(w.name for w in ways if w.exact_input)},
@@ -532,11 +536,21 @@ async def considered(concern: Concern, offered: tuple[AWay, ...] = (), *,
     and she goes on as she is. ``leaving_out`` are those already turned to for it, to no end."""
     from core.cognition.a_decision_asked_of_her_mind import ask_her_mind
 
-    ready, purposes = await asyncio.to_thread(available_ways, concern, offered)
-    ways = [way for way in ready if way.name not in leaving_out]
+    def prepare() -> tuple[list[AWay], dict[str, str], dict[str, list[tuple[float, bool]]]]:
+        ready, purposes = available_ways(concern, offered)
+        ways = [way for way in ready if way.name not in leaving_out]
+        if not ways:
+            return ways, purposes, {}
+        try:
+            return ways, purposes, times_taken()
+        except (OSError, TypeError, ValueError, IndexError) as exc:
+            logger.warning("Could not read faculty timing history: %s", type(exc).__name__)
+            return ways, purposes, {}
+
+    ways, purposes, history = await asyncio.to_thread(prepare)
     if not ways:
         return None, None
-    heard = await ask_her_mind(_asked_of(concern, ways, purposes))
+    heard = await ask_her_mind(_asked_of(concern, ways, purposes, timing_history=history))
     chosen = next((w for w in ways if w.name == heard.chosen), None)
     return chosen, heard
 
@@ -549,16 +563,22 @@ async def invoked(concern: Concern, *, offered: tuple[AWay, ...] = (), say: Call
     way, heard = await considered(concern, offered, leaving_out=leaving_out)
     if way is None:
         return None
-    left = concern.has_s - (time.monotonic() - began)
+    deadline = began + concern.has_s
+    left = deadline - time.monotonic()
     if left <= 0:
         return None
     if say is not None:
         say(f"{concern.kind[:1].upper()}{concern.kind[1:]}, so I'm turning to {way.name}.")
     logger.info("she turns to %s for %s%s; %.0f s to spare", way.name, concern.kind,
                 "" if concern.private else f" ({concern.what[:160]})", left)
-    chance = _chance_in_time(way.name, left)
+    situation = getattr(getattr(heard, "asked", None), "situation", {})
+    history = situation.get("timing_history") or {}
     started = time.monotonic()
+    chance = _chance_in_time(way.name, max(0.0, deadline - started), history=history)
     try:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return None
         found = await asyncio.wait_for(way.invoke(concern), timeout=left)
     except TimeoutError:
         _note_took(way.name, time.monotonic() - started, done=False)
@@ -680,7 +700,11 @@ def _register() -> None:
         ruled out where its middle time was longer, and one slow time was enough to do that. How long it took before
         says what to expect and not what is possible. Being quick is no reason to turn to one, so it speaks for none."""
         has = float(asked.situation.get("has_s") or 0.0)
-        against = {o: 2.0 * chance - 1.0 for o in asked.options if (chance := _chance_in_time(o, has)) is not None and chance < 0.5}
+        history = asked.situation.get("timing_history")
+        if history is None:
+            history = times_taken()
+        against = {o: 2.0 * chance - 1.0 for o in asked.options
+                   if (chance := _chance_in_time(o, has, history=history)) is not None and chance < 0.5}
         return Answer("the time she has", against, because=f"{has:.0f} s to spare") if against else None
 
     @answers("what has helped in this undertaking", kinds=(KIND,))

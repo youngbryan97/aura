@@ -7,6 +7,7 @@ organized way. and obviously get better at doing so"; "please dont hardcode thes
 from __future__ import annotations
 
 import asyncio
+import threading
 from types import SimpleNamespace
 
 import numpy as np
@@ -171,6 +172,30 @@ def test_the_way_turned_to_is_used_within_her_time_and_what_it_came_to_is_learne
     assert said == ["A hard decision, so I'm turning to way 4."]
     came_of(turned, False)
     assert mind.worth_of(KIND, "what each way is for") < 0.5
+
+
+@pytest.mark.asyncio
+async def test_one_off_loop_timing_snapshot_drives_routing_and_the_attempt_forecast(
+        no_skills, meaning, monkeypatch):
+    main_thread = threading.get_ident()
+    reads = []
+    expected = []
+
+    def timing():
+        reads.append(threading.get_ident())
+        return {"way 4": [(0.1, True)]}
+
+    monkeypatch.setattr(herself, "times_taken", timing)
+    monkeypatch.setattr(herself, "_note_foretold", lambda chance, done: expected.append((chance, done)))
+    monkeypatch.setattr(herself, "_note_took", lambda *args, **kwargs: None)
+    concern = Concern("what she is thinking about", "a hard decision", TASK, has_s=5.0)
+    offered = _ways_for_meaning(meaning, concern.what, near="way 4")
+
+    used = await invoked(concern, offered=offered)
+
+    assert used is not None and used.way == "way 4"
+    assert len(reads) == 1 and reads[0] != main_thread
+    assert expected == [(pytest.approx(2 / 3), True)]
 
 
 def test_a_skill_is_used_through_her_capability_engine_with_the_callers_typed_arguments(monkeypatch) -> None:

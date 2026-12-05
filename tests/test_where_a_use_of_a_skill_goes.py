@@ -803,13 +803,14 @@ def test_a_step_of_an_objective_can_be_anything_she_can_do(own, monkeypatch):
     assert doers.stands("act", key) == (objectives.DONE, "they know") and len(own.ledger.all()) == 1
 
 
-def test_what_she_set_herself_is_read_and_thought_of_as_hers_and_not_as_something_said():
+def test_objective_uses_the_admitted_request_or_her_own_intention():
     from core.understanding.carriers import turning_to_herself as word
     from core.understanding.steps_of_a_promise import steps_of
 
     hers = Request(id="r1", conversation=HERSELF, said="Put the kettle on.", effect=HERS, added=["It is in the shed."])
     theirs = Request(id="r2", conversation="c", said="Is there tea?", effect=HERS, told="I'll put the kettle on.")
-    for request in (hers, theirs):
-        (step,) = asyncio.run(steps_of(request))
-        assert step.do == "" and word._to_be_done(request, step) == "Put the kettle on"
+    (owned,) = asyncio.run(steps_of(hers))
+    (from_chat,) = asyncio.run(steps_of(theirs))
+    assert owned.do == "" and word._to_be_done(hers, owned) == "Put the kettle on"
+    assert from_chat.do == "" and word._to_be_done(theirs, from_chat) == "Is there tea?"
     assert word._of(hers, Step("")) == "Put the kettle on.\nIt is in the shed." and word._of(theirs, Step("")).startswith("They said: ")
