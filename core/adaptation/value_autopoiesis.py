@@ -19,6 +19,7 @@ Wired into the DreamerV2 sleep cycle as step 5.8.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
@@ -185,7 +186,7 @@ class ValueAutopoiesis:
         # Capture origin values on first start
         if not self._origin_values:
             self._origin_values = self._read_current_values()
-            self._save_state()
+            await asyncio.to_thread(self._save_state)
         logger.info("ValueAutopoiesis ONLINE")
 
     # ── Evidence Recording (Waking) ─────────────────────────────────────
@@ -219,7 +220,8 @@ class ValueAutopoiesis:
     async def evolve_cycle(self) -> list[ValueShift]:
         async with self._cycle_lock:
             try:
-                return self._evolve_once()
+                # The cycle saves its checkpoint and logs each shift with an fsync, so it runs off the loop.
+                return await asyncio.to_thread(self._evolve_once)
             except (OSError, RuntimeError, TypeError, ValueError) as exc:
                 self._cycle_health = ComponentHealth(0.0, f"value evolution failed: {type(exc).__name__}").at_sample()
                 raise

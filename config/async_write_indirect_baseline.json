@@ -12,16 +12,6 @@
       "_save"
     ],
     [
-      "core/adaptation/online_lora_governor.py",
-      "maybe_update_from_reflection",
-      "_record"
-    ],
-    [
-      "core/adaptation/value_autopoiesis.py",
-      "evolve_cycle",
-      "_log_shift"
-    ],
-    [
       "core/adaptation/verified_modification_plasticity.py",
       "handoff",
       "_record"
@@ -65,11 +55,6 @@
       "core/agency/skill_library.py",
       "execute_skill",
       "_save"
-    ],
-    [
-      "core/agi/hierarchical_planner.py",
-      "decompose_goal",
-      "add_goal"
     ],
     [
       "core/autonomy/autonomous_research_orchestrator.py",
@@ -150,21 +135,6 @@
       "core/environment/environment_awareness.py",
       "get_full_context",
       "get_current_user_context"
-    ],
-    [
-      "core/epistemics/inquiry_engine.py",
-      "_process_research_result",
-      "_save"
-    ],
-    [
-      "core/epistemics/inquiry_engine.py",
-      "_process_research_result",
-      "open_question"
-    ],
-    [
-      "core/epistemics/inquiry_engine.py",
-      "_process_research_result",
-      "settle_question"
     ],
     [
       "core/epistemics/inquiry_engine.py",

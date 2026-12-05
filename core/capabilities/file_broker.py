@@ -9,6 +9,7 @@ rollback, and produces receipts for every operation.
 from __future__ import annotations
 
 import asyncio
+import functools
 import hashlib
 import logging
 import os
@@ -219,7 +220,7 @@ class SandboxedFileBroker:
         if len(data) > _MAX_READ_BYTES:
             return {"success": False, "error": f"Content exceeds write limit ({len(data)} bytes)"}
         payload = bytes(data)
-        return await self._mutate(source, lambda: self._publish(target, payload, overwrite, source=source))
+        return await self._mutate(source, functools.partial(self._publish, target, payload, overwrite, source=source))
 
     def _publish(self, target: Path, payload: bytes, overwrite: bool, *, source: str) -> Dict[str, Any]:
         gateway = get_file_write_gateway()
@@ -447,16 +448,17 @@ class SandboxedFileBroker:
 
     async def rollback_last(self) -> Dict[str, Any]:
         """Undo the last file operation."""
-        def rollback() -> Dict[str, Any]:
-            if not self._operations:
-                return {"success": False, "error": "No operations to rollback"}
-            op = self._operations[-1]
-            result = self._apply_rollback(op)
-            if result.get("success"):
-                self._release_backup(self._operations.pop())
-            return result
+        return await self._mutate("file_broker.rollback_last", self._rollback_newest)
 
-        return await self._mutate("file_broker.rollback_last", rollback)
+    def _rollback_newest(self) -> Dict[str, Any]:
+        """Undo the newest operation, run under the broker's lock off the loop."""
+        if not self._operations:
+            return {"success": False, "error": "No operations to rollback"}
+        op = self._operations[-1]
+        result = self._apply_rollback(op)
+        if result.get("success"):
+            self._release_backup(self._operations.pop())
+        return result
 
     def _apply_rollback(self, op: FileOperation) -> Dict[str, Any]:
         if op.operation == "move":
