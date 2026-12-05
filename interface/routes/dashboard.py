@@ -72,6 +72,13 @@ def _record_dashboard_issue(exc: BaseException, message: str) -> None:
     logger.debug(message, exc)
 
 
+def _project_snapshot(*, active_only: bool = False) -> list[dict[str, Any]]:
+    from core.agency.projects import get_ledger
+
+    ledger = get_ledger()
+    return [project.to_dict() for project in (ledger.active() if active_only else ledger.all())]
+
+
 def _percentile_summary(samples: list[float]) -> dict[str, float]:
     if not samples:
         return {"count": 0}
@@ -114,8 +121,7 @@ async def snapshot(_: None = Depends(_require_internal)) -> JSONResponse:
 
     # Active projects
     try:
-        from core.agency.projects import get_ledger
-        payload["projects"] = [p.to_dict() for p in get_ledger().active()]
+        payload["projects"] = await asyncio.to_thread(_project_snapshot, active_only=True)
     except _DASHBOARD_ERRORS as exc:
         _record_dashboard_issue(exc, "Project snapshot unavailable: %s")
         payload["projects"] = []
@@ -231,8 +237,7 @@ async def receipts(limit: int = 100, _: None = Depends(_require_internal)) -> JS
 @router.get("/projects")
 async def projects(_: None = Depends(_require_internal)) -> JSONResponse:
     try:
-        from core.agency.projects import get_ledger
-        return JSONResponse({"projects": [p.to_dict() for p in get_ledger().all()]})
+        return JSONResponse({"projects": await asyncio.to_thread(_project_snapshot)})
     except _DASHBOARD_ERRORS as exc:
         record_degradation('dashboard', exc)
         return JSONResponse({"error": str(exc), "projects": []})

@@ -34,6 +34,7 @@ import hashlib
 import json
 import logging
 import os
+import threading
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
@@ -47,7 +48,6 @@ logger = logging.getLogger("Aura.Projects")
 
 
 _PROJECT_DIR = state_root() / "data" / "projects"
-_PROJECT_DIR.mkdir(parents=True, exist_ok=True)
 _LEDGER_PATH = _PROJECT_DIR / "ledger.jsonl"
 
 
@@ -429,13 +429,17 @@ class ProjectLedger:
 
 
 _LEDGER: Optional[ProjectLedger] = None
+_LEDGER_INIT = threading.Lock()
 
 
 def get_ledger() -> ProjectLedger:
     global _LEDGER
-    if _LEDGER is None:
-        _LEDGER = ProjectLedger()
-    return _LEDGER
+    if _LEDGER is not None:
+        return _LEDGER
+    with _LEDGER_INIT:
+        if _LEDGER is None:
+            _LEDGER = ProjectLedger()
+        return _LEDGER
 
 
 __all__ = [

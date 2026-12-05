@@ -111,7 +111,8 @@ async def set_out(hers: HerOwnTime, *, ledger: ProjectLedger | None = None) -> C
     """Set out to better what she has measured she falls short in, where there is anything she can tell a change of."""
     from core.agency.bettering_herself import set_out_to_better
 
-    return await set_out_to_better(hers, ledger or get_ledger()) or CameOf(
+    ledger = ledger or await asyncio.to_thread(get_ledger)
+    return await set_out_to_better(hers, ledger) or CameOf(
         got=0.0, what="she has measured nothing she falls short in that she could tell a change of", declined=True)
 
 
@@ -123,7 +124,7 @@ def _waits_on(project: Project, milestone: Milestone) -> list[str]:
 
 async def take_a_step(project_id: str, milestone_id: str, doers: Doers, *, ledger: ProjectLedger | None = None) -> CameOf:
     """One pass at a step of what she set out to do, by what takes it, and how it stands after, as that reads it."""
-    ledger = ledger or get_ledger()
+    ledger = ledger or await asyncio.to_thread(get_ledger)
     project = ledger.get(project_id)
     milestone = next((m for m in project.milestones if m.id == milestone_id), None) if project is not None else None
     if project is None or project.lifecycle not in STANDING or milestone is None or milestone not in _ready(project):
@@ -164,7 +165,7 @@ def _ready(project: Project) -> list[Milestone]:
 
 async def go_on_or_not(project_id: str, why_now: str, *, ledger: ProjectLedger | None = None) -> CameOf:
     """Set aside steps that repeatedly made no progress, along with their dependants."""
-    ledger = ledger or get_ledger()
+    ledger = ledger or await asyncio.to_thread(get_ledger)
     project = ledger.get(project_id)
     if project is None:
         return CameOf(got=0.0, what="there was no such objective")
@@ -191,7 +192,7 @@ async def go_on_or_not(project_id: str, why_now: str, *, ledger: ProjectLedger |
 
 async def see_whether_it_is_so(project_id: str, *, ledger: ProjectLedger | None = None) -> CameOf:
     """Keep work with prose-only acceptance conditions pending independent verification."""
-    ledger = ledger or get_ledger()
+    ledger = ledger or await asyncio.to_thread(get_ledger)
     project = ledger.get(project_id)
     if project is None or project.measured or _open(project):
         return CameOf(got=0.0, declined=True, what="there is no unchecked objective ready for review")
@@ -207,7 +208,7 @@ async def objectives_of_hers(hers: HerOwnTime, doers: Doers, *, ledger: ProjectL
     There was one at a time until 30 November 2026. One that waits, for Bryan's word or for what it is measured by to come,
     can wait for weeks, and she could set out on nothing else. How many there are has no bound of its own: one more is set
     out on only where the rest all wait."""
-    ledger = ledger or get_ledger()
+    ledger = ledger or await asyncio.to_thread(get_ledger)
     out: list[Option] = []
     for project in await asyncio.to_thread(all_standing, ledger):
         if project.measured:

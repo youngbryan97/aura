@@ -55,6 +55,21 @@ def _doers(results: dict[str, list[tuple[str, CameOf]]], stands: dict[str, tuple
                  stands=lambda kind, key: stands.get(key, (objectives.GOING, ""))), taken
 
 
+def test_first_objective_reads_the_project_ledger_off_the_event_loop(ledger, monkeypatch):
+    import threading
+
+    called = []
+
+    def open_ledger():
+        called.append(threading.get_ident())
+        return ledger
+
+    monkeypatch.setattr(objectives, "get_ledger", open_ledger)
+    doers, _ = _doers({}, {})
+    asyncio.run(objectives.objectives_of_hers(_hers(), doers))
+    assert called and called[0] != threading.get_ident()
+
+
 def test_with_nothing_set_out_on_she_is_offered_setting_out(ledger):
     doers, _ = _doers({}, {})
     options = asyncio.run(objectives.objectives_of_hers(_hers(), doers, ledger=ledger))
