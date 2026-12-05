@@ -642,7 +642,7 @@ def test_the_turn_is_read_before_any_door_and_taken_up_before_any_lane():
 
 @pytest.mark.parametrize("decision", ("act", "ask_first"))
 def test_resume_in_an_installed_game_leaves_background_work_alone(monkeypatch, decision):
-    from unittest.mock import AsyncMock
+    from unittest.mock import Mock
 
     from core.runtime import watched_goal
     from interface.routes import chat_carrying_out as chat
@@ -651,17 +651,17 @@ def test_resume_in_an_installed_game_leaves_background_work_alone(monkeypatch, d
                         lambda said, **_kwargs: "Logic Board" if "Logic Board" in said else "")
     monkeypatch.setattr(watched_goal, "_a_game_here",
                         lambda said: "Logic Board" if "Logic Board" in said else "")
-    take_up = AsyncMock(return_value=True)
-    monkeypatch.setattr(chat, "_take_up", take_up)
+    ledger = Mock(side_effect=RuntimeError("test stops on entering the work ledger"))
+    monkeypatch.setattr(chat, "get_requests_of_her", ledger)
     asked = "Continue the current game in Logic Board."
     hold(_read(asked, "resume", decision))
     assert not asyncio.run(chat.take_up_what_is_asked(asked, session_id="c"))
-    take_up.assert_not_awaited()
+    ledger.assert_not_called()
 
     asked = "Continue working on the lantern app."
     hold(_read(asked, "resume"))
-    assert asyncio.run(chat.take_up_what_is_asked(asked, session_id="c"))
-    take_up.assert_awaited_once()
+    assert not asyncio.run(chat.take_up_what_is_asked(asked, session_id="c"))
+    ledger.assert_called_once()
 
 
 # ── her model, between people's turns ────────────────────────────────
