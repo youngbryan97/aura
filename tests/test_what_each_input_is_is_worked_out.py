@@ -1302,3 +1302,28 @@ def test_competing_literal_sequences_keep_the_whole_group_open():
     result = what_each_input_is(Packing, held_in(said), said=said, near=lambda *_: {})
     assert not result.given
     assert set(result.open) == {"width", "height"}
+
+
+@pytest.mark.parametrize("said,question", [
+    ("Search the web. Which volcano has the largest known caldera?", "Which volcano has the largest known caldera"),
+    ("Who won the 1966 World Cup? Search the web", "Who won the 1966 World Cup"),
+])
+def test_a_proven_lookup_instruction_binds_the_separate_question(said, question):
+    from core.skills.web_search_skill import SearchInput
+
+    bound = what_each_input_is(SearchInput, held_in(said), said=said, finds_out=True, near=lambda *_: {})
+    assert bound.given == {"query": question}
+    assert said[slice(*bound.came_from["query"].at)] == question
+
+
+@pytest.mark.parametrize("said", [
+    "Who won? Search the web. Which store sold out?",
+    "Who won? Search the web for reusable bottles.",
+    "Who won? Search my files.",
+])
+def test_unsettled_lookup_subject_stays_unbound(said):
+    from core.skills.web_search_skill import SearchInput
+
+    bound = what_each_input_is(SearchInput, held_in(said), said=said, finds_out=True, near=lambda *_: {})
+    assert bound.given == {}
+    assert set(bound.open) == {"query"}

@@ -1,6 +1,7 @@
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
+from core.runtime.argument_types import InquiryContent
 from core.runtime.errors import record_degradation
-from typing import Any, Dict
+from typing import Annotated, Any, Dict
 
 from pydantic import BaseModel, Field
 
@@ -8,7 +9,7 @@ from core.skills.web_search import EnhancedWebSearchSkill
 
 
 class SearchInput(BaseModel):
-    query: str = Field(..., description="The search query to execute. Be specific.")
+    query: Annotated[str, InquiryContent()] = Field(..., description="The search query to execute. Be specific.")
     deep: bool = Field(False, description="Whether to fetch and synthesize multiple result pages.")
     num_results: int = Field(5, ge=1, le=20, description="Number of results to return.")
     retain: bool | None = Field(None, description="Whether Aura should retain what she learned.")

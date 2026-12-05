@@ -74,7 +74,7 @@ from core.language.what_she_is_asked_to_do import (
 )
 from core.language.words_of_the_language import is_a_word
 from core.runtime.argument_types import (
-    ArgumentRole, ArgumentType, OperationField, SequenceComponent, operation_argument_contracts,
+    ArgumentRole, ArgumentType, InquiryContent, OperationField, SequenceComponent, operation_argument_contracts,
 )
 from core.runtime.evidence_ancestry import MODEL_ROOT, UNKNOWN_ROOT
 
@@ -743,6 +743,39 @@ def _could_be(one: Held, info: Any, kind: ArgumentType | None = None) -> tuple[b
         return False, None
 
 
+def _addressed_inquiry(
+    said: str, observations: Sequence[Held], fields: Mapping[str, Any], hers: Collection[str],
+) -> tuple[dict[str, tuple[Any, Held]], dict[str, str], list[Held]]:
+    """Carry a direct question across an explicit, separate direction to look."""
+    targets = [name for name, info in fields.items() if name not in hers
+               and any(isinstance(rule, InquiryContent) for rule in _argument_metadata(info))]
+    if len(targets) != 1 or not said:
+        return {}, {}, []
+    name, = targets
+    digest = hashlib.sha256(said.encode()).hexdigest()
+    direct = [item for item in observations if item.asks and item.part == _A_QUESTION
+              and not item.outside and item.utterance_digest == digest and item.at is not None]
+    if len(direct) != 1:
+        return {}, {}, []
+    question, = direct
+    from core.language.search_request import read_search_request
+
+    # Reading only the rest makes it impossible for the question itself to
+    # be mistaken for the source direction or for new words to be supplied.
+    begin, end = question.at
+    remainder = (said[:begin] + " " + said[end:]).strip(" .?!;")
+    separately = read_search_request(remainder)
+    requested = read_search_request(said)
+    if (separately.decided_by != "instruction" or separately.query
+            or requested.decided_by != "instruction" or requested.query != question.value
+            or not separately.about_the_world):
+        return {}, {}, []
+    compatible, value = _could_be(question, fields[name])
+    if not compatible:
+        return {}, {name: "the complete question does not fit the query contract"}, [question]
+    return {name: (value, question)}, {}, [question]
+
+
 def _addressed_arguments(
     said: str, has: Sequence[Held], fields: Mapping[str, Any], hers: Collection[str],
 ) -> tuple[dict[str, tuple[Any, Held]], dict[str, str], list[Held]]:
@@ -1216,6 +1249,11 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
     if grouped:
         has = [one for one in has if one.result_group is None]
     addressed, address_gaps, reserved = _addressed_arguments(said, has, named_fields, hers)
+    if finds_out:
+        inquiry, inquiry_gaps, inquiry_spans = _addressed_inquiry(said, has, named_fields, hers)
+        addressed.update(inquiry)
+        address_gaps.update(inquiry_gaps)
+        reserved.extend(inquiry_spans)
     written = _written_sequences(said, has, named_fields)
     if grouped or written:
         try:

@@ -3,11 +3,12 @@
 
 import asyncio
 import logging
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import BaseModel, Field
 
 from core.container import ServiceContainer
+from core.runtime.argument_types import InquiryContent
 from core.runtime.errors import record_degradation
 from core.search import ResearchSearchPipeline
 from core.search.research_pipeline import freshness_window_for_query, query_requires_source_reading
@@ -57,7 +58,7 @@ class _DeepResearchBrainAdapter:
 
 
 class WebSearchInput(BaseModel):
-    query: str = Field(..., description="The search query to look up on the web.")
+    query: Annotated[str, InquiryContent()] = Field(..., description="The search query to look up on the web.")
     deep: bool = Field(False, description="If True, fetch and synthesize multiple result pages.")
     num_results: int = Field(5, ge=1, le=20, description="Number of search hits to return.")
     retain: bool | None = Field(

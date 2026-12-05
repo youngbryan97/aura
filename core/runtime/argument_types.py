@@ -45,6 +45,11 @@ class ArgumentRole:
 
 
 @dataclass(frozen=True, slots=True)
+class InquiryContent:
+    """A question to submit to the capability's existing lookup source."""
+
+
+@dataclass(frozen=True, slots=True)
 class SequenceComponent:
     """One field of a schema's named, fixed-order sequence."""
 

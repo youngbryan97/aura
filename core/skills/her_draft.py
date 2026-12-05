@@ -15,10 +15,11 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import BaseModel, Field
 
+from core.runtime.argument_types import InquiryContent
 from core.skills.base_skill import BaseSkill
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
 
@@ -620,7 +621,7 @@ class LookUpSkill(BaseSkill):
 
 
 class SearchTheWebInput(BaseModel):
-    query: str = Field(..., description="What to search the web for: documentation, an error message, how a problem "
+    query: Annotated[str, InquiryContent()] = Field(..., description="What to search the web for: documentation, an error message, how a problem "
                                         "was solved elsewhere.")
 
 
