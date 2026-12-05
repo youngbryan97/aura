@@ -46,7 +46,8 @@ class StepActionResult:
     """Action completion, optionally carrying an assessment already performed.
 
     Completion alone does not establish correctness. Existing actions returning
-    None retain their dispatch contract; explicit failures cannot pass it.
+    None retain their dispatch contract; explicit failures cannot pass it, and an
+    action that returns False has said it failed.
     """
 
     completed: bool
@@ -367,6 +368,11 @@ class FluidExecutor:
                 verification_outcome = ""
                 action_result = await step.action()
                 context.check()
+                if action_result is False:
+                    # An act that says it did not happen did not: counted done, it was progress to the loop that ran
+                    # it, and nothing could stall. LIVE 5 December 2026, 01:42 to 02:00 local: "the restart did not
+                    # take" 43 times, each one a step done, and the pursuit went on choosing it.
+                    action_result = StepActionResult(False, "the act said it did not happen")
                 if isinstance(action_result, StepActionResult) and not action_result.completed:
                     last_detail = action_result.detail or "action did not complete"
                     await self._sleep(step.backoff_base_s * attempt)

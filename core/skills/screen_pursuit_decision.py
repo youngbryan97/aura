@@ -1643,6 +1643,8 @@ async def decide_the_next_move(
             was_showing = seen
 
             async def begin_again() -> bool:
+                from .screen_step_evidence import trial_context
+
                 clicked = await click_normalized(
                     rx, ry, expect_app=target_app or anchor["app"], bounds=frame
                 )
@@ -1664,6 +1666,10 @@ async def decide_the_next_move(
                 now_showing = within(after, responds["state"].band(), responds["state"])
                 if now_showing.strip() == was_showing.strip():
                     logger.info("the restart did not take — the screen is unchanged")
+                    # Taken here, and nothing came of it, on her map of what each act did as every other act is. Kept
+                    # off it, starting over stayed untried on this screen, worth what a first try is: LIVE 5 December
+                    # 2026 from 01:42 local she chose it again and again, and it did not take 43 times.
+                    can_do.tried(key, False, **trial_context(pending, observation, can_do.seen_before))
                     return False
                 restarts["count"] += 1
                 responds["state"].began_again()
@@ -1696,7 +1702,8 @@ async def decide_the_next_move(
                 offered_a_restart["said"] = False
                 return True
 
-            return Step(name=f"begin again with {label!r}", action=begin_again)
+            # Chosen again or not by what she has seen it do, and not pressed again unseen.
+            return Step(name=f"begin again with {label!r}", action=begin_again, max_retries=0)
 
         # What she actually expects to see, when she knows how this moves.
         #
