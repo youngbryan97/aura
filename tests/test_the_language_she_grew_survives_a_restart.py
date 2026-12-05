@@ -82,6 +82,49 @@ def test_a_way_she_built_comes_back_as_its_recipe():
     assert len(kinds.addressings()) == reach
 
 
+def test_composed_meaning_keeps_its_exact_definition_after_restart():
+    from core.cognition.widening_the_language import CONSTRUCTORS
+
+    # A learned constructor consumes a word built by an earlier, named one.
+    kinds.WAYS_TO_BUILD["one after another"] = CONSTRUCTORS["one after another"]
+    kinds.WAYS_TO_BUILD["double a word"] = build(Recipe(kind="over and over", depth=2))
+    name = "one along, then one back, 2 times over"
+    assert name in kinds.resolve_addressings(name)
+    # The search can use a shorter equivalent at its observed sizes. The
+    # saved executable still addresses the original recipe exactly.
+    assert name not in kinds.addressings()
+    meaning = kinds.Induced(name, "here", "as it is", held_back=1.0, from_examples=3)
+    assert kinds.admit("an observed composition", meaning)
+    inputs = tuple(range(7))
+    expected = meaning.read(inputs)
+    assert expected is not None
+
+    assert _restart() >= 1
+    assert tuple(kinds.WAYS_TO_BUILD) == ("one after another", "double a word")
+    restored = kinds.interpretation_of("an observed composition")
+    assert restored is not None and restored(inputs) == expected
+
+
+def test_replacing_a_maker_under_the_same_name_invalidates_the_vocabulary():
+    kinds.WAYS_TO_BUILD["repeat"] = build(Recipe(kind="over and over", depth=2))
+    before, after = (f"one along, {count} times over" for count in (2, 3))
+    assert before in kinds.resolve_addressings(before)
+    kinds.WAYS_TO_BUILD["repeat"] = build(Recipe(kind="over and over", depth=3))
+    assert set(kinds.resolve_addressings(before, after)) == {after}
+
+
+def test_restart_does_not_claim_to_restore_a_meaning_with_a_missing_definition():
+    import json
+
+    assert keeping._KEPT_AT is not None
+    keeping._KEPT_AT.write_text(json.dumps({"kinds": {"unavailable": {
+        "where_from": "a removed word", "and_from": "here", "what_of_it": "as it is",
+        "held_back": 1.0, "from_examples": 3,
+    }}}))
+    assert keeping.recall() == 0
+    assert kinds.interpretation_of("unavailable") is None
+
+
 def test_a_worked_out_operation_still_answers_a_pair_it_never_saw():
     rule = an_operation_that_generalises(
         [(7, 3, 4), (9, 2, 7), (5, 5, 0), (2, 8, 6), (11, 4, 7), (6, 1, 5)]

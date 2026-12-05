@@ -52,6 +52,7 @@ __all__ = [
     "induce_from",
     "start_counting_again",
     "interpretation_of",
+    "resolve_addressings",
 ]
 
 logger = logging.getLogger("Aura.AnInventedKind")
@@ -142,7 +143,7 @@ class Induced:
         if size == 0:
             return ()
         try:
-            where_all = addressings()
+            where_all = resolve_addressings(self.where_from, self.and_from)
             where = where_all[self.where_from]
             other = where_all[self.and_from]
             what = WHAT_OF_IT[self.what_of_it]
@@ -191,81 +192,80 @@ class Induced:
 WAYS_TO_BUILD: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {}
 
 
-#: The last answer ``addressings`` gave, and what the language looked like when
-#: it gave it. Rebuilding is cheap once and ruinous a million times: reading a
-#: single state consults it, so a search over the space consults it once per
-#: expression, and after one level of growth that is 525 words rebuilt a
-#: million times over.
-_LAST_BUILT: tuple[Any, dict[str, Any]] | None = None
+@dataclass(frozen=True, slots=True)
+class _AddressingVocabulary:
+    base: tuple[tuple[str, Any], ...]
+    makers: tuple[tuple[str, Any], ...]
+    sizes: tuple[int, ...]
+    representatives: dict[str, Any]
+    resolved_aliases: dict[str, Any]
+    unavailable: frozenset[str]
 
 
-def _what_the_language_is() -> Any:
-    """A value that changes exactly when the language does.
-
-    Which sizes words are told apart at is part of what the language IS: widen
-    them and two words that were one become two again, so a cache that ignored
-    them would hand back a vocabulary built under the narrower reading.
-    """
-    try:
-        from core.cognition.one_thing_many_spellings import (
-            sizes_words_are_told_apart_at,
-        )
-
-        apart = sizes_words_are_told_apart_at()
-    except (ImportError, AttributeError):
-        apart = ()
-    return (tuple(sorted(WHERE_FROM)), tuple(sorted(WAYS_TO_BUILD)), apart)
+_LAST_BUILT: _AddressingVocabulary | None = None
 
 
-def addressings() -> dict[str, Any]:
-    """Every way of saying where a value comes from, however it was arrived at.
+def _same_definitions(left: tuple, right: tuple) -> bool:
+    return len(left) == len(right) and all(
+        first == second and old is new for (first, old), (second, new) in zip(left, right)
+    )
 
-    The words she was given, the words she derived, and everything the ways of
-    building make out of them. One dictionary, because nothing downstream
-    should care which of the three a word came from.
-    """
+
+def _addressing_vocabulary(needed: tuple[str, ...] = ()) -> _AddressingVocabulary:
     global _LAST_BUILT
+    from core.cognition.one_thing_many_spellings import one_of_each, sizes_words_are_told_apart_at
 
-    now = _what_the_language_is()
-    if _LAST_BUILT is not None and _LAST_BUILT[0] == now:
-        return _LAST_BUILT[1]
-    made = dict(WHERE_FROM)
-    # Each maker builds on what the makers before it made.
-    #
-    # Every one of them was handed `dict(WHERE_FROM)` — the words she was
-    # GIVEN, and only those. So the language was W0 together with M1(W0),
-    # M2(W0), M3(W0) and so on, never M2(M1(W0)): a maker could be found
-    # while an earlier maker's word sat in its hole, and then be rebuilt
-    # against a vocabulary that word was not in. Nothing she made could be
-    # made ON anything she had made, which is the whole of what accumulating
-    # was supposed to mean.
-    #
-    # Order is the order she arrived at them, so a maker sees its
-    # predecessors and not its successors, and the vocabulary stays a
-    # foundation rather than a knot.
-    for build in list(WAYS_TO_BUILD.values()):
+    base = tuple(WHERE_FROM.items())
+    makers = tuple(WAYS_TO_BUILD.items())
+    sizes = sizes_words_are_told_apart_at()
+    prior = _LAST_BUILT
+    if (prior is not None and (sizes != prior.sizes or not _same_definitions(base, prior.base)
+                              or not _same_definitions(makers, prior.makers))):
+        prior = None
+    if prior is not None:
+        needed = tuple(name for name in needed if name not in prior.representatives
+                       and name not in prior.resolved_aliases and name not in prior.unavailable)
+        if not needed:
+            return prior
+    made = dict(base)
+    # Makers run in admission order and can use all words their predecessors made.
+    for _, build in makers:
         try:
             made.update(build(dict(made)))
         except (TypeError, ValueError, KeyError):
             continue
-    # One word per behaviour. A maker produces the same thing several ways —
-    # "if this then here else here" is "here" — and every duplicate is another
-    # branch at every step of every search, bought for nothing.
-    try:
-        from core.cognition.one_thing_many_spellings import one_of_each
+    if prior is None:
+        try:
+            representatives = one_of_each(made)
+        except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
+            logger.debug("words were not deduplicated by behaviour (%s: %s)", type(exc).__name__, exc)
+            representatives = made
+        aliases: dict[str, Any] = {}
+        unavailable = frozenset()
+    else:
+        representatives = prior.representatives
+        aliases = dict(prior.resolved_aliases)
+        unavailable = prior.unavailable
+    # Only retain nonrepresentative definitions an executable recipe addresses.
+    aliases.update((name, made[name]) for name in needed if name in made and name not in representatives)
+    unavailable |= frozenset(name for name in needed if name not in made)
+    vocabulary = _AddressingVocabulary(base, makers, sizes, representatives, aliases, unavailable)
+    _LAST_BUILT = vocabulary
+    return vocabulary
 
-        made = one_of_each(made)
-    except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
-        # The comment above says what this costs: every duplicate is another
-        # branch at every step of every search, bought for nothing.
-        logger.debug(
-            "words were not deduplicated by behaviour (%s: %s); the search "
-            "carries the duplicates",
-            type(exc).__name__,
-            exc,
-        )
-    _LAST_BUILT = (now, made)
-    return made
+
+def resolve_addressings(*names: str) -> dict[str, Any]:
+    """Resolve only the exact spellings an executable recipe references."""
+    vocabulary = _addressing_vocabulary(names)
+    return {
+        name: vocabulary.representatives[name] if name in vocabulary.representatives else vocabulary.resolved_aliases[name]
+        for name in names if name not in vocabulary.unavailable
+    }
+
+
+def addressings() -> dict[str, Any]:
+    """Return representatives for search over the observed sizes."""
+    return _addressing_vocabulary().representatives
 
 
 def every_meaning() -> Iterator[Induced]:

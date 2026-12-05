@@ -96,7 +96,8 @@ def _words_she_derived() -> dict[str, Any]:
     built: dict[str, Any] = {}
     wrote: dict[str, Any] = {}
     named: list[str] = []
-    for name, build in WAYS_TO_BUILD.items():
+    makers = tuple(WAYS_TO_BUILD.items())
+    for name, build in makers:
         recipe = getattr(build, "recipe", None)
         term = getattr(build, "term", None)
         if term is not None:
@@ -162,7 +163,8 @@ def _words_she_derived() -> dict[str, Any]:
         "shapeless": shapeless,
         "addressings": addressings,
         "operations": operations,
-        "ways": sorted(named),
+        "ways": named,
+        "way_order": [name for name, _ in makers],
         "built": built,
         "wrote": wrote,
         "heads": heads,
@@ -322,20 +324,19 @@ def _put_the_language_back(language: dict[str, Any]) -> int:
             continue
         KINDS_OF_THING[str(name)] = kind
         back += 1
+    ways: dict[str, Any] = {}
     for name, row in (language.get("wrote") or {}).items():
         term = read_term(row)
         if term is None:
             logger.info("a term she wrote does not read back: %r", name)
             continue
-        WAYS_TO_BUILD[str(name)] = as_a_maker(term)
-        back += 1
+        ways[str(name)] = as_a_maker(term)
     for name, row in (language.get("built") or {}).items():
         recipe = read_recipe(row)
         if recipe is None:
             logger.info("a recipe she kept does not read back: %r", name)
             continue
-        WAYS_TO_BUILD[str(name)] = rebuild(recipe)
-        back += 1
+        ways[str(name)] = rebuild(recipe)
     for name in language.get("ways") or ():
         build = CONSTRUCTORS.get(str(name))
         if build is None:
@@ -343,8 +344,16 @@ def _put_the_language_back(language: dict[str, Any]) -> int:
             # wrong and guessing is worse, so it is recorded and skipped.
             logger.info("a way of building she kept is not in this source: %r", name)
             continue
-        WAYS_TO_BUILD[str(name)] = build
-        back += 1
+        ways[str(name)] = build
+    order = language.get("way_order")
+    if isinstance(order, list):
+        ordered = {name: ways[name] for name in order if isinstance(name, str) and name in ways}
+        ordered.update((name, build) for name, build in ways.items() if name not in ordered)
+        ways = ordered
+    for name in ways:
+        WAYS_TO_BUILD.pop(name, None)
+    WAYS_TO_BUILD.update(ways)
+    back += len(ways)
     for name, row in (language.get("addressings") or {}).items():
         try:
             at = {
@@ -396,7 +405,7 @@ def recall() -> int:
         return 0
     if not isinstance(held, dict):
         return 0
-    from core.cognition.an_invented_kind import KINDS, Induced
+    from core.cognition.an_invented_kind import KINDS, WHAT_OF_IT, Induced, resolve_addressings
 
     if "kinds" in held or "language" in held:
         language = held.get("language") or {}
@@ -406,12 +415,15 @@ def recall() -> int:
         language, kinds = {}, held
     words = _put_the_language_back(language) if isinstance(language, dict) else 0
 
-    back = 0
+    if not isinstance(kinds, dict):
+        logger.warning("the saved meanings do not contain a registry")
+        return 0
+    definitions: dict[str, Induced] = {}
     for kind, row in kinds.items():
         if not isinstance(row, dict):
             continue
         try:
-            KINDS[str(kind)] = Induced(
+            meaning = Induced(
                 where_from=str(row["where_from"]),
                 and_from=str(row["and_from"]),
                 what_of_it=str(row["what_of_it"]),
@@ -420,6 +432,17 @@ def recall() -> int:
             )
         except (KeyError, TypeError, ValueError):
             continue
+        definitions[kind] = meaning
+    names = tuple({name for meaning in definitions.values() for name in (meaning.where_from, meaning.and_from)})
+    available = resolve_addressings(*names) if names else {}
+    back = 0
+    for kind, meaning in definitions.items():
+        if (meaning.where_from not in available or meaning.and_from not in available
+                or meaning.what_of_it not in WHAT_OF_IT or meaning.from_examples <= 0
+                or not 0.0 <= meaning.held_back <= 1.0):
+            logger.warning("meaning %r cannot be restored with the retained definitions and evidence", kind)
+            continue
+        KINDS[str(kind)] = meaning
         back += 1
     if back or words:
         logger.info(
