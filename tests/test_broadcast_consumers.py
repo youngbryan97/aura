@@ -174,6 +174,17 @@ def test_the_winning_drive_is_credited_where_the_motivation_phase_reads_it():
     assert state.motivation.budgets["curiosity"]["level"] > 10.0
 
 
+def test_the_budget_reading_does_not_restore_the_budget_it_measures():
+    from core.state.readings_of_her import DriveReserve
+
+    workspace = _Workspace()
+    register_broadcast_consumers(workspace, substrate=_Substrate())
+    alert = _winner(source="drive_curiosity", priority=1.0)
+    alert.drive_reserve = DriveReserve("curiosity", 0.0, 100.0)
+    asyncio.run(workspace.broadcast(alert))
+    assert getattr(workspace, "last_drive_attention", None) is None
+
+
 def test_every_kind_of_winner_credits_the_need_it_serves():
     """This fired only for a `drive_` winner, and those almost never enter.
 

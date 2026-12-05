@@ -10,7 +10,10 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 from enum import Enum, auto
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from core.state.readings_of_her import DriveReserve
 
 
 class ContentType(Enum):
@@ -51,6 +54,7 @@ class CognitiveCandidate:
     #: sibling. Over twenty-four competitions affect took thirty-three wins and
     #: ten sources bid and never once won. Empty means the label is the bidder.
     bidder_id: str = ""
+    drive_reserve: DriveReserve | None = None
 
     @property
     def bidder(self) -> str:

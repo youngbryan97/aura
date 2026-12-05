@@ -9,8 +9,11 @@ from __future__ import annotations
 
 import re
 import string
+from collections.abc import Mapping
+from dataclasses import dataclass
+from math import isfinite
 
-__all__ = ["affect_reading", "body_reading", "drive_reading", "is_a_reading_of_her", "surge_reading", "surprise_reading"]
+__all__ = ["DriveReserve", "affect_reading", "body_reading", "drive_reading", "is_a_reading_of_her", "surge_reading", "surprise_reading"]
 
 _DRIVE = "Drive alert: {drive} is depleted ({urgency:.0%} urgency)"
 _AFFECT = "Affective state: {emotion} (arousal={arousal:.2f})"
@@ -30,6 +33,45 @@ def _as_read(pattern: str) -> str:
 
 
 _READ = re.compile("^(?:" + "|".join(_as_read(p) for p in (_DRIVE, _AFFECT, _BODY, _SURPRISE, _SURGE, _SURGE_BEFORE)) + r")\.?$", re.IGNORECASE)
+
+
+@dataclass(frozen=True, slots=True)
+class DriveReserve:
+    """A measured budget and its denominator from the same state."""
+
+    name: str
+    level: float
+    capacity: float
+
+    @classmethod
+    def from_budget(cls, name: str, budget: object) -> DriveReserve | None:
+        if not isinstance(budget, Mapping):
+            return None
+        try:
+            level = float(budget["level"])
+            capacity = float(budget["capacity"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return None
+        if not name or not isfinite(level) or not isfinite(capacity) or not 0 <= level <= capacity or capacity == 0:
+            return None
+        return cls(name, level, capacity)
+
+    @property
+    def filled(self) -> float:
+        return self.level / self.capacity
+
+    @property
+    def unmet(self) -> float:
+        return 1.0 - self.filled
+
+    def reading(self) -> dict[str, float]:
+        return {"level": self.level, "capacity": self.capacity, "percent": 100 * self.filled}
+
+    def attention_report(self) -> str:
+        return (
+            f"Aura’s {self.name.replace('_', ' ')} reserve drew her attention. "
+            f"The budget held {self.level:.4g} of {self.capacity:.4g}."
+        )
 
 
 def drive_reading(drive: str, urgency: float) -> str:

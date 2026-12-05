@@ -21,6 +21,7 @@ from core.container import ServiceContainer  # noqa: F401 - tests patch heartbea
 from core.event_bus import get_event_bus
 from core.schemas import TelemetryPayload
 from core.state.readings_of_her import (
+    DriveReserve,
     affect_reading,
     body_reading,
     drive_reading,
@@ -789,24 +790,17 @@ class CognitiveHeartbeat:
             drive_engine = None if self._drives_from_the_state(state) else getattr(self.orch, "drive_engine", None)
             if drive_engine and hasattr(drive_engine, "get_status"):
                 drives = await drive_engine.get_status()
-                state["drives"] = drives
-                # Find most depleted drive
-                ranked = sorted(
-                    [(k, v["level"]) for k, v in drives.items() if k not in ("uptime_value",)],
-                    key=lambda x: x[1],
-                )
-                if ranked:
-                    state["dominant_drive"] = ranked[0][0]  # Most depleted = most urgent
-                    state["drive_urgency"] = max(0.0, 1.0 - (ranked[0][1] / 100.0))
+                if isinstance(drives, dict):
+                    self._record_drive_reserves(state, {
+                        name: budget for name, budget in drives.items() if name != "uptime_value"
+                    })
         except (RuntimeError, AttributeError, TypeError) as e:
             _record_heartbeat_degradation(
                 e,
-                action="used default curiosity drive after drive gather failure",
+                action="continued without a measured drive reserve",
                 severity="warning",
             )
             # logger.debug("Drive gather failed: %s", e)
-            state.setdefault("dominant_drive", "curiosity")
-            state.setdefault("drive_urgency", 0.3)
 
         # Embodiment
         try:
@@ -890,21 +884,21 @@ class CognitiveHeartbeat:
         # something to say and the competition decides.
 
         # --- Drive candidate ---
-        dominant_drive = state.get("dominant_drive", "curiosity")
-        drive_urgency = state.get("drive_urgency", 0.3)
-        if drive_urgency > _BID_FLOOR:
-            self._last_alert_times[dominant_drive] = time.time()
-            self._last_alert_urgency[dominant_drive] = drive_urgency
+        reserve = state.get("drive_reserve")
+        if isinstance(reserve, DriveReserve) and reserve.unmet > _BID_FLOOR:
+            self._last_alert_times[reserve.name] = time.time()
+            self._last_alert_urgency[reserve.name] = reserve.unmet
             await self.workspace.submit(
                 CognitiveCandidate(
-                    content=drive_reading(dominant_drive, drive_urgency),
-                    source=f"drive_{dominant_drive}",
+                    content=drive_reading(reserve.name, reserve.unmet),
+                    source=f"drive_{reserve.name}",
                     # The motivation budget is one bidder whichever drive is
                     # currently lowest; fatigue applies to it, not to the name
                     # of this turn's dominant drive.
                     bidder_id="drives",
-                    priority=drive_urgency,
+                    priority=reserve.unmet,
                     affect_weight=affect_weight,
+                    drive_reserve=reserve,
                 )
             )
 
@@ -1092,10 +1086,12 @@ class CognitiveHeartbeat:
 
             emitter = get_emitter()
             mods = self.homeostasis.get_modifiers()
+            reserve = winner.drive_reserve
+            reading = reserve.attention_report() if reserve is not None else winner.content
             emitter.emit(
                 title=f"[HB-{tick}] {winner.source}",
                 content=(
-                    f"{winner.content} | "
+                    f"{reading} | "
                     f"vitality={mods.overall_vitality:.2f} | "
                     f"coherence={self.attention.get_topic_coherence():.2f}"
                 ),
@@ -1310,29 +1306,25 @@ class CognitiveHeartbeat:
             repo = optional_service("state_repository", default=None)
             current = getattr(repo, "_current", None) if repo is not None else None
             budgets = getattr(getattr(current, "motivation", None), "budgets", None)
-            if not isinstance(budgets, dict):
-                return False
-            drives = {}
-            for name, budget in budgets.items():
-                if not isinstance(budget, dict):
-                    continue
-                capacity = float(budget.get("capacity", 100.0) or 100.0)
-                level = max(0.0, min(capacity, float(budget.get("level", 0.0) or 0.0)))
-                drives[str(name)] = {
-                    "level": level,
-                    "capacity": capacity,
-                    "percent": (level / capacity) * 100.0 if capacity > 0 else 0.0,
-                }
-            if not drives:
-                return False
-            name, lowest = min(drives.items(), key=lambda item: item[1]["percent"])
-            state["drives"] = drives
-            state["dominant_drive"] = name
-            state["drive_urgency"] = max(0.0, 1.0 - lowest["percent"] / 100.0)
-            return True
+            return isinstance(budgets, dict) and CognitiveHeartbeat._record_drive_reserves(state, budgets)
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
             logger.debug("drives did not reach the pulse (%s: %s)", type(exc).__name__, exc)
             return False
+
+    @staticmethod
+    def _record_drive_reserves(state: dict, budgets: dict) -> bool:
+        observed = [
+            reserve for name, budget in budgets.items()
+            if (reserve := DriveReserve.from_budget(str(name), budget)) is not None
+        ]
+        if not observed:
+            return False
+        lowest = min(observed, key=lambda reserve: reserve.filled)
+        state["drives"] = {reserve.name: reserve.reading() for reserve in observed}
+        state["drive_reserve"] = lowest
+        state["dominant_drive"] = lowest.name
+        state["drive_urgency"] = lowest.unmet
+        return True
 
     def _compute_significance(
         self,

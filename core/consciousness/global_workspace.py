@@ -1620,9 +1620,14 @@ class GlobalWorkspace:
             from core.thought_stream import get_emitter
             emitter = get_emitter()
             if emitter:
+                reserve = winner.drive_reserve
+                content = (
+                    reserve.attention_report() if reserve is not None
+                    else f"Winner: {winner.source} | Content: {winner.content[:100]}"
+                )
                 emitter.emit(
                     title="Neural Competition",
-                    content=f"Winner: {winner.source} | Content: {winner.content[:100]}",
+                    content=content,
                     level="info",
                     metadata={
                         "tick": self._tick,

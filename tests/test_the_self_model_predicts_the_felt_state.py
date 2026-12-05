@@ -87,6 +87,23 @@ def test_the_drive_reading_says_when_there_is_no_state(monkeypatch):
     assert reading == {}
 
 
+def test_only_measured_capacity_can_create_a_drive_reading():
+    from core.consciousness.heartbeat import CognitiveHeartbeat
+
+    reading = {}
+    assert CognitiveHeartbeat._record_drive_reserves(reading, {
+        "_boredom": {"level": 0.0, "threshold": 300},
+        "curiosity": {"level": float("nan"), "capacity": 100},
+        "integrity": {"level": 0, "capacity": 0},
+        "growth": {"level": 5, "capacity": 10},
+        "social": {"level": 30, "capacity": 100},
+    })
+    assert set(reading["drives"]) == {"growth", "social"}
+    assert reading["dominant_drive"] == "social"
+    assert reading["drive_urgency"] == 0.7
+    assert reading["drive_reserve"].attention_report().endswith("The budget held 30 of 100.")
+
+
 def test_the_fallback_reports_whether_it_found_anything():
     """A fallback that cannot say it failed is a fallback that cannot be used."""
     from core.consciousness.heartbeat import CognitiveHeartbeat

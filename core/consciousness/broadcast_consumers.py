@@ -292,7 +292,7 @@ def register_broadcast_consumers(workspace: Any, *, substrate: Any = None) -> li
                                action="affect did not take the broadcast")
 
     async def to_deliberation(event: Any) -> None:
-        """Whatever wins the workspace is a need being attended to.
+        """Make what the workspace attended to available to the motivation phase.
 
         The motivation phase already treats attention as satisfying: active
         conversation slows the social drive's decay and then replenishes it.
@@ -314,7 +314,8 @@ def register_broadcast_consumers(workspace: Any, *, substrate: Any = None) -> li
         that.
         """
         winner = _winner(event)
-        if winner is None:
+        if winner is None or getattr(winner, "drive_reserve", None) is not None:
+            # Broadcasting a measurement of a shortfall does not satisfy it.
             return
         try:
             source = str(getattr(winner, "source", ""))
