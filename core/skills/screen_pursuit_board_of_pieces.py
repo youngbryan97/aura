@@ -233,6 +233,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     from core.perception.what_the_pixels_show import _the_pixels_of
     from core.runtime.errors import record_degradation
     from core.runtime.process_identity import capture_identity
+    from core.runtime.watched_goal import time_for
 
     from . import retained_board_session as checkpoints
     from .screen_pursuit import _tell
@@ -516,7 +517,9 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
                                          they_answered=keep.get("pieces_they_answered") or kept.get("they_answered"),
                                          prepared=kept.get("prepared"), held=keep.get("pieces_held") or kept.get("held"),
                                          endings=kept.get("endings"), read_end=read_end, session=playing.session,
-                                         still_hers=still_hers, screen_back=screen_back, goes=goes)
+                                         still_hers=still_hers, screen_back=screen_back, goes=goes,
+                                         # A game is paced as one pursuit of hers runs, not by the end it may run to.
+                                         paced_s=time_for())
         if came.get("ended") == "resume unavailable":
             return came
         if retained is not None:

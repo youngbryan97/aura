@@ -97,3 +97,71 @@ async def test_no_game_is_begun_once_the_budget_has_run_out(monkeypatch) -> None
     window = _a_board(monkeypatch, [])
     now = time.monotonic()
     assert await boards.played_a_board_of_pieces(window.owner, now - 1.0, {}, finishes_at=now + 600.0) is None
+
+
+class _Expecting:
+    """A rehearsal that expects a game of ``moves`` moves of hers, and none left once she has made them."""
+
+    def __init__(self, moves: int) -> None:
+        self.moves = moves
+
+    def moves_left(self, made: int) -> int:
+        return max(1, self.moves - made)
+
+
+def _a_game() -> playing._Game:
+    from core.agency.how_the_pieces_move import HowThePiecesMove
+    from core.agency.pieces_by_their_kind import FIRST, Position
+    from tests.fixtures.a_game_of_pieces_to_learn import NOBODYS_GAME
+
+    learned = HowThePiecesMove.from_the_start(8, 8, dict(NOBODYS_GAME.start))
+    return playing._Game(learned=learned, believed=Position(cells=dict(NOBODYS_GAME.start), turn=FIRST))
+
+
+@pytest.mark.asyncio
+async def test_a_paced_game_shares_one_pursuits_time_not_the_end_it_may_run_to() -> None:
+    """A game may run on to an end weeks away; its turns are not shared out of that."""
+    game = _a_game()
+    far = time.monotonic() + time_until_met()
+    share, on_her_clock = await playing._time_for_a_move(None, _Expecting(60), 0, 4.0, game, ends_at=far,
+                                                         paced_s=3600.0)
+    assert on_her_clock and share == pytest.approx(60.0, rel=0.01)
+
+
+@pytest.mark.asyncio
+async def test_a_paced_game_keeps_its_pace_when_it_runs_longer_than_she_expected() -> None:
+    """LIVE 5 December 2026 her share fell from 47 s to 0.3 s as the hour ran out, and she played her last forty
+    moves on 0.3 s each. Paced, the share at her 59th move is the share at her first, less what a move costs."""
+    game = _a_game()
+    far = time.monotonic() + time_until_met()
+    rehearsing = _Expecting(60)
+    first, _ = await playing._time_for_a_move(None, rehearsing, 0, 4.0, game, ends_at=far, paced_s=3600.0)
+    game.answers_s[:] = [1.0, 1.0]
+    game.handling_s[:] = [9.0, 9.0]
+    late, _ = await playing._time_for_a_move(None, rehearsing, 59, 4.0, game, ends_at=far, paced_s=3600.0)
+    assert late == pytest.approx((3600.0 - 60 * 10.0) / 60, rel=0.01)
+    assert late > 0.8 * first
+
+
+@pytest.mark.asyncio
+async def test_an_end_that_is_near_still_shortens_a_paced_turn() -> None:
+    game = _a_game()
+    near = time.monotonic() + 30.0
+    share, _ = await playing._time_for_a_move(None, _Expecting(60), 0, 4.0, game, ends_at=near, paced_s=3600.0)
+    assert share < 1.0
+
+
+@pytest.mark.asyncio
+async def test_every_game_begun_is_paced_as_one_pursuit_runs(monkeypatch) -> None:
+    window = _a_board(monkeypatch, [])
+    real = playing.play_pieces_by_kind
+    given: list = []
+
+    async def play(*args, seconds: float, **kwargs):
+        given.append(kwargs.get("paced_s"))
+        return await real(*args, seconds=min(seconds, 0.5), **kwargs)
+
+    monkeypatch.setattr(playing, "play_pieces_by_kind", play)
+    now = time.monotonic()
+    await boards.played_a_board_of_pieces(window.owner, now + 2.0, {}, finishes_at=now + 600.0)
+    assert given == [pytest.approx(watched_goal.time_for())]
