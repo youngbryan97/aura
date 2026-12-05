@@ -79,6 +79,29 @@ def _served(response) -> dict:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("verified", [True, False])
+async def test_a_competing_record_cannot_replace_a_verified_state_projection(monkeypatch, verified):
+    original = "Developmental reservoir: 500 state updates."
+    replacement = "This run has been up for 12 minutes."
+
+    async def correction(_message, _reply):
+        return replacement, True
+
+    patch_chat_lane(monkeypatch, "_recorded_answer_corrections", correction)
+    status = "measured_longitudinal_self_report"
+    payload = _payload(original, proven=True)
+    payload["status"] = status
+    payload["live_turn_contract"].update(
+        response_path=status,
+        response_authority_kind="longitudinal_self_report_serialization",
+        response_authority_reason="observed_self_forecasts_and_history",
+        response_authority_proven=verified,
+    )
+    served = await _apply_recorded_answer("What developmental history do you retain across restarts?", _Response(payload))
+    assert _served(served)["response"] == (original if verified else replacement)
+
+
+@pytest.mark.asyncio
 async def test_a_record_replaces_a_proven_reply_and_is_retyped() -> None:
     original = "I've been running in the background."
     response = await _apply_recorded_answer(

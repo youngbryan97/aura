@@ -373,6 +373,7 @@ async def _apply_recorded_answer(user_message: object, response: Any) -> Any:
     """
     from .chat import (
         _append_past_action_record,
+        _verified_state_projection_authority,
     )
 
 
@@ -416,6 +417,21 @@ async def _apply_recorded_answer(user_message: object, response: Any) -> Any:
             isinstance(contract, dict)
             and contract.get("qualified_recurrent_path_proven") is True
             and contract.get("answer_delivery_proven") is True
+        ):
+            return response
+
+        # A native record read already answered this question. Other record
+        # readers can replace model prose, but cannot take over a sealed
+        # projection simply because their subject also resembles the question.
+        status = data.get("status")
+        authority = _verified_state_projection_authority(status)
+        if (
+            authority is not None
+            and isinstance(contract, dict)
+            and contract.get("response_path") == status
+            and contract.get("response_authority_proven") is True
+            and contract.get("answer_delivery_proven") is True
+            and (contract.get("response_authority_kind"), contract.get("response_authority_reason")) == authority
         ):
             return response
 

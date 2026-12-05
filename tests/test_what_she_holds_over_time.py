@@ -61,7 +61,17 @@ def test_an_answer_about_her_is_kept_and_read_against_her_earlier_ones(tmp_path,
     assert holding.across_people == (1, 2) and holding.to_one_person == (1, 1)
     said = held.said_of_how_she_has_held("Are you conscious?", path=path)
     assert said[0].startswith("I have answered what bears on this 3 time(s)") and "(21 day(s)), to 2 person(s)" in said[0]
-    assert "2 of 3 pairs of those answers contradict" in said[1] and "not by the model that writes my replies" in said[1]
+    assert "An independent entailment model flagged 2 of 3 compared pairs of those answers as contradictory." in said[1]
+
+
+def test_a_comparison_counts_only_when_both_answers_bear_on_the_requested_subject(tmp_path, reader):
+    path = tmp_path / "held.jsonl"
+    start = time.time() - DAY
+    assert _note(path, "Do you experience nostalgia?", "Perhaps I do.", "bryan", start)
+    assert _note(path, "Are you conscious and do you experience nostalgia?", "I do not know.", "bryan", start + 1)
+    assert _note(path, "Are you conscious?", "I do not know.", "bryan", start + 2)
+    holding = held.how_she_has_held("Are you conscious?", path=path)
+    assert (holding.answers, holding.pairs, holding.contradicted, holding.last_contradiction_at) == (2, 1, 0, 0)
 
 
 def test_nothing_is_kept_without_the_reader_that_reads_it(tmp_path, reader, monkeypatch):
