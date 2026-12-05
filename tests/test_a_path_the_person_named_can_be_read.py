@@ -169,3 +169,25 @@ def test_a_read_honours_the_range_it_was_asked_for(tmp_path: Path) -> None:
     past_the_end = read(start_line=30, end_line=40)
     assert past_the_end["ok"] and past_the_end["content"] == ""
     assert "no lines in that range" in past_the_end["note"]
+
+
+def test_file_range_counts_large_lines_after_the_output_limit(tmp_path, monkeypatch):
+    import asyncio
+
+    from core.skills import file_operation as mod
+
+    monkeypatch.setattr(mod, "_READ_CHUNK_CHARS", 17)
+    monkeypatch.setattr(mod, "_MAX_READ_CHARS", 30)
+    (tmp_path / "large.txt").write_bytes(("skip\r\n" + "α" * 150 + "\r\nlast").encode())
+    skill = mod.FileOperationSkill()
+    skill.root_dir = str(tmp_path.resolve())
+
+    def read(**bounds):
+        return asyncio.run(skill.execute({"action": "read", "path": "large.txt", **bounds},
+                                         context={"origin": "unit_test"}))
+
+    middle = read(start_line=2, end_line=2)
+    assert middle["lines"] == {"from": 2, "to": 2, "of": 3}
+    assert middle["truncated"] and middle["content"] == "0002: " + "α" * 24
+    assert not read(start_line=3)["truncated"] and read(start_line=3)["content"] == "0003: last"
+    assert read()["truncated"] and read()["content"] == "0001: skip\n0002: " + "α" * 13

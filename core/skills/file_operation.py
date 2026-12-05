@@ -29,6 +29,49 @@ _RANGE_ACTIONS = frozenset({"read", "patch"})
 _PATCH = frozenset({"patch"})
 
 
+_MAX_READ_CHARS = 60_000
+_READ_CHUNK_CHARS = 64 * 1024
+
+
+def _read_indexed_text(path: str, first: int | None, last: int | None) -> tuple[str, bool, dict[str, int] | None]:
+    """Stream text and preserve exact line positions without allocating the entire file."""
+    lower = max(1, first) if first is not None else 1
+    report_range = first is not None or last is not None
+    fragments: list[str] = []
+    remaining = _MAX_READ_CHARS
+    number, continued, truncated, final_line = 1, False, False, False
+    with open(path, "r", encoding="utf-8", errors="ignore") as stream:
+        while chunk := stream.read(_READ_CHUNK_CHARS):
+            final_line = not chunk.endswith("\n")
+            if truncated or (last is not None and number > last):
+                number += chunk.count("\n")
+                continue
+            start = 0
+            while start < len(chunk):
+                newline = chunk.find("\n", start)
+                ended = newline != -1
+                end = newline + 1 if ended else len(chunk)
+                if number >= lower and (last is None or number <= last):
+                    prefix = "" if continued else f"{number:04d}: "
+                    piece = prefix + chunk[start:end]
+                    take = min(len(piece), remaining)
+                    fragments.append(piece[:take])
+                    remaining -= take
+                    truncated = truncated or take < len(piece)
+                number += int(ended)
+                continued = not ended
+                start = end
+                if truncated:
+                    if not report_range:
+                        return "".join(fragments), True, None
+                    number += chunk.count("\n", start)
+                    break
+
+    total = number - 1 + int(final_line)
+    bounds = {"from": lower, "to": min(last, total) if last is not None else total, "of": total} if report_range else None
+    return "".join(fragments), truncated, bounds
+
+
 class FileOpInput(OperationInput):
     # An unenumerated required string makes the caller guess. These nine were
     # named only inside a description, so the generated tool schema carried
@@ -299,29 +342,12 @@ class FileOperationSkill(BaseSkill):
                 # for lines 7-14 to get past a truncated whole-file read got the
                 # same truncated whole file back, twice, and concluded the
                 # section was empty (LIVE 2026-09-21).
-                first = params.start_line
-                last = params.end_line
-
-                def _read():
-                    with open(full_path, "r", encoding='utf-8', errors='ignore') as f:
-                        lines = f.readlines()
-                    total = len(lines)
-                    lo = max(1, int(first)) if first is not None else 1
-                    hi = min(total, int(last)) if last is not None else total
-                    # Output semantic line-indexed text
-                    indexed_lines = [
-                        f"{i+1:04d}: {line}"
-                        for i, line in enumerate(lines)
-                        if lo <= i + 1 <= hi
-                    ]
-                    return "".join(indexed_lines), total, lo, hi
-
-                data, total, lo, hi = await asyncio.to_thread(_read)
-                result = {"ok": True, "content": data[:60000], "truncated": len(data) > 60000, "path": path}
-                if first is not None or last is not None:
-                    result["lines"] = {"from": lo, "to": hi, "of": total}
-                    if lo > hi:
-                        result["note"] = f"no lines in that range: the file has {total} line(s)"
+                data, truncated, bounds = await asyncio.to_thread(_read_indexed_text, full_path, params.start_line, params.end_line)
+                result = {"ok": True, "content": data, "truncated": truncated, "path": path}
+                if bounds is not None:
+                    result["lines"] = bounds
+                    if bounds["from"] > bounds["to"]:
+                        result["note"] = f"no lines in that range: the file has {bounds['of']} line(s)"
                 return result
                 
             elif action == "write":
