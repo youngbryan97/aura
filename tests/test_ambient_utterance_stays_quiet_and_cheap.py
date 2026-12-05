@@ -116,6 +116,40 @@ def test_it_does_not_ask_for_her_model_while_a_person_is_waiting_for_it(monkeypa
     assert cortex.leases == [] and cortex.prompt is None
 
 
+def _while_they_wait_on_work_they_asked_for(monkeypatch, *, at_the_gate: bool = False):
+    from core.runtime import work_somebody_asked_for
+
+    monkeypatch.setattr("core.brain.llm_health_router.a_person_is_waiting_for_her_model", lambda: True)
+    monkeypatch.setattr("core.brain.llm_health_router_gate_owners.a_person_is_at_the_gate", lambda: at_the_gate)
+    monkeypatch.setattr(work_somebody_asked_for, "_UNDER_WAY", {"a game they asked for"})
+
+
+def _of_their_work(to_someone_here: bool = True):
+    return her_turn_on("WHAT IS GOING ON IN WHAT YOU ARE DOING", "They played a move you had not foreseen.",
+                       origin="as_it_goes", least_s=25.0, to_someone_here=to_someone_here)
+
+
+def test_said_to_them_of_work_they_asked_for_it_has_her_model_while_the_work_keeps_their_turn_open(monkeypatch):
+    """LIVE 4 December 2026, 23:44 to 00:15 local: a game asked for in her chat, seven times something to say of a turn,
+    and seven times "her model is someone's now" while the game, and not her model, was what they waited on."""
+    cortex = _Cortex(reply="I didn't see that coming.")
+    _her_cortex_is(monkeypatch, cortex)
+    _while_they_wait_on_work_they_asked_for(monkeypatch)
+    assert asyncio.run(_of_their_work()) == "I didn't see that coming."
+    # Part of their turn, so it is not background work that a live turn of theirs keeps from the gate.
+    assert len(cortex.leases) == 1 and cortex.leases[0]["stands_aside"] is False
+
+
+def test_it_gives_way_to_their_turn_queued_at_the_gate_and_her_own_work_waits_as_before(monkeypatch):
+    cortex = _Cortex()
+    _her_cortex_is(monkeypatch, cortex)
+    _while_they_wait_on_work_they_asked_for(monkeypatch, at_the_gate=True)
+    assert asyncio.run(_of_their_work()) == ""
+    _while_they_wait_on_work_they_asked_for(monkeypatch)
+    assert asyncio.run(_of_their_work(to_someone_here=False)) == ""
+    assert cortex.leases == [] and cortex.prompt is None
+
+
 def test_no_lease_means_no_generation_and_no_remark(monkeypatch):
     cortex = _Cortex()
     _her_cortex_is(monkeypatch, cortex, lease=None)

@@ -93,15 +93,17 @@ def her_conversation_now_with(heading: str, reading: str, *,
     return messages
 
 
-async def her_turn_on(heading: str, reading: str, *, origin: str, least_s: float, runtime_evidence: bool = False) -> str:
+async def her_turn_on(heading: str, reading: str, *, origin: str, least_s: float, runtime_evidence: bool = False,
+                      to_someone_here: bool = False) -> str:
     """Her next turn in her conversation, with ``reading`` under ``heading`` beside it; "" when nothing formed.
 
     ``origin`` names the generation in her log and to the lane. ``least_s`` is the least time it may take; a longer
-    prompt gets what it needs on this machine.
+    prompt gets what it needs on this machine. ``to_someone_here``: what she says goes to the person in front of her
+    (``_on_her_lane``).
     """
     messages = her_conversation_now_with(heading, reading, runtime_evidence=runtime_evidence)
     try:
-        text = await on_her_cortex(messages, origin=origin, least_s=least_s)
+        text = await on_her_cortex(messages, origin=origin, least_s=least_s, to_someone_here=to_someone_here)
     except (ImportError, AttributeError, RuntimeError, TypeError, ValueError, OSError, TimeoutError) as exc:
         record_degradation(
             origin, exc, severity="debug",
@@ -154,7 +156,8 @@ def _she_ended_it(client: Any, origin: str) -> bool:
 
 
 @an_ask_of_her_model
-async def on_her_cortex(messages: list[dict[str, Any]], *, origin: str, least_s: float) -> str:
+async def on_her_cortex(messages: list[dict[str, Any]], *, origin: str, least_s: float,
+                        to_someone_here: bool = False) -> str:
     """Her cortex's next turn on these messages, admitted as her goal pass is; "" when her model is not free for it.
 
     Asked of her router as background work, a remark never reached her cortex: the router sends background work to its
@@ -179,7 +182,7 @@ async def on_her_cortex(messages: list[dict[str, Any]], *, origin: str, least_s:
         return await asyncio.wait_for(said(client, seconds), timeout=seconds)
 
     return str(await _on_her_lane(messages, origin=origin, least_s=least_s, generations=1,
-                                  needs="generate_text_async", work=generate) or "")
+                                  needs="generate_text_async", work=generate, to_someone_here=to_someone_here) or "")
 
 
 #: Her turn at the desk while she keeps a person company: what she says may come with something she does on their
@@ -256,7 +259,14 @@ async def _on_her_lane(messages: list[dict[str, Any]], *, origin: str, least_s: 
     from core.runtime.structured_input import A_CLOSED_QUESTIONS_FLOOR
     from core.runtime.work_somebody_asked_for import under_way as work_is_under_way
 
-    if a_person_is_waiting_for_her_model():
+    from core.brain.llm_health_router_gate_owners import a_person_is_at_the_gate
+
+    # Said to the person here of the work they asked for, it is part of their turn, which that work keeps open until
+    # it ends: it waits at the gate as their turn's own generations do, and gives way only to their turn queued there.
+    # LIVE 4 December 2026, 23:44 to 00:15 local, a game asked for in her chat: seven times she had something to say of
+    # a turn, and seven times "her model is someone's now", her model idle while the game was played.
+    part_of_their_turn = to_someone_here and work_is_under_way()
+    if a_person_is_at_the_gate() if part_of_their_turn else a_person_is_waiting_for_her_model():
         logger.info("%s: her model is someone's now", origin)
         return None
     client = getattr(resolve_inference_gate(default=None), "_mlx_client", None)
@@ -283,7 +293,7 @@ async def _on_her_lane(messages: list[dict[str, Any]], *, origin: str, least_s: 
     with waits:
         lease = await acquire_external_generation_gate_lease(
             owner=f"{origin}:her_own_turn", timeout_s=seconds, wait_s=max(seconds, _BACKGROUND_GENERATION_GATE_WAIT_S),
-            stands_aside=True)
+            stands_aside=not part_of_their_turn)
     if lease is None:
         logger.info("%s: her model is held for something else", origin)
         return None

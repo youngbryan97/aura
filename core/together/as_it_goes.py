@@ -257,7 +257,7 @@ def the_reading(turn: ATurnOfIt, felt: Felt | None = None) -> str:
 async def _her_turn(heading: str, reading: str) -> str:
     from core.brain.her_unprompted_turn import her_turn_on
 
-    return await her_turn_on(heading, reading, origin=ORIGIN, least_s=COMPOSE_LEAST_S)
+    return await her_turn_on(heading, reading, origin=ORIGIN, least_s=COMPOSE_LEAST_S, to_someone_here=True)
 
 
 async def _to_the_person(text: str) -> bool:

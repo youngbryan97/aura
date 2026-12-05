@@ -337,6 +337,13 @@ def a_person_is_waiting_for_her_model() -> bool:
         return _PEOPLE_WAITING > 0 or bool(_LIVE_TURNS)
 
 
+def a_person_is_at_the_gate() -> bool:
+    """Whether a person's turn is queued at the generation gate itself, and not only open while work they asked for
+    runs."""
+    with _PEOPLE_WAITING_LOCK:
+        return _PEOPLE_WAITING > 0
+
+
 def _generation_gate_busy_result(owner: str) -> dict[str, Any]:
     from .llm_health_router import _GATE_SATURATION_RESULT
 
