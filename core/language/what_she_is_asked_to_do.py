@@ -105,10 +105,20 @@ _HANGING = ("advcl", "ccomp", "relcl", "acl", "csubj", "parataxis")
 
 def _clause_text(verb: Any) -> str:
     """The act asked, in its own words: the verb's subtree without clauses conjoined to it (read on their own) and
-    without the clauses that hang off it."""
+    without the clauses that hang off it. A bare verb with a subject of its own after the one asked ("let me look at a
+    position", "help me find the file", "make it play faster") is no clause hanging off the act: it is what the act is
+    for, and is kept. LIVE 5 December 2026 "Let me look at a position" was read as asking "Let"."""
     skip = {t.i for c in verb.children
-            if (c.dep_ == "conj" and c.pos_ in ("VERB", "AUX")) or c.dep_ in _HANGING for t in c.subtree}
+            if ((c.dep_ == "conj" and c.pos_ in ("VERB", "AUX")) or c.dep_ in _HANGING) and not _what_it_lets_be_done(c)
+            for t in c.subtree}
     return " ".join(t.text for t in verb.subtree if t.i not in skip).strip()
+
+
+def _what_it_lets_be_done(clause: Any) -> bool:
+    """Whether a clause under the verb asked is a bare verb with its own subject, joined by nothing: the act it lets,
+    helps or makes be done ("me look", "it play"), not one said of it ("that you won", "when you played")."""
+    return (clause.dep_ == "ccomp" and clause.tag_ == "VB" and _subject(clause) is not None
+            and not any(c.dep_ in ("mark", "aux", "auxpass") and c.tag_ != "TO" for c in clause.children))
 
 
 def the_parts_that_ask_her(text: str) -> list[str] | None:

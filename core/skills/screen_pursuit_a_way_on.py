@@ -196,10 +196,21 @@ async def _its_own_pixels_read(target_app: str) -> dict[str, Any] | None:
         # Fractions of the picture, top-left, as every reading gives them.
         layout.append({"text": region.get("text", ""), "center_x": x / wide if x > 1.5 else x,
                        "center_y": y / tall if y > 1.5 else y})
+    # The boxes drawn around the words, as the pursuit's own reading gives them: what tells one card from the heading of
+    # the panel under it. LIVE 5 December 2026 this reading had none, "Recent Files" under the "Play Chess" card was
+    # read as part of the card, and the card was no longer weighed as a thing to press. She pressed "Train".
+    await asyncio.to_thread(_boxed, pixels, layout)
     await asyncio.to_thread(_name_native_buttons, window, layout)
     return {
         "ok": True, "layout": layout, "bounds": list(window.bounds), "window_number": window.number,
     } if layout else None
+
+
+def _boxed(pixels: Any, layout: list[dict[str, Any]]) -> None:
+    """Each run of words given the smallest box drawn around it (core/perception/what_the_pixels_show.py)."""
+    from core.perception.what_the_pixels_show import _boxed_in, panels_in
+
+    _boxed_in(layout, panels_in(np.ascontiguousarray(pixels[:, :, :3])))
 
 
 def _native_button_at(window: Any, x: float, y: float) -> Any:
@@ -480,6 +491,37 @@ def _as_near_as_meant(meant: str, meaning: Any) -> dict[str, float]:
 _register_what_reads_a_way_on()
 
 
+#: How the words of a control are read against what was asked: as what the request asks to do. The nearness of the
+#: words alone, which this replaces, finds what is about the same thing. LIVE 5 December 2026 "Puzzles: Train your
+#: chess skills" was as near "play a game of chess against Stockfish" as "Play Chess: Play against an engine or a
+#: friend" (0.75 and 0.75), and she pressed "Train".
+#: Chosen among three ways of putting it on 38 requests at the screens of eleven applications, none of them En
+#: Croissant, and held on 40 more at twelve others written after it was chosen. Read as here, against the act still to
+#: do, it put the right control first for 29 and 23 of them, against 23 and 20 by nearness (52 of 78 against 43; 40
+#: against 35 where the first also stood out). Both were wrong for 14 of the 78, most of them a control named by a
+#: convention its words do not state ("Spam" for junk, "Trash" for what was deleted, "Drafts" for an email begun,
+#: "Sent" for one sent). Weighing nearness in with it did no better (55 of 78 against 54, read against the whole
+#: request).
+ASKS_TO = "This asks to {}."
+
+
+def what_each_says_it_does(asked: str, controls: list[list[dict[str, Any]]]) -> list[float] | None:
+    """For each control, how far ``asked`` asks for what its words say, -1 to +1, by the run of its words that says it
+    most nearly (a card's heading, its line, its button); None where the reading cannot be had."""
+    from core.epistemics.what_her_record_refutes import how_far_each_follows
+
+    runs = [(at, str(region["text"])) for at, control in enumerate(controls) for region in control]
+    phrased = list(dict.fromkeys(ASKS_TO.format(text[:1].lower() + text[1:]) for _at, text in runs))
+    bears = how_far_each_follows(asked, phrased) if phrased else None
+    if bears is None or len(bears) != len(phrased):
+        return None
+    reading = dict(zip(phrased, bears, strict=True))
+    best = [-1.0] * len(controls)
+    for at, text in runs:
+        best[at] = max(best[at], float(reading[ASKS_TO.format(text[:1].lower() + text[1:])]))
+    return best
+
+
 async def _which_leads_on(target_app: str, act: str, texts: list[str], meant: str,
                           meaning: Mapping[str, Any] | None = None) -> Any:
     """Which control leads on to ``act``, as her whole mind reads it: what the words mean, and her memory of where each
@@ -509,8 +551,8 @@ def ways_on_came_to(keep: dict[str, Any], *, led_on: bool | None) -> None:
 async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], reading: dict[str, Any],
                             read_screen: Any, from_a_window: bool, *,
                             transitions: dict[str, tuple[str, ...]] | None = None) -> bool:
-    """The control on a reading whose words mean most nearly ``goal``, or her model's choice where none stands out,
-    pressed; whether the screen changed for it."""
+    """The control on a reading whose words say most nearly that they do what ``goal`` asks, pressed; whether the screen
+    changed for it. Where none stands out her whole mind is asked, and where it has nothing to go on nothing is pressed."""
     import asyncio
 
     from core.language.learned_matcher import embed_sentences
@@ -541,15 +583,18 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
     # and "open it" is done once she is in it. "Tell me each move" and "close it when you're done" come after.
     act = 0
     similarity = [float(v) for v in matrix[len(acts):] @ matrix[act]]
-    scores = similarity[:len(texts)]
+    near = similarity[:len(texts)]
     if eligible:
         meaning = dict(zip(remembered_words, similarity[len(texts):], strict=True))
         value, label = max((max(meaning[words] for words in (name, *after)), name)
                            for name, after in eligible.items())
-        if value >= max(scores) and value > float(np.median(scores)):
+        if value >= max(near) and value > float(np.median(near)):
             region = next(r for r in regions if r["text"] == label)
             logger.info("a way on in %r by its observed outcome: %r for %r", target_app, label, acts[act][:60])
             return await _pressed(region, regions, target_app, reading, keep, read_screen, from_a_window)
+    # What each control says it does, read against what was asked; how near its words are where that cannot be read.
+    said = await asyncio.to_thread(what_each_says_it_does, acts[act], controls)
+    scores = said if said is not None else near
     chosen = _stands_out(scores)
     # The controls the choice is made among, and so those the words speak for when her whole mind is asked.
     among_these = list(range(len(texts)))

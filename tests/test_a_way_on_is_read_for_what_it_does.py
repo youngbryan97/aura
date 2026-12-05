@@ -1,0 +1,104 @@
+"""She reads a control's words for whether they do what was asked, not only for how near they are to it.
+
+LIVE 5 December 2026 at En Croissant's start page, asked to play a game of chess against Stockfish, "Puzzles: Train
+your chess skills" was as near the request as "Play Chess: Play against an engine or a friend" (0.75 and 0.75), and she
+pressed "Train". The words of the two are about the same thing; only one says it does what was asked. The reader here
+is a stand-in that knows which runs of words a request asks for, so the test is of how the reading is used, not of the
+reading itself (that was measured on 78 requests at 23 applications' screens: core/skills/screen_pursuit_a_way_on.py).
+"""
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+import core.skills.screen_pursuit as pursuit
+import core.skills.screen_pursuit_a_way_on as way_on
+import core.skills.screen_pursuit_surface as surface
+from core.epistemics import what_her_record_refutes
+
+#: The start page as her reading gave it, 5 December 2026 (shares of the window), each run of words in its own box.
+CARDS = [(0.03, "Play Chess", "Play against an engine or a friend", "Play"),
+         (0.23, "Analysis Board", "Analyze a game or position", "Open"),
+         (0.43, "Puzzles", "Train your chess skills", "Train")]
+ASKED = "Could you play a game of chess against Stockfish in En Croissant?"
+
+
+def _start_page() -> list[dict]:
+    layout = []
+    for left, heading, line, button in CARDS:
+        card, box = [left, 0.08, left + 0.18, 0.28], [left + 0.01, 0.23, left + 0.17, 0.26]
+        layout += [{"text": heading, "center_x": left + 0.09, "center_y": 0.15, "within": card},
+                   {"text": line, "center_x": left + 0.09, "center_y": 0.17, "within": card},
+                   {"text": button, "center_x": left + 0.09, "center_y": 0.245, "within": box}]
+    return layout
+
+
+def _equally_near(texts):
+    """Every control as near the request as every other: nearness cannot tell them apart."""
+    return [[1.0, 0.0] for _ in texts]
+
+
+@pytest.fixture
+def screen(monkeypatch):
+    layout = _start_page()
+    pressed: list[str] = []
+
+    async def read_screen(app, over=None):
+        return {"layout": list(layout), "bounds": [0, 0, 1000, 800]}
+
+    async def click(x, y, **_kwargs):
+        pressed.append(next(r["text"] for r in layout if (r["center_x"], r["center_y"]) == (x, y)))
+        layout[:] = [{"text": "Start game", "center_x": 0.75, "center_y": 0.5}]
+        return True
+
+    async def no_window(_app):  # the real desktop is never read in a test
+        return None
+
+    monkeypatch.setattr(pursuit, "read_screen", read_screen)
+    monkeypatch.setattr(pursuit, "_tell", lambda line: None)
+    monkeypatch.setattr(surface, "click_normalized", click)
+    monkeypatch.setattr("core.language.learned_matcher.embed_sentences", _equally_near)
+    monkeypatch.setattr(way_on, "SHOWS_IN_S", 0.0)
+    monkeypatch.setattr(way_on, "_its_own_pixels_read", no_window)
+    return pressed
+
+
+def _a_reader(asks_for: set[str]):
+    read: list[tuple[str, list[str]]] = []
+
+    def how_far_each_follows(premise, hypotheses):
+        read.append((premise, list(hypotheses)))
+        return [0.9 if any(f"to {words}." == h.split("asks ", 1)[1] for words in asks_for) else -0.1
+                for h in hypotheses]
+
+    how_far_each_follows.read = read
+    return how_far_each_follows
+
+
+def test_the_card_that_says_it_does_what_was_asked_is_pressed(screen, monkeypatch) -> None:
+    reader = _a_reader({"play against an engine or a friend"})
+    monkeypatch.setattr(what_her_record_refutes, "how_far_each_follows", reader)
+    assert asyncio.run(way_on.took_a_way_on("en-croissant", ASKED, {}, nothing_answered=True))
+    assert len(screen) == 1 and screen[0] in CARDS[0][1:], "a run of the Play Chess card is what was pressed"
+    premise, hypotheses = reader.read[-1]
+    assert premise.startswith("Could you play a game of chess against Stockfish")
+    assert "This asks to train your chess skills." in hypotheses
+
+
+def test_where_the_words_cannot_be_read_for_what_they_do_nothing_stands_out_by_nearness_alone(screen) -> None:
+    """The reader is not loaded in a test (tests/conftest.py): nearness decides, and here it cannot tell the cards
+    apart, so nothing is pressed on it."""
+    assert not asyncio.run(way_on.took_a_way_on("en-croissant", ASKED, {}, nothing_answered=True))
+    assert screen == []
+
+
+def test_each_control_is_read_by_the_run_of_its_words_that_says_it_most_nearly(monkeypatch) -> None:
+    monkeypatch.setattr(what_her_record_refutes, "how_far_each_follows", _a_reader({"train your chess skills"}))
+    controls = [[{"text": "Puzzles"}, {"text": "Train your chess skills"}, {"text": "Train"}],
+                [{"text": "Play Chess"}, {"text": "Play"}]]
+    assert way_on.what_each_says_it_does("Practise some tactics", controls) == [0.9, -0.1]
+
+
+def test_without_the_reader_there_is_no_reading() -> None:
+    assert way_on.what_each_says_it_does("Practise some tactics", [[{"text": "Puzzles"}]]) is None

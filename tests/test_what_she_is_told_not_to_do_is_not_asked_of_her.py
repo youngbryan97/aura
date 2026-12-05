@@ -55,3 +55,22 @@ def test_only_what_is_asked_for_is_asked(said: str, asked: list[str]) -> None:
 @pytest.mark.parametrize("said", ["Don't open or delete the letter.", "Copy the letter, and don't delete it."])
 def test_the_parts_that_ask_her_have_no_denied_act_in_them(said: str) -> None:
     assert not any("delete" in part for part in the_parts_that_ask_her(said) or [])
+
+
+@pytest.mark.parametrize(("said", "part"), [
+    ("Let me look at a position", "Let me look at a position"),
+    ("Help me find the PDF I downloaded", "Help me find the PDF I downloaded"),
+    ("Make it play faster", "Make it play faster"),
+    ("Could you help me write a letter?", "Could you help me write a letter ?"),
+])
+def test_what_an_act_lets_be_done_is_part_of_it(said: str, part: str) -> None:
+    """LIVE 5 December 2026 "Let me look at a position" was read as asking "Let", and nothing on a screen meant that."""
+    assert the_parts_that_ask_her(said) == [part]
+
+
+@pytest.mark.parametrize(("said", "part"), [
+    ("Remember when you played 2048", "Remember"),
+    ("Tell me that you won", "Tell me"),
+])
+def test_what_is_said_of_an_act_is_still_not_part_of_it(said: str, part: str) -> None:
+    assert the_parts_that_ask_her(said) == [part]
