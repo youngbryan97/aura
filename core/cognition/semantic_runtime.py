@@ -158,7 +158,7 @@ def prepare_skill_trial(
         if isinstance(name, str) and name.isidentifier() and len(name) <= 48:
             features["parameter_type:" + name] = type(value).__name__
     predicted = []
-    for proposal_id in service.eligible_proposals(_OUTCOME, features):
+    for proposal_id in service.eligible_proposals(_OUTCOME, features, context_id=context_id):
         try:
             predicted.append(service.commit_prediction(
                 proposal_id, source_id=source_id, context_id=context_id,

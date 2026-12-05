@@ -470,3 +470,40 @@ def test_late_intake_cannot_make_an_old_observation_prospective(tmp_path):
 
     assert engine.predictions[late].status == "invalidated_observation_order"
     assert engine.compare_predictions(yes, no) == tentative
+
+
+def test_runtime_can_discover_and_test_expected_failures_as_well_as_successes(tmp_path, monkeypatch):
+    from core.cognition import semantic_runtime
+
+    engine = _engine(tmp_path)
+    monkeypatch.setattr(semantic_runtime, "_SERVICE", engine)
+    for index in range(32):
+        name = "clock" if index % 2 else "calculator"
+        engine.observe(SemanticCase(
+            f"skill:past-{index}", f"skill:{name}", "skill_terminal_adapter_return",
+            index % 2 == 1, {"skill": name},
+        ))
+    proposed = engine.propose_from_fit("skill_terminal_adapter_return")
+    assert {engine.proposals[key].expected_outcome for key in proposed} == {True, False}
+
+    trial = semantic_runtime.prepare_skill_trial("calculator", {}, {})
+    assert trial.prediction_ids
+    semantic_runtime.complete_skill_trial(trial, False)
+    after_restart = _engine(tmp_path)
+    assert {after_restart.predictions[key].expected_outcome for key in trial.prediction_ids} == {False}
+    assert {after_restart.predictions[key].status for key in trial.prediction_ids} == {"matched"}
+
+
+def test_forecasts_are_tested_in_scope_and_aliases_cannot_exhaust_the_capture_budget(tmp_path):
+    engine = _engine(tmp_path)
+    law = CandidateLaw((Predicate("mode", "==", 1),), "outcome")
+    yes = engine.theorize(law, channel="memory", reference="first")
+    no = engine.theorize(law, channel="model", reference="second", expected_outcome=False)
+    for index in range(20):
+        yes = engine.theorize(law, channel="corpus", reference=f"alias:{index}")
+    scoped = engine.theorize(law, channel="memory", reference="scope", context_id="room-a")
+
+    assert engine.eligible_proposals("outcome", {"mode": 1}, context_id="room-b", limit=2) == (yes, no)
+    with pytest.raises(ValueError, match="cover this context"):
+        engine.commit_prediction(scoped, source_id="new", context_id="room-b", features={"mode": 1})
+    assert engine.commit_prediction(scoped, source_id="new", context_id="room-a", features={"mode": 1})

@@ -19,6 +19,7 @@ from collections import (  # noqa: F401  (semantic_development_senses takes Coun
 )
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from itertools import zip_longest
 from pathlib import Path
 from typing import Any
 
@@ -433,14 +434,27 @@ class SemanticDevelopment(_ReadsSensesInContext):
 
     @_serialized
     def eligible_proposals(
-        self, outcome_name: str, features: Mapping[str, Any], *, limit: int = 16
+        self, outcome_name: str, features: Mapping[str, Any], *, context_id: str = "", limit: int = 16,
     ) -> tuple[str, ...]:
-        """Snapshot hypotheses that make a prospective claim here."""
+        """Snapshot distinct, applicable forecasts, with room for both outcomes."""
         if not 1 <= limit <= 64:
             raise ValueError("prospective hypothesis limit is out of range")
-        return tuple(identity for identity, proposal in reversed(tuple(self.proposals.items()))
-                     if proposal.law.outcome_name == outcome_name
-                     and proposal.kind == "theoretical" and proposal.law.holds(features))[:limit]
+        by_outcome: dict[bool, dict[frozenset[Predicate], str]] = {True: {}, False: {}}
+        for identity, proposal in reversed(tuple(self.proposals.items())):
+            if (proposal.law.outcome_name == outcome_name
+                    and proposal.kind == "theoretical"
+                    and (not proposal.context_id or proposal.context_id == context_id)
+                    and proposal.law.holds(features)):
+                alternatives = by_outcome[proposal.expected_outcome]
+                alternatives.setdefault(frozenset(proposal.law.predicates), identity)
+        # Alternation schedules witnesses. It supplies neither a likelihood nor
+        # a decision about which consequence is true.
+        found = []
+        for positive, negative in zip_longest(by_outcome[True].values(), by_outcome[False].values()):
+            found.extend(identity for identity in (positive, negative) if identity is not None)
+            if len(found) >= limit:
+                break
+        return tuple(found[:limit])
 
     @_serialized
     def propose(self, proposal: SemanticProposal) -> str:
@@ -485,12 +499,21 @@ class SemanticDevelopment(_ReadsSensesInContext):
         fit = [Observation(case.features, case.outcome, case.observed_at, case.source_id)
                for case in fit_cases]
         engine = OntologyDiscovery(outcome_name=outcome_name, min_support=self.min_support)
-        laws, _ = engine._beam_search(fit, candidate_predicates(fit))
+        predicates = candidate_predicates(fit)
+        positive, _ = engine._beam_search(fit, predicates)
+        negative, _ = engine._beam_search([replace(row, outcome=not row.outcome) for row in fit], predicates)
         exposure = tuple(sorted({case.source_id for case in fit_cases}))
         reference = "fit:" + _digest(exposure)
+        proposals: dict[tuple[bool, frozenset[Predicate]], CandidateLaw] = {}
+        for yes, no in zip_longest(positive, negative):
+            for outcome, law in ((True, yes), (False, no)):
+                if law is not None:
+                    proposals.setdefault((outcome, frozenset(law.predicates)), law)
+            if len(proposals) >= limit:
+                break
         return tuple(self.propose(SemanticProposal(
             law, "observation", reference, exposure_sources=exposure,
-            exposure_audited=True)) for law in laws[:limit])
+            expected_outcome=outcome, exposure_audited=True)) for (outcome, _), law in tuple(proposals.items())[:limit])
 
     @_serialized
     def theorize(
@@ -612,6 +635,8 @@ class SemanticDevelopment(_ReadsSensesInContext):
             path = min(paths, key=lambda item: (len(item["causal_path"]), item["causal_path"]))
         for dependency_id in path["causal_path"]:
             dependency = self.proposals[dependency_id]
+            if dependency.context_id and dependency.context_id != context_id:
+                raise ValueError("proposal does not cover this context")
             if source_id in dependency.exposure_sources:
                 raise ValueError("causal path was exposed to the test source")
             if dependency.kind != "strange":
@@ -803,6 +828,7 @@ class SemanticDevelopment(_ReadsSensesInContext):
         proposals = tuple(proposal.law for proposal in self.proposals.values()
                           if proposal.law.outcome_name == outcome_name
                           and proposal.kind == "theoretical"
+                          and not proposal.context_id
                           and proposal.exposure_audited
                           and proposal.expected_outcome
                           and not held_sources.intersection(proposal.exposure_sources))
@@ -828,7 +854,8 @@ class SemanticDevelopment(_ReadsSensesInContext):
             return {"status": "rejected", "receipt": receipt}
         law = result.discovered.law
         matching = tuple(proposal for proposal in self.proposals.values()
-                         if proposal.law == law and proposal.exposure_audited
+                         if proposal.law == law and not proposal.context_id and proposal.expected_outcome
+                         and proposal.exposure_audited
                          and not held_sources.intersection(proposal.exposure_sources))
         dependencies = tuple(dict.fromkeys(dep for proposal in matching
                                            for dep in proposal.dependencies))
