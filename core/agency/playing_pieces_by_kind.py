@@ -2368,8 +2368,10 @@ async def _made_as_offered(seat: Seat, look: Look, click: Click, picture: Any, g
         return
     if await _comes_to_show(seat, look, game, move):
         await _record_confirmed_move(game, move, act, session)
-        tell(f"I played {said_of_a_move(family, game.believed, move, game.learned, game.first_is_hers)}, "
-             f"{because}")
+        mine = said_of_a_move(family, game.believed, move, game.learned, game.first_is_hers)
+        tell(f"I played {mine}, {because}")
+        _expect_back(game, family, move, None)
+        _goes_on(game, family, move, None, mine, because)
         _the_untaken_were_refused(game)
 
 
@@ -2592,7 +2594,7 @@ def _goes_on(game: _Game, family: Family, move: Move, found: Any, mine: str, bec
     """Her turn, as her systems hold it, to where it is felt and perhaps said (core/together/as_it_goes.py): what they
     did and whether she foresaw it, her chance before it and now, her move and her search's reason, and what she
     expects back."""
-    chance = _her_chance(game, float(getattr(found, "score", 0) or 0))
+    chance = _her_chance(game, float(found.score)) if found is not None else None
     if game.goes is not None:
         expects = ""
         if game.expected is not None:

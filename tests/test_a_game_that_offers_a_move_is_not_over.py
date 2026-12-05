@@ -81,6 +81,7 @@ def test_her_rules_leaving_her_no_move_never_end_a_game_that_offers_one(monkeypa
     monkeypatch.setattr(searching, "search", nothing_on_her_first_look)
     app = BoardApplication(NOBODYS_GAME, seed=5)
     said: list[str] = []
+    turns: list[dict] = []
 
     async def run() -> dict:
         seat = playing.a_board_of_two_sides_at_its_start(app.draw())
@@ -88,7 +89,7 @@ def test_her_rules_leaving_her_no_move_never_end_a_game_that_offers_one(monkeypa
         answering = asyncio.create_task(app.answers(stop))
         try:
             return await playing.play_pieces_by_kind(seat, app.look, app.click, seconds=4.0, say=said.append,
-                                                     thinks_s=0.1)
+                                                     thinks_s=0.1, goes=lambda **turn: turns.append(turn))
         finally:
             stop.set()
             await answering
@@ -99,6 +100,7 @@ def test_her_rules_leaving_her_no_move_never_end_a_game_that_offers_one(monkeypa
     assert came["moves"] >= 1, said
     assert any(line.endswith("the move the game offers me.") or "moves the game showed me." in line
                for line in said), said
+    assert any("the game" in turn.get("because", "") and turn["chance_now"] is None for turn in turns)
 
 
 def test_the_small_solver_compares_observed_moves_through_the_reply(monkeypatch) -> None:
