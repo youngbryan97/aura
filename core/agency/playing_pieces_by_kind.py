@@ -1182,8 +1182,10 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             if unread_since is None:
                 unread_since = looking_since
             unsettled_s = monotonic_time() - unread_since
+            # A move she sent and could not see shown is a game under way as much as one she saw made: the board that
+            # hid it is watched on, not given up.
             if (unsettled_s < max(NO_ANSWER_AFTER_S, 10 * game.longest_answer_s)
-                    and (game.made or game.theirs or await look() is not None)):
+                    and (game.made or game.theirs or game.untaken or await look() is not None)):
                 if unsettled_s >= SETTLES_WITHIN_S:
                     logger.debug("the board has not been readable for %.0f s; she watches on", unsettled_s)
                 await asyncio.sleep(0.3)
@@ -2942,7 +2944,9 @@ def _the_end(ended: str, game: _Game, tell: Callable[[str], None], *,
         tell("I won." if result == "won" else "I lost.")
         if result == "lost":
             _where_it_went_wrong(game)
-    elif ended == "no move":
+    elif ended in ("no move", "result unconfirmed"):
+        # Unconfirmed is not a draw. Under load, a board that stopped taking her moves ended a test game as "It's a
+        # draw (result unconfirmed)" after two moves, and the game went into her record as half a point.
         result = "result unconfirmed"
         tell("I couldn't get another move to register or verify a result.")
     else:

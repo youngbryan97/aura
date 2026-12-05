@@ -128,3 +128,18 @@ def test_a_mate_her_rules_read_and_the_game_offers_nothing_against_is_how_the_ga
     said.clear()
     came = _the_end("no move", game, said.append, observed=("", ""))
     assert came["ended"] == "result unconfirmed"
+
+
+def test_a_board_that_stopped_taking_moves_is_no_draw_where_nothing_reads_the_window() -> None:
+    """Moves the board was sent and never took end the game as unconfirmed, with or without a reader of the window. A
+    test game under load ended "It's a draw (result unconfirmed)" after two moves and counted as half a point."""
+    from core.agency.pieces_by_their_kind import Position
+    from core.agency.playing_pieces_by_kind import _Game, _the_end
+
+    learned = HowThePiecesMove.from_the_start(8, 8, dict(NOBODYS_GAME.start))
+    for observed in (None, ("", "")):
+        said: list[str] = []
+        game = _Game(learned=learned, believed=Position(cells=dict(NOBODYS_GAME.start), turn=FIRST))
+        came = _the_end("result unconfirmed", game, said.append, observed=observed)
+        assert came["ended"] == "result unconfirmed", observed
+        assert not any("draw" in line for line in said), said
