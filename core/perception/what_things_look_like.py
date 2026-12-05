@@ -36,7 +36,7 @@ from core.perception.names_for_observed_instances import InstanceQuery, query_fo
 from core.perception.whole_referents_from_source_material import scene_referents
 from core.verify import invariant
 
-__all__ = ["LookingAtThings", "Sighting", "sighting_from"]
+__all__ = ["LookingAtThings", "Sighting", "sighting_at", "sighting_from"]
 
 logger = logging.getLogger("Aura.WhatThingsLookLike")
 
@@ -132,6 +132,14 @@ async def _her_eyes(prompt: str, image_b64: str) -> str:
     from core.perception.her_eyes import look_with_her_eyes
 
     return await look_with_her_eyes(prompt, image_b64, max_tokens=90, timeout_s=LOOK_TIMEOUT_S)
+
+
+async def sighting_at(frame: np.ndarray, box: tuple[float, ...], *, scale: float = 1.0, at: float = 0.0,
+                      see: Callable[[str, str], Awaitable[str]] = _her_eyes) -> Sighting | None:
+    """Read the ordinary name of one box in the supplied captured frame."""
+    colour, image = await asyncio.to_thread(_marked, frame, box, scale)
+    answer = await asyncio.wait_for(see(_PROMPT.format(colour=colour), image), 2 * LOOK_TIMEOUT_S + 5)
+    return sighting_from(answer, at)
 
 
 def _naming_time(at: Any) -> float | None:
@@ -256,13 +264,11 @@ class LookingAtThings:
         for query in chosen:
             kind, box = query.kind, query.box
             try:
-                colour, image = await asyncio.to_thread(_marked, frame, box, scale)
-                answer = await asyncio.wait_for(self.see(_PROMPT.format(colour=colour), image), 2 * LOOK_TIMEOUT_S + 5)
+                sighting = await sighting_at(frame, box, scale=scale, at=at, see=self.see)
             except (RuntimeError, OSError, ValueError, TypeError, TimeoutError) as why:
                 logger.info("her eyes could not say what a thing is: %s", str(why)[:160])
                 self._rested_until = time.monotonic() + RESTED_S
                 return
-            sighting = sighting_from(answer, at)
             logger.info("what a thing looks like: kind %s seen as %r (%s)", kind, getattr(sighting, "what", None),
                         getattr(sighting, "odd", "") or "nothing odd")
             if sighting is not None:

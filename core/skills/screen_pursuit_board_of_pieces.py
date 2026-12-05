@@ -31,6 +31,7 @@ __all__ = ["played_a_board_of_pieces"]
 LOOKED_FOR_EVERY_S = 4.0
 #: How long a board that would not take a move is left before it is tried again.
 LEFT_UNTIL_S = 8.0
+VISUAL_NAMING_S = 12.0
 
 
 # The live module can be replaced while a board is retained. Keep its ownership with the process.
@@ -94,6 +95,36 @@ def _object_names_on_the_board(window: Any, seat: Any, picture: Any) -> dict:
     current = window_server.window_of(window.owner, on_screen_only=True)
     return found if current is not None and (current.pid, current.number, current.bounds) == (
         window.pid, window.number, window.bounds) else {}
+
+
+async def _object_names_from_appearance(seat: Any, picture: Any, known: set[str]) -> dict:
+    """Consult visual naming for different instances of kinds the window left unnamed."""
+    from core.perception.what_things_look_like import sighting_at
+
+    samples: dict[str, list[tuple[int, int]]] = {}
+    for square, (_, kind) in seat.start.items():
+        if kind not in known:
+            samples.setdefault(kind, []).append(square)
+    named = {}
+    lattice = seat.lattice
+    try:
+        async with asyncio.timeout(VISUAL_NAMING_S):
+            for squares in samples.values():
+                if len(squares) < 2:
+                    continue
+                for square in (squares[0], squares[-1]):
+                    row, column = seat.seen_square(square)
+                    x, y = lattice.centre(row, column)
+                    half_w, half_h = 0.43 * lattice.width, 0.43 * lattice.height
+                    box = (x - half_w, y - half_h, x + half_w, y + half_h)
+                    if not (0 <= box[0] < box[2] <= picture.shape[1] and 0 <= box[1] < box[3] <= picture.shape[0]):
+                        continue
+                    sighting = await sighting_at(picture, box)
+                    if sighting is not None:
+                        named[square] = sighting.what
+    except (AttributeError, ImportError, OSError, RuntimeError, TimeoutError, TypeError, ValueError) as exc:
+        logger.debug("visual object naming ended: %s", type(exc).__name__)
+    return named
 
 
 async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[str, Any],
@@ -340,6 +371,16 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     _ACTIVE_GAMES.add(app_key)
     moves_before_resume = retained.session.game.made if retained is not None else 0
     began = asyncio.create_task(read_beginning())
+    visual_names = None
+    if retained is None and not FOR_HER_PRACTICE.get():
+        from core.runtime.proof_policy import proof_run_active
+
+        if not proof_run_active():
+            async def read_visual_names() -> None:
+                named_kinds = set(named) | {seat.start[square][1] for square in seat.opening_labels}
+                seat.visual_opening_labels = await _object_names_from_appearance(seat, picture, named_kinds)
+
+            visual_names = asyncio.create_task(read_visual_names())
 
     async def read_end(by_rules: str = "", first_is_hers: bool = True) -> tuple[str, str]:
         return await what_the_window_says_of_the_end(target_app, before=await began, by_rules=by_rules,
@@ -366,6 +407,8 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         came["the_window_when_it_began"] = (await began)[:WORDS_KEPT]
     finally:
         began.cancel()
+        if visual_names is not None and not visual_names.done():
+            visual_names.cancel()
         playing.session.checkpoint = None
         try:
             going.ends()

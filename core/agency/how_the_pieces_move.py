@@ -1593,7 +1593,8 @@ class HowThePiecesMove:
             return "the piece that steps forward"
         return "the piece that steps one square"
 
-    def names_observed_at(self, cells: dict[Square, tuple[int, str]], labels: dict[Square, str]) -> None:
+    def names_observed_at(self, cells: dict[Square, tuple[int, str]], labels: dict[Square, str], *,
+                          preserve_existing: bool = False) -> None:
         """Bind object labels only where two visible instances agree and the label identifies one kind."""
         seen: dict[str, list[str]] = {}
         for square, label in labels.items():
@@ -1602,6 +1603,8 @@ class HowThePiecesMove:
                 seen.setdefault(cells[square][1], []).append(label)
         counts = {label: sum(label in names for names in seen.values()) for names in seen.values() for label in names}
         for kind, names in seen.items():
+            if preserve_existing and (kind in self.names or names[0] in self.names.values()):
+                continue
             if len(names) >= 2 and len(set(names)) == 1 and counts[names[0]] == 1:
                 self.names[kind] = names[0]
 

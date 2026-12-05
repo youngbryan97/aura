@@ -115,6 +115,7 @@ class Seat:
     settles: HowLongItSettles = field(default_factory=lambda: HowLongItSettles(STILL_S))
     last_still: str = ""
     opening_labels: dict[tuple[int, int], str] = field(default_factory=dict)
+    visual_opening_labels: dict[tuple[int, int], str] = field(default_factory=dict)
 
     def rules_square(self, row: int, column: int) -> tuple[int, int]:
         """Rows counted from her back row, columns from her left: her side is the rules' first side."""
@@ -1159,6 +1160,9 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
     budget_position = None
     search_deadline = 0.0
     while monotonic_time() - began < seconds:
+        if visual_labels := getattr(seat, "visual_opening_labels", {}):
+            game.learned.names_observed_at(seat.start, visual_labels, preserve_existing=True)
+            seat.visual_opening_labels = {}
         if still_hers is not None and not still_hers():
             if screen_back is not None and await screen_back():
                 # They have finished with the machine: the board is read again as it stands, whatever they did to it.

@@ -88,6 +88,39 @@ def test_a_learned_piece_name_survives_a_checkpoint_and_is_used_in_speech() -> N
     assert HowThePiecesMove.from_memory(saved).names == {}
 
 
+def test_visual_naming_reads_distinct_instances_and_keeps_established_names(monkeypatch) -> None:
+    import asyncio
+
+    import numpy as np
+
+    from core.agency.how_the_pieces_move import HowThePiecesMove
+    from core.agency.playing_pieces_by_kind import Seat
+    from core.perception import what_things_look_like
+    from core.perception.pieces_by_their_look import Lattice, Looks
+    from core.skills.screen_pursuit_board_of_pieces import _object_names_from_appearance
+
+    start = {(0, 0): (0, "0"), (3, 3): (1, "0"), (0, 1): (0, "1"), (3, 2): (1, "1")}
+    picture = np.zeros((80, 80, 3), dtype=np.uint8)
+    seat = Seat(Lattice(0, 0, 20, 20, 4, 4), Looks(), 0, 4, 4, start)
+    looked = []
+
+    async def sighting_at(frame, box):
+        assert frame is picture
+        looked.append(box)
+        return what_things_look_like.Sighting("runner")
+
+    monkeypatch.setattr(what_things_look_like, "sighting_at", sighting_at)
+    labels = asyncio.run(_object_names_from_appearance(seat, picture, {"1"}))
+    assert set(labels) == {(0, 0), (3, 3)} and len(set(looked)) == 2
+    learned = HowThePiecesMove.from_the_start(4, 4, start)
+    learned.names["1"] = "runner"
+    learned.names_observed_at(start, labels, preserve_existing=True)
+    assert learned.names == {"1": "runner"}
+    learned.names["1"] = "turret"
+    learned.names_observed_at(start, labels, preserve_existing=True)
+    assert learned.names == {"0": "runner", "1": "turret"}
+
+
 def test_looks_kept_that_cannot_be_read_back_are_said(caplog, monkeypatch) -> None:
     """Read back as none, kept looks would have the next board name its kinds afresh; that is said."""
     import logging
