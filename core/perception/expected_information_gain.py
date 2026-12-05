@@ -36,6 +36,7 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+from numbers import Real
 from typing import Any
 
 logger = logging.getLogger("Aura.Perception.EIG")
@@ -154,6 +155,12 @@ def entropy(beliefs: Mapping[str, float]) -> float:
     return _entropy(_normalise(beliefs))
 
 
+def _probability(value: Any) -> float:
+    if isinstance(value, bool) or not isinstance(value, Real) or not 0 <= value <= 1:
+        raise ValueError("likelihood must be a finite probability")
+    return float(value)
+
+
 def posterior(
     beliefs: Mapping[str, float], likelihoods: Mapping[str, float], *, exact: bool = False,
 ) -> dict[str, float]:
@@ -162,10 +169,11 @@ def posterior(
     if exact and any(p > 0 and key not in likelihoods for key, p in prior.items()):
         raise ValueError("exact conditioning needs every live hypothesis's likelihood")
     floor = 0.0 if exact else EPSILON
-    measured = {key: float(likelihoods.get(key, floor)) for key in prior}
-    if any(not math.isfinite(value) or not 0.0 <= value <= 1.0 for value in measured.values()):
-        raise ValueError("likelihood must be a finite probability")
-    weights = {key: p * max(floor, measured[key]) for key, p in prior.items()}
+    measured = {key: _probability(likelihoods.get(key, floor)) for key in prior}
+    scale = max((measured[key] for key, p in prior.items() if p > 0.0), default=0.0) if exact else 1.0
+    if not scale:
+        raise ValueError("observed result contradicts every live hypothesis")
+    weights = {key: p * (max(floor, measured[key]) / scale if p else 0.0) for key, p in prior.items()}
     after = _normalise(weights, floor=floor)
     if exact and not after:
         raise ValueError("observed result contradicts every live hypothesis")
@@ -178,12 +186,12 @@ def _modeled_gain(prior: Mapping[str, float], observation: Observation) -> float
         return None
     by_outcome = []
     for likelihoods in observation.likelihoods.values():
-        if not live.keys() <= likelihoods.keys():
+        if not isinstance(likelihoods, Mapping) or not live.keys() <= likelihoods.keys():
             return None
-        values = {key: float(likelihoods[key]) for key in live}
-        if any(not math.isfinite(value) or not 0.0 <= value <= 1.0 for value in values.values()):
+        try:
+            by_outcome.append({key: _probability(likelihoods[key]) for key in live})
+        except ValueError:
             return None
-        by_outcome.append(values)
     if any(not math.isclose(math.fsum(row[key] for row in by_outcome), 1.0, rel_tol=1e-12)
            for key in live):
         return None

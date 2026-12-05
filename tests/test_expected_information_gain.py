@@ -184,3 +184,15 @@ def test_proved_outcomes_can_eliminate_worlds_and_can_refute_the_instrument_mode
     assert after == {"a": 1.0, "b": 0.0, "refuted": 0.0}
     with pytest.raises(ValueError, match="contradicts"):
         posterior(after, test.likelihoods["no"], exact=True)
+
+
+@pytest.mark.parametrize("invalid", [None, "0.5", True, float("nan")])
+def test_malformed_sensor_likelihood_never_schedules_an_observation(invalid):
+    obs = Observation("sensor", {"yes": {"a": invalid, "b": 0.0}, "no": {"a": 0.5, "b": 1.0}})
+    assert score({"a": 0.5, "b": 0.5}, obs).recommendation is Recommendation.UNMODELED
+
+
+def test_exact_conditioning_can_use_a_shared_subnormal_likelihood():
+    tiny = 5e-324
+    result = posterior({"a": 1, "b": 1, "c": 1}, {"a": tiny, "b": tiny, "c": 0}, exact=True)
+    assert result == {"a": 0.5, "b": 0.5, "c": 0.0}

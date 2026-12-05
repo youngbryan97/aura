@@ -43,6 +43,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import random
 import threading
 import time
@@ -128,7 +129,9 @@ class WayOfFindingOut:
     def reliability(self) -> float:
         """The posterior mean. What to report; not what to rank on."""
         a, b = _PRIOR
-        return (a + self.right) / (a + b + self.used)
+        mean = (a + self.right) / (a + b + self.used)
+        # The Beta prior always leaves support for a wrong reading, even at the precision of the runtime float.
+        return max(math.nextafter(0.0, 1.0), min(mean, math.nextafter(1.0, 0.0)))
 
     def drawn_reliability(self, draw: Callable[[float, float], float]) -> float:
         a, b = _PRIOR
@@ -470,7 +473,13 @@ def _find_out(
         )
     from core.perception.expected_information_gain import posterior
 
-    updated = posterior(beliefs, instrument.likelihoods[saw], exact=True)
+    try:
+        updated = posterior(beliefs, instrument.likelihoods[saw], exact=True)
+    except ValueError as exc:
+        return Finding(
+            subject=subject, way=way.name, saw=saw, considered=ranked, before=dict(beliefs), after=dict(beliefs),
+            because=f"{way.name} returned {saw!r}, but its model could not account for that reading: {exc}",
+        )
     spent["admitted"] = f"{way.name} said {saw}"
     return Finding(
         subject=subject,
