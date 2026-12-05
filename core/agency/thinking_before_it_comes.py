@@ -229,7 +229,7 @@ class Prepared:
             unasked: list[tuple[Any, list[Any], int, str, float]] = []
             mine = [item for item in self._walked(family, start, they_answered, went_wrong, plies,
                                                   FIRST, after, moves, _a_place, _named, doubtful=doubtful,
-                                                  foretelling=foretelling, unasked=unasked)
+                                                  foretelling=foretelling, unasked=unasked, by=by_a_better_one)
                     if not item[4]]
             if unasked:
                 ask = max(unasked, key=lambda t: (t[4], -t[2]))
@@ -244,7 +244,7 @@ class Prepared:
                 # Everything her games are likely to reach is worked out: the answers they might give besides.
                 mine = [item for item in self._walked(family, start, they_answered, went_wrong, plies, FIRST, after,
                                                       moves, _a_place, _named, widened=theirs, doubtful=doubtful,
-                                                      foretelling=foretelling, unasked=[])
+                                                      foretelling=foretelling, unasked=[], by=by_a_better_one)
                         if not item[4]]
             if not mine:
                 if not theirs or self._otherwise_looked(search, family, max(theirs, key=lambda t: (t[4], -t[2])),
@@ -273,7 +273,7 @@ class Prepared:
     def _walked(self, family: Any, start: Any, they_answered: Any, went_wrong: Any,
                 plies: int, first: int, after: Any, moves: Any, _a_place: Any, _named: Any,
                 widened: list[Any] | None = None, doubtful: Any = None, foretelling: str | None = None,
-                unasked: list[Any] | None = None) -> list[tuple[Any, list[Any], int, str, float, float]]:
+                unasked: list[Any] | None = None, by: str = "") -> list[tuple[Any, list[Any], int, str, float, float]]:
         """Her situations on the way from ``start``: through her answers where she has them, the answers the other
         side has given (or the one she expects), each with how far from the start it is, how long she has looked at it
         among the choices it offers now (nought where she has not, or where her answer is a move that lost there),
@@ -285,7 +285,9 @@ class Prepared:
         With ``foretelling`` (the name of a copy of the other side), where they have given no answer she has seen, the
         walk goes through the answers that copy gave, each weighed by how often it gave it; where it has not been
         asked, the walk stops there and gathers the situation in ``unasked``, with how far from the start it is and the
-        share of games that reach it: what follows depends on their answer."""
+        share of games that reach it: what follows depends on their answer. With ``by`` (the name of a judge her record
+        shows better than her look, preparing now), an answer of hers that judge did not work out counts as not worked
+        out: what a weaker look chose is worked out again by the better one before the walk goes past it."""
         found: list[tuple[Any, list[Any], int, str, float, float]] = []
         walk: list[tuple[Any, list[Any], int, Any, float]] = [(start, [], 0, None, 1.0)]
         seen: set[str] = set()
@@ -302,11 +304,12 @@ class Prepared:
                 held = self.answer(place, among(legal), count=position.count, limit=family.count_to_draw)
                 lost_here = went_wrong.already_failed_at(place) if went_wrong is not None else frozenset()
                 move = next((m for m in legal if held is not None and _named(m) == held.get("move")
-                             and _named(m) not in lost_here and not (doubtful is not None and doubtful(position, m))),
+                             and _named(m) not in lost_here and not (doubtful is not None and doubtful(position, m))
+                             and (not by or held.get("by_a_better_one") == by)),
                             None)
                 if move is None:
                     # Not worked out, or worked out as the move a game she lost went through, or as one her rules now
-                    # allow on too little: worked out (again) first.
+                    # allow on too little, or by a look weaker than the one preparing now: worked out (again) first.
                     found.append((position, earlier, ply, place, 0.0, share))
                     continue
                 found.append((position, earlier, ply, place, float(held.get("seconds", LOOKS_FOR_S)), share))

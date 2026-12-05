@@ -69,6 +69,30 @@ def test_her_own_answers_are_still_held_to_the_judgement_they_were_worked_out_un
     assert _worked_out_ahead(prepared, game, CHESS, other, moves(CHESS, start)).by == "worked out ahead, to check"
 
 
+def test_what_a_weaker_look_chose_is_worked_out_again_by_a_better_one_before_the_walk_goes_past_it() -> None:
+    start, weights = CHESS.the_start(), first_weights(CHESS)
+
+    def mine(family, position, **_):
+        first = sorted(moves(family, position), key=_named)[0]
+        return Found(first, 0, 1, 1, [first])
+
+    prepared = Prepared()
+    prepared.prepare(CHESS, start, weights, positions=1, plies=2, search=mine)
+    held = prepared.answer(_a_place(start), among(moves(CHESS, start)))
+    assert held["by_a_better_one"] == ""
+    # Her own look worked out the start: a better one preparing now works it out again, and its answer replaces hers.
+    asked: list = []
+    prepared.prepare(CHESS, start, weights, positions=1, plies=2, search=a_better_ones_look(
+        _the_last_offered(asked), JUDGE, at_least=1_000), by_a_better_one=JUDGE)
+    held = prepared.answer(_a_place(start), among(moves(CHESS, start)))
+    assert held["by_a_better_one"] == JUDGE and len(asked) == 1
+    assert held["move"] == _named(moves(CHESS, start)[-1])
+    # What the better one worked out is followed: the next look goes past it, not to it again.
+    prepared.prepare(CHESS, start, weights, positions=1, plies=3, search=a_better_ones_look(
+        _the_last_offered(asked), JUDGE, at_least=1_000), by_a_better_one=JUDGE)
+    assert len(asked) == 2 and asked[1][0] != asked[0][0]
+
+
 def test_a_better_ones_look_plays_its_choice_among_what_is_left_and_looks_as_long_as_the_time_affords_it() -> None:
     start = CHESS.the_start()
     asked: list = []
