@@ -657,6 +657,21 @@ def test_one_of_a_set_is_the_act_that_is_asked_for_or_is_clearly_the_nearest() -
     assert act("Is it there?", _nearness({("there", "move"): 9.0}), form=_Moves) is None
 
 
+def test_an_optional_enum_default_requires_a_request_that_permits_it():
+    class Mode(BaseModel):
+        act: Literal["copy", "move"] = "copy"
+
+    for said in ("Copy it or move it", "Don't copy it", "She copied it", "Put it there, not a copy"):
+        bound = what_each_input_is(Mode, (), said=said, near=_nearness({("copy", "copy"): 9.0}))
+        assert not bound.ready and "act" in bound.open, said
+        assert bound.given == {}, said
+    for said in ("Put it there", ""):
+        bound = what_each_input_is(Mode, (), said=said, near=_nearness({}))
+        assert bound.ready and Mode.model_validate(bound.given).act == "copy"
+    bound = what_each_input_is(Mode, (), said="Don't copy it, move it", near=_nearness({}))
+    assert bound.ready and bound.given == {"act": "move"}
+
+
 def test_what_each_of_a_set_does_is_read_with_its_name() -> None:
     does = inputs._what_each_does(_Acts.model_fields["act"], ["move", "copy", "check"])
     assert does == {"move": "move. Takes it away from where it was.", "copy": "copy. Leaves it where it was and makes another.",

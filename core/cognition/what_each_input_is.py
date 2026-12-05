@@ -1141,10 +1141,12 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
             why[name] = ambiguous[name] = "the computed value does not fit the input's type or limits"
 
     for name, info in enumerated.items():
-        chosen, _ = _one_of(said, info, near)
+        chosen, may_default = _one_of(said, info, near)
         if chosen is not None:
             given[name] = chosen
             came_from[name] = Held(chosen, "one of a set", said, "what was said")
+        elif not may_default and not info.is_required():
+            why[name] = ambiguous[name] = "what was asked leaves this choice open and does not permit its default"
 
     requested = given.keys() | ambiguous.keys() | to_find_out.keys() | unresolved_references.keys() | incompatible_operation_fields
     operation_gaps: dict[str, str] = {}
@@ -1284,7 +1286,10 @@ def _one_of(
     named = set(verbs or ()) & set(written)
     if acts is None:
         return None, False
-    read = [_denied_in(act) for act in acts or the_questions_put_to_her(plain) or ()]
+    requested = acts or the_questions_put_to_her(plain)
+    if not requested and plain.strip():
+        return None, False
+    read = [_denied_in(act) for act in requested or ()]
     # Read explicit names before filtering out incompatible options. An incompatible
     # named operation cannot silently turn into the schema default.
     if not named:
