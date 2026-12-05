@@ -261,8 +261,10 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     from .watching_together import INVITED_REMARKS
 
     asked = str((MOVES_SAID.get() or {}).get("goal") or "")
+    if not hasattr(playing, "turn_weights"):
+        playing.turn_weights = []
     going = AsItGoes(f"playing a game in {target_app}", watched=not FOR_HER_PRACTICE.get(),
-                     invited=INVITED_REMARKS if asks_for_remarks(asked) else 0)
+                     invited=INVITED_REMARKS if asks_for_remarks(asked) else 0, weights=playing.turn_weights)
     other = f"the other side in {target_app}"
 
     def goes(**turn: Any) -> None:

@@ -180,13 +180,15 @@ async def test_an_interrupted_dispatch_can_advance_the_board_without_inventing_c
     undertaking = {"pauses": 2, "planned_at": 1, "awaiting_outcome": [],
                    "plan": {"task": playing.PLAYING, "after": "protect the options that are still open"}}
     window_game = checkpoints.WindowGame((1, 2), seat, playing.BoardSession(game=game, pending=(move, act),
-                                                                            undertaking=undertaking))
+                                                                            undertaking=undertaking),
+                                         turn_weights=[0.1, 0.4])
     monkeypatch.setattr(checkpoints, "state_root", lambda: tmp_path)
     await checkpoints.save("fixture board", window_game.owner, 1000.0, window_game)
     assert checkpoints.load("fixture board", window_game.owner, 1001.0) is None
     held = checkpoints.load("fixture board", window_game.owner, 1000.0)
     assert held.session.game.judgement.read(5, 1).fell == 3
     assert held.session.undertaking == undertaking
+    assert held.turn_weights == [0.1, 0.4]
     return_to_the_undertaking(playing.PLAYING, game.instance, held.session.undertaking)
     assert how_she_goes_about_it.plan_of(playing.PLAYING, game.instance).after == undertaking["plan"]["after"]
     how_she_goes_about_it.over(playing.PLAYING, game.instance)
