@@ -79,7 +79,7 @@ from core.runtime.argument_types import (
 from core.runtime.evidence_ancestry import MODEL_ROOT, UNKNOWN_ROOT
 
 if TYPE_CHECKING:
-    from core.cognition.semantic_argument_options import ComputedArgument
+    from core.cognition.semantic_argument_options import ComputedArgument, OperationEffectEvidence
     from core.learning.semantic_program_ir import SemanticProgramIR
 
 __all__ = ["AHEAD", "FITS", "FITS_HER_WORDS", "ArgumentComputations", "ArgumentExpression", "Held", "Inputs",
@@ -1272,10 +1272,13 @@ def _read_computations(said: str, has: Iterable[Held], custody: ArgumentComputat
 def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] = (), said: str = "",
                        finds_out: bool = False, near: Near | None = None, order: Order | None = None,
                        references: ReferenceFrame | None = None,
-                       computations: ArgumentComputations | None = None) -> Inputs:
+                       computations: ArgumentComputations | None = None,
+                       operation_effects: OperationEffectEvidence | None = None) -> Inputs:
     """What an ability whose form is ``form`` is to be given, of what she ``has``. ``hers`` are the inputs for her own
     words. ``said`` is what was asked, which one of a set can be told from. ``finds_out`` is that all the ability does is
-    find things out, so a question can be what it is given."""
+    find things out, so a question can be what it is given. Optional effect evidence
+    must already be grounded for these exact words. It can exclude compatible
+    forms by proof and carries no authority to dispatch the result."""
     if computations is not None and (computations.expressions or computations.arithmetic_spans):
         try:
             has = _read_computations(said, has, computations)
@@ -1291,7 +1294,7 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
                           assignment_complete=False)
     try:
         return _bind_inputs(form, has, hers=hers, said=said, finds_out=finds_out, near=near, order=order,
-                            references=references)
+                            references=references, operation_effects=operation_effects)
     except ArgumentOptimizationIncompleteError:
         fields = getattr(form, "model_fields", None) or {}
         return Inputs(open=dict.fromkeys(fields, "the competing argument assignments could not be resolved"),
@@ -1299,7 +1302,8 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
 
 
 def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said: str, finds_out: bool,
-                 near: Near | None, order: Order | None, references: ReferenceFrame | None) -> Inputs:
+                 near: Near | None, order: Order | None, references: ReferenceFrame | None,
+                 operation_effects: OperationEffectEvidence | None) -> Inputs:
     fields = dict(getattr(form, "model_fields", None) or {})
     near, order = near or _by_her_encoder, order or _either_way(said)
     everything = list(has)
@@ -1360,6 +1364,22 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
     operations = {name: operation_argument_contracts(form, name) for name in sorted(selectors)}
     enumerated = {name: info for name, info in fields.items() if _set_of(info.annotation) and name not in selectors}
     named_operations = {name: _one_of(said, fields[name], near, named_only=True)[0] for name in operations}
+    effect_choice = None
+    if operation_effects is not None:
+        selector = operation_effects.selector
+        digest = hashlib.sha256(said.encode()).hexdigest()
+        if selector not in operations or digest != operation_effects.request_digest:
+            return Inputs(open=dict.fromkeys(fields, "the effect evidence belongs to another request or operation schema"),
+                          assignment_complete=False)
+        contracts = operations[selector]
+        if operation_effects.forecasts.keys() - contracts.keys():
+            return Inputs(open={selector: "an effect forecast names an undeclared operation"}, assignment_complete=False)
+        named = named_operations[selector]
+        eligible = tuple(option for option, contract in contracts.items()
+                         if (named is None or named == option) and contract.accepts_supplied(addressed))
+        effect_choice = operation_effects.unique_option(eligible)
+        if effect_choice is not None:
+            named_operations[selector] = effect_choice
     excluded_fields = {
         field_name for name, option in named_operations.items() if option is not None
         for field_name in operations[name][option].inactive
@@ -1530,10 +1550,22 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
             option.casefold().replace("_", " ") for option, contract in contracts.items()
             if contract.accepts_supplied(requested)
         }
-        chosen, may_default = _one_of(said, info, near, served)
+        declared_effect = operation_effects is not None and operation_effects.selector == name
+        if declared_effect:
+            chosen = effect_choice
+            may_default = False
+            if chosen is None or not contracts[chosen].accepts_supplied(requested):
+                operation_gaps[name] = "the independently requested effects do not establish a unique compatible operation"
+                continue
+        else:
+            chosen, may_default = _one_of(said, info, near, served)
         if chosen is not None:
             given[name] = chosen
-            came_from[name] = Held(chosen, "one of a set", said, "what was said")
+            came_from[name] = Held(
+                chosen, "checked operation effect" if declared_effect else "one of a set", said,
+                operation_effects.source if declared_effect else "what was said",
+                utterance_digest=operation_effects.request_digest if declared_effect else "",
+            )
         default_name = info.default if may_default and not info.is_required() else None
         effective = contracts.get(chosen if chosen is not None else default_name)
         if effective is not None and effective.accepts_supplied(requested):

@@ -408,6 +408,40 @@ class EffectForecast:
         return EffectAssessment(frozenset(unobserved), frozenset(contradicted), jointly_incompatible=joint)
 
 
+@dataclass(frozen=True, slots=True)
+class OperationEffectEvidence:
+    """An independently grounded final-state request in the binder's custody."""
+
+    request_digest: str
+    source: str
+    selector: str
+    requested: RequestedEffects
+    before: Mapping[str, Any]
+    forecasts: Mapping[str, EffectForecast]
+
+    def __post_init__(self) -> None:
+        if not self.source.strip() or not self.selector.strip() or not self.requested.keys:
+            raise ValueError("operation effect evidence requires a source, selector and requested effect")
+        object.__setattr__(self, "before", MappingProxyType(deepcopy(dict(self.before))))
+        object.__setattr__(self, "forecasts", MappingProxyType(dict(self.forecasts)))
+
+    def unique_option(self, possible: Iterable[str]) -> str | None:
+        """Bind only if one option is proved and every rival is refuted."""
+        evaluation = _EffectEvaluation()
+        surviving: list[tuple[str, bool]] = []
+        for option in possible:
+            forecast = self.forecasts.get(option)
+            if forecast is None:
+                surviving.append((option, False))
+                continue
+            observed = forecast._assess(self.requested, self.before, evaluation)
+            if not observed.input_consistent or not (observed.contradicted or observed.jointly_incompatible):
+                surviving.append((option, observed.satisfied))
+        if len(surviving) == 1 and surviving[0][1]:
+            return surviving[0][0]
+        return None
+
+
 class _EffectEvaluation:
     """Share actual floor executions within one call and charge them to one work budget."""
 

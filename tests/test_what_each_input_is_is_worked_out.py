@@ -1351,6 +1351,57 @@ def test_an_open_upper_endpoint_is_not_filled_from_another_number():
     assert bound.ready and bound.given == {"path": "/tmp/log.txt", "action": "read", "start_line": 100}
 
 
+@pytest.mark.parametrize("known_rival", [False, True])
+def test_a_written_range_and_a_checked_effect_jointly_bind_the_operation(known_rival):
+    import hashlib
+
+    from core.cognition.floor_classes import OpenFloorProgram
+    from core.cognition.procedure import Effect, Precondition, Signature
+    from core.cognition.semantic_argument_options import EffectForecast, OperationEffectEvidence, RequestedEffects
+    from core.cognition.the_floor_she_stands_on import MINUS, N, PLUS, V
+    from core.skills.file_operation import FileOpInput
+
+    said = "Print lines 5 through 12 of /tmp/poem.txt"
+    starts, ends = V("first"), V("last")
+    room = V("buffer")
+    length = PLUS(MINUS(ends, starts), N(1))
+    result = MINUS(PLUS(length, room), room)
+    returned = Effect("line_count", "integer")
+    facts = OperationEffectEvidence(
+        request_digest=hashlib.sha256(said.encode()).hexdigest(),
+        source="verified file-effect fixture",
+        selector="action",
+        requested=RequestedEffects(
+            required=(Precondition("line_count", "integer", 8),), preserved=frozenset({"file"}),
+        ),
+        before={"file": "original", "first": 5, "last": 12},
+        forecasts={
+            "read": EffectForecast(
+                Signature(effects=(returned,)), unchanged=frozenset({"file"}),
+                integer_outputs=(("line_count", OpenFloorProgram.from_expression(
+                    result, ("first", "last", "buffer"),
+                )),),
+                input_domains={"first": (5,), "last": (12,), "buffer": range(10**20)},
+            ),
+            **({"patch": EffectForecast(Signature(effects=(Effect("file", "string", "modified"),)))}
+               if known_rival else {}),
+        },
+    )
+
+    near = lambda _part, fields: {name: 8.0 for name in fields if name == "path"}
+    bound = what_each_input_is(FileOpInput, held_in(said), said=said, near=near, operation_effects=facts)
+    assert bound.given["start_line"] == 5 and bound.given["end_line"] == 12
+    if known_rival:
+        assert bound.ready and bound.given["action"] == "read"
+        assert bound.came_from["action"].source == facts.source
+    else:
+        assert not bound.ready and "action" in bound.open and "action" not in bound.given
+
+    other = "Patch lines 5 through 12 of /tmp/poem.txt"
+    rejected = what_each_input_is(FileOpInput, held_in(other), said=other, near=near, operation_effects=facts)
+    assert not rejected.assignment_complete and not rejected.given
+
+
 @pytest.mark.parametrize("said", ["Use samples 12 through 5", "Use samples 1 through 2 and samples 5 through 12"])
 def test_an_inconsistent_interval_leaves_both_ends_open(said):
     class SampleRange(BaseModel):
