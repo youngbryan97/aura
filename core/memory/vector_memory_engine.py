@@ -881,25 +881,22 @@ class EmbeddingEngine(_EmbedsWithoutAModel):
         return vector.copy()
 
     def _embed_query_uncached(self, text: str, query_task: str) -> np.ndarray:
-        model = self._checkout_model()
-        if model is not None:
-            try:
-                views = self._encode_views_with_model(
-                    model,
-                    [text],
-                    background=False,
-                    query_task=query_task,
-                )[0]
-                return self._aggregate_views(*views)
-            except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
-                record_degradation(
-                    "vector_memory_engine.embed_query",
-                    exc,
-                    action="fell back to symmetric query encoding",
-                )
-            finally:
-                self._return_model()
+        try:
+            vector = self.embed_query_by_meaning(text, task=query_task)
+            if vector is not None:
+                return vector
+        except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
+            record_degradation(
+                "vector_memory_engine.embed_query",
+                exc,
+                action="fell back to symmetric query encoding",
+            )
         return self.embed(text)
+
+    def embed_query_by_meaning(self, text: str, *, task: str | None = None) -> np.ndarray | None:
+        """Produce an asymmetric semantic query vector, or report that none was measured."""
+        vectors = self.embed_batch_by_meaning([text], query_task=task or embedding_model.DEFAULT_TASK)
+        return None if vectors is None else vectors[0]
 
     def embed_document_views(
         self,
@@ -943,6 +940,7 @@ class EmbeddingEngine(_EmbedsWithoutAModel):
         texts: list[str],
         *,
         background: bool = False,
+        query_task: str | None = None,
     ) -> np.ndarray | None:
         """The model's vectors for ``texts``, or None while the model is not there to make them.
 
@@ -961,6 +959,7 @@ class EmbeddingEngine(_EmbedsWithoutAModel):
                 model,
                 texts,
                 background=background,
+                query_task=query_task,
             )
             return np.asarray(
                 [self._aggregate_views(vectors, weights) for vectors, weights in encoded],

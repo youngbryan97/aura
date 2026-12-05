@@ -102,6 +102,32 @@ def test_query_and_document_paths_are_distinct():
     )
 
 
+def test_semantic_evidence_does_not_use_retrieval_fallback_vectors(monkeypatch):
+    from collections import OrderedDict
+    from unittest.mock import Mock
+
+    from core.cognition import evidence_relevance as evidence
+    from core.memory.vector_memory_engine import EmbeddingEngine
+
+    engine = EmbeddingEngine.__new__(EmbeddingEngine)
+    checkout = Mock(return_value=None)
+    monkeypatch.setattr(engine, "_checkout_model", checkout)
+    fallback = Mock(return_value=[1.0, 0.0])
+    monkeypatch.setattr(engine, "embed", fallback)
+    monkeypatch.setattr(evidence, "_embedder", lambda: engine)
+    monkeypatch.setattr(evidence, "semantic_routing_ready", lambda: True)
+    monkeypatch.setattr(evidence, "_DOCUMENT_CACHE", OrderedDict())
+    monkeypatch.setattr(evidence, "_ALIGNMENT_QUERY_CACHE", {})
+    monkeypatch.setattr(evidence, "_CACHE_ENGINE_TOKEN", evidence._engine_token(engine))
+
+    reading = evidence.assess_evidence_alignment("Where is the report?", "The report is available.")
+    assert not reading.measured and reading.score is None
+    fallback.assert_not_called()
+    assert not evidence._DOCUMENT_CACHE and not evidence._ALIGNMENT_QUERY_CACHE
+    assert engine._embed_query_uncached("Where is the report?", "evidence") == [1.0, 0.0]
+    fallback.assert_called_once()
+
+
 def test_whole_episode_is_one_vector():
     """A normal memory is no longer shredded — that is the structural fix.
 

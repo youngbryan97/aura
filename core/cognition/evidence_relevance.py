@@ -588,9 +588,16 @@ def _embed(text: str, *, as_query: bool = False) -> Any | None:
         return None
     try:
         if as_query:
+            measure_query = getattr(embedder, "embed_query_by_meaning", None)
+            if callable(measure_query):
+                return measure_query(str(text or ""), task="evidence")
             embed_query = getattr(embedder, "embed_query", None)
             if callable(embed_query):
                 return embed_query(str(text or ""), task="evidence")
+        measure_documents = getattr(embedder, "embed_batch_by_meaning", None)
+        if callable(measure_documents):
+            measured = measure_documents([str(text or "")])
+            return measured[0] if measured is not None and len(measured) == 1 else None
         return embedder.embed(str(text or ""))
     except (RuntimeError, ValueError, TypeError, OSError) as exc:
         logger.debug("Evidence relevance embedding failed: %s", exc)
@@ -610,6 +617,16 @@ def _encode_documents(texts: Sequence[str], embedder: Any) -> list[Any | None]:
     if not wanted:
         return []
     if embedder is not None:
+        measure_documents = getattr(embedder, "embed_batch_by_meaning", None)
+        if callable(measure_documents):
+            try:
+                measured = measure_documents(wanted)
+            except (AttributeError, RuntimeError, ValueError, TypeError, OSError) as exc:
+                logger.debug("Semantic document measurement unavailable: %s", exc)
+            else:
+                if measured is not None and len(measured) == len(wanted):
+                    return list(measured)
+            return [None] * len(wanted)
         embed_batch = getattr(embedder, "embed_batch", None)
         if callable(embed_batch):
             try:
