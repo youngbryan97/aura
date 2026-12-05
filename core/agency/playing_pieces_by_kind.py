@@ -1697,11 +1697,15 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             seen = game.their_move_seen_at or turn_began
             game.handling_s.append(max(0.0, monotonic_time() - seen - searched_s))
             followed = game.their_move_followed_at if game.their_move_followed_at >= seen else seen
+            # Moving is sending the move and then seeing it shown, said apart: turns of 5 December 2026 spent 3.7 to 9.2
+            # s moving, and nothing said which.
             logger.info("her turn %d took %.1f s: %.1f s before it began (%.1f s following their move), %.1f s "
-                        "learning, %.1f s thinking, %.1f s between, %.1f s moving; her share of the clock was %s",
+                        "learning, %.1f s thinking, %.1f s between, %.1f s moving (%.1f s sending it, %.1f s seeing it "
+                        "shown); her share of the clock was %s",
                         game.made, monotonic_time() - seen, turn_began - seen, followed - seen,
                         learned_until - turn_began, searched_s,
                         finish_began - learned_until - searched_s, monotonic_time() - finish_began,
+                        moved_at - finish_began, monotonic_time() - moved_at,
                         f"{share:.1f} s" if on_her_clock else "not on a clock")
             looked = getattr(found, "accounting", None) or {}
             if looked:
