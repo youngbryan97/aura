@@ -755,10 +755,16 @@ class BoardSession:
     rehearsal: Any = None
     before_input: Any = None
     confirmed_move: Move | None = None
+    pending: tuple[Move, int] | None = None
+    checkpoint: Callable[[], Awaitable[None]] | None = None
 
     @property
     def in_progress(self) -> bool:
         return self.game is not None and bool(self.game.made or self.game.theirs)
+
+    async def save(self) -> None:
+        if self.checkpoint is not None:
+            await self.checkpoint()
 
 
 async def play_pieces_by_kind(seat: Seat, look: Look, click: Click, *, seconds: float,
@@ -789,7 +795,7 @@ async def play_pieces_by_kind(seat: Seat, look: Look, click: Click, *, seconds: 
     from core.agency.searching_by_kind import search
 
     prior = session.game if session is not None else None
-    rehearsing = _Rehearsing(session.rehearsal if prior is not None and session is not None else rehearsal)
+    rehearsing = _Rehearsing((session.rehearsal if session is not None else None) or rehearsal)
     # What her eyes and hands cost, each look and each click timed: her turn's log says how long moving took, and not
     # which of the two it went on. LIVE 23 November 2026, game 21, moving took 52 s of her 194 and thinking 92.
     timed = _Timed()
@@ -1025,12 +1031,21 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
     game = session.game if session is not None else None
     if game is not None:
         still = await _seen_still(seat, look)
-        if still is None or not _matches_the_retained_game(seat, still[1], game):
+        if still is None:
+            return {"ended": "resume unavailable", "moves": 0, "theirs": 0}
+        if session.pending is not None and not await _reconcile_interrupted_move(seat, still[1], session):
+            return {"ended": "resume unavailable", "moves": 0, "theirs": 0}
+        if not _matches_the_retained_game(seat, still[1], game):
             return {"ended": "resume unavailable", "moves": 0, "theirs": 0}
         before_input = session.before_input
         if game.believed.turn == FIRST and before_input is not None and (
                 before_input.shape != still[0].shape or _marked(seat, before_input, still[0], None)):
             return {"ended": "resume unavailable", "moves": 0, "theirs": 0}
+        if read_end is not None:
+            ended, observed = await read_end("", game.first_is_hers)
+            if ended:
+                return _the_end(ended, game, tell, observed=observed)
+        await session.save()
         tell(f"I found the same board. I'll pick up after my {game.made} confirmed moves.")
         game.waiting_since = monotonic_time()
         game.count = KeptCount()
@@ -1116,6 +1131,9 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                     "learned": game.learned}
         unread_since = None
         picture, seen = still
+        if session is not None and session.pending is not None:
+            if not await _reconcile_interrupted_move(seat, seen, session):
+                return {"ended": "resume unavailable", "moves": game.made, "theirs": game.theirs}
         others = _only_the_others(game.learned)
         landed = game.last_followed.end if game.last_followed is not None else None
         shown = _read_against(seat.as_rules(seen), game.believed.cells, others, _held_by_each(game.learned), landed)
@@ -1208,6 +1226,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 if session is not None:
                     session.before_input = None
                     session.confirmed_move = None
+                    await session.save()
                 game.their_move_followed_at = monotonic_time()
                 # The board was seen standing still and every change on it is explained by the moves followed: where
                 # the turn is hers now, it begins without another look at a board that cannot change until she moves.
@@ -1555,7 +1574,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                     game.learned.offered(game.believed, move.start, squares, family=family)
                     if _landing(move) not in squares:
                         break
-            if not await _by_hand(seat, click, picture, move, OFFERS_SHOW_S * (1 + attempt)):
+            if not await _send_move(seat, click, picture, move, OFFERS_SHOW_S * (1 + attempt), game, act, session):
                 # A press that did not reach the window is looked at and made again, as a person whose click missed
                 # tries once more, where the board stands as it did: nothing of the move was taken. LIVE 29 November
                 # 2026 her mating move did not reach the window once, and the game was given up as unconfirmed.
@@ -1567,13 +1586,15 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                         continue
                 tell("I couldn't send the move to the game window.")
                 return await _finish_game(await _when_the_game_offers_no_move(game), game, tell, read_end)
-            game.did.dispatched(act)
             moved_at = monotonic_time()
             made = await _comes_to_show(seat, look, game, move)
             if made:
                 break
+            if not await _as_it_was(seat, look, picture):
+                # The input may have taken effect. Reconcile it with the next settled reading before trying again.
+                break
         if made:
-            game.did.settled(act, ACCEPTED, known_by="the board matched the move after my input was sent")
+            await _record_confirmed_move(game, move, act, session)
             if found.by not in ("the only move", "worked out to the end", "nothing can change after it"):
                 _judged(game, here, move, found)
             mine = said_of_a_move(family, game.believed, move, game.learned, game.first_is_hers)
@@ -1594,7 +1615,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             followed = game.their_move_followed_at if game.their_move_followed_at >= seen else seen
             logger.info("her turn %d took %.1f s: %.1f s before it began (%.1f s following their move), %.1f s "
                         "learning, %.1f s thinking, %.1f s between, %.1f s moving; her share of the clock was %s",
-                        game.made + 1, monotonic_time() - seen, turn_began - seen, followed - seen,
+                        game.made, monotonic_time() - seen, turn_began - seen, followed - seen,
                         learned_until - turn_began, searched_s,
                         finish_began - learned_until - searched_s, monotonic_time() - finish_began,
                         f"{share:.1f} s" if on_her_clock else "not on a clock")
@@ -1603,7 +1624,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 # What the look did, for knowing what it cost and where its time went (suggestions of 23 November 2026).
                 steps = list(looked.get("iterations") or [])
                 logger.info("her look at turn %d: %d deep, furthest ply %s, %s of %s positions settled by her table, %s "
-                            "past the horizon, its best move changed at %d of %d depths", game.made + 1, found.depth,
+                            "past the horizon, its best move changed at %d of %d depths", game.made, found.depth,
                             looked.get("seldepth"), looked.get("tt_hits"), found.nodes, looked.get("qnodes"),
                             sum(1 for step in steps if step[2]), len(steps))
         if not made:
@@ -1614,10 +1635,6 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             tell("I sent a move but couldn't confirm it on the board.")
             continue
         _the_untaken_were_refused(game)
-        if session is not None:
-            session.confirmed_move = move
-        game.made += 1
-        game.waiting_since = monotonic_time()
     return {"ended": "out of time", "moves": game.made, "theirs": game.theirs, "learned": game.learned,
             "foresaw": (game.foreseen, game.foreseeable), "acts": game.did.as_record()}
 
@@ -1625,16 +1642,38 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
 def _matches_the_retained_game(seat: Seat, seen: PiecesSeen, game: _Game) -> bool:
     """Check the retained position or one unambiguous reply before sending input."""
     position = game.believed
+    return _matches_position(seat, seen, game, position)
+
+
+def _matches_position(seat: Seat, seen: PiecesSeen, game: _Game, position: Position, *, reply: bool = True) -> bool:
     shown = _read_against(seat.as_rules(seen), position.cells, _only_the_others(game.learned),
                           _held_by_each(game.learned))
     if _agrees(_without_marks_where_nothing_stood(shown, position.cells), position.cells):
         return True
-    if position.turn != SECOND:
+    if not reply or position.turn != SECOND:
         return False
     family = game.learned.family()
     successors = (after(family, position, move) for move in moves(family, position))
     return sum(_agrees(_without_marks_where_nothing_stood(shown, next_position.cells), next_position.cells)
                for next_position in successors) == 1
+
+
+async def _reconcile_interrupted_move(seat: Seat, seen: PiecesSeen, session: BoardSession) -> bool:
+    game = session.game
+    move, act = session.pending
+    if not _matches_position(seat, seen, game, game.believed, reply=False):
+        placed = after(game.learned.family(unseen_go_every_way=True), game.believed, move)
+        if not _matches_position(seat, seen, game, placed):
+            return False
+        # The observed position can be recovered even when delivery was interrupted before an acknowledgement.
+        # Only a recorded acknowledgement and a matching effect let her attribute the move to herself.
+        if game.did.settled(act, ACCEPTED, known_by="the recovered board matched the acknowledged input"):
+            game.made += 1
+        game.follow(move)
+        session.before_input = None
+    session.pending = None
+    await session.save()
+    return True
 
 
 def _as_played(game: _Game, move: Move) -> str:
@@ -2212,18 +2251,13 @@ async def _made_as_offered(seat: Seat, look: Look, click: Click, picture: Any, g
         return
     act = game.did.proposed(_as_played(game, move))
     game.did.attempted(act)
-    if not await _by_hand(seat, click, picture, move, OFFERS_SHOW_S):
+    if not await _send_move(seat, click, picture, move, OFFERS_SHOW_S, game, act, session):
         return
-    game.did.dispatched(act)
     if await _comes_to_show(seat, look, game, move):
-        game.did.settled(act, ACCEPTED, known_by="the board matched the move after my input was sent")
+        await _record_confirmed_move(game, move, act, session)
         tell(f"I played {said_of_a_move(family, game.believed, move, game.learned, game.first_is_hers)}, "
              "the move the game offers me.")
         _the_untaken_were_refused(game)
-        if session is not None:
-            session.confirmed_move = move
-        game.made += 1
-        game.waiting_since = monotonic_time()
 
 
 async def _what_the_game_still_offers(seat: Seat, look: Look, click: Click, picture: Any,
@@ -2326,6 +2360,29 @@ async def _by_hand(seat: Seat, click: Click, picture: Any, move: Move, wait_s: f
         if not await click(*seat.centre_share(square, picture)):
             return False
     return True
+
+
+async def _send_move(seat: Seat, click: Click, picture: Any, move: Move, wait_s: float, game: _Game, act: int,
+                     session: BoardSession | None) -> bool:
+    if session is not None:
+        session.pending = (move, act)
+        await session.save()
+    if not await _by_hand(seat, click, picture, move, wait_s):
+        return False
+    game.did.dispatched(act)
+    if session is not None:
+        await session.save()
+    return True
+
+
+async def _record_confirmed_move(game: _Game, move: Move, act: int, session: BoardSession | None) -> None:
+    game.did.settled(act, ACCEPTED, known_by="the board matched the move after my input was sent")
+    game.made += 1
+    game.waiting_since = monotonic_time()
+    if session is not None:
+        session.pending = None
+        session.confirmed_move = move
+        await session.save()
 
 
 def _a_place(position: Position, start: dict | None = None, family: Family | None = None) -> str:

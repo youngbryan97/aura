@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -9,6 +11,7 @@ import pytest
 from core.agency import playing_pieces_by_kind as playing
 from core.agency.pieces_by_their_kind import SECOND, moves
 from core.resilience.cognitive_governor import CognitiveGovernor
+from core.skills import retained_board_session as checkpoints
 from core.skills import screen_pursuit as pursuit
 from core.skills import screen_pursuit_board_of_pieces as boards
 from tests.fixtures.a_board_application import BoardApplication
@@ -17,10 +20,12 @@ from tests.test_she_learns_a_game_of_pieces import _learned_by_playing
 
 
 @pytest.mark.asyncio
-async def test_a_stopped_turn_resumes_only_on_the_same_observed_board(monkeypatch) -> None:
+@pytest.mark.parametrize("restarted", [False, True])
+async def test_a_stopped_turn_resumes_only_on_the_same_observed_board(monkeypatch, tmp_path, restarted) -> None:
     app = BoardApplication(NOBODYS_GAME, seed=5)
     rules = _learned_by_playing(NOBODYS_GAME, plies=180, seed=1)
-    window = SimpleNamespace(owner="Fixture Board", pid=40, number=50, bounds=(0, 0, app.wide, app.tall))
+    window = SimpleNamespace(owner="Fixture Board", pid=os.getpid(), number=50, bounds=(0, 0, app.wide, app.tall))
+    monkeypatch.setattr(checkpoints, "state_root", lambda: tmp_path)
     monkeypatch.setattr(boards, "_SUSPENDED_GAMES", {})
     monkeypatch.setattr(boards, "_ACTIVE_GAMES", set())
     monkeypatch.setattr(boards, "_what_she_kept", lambda _app: {"rules": rules})
@@ -109,6 +114,9 @@ async def test_a_stopped_turn_resumes_only_on_the_same_observed_board(monkeypatc
     assert boards._ACTIVE_GAMES == set()
     assert retained.made == 1 and len(retained.played) == 1 and retained.believed.turn == SECOND
     assert retained.did.as_record()["done"] == 1
+    if restarted:
+        assert checkpoints._path(window.owner.casefold()).is_file()
+        boards._SUSPENDED_GAMES.clear()
 
     clicks = app.clicks
     window.number += 1
@@ -118,6 +126,8 @@ async def test_a_stopped_turn_resumes_only_on_the_same_observed_board(monkeypatc
     app.position = app.family.the_start()
     rejected = await boards.played_a_board_of_pieces(window.owner, time.monotonic() + 3, {}, resume=True)
     assert rejected["ended"] == "resume unavailable" and app.clicks == clicks
+    if restarted:
+        boards._SUSPENDED_GAMES.clear()
 
     app.position = held
     app.make(moves(app.family, app.position)[0])
@@ -135,7 +145,45 @@ async def test_a_stopped_turn_resumes_only_on_the_same_observed_board(monkeypatc
     finally:
         answering.cancel()
         await asyncio.gather(answering, return_exceptions=True)
+    resumed = boards._SUSPENDED_GAMES[window.owner.casefold()].session.game
+    assert (resumed is not retained) == restarted
+    assert resumed.instance == retained.instance
     assert recovery.is_set()
-    assert retained.made == 3 and retained.theirs == 2
-    assert len(retained.played) == len(app.made) == 5
-    assert retained.did.as_record()["done"] == 3
+    assert resumed.made == 3 and resumed.theirs == 2
+    assert len(resumed.played) == len(app.made) == 5
+    assert resumed.did.as_record()["done"] == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("acknowledged", [False, True])
+async def test_an_interrupted_dispatch_can_advance_the_board_without_inventing_custody(tmp_path, monkeypatch,
+                                                                                      acknowledged):
+    app = BoardApplication(NOBODYS_GAME, seed=5)
+    seat = playing.a_board_of_two_sides_at_its_start(await app.look())
+    names = {kind: seat.start[square][1] for square, (_, kind) in app.position.cells.items()}
+    observed_family = replace(app.family, start=seat.start, kinds={
+        names[kind]: replace(piece, letter=names[kind]) for kind, piece in app.family.kinds.items()
+    })
+    rules = _learned_by_playing(observed_family, plies=180, seed=1)
+    game = playing._Game(rules, observed_family.the_start(), instance="same-game")
+    move = moves(app.family, app.position)[0]
+    act = game.did.proposed("the first move")
+    game.did.attempted(act)
+    if acknowledged:
+        game.did.dispatched(act)
+    window_game = checkpoints.WindowGame((1, 2), seat, playing.BoardSession(game=game, pending=(move, act)))
+    monkeypatch.setattr(checkpoints, "state_root", lambda: tmp_path)
+    await checkpoints.save("fixture board", window_game.owner, 1000.0, window_game)
+    assert checkpoints.load("fixture board", window_game.owner, 1001.0) is None
+    held = checkpoints.load("fixture board", window_game.owner, 1000.0)
+
+    app.make(move)
+    app.make(moves(app.family, app.position)[0])
+    seen = held.seat.looks.read(await app.look(), held.seat.lattice, settled=True)
+    assert await playing._reconcile_interrupted_move(held.seat, seen, held.session)
+    assert held.session.game.believed.turn == SECOND
+    assert held.session.game.did.as_record()["done"] == held.session.game.made == int(acknowledged)
+    assert held.session.pending is None
+
+    await checkpoints.save("fixture board", window_game.owner, 1000.0, None)
+    assert checkpoints.load("fixture board", window_game.owner, 1000.0) is None

@@ -16,10 +16,12 @@ import asyncio
 import json
 import logging
 import time
-from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from core.runtime.what_she_learned_still_holds import replays
+
+if TYPE_CHECKING:
+    from .retained_board_session import WindowGame
 
 logger = logging.getLogger("Aura.ScreenPursuit.BoardOfPieces")
 
@@ -31,16 +33,9 @@ LOOKED_FOR_EVERY_S = 4.0
 LEFT_UNTIL_S = 8.0
 
 
-@dataclass
-class _WindowGame:
-    owner: tuple[int, int]
-    seat: Any
-    session: Any
-    opening_words: str = ""
-
-
-_SUSPENDED_GAMES: dict[str, _WindowGame] = {}
-_ACTIVE_GAMES: set[str] = set()
+# The live module can be replaced while a board is retained. Keep its ownership with the process.
+_SUSPENDED_GAMES: dict[str, WindowGame] = globals().get("_SUSPENDED_GAMES", {})
+_ACTIVE_GAMES: set[str] = globals().get("_ACTIVE_GAMES", set())
 MAX_SUSPENDED_GAMES = 8
 
 
@@ -88,7 +83,10 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     from core.capabilities import window_server
     from core.capabilities.host_automation import get_host_automation
     from core.perception.what_the_pixels_show import _the_pixels_of
+    from core.runtime.errors import record_degradation
+    from core.runtime.process_identity import capture_identity
 
+    from . import retained_board_session as checkpoints
     from .screen_pursuit import _tell
     from .screen_pursuit_bearings import a_finished_board_is_showing
     from .screen_pursuit_on_a_page import on_her_page
@@ -113,7 +111,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         # not now. Sitting down at it again cost twenty seconds a time: LIVE 26 November 2026 she tried a finished
         # game's board four times in two minutes before pressing "New Game".
         return None
-    if not resume and seen is not None and a_finished_board_is_showing(seen):
+    if seen is not None and a_finished_board_is_showing(seen):
         # The result belongs to the board that was already open. A fresh
         # pursuit must reach the setup controls before it can take a seat.
         keep["board_would_not_take"] = True
@@ -125,8 +123,20 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         return None
     owner = (window.pid, window.number)
     app_key = window.owner.casefold()
+    if app_key in _ACTIVE_GAMES:
+        return {"ended": "the board already has an active session", "moves": 0, "theirs": 0}
+    identity = await asyncio.to_thread(capture_identity, window)
+    process_started = identity.create_time if identity is not None else None
     retained = _SUSPENDED_GAMES.get(app_key) if resume else None
-    if resume and (retained is None or retained.owner != owner or not retained.session.in_progress):
+    if resume and retained is None and process_started is not None:
+        retained = await asyncio.to_thread(checkpoints.load, app_key, owner, process_started)
+    if retained is not None and not isinstance(retained.session, BoardSession):
+        previous = retained.session
+        retained.session = BoardSession(game=previous.game, rehearsal=previous.rehearsal,
+                                        before_input=previous.before_input, confirmed_move=previous.confirmed_move,
+                                        pending=getattr(previous, "pending", None))
+    if resume and (retained is None or retained.owner != owner
+                   or not (retained.session.in_progress or retained.session.pending is not None)):
         return None
     picture = await _the_pixels_of(window)
     if picture is None:
@@ -157,7 +167,15 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     rehearsal = max((r for r in (in_hand, recorded) if r is not None), key=lambda r: r.rounds, default=None)
     if retained is None and learned is not None:
         learned.start = dict(seat.start)
-    playing = retained or _WindowGame(owner, seat, BoardSession())
+    playing = retained or checkpoints.WindowGame(owner, seat, BoardSession())
+
+    async def save(held: WindowGame | None) -> None:
+        if process_started is not None:
+            try:
+                await checkpoints.save(app_key, owner, process_started, held)
+            except (OSError, RuntimeError, TypeError, ValueError) as exc:
+                record_degradation("retained_board_session", exc, severity="warning",
+                                   action=f"could not keep the board session for {app_key}")
 
     # A game of her own practice is played while nobody is at the machine: Bryan's standing yes to it is for while nobody
     # is there (core/executive/her_own_passes.py). Someone who touches it has the screen while they use it, and she goes
@@ -278,6 +296,10 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
 
     came: dict[str, Any] = {}
     try:
+        playing.session.checkpoint = lambda: save(playing)
+        if retained is None:
+            # This is a freshly admitted board. A previous game on the same window no longer owns it.
+            await save(None)
         came = await play_pieces_by_kind(seat, look, click, seconds=max(0.0, ends_at - time.monotonic()), say=tell,
                                          learned=learned, rehearsal=rehearsal, clock=clock, borrow=borrow,
                                          went_wrong=keep.get("pieces_went_wrong") or kept.get("went_wrong"),
@@ -292,16 +314,22 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         came["the_window_when_it_began"] = (await began)[:WORDS_KEPT]
     finally:
         began.cancel()
-        _ACTIVE_GAMES.discard(app_key)
-        going.ends()
-        if came.get("ended") in (*GAME_OVER, "not answered"):
-            if _SUSPENDED_GAMES.get(app_key) is playing:
-                del _SUSPENDED_GAMES[app_key]
-        elif playing.session.in_progress:
-            _SUSPENDED_GAMES.pop(app_key, None)
-            _SUSPENDED_GAMES[app_key] = playing
-            if len(_SUSPENDED_GAMES) > MAX_SUSPENDED_GAMES:
-                del _SUSPENDED_GAMES[next(iter(_SUSPENDED_GAMES))]
+        playing.session.checkpoint = None
+        try:
+            going.ends()
+            if (came.get("ended") in (*GAME_OVER, "not answered")
+                    or (FOR_HER_PRACTICE.get() and came.get("ended") == "out of time")):
+                _SUSPENDED_GAMES.pop(app_key, None)
+                await save(None)
+            elif playing.session.in_progress or playing.session.pending is not None:
+                _SUSPENDED_GAMES.pop(app_key, None)
+                _SUSPENDED_GAMES[app_key] = playing
+                if len(_SUSPENDED_GAMES) > MAX_SUSPENDED_GAMES:
+                    del _SUSPENDED_GAMES[next(iter(_SUSPENDED_GAMES))]
+                if came.get("ended") != "resume unavailable":
+                    await save(playing)
+        finally:
+            _ACTIVE_GAMES.discard(app_key)
     learned_now, rehearsal_now = came.pop("learned", None), came.pop("rehearsal", None)
     went_wrong_now = came.pop("went_wrong", None)
     if went_wrong_now is not None:
