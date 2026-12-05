@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from core.brain.llm.models_let_go_when_idle import holds_a_model, not_idle_yet
 from core.config import config
-from core.runtime.argument_types import ArgumentType
+from core.runtime.argument_types import ArgumentRole, ArgumentType
 from core.runtime.errors import FallbackClassification, record_degradation
 from core.runtime.file_write_gateway import get_file_write_gateway
 from core.runtime.wall_clock import monotonic_time
@@ -83,7 +83,7 @@ class ImageGenInput(BaseModel):
         None,
         description="What to avoid in the image.",
     )
-    style: str | None = Field(
+    style: Annotated[str | None, ArgumentRole("style", requires_address=True)] = Field(
         None,
         description="Visual style guidance (e.g., 'photorealistic', 'anime', 'oil painting').",
     )

@@ -95,6 +95,35 @@ def test_address_evidence_cannot_be_reused_in_another_request():
     assert result.given == {} and result.ready
 
 
+def test_participial_descriptions_remain_content_and_do_not_become_configuration():
+    class Engraving(BaseModel):
+        subject: str
+        finish: Annotated[str | None, ArgumentRole("finish", requires_address=True)] = None
+
+    said = "Engrave a scene of a dog sleeping under a bench"
+    held = held_in(said)
+    described = [one for one in held if one.value == "a dog sleeping under a bench"]
+    assert len(described) == 1
+
+    def near(part, fields):
+        assert "finish" not in fields
+        return {"subject": 8.0} if part == described[0].part else {}
+
+    result = what_each_input_is(Engraving, held, said=said, near=near)
+    assert result.given == {"subject": "a dog sleeping under a bench"}
+
+
+def test_nominal_attribute_has_its_own_literal_span():
+    class Fabrication(BaseModel):
+        finish: Annotated[str | None, ArgumentRole("finish", requires_address=True)] = None
+
+    said = "Make a plate with a brushed metal finish"
+    result = what_each_input_is(Fabrication, held_in(said), said=said, near=lambda *_args: {})
+
+    assert result.given == {"finish": "brushed metal"}
+    assert said[slice(*result.came_from["finish"].at)] == "brushed metal"
+
+
 def test_unit_conversion_does_not_round_an_integer_through_a_float():
     from core.engineering.units import QuantityInput
 

@@ -35,6 +35,7 @@ class ArgumentRole:
     """The grammatical name of an argument when the request names its role."""
 
     label: str
+    requires_address: bool = False
 
     def __post_init__(self) -> None:
         label = " ".join(self.label.casefold().split())

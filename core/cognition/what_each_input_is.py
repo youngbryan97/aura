@@ -203,6 +203,7 @@ class Held:
     computation: ComputedArgument | None = None
     utterance_digest: str = ""
     role_label: str = ""
+    address_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -408,6 +409,15 @@ def _role_label(noun: Any, *, unit_at: int | None = None) -> str:
     return " ".join(word.lemma_.casefold() for word in sorted(words, key=lambda word: word.i))
 
 
+def _attribute_value(noun: Any) -> list[Any]:
+    """Read a nominal attribute written as a modifier of the role noun."""
+    if any(child.dep_ == "nummod" for child in noun.children):
+        return []
+    words = sorted((word for child in noun.lefts if child.dep_ in ("compound", "amod")
+                    for word in child.subtree), key=lambda word: word.i)
+    return words if words and words[-1].i + 1 == noun.i and not any(word.like_num for word in words) else []
+
+
 def _read_as_asked(plain: str) -> tuple[Any | None, int]:
     """The parse of some words, and how far on in it they begin. Where the first sentence has no verb at its root, they
     are read again as what she is asked to do: "Rename Paulo to Pablo" is read as three names, and in "you should rename
@@ -433,7 +443,11 @@ def _read_on(token: Any) -> list[Any]:
         at = at.head
         for beside in sorted((one for one in at.children if one.i > (more or words)[-1].i), key=lambda one: one.i):
             its_own = list(beside.subtree)
-            if beside.dep_ not in ("prep", "npadvmod", "advmod") or its_own[0].i != (more or words)[-1].i + 1:
+            is_modifier = beside.dep_ in ("prep", "npadvmod", "advmod") or (
+                beside.dep_ == "acl" and not any(child.dep_ in _WHO_DOES or child.dep_ in ("mark", "aux", "auxpass")
+                                                for child in beside.children)
+            )
+            if not is_modifier or its_own[0].i != (more or words)[-1].i + 1:
                 break
             more += its_own
         if at.pos_ in ("VERB", "AUX"):
@@ -483,7 +497,7 @@ def _held_in(said: str, source: str, *, written: list[tuple[str, str, int, int]]
         return (_as_what_it_answers(token, sort, named=named, stands_in=stands_in),
                 _as_what_it_answers(token, sort, named=named, stands_in=stands_in, plainly=True))
 
-    def of(words: Sequence[Any], parts: tuple[str, str], *, asks: bool = False, role_label: str = "") -> None:
+    def of(words: Sequence[Any], parts: tuple[str, str], *, asks: bool = False, reserved_for: str = "") -> None:
         # Words with others between them are no one thing's, and neither are ones that nobody said. The parser gives a
         # word's own words out of order where one that asks is moved to the front: "what" in "what will it be like".
         words = sorted(words, key=lambda one: one.i)
@@ -494,9 +508,9 @@ def _held_in(said: str, source: str, *, written: list[tuple[str, str, int, int]]
         # Where it ends in something written there, all of that is in it.
         end = next((to for _sort, _value, began, to in written if began == end and last > first and end > start), end)
         value = said[start:end].rstrip(" ?!.,;:")
-        if value and not any(one.value == value and one.part == parts[0] and one.role_label == role_label for one in out):
+        if value and not any(one.value == value and one.part == parts[0] and one.role_label == reserved_for for one in out):
             out.append(Held(value, "words", parts[0], source, (start, start + len(value)), parts[1], asks,
-                            role_label=role_label))
+                            role_label=reserved_for, address_only=bool(reserved_for)))
 
     for token in doc:
         number = begins.get(token.idx)
@@ -515,6 +529,8 @@ def _held_in(said: str, source: str, *, written: list[tuple[str, str, int, int]]
                 end = _back(written, unit_end - ahead)
         head = token.head
         role_label = ""
+        if measure is not None and head.i == token.i + 1 and head.dep_ in ("compound", "amod"):
+            head = head.head
         if (token.dep_ in ("appos", "nummod") and head.pos_ == "NOUN" and head.idx not in stands_in
                 and in_request(token)):
             role_label = _role_label(head, unit_at=token.i + 1 if measure is not None else None)
@@ -535,10 +551,11 @@ def _held_in(said: str, source: str, *, written: list[tuple[str, str, int, int]]
             if named is not None:
                 of(named[0], parts_of(token, "words", named[1]))
             if token.pos_ == "NOUN" and in_request(token):
+                of(_attribute_value(token), parts, reserved_for=token.lemma_.casefold())
                 for child in token.children:
                     if child.dep_ == "poss" and child.pos_ == "PROPN":
                         name = [word for word in child.subtree if word.dep_ != "case"]
-                        of(name, parts_of(token, "words", token.lemma_), role_label=_role_label(token))
+                        of(name, parts_of(token, "words", token.lemma_), reserved_for=_role_label(token))
         # A question in it begins with a word that asks, and hangs from what is done. From a thing, it says which thing.
         elif (token.pos_ in ("VERB", "AUX") and token.head.i != token.i and token.left_edge.tag_ in _ASKS_WITH
               and token.head.pos_ in ("VERB", "AUX", "ADP")):
@@ -749,12 +766,16 @@ def _addressed_arguments(
             continue
         info = fields[name]
         readings: list[tuple[Any, Held]] = []
+        bad_quantity = False
         for one in observations:
             compatible, value = _could_be(one, info, _semantic_type(info))
             if compatible and (name not in hers or one.sort == "quoted words"):
                 readings.append((value, one))
+            elif one.measure is not None and any(isinstance(entry, QuantityInput) for entry in _argument_metadata(info)):
+                bad_quantity = True
         if len(readings) != len(observations):
-            unresolved[name] = "a value explicitly addressed to this input does not fit its contract"
+            unresolved[name] = ("the observed quantity does not fit the input's unit or limits" if bad_quantity
+                                else "a value explicitly addressed to this input does not fit its contract")
         elif any(not _same_value(readings[0][0], value) for value, _one in readings[1:]):
             unresolved[name] = "different values explicitly address this input"
         else:
@@ -1077,9 +1098,11 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
         given[name], came_from[name] = value, source
     ambiguous.update(address_gaps)
     why.update(address_gaps)
-    names = [name for name in names if name not in addressed and name not in address_gaps]
-    has = [one for one in has if not any(one.utterance_digest == span.utterance_digest and _share(one, span)
-                                       for span in reserved)]
+    names = [name for name in names if name not in addressed and name not in address_gaps
+             and not any(isinstance(entry, ArgumentRole) and entry.requires_address
+                         for entry in _argument_metadata(fields[name]))]
+    has = [one for one in has if not one.address_only
+           and not any(one.utterance_digest == span.utterance_digest and _share(one, span) for span in reserved)]
     selectors = {rule.selector for info in fields.values() for rule in info.metadata if isinstance(rule, OperationField)}
     operations = {name: operation_argument_contracts(form, name) for name in sorted(selectors)}
     enumerated = {name: info for name, info in fields.items() if _set_of(info.annotation) and name not in selectors}
