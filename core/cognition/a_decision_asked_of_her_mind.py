@@ -110,6 +110,8 @@ class Asked:
     asks_her_sources: bool = True
     #: A caller-supplied question explicitly suitable to send to an external search source.
     public_context_question: str = ""
+    #: A caller-supplied question for the local sources about the uncertainty behind this choice.
+    local_context_question: str = ""
     #: Read receipts restored by the runtime for this decision's exact context.
     source_reads: tuple[SourceRead, ...] = field(default=(), repr=False, compare=False)
     #: Whether the question and what was heard go into the workspace: not where the asker puts the decision there

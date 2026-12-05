@@ -239,6 +239,58 @@ def test_reconsidering_a_decision_does_not_inherit_other_queries_or_caller_recei
     assert asyncio.run(ask_her_mind(unscoped)).asked.source_reads == ()
 
 
+def test_decision_context_distinguishes_alternatives_and_preserves_previous_receipts(her_sources):
+    from dataclasses import replace
+
+    decision = Asked("which source explains it", ("A", "B"), key="same work",
+                     local_context_question="Which deadline did the note name?",
+                     situation={"private": "Other context"})
+    asyncio.run(sources._collect_choice_context(decision, *sources._choice_questions(decision)))
+    original = sources.decision_source_reads(decision)
+    assert [told.question for read in original for told in read.told] == [decision.local_context_question] * 2
+    reordered = replace(decision, options=("B", "A"))
+    assert sources.decision_source_reads(reordered) == original
+
+    changed = replace(decision, options=("A", "C"))
+    assert sources.decision_source_reads(changed) == ()
+    asyncio.run(sources._collect_choice_context(changed, *sources._choice_questions(changed)))
+    assert sources.decision_source_reads(changed)
+    assert sources.decision_source_reads(decision) == original
+
+
+def test_a_source_cannot_attach_a_passage_to_a_different_question(her_sources, monkeypatch):
+    async def wrong_question(question, _about):
+        return [Told("Another question", LIBRARY, "somewhere", "some words", 42.0)]
+
+    monkeypatch.setitem(sources._ASKS, LIBRARY, wrong_question)
+    assert asyncio.run(asked("The current question", sources=(LIBRARY,))) == []
+    (row,) = sources._recalled()["questions"]
+    assert row["sources"] == [] and row["readings"][0]["status"] == "unavailable"
+
+
+def test_local_sources_can_finish_while_the_web_is_waiting(her_sources, monkeypatch):
+    original = sources._ASKS[WEB]
+
+    async def run():
+        local_has_run = asyncio.Event()
+        library = sources._ASKS[LIBRARY]
+
+        async def web(*args):
+            await asyncio.wait_for(local_has_run.wait(), timeout=1)
+            return await original(*args)
+
+        async def local(*args):
+            result = await library(*args)
+            local_has_run.set()
+            return result
+
+        monkeypatch.setitem(sources._ASKS, WEB, web)
+        monkeypatch.setitem(sources._ASKS, LIBRARY, local)
+        return await asked("Which paths are publicly accessible?")
+
+    assert [piece.source for piece in asyncio.run(run())] == [WEB, LIBRARY, MEMORY]
+
+
 def test_an_empty_source_lookup_retries_after_the_cooldown(her_sources, monkeypatch) -> None:
     decision = Asked("which meaning fits", ("A", "B"), situation={"topic": "botany"})
     now = [1000.0]

@@ -145,6 +145,7 @@ def told_about(
         scoped_memory = row.get("schema") in _SCOPED_SCHEMAS
         read_pages = row.get("schema") == _SOURCE_SCHEMA
         evidence = [told for told in row.get("told") or [] if isinstance(told, dict)
+                    and told.get("question") == row.get("question")
                     and told.get("source") in requested and told.get("words")
                     and (told["source"] != MEMORY or scoped_memory)
                     and (told["source"] != WEB or read_pages)]
@@ -327,12 +328,13 @@ def _ask_of(source: str) -> Callable[[str, str], Awaitable[list[Told]]]:
 
 
 async def _from(sources: Sequence[str], question: str, about: str) -> list[SourceRead]:
-    readings = []
-    for source in sources:
+    async def read(source: str) -> SourceRead:
         evidence: tuple[Told, ...] = ()
         try:
             answers = await asyncio.wait_for(_ask_of(source)(question, about), timeout=WITHIN_S[source])
-            evidence = tuple(t for t in answers if isinstance(t, Told) and t.source == source and t.words.strip())
+            evidence = tuple(t for t in answers if isinstance(t, Told) and t.source == source and t.question == question and t.words.strip())
+            if answers and not evidence:
+                raise LookupError("source returned no evidence scoped to this request")
             status = "complete" if evidence else "empty"
         except TimeoutError:
             status = "timeout"
@@ -340,8 +342,9 @@ async def _from(sources: Sequence[str], question: str, about: str) -> list[Sourc
         except (OSError, RuntimeError, ValueError, TypeError, ImportError, AttributeError, LookupError) as exc:
             status = "unavailable"
             logger.info("%s could not be asked (%s)", source, type(exc).__name__)
-        readings.append(SourceRead(source, status, time.time(), evidence))
-    return readings
+        return SourceRead(source, status, time.time(), evidence)
+
+    return await asyncio.gather(*(read(source) for source in sources))
 
 
 async def read_local_sources(question: str) -> tuple[SourceRead, ...]:
@@ -357,15 +360,21 @@ def _prior_readings(question: str, scope: str, selected: tuple[str, ...]) -> dic
             or (row.get("question"), row.get("query_scope"), row.get("requested_sources")) != (question, scope, list(selected))
         ):
             continue
-        prior = _completed_readings(row, "told")
+        prior = _completed_readings(row, "told", dict.fromkeys(selected, question))
         if row.get("schema") != _SOURCE_SCHEMA:
             prior.pop(WEB, None)
         return prior
     return {}
 
 
-def _completed_readings(row: dict[str, Any], evidence_key: str) -> dict[str, SourceRead]:
-    return {read.source: read for read in _retained_readings(row, evidence_key) if read.completed}
+def _scoped_readings(row: dict[str, Any], evidence_key: str, queries: dict[str, str]) -> tuple[SourceRead, ...]:
+    return tuple(read for read in _retained_readings(row, evidence_key)
+                 if read.source in queries and all(piece.question == queries[read.source] for piece in read.told)
+                 and (read.status != "complete" or read.told))
+
+
+def _completed_readings(row: dict[str, Any], evidence_key: str, queries: dict[str, str]) -> dict[str, SourceRead]:
+    return {read.source: read for read in _scoped_readings(row, evidence_key, queries) if read.completed}
 
 
 def _retained_readings(row: dict[str, Any], evidence_key: str) -> tuple[SourceRead, ...]:
@@ -438,19 +447,29 @@ async def _lookup(question: str, about: str, scope: str, selected: tuple[str, ..
 # ── a choice she could not make ─────────────────────────────────────────────────────────────────────────────────────
 
 def _identity(asked: Asked) -> str:
-    """A decision's identity: its kind and the situation it was asked in, as the seam keys it."""
-    where = asked.key or json.dumps(dict(asked.situation or {}), sort_keys=True, default=str)
-    return f"{asked.kind}|{where}"
+    """Bind retained context to the choice, its alternatives and the source questions."""
+    scope = (asked.kind, asked.key or dict(asked.situation), sorted(set(asked.options)), asked.one_right, _choice_questions(asked))
+    encoded = json.dumps(scope, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str)
+    return hashlib.sha256(encoded.encode()).hexdigest()
 
 
-_CONTEXT_SCHEMA = "aura.decision_context.v5"
+_CONTEXT_SCHEMA = "aura.decision_context.v6"
 # Retry empty lookups later so an unavailable source cannot monopolize the background lane.
 _EMPTY_RETRY_S = 300.0
 
 
 def _choice_questions(decision: Asked) -> tuple[str, str]:
-    local = " ".join(f"{key} {value}" for key, value in sorted(decision.situation.items()) if str(value).strip())
+    local = decision.local_context_question.strip()
+    if not local:
+        local = " ".join(f"{key} {value}" for key, value in sorted(decision.situation.items()) if str(value).strip())
     return local, decision.public_context_question.strip()
+
+
+def _choice_source_queries(local: str, public: str) -> dict[str, str]:
+    queries = {LIBRARY: local or public, MEMORY: local or public} if local or public else {}
+    if public:
+        queries[WEB] = public
+    return queries
 
 
 def decision_source_reads(decision: Asked) -> tuple[SourceRead, ...]:
@@ -461,11 +480,7 @@ def decision_source_reads(decision: Asked) -> tuple[SourceRead, ...]:
     if not (local or public):
         return ()
     row = _decision_context(_identity(decision), local, public)
-    expected = {LIBRARY: local or public, MEMORY: local or public}
-    if public:
-        expected[WEB] = public
-    return tuple(read for read in _retained_readings(row, "found")
-                 if read.source in expected and all(piece.question == expected[read.source] for piece in read.told))
+    return _scoped_readings(row, "found", _choice_source_queries(local, public))
 
 
 async def _collect_choice_context(
@@ -473,11 +488,11 @@ async def _collect_choice_context(
 ) -> None:
     identity = _identity(decision)
     prior = await asyncio.to_thread(_decision_context, identity, local, public)
-    retained = _completed_readings(prior, "found") if not prior.get("complete") else {}
-    fresh = await _from((WEB,), public, "") if public and WEB not in retained else []
-    if local or public:
-        pending_local = tuple(source for source in (LIBRARY, MEMORY) if source not in retained)
-        fresh.extend(await _from(pending_local, local or public, ""))
+    retained = _completed_readings(prior, "found", _choice_source_queries(local, public)) if not prior.get("complete") else {}
+    pending_web = (WEB,) if public and WEB not in retained else ()
+    pending_local = tuple(source for source in (LIBRARY, MEMORY) if (local or public) and source not in retained)
+    web, local_reads = await asyncio.gather(_from(pending_web, public, ""), _from(pending_local, local or public, ""))
+    fresh = [*web, *local_reads]
     by_source = {**retained, **{read.source: read for read in fresh}}
     readings = [by_source[source] for source in SOURCES if source in by_source]
     context = {"schema": _CONTEXT_SCHEMA, "queries": [local, public], "at": time.time(),
@@ -536,12 +551,14 @@ def wonder(question: str, *, about: str = "", sources: Sequence[str] = SOURCES) 
 def wonder_about_a_choice(decision: Asked) -> bool:
     """Schedule independent evidence gathering for an unresolved decision."""
     local, public = _choice_questions(decision)
-    if not local and not public:
+    if not decision.asks_her_sources or not (local or public):
         return False
     identity = _identity(decision)
     prior = _decision_context(identity, local, public)
     at = prior.get("at")
-    if (prior.get("complete") and prior.get("found")) or (isinstance(at, (int, float)) and 0 <= time.time() - at < _EMPTY_RETRY_S):
+    readings = _scoped_readings(prior, "found", _choice_source_queries(local, public))
+    complete = prior.get("complete") and any(read.told for read in readings)
+    if complete or (isinstance(at, (int, float)) and 0 <= time.time() - at < _EMPTY_RETRY_S):
         return False
     return _set_going(identity, lambda: _collect_choice_context(decision, local, public), decision.kind)
 
