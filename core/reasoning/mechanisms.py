@@ -49,6 +49,7 @@ __all__ = [
     "exact",
     "arithmetic_equality_terms",
     "arithmetic_equality_values",
+    "evaluate_numeric_term",
     "decimal_text",
     "minutes",
     "clock",
@@ -200,6 +201,8 @@ def _value(node: ast.AST, names: dict[str, Any]) -> Any:
         return any(_value(value, names) for value in node.values)
     if isinstance(node, ast.BinOp) and type(node.op) in _BINARY:
         left, right = _value(node.left, names), _value(node.right, names)
+        if type(left) in (int, Fraction) and type(right) in (int, Fraction):
+            left, right = Fraction(left), Fraction(right)
         if isinstance(node.op, ast.Pow) and isinstance(right, Fraction) and right.denominator != 1:
             raise ValueError("a fractional power is not exact")
         if isinstance(node.op, ast.Pow):
@@ -252,7 +255,7 @@ def arithmetic_equality_terms(statement: str) -> tuple[str, str] | None:
     return first, second
 
 
-def _numeric_value(expression: str, *, require_operation: bool = False) -> Fraction:
+def evaluate_numeric_term(expression: str, *, require_operation: bool = False) -> Fraction:
     """Evaluate a full term, preserving the original spelling of numeric literals."""
     if len(expression) > 4096:
         raise ValueError("numeric term exceeds the syntax budget")
@@ -260,7 +263,7 @@ def _numeric_value(expression: str, *, require_operation: bool = False) -> Fract
     nodes = list(ast.walk(tree))
     if len(nodes) > 128:
         raise ValueError("numeric term exceeds the syntax budget")
-    if require_operation and not any(isinstance(node, ast.BinOp) for node in nodes):
+    if require_operation and not isinstance(tree.body, (ast.BinOp, ast.UnaryOp)):
         raise ValueError("a computed expression requires an operation")
     literals: dict[str, Fraction] = {}
 
@@ -294,7 +297,7 @@ def _numeric_value(expression: str, *, require_operation: bool = False) -> Fract
 def arithmetic_equality_values(terms: tuple[str, str]) -> tuple[Fraction, Fraction] | None:
     """Evaluate both full terms with exact literals and the shared arithmetic evaluator."""
     try:
-        return _numeric_value(terms[0]), _numeric_value(terms[1])
+        return evaluate_numeric_term(terms[0]), evaluate_numeric_term(terms[1])
     except (SyntaxError, ValueError, ArithmeticError, RecursionError):
         return None
 
@@ -329,7 +332,7 @@ def arithmetic_question_value(question: str) -> Fraction | None:
     values = []
     for term in spans:
         try:
-            values.append(_numeric_value(term, require_operation=True))
+            values.append(evaluate_numeric_term(term, require_operation=True))
         except (SyntaxError, ValueError, ArithmeticError, RecursionError):
             continue
     return values[0] if len(values) == 1 else None

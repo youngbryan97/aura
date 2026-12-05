@@ -149,3 +149,39 @@ def test_a_partial_or_ambiguous_read_cannot_produce_arithmetic_evidence(question
 
     assert computable_answer(question) is None
     assert requested_arithmetic_result(question) is None
+
+
+@pytest.mark.parametrize(
+    "question, expected",
+    [
+        ("What is (37 × 19) − 4?", 699),
+        ("9007199254740993 / 1 = ?", 9007199254740993),
+        ("Compute (18014398509481990 // 2) / (5 // 5)", 9007199254740995),
+        ("What is 9007199254740993.4 + .6?", 9007199254740994),
+        ("How much is (1 / 3) * 3?", 1),
+    ],
+)
+def test_whole_requests_use_exact_literals_and_intermediates(question, expected):
+    from core.conversation.computable_math import complete_integer_arithmetic
+
+    result = complete_integer_arithmetic(question)
+    assert result is not None
+    assert result.value == expected
+    assert result.source == "core.reasoning.mechanisms.evaluate_numeric_term"
+    assert computable_answer(question) == expected
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "2026-12-05",
+        "What is (37 × 19) − 4? Explain it.",
+        "What is 37 × 19? What is 2 + 3?",
+        "What is 37 × 19 = 703?",
+        "What is 1 / 3?",
+    ],
+)
+def test_exact_integer_delivery_requires_a_whole_covered_request(question):
+    from core.conversation.computable_math import complete_integer_arithmetic
+
+    assert complete_integer_arithmetic(question) is None

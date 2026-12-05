@@ -18495,3 +18495,37 @@ def test_aura_now_welfare_recovery_yields_to_explicit_owner_desktop_action():
     )
     assert recovery["defers"] == []
     assert recovery["outcome"] in {"proceed", "constrain"}
+
+
+@pytest.mark.asyncio
+async def test_whole_arithmetic_delivers_the_exact_expression_without_a_draft(monkeypatch):
+    from interface import server as server_module
+    from interface.routes import chat as chat_routes
+
+    async def no_draft(*_args, **_kwargs):
+        pytest.fail("a complete numeric expression already determines its answer")
+
+    patch_chat_lane(monkeypatch, "_restore_owner_session_from_request", lambda *_args, **_kwargs: None)
+    patch_chat_lane(monkeypatch, "_run_cognitive_engine_chat_turn", no_draft)
+    patch_chat_lane(monkeypatch, "_anything_better_than_giving_up", no_draft)
+    _force_full_mind_runtime(monkeypatch, chat_routes)
+
+    response = await server_module.api_chat(
+        server_module.ChatRequest(message="What is (37 × 19) − 4?", session_id="exact-arithmetic"),
+        SimpleNamespace(
+            headers={"X-Aura-Surface": "desktop-ui", "X-Aura-Require-CognitiveEngine": "true"},
+            client=SimpleNamespace(host="test"),
+        ),
+        None,
+        None,
+    )
+
+    assert response.status_code == 200
+    payload = json.loads(response.body)
+    assert payload["response"] == "699"
+    assert payload["status"] == "verified_integer_arithmetic"
+    contract = payload["live_turn_contract"]
+    assert contract["answer_delivery_proven"] is True
+    assert contract["semantic_completion_satisfied"] is True
+    assert contract["model_native_output"] is False
+    assert contract["final_text_authorship"] == "exact_computation_serialization"

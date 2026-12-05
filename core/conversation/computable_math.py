@@ -26,18 +26,20 @@ them.
 
 from __future__ import annotations
 
-import ast
 import math
-import operator
 import re
 import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from fractions import Fraction
 from typing import Any
+
+from core.reasoning.mechanisms import evaluate_numeric_term
 
 __all__ = [
     "operation_outside",
     "evaluate_closed_arithmetic",
+    "complete_integer_arithmetic",
     "COMPUTABLE_FORMS",
     "ComputedNumber",
     "computable_result",
@@ -128,23 +130,6 @@ _MAX_CHOOSE = 10_000
 # `arithmetic_answer_missing` destroyed every draft and the turn ended in a
 # canned apology, live and repeatedly.
 #
-# Evaluated through `ast`, not `eval`: only literals and the arithmetic
-# operators exist in this grammar, so there is no name to resolve, no call to
-# make and nothing to reach.
-_ARITHMETIC_OPS: dict[type, Callable[[Any, Any], Any]] = {
-    ast.Add: operator.add,
-    ast.Sub: operator.sub,
-    ast.Mult: operator.mul,
-    ast.Div: operator.truediv,
-    ast.FloorDiv: operator.floordiv,
-    ast.Mod: operator.mod,
-    ast.Pow: operator.pow,
-}
-
-#: Exponents are capped because 9**9**9 is a denial of service, not a sum.
-_MAX_EXPONENT = 4096
-_MAX_BASE_DIGITS = 100
-
 _WORD_OPERATORS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bto\s+the\s+power\s+of\b", re.IGNORECASE), "**"),
     (re.compile(r"\braised\s+to\b", re.IGNORECASE), "**"),
@@ -183,62 +168,29 @@ def _normalize_notation(text: str) -> str:
     ).translate(_EXPRESSION_NOTATION)
 
 
-def _evaluate_node(node: ast.AST) -> int | float | None:
-    if isinstance(node, ast.Expression):
-        return _evaluate_node(node.body)
-    if isinstance(node, ast.Constant):
-        return node.value if isinstance(node.value, (int, float)) else None
-    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
-        inner = _evaluate_node(node.operand)
-        if inner is None:
-            return None
-        return inner if isinstance(node.op, ast.UAdd) else -inner
-    if isinstance(node, ast.BinOp):
-        handler = _ARITHMETIC_OPS.get(type(node.op))
-        if handler is None:
-            return None
-        left, right = _evaluate_node(node.left), _evaluate_node(node.right)
-        if left is None or right is None:
-            return None
-        if isinstance(node.op, ast.Pow):
-            if not isinstance(right, int) or abs(right) > _MAX_EXPONENT:
-                return None
-            if isinstance(left, int) and len(str(abs(left))) > _MAX_BASE_DIGITS:
-                return None
-        try:
-            return handler(left, right)
-        # not a failure: an operation that refuses these operands has no value to give.
-        except (ArithmeticError, TypeError, ValueError):
-            return None
-    return None
-
-
-def evaluate_closed_arithmetic(expression: str) -> int | float | None:
-    """Compute a complete, bounded literal expression."""
+def _exact_arithmetic(expression: str) -> Fraction | None:
     raw = expression.replace(",", "").strip().replace("^", "**")
     if not raw or len(raw) > 4096 or not re.fullmatch(r"[0-9. +*/%()\t-]+", raw):
         return None
     try:
-        tree = ast.parse(raw, mode="eval")
-    # not a failure: text that does not parse is not the shape this was reading for.
-    except (SyntaxError, ValueError, MemoryError, RecursionError):
+        return evaluate_numeric_term(raw, require_operation=True)
+    # not a failure: out-of-domain expressions have no computed value to serve.
+    except (SyntaxError, ValueError, ArithmeticError, RecursionError):
         return None
-    if not isinstance(tree.body, (ast.BinOp, ast.UnaryOp)) or sum(1 for _ in ast.walk(tree)) > 128:
-        return None
-    value = _evaluate_node(tree)
+
+
+def evaluate_closed_arithmetic(expression: str) -> int | float | None:
+    """Compute a literal expression exactly before projecting to the legacy number type."""
+    value = _exact_arithmetic(expression)
     if value is None:
         return None
-    if isinstance(value, float):
-        if value != value or value in (float("inf"), float("-inf")):
-            return None
-        # A float that is exactly an integer reads as one. 6/3 is 2, not 2.0.
-        if value.is_integer() and abs(value) < 2**53:
-            value = int(value)
-        else:
-            return round(value, 10)
-    if isinstance(value, int):
-        return _renderable(value)
-    return value
+    if value.denominator == 1:
+        return _renderable(value.numerator)
+    try:
+        return round(float(value), 10)
+    # not a failure: the compatibility number type cannot represent this value.
+    except OverflowError:
+        return None
 
 
 def _arithmetic(match: re.Match[str]) -> int | float | None:
@@ -270,8 +222,10 @@ class _ArithmeticPattern:
     "2 ** 40" and "17 * 4839"; only the spelling differs.
     """
 
-    def search(self, text: str) -> re.Match[str] | None:
-        body = _normalize_notation(str(text or "")).strip()
+    def search(self, text: str, *, entire_request: bool = False) -> re.Match[str] | None:
+        if len(text) > 4096:
+            return None
+        body = _normalize_notation(text).strip()
         for pattern, symbol in _WORD_OPERATORS:
             body = pattern.sub(symbol, body)
         # Remove whitespace introduced by replacing a word at the beginning
@@ -293,6 +247,14 @@ class _ArithmeticPattern:
             return None
         elif after.startswith((".", ",")) and (after[1:2].isdecimal() or _notation_touches(after[1:].lstrip()[:1])):
             return None
+        if entire_request:
+            # A bare date or identifier can share the arithmetic grammar.
+            # A result slot or a complete arithmetic question frames the term.
+            if before and _ASKS_TO_COMPUTE_RE.fullmatch(before) and _blank_result_suffix(after):
+                return found
+            if not before and after and after != "." and _blank_result_suffix(after):
+                return found
+            return None
         if not before and _blank_result_suffix(after):
             return found
         # A second written expression is another obligation even when it
@@ -306,6 +268,22 @@ class _ArithmeticPattern:
         if operation_outside(body, *found.span()) is not None:
             return None
         return found
+
+
+def complete_integer_arithmetic(question: str) -> ComputedNumber | None:
+    """Return a result only when the entire request asks for one exact integer."""
+    match = _ArithmeticPattern().search(question, entire_request=True)
+    if match is None:
+        return None
+    value = _exact_arithmetic(match[0])
+    if value is None or value.denominator != 1 or _renderable(value.numerator) is None:
+        return None
+    return ComputedNumber(
+        value=value.numerator,
+        form="complete arithmetic expression",
+        module=evaluate_numeric_term.__module__,
+        function=evaluate_numeric_term.__qualname__,
+    )
 
 
 def _notation_touches(character: str) -> bool:

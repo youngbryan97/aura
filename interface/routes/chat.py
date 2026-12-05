@@ -5392,6 +5392,10 @@ _VERIFIED_STATE_PROJECTION_AUTHORITIES: dict[str, tuple[str, str]] = {
         "longitudinal_self_report_serialization",
         "observed_self_forecasts_and_history",
     ),
+    "verified_integer_arithmetic": (
+        "exact_computation_serialization",
+        "complete_numeric_expression",
+    ),
     "verified_named_work_record": (
         "named_work_record_serialization",
         "observed_work_design_and_outcomes",
@@ -9206,6 +9210,15 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             _chat_delivery.register_chat_delivery_commit_hook(
                 request, lambda payload: _chat_carrying_out.record_work_reply(request_id, payload),
             )
+
+        if not (is_benchmark or conversation_only_surface or _qualified_state_serialization_owner or body.attachments):
+            from core.conversation.computable_math import complete_integer_arithmetic
+            from core.conversation.turn_evidence_custody import record_turn_grounding
+
+            calculation = complete_integer_arithmetic(_semantic_user_message)
+            if calculation is not None:
+                record_turn_grounding(f"Computed {calculation.value} using {calculation.source}.")
+                return await _finalize_fastpath(str(calculation.value), status="verified_integer_arithmetic")
 
         if not is_benchmark and not conversation_only_surface and not _qualified_state_serialization_owner:
             from core.conversation.her_operational_self import longitudinal_self_report
