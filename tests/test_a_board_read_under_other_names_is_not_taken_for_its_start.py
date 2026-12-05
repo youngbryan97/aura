@@ -76,7 +76,9 @@ def test_a_learned_piece_name_survives_a_checkpoint_and_is_used_in_speech() -> N
 
     start = {(0, 0): (0, "0"), (3, 3): (1, "0")}
     learned = HowThePiecesMove.from_the_start(4, 4, start)
-    learned.names["0"] = "runner"
+    learned.names_observed_at(start, {(0, 0): "Runner", (3, 3): "Turret"})
+    assert learned.names == {}
+    learned.names_observed_at(start, {(0, 0): "Runner", (3, 3): "runner"})
     saved = learned.as_memory()
     restored = HowThePiecesMove.from_memory(saved)
     assert restored is not None

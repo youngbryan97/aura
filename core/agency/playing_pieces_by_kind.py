@@ -114,6 +114,7 @@ class Seat:
     #: when she last saw it stand still: a change between two looks at it is a change watched.
     settles: HowLongItSettles = field(default_factory=lambda: HowLongItSettles(STILL_S))
     last_still: str = ""
+    opening_labels: dict[tuple[int, int], str] = field(default_factory=dict)
 
     def rules_square(self, row: int, column: int) -> tuple[int, int]:
         """Rows counted from her back row, columns from her left: her side is the rules' first side."""
@@ -1139,6 +1140,8 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                     rehearsing.rehearsal = lent_rehearsal
                 tell(f"This board begins as the one in {where} does, so I'll start from what I learned there.")
         game.learned.first_was_hers = game.first_is_hers
+        if labels := getattr(seat, "opening_labels", {}):
+            game.learned.names_observed_at(start, labels)
         if held is not None:
             game.held = held
         # What a draw is worth against this opponent, as her games against it have turned out.

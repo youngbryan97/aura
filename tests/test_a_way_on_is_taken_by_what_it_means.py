@@ -286,5 +286,5 @@ def test_a_symbol_needs_a_native_button_before_it_is_offered_to_the_planner(monk
         {"text": "4", "center_x": 0.6, "center_y": 0.5},
         {"text": "Starting Position", "center_x": 0.7, "center_y": 0.5},
     ]
-    way_on._name_symbol_buttons(object(), layout)
+    way_on._name_native_buttons(object(), layout)
     assert [r["text"] for r in way_on._regions({"layout": layout})] == ["Open a new tab", "Starting Position"]

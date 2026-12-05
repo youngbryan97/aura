@@ -71,6 +71,31 @@ def _fewer_than_it_begins_with(start: dict, learned: Any) -> bool:
     return bool(kept) and len(start) < len(kept)
 
 
+def _object_names_on_the_board(window: Any, seat: Any, picture: Any) -> dict:
+    """Read named images at occupied squares in the captured window's coordinate space."""
+    from ApplicationServices import AXUIElementCopyElementAtPosition, AXUIElementCreateApplication
+    from core.capabilities import window_server
+
+    from .their_player import _read
+
+    root = AXUIElementCreateApplication(window.pid)
+    left, top, width, height = window.bounds
+    found = {}
+    for square in seat.start:
+        x, y = seat.centre_share(square, picture)
+        if not (0 <= x < 1 and 0 <= y < 1):
+            continue
+        error, image = AXUIElementCopyElementAtPosition(root, left + x * width, top + y * height, None)
+        if error or image is None or _read(image, "AXRole") != "AXImage":
+            continue
+        name = _read(image, "AXTitle") or _read(image, "AXDescription")
+        if isinstance(name, str):
+            found[square] = name
+    current = window_server.window_of(window.owner, on_screen_only=True)
+    return found if current is not None and (current.pid, current.number, current.bounds) == (
+        window.pid, window.number, window.bounds) else {}
+
+
 async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[str, Any],
                                    seen: dict[str, Any] | None = None, *, resume: bool = False) -> dict[str, Any] | None:
     """Where ``target_app``'s window shows two sides of pieces at their start, play the game and say what came of it;
@@ -178,6 +203,14 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         keep["board_refused_with_words"] = words
         keep["board_kinds_unresolved"] = True
         return None
+    named = getattr(learned, "names", {})
+    if retained is None and not named.keys() >= {kind for _, kind in seat.start.values()}:
+        try:
+            seat.opening_labels = await asyncio.wait_for(
+                asyncio.to_thread(_object_names_on_the_board, window, seat, picture), 1.0,
+            )
+        except (AttributeError, ImportError, OSError, RuntimeError, TimeoutError, TypeError, ValueError) as exc:
+            logger.debug("the board did not supply accessible piece names: %s", type(exc).__name__)
     # The rehearsal she has in hand from a game this sitting, or the one kept with her record, whichever has run more
     # rounds: practice between games (core/agency/practising_between_games.py) keeps its rounds with the record.
     in_hand, recorded = keep.get("pieces_rehearsal"), kept.get("rehearsal")

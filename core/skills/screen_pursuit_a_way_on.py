@@ -59,6 +59,8 @@ def _regions(reading: dict[str, Any]) -> list[dict[str, Any]]:
         except (TypeError, ValueError):
             continue
         one = {"text": text, "x": x, "y": y}
+        if region.get("native_button"):
+            one["native_button"] = True
         if isinstance(region.get("within"), (list, tuple)) and len(region["within"]) == 4:
             one["within"] = [float(v) for v in region["within"]]
         found.append(one)
@@ -183,7 +185,7 @@ async def _its_own_pixels_read(target_app: str) -> dict[str, Any] | None:
         # Fractions of the picture, top-left, as every reading gives them.
         layout.append({"text": region.get("text", ""), "center_x": x / wide if x > 1.5 else x,
                        "center_y": y / tall if y > 1.5 else y})
-    await asyncio.to_thread(_name_symbol_buttons, window, layout)
+    await asyncio.to_thread(_name_native_buttons, window, layout)
     return {
         "ok": True, "layout": layout, "bounds": list(window.bounds), "window_number": window.number,
     } if layout else None
@@ -209,28 +211,29 @@ def _native_button_at(window: Any, x: float, y: float) -> Any:
     return None
 
 
-def _name_symbol_buttons(window: Any, layout: list[dict[str, Any]]) -> None:
-    """Keep visible symbols when the window confirms that they are controls."""
+def _name_native_buttons(window: Any, layout: list[dict[str, Any]]) -> None:
+    """Read the role and accessible name at visible labels in the same window."""
     from .their_player import _read
 
     candidates = [
         region for region in layout
-        if (symbol := str(region.get("text") or "").strip())
-        and len(symbol) <= 3
-        and all(unicodedata.category(char)[0] in {"P", "S"} for char in symbol)
+        if str(region.get("text") or "").strip()
     ]
     try:
-        for region in candidates[:16]:
+        for region in candidates[:40]:
             button = _native_button_at(window, region["center_x"], region["center_y"])
             if button is None:
                 continue
-            region["native_button"] = True
-            name = next((str(value) for key in ("AXTitle", "AXDescription", "AXHelp")
-                         if (value := _read(button, key))), "")
-            if name:
-                region["text"] = name
+            names = [" ".join(str(value).split()) for key in ("AXTitle", "AXDescription", "AXHelp")
+                     if (value := _read(button, key))]
+            seen = " ".join(region["text"].split())
+            symbolic = all(unicodedata.category(char)[0] in {"P", "S"} for char in seen)
+            if names and symbolic:
+                region["text"] = names[0]
+            if any(name.casefold() == region["text"].casefold() for name in names):
+                region["native_button"] = True
     except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
-        logger.debug("symbol controls could not be read: %s", type(exc).__name__)
+        logger.debug("native controls could not be read: %s", type(exc).__name__)
 
 
 def _press_native_button(window_number: int, target_app: str, bounds: list[int], region: dict[str, Any]) -> bool:
@@ -269,7 +272,7 @@ async def _touch_control(region: dict[str, Any], reading: dict[str, Any], target
 
     bounds = list(reading.get("bounds") or [])
     window = reading.get("window_number")
-    if retry and window and not proof_run_active():
+    if (retry or region.get("native_button")) and window and not proof_run_active():
         if await asyncio.to_thread(_press_native_button, window, target_app, bounds, region):
             return True
     return await click_normalized(region["x"], region["y"], expect_app=target_app, bounds=bounds)
@@ -316,7 +319,8 @@ async def _a_way_through(target_app: str, act: str, regions: list[dict[str, Any]
 
     from .screen_pursuit_what_a_control_led_to import a_way_through, labels_to_weigh
 
-    present = [r["text"] for r in regions if not _names(r["text"], target_app)]
+    present = [r["text"] for r in regions if any(ch.isalpha() for ch in r["text"])
+               and not _names(r["text"], target_app)]
     labels = await asyncio.to_thread(labels_to_weigh, target_app, present)
     if not labels:
         return None
@@ -526,8 +530,9 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
     # their own, the one that stands out is taken, where it means more than the middle of what the screen says. LIVE
     # 23 November 2026 at a finished game "BLACK Stockfish", a heading over the players' names, was nearer "play a game
     # against Stockfish" (0.77) than the "New Game" button (0.60); pressing it laid "Player not found" over the board.
-    boxed = [i for i, control in enumerate(controls) if _a_box_of_its_own(control, controls)]
-    if len(boxed) >= 2:
+    native = [i for i, control in enumerate(controls) if any(region.get("native_button") for region in control)]
+    boxed = native or [i for i, control in enumerate(controls) if _a_box_of_its_own(control, controls)]
+    if native or len(boxed) >= 2:
         among = _stands_out([scores[i] for i in boxed])
         if among is not None and scores[boxed[among]] > float(np.median(scores)):
             if boxed[among] != chosen and chosen is not None:
@@ -602,6 +607,7 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
         near /= np.linalg.norm(near, axis=1, keepdims=True) + 1e-12
         closeness = near[1:] @ near[0]
         order = [control[i] for i in np.argsort(-closeness)]
+    order.sort(key=lambda region: not region.get("native_button"))
     for region in order:
         if not await _touch_control(region, reading, target_app, retry=retry):
             continue

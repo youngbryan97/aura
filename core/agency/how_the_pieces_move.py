@@ -1593,6 +1593,18 @@ class HowThePiecesMove:
             return "the piece that steps forward"
         return "the piece that steps one square"
 
+    def names_observed_at(self, cells: dict[Square, tuple[int, str]], labels: dict[Square, str]) -> None:
+        """Bind object labels only where two visible instances agree and the label identifies one kind."""
+        seen: dict[str, list[str]] = {}
+        for square, label in labels.items():
+            label = " ".join(label.split()).casefold()
+            if square in cells and label and len(label) <= 80:
+                seen.setdefault(cells[square][1], []).append(label)
+        counts = {label: sum(label in names for names in seen.values()) for names in seen.values() for label in names}
+        for kind, names in seen.items():
+            if len(names) >= 2 and len(set(names)) == 1 and counts[names[0]] == 1:
+                self.names[kind] = names[0]
+
 
 def _mirrored(steps: list[Step], ways: dict[Direction, _Seen]) -> list[Step]:
     """Each step and its left-right image, unless the image's way has been seen and not gone."""

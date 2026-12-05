@@ -89,6 +89,14 @@ def test_where_nothing_is_seen_drawn_around_the_words_the_words_alone_decide(scr
     assert pressed == ["Stockfish"]
 
 
+def test_a_named_enabled_button_decides_without_ocr_detecting_its_border(screen) -> None:
+    layout, pressed = screen
+    layout[:] = _layout(boxed=False)
+    next(region for region in layout if region["text"] == "New Game")["native_button"] = True
+    assert asyncio.run(way_on.took_a_way_on("en-croissant", ASKED, {}, nothing_answered=True))
+    assert pressed == ["New Game"]
+
+
 def test_a_box_holding_other_words_is_not_a_box_of_its_own() -> None:
     controls = way_on._controls(way_on._regions({"layout": _layout(boxed=True)}))
     own = {" ".join(r["text"] for r in c): way_on._a_box_of_its_own(c, controls) for c in controls}
