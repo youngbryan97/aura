@@ -42,7 +42,7 @@ from core.cognition.language_limits import certify
 from core.cognition.primitive_invention import (
     Transition,
     _index_forms,
-    discriminating_probe,
+    explains,
 )
 from core.cognition.relation_language import RelationLanguage
 from core.cognition.value_order import solve_ordering, solve_ordering_then_move
@@ -480,13 +480,12 @@ def _the_one_thing_worth_asking_him(
         return ""
     if best is None:
         return ""
-    left = len(readings) - best.tells_apart
-    beyond = "" if left <= 0 else f", leaving {left} still to separate"
     shown = sorted((str(list(answer)), name) for name, answer in best.expects.items())
+    separation = ("The result would tell them apart." if best.tells_apart == len(readings) and not best.silent
+                  else f"The rules predict {best.tells_apart} different results, so it could narrow them down.")
     return (
-        f" Show me what {list(best.do)} becomes and I will know which: it splits "
-        f"them {best.tells_apart} ways{beyond}. "
-        f"{shown[0][1]} says {shown[0][0]}; {shown[-1][1]} says {shown[-1][0]}."
+        f" Show me what {list(best.do)} becomes. {separation} "
+        f"{shown[0][1]} predicts {shown[0][0]} and {shown[-1][1]} predicts {shown[-1][0]}."
     )
 
 
@@ -1248,7 +1247,7 @@ def answer_sequence_question(text: Any) -> str:
 
 
 def _the_sequence_answer(text: Any) -> _SequenceAnswer | None:
-    """The answer and the rule behind it, or "" when there is nothing to say.
+    """The answer and its evidence state, or None when no rule was found.
 
     The shape is kept afterwards, so a later question of the same kind is
     settled from fewer examples. A library beside the live path cannot do that.
@@ -1258,7 +1257,7 @@ def _the_sequence_answer(text: Any) -> _SequenceAnswer | None:
     if question is None:
         return None
     language = _language()
-    found = language.explain(list(question.shown))
+    found = language.explain(question.shown, about=(len(question.asked),))
 
     # A shape already learned, where the observations do not pin the positional
     # answer.
@@ -1279,11 +1278,7 @@ def _the_sequence_answer(text: Any) -> _SequenceAnswer | None:
     # compared positional forms to each other — so it saw no rival on a world
     # whose only rival was of the other kind, and reported the evidence as
     # settled when it was one example.
-    thin = (
-        len(question.shown) < 2
-        or discriminating_probe(list(question.shown), known_forms=language.forms)
-        is not None
-    )
+    thin = len(question.shown) < 2 or (found is not None and not found.settled)
     known = language.order_that_explains(list(question.shown))
     if known is not None and (found is None or thin):
         answer = known.apply(tuple(question.asked))
@@ -1416,33 +1411,33 @@ def _the_sequence_answer(text: Any) -> _SequenceAnswer | None:
     if len(result) > len(question.asked):
         return None
 
-    # What the evidence did not settle is not learned.
-    #
-    # A rival that fits everything shown and disagrees about what comes next
-    # means the observations chose no rule. Saying so and then admitting one of
-    # them anyway says two different things, and the admitted one is what
-    # steers the next question — so the saying was decoration. This is the same
-    # discipline the induced-meaning path follows a few hundred lines up.
-    probe = discriminating_probe(list(question.shown), known_forms=language.forms)
-    # How many fit, not whether one does.
-    #
-    # The probe reports every rival and the reply named the first of them, so a
-    # question with four surviving rules was answered "X fits just as well" —
-    # true of X, and quietly false about the size of what she had not decided.
-    # The count is the whole fact about the evidence, and it is free.
-    rivals = [
-        text for text, _rule in (probe.rivals if probe is not None else ()) if text != found.form
-    ]
-    rival_form = rivals[0] if rivals else ""
-    rival_says = (
-        _what_a_form_says(rival_form, tuple(question.asked), language)
-        if rival_form
-        else None
-    )
-    also = "" if len(rivals) < 2 else f", and {len(rivals) - 1} more"
+    # Execute the same fitting programs the induction search found. A
+    # representative from a diagnostic example can stand for several rules
+    # on that example while those rules disagree on the requested input.
+    rivals = {name: run for name, run in found.fitting_operators if explains(run, question.shown)}
+    available = {found.form: found.apply, **rivals}
+    for name, run in rivals.items():
+        try:
+            predicted = tuple(run(question.asked))
+        except (ArithmeticError, IndexError, TypeError, ValueError):
+            return _SequenceAnswer(
+                f"{name.capitalize()} fits the examples, but I can't apply it to the new case. "
+                "One more example at this length could narrow down the rule.",
+                _SequenceStatus.NEEDS_EXAMPLE,
+            )
+        if predicted != result:
+            example = _the_one_thing_worth_asking_him(
+                available, len(question.asked), lambda operator, state: operator(state),
+            )
+            return _SequenceAnswer(
+                "I cannot answer this one yet. "
+                f"{found.form.capitalize()} and {name} both fit the examples. "
+                "They disagree about this case. "
+                f"One gives {list(result)} and the other gives {list(predicted)}.{example}",
+                _SequenceStatus.NEEDS_EXAMPLE,
+            )
 
-    unsettled = bool(rival_form)
-    if not unsettled:
+    if not rivals and found.settled:
         language.admit(found)
         language.refactor()
         target = _language_path()
@@ -1450,69 +1445,14 @@ def _the_sequence_answer(text: Any) -> _SequenceAnswer | None:
             language.path = target
             language.save()
 
-    if unsettled and rival_says is not None and tuple(rival_says) != tuple(result):
-        # They disagree about THIS case. Any answer would be a guess dressed as
-        # a rule.
+    if rivals:
         return _SequenceAnswer(
-            "I cannot answer this one yet, and it is worth saying why.\n\n"
-            f"{found.form.capitalize()} and {rival_form}{also} account for every "
-            "example you showed me, and they disagree about this case: one says "
-            f"{list(result)} and the other {list(rival_says)}."
-            f"{_which_example_parts_the_forms(probe, found, question, language)}",
-            _SequenceStatus.NEEDS_EXAMPLE,
+            f"{list(result)}\n\n"
+            f"All {len(available)} fitting rules give that result for this input. "
+            f"One of the rules is {found.form}.",
+            _SequenceStatus.RESOLVED,
         )
-
-    said = (
-        f"{list(result)}\n\n"
-        f"The rule, worked out from the examples: {found.form}."
+    return _SequenceAnswer(
+        f"{list(result)}\n\nThe rule, worked out from the examples: {found.form}.",
+        _SequenceStatus.RESOLVED,
     )
-
-    # Whether anything else fits equally well is a fact about the evidence, not
-    # a hedge about the answer. On thin observations the rule was stated with
-    # the same confidence either way: one example of (1,2,3) becoming (3,2,1)
-    # is a mirror and is just as much an exchange of the ends, and only the
-    # first was ever said.
-    if unsettled:
-        said += (
-            f"\n\n{rival_form.capitalize()}{also} fits everything you showed just "
-            f"as well, and says the same about this one — so I could answer it "
-            f"without deciding between them, and I have not."
-            f"{_which_example_parts_the_forms(probe, found, question, language)}"
-        )
-    return _SequenceAnswer(said, _SequenceStatus.RESOLVED)
-
-
-def _which_example_parts_the_forms(
-    probe: Any, found: Any, question: Any, language: Any
-) -> str:
-    """The example to ask for, weighed against every rival form rather than one.
-
-    The probe hands back a state that parts the two forms it happened to
-    compare. Where five forms survive that state settles one bit and leaves the
-    rest, and she would have to ask again.
-    """
-    forms = {found.form: found.form}
-    for text, _rule in getattr(probe, "rivals", ()) or ():
-        forms[text] = text
-    return _the_one_thing_worth_asking_him(
-        forms,
-        len(question.asked),
-        lambda form, state: _what_a_form_says(form, state, language),
-    )
-
-
-def _what_a_form_says(
-    form: str, cells: tuple[Any, ...], language: Any
-) -> tuple[Any, ...] | None:
-    """What a rule of that form would make of these cells, or nothing."""
-    from core.cognition.primitive_invention import rule_for_description
-
-    rule = (getattr(language, "rules", {}) or {}).get(form) or rule_for_description(form)
-    if rule is None:
-        return None
-    try:
-        size = len(cells)
-        return tuple(cells[rule(index, size)] for index in range(size))
-    # not a failure: a rule that indexes off the end of this state does not read it.
-    except (IndexError, TypeError, ValueError, AttributeError):
-        return None

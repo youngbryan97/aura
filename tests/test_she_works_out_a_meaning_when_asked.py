@@ -224,7 +224,7 @@ def test_and_she_refuses_the_case_the_readings_disagree_about():
     said = answer_sequence_question(ambiguous)
     assert "cannot answer this one yet" in said
     assert "disagree about this case" in said
-    assert "would tell them apart" in said or "I will know which" in said
+    assert "would tell them apart" in said or "could narrow them down" in said
 
 
 def test_but_answers_a_case_they_agree_about():

@@ -162,3 +162,44 @@ def test_a_length_the_caller_names_is_actually_looked_at():
         _which_others_disagree(found.form, {found.form: ("", None)}, shown, about=(11,))
         == ()
     )
+
+
+@pytest.mark.parametrize("last_prediction, status", [
+    ("agree", "resolved"), ("disagree", "needs_example"), ("undefined", "needs_example"),
+])
+def test_sequence_checks_every_fitting_program_on_the_requested_input(monkeypatch, last_prediction, status):
+    from types import SimpleNamespace
+
+    from core.cognition import sequence_induction as sequence
+    from core.cognition.primitive_invention import InventedRelation
+
+    shown = (Transition((1, 2, 3), (1, 2, 3)), Transition((5, 6, 7, 8), (5, 6, 7, 8)))
+    asked = (21, 22, 23, 24, 25)
+    question = sequence.SequenceQuestion(shown, asked)
+
+    def third_rule(row):
+        if row != asked:
+            return row
+        if last_prediction == "undefined":
+            raise ValueError("outside the rule's domain")
+        return row[::-1] if last_prediction == "disagree" else row
+
+    found = InventedRelation(
+        "rearrangement", "first rule", True, lambda row: row, settled=False,
+        fitting_operators=(("second rule", lambda row: row), ("third rule", third_rule)),
+    )
+
+    def explain(observations, *, about):
+        assert observations == shown and about == (len(asked),)
+        return found
+
+    language = SimpleNamespace(explain=explain, order_that_explains=lambda _: None,
+                               admit=lambda _: pytest.fail("unsettled rule was learned"))
+    monkeypatch.setattr(sequence, "read_sequence_question", lambda _: question)
+    monkeypatch.setattr(sequence, "_language", lambda: language)
+    result = sequence._the_sequence_answer("request")
+    assert result is not None and result.status.value == status
+    if last_prediction == "disagree":
+        assert "third rule" in result.text and str(list(asked[::-1])) in result.text
+    if last_prediction == "agree":
+        assert result.text.startswith(str(list(asked)))

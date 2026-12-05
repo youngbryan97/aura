@@ -284,6 +284,9 @@ class InventedRelation:
     #: What a question would have to separate.
     also_fits: tuple[str, ...] = ()
     detail: dict[str, Any] = field(default_factory=dict)
+    fitting_operators: tuple[tuple[str, Callable[[tuple[Any, ...]], tuple[Any, ...]]], ...] = field(
+        default=(), repr=False, compare=False,
+    )
 
     def __str__(self) -> str:
         return f"{self.kind}: {self.form}"
@@ -1534,6 +1537,10 @@ def invent_relation(
                 settled=not disagreeing and len(observed) >= ENOUGH_TO_SETTLE,
                 also_fits=disagreeing,
                 detail={"fitting_shapes": sorted(shared)},
+                fitting_operators=tuple(
+                    (name, _permutation_operator(candidate))
+                    for name, (_family, candidate) in shared.items() if name != description
+                ),
             )
         if shared:
             return None
