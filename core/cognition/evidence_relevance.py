@@ -479,17 +479,24 @@ def _read_by_meaning(wanted: list[str], by_meaning: Callable[[list[str]], Any]) 
             _MEANT.move_to_end(key)
     missing = {key: text for key, text in zip(keys, wanted, strict=True) if key not in found}
     if missing:
-        made = by_meaning(list(missing.values()))
-        if made is None or len(made) != len(missing):
-            return []
-        found.update(zip(missing, made, strict=True))
-        with _LOCK:
-            # Vectors of an engine that has since been changed are for this answer alone.
-            if generation == _CACHE_ENGINE_TOKEN:
-                for key in missing:
-                    _MEANT[key] = found[key]
-                while len(_MEANT) > _MEANT_MAX:
-                    _MEANT.popitem(last=False)
+        from core.memory.vector_memory_engine import encoding_is_in_the_background
+
+        # Work nobody waits for reads a text at a time and keeps each, so when it yields the encoder to somebody
+        # waiting it loses only the text in hand. Read whole, a surface's examples yielded part-way were all read
+        # again the next time.
+        parts = [[key] for key in missing] if encoding_is_in_the_background() else [list(missing)]
+        for part in parts:
+            made = by_meaning([missing[key] for key in part])
+            if made is None or len(made) != len(part):
+                return []
+            found.update(zip(part, made, strict=True))
+            with _LOCK:
+                # Vectors of an engine that has since been changed are for this answer alone.
+                if generation == _CACHE_ENGINE_TOKEN:
+                    for key in part:
+                        _MEANT[key] = found[key]
+                    while len(_MEANT) > _MEANT_MAX:
+                        _MEANT.popitem(last=False)
     return [[float(x) for x in found[key]] for key in keys]
 
 

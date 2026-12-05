@@ -50,6 +50,7 @@ Wire to orchestrator:
 
 import asyncio
 import contextlib
+import contextvars
 import hashlib
 import json
 import logging
@@ -161,6 +162,30 @@ class RecalledMemory:
 
 class EmbeddingWorkDeferredError(RuntimeError):
     """Low-priority embedding yielded before competing with foreground work."""
+
+
+#: Set by work nobody waits for, so each encode it makes stops at its next boundary for one somebody waits for. A flag
+#: on each call reaches only the callers that pass it, and the idle warm of every language surface reaches the encoder
+#: through calls that pass none: LIVE 5 December 2026 it held the encoder from 14:36 to 14:44 UTC while her read
+#: of what a screen's controls meant waited behind it.
+_IN_THE_BACKGROUND: contextvars.ContextVar[bool] = contextvars.ContextVar("encoding_in_the_background", default=False)
+
+
+@contextlib.contextmanager
+def encoding_in_the_background() -> Any:
+    """Within this, an encode yields to a caller waiting for the encoder, or to her model answering, by raising
+    ``EmbeddingWorkDeferredError`` at its next boundary. A thread started with ``asyncio.to_thread`` inside it carries
+    it."""
+    token = _IN_THE_BACKGROUND.set(True)
+    try:
+        yield
+    finally:
+        _IN_THE_BACKGROUND.reset(token)
+
+
+def encoding_is_in_the_background() -> bool:
+    """Whether the work asking is work nobody waits for."""
+    return _IN_THE_BACKGROUND.get()
 
 
 def _on_a_running_loop() -> bool:
@@ -734,6 +759,7 @@ class EmbeddingEngine(_EmbedsWithoutAModel):
         tokenizer = getattr(model, "tokenizer", None)
         if tokenizer is None:
             raise RuntimeError("embedding_model_tokenizer_unavailable")
+        background = background or _IN_THE_BACKGROUND.get()
         prefix = embedding_model.query_prompt(query_task) if query_task is not None else ""
         # The views are cut with the same tokenizer the encode uses, so they
         # are cut under the same lock. Cutting outside it let a warmup cut

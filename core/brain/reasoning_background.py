@@ -213,7 +213,8 @@ async def _learn_one_step() -> dict[str, Any]:
         return str((out.get("content") or out.get("response") or "") if isinstance(out, dict) else (out or ""))
 
     try:
-        documents, queries = _her_embedder()
+        # Off her loop: the embedding runtime's lifecycle lock blocks (lockdep, LIVE 5 December 2026 14:41:46 UTC).
+        documents, queries = await asyncio.to_thread(_her_embedder)
         result = await learn_one_step(propose_one, documents=documents, queries=queries)
     except (ImportError, OSError, RuntimeError, AttributeError, KeyError, TypeError, ValueError) as exc:
         record_degradation("reasoning_background_learn_in_use", exc, severity="warning",

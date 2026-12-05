@@ -117,6 +117,13 @@ def _cosines(rows: np.ndarray, columns: np.ndarray) -> np.ndarray:
     return np.divide(products, scale, out=np.zeros_like(products), where=scale > 0.0)
 
 
+def _gave_way(exc: BaseException) -> bool:
+    """Whether the encoder was yielded by work nobody waits for, which another encoder must not then be asked for."""
+    from core.memory.vector_memory_engine import EmbeddingWorkDeferredError
+
+    return isinstance(exc, EmbeddingWorkDeferredError)
+
+
 def her_encoder_only(sentences: Iterable[str]) -> list[list[float]]:
     """Vectors from the encoder her app holds, only when it is loaded already; [] otherwise, so a surface abstains.
 
@@ -132,6 +139,8 @@ def her_encoder_only(sentences: Iterable[str]) -> list[list[float]]:
 
         return vectors_if_ready(texts)
     except _RECOVERABLE as exc:
+        if _gave_way(exc):
+            raise
         logger.debug("her app's encoder was not asked (%s: %s); nothing is decided", type(exc).__name__, exc)
         return []
 
@@ -153,6 +162,8 @@ def embed_sentences(sentences: Iterable[str]) -> list[list[float]]:
 
         held = vectors_if_ready(texts)
     except _RECOVERABLE as exc:
+        if _gave_way(exc):
+            raise
         logger.debug("her app's encoder was not asked (%s: %s); the shared runtime is", type(exc).__name__, exc)
         held = []
     if held:
@@ -167,6 +178,8 @@ def embed_sentences(sentences: Iterable[str]) -> list[list[float]]:
             vectors = by_meaning(texts)
             return [] if vectors is None else [[float(value) for value in vector] for vector in vectors]
     except _RECOVERABLE as exc:
+        if _gave_way(exc):
+            raise
         record_degradation(
             "language.learned_matcher",
             exc,
@@ -208,10 +221,24 @@ def warm_all(limit: int = 8) -> int:
 
     Returns how many phrasings were settled across all of them.
     """
+    from core.memory.vector_memory_engine import (
+        EmbeddingWorkDeferredError,
+        encoding_in_the_background,
+    )
+
     settled = 0
-    for surface in registered_surfaces():
-        settled += surface.warm(limit=limit)
-        surface.save()
+    # Nobody waits for this, so the encoder is given up to anybody who does. LIVE 5 December 2026 it was not: the warm
+    # held the encoder from 14:36 to 14:44 UTC, and her read of what a screen's controls meant waited the whole time.
+    with encoding_in_the_background():
+        for surface in registered_surfaces():
+            try:
+                settled += surface.warm(limit=limit)
+            except EmbeddingWorkDeferredError:
+                # not a failure: somebody is waiting for the encoder, and the rest is for the next idle tick.
+                logger.debug("the warm of the language surfaces gave the encoder up after %d settled", settled)
+                surface.save()
+                break
+            surface.save()
     return settled
 
 
