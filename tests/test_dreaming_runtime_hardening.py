@@ -286,6 +286,32 @@ async def test_self_optimizer_is_opt_in_for_live_runtime(tmp_path, monkeypatch):
     assert result == {"ok": False, "error": "self_optimizer_disabled_for_live_runtime"}
 
 
+@pytest.mark.asyncio
+async def test_self_optimizer_refuses_a_teacher_only_dataset_even_when_enabled(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from core.adaptation import self_optimizer
+
+    dataset = tmp_path / "legacy-mixed.jsonl"
+    dataset.write_text('{"prompt": "question", "response": "draft", "audit_verified": true}\n' * 6)
+    optimizer = self_optimizer.SelfOptimizer(
+        base_model_path=str(tmp_path / "model"),
+        dataset_path=str(dataset),
+        adapter_path=str(tmp_path / "adapter" / "adapters.safetensors"),
+    )
+    monkeypatch.setenv("AURA_SELF_OPTIMIZER_ENABLED", "1")
+    monkeypatch.setattr(self_optimizer, "is_shutdown_requested", lambda: False)
+    monkeypatch.setattr(self_optimizer, "resolve_orchestrator", lambda: None)
+    monkeypatch.setattr(self_optimizer, "background_activity_reason", lambda *_a, **_k: "")
+    monkeypatch.setattr(self_optimizer.psutil, "virtual_memory", lambda: SimpleNamespace(available=16 << 30))
+
+    async def trainer(*args, **kwargs):
+        pytest.fail("teacher-only content reached the trainer")
+
+    monkeypatch.setattr(optimizer, "_run_gateway_command", trainer)
+    assert (await optimizer.optimize()) == {"ok": False, "error": "insufficient_verified_training_examples", "samples": 0}
+
+
 def test_self_optimizer_cannot_write_the_active_cortex_pointer():
     import inspect
 

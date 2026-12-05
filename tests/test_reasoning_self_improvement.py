@@ -154,3 +154,21 @@ def test_verified_training_dataset_is_idempotent_across_writers(tmp_path):
     assert {row["text"] for row in rows} == {
         f"User: {item['prompt']}\nAura: {item['completion']}" for item in (left, right)
     }
+
+
+def test_optimizer_input_reopens_only_content_bound_reasoning_rows(tmp_path):
+    import json
+
+    from core.adaptation.finetune_pipe import FinetunePipe, verified_reasoning_examples
+
+    pipe = FinetunePipe(str(tmp_path))
+    example = {"prompt": "Add 2 and 2.", "completion": "4", "task_type": "math"}
+    assert asyncio.run(pipe.record_verified_reasoning([example, {**example, "task_type": "logic"}])) == 2
+    candidate = {"text": "unverified teacher response", "audit_verified": True}
+    tampered = json.loads(pipe.dataset_path.read_text().splitlines()[0])
+    tampered["text"] = "User: Add 2 and 2.\nAura: 5"
+    with pipe.dataset_path.open("a") as stream:
+        stream.write(json.dumps(candidate) + "\n")
+        stream.write(json.dumps(tampered) + "\n")
+
+    assert verified_reasoning_examples(pipe.dataset_path) == [{"text": "User: Add 2 and 2.\nAura: 4"}]

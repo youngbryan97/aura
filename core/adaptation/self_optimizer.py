@@ -5,6 +5,7 @@ Orchestrates on-device LoRA fine-tuning for Aura's internal Nucleus models.
 This allows Aura to update her own weights based on captured experiences.
 """
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -13,6 +14,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from core.adaptation.finetune_pipe import verified_reasoning_examples, verified_reasoning_path
 from core.learning.cortex_generation_upgrade import record_upgrade_candidate
 from core.runtime import resource_psutil as psutil
 from core.runtime.background_policy import background_activity_reason
@@ -76,31 +78,14 @@ class SelfOptimizer:
             logger.warning("Nucleus: Insufficient RAM for LoRA. Requires 8GB free.")
             return {"ok": False, "error": "insufficient RAM (need 8 GB free)"}
             
-        if not self.dataset_path.exists():
-            return {"ok": False, "error": f"Dataset missing: {self.dataset_path}"}
-            
-        # Check if we have enough data to bother (min 5 samples). Parse and
-        # validate here so a single malformed JSONL line can neither crash the
-        # cycle later nor let a mostly-empty/garbage file reach the trainer.
-        raw_lines = self.dataset_path.read_text(encoding="utf-8").splitlines()
-        data: list[Any] = []
-        malformed = 0
-        for line in raw_lines:
-            if not line.strip():
-                continue
-            try:
-                entry = json.loads(line)
-            except (json.JSONDecodeError, ValueError):
-                malformed += 1
-                continue
-            if isinstance(entry, dict):
-                data.append(entry)
-            else:
-                malformed += 1
-        if malformed:
-            logger.warning("Nucleus: Skipped %d malformed dataset line(s).", malformed)
+        try:
+            data = await asyncio.to_thread(verified_reasoning_examples, self.dataset_path)
+        except (OSError, UnicodeError) as exc:
+            record_degradation("self_optimizer", exc, severity="warning", action="training dataset could not be read")
+            return {"ok": False, "error": "verified_training_dataset_unreadable"}
         if len(data) < 5:
-            return {"ok": False, "error": "Insufficient valid data in dataset for training"}
+            return {"ok": False, "error": "insufficient_verified_training_examples", "samples": len(data)}
+        dataset_sha256 = hashlib.sha256(json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
 
         # Atomic claim: hold the guard lock across the read-and-set so a race
         # between two callers (all preflight checks having passed) resolves to
@@ -213,6 +198,7 @@ class SelfOptimizer:
                         metadata={
                             "adapter_path": str(self.adapter_output.parent),
                             "samples": len(data),
+                            "dataset_sha256": dataset_sha256,
                             "iters": int(iters),
                             "batch_size": int(batch_size),
                         },
@@ -386,12 +372,11 @@ def get_self_optimizer() -> SelfOptimizer:
     with _optimizer_lock:
         if _optimizer_instance is not None:
             return _optimizer_instance
-        from core.brain.llm.model_paths import BASE_DIR
         from core.brain.llm.model_registry import get_adapter_path, get_model_path
         from core.event_bus import get_event_bus
 
         base_path = get_model_path()
-        dataset = BASE_DIR / "data" / "synthetic_training" / "lora_dataset.jsonl"
+        dataset = verified_reasoning_path()
         adapter = get_adapter_path() / "adapters.safetensors"
         
         _optimizer_instance = SelfOptimizer(

@@ -200,7 +200,7 @@ class DreamerV2:
             logger.warning("Metabolism step failed: %s", e)
             results["metabolism"] = {"error": str(e)}
 
-        # 5.5 Knowledge Distillation (Gemini → LoRA dataset)
+        # 5.5 Collect local teacher proposals.
         try:
             from core.adaptation.distillation_pipe import get_distillation_pipe
             distiller = get_distillation_pipe()
@@ -208,7 +208,7 @@ class DreamerV2:
             results["distillation"] = await distiller.run_distillation_cycle()
             if emitter:
                 distilled = results["distillation"].get("distilled", 0)
-                emitter.emit("Distillation", f"{distilled} responses improved via teacher model", level="info")
+                emitter.emit("Distillation", f"{distilled} teacher proposals saved for review", level="info")
         except (ImportError, AttributeError, RuntimeError) as e:
             record_degradation('dreamer_v2', e)
             logger.warning("Distillation step failed: %s", e)

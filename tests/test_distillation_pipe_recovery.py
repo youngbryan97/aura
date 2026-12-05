@@ -211,4 +211,4 @@ def test_class_docstring_declares_local_teacher_boundary():
     doc = DistillationPipe.__doc__ or ""
     assert "local teacher lanes" in doc
     assert "cloud" not in doc.lower()
-    assert "audited pairs" in doc
+    assert "candidate pairs" in doc

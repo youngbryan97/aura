@@ -4,7 +4,7 @@ Uses Aura's local deep lane first, then falls back to the resident local model
 when the preferred teacher lane is unavailable. When the runtime produces a
 low-confidence response, this pipeline:
 1. Queries the local teacher path for an improved answer
-2. Writes the audited (prompt, response) pair to ``lora_dataset.jsonl``
+2. Retains the screened (prompt, response) proposal in ``distillation_candidates.jsonl``
 3. Records teacher provenance so later evaluation can distinguish sources
 
 This is the path from "local model that struggles" to "local model that learns
@@ -23,7 +23,6 @@ from typing import Any
 from core.health.degraded_events import record_degraded_event
 from core.runtime.errors import FallbackClassification, Severity, record_degradation
 from core.runtime.file_write_gateway import get_file_write_gateway
-from core.utils.exceptions import capture_and_log
 
 logger = logging.getLogger("Aura.Distillation")
 
@@ -67,15 +66,15 @@ def _record_distillation_degradation(
 
 
 class DistillationPipe:
-    """Queries local teacher lanes and appends audited pairs to the LoRA dataset."""
+    """Queries local teacher lanes and retains candidate pairs for review."""
 
     def __init__(self, dataset_path: str | None = None):
-        from core.brain.llm.model_paths import BASE_DIR
+        from core.runtime.state_ownership import state_root
 
         self.dataset_path = (
             Path(dataset_path)
             if dataset_path
-            else BASE_DIR / "data" / "synthetic_training" / "lora_dataset.jsonl"
+            else state_root() / "data" / "synthetic_training" / "distillation_candidates.jsonl"
         )
         # Bounded: the queue holds user prompts and context, and an unbounded
         # list of those grows without limit in a long-lived process. Oldest are
@@ -321,12 +320,7 @@ class DistillationPipe:
                         "teacher": teacher_name or self.teacher_target,
                         "teacher_source": teacher_source or "configured_deep_teacher",
                         "teacher_target": self.teacher_target,
-                        # CP126 6d40a898: the auditor returns a SCREEN, not a
-                        # safety verdict. Requiring `verified` here would block
-                        # all distillation while no verifier is wired, so the
-                        # row instead carries how it was cleared — a later
-                        # training run can filter on it rather than assuming
-                        # every accepted row was independently checked.
+                        # Keep the screen result with the proposal for independent evaluation.
                         "audit_verified": bool(audit_result.get("verified")),
                         "audit_screen_only": bool(audit_result.get("screen_only", True)),
                         "audit_groundedness": audit_result.get("groundedness", 0.0),
@@ -340,18 +334,6 @@ class DistillationPipe:
                     )
                     distilled_count += 1
 
-                    # Mycelial pulse: teacher → lora dataset
-                    try:
-                        mycelium = ServiceContainer.get("mycelial_network", default=None)
-                        if mycelium:
-                            mycelium.pulse_hypha("adaptation", "memory", success=True)
-                    except (ImportError, AttributeError, RuntimeError) as e:
-                        _record_distillation_degradation(
-                            e,
-                            action="Kept distilled dataset entry after non-critical mycelial pulse failed",
-                            extra={"teacher_source": teacher_source or "configured_deep_teacher"},
-                        )
-                        capture_and_log(e, {"module": __name__})
                 else:
                     record_degraded_event(
                         "distillation_pipe",

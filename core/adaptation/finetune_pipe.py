@@ -1,14 +1,14 @@
-"""core/adaptation/finetune_pipe.py - LoRA Synthetic Data Pipe
+"""Collect reasoning samples under their actual admission status."""
 
-This module hooks into the event bus to listen for successful task executions,
-extracts the reasoning trajectory, and writes it to a JSONL dataset in Alpaca/ShareGPT format.
-This allows Aura to generate her own active-learning data for future fine-tuning.
-"""
+from __future__ import annotations
+
 from core.runtime.atomic_writer import interprocess_file_lock
 from core.runtime.numeric_guards import is_finite_number, unit_float
 
 from core.runtime.errors import record_degradation
 from core.runtime.file_write_gateway import get_file_write_gateway
+from core.runtime.state_ownership import state_root
+from collections import deque
 import hashlib
 import json
 import logging
@@ -18,18 +18,61 @@ from pathlib import Path
 
 logger = logging.getLogger("Aura.FinetunePipe")
 DATASET_CAPACITY = 1000
+_VERIFIED_SAMPLE_SCHEMA = "aura.verified_reasoning_sample.v1"
+
+
+def verified_reasoning_path() -> Path:
+    return state_root() / "data" / "synthetic_training" / "verified_reasoning.jsonl"
+
+
+def _sample_id(task: str, text: str) -> str:
+    return hashlib.sha256(json.dumps([task, text], ensure_ascii=False).encode()).hexdigest()
+
+
+def _verified_id(row: Any) -> str:
+    if not isinstance(row, dict) or row.get("_schema") != _VERIFIED_SAMPLE_SCHEMA:
+        return ""
+    meta, text = row.get("_meta"), row.get("text")
+    task = meta.get("task_type") if isinstance(meta, dict) else None
+    if not isinstance(task, str) or not task.strip() or not isinstance(text, str) or not text.strip():
+        return ""
+    key = _sample_id(task, text)
+    return key if key == meta.get("verified_reasoning_sample_id") else ""
+
+
+def _verified_rows(path: Path) -> dict[str, dict[str, Any]]:
+    rows: dict[str, dict[str, Any]] = {}
+    try:
+        with path.open(encoding="utf-8") as stream:
+            for line in stream:
+                try:
+                    row = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if key := _verified_id(row):
+                    rows[key] = row
+    except FileNotFoundError:
+        pass
+    return rows
+
+
+def verified_reasoning_examples(path: Path) -> list[dict[str, str]]:
+    """Return only content-bound rows in the schema the verified writer owns."""
+    texts = dict.fromkeys(row["text"] for row in _verified_rows(path).values())
+    return [{"text": text} for text in texts]
+
 
 class FinetunePipe:
-    """Listens for successful events and writes them to a JSONL dataset."""
+    """Retains proposals and publishes separately admitted reasoning examples."""
 
     def __init__(self, data_dir: str = "data/synthetic_training"):
         self.data_dir = Path(data_dir)
         self.data_dir.mkdir(parents=True, exist_ok=True)
-        self.dataset_path = self.data_dir / "lora_dataset.jsonl"
+        self.dataset_path = self.data_dir / verified_reasoning_path().name
+        self.candidates_path = self.data_dir / "reasoning_candidates.jsonl"
         self._batch: List[Dict[str, Any]] = []
         self._flush_lock = asyncio.Lock()
-        # AUDIT-FIX: each entry carries a quality_score for priority rotation
-        
+
     def _format_text_prompt(self, instruction: str, input_context: str, output: str) -> Dict[str, str]:
         """Formats the trace into the standard 'text' field format for MLX-LM."""
         prompt = f"User: {instruction}\n"
@@ -37,25 +80,6 @@ class FinetunePipe:
             prompt += f"Context: {input_context}\n"
         prompt += f"Aura: {output}"
         return {"text": prompt}
-
-    @staticmethod
-    def _compute_quality_score(reasoning: str, final_action: str) -> float:
-        """Heuristic quality score [0, 1] for a training sample.
-
-        AUDIT-FIX: Rotation uses quality scores, not chronological order.
-        Higher = better sample to retain.
-        """
-        score = 0.5
-        # Length heuristic: longer reasoning = richer supervision signal
-        reasoning_len = len(reasoning.split())
-        score += min(0.2, reasoning_len / 500.0)
-        # Action specificity: JSON/code responses are more learnable
-        if any(tok in final_action for tok in ["{", "```", "def ", "class ", "import "]):
-            score += 0.15
-        # Penalize very short outputs
-        if len(final_action.strip()) < 20:
-            score -= 0.2
-        return max(0.0, min(1.0, score))
 
     async def register_success(
         self,
@@ -66,7 +90,7 @@ class FinetunePipe:
         quality_score: float = -1.0,
         metadata: Dict[str, Any] | None = None,
     ):
-        """Records a successful trace for future fine-tuning."""
+        """Retain a candidate with its provenance for review."""
         try:
             full_response = f"<thought>\n{reasoning}\n</thought>\n<action>\n{final_action}\n</action>"
             formatted_entry = self._format_text_prompt(
@@ -74,22 +98,13 @@ class FinetunePipe:
                 input_context=context,
                 output=full_response
             )
-            # Attach quality score for priority rotation
-            # CP126 (high): "Caller quality accepts non-finite and
-            # out-of-range values." `quality_score < 0` is False for NaN, so
-            # a NaN skipped the heuristic fallback AND became the stored
-            # score — and rotation sorts on it, where NaN compares False
-            # against everything and pins a sample at one end of the
-            # priority order permanently.
-            if not is_finite_number(quality_score) or quality_score < 0:
-                quality_score = self._compute_quality_score(reasoning, final_action)
-            quality_score = unit_float(quality_score, default=0.0)
-            formatted_entry["_quality"] = round(quality_score, 4)
+            if is_finite_number(quality_score) and quality_score >= 0:
+                formatted_entry["_reported_quality"] = unit_float(quality_score, default=0.0)
             if metadata:
                 formatted_entry["_meta"] = metadata
 
             self._batch.append(formatted_entry)
-            logger.info("FinetunePipe: Captured trace for '%s' (quality=%.2f).", task_description[:30], quality_score)
+            logger.info("FinetunePipe: Retained a candidate trace for review.")
             
             # Flush to disk if batch size > 5
             if len(self._batch) >= 5:
@@ -108,54 +123,46 @@ class FinetunePipe:
             task, prompt, answer = (example[key] for key in ("task_type", "prompt", "completion"))
             if not all(isinstance(part, str) and part.strip() for part in (task, prompt, answer)):
                 raise ValueError("verified reasoning requires a task, prompt and answer")
-            key = hashlib.sha256(json.dumps([task, prompt, answer], ensure_ascii=False).encode()).hexdigest()
             entry = self._format_text_prompt(prompt, "", answer)
-            entry.update(_quality=1.0, _meta={"verified_reasoning_sample_id": key, "task_type": task})
+            key = _sample_id(task, entry["text"])
+            entry.update(_schema=_VERIFIED_SAMPLE_SCHEMA, _meta={"verified_reasoning_sample_id": key, "task_type": task})
             entries.append(entry)
         return await asyncio.to_thread(self._commit_entries, entries)
 
     def _commit_entries(self, added: list[dict[str, Any]]) -> int:
-        """Publish a complete dataset revision with stable verified identities."""
+        """Publish a bounded dataset revision containing the entire admitted cohort."""
         from core.governance_context import local_internal_governed_scope
 
-        def sample_id(row: dict[str, Any]) -> str:
-            meta = row.get("_meta")
-            return str(meta.get("verified_reasoning_sample_id") or "") if isinstance(meta, dict) else ""
-
         path = self.dataset_path
-        wanted = {key for row in added if (key := sample_id(row))}
+        wanted = {_verified_id(row): row for row in added}
+        if "" in wanted or len(wanted) > DATASET_CAPACITY:
+            raise ValueError("verified reasoning cohort does not fit the durable dataset")
         with interprocess_file_lock(path.with_name(f".{path.name}.lock")):
-            try:
-                lines = path.read_text(encoding="utf-8").splitlines()
-            except FileNotFoundError:
-                lines = []
-            entries: list[tuple[str, float, str]] = []
-            seen = set()
-            for line in [*lines, *(json.dumps(row, ensure_ascii=False) for row in added)]:
-                try:
-                    parsed = json.loads(line)
-                except json.JSONDecodeError:
-                    parsed = None
-                row = parsed if isinstance(parsed, dict) else {}
-                key = sample_id(row)
-                if key in seen:
-                    continue
-                if key:
-                    seen.add(key)
-                quality = row.get("_quality")
-                score = unit_float(quality, default=0.5) if is_finite_number(quality) else 0.5
-                entries.append((key, score, line))
-            if len(entries) > DATASET_CAPACITY:
-                entries.sort(key=lambda entry: (entry[0] in wanted, entry[1]), reverse=True)
-                entries = entries[:DATASET_CAPACITY]
-            if not wanted <= {key for key, _, _ in entries}:
-                raise ValueError("verified reasoning cohort exceeds the durable dataset capacity")
+            rows = _verified_rows(path)
+            for key in wanted:
+                rows.pop(key, None)
+            rows.update(wanted)
+            kept = list(rows.values())[-DATASET_CAPACITY:]
             with local_internal_governed_scope("adaptation.finetune_pipe.dataset"):
                 get_file_write_gateway().write_text(
-                    path, "".join(line + "\n" for _, _, line in entries),
+                    path, "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in kept),
                     source="adaptation.finetune_pipe.dataset",
                 )
         return len(added)
+
+    def _keep_candidates(self, added: list[dict[str, Any]]) -> None:
+        from core.governance_context import local_internal_governed_scope
+
+        path = self.candidates_path
+        with interprocess_file_lock(path.with_name(f".{path.name}.lock")):
+            try:
+                with path.open(encoding="utf-8") as stream:
+                    kept = deque(stream, maxlen=DATASET_CAPACITY)
+            except FileNotFoundError:
+                kept = deque(maxlen=DATASET_CAPACITY)
+            kept.extend(json.dumps(row, ensure_ascii=False) + "\n" for row in added)
+            with local_internal_governed_scope("adaptation.finetune_pipe.candidates"):
+                get_file_write_gateway().write_text(path, "".join(kept), source="adaptation.finetune_pipe.candidates")
 
     async def flush(self) -> None:
         async with self._flush_lock:
@@ -163,7 +170,7 @@ class FinetunePipe:
             if not batch:
                 return
             cancelled = False
-            write = asyncio.create_task(asyncio.to_thread(self._commit_entries, batch))
+            write = asyncio.create_task(asyncio.to_thread(self._keep_candidates, batch))
             try:
                 while not write.done():
                     try:
@@ -187,7 +194,5 @@ _pipe_instance = None
 def get_finetune_pipe() -> FinetunePipe:
     global _pipe_instance
     if _pipe_instance is None:
-        # Base directory resolution
-        base = Path(__file__).resolve().parent.parent.parent
-        _pipe_instance = FinetunePipe(data_dir=str(base / "data" / "synthetic_training"))
+        _pipe_instance = FinetunePipe(data_dir=str(verified_reasoning_path().parent))
     return _pipe_instance

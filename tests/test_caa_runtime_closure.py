@@ -501,7 +501,8 @@ def test_finetune_pipe_persists_processing_metadata(tmp_path):
     )
     asyncio.run(pipe.flush())
 
-    lines = pipe.dataset_path.read_text(encoding="utf-8").splitlines()
+    assert not pipe.dataset_path.exists()
+    lines = pipe.candidates_path.read_text(encoding="utf-8").splitlines()
     assert len(lines) == 1
     assert '"_meta"' in lines[0]
     assert '"readiness_level": "production"' in lines[0]
