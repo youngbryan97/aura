@@ -452,6 +452,10 @@ def looks_like_desktop_objective(user_message: str) -> bool:
     # was not building, because Snake is in no list here, and went to a lane that made an empty folder.
     read = asked_by(user_message)
     if read is not None:
+        if read.acts and read.effect == "resume":
+            from core.runtime.watched_goal import read_named_continuation
+
+            return read_named_continuation(user_message) is not None
         if read.effect == "on_machine" and read.decision == "ask_first" and _names_a_program_here(user_message):
             # Read as work on this machine, sure it was asked for, and unsure only which kind of work: a second reading,
             # by meaning, of whether the request names a program on this machine settles which. LIVE 24 November

@@ -657,6 +657,10 @@ def test_resume_in_an_installed_game_leaves_background_work_alone(monkeypatch, e
     hold(_read(asked, effect, decision))
     assert not asyncio.run(chat.take_up_what_is_asked(asked, session_id="c"))
     ledger.assert_not_called()
+    if effect == "resume" and decision == "act":
+        from core.runtime.desktop_objective_intent import looks_like_desktop_objective
+
+        assert looks_like_desktop_objective(asked)
 
     asked = "Continue working on the lantern app."
     hold(_read(asked, "resume"))
