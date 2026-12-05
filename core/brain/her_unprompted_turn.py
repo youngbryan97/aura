@@ -94,14 +94,14 @@ def her_conversation_now_with(heading: str, reading: str, *,
 
 
 async def her_turn_on(heading: str, reading: str, *, origin: str, least_s: float, runtime_evidence: bool = False,
-                      to_someone_here: bool = False) -> str:
+                      to_someone_here: bool = False, looked_with: tuple[str, dict[str, Any]] | None = None) -> str:
     """Her next turn in her conversation, with ``reading`` under ``heading`` beside it; "" when nothing formed.
 
     ``origin`` names the generation in her log and to the lane. ``least_s`` is the least time it may take; a longer
     prompt gets what it needs on this machine. ``to_someone_here``: what she says goes to the person in front of her
-    (``_on_her_lane``).
+    (``_on_her_lane``). ``looked_with``: the call of hers that brought ``reading`` (``her_conversation_now_with``).
     """
-    messages = her_conversation_now_with(heading, reading, runtime_evidence=runtime_evidence)
+    messages = her_conversation_now_with(heading, reading, runtime_evidence=runtime_evidence, looked_with=looked_with)
     try:
         text = await on_her_cortex(messages, origin=origin, least_s=least_s, to_someone_here=to_someone_here)
     except (ImportError, AttributeError, RuntimeError, TypeError, ValueError, OSError, TimeoutError) as exc:
@@ -147,8 +147,15 @@ def _she_ended_it(client: Any, origin: str) -> bool:
     remark was ended by its deadline in a table she was still writing, and its rows up to the last full stop went to
     the bubble and her conversation as what she had said.
     """
+    from core.brain.llm.mlx_worker_surface_quality import the_model_ended_its_turn
+
     receipt = getattr(client, "get_last_surface_control_receipt", dict)() or {}
-    if receipt.get("ended_by_the_model") is False:
+    ended = receipt.get("ended_by_the_model")
+    if ended is None and receipt.get("generation_stop_reason"):
+        # Her worker set this and did not send it until 5 December 2026, so on its own it was never False, and no cut
+        # turn was ever held back. What ended the generation is sent, and says the same.
+        ended = the_model_ended_its_turn(str(receipt["generation_stop_reason"]))
+    if ended is False:
         logger.info("%s: her turn was ended by %s before she finished it; nothing is said", origin,
                     receipt.get("generation_stop_reason") or "the runtime")
         return False

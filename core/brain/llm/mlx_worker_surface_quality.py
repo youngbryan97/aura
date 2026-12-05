@@ -450,6 +450,9 @@ def _surface_generation_control_receipt(
         "semantic_output_token_cap": job.get("semantic_output_token_cap"),
         "hard_output_token_ceiling": job.get("hard_output_token_ceiling"),
         "generation_stop_reason": state.get("generation_stop_reason"),
+        # Set beside the stop reason and never sent until LIVE 5 December 2026, so a caller that asked whether her model
+        # ended the turn was never told no: her remark cut off by its deadline at 16:21 UTC reached the chat.
+        "ended_by_the_model": state.get("ended_by_the_model"),
         "generation_configured_stop_sequence": state.get("generation_configured_stop_sequence"),
         "semantic_completion_contract": bool(state.get("semantic_completion_contract", False)),
         "semantic_completion_satisfied": bool(state.get("semantic_completion_satisfied", False)),

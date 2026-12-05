@@ -405,7 +405,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     # (core/together/as_it_goes.py). Her own practice has nobody to say it to; asked to think out loud as she plays, a
     # remark is what was asked for, as it is while she watches something with somebody.
     from core.intent.asks_for_remarks import asks_for_remarks
-    from core.together.as_it_goes import AsItGoes, ATurnOfIt
+    from core.together.as_it_goes import AsItGoes, ATurnOfIt, composed_after
 
     from .screen_pursuit_looking import MOVES_SAID
     from .watching_together import INVITED_REMARKS
@@ -413,8 +413,12 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     asked = str((MOVES_SAID.get() or {}).get("goal") or "")
     if not hasattr(playing, "turn_weights"):
         playing.turn_weights = []
+    # What each turn was is what came back from her call to pursue what was asked, as her call would have it
+    # (core/skills/computer_use.py, "pursue_on_screen").
+    her_call = ("computer_use", {"action": "pursue_on_screen", "target": {"goal": asked}})
     going = AsItGoes(f"playing a game in {target_app}", watched=not FOR_HER_PRACTICE.get(),
-                     invited=INVITED_REMARKS if asks_for_remarks(asked) else 0, weights=playing.turn_weights)
+                     invited=INVITED_REMARKS if asks_for_remarks(asked) else 0, weights=playing.turn_weights,
+                     compose=composed_after(her_call))
     other = f"the other side in {target_app}"
 
     def goes(**turn: Any) -> None:

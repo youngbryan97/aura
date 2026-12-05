@@ -45,7 +45,7 @@ from core.together.when_to_say_something import Say, worth_saying_now
 
 logger = logging.getLogger("Aura.Together.AsItGoes")
 
-__all__ = ["HEADING", "ORIGIN", "ATurnOfIt", "AsItGoes", "the_reading", "what_it_is_to_her"]
+__all__ = ["HEADING", "ORIGIN", "ATurnOfIt", "AsItGoes", "composed_after", "the_reading", "what_it_is_to_her"]
 
 #: What her model reads the turn under, beside her conversation.
 HEADING = "WHAT IS GOING ON IN WHAT YOU ARE DOING, AND WHAT IT IS TO YOU"
@@ -254,10 +254,25 @@ def the_reading(turn: ATurnOfIt, felt: Felt | None = None) -> str:
     return "\n".join(lines)
 
 
-async def _her_turn(heading: str, reading: str) -> str:
+async def _her_turn(heading: str, reading: str, looked_with: tuple[str, dict[str, Any]] | None = None) -> str:
     from core.brain.her_unprompted_turn import her_turn_on
 
-    return await her_turn_on(heading, reading, origin=ORIGIN, least_s=COMPOSE_LEAST_S, to_someone_here=True)
+    return await her_turn_on(heading, reading, origin=ORIGIN, least_s=COMPOSE_LEAST_S, to_someone_here=True,
+                             looked_with=looked_with)
+
+
+def composed_after(call: tuple[str, dict[str, Any]]) -> Callable[[str, str], Awaitable[str]]:
+    """Her turn on a turn of what ``call`` is doing, a call of hers still running: the turn reaches her as what came
+    back from it, in her template's form for a call of hers.
+
+    Given without one, a turn went into her conversation as the person's words. LIVE 5 December 2026, 16:26 UTC, in a
+    game she was playing against Stockfish, her remark on her own move was "I'm seeing you mid-game ... You moved your
+    queen from a4 to d1"."""
+
+    async def compose(heading: str, reading: str) -> str:
+        return await _her_turn(heading, reading, looked_with=call)
+
+    return compose
 
 
 async def _to_the_person(text: str) -> bool:
