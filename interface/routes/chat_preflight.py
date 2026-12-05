@@ -20,7 +20,7 @@ from collections.abc import Callable
 from contextvars import ContextVar, copy_context
 from copy import deepcopy
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi.responses import JSONResponse
 
@@ -2158,6 +2158,10 @@ def the_turns_session(body: Any, request: Any, *, conversation_only_surface: boo
     return str(_conversation_session_id(host))
 
 
+if TYPE_CHECKING:
+    from core.conversation.computable_math import ComputedNumber
+
+
 @dataclasses.dataclass
 class _ChatPreflight:
     """What the chat-preflight block produces for the rest of the turn.
@@ -2179,6 +2183,7 @@ class _ChatPreflight:
     evidence_profile: str = _CHAT_EVIDENCE_PROFILE_CONTEXTUAL_LANGUAGE
     evidence_owner_receipt: dict[str, Any] | None = None
     skipped_components: tuple[str, ...] = ()
+    calculation: ComputedNumber | None = None
 
 
 def _run_chat_preflight_grounded_recall_positional(_grounded, _grounded_recall_context, _original_user_message, body, conversation_only_surface):
@@ -2300,6 +2305,7 @@ async def _run_chat_preflight(
     _chat_session_id: Any,
     _grounded_recall_context: Any,
     raw_user_message: Any = None,
+    calculation: ComputedNumber | None = None,
 ) -> _ChatPreflight:
     """Session identity, file references, grounded recall,
     directive composition, affordance menu and context clamp.
@@ -2372,6 +2378,20 @@ async def _run_chat_preflight(
                         )
                     },
                 )
+
+        if calculation is not None and not (is_benchmark or conversation_only_surface or _state_native_owner or body.attachments):
+            from core.conversation.session_scope import record_solved_answer
+            from core.conversation.turn_evidence_custody import record_turn_grounding
+
+            record_turn_grounding(f"Computed {calculation.value} using {calculation.source}.")
+            record_solved_answer("computed arithmetic", f"{calculation.value}.")
+            _finish_timing("calculation")
+            _timing_ms["total"] = _timing_ms["calculation"]
+            return _ChatPreflight(
+                chat_session_id=_chat_session_id, grounded_recall_context=_grounded_recall_context,
+                turn_sensory_evidence=_turn_sensory_evidence, timing_ms=_timing_ms,
+                evidence_profile=_evidence_profile, calculation=calculation,
+            )
 
         # Delayed model speech is never spliced into a later turn. The old
         # pending-answer queue had no worker receipt and therefore let text

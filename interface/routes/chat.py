@@ -7245,7 +7245,7 @@ async def _lifted_execute_narrow_desktop_objective_before_cognition(
 
 
 
-async def _api_chat_turn__grounded_recall_context(_chat_session_id, _defensive_context, _original_user_message, _profile_user_id, _semantic_user_message, body, conversation_only_surface, is_benchmark, request):
+async def _api_chat_turn__grounded_recall_context(_chat_session_id, _defensive_context, _original_user_message, _profile_user_id, _semantic_user_message, body, conversation_only_surface, is_benchmark, request, calculation=None):
     _grounded_recall_context: str = ""
     _relational_memory_control = getattr(
         getattr(request, "state", None),
@@ -7280,6 +7280,7 @@ async def _api_chat_turn__grounded_recall_context(_chat_session_id, _defensive_c
         _chat_session_id=_chat_session_id,
         _grounded_recall_context=_grounded_recall_context,
         raw_user_message=_original_user_message,
+        calculation=calculation,
     )
     record_latency("preparation", time.time() - _preflight_began)
     logger.info("Chat preflight timing: %s", dict(_preflight.timing_ms))
@@ -7908,9 +7909,17 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
         _semantic_user_message, session_id=_turns_session, attachments=list(body.attachments or []), skip=is_benchmark,
     )
     body.attachments = files_meant(_asked_this_turn, _turns_session, list(body.attachments or []))
-    if not is_benchmark:
+    calculation = None
+    if not (is_benchmark or conversation_only_surface or body.attachments):
+        from core.conversation.computable_math import complete_integer_arithmetic
+
+        calculation = complete_integer_arithmetic(_semantic_user_message)
+    if not is_benchmark and calculation is None:
         begin_what_talk_needs(_semantic_user_message, _asked_this_turn)
-    _grounded_recall_context, _preflight = await _api_chat_turn__grounded_recall_context(_chat_session_id, _defensive_context, _original_user_message, _profile_user_id, _semantic_user_message, body, conversation_only_surface, is_benchmark, request)
+    _grounded_recall_context, _preflight = await _api_chat_turn__grounded_recall_context(
+        _chat_session_id, _defensive_context, _original_user_message, _profile_user_id, _semantic_user_message,
+        body, conversation_only_surface, is_benchmark, request, calculation=calculation,
+    )
     if _preflight.early_response is not None:
         return _preflight.early_response
     if _preflight.chat_session_id is not _UNSET:
@@ -9211,14 +9220,8 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 request, lambda payload: _chat_carrying_out.record_work_reply(request_id, payload),
             )
 
-        if not (is_benchmark or conversation_only_surface or _qualified_state_serialization_owner or body.attachments):
-            from core.conversation.computable_math import complete_integer_arithmetic
-            from core.conversation.turn_evidence_custody import record_turn_grounding
-
-            calculation = complete_integer_arithmetic(_semantic_user_message)
-            if calculation is not None:
-                record_turn_grounding(f"Computed {calculation.value} using {calculation.source}.")
-                return await _finalize_fastpath(str(calculation.value), status="verified_integer_arithmetic")
+        if _preflight.calculation is not None:
+            return await _finalize_fastpath(str(_preflight.calculation.value), status="verified_integer_arithmetic")
 
         if not is_benchmark and not conversation_only_surface and not _qualified_state_serialization_owner:
             from core.conversation.her_operational_self import longitudinal_self_report
