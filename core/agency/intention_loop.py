@@ -346,6 +346,13 @@ class IntentionLoop:
                 self._joined[within] = self._joined.get(within, 0) + 1
                 logger.info("Intention joined [%s]: a call made inside it for the same thing", within)
                 return within
+            same = [one.id for one in self._active_intentions.values() if one.intention == intention]
+        if same:
+            # The same thing is open and this call did not join it. LIVE 5 December 2026 at 11:57:37 UTC a desktop
+            # request was declared twice again, 130 ms apart, both left open; which part of joining failed is said.
+            logger.info(
+                "Intention declared again beside %s: in motion here %s, task %s, declared in %s, on its way %s",
+                same, within, task, [self._declared_in.get(one) for one in same], self._coming.already_coming(intention))
         intention_id = uuid.uuid4().hex[:12]
         rec = IntentionRecord(
             id=intention_id,
