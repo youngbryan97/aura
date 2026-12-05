@@ -1,4 +1,6 @@
 import asyncio
+import fcntl
+import os
 import uuid
 
 import pytest
@@ -140,6 +142,39 @@ async def test_evolution_is_exclusive_with_inference_and_releases_both_locks(tmp
     assert arbitrator.get_status()["evolution_active"] is True
     await arbitrator.release_evolution()
     assert arbitrator.get_status()["evolution_active"] is False
+
+    assert await arbitrator.acquire_evolution(timeout=0.05) is True
+    await arbitrator.release_evolution()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_evolution_lock_wait_releases_descriptor_and_admission(tmp_path, monkeypatch):
+    lock_path = tmp_path / "vram.lock"
+    arbitrator = _arbitrator(lock_path=lock_path)
+    lock_opened = asyncio.Event()
+    open_lock = arbitrator._get_mp_lock
+    pending_fds = []
+
+    def track_open_lock():
+        fd = open_lock()
+        pending_fds.append(fd)
+        lock_opened.set()
+        return fd
+
+    monkeypatch.setattr(arbitrator, "_get_mp_lock", track_open_lock)
+    with lock_path.open("w") as external_holder:
+        fcntl.flock(external_holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        acquiring = asyncio.create_task(arbitrator.acquire_evolution(timeout=30))
+        try:
+            await asyncio.wait_for(lock_opened.wait(), 2)
+        finally:
+            acquiring.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await acquiring
+        with pytest.raises(OSError):
+            os.fstat(pending_fds[0])
+        assert arbitrator.admission.active_lease_count() == 0
+        assert arbitrator.get_status()["evolution_active"] is False
 
     assert await arbitrator.acquire_evolution(timeout=0.05) is True
     await arbitrator.release_evolution()

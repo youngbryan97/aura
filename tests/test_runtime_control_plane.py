@@ -646,6 +646,40 @@ async def test_cancelled_waiter_is_removed():
 
 
 @pytest.mark.asyncio
+async def test_cancelled_admission_before_receipt_handoff_releases_capacity(monkeypatch):
+    controller = ResourceAdmissionController(pressure_provider=_normal_pressure)
+    request = AdmissionRequest(
+        owner="evolution worker", work_class=WorkClass.EVOLUTION, timeout_s=1, receipt_required=True,
+    )
+    receipt_started = asyncio.Event()
+    receipts = []
+
+    async def emit(_request, outcome, reason, _pressure, *, lease_id="", **_kwargs):
+        receipts.append((outcome, reason, lease_id))
+        if outcome is AdmissionOutcome.ADMITTED and not receipt_started.is_set():
+            receipt_started.set()
+            await asyncio.Future()
+        return "admission-receipt", False
+
+    monkeypatch.setattr(controller, "_emit_receipt_async", emit)
+    acquiring = asyncio.create_task(controller.acquire(request))
+    await asyncio.wait_for(receipt_started.wait(), 2)
+    try:
+        with pytest.raises(ValueError, match="duplicate in-flight admission"):
+            await controller.acquire(request)
+    finally:
+        acquiring.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await acquiring
+
+    assert controller.active_lease_count() == 0
+    assert receipts[-1] == (AdmissionOutcome.RELEASED, "acquisition_cancelled", receipts[0][2])
+    replacement = await controller.acquire(request)
+    assert replacement.admitted and replacement.lease_id != receipts[0][2]
+    await controller.release(replacement.lease_id)
+
+
+@pytest.mark.asyncio
 async def test_expired_lease_is_reclaimed():
     controller = ResourceAdmissionController(pressure_provider=_normal_pressure)
     expired = await controller.acquire(

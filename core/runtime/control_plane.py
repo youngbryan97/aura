@@ -694,6 +694,8 @@ class ResourceAdmissionController:
         initial_pressure = await self.pressure_snapshot_async()
         with self._lock:
             self._expire_leases_locked(time.monotonic())
+            if request.request_id in self._waiters:
+                raise ValueError(f"duplicate in-flight admission request_id: {request.request_id}")
             existing_id = self._request_to_lease.get(request.request_id)
             existing = self._leases.get(existing_id or "")
             if existing is not None:
@@ -708,8 +710,6 @@ class ResourceAdmissionController:
                     pressure=initial_pressure,
                     replayed=True,
                 )
-            if request.request_id in self._waiters:
-                raise ValueError(f"duplicate in-flight admission request_id: {request.request_id}")
             self._sequence += 1
             waiter = _Waiter(self._sequence, request)
             self._waiters[request.request_id] = waiter
@@ -719,6 +719,7 @@ class ResourceAdmissionController:
             1,
             int(math.ceil(float(request.timeout_s) / self._poll_interval_s)) + 2,
         )
+        admitted_lease_id = ""
         try:
             for _attempt in range(attempt_limit):
                 pressure = await self.pressure_snapshot_async()
@@ -742,7 +743,6 @@ class ResourceAdmissionController:
                             holder_task=holder_task,
                         )
                         self._request_to_lease[request.request_id] = lease_id
-                        self._waiters.pop(request.request_id, None)
                         self._admitted += 1
                         self._append_history_locked(
                             request,
@@ -856,6 +856,22 @@ class ResourceAdmissionController:
                     pressure=pressure,
                 )
             raise RuntimeError("admission attempt budget exhausted without a terminal decision")
+        except asyncio.CancelledError:
+            if admitted_lease_id:
+                with self._lock:
+                    lease = self._leases.pop(admitted_lease_id, None)
+                    if lease is not None:
+                        self._request_to_lease.pop(request.request_id, None)
+                        self._append_history_locked(
+                            request, AdmissionOutcome.RELEASED, "acquisition_cancelled",
+                            lease_id=admitted_lease_id,
+                        )
+                if lease is not None:
+                    await asyncio.shield(self._emit_receipt_async(
+                        request, AdmissionOutcome.RELEASED, "acquisition_cancelled", pressure,
+                        lease_id=admitted_lease_id,
+                    ))
+            raise
         finally:
             with self._lock:
                 self._waiters.pop(request.request_id, None)

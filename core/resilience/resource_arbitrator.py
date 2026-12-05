@@ -166,6 +166,7 @@ class ResourceArbitrator(OwnsDescriptors):
         timeout: float = 300.0,  # noqa: ASYNC109 - compatibility API
     ) -> bool:
         effective_timeout = max(0.0, float(timeout))
+        deadline = time.monotonic() + effective_timeout
         request = AdmissionRequest(
             owner="resource_arbitrator.evolution",
             work_class=WorkClass.EVOLUTION,
@@ -187,28 +188,41 @@ class ResourceArbitrator(OwnsDescriptors):
             )
             return False
 
-        fd = self._get_mp_lock()
-        if fd is None:
-            await self._admission.release(
-                decision.lease_id,
-                reason="cross_process_lock_unavailable",
-            )
-            return False
-
-        deadline = time.monotonic() + effective_timeout
-        attempts = max(1, int(effective_timeout / 0.1) + 2)
-        acquired = False
+        fd = None
+        transferred = False
+        release_reason = "cross_process_lock_unavailable"
         try:
+            fd = self._get_mp_lock()
+            if fd is None:
+                return False
+
+            release_reason = "cross_process_lock_timeout"
+            attempts = max(1, int(effective_timeout / 0.1) + 2)
             for _attempt in range(attempts):
                 try:
                     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    acquired = True
-                    break
                 except BlockingIOError:
                     if time.monotonic() >= deadline:
                         break
                     await asyncio.sleep(min(0.1, max(0.0, deadline - time.monotonic())))
+                    continue
+                with self._state_lock:
+                    if self._evolution_lease_id:
+                        release_reason = "duplicate_evolution_lease"
+                        return False
+                    self._mp_fd = fd
+                    self._evolution_lease_id = decision.lease_id
+                    self._evolution_request_id = request.request_id
+                    transferred = True
+                logger.info("Evolution lease acquired receipt=%s", decision.receipt_id or "none")
+                return True
+            logger.warning("Evolution cross-process lock timed out after %.2fs", effective_timeout)
+            return False
+        except asyncio.CancelledError:
+            release_reason = "cross_process_lock_wait_cancelled"
+            raise
         except (OSError, RuntimeError, ValueError) as exc:
+            release_reason = "cross_process_lock_failed"
             record_degradation(
                 "resource_arbitrator",
                 exc,
@@ -216,32 +230,17 @@ class ResourceArbitrator(OwnsDescriptors):
                 action="evolution cross-process lock acquisition failed after process-local admission",
                 receipt_required=False,
             )
-
-        if not acquired:
-            os.close(fd)
-            await self._admission.release(
-                decision.lease_id,
-                reason="cross_process_lock_timeout",
-            )
-            logger.warning("Evolution cross-process lock timed out after %.2fs", effective_timeout)
             return False
-
-        with self._state_lock:
-            duplicate_evolution = bool(self._evolution_lease_id)
-        if duplicate_evolution:
-            fcntl.flock(fd, fcntl.LOCK_UN)
-            os.close(fd)
-            await self._admission.release(
-                decision.lease_id,
-                reason="duplicate_evolution_lease",
-            )
-            return False
-        with self._state_lock:
-            self._mp_fd = fd
-            self._evolution_lease_id = decision.lease_id
-            self._evolution_request_id = request.request_id
-        logger.info("Evolution lease acquired receipt=%s", decision.receipt_id or "none")
-        return True
+        finally:
+            if not transferred:
+                try:
+                    if fd is not None:
+                        os.close(fd)
+                finally:
+                    try:
+                        await asyncio.shield(self._admission.release(decision.lease_id, reason=release_reason))
+                    except KeyError:
+                        logger.warning("Evolution lease expired before acquisition cleanup lease=%s", decision.lease_id)
 
     async def release_evolution(self) -> None:
         with self._state_lock:
@@ -315,7 +314,7 @@ class ResourceArbitrator(OwnsDescriptors):
             yield acquired
         finally:
             if acquired:
-                await self.release_evolution()
+                await asyncio.shield(self.release_evolution())
 
 
 _ARBITRATOR: ResourceArbitrator | None = None
