@@ -591,7 +591,6 @@ class _Game:
     #: What her mind said the last time it was asked whether the game had ended, for what comes of it to tell.
     heard_of_the_end: Any = None
     #: When the board last stood still for her to read.
-    stood_still_at: float = field(default_factory=monotonic_time)
     #: What her hands cost on her clock this game, measured: picking a piece up to see its offers, and making a move
     #: and seeing it shown. Each is the mean of the times taken, with how many there were.
     probe_s: float = 0.0
@@ -1033,7 +1032,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 before_input.shape != still[0].shape or _marked(seat, before_input, still[0], None)):
             return {"ended": "resume unavailable", "moves": 0, "theirs": 0}
         tell(f"I found the same board. I'll pick up after my {game.made} confirmed moves.")
-        game.stood_still_at = game.waiting_since = monotonic_time()
+        game.waiting_since = monotonic_time()
         game.count = KeptCount()
         game.last_share = game.their_move_seen_at = 0.0
         game.read_this_wait = False
@@ -1088,6 +1087,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
     game.goes = goes
     misread = 0
     unexplained: dict | None = None
+    unread_since: float | None = None
     while monotonic_time() - began < seconds:
         if still_hers is not None and not still_hers():
             if screen_back is not None and await screen_back():
@@ -1096,11 +1096,16 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             tell("Someone is at the machine, so I've stopped playing and left the screen to them.")
             return {"ended": "someone came to the machine", "moves": game.made, "theirs": game.theirs,
                     "learned": game.learned, "foresaw": (game.foreseen, game.foreseeable), "acts": game.did.as_record()}
+        looking_since = monotonic_time()
         still = await _seen_still(seat, look)
         if still is None:
             # Keep the position and wait for a fresh reading of an active game. A missing frame is also possible
             # when the playing surface is temporarily unavailable, so don't hand back the controls on that alone.
-            unsettled_s = monotonic_time() - game.stood_still_at
+            # Time spent searching or executing the last move was not time
+            # spent trying to read the board.
+            if unread_since is None:
+                unread_since = looking_since
+            unsettled_s = monotonic_time() - unread_since
             if (unsettled_s < max(NO_ANSWER_AFTER_S, 10 * game.longest_answer_s)
                     and (game.made or game.theirs or await look() is not None)):
                 if unsettled_s >= SETTLES_WITHIN_S:
@@ -1109,7 +1114,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 continue
             return {"ended": "the board went out of sight", "moves": game.made, "theirs": game.theirs,
                     "learned": game.learned}
-        game.stood_still_at = monotonic_time()
+        unread_since = None
         picture, seen = still
         others = _only_the_others(game.learned)
         landed = game.last_followed.end if game.last_followed is not None else None

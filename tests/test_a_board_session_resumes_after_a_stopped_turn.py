@@ -56,9 +56,31 @@ async def test_a_stopped_turn_resumes_only_on_the_same_observed_board(monkeypatc
     monkeypatch.setattr(boards, "what_the_window_says_of_the_end", no_result)
 
     confirmed = asyncio.Event()
+    recovery = asyncio.Event()
+    simulating_recovery = False
+    lose_next_read = False
+    elapsed = 0.0
+    monotonic = playing.monotonic_time
+    seen_still = playing._seen_still
+    monkeypatch.setattr(playing, "monotonic_time", lambda: monotonic() + elapsed)
+
+    async def transient_capture_loss(*args, **kwargs):
+        nonlocal lose_next_read
+        if lose_next_read:
+            lose_next_read = False
+            recovery.set()
+            return None
+        return await seen_still(*args, **kwargs)
+
+    monkeypatch.setattr(playing, "_seen_still", transient_capture_loss)
 
     def tell(line, **_kwargs):
+        nonlocal elapsed, lose_next_read
         if line.startswith("I played"):
+            if simulating_recovery and not recovery.is_set():
+                elapsed += playing.NO_ANSWER_AFTER_S + 1
+                lose_next_read = True
+                return
             confirmed.set()
 
     monkeypatch.setattr(pursuit, "_tell", tell)
@@ -66,7 +88,7 @@ async def test_a_stopped_turn_resumes_only_on_the_same_observed_board(monkeypatc
 
     async def interrupt_after_a_move(*, resume: bool = False):
         async def play():
-            return await boards.played_a_board_of_pieces(window.owner, time.monotonic() + 20, {}, resume=resume)
+            return await boards.played_a_board_of_pieces(window.owner, time.monotonic() + 150, {}, resume=resume)
 
         async def desktop_step():
             return await governor.execute_safely("computer use", play)
@@ -99,7 +121,21 @@ async def test_a_stopped_turn_resumes_only_on_the_same_observed_board(monkeypatc
 
     app.position = held
     app.make(moves(app.family, app.position)[0])
-    await interrupt_after_a_move(resume=True)
-    assert retained.made == 2 and retained.theirs == 1
-    assert len(retained.played) == len(app.made) == 3
-    assert retained.did.as_record()["done"] == 2
+    simulating_recovery = True
+    # Supply the opponent's reply after the capture gap. The original
+    # session should continue far enough to record another physical act.
+    async def answer_after_gap():
+        await recovery.wait()
+        if app.position.turn == SECOND:
+            app.make(moves(app.family, app.position)[0])
+
+    answering = asyncio.create_task(answer_after_gap())
+    try:
+        await interrupt_after_a_move(resume=True)
+    finally:
+        answering.cancel()
+        await asyncio.gather(answering, return_exceptions=True)
+    assert recovery.is_set()
+    assert retained.made == 3 and retained.theirs == 2
+    assert len(retained.played) == len(app.made) == 5
+    assert retained.did.as_record()["done"] == 3
