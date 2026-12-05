@@ -357,3 +357,22 @@ def test_legacy_project_manifest_supplies_the_name_after_workbench_eviction(cata
     unrelated.write_text(json.dumps({"title": "A private record"}))
     manifest.symlink_to(unrelated)
     assert not observe_work("A private record", conversation=SESSION, ledger=ledger, bench=Workbench()).named
+
+
+def test_work_reply_carries_the_recorded_reason_and_marks_an_excerpt(catalogue):
+    ledger, bench, own, _ = catalogue
+    own.purpose = "Test whether changing one register makes an instruction easier to follow."
+    own.said = "Simulate a processor. " + "Watch each instruction change the register. " * 15
+
+    observation, = observe_work(
+        "What is Little Virtual Computer for?", conversation=SESSION, ledger=ledger, bench=bench,
+    ).named
+    evidence = observation.evidence(details=True)
+    assert evidence["recorded_purpose"] == own.purpose
+    objective = evidence["recorded_objective"]
+    assert objective.endswith("…")
+    assert len(objective) <= 360
+    assert own.said[len(objective) - 1].isspace()
+    reply = observation.runtime_summary()
+    assert f"Recorded purpose — {own.purpose}" in reply
+    assert "This project is a temporary experiment." in reply

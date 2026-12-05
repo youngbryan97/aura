@@ -29,7 +29,7 @@ def _design_identity(request: Request | None, work: Work | None) -> tuple[str, s
     if not name and request is not None and request.effect in {"program", "program_changed"}:
         saved = saved_project(request)
         name, about = saved.name, saved.about
-    return _excerpt(name, 120), _excerpt(about, 300)
+    return " ".join(str(name or "").split())[:120], _excerpt(about, 300)
 
 
 def work_name(request: Request | None, work: Work | None) -> str:
@@ -37,7 +37,13 @@ def work_name(request: Request | None, work: Work | None) -> str:
 
 
 def _excerpt(value: object, length: int) -> str:
-    return " ".join(str(value or "").split())[:length]
+    text = " ".join(str(value or "").split())
+    if len(text) <= length:
+        return text
+    prefix = text[:length - 1]
+    if not text[length - 1].isspace():
+        prefix = prefix.rpartition(" ")[0] or prefix
+    return prefix.rstrip() + "…"
 
 
 def _name_key(value: str) -> str:
@@ -59,6 +65,10 @@ class WorkObservation:
         lines = [evidence["name"]]
         if evidence["recorded_design_description"]:
             lines.append(f"Recorded design — {evidence['recorded_design_description']}")
+        if evidence["recorded_purpose"]:
+            lines.append(f"Recorded purpose — {evidence['recorded_purpose']}")
+        if self.request.experiment:
+            lines.append("This project is a temporary experiment.")
         if evidence["recorded_objective"]:
             lines.append(f"Recorded objective — {evidence['recorded_objective']}")
         if self.saved_checks is not None and self.saved_checks.total:
@@ -85,6 +95,7 @@ class WorkObservation:
         if details:
             evidence.update(
                 recorded_objective=_excerpt(request.said, 360),
+                recorded_purpose=_excerpt(request.purpose, 360),
                 recorded_design_description=self.description,
                 saved_program_checks={"passing": self.saved_checks.passed, "total": self.saved_checks.total}
                 if self.saved_checks is not None else None,
