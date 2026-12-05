@@ -16,9 +16,8 @@ Most of what that takes she had, used elsewhere or not at all:
   (core/agency/her_goal_at_work.py). So a step is done when that part says it is: every question answered or let go with
   one answered, everything asked of a thing checked and so, a change landed or ended with what came of it. What she says
   of a step does not finish it.
-- An approach is held with what would end it, named when it is taken up (core/agency/standing_strategy.py does this on a
-  screen). Her reader of words (core/self/how_her_words_stand.py) reads that against what her steps came to after every
-  pass, and holds what will be so when it is done against what they came to at the end.
+- Independent acceptance checks are kept with the objective that they establish. Each check belongs to the part
+  that observed the result. Legacy acceptance conditions written only in prose remain pending a check.
 
 A step can wait on others, and what they came to is given to it.
 
@@ -30,33 +29,24 @@ was ever kept, since no objective of hers could be (core/agency/projects.py). Br
 system to be the authority and direction. Not the model". So it is asked none of that now. What else she wants to bring
 about waits for a way to set out on it that is hers.
 
-Where what would end one is so, it is ended. Where a step comes to nothing again, it and what waits on it are set aside,
-and the rest is gone on with. Her model only puts what came of one into words.
+Where a step comes to nothing again, it and what waits on it are set aside, and the rest is gone on with. Completion
+requires independent acceptance checks.
 """
 from __future__ import annotations
 
 import asyncio
 import dataclasses
 import hashlib
-import json
-import logging
-import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
-
-from pydantic import BaseModel
 
 from core.agency.her_inquiries import LET_GO_AFTER
 from core.agency.her_own_time import HerOwnTime
 from core.agency.projects import Lifecycle, Milestone, Project, ProjectLedger, get_ledger
 from core.agency.what_she_does_next import CameOf, Option
-from core.runtime.errors import record_degradation
 
-logger = logging.getLogger("Aura.HerObjectives")
-
-__all__ = ["DONE", "Doers", "GOING", "KINDS", "Thinks", "WAITS", "all_standing", "go_on_or_not", "objectives_of_hers",
+__all__ = ["DONE", "Doers", "GOING", "KINDS", "WAITS", "all_standing", "go_on_or_not", "objectives_of_hers",
            "see_whether_it_is_so", "set_out", "standing", "take_a_step"]
 
 #: The sorts of step she can take, and what shows each done, as the part of her that takes it reads it.
@@ -75,22 +65,11 @@ STANDING = (Lifecycle.APPROVED, Lifecycle.ACTIVE, Lifecycle.BLOCKED)
 WRITES, SHAPES = 700, 900
 #: How many of what a step's passes came to are kept on it, the latest last.
 KEPT_CAME = 8
-THE_QUESTION_AT_THE_END = "What came of what you set out to do, and what would you do another way?"
-
-
-#: Her cortex, asked a question from some facts: what she wrote as she thought it, and that written in a shape where one is
-#: given; None where her model could not be asked.
-Thinks = Callable[[str, str, "type[BaseModel] | None"], Awaitable["tuple[str, BaseModel | None] | None"]]
 #: One pass at a step: from what the step is known by so far ("" before its first pass), what it says, and what the steps it
 #: waits on came to; to what it is known by now and what the pass came to.
 Does = Callable[[str, str, list[str]], Awaitable[tuple[str, CameOf]]]
 #: How a step stands, by what takes it: DONE, WAITS or GOING, and what shows it.
 Stands = Callable[[str, str], tuple[str, str]]
-#: Whether some words say a statement is so, by her reader of words: above nothing they do, below it they say it is not,
-#: nothing where they say neither; None without the reader.
-BearsOut = Callable[[str, str], "float | None"]
-
-
 def _nothing_asks(_drive: str) -> float:
     return 0.0
 
@@ -109,23 +88,9 @@ class Doers:
     most: int = 4
 
 
-def _her_reader() -> BearsOut:
-    from core.self.how_her_words_stand import what_her_words_say_of
-
-    def says(words: str, statement: str) -> float | None:
-        read = what_her_words_say_of(words, statement)
-        return None if read is None else float(read)
-
-    return says
-
-
 def _short(words: str, most: int = 120) -> str:
     words = " ".join(str(words).split())
     return words if len(words) <= most else words[:most].rsplit(" ", 1)[0] + "…"
-
-
-#: What a record of hers that cannot be read throws.
-_READ_FAILS = (ImportError, AttributeError, KeyError, OSError, RuntimeError, TypeError, ValueError)
 
 
 def all_standing(ledger: ProjectLedger) -> list[Project]:
@@ -142,44 +107,6 @@ def _ended(ledger: ProjectLedger) -> list[Project]:
     return sorted((p for p in ledger.all() if p.lifecycle in (Lifecycle.COMPLETED, Lifecycle.ABANDONED)), key=lambda p: p.started_at)
 
 
-def _as_she_reads_it(project: Project) -> dict[str, Any]:
-    """An objective of hers, as facts for her to read."""
-    return {"what": project.thesis, "for": project.origin_drive, "why": project.why, "done_when": _done_when(project),
-            "not_worth_it_if": project.not_worth_it_if,
-            "steps": [{"step": i + 1, "what": m.description, "sort": m.kind,
-                       "stands": "done" if m.completed_at else f"set aside: {m.set_aside}" if m.set_aside else "not done",
-                       "passes": m.tries, "came_to": m.came[-3:]} for i, m in enumerate(project.milestones)],
-            "ended": project.lifecycle.value, "what_came_of_it": project.reflections[-1:] or [r.reason for r in project.revisions[-1:]]}
-
-
-def _done_when(project: Project) -> str:
-    """What she said will be so when it is done: kept as its first measure of being done."""
-    return project.acceptance_criteria[0] if project.acceptance_criteria else ""
-
-
-def answers_kept_at() -> Path:
-    """Every answer she gave when asked of what she sets out to do, as she wrote it and in its shape, with what came of it."""
-    from core.runtime.state_ownership import state_root
-
-    return Path(state_root()) / "her_objectives" / "answers.jsonl"
-
-
-async def _keep_her_answer(question: str, words: str, shaped: Any, came: CameOf) -> None:
-    """Keep what she said when she was asked: LIVE 27 November 2026, 23:35, she wrote 571 tokens and then an answer in its
-    shape, it came to nothing, and nothing kept either."""
-    from core.runtime.her_writes import governed
-
-    line = json.dumps({"at": time.time(), "question": question, "words": words,
-                       "shaped": shaped.model_dump() if isinstance(shaped, BaseModel) else None, "came": came.what},
-                      ensure_ascii=False) + "\n"
-    path = answers_kept_at()
-    try:
-        await asyncio.to_thread(governed, "ensure_directory", path.parent, source="her_objectives.answers")
-        await asyncio.to_thread(governed, "append_text", path, line, source="her_objectives.answers")
-    except (OSError, RuntimeError, ValueError) as exc:
-        record_degradation("her_objectives", exc, severity="warning", action="what she answered was not kept")
-
-
 async def set_out(hers: HerOwnTime, *, ledger: ProjectLedger | None = None) -> CameOf:
     """Set out to better what she has measured she falls short in, where there is anything she can tell a change of."""
     from core.agency.bettering_herself import set_out_to_better
@@ -188,39 +115,18 @@ async def set_out(hers: HerOwnTime, *, ledger: ProjectLedger | None = None) -> C
         got=0.0, what="she has measured nothing she falls short in that she could tell a change of", declined=True)
 
 
-def _what_they_came_to(project: Project) -> str:
-    """What the steps came to, as was seen of each, for her reader to read."""
-    lines = []
-    for m in project.milestones:
-        shown = "; ".join(m.artifacts[-3:])
-        lines += [f"{m.description}: {came}" for came in m.came[-3:]] + ([f"{m.description}: shown by {shown}"] if shown else [])
-    return " ".join(line.rstrip(" .") + "." for line in lines)
-
-
 def _waits_on(project: Project, milestone: Milestone) -> list[str]:
     """What the steps it waits on came to, for it to go on from."""
     before = [m for m in project.milestones if m.id in set(milestone.after)]
     return [f"{m.description}: {m.came[-1]}" for m in before if m.came]
 
 
-def _not_worth_it_now(project: Project, came: str, bears_out: BearsOut) -> str:
-    """What she said would tell her it is not worth going on with, where what a pass came to bears it out; "" otherwise.
-    Read against each pass as it comes, so what she went on with knowing is not read again as though it were new."""
-    said = project.not_worth_it_if.strip()
-    if not said or not came.strip():
-        return ""
-    read = bears_out(came, said)
-    return f"what a step came to bears out what she said would tell her it is not worth going on with: {said}" if read is not None and read > 0.0 else ""
-
-
-async def take_a_step(project_id: str, milestone_id: str, doers: Doers, *, ledger: ProjectLedger | None = None,
-                      bears_out: BearsOut | None = None) -> CameOf:
+async def take_a_step(project_id: str, milestone_id: str, doers: Doers, *, ledger: ProjectLedger | None = None) -> CameOf:
     """One pass at a step of what she set out to do, by what takes it, and how it stands after, as that reads it."""
     ledger = ledger or get_ledger()
-    bears_out = bears_out or _her_reader()
     project = ledger.get(project_id)
     milestone = next((m for m in project.milestones if m.id == milestone_id), None) if project is not None else None
-    if project is None or milestone is None or milestone.completed_at is not None:
+    if project is None or project.lifecycle not in STANDING or milestone is None or milestone not in _ready(project):
         return CameOf(got=0.0, what="there was no such step left to take")
     key, came = await doers.does[milestone.kind](milestone.key, milestone.description, _waits_on(project, milestone))
     stands, shown = await asyncio.to_thread(doers.stands, milestone.kind, key)
@@ -233,10 +139,6 @@ async def take_a_step(project_id: str, milestone_id: str, doers: Doers, *, ledge
                                  came=[*milestone.came, came.what][-KEPT_CAME:])
         if stands == DONE:
             ledger.complete_milestone(project_id, milestone_id, artifacts=[shown or came.what])
-        # One set out on from what she measured is ended by what is measured (core/agency/bettering_herself.py).
-        ending = "" if project.measured else _not_worth_it_now(project, f"{came.what} {shown}", bears_out)
-        if ending:
-            ledger.revise(project_id, reason=ending, diff={"to_think_over": ending})
 
     await asyncio.to_thread(keep)
     if stands == DONE:
@@ -245,11 +147,7 @@ async def take_a_step(project_id: str, milestone_id: str, doers: Doers, *, ledge
 
 
 def _to_think_over(project: Project) -> str:
-    """Why what she set out to do is to be thought over before it is gone on with; "" where it is not: what a step came to
-    bore out what she said would end it, its steps are taken and what she said will be so is not, or a step came to nothing
-    twice in a row, as a question nothing answered twice is let go (core/agency/her_inquiries.py)."""
-    if project.to_think_over:
-        return project.to_think_over
+    """What recorded lack of progress warrants setting a step aside."""
     stuck = next((m for m in _open(project) if m.fruitless >= LET_GO_AFTER), None)
     return f"“{_short(stuck.description)}” came to nothing {stuck.fruitless} passes in a row" if stuck is not None else ""
 
@@ -265,20 +163,19 @@ def _ready(project: Project) -> list[Milestone]:
 
 
 async def go_on_or_not(project_id: str, why_now: str, *, ledger: ProjectLedger | None = None) -> CameOf:
-    """What becomes of what she set out to do where something says it may not be worth going on with, by what its steps
-    have come to. Where what would end it is so, or what was to be so at the end is not, it is ended. Where a step came to
-    nothing again, it is set aside with all that waits on it. The rest is gone on with, and it is ended where that
-    leaves nothing and none of it was done."""
+    """Set aside steps that repeatedly made no progress, along with their dependants."""
     ledger = ledger or get_ledger()
     project = ledger.get(project_id)
     if project is None:
         return CameOf(got=0.0, what="there was no such objective")
-    stuck = [] if project.to_think_over else [m for m in _open(project) if m.fruitless >= LET_GO_AFTER]
+    stuck = [m for m in _open(project) if m.fruitless >= LET_GO_AFTER]
     aside = {m.id for m in stuck}
     while more := {m.id for m in _open(project) if m.id not in aside and aside & set(m.after)}:
         aside |= more
     left = [m for m in _open(project) if m.id not in aside]
-    if not aside or not left and not any(m.completed_at is not None for m in project.milestones):
+    if not aside:
+        return CameOf(got=0.0, declined=True, what="no step has met the conditions for setting it aside")
+    if not left and not any(m.completed_at is not None for m in project.milestones):
         def ended() -> None:
             # Why is kept on it, where what comes of one is read.
             ledger.revise(project_id, reason=why_now, diff={"to_think_over": ""})
@@ -292,41 +189,17 @@ async def go_on_or_not(project_id: str, why_now: str, *, ledger: ProjectLedger |
     return CameOf(got=1.0, what=f"she set aside {len(aside)} of its steps and goes on with the rest: {_short(why_now, 200)}")
 
 
-async def see_whether_it_is_so(project_id: str, thinks: Thinks, *, ledger: ProjectLedger | None = None,
-                               bears_out: BearsOut | None = None) -> CameOf:
-    """Every step taken: whether what she said will be so when it is done is so, by what the steps came to, read by her
-    reader of words. Where it is, it is done, and she says what came of it, or what they came to says it where her model
-    cannot be asked. Where it is not, it is ended."""
+async def see_whether_it_is_so(project_id: str, *, ledger: ProjectLedger | None = None) -> CameOf:
+    """Keep work with prose-only acceptance conditions pending independent verification."""
     ledger = ledger or get_ledger()
-    bears_out = bears_out or _her_reader()
     project = ledger.get(project_id)
-    if project is None:
-        return CameOf(got=0.0, what="there was no such objective")
-    came, done_when = _what_they_came_to(project), _done_when(project)
-    read = await asyncio.to_thread(bears_out, came, done_when) if came and done_when else None
-    if read is not None and read <= 0.0:
-        why = f"its steps are taken and what they came to does not bear out that {done_when}"
-        await asyncio.to_thread(ledger.revise, project_id, reason=why, diff={"to_think_over": why})
-        return CameOf(got=0.0, what=f"its steps are taken and what they came to does not bear out “{_short(done_when)}”")
-    looked = await thinks(json.dumps({"what_you_set_out_to_do": _as_she_reads_it(project)}, ensure_ascii=False), THE_QUESTION_AT_THE_END, None)
-    words = (looked[0].strip() if looked is not None else "") or came
-
-    def finish() -> Project:
-        if not project.artifacts:
-            ledger.attach_artifact(project_id, came)
-        return ledger.mark_completed(project_id, reflection=words)
-
-    try:
-        await asyncio.to_thread(finish)
-    except ValueError as exc:
-        return CameOf(got=0.0, what=f"it could not be called done: {exc}")
-    came = CameOf(got=1.0, what=f"what she set out to do is done: {_short(project.thesis, 100)}; {_short(words, 200)}")
-    await _keep_her_answer(THE_QUESTION_AT_THE_END, words, None, came)
-    return came
+    if project is None or project.measured or _open(project):
+        return CameOf(got=0.0, declined=True, what="there is no unchecked objective ready for review")
+    await asyncio.to_thread(ledger.wait_for_acceptance, project_id, scope=project.acceptance_scope())
+    return CameOf(got=0.0, declined=True, what="the steps are recorded and the acceptance criteria still need independent checks")
 
 
-async def objectives_of_hers(hers: HerOwnTime, doers: Doers, thinks: Thinks, *, ledger: ProjectLedger | None = None,
-                             bears_out: BearsOut | None = None) -> list[Option]:
+async def objectives_of_hers(hers: HerOwnTime, doers: Doers, *, ledger: ProjectLedger | None = None) -> list[Option]:
     """What she could do of all she set out to do: the next steps of each, seeing to one that may not be worth going on
     with, or seeing whether one is done; and where there is nothing she can do of any now, and none is being measured,
     setting out on another.
@@ -346,12 +219,12 @@ async def objectives_of_hers(hers: HerOwnTime, doers: Doers, thinks: Thinks, *, 
                 if now is None or now.lifecycle not in STANDING:
                     continue
                 project = now
-        out += await _of_one(project, doers, thinks, ledger, bears_out)
+        out += await _of_one(project, doers, ledger)
     # One at a time is measured. Another's change would come in what this one is measured by, and it could be the same one.
     if out or any(project.measured for project in all_standing(ledger)):
         return out
     ended, going = _ended(ledger), len(all_standing(ledger))
-    done = sum(p.lifecycle == Lifecycle.COMPLETED for p in ended)
+    done = sum(p.lifecycle == Lifecycle.COMPLETED and bool(p.completion_checks) for p in ended)
     return [Option("objective:new", "objective", "set out over the coming days to better something she has measured she falls short in",
                    f"{len(ended)} set out on before, {done} of them done" + (f"; {going} more that nothing can be done of now" if going else ""),
                    known={"set_out": len(ended) / (len(ended) + 2.0), "done": done / max(1, len(ended)), "waiting": going / (going + 1.0)},
@@ -359,7 +232,7 @@ async def objectives_of_hers(hers: HerOwnTime, doers: Doers, thinks: Thinks, *, 
                    cost_s=doers.cost_s.get("objective", 240.0), does=lambda: set_out(hers, ledger=ledger))]
 
 
-async def _of_one(project: Project, doers: Doers, thinks: Thinks, ledger: ProjectLedger, bears_out: BearsOut | None) -> list[Option]:
+async def _of_one(project: Project, doers: Doers, ledger: ProjectLedger) -> list[Option]:
     """What she could do now of one thing she set out to do; [] where it waits."""
     want = {"competence": doers.asking("competence"), "curiosity": doers.asking("curiosity")}
     pid, of_it = project.project_id, f"what she set out to do, {_short(project.thesis, 80)}"
@@ -371,8 +244,10 @@ async def _of_one(project: Project, doers: Doers, thinks: Thinks, ledger: Projec
         return [Option(f"objective:{pid}:over", "objective", f"see to {of_it}", why_now, known=known, drives=want,
                        cost_s=doers.cost_s.get("objective", 240.0), does=lambda: go_on_or_not(pid, why_now, ledger=ledger))]
     if not _open(project) and not project.measured:
+        if project.lifecycle == Lifecycle.BLOCKED:
+            return []
         return [Option(f"objective:{pid}:end", "objective", f"see whether {of_it} is so", "every step of it is taken", known=known, drives=want,
-                       cost_s=doers.cost_s.get("objective", 240.0), does=lambda: see_whether_it_is_so(pid, thinks, ledger=ledger, bears_out=bears_out))]
+                       cost_s=doers.cost_s.get("objective", 240.0), does=lambda: see_whether_it_is_so(pid, ledger=ledger))]
     out: list[Option] = []
     for milestone in (m for m in _ready(project) if m.kind in doers.does):
         stands, shown = await asyncio.to_thread(doers.stands, milestone.kind, milestone.key) if milestone.key else (GOING, "")
@@ -388,7 +263,7 @@ async def _of_one(project: Project, doers: Doers, thinks: Thinks, ledger: Projec
                           known={**known, "tried": milestone.tries / (milestone.tries + 2.0)},
                           drives={(drive := "curiosity" if milestone.kind == "find_out" else "competence"): want[drive]},
                           cost_s=doers.cost_s.get(milestone.kind, 240.0),
-                          does=lambda m=milestone.id: take_a_step(pid, m, doers, ledger=ledger, bears_out=bears_out)))
+                          does=lambda m=milestone.id: take_a_step(pid, m, doers, ledger=ledger)))
         if len(out) >= doers.most:
             break
     return out

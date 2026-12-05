@@ -64,12 +64,8 @@ def her(monkeypatch, tmp_path):
     return held
 
 
-async def _never(*_asked, **_how):
-    raise AssertionError("her model was asked")
-
-
 def _offered(her, ledger):
-    return asyncio.run(objectives.objectives_of_hers(her, her.doers, _never, ledger=ledger, bears_out=lambda *_: pytest.fail("her reader was asked")))
+    return asyncio.run(objectives.objectives_of_hers(her, her.doers, ledger=ledger))
 
 
 def _options(her, ledger):
@@ -164,6 +160,11 @@ def test_it_is_measured_afresh_changed_to_the_next_cause_and_done_by_what_is_mea
     _options(her, ledger)
     done = ProjectLedger(her.path).get(project.project_id)
     assert done.lifecycle == Lifecycle.COMPLETED and her.told == [("act:carry_on", True)]
+    (check,) = done.completion_checks
+    assert check.criterion == done.acceptance_criteria[0]
+    assert dict(check.observations)["observed_count"] == tries
+    assert dict(check.observations)["observed_failures"] == 0
+    assert dict(check.observations)["change"] == "commit def5678"
     said = done.reflections[0]
     assert said.startswith("Since commit def5678, it is measured") and f"0 of the {tries} since" in said
     # Others change her code too, so what it does not say is that hers is why.
@@ -247,7 +248,11 @@ def test_a_way_of_failing_that_happens_once_more_has_not_stopped(her):
     was = {"measure": "way", "of": "its test did not fail first", "failed": 6, "said_by": 90, "tries": 57, "wrong": "1/20"}
     her.goals = [goal(n) for n in range(56)]
     assert better.how_it_stands(was, 999.0, her)[0] == better.NOT_YET
-    her.goals.append(goal(56))
+    pending = goal(56)
+    pending.status = "working"
+    her.goals.append(pending)
+    assert better.how_it_stands(was, 999.0, her)[0] == better.NOT_YET
+    pending.status = "merged"
     assert better.how_it_stands(was, 999.0, her)[0] == better.BETTER
     her.goals.append(goal(57, "its test did not fail first"))
     assert better.how_it_stands(was, 999.0, her)[0] == better.BETTER, "judged by the 57, and the next is for the next time it is found"
@@ -393,13 +398,10 @@ def test_what_is_kept_in_her_record_is_read_whole_however_long_it_is(her):
 
 
 def test_where_she_falls_short_in_nothing_she_sets_out_on_nothing_and_her_model_is_not_asked(her):
-    her.choices, asked = _choices("carry_on", [False] * 10), []
-
-    async def thinks(*_asked):
-        asked.append(1)
-
-    option = asyncio.run(objectives.objectives_of_hers(her, her.doers, thinks, ledger=ProjectLedger(her.path)))[0]
-    assert asyncio.run(option.does()).declined and asked == [] and ProjectLedger(her.path).all() == []
+    her.choices = _choices("carry_on", [False] * 10)
+    ledger = ProjectLedger(her.path)
+    option = asyncio.run(objectives.objectives_of_hers(her, her.doers, ledger=ledger))[0]
+    assert asyncio.run(option.does()).declined and ProjectLedger(her.path).all() == []
 
 
 # ── which of them, by her whole mind ────────────────────────────────────────

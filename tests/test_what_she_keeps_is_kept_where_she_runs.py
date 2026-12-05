@@ -11,8 +11,7 @@ import json
 
 import pytest
 
-from core.agency.projects import Lifecycle, Milestone, ProjectLedger
-from core.agency.what_she_does_next import CameOf
+from core.agency.projects import CriterionCheck, Lifecycle, Milestone, ProjectLedger
 
 pytestmark = pytest.mark.unit
 
@@ -42,7 +41,8 @@ def _projects(tmp_path, _monkeypatch):
     project = _set_out(ledger)
     ledger.milestone_changed(project.project_id, "MS-0", tries=1)
     ledger.complete_milestone(project.project_id, "MS-0", artifacts=["the map"])
-    ledger.mark_completed(project.project_id, reflection="it is drawn")
+    check = CriterionCheck(project.acceptance_criteria[0], "map_reader", (("map", "the map"),))
+    ledger.mark_completed(project.project_id, scope=project.acceptance_scope(), checks=(check,), reflection="it is drawn")
     return ProjectLedger(path=path).get(project.project_id).lifecycle is Lifecycle.COMPLETED
 
 
@@ -75,15 +75,6 @@ def _requests(tmp_path, _monkeypatch):
     return RequestsOfHer(path).get(request.id) is not None
 
 
-def _answers(tmp_path, monkeypatch):
-    from core.agency import her_objectives as objectives
-
-    path = tmp_path / "objectives" / "answers.jsonl"
-    monkeypatch.setattr(objectives, "answers_kept_at", lambda: path)
-    asyncio.run(objectives._keep_her_answer("a question", "her words", None, CameOf(got=0.0, what="nothing")))
-    return json.loads(path.read_text(encoding="utf-8"))["words"] == "her words"
-
-
 def _bench(tmp_path, _monkeypatch):
     from core.understanding.workbench import Workbench
 
@@ -93,7 +84,7 @@ def _bench(tmp_path, _monkeypatch):
     return bench.keep() is not False and path.is_file()
 
 
-@pytest.mark.parametrize("keeps", [_projects, _places, _acts, _requests, _answers, _bench], ids=lambda one: one.__name__.strip("_"))
+@pytest.mark.parametrize("keeps", [_projects, _places, _acts, _requests, _bench], ids=lambda one: one.__name__.strip("_"))
 def test_it_is_kept_where_she_runs_and_read_back(where_she_runs, monkeypatch, tmp_path, keeps):
     assert keeps(tmp_path, monkeypatch)
 

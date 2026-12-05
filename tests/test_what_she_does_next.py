@@ -531,8 +531,9 @@ def test_what_is_offered_says_how_it_is_done(tmp_path, monkeypatch):
 
     monkeypatch.setattr(could, "goals_of_hers", no_goals)
     could.begin_her_own_time(hers, carry_on=_nothing, looks=_nothing, tell=_nothing, here=lambda: 0.0)
-    (offered,) = asyncio.run(hers.options())
-    assert offered.way == could.way_of("carry_on")
+    offered = {option.id: option for option in asyncio.run(hers.options())}
+    assert offered["a"].way == could.way_of("carry_on")
+    assert offered["objective:new"].way == could.way_of("objective")
 
 
 def test_a_request_gone_on_with_is_measured_by_how_far_it_came_and_not_by_being_put_down(tmp_path, monkeypatch):

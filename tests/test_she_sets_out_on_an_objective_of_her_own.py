@@ -14,7 +14,7 @@ import pytest
 
 from core.agency import her_objectives as objectives
 from core.agency.her_objectives import Doers
-from core.agency.projects import Lifecycle, Milestone, ProjectLedger
+from core.agency.projects import CriterionCheck, Lifecycle, Milestone, ProjectLedger
 from core.agency.what_she_does_next import CameOf
 
 pytestmark = pytest.mark.unit
@@ -24,33 +24,12 @@ FIND, MAKE = "I will find out how other systems keep what they learn across rest
 DONE_WHEN, NOT_WORTH_IT_IF = "A tool shows that my records survive a restart.", "My records already survive every restart."
 
 
-def _reader(readings: dict[str, float]):
-    """Her reader of words, standing in: how far any words bear out each statement, as set; 0 for what is not set."""
-    return lambda _words, statement: readings.get(statement, 0.0)
-
-
-BORNE = _reader({})
-
-
 def _hers():
     return SimpleNamespace(chooser=SimpleNamespace(how_she_chooses=lambda: {"kinds": {"make": {"done": 3, "came_to": -1.0}}}), found=[])
 
 
-def _thinks(*answers):
-    asked: list[tuple[str, str, object]] = []
-    queue = list(answers)
-
-    async def thinks(facts, question, shape):
-        asked.append((facts, question, shape))
-        return queue.pop(0)
-
-    thinks.asked = asked
-    return thinks
-
-
 @pytest.fixture
-def ledger(tmp_path, monkeypatch):
-    monkeypatch.setattr(objectives, "answers_kept_at", lambda: tmp_path / "answers.jsonl")
+def ledger(tmp_path):
     return ProjectLedger(path=tmp_path / "ledger.jsonl")
 
 
@@ -78,7 +57,7 @@ def _doers(results: dict[str, list[tuple[str, CameOf]]], stands: dict[str, tuple
 
 def test_with_nothing_set_out_on_she_is_offered_setting_out(ledger):
     doers, _ = _doers({}, {})
-    options = asyncio.run(objectives.objectives_of_hers(_hers(), doers, _thinks(), ledger=ledger, bears_out=BORNE))
+    options = asyncio.run(objectives.objectives_of_hers(_hers(), doers, ledger=ledger))
     assert [o.id for o in options] == ["objective:new"] and options[0].kind == "objective"
 
 
@@ -93,25 +72,11 @@ def test_she_sets_out_only_from_what_she_has_measured_and_her_model_is_not_asked
 
     monkeypatch.setattr(bettering, "set_out_to_better", set_out_to_better)
     doers, _ = _doers({}, {})
-    thinks = _thinks()
-    (new,) = asyncio.run(objectives.objectives_of_hers(_hers(), doers, thinks, ledger=ledger, bears_out=BORNE))
+    (new,) = asyncio.run(objectives.objectives_of_hers(_hers(), doers, ledger=ledger))
     came = asyncio.run(new.does())
     assert came.what == ("from what she measured" if found else "she has measured nothing she falls short in that she could tell a change of")
-    assert came.declined is not found and thinks.asked == [] and ledger.all() == []
+    assert came.declined is not found and ledger.all() == []
     assert found or abs(came.reward(240.0)) < 0.1, "finding nothing to set out on is no failure (28 November 2026: it came to -1.00)"
-
-
-def test_nothing_of_her_objectives_asks_her_model_anything_but_to_say_what_came_of_one():
-    import ast
-    import inspect
-
-    from core.agency import bettering_herself as bettering
-
-    tree = ast.parse(inspect.getsource(objectives))
-    asks = [node for node in ast.walk(tree) if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "thinks"]
-    assert len(asks) == 1 and [ast.unparse(arg) for arg in asks[0].args[1:]] == ["THE_QUESTION_AT_THE_END", "None"]
-    assert not [node.name for node in tree.body if isinstance(node, ast.ClassDef) and "BaseModel" in ast.unparse(node)], "it has no form to fill"
-    assert "thinks" not in inspect.getsource(bettering)
 
 
 # ── one that may not be worth going on with ─────────────────────────────────
@@ -121,8 +86,8 @@ def _came_to_nothing_twice(ledger, project, milestone):
     doers, _ = _doers({"find_out": [("inq", CameOf(got=0.0, what="nothing read answers it"))] * 2,
                        "make": [("req", CameOf(got=0.0, what="it could not be made"))] * 2}, {})
     for _ in range(2):
-        asyncio.run(objectives.take_a_step(project.project_id, milestone, doers, ledger=ledger, bears_out=BORNE))
-    (over,) = asyncio.run(objectives.objectives_of_hers(_hers(), doers, _thinks(), ledger=ledger, bears_out=BORNE))
+        asyncio.run(objectives.take_a_step(project.project_id, milestone, doers, ledger=ledger))
+    (over,) = asyncio.run(objectives.objectives_of_hers(_hers(), doers, ledger=ledger))
     assert over.id == f"objective:{project.project_id}:over" and "2 passes" in over.why
     return asyncio.run(over.does())
 
@@ -150,22 +115,19 @@ def test_where_that_leaves_nothing_and_none_of_it_was_done_it_is_ended_with_why(
 def test_where_some_of_it_was_done_what_it_came_to_is_seen(ledger):
     project = _set_out(ledger)
     done, _ = _doers({"find_out": [("inq", CameOf(got=1.0, what="answered"))]}, {"inq": (objectives.DONE, "a page")})
-    asyncio.run(objectives.take_a_step(project.project_id, "MS-0", done, ledger=ledger, bears_out=BORNE))
+    asyncio.run(objectives.take_a_step(project.project_id, "MS-0", done, ledger=ledger))
     _came_to_nothing_twice(ledger, project, "MS-1")
     held = ledger.get(project.project_id)
     assert held.lifecycle == Lifecycle.ACTIVE and held.milestones[0].completed_at is not None and held.milestones[1].set_aside
     assert _offered(ledger, done) == [f"objective:{project.project_id}:end"]
 
 
-def test_where_what_would_end_it_is_so_it_is_ended(ledger):
+def test_step_prose_does_not_end_an_objective(ledger):
     project = _set_out(ledger)
-    doers, _ = _doers({"find_out": [("inq", CameOf(got=1.0, what="they are already written whole"))]}, {})
-    asyncio.run(objectives.take_a_step(project.project_id, "MS-0", doers, ledger=ledger, bears_out=_reader({NOT_WORTH_IT_IF: 0.8})))
-    (over,) = asyncio.run(objectives.objectives_of_hers(_hers(), doers, _thinks(), ledger=ledger, bears_out=BORNE))
-    asyncio.run(over.does())
-    held = ledger.get(project.project_id)
-    assert held.lifecycle == Lifecycle.ABANDONED and held.revisions[-1].reason.endswith(NOT_WORTH_IT_IF)
-    assert asyncio.run(objectives.go_on_or_not("there is none", "why", ledger=ledger)).got == 0.0
+    doers, _ = _doers({"find_out": [("inq", CameOf(got=1.0, what=NOT_WORTH_IT_IF))]}, {})
+    asyncio.run(objectives.take_a_step(project.project_id, "MS-0", doers, ledger=ledger))
+    assert ledger.get(project.project_id).lifecycle == Lifecycle.ACTIVE
+    assert _offered(ledger, doers) == [f"objective:{project.project_id}:MS-0"]
 
 
 def test_a_step_is_offered_once_what_it_waits_on_is_done_and_is_done_only_when_what_takes_it_says_so(ledger):
@@ -174,7 +136,7 @@ def test_a_step_is_offered_once_what_it_waits_on_is_done_and_is_done_only_when_w
     first, second = project.milestones
     doers, taken = _doers({"find_out": [("inq", CameOf(got=0.5, what="asked one, answered: they write a journal"))] * 2,
                            "make": [("req", CameOf(got=1.0, what="made it"))]}, {})
-    offered = asyncio.run(objectives.objectives_of_hers(_hers(), doers, _thinks(), ledger=ledger, bears_out=BORNE))
+    offered = asyncio.run(objectives.objectives_of_hers(_hers(), doers, ledger=ledger))
     assert [o.id for o in offered] == [f"objective:{project.project_id}:{first.id}"], "the make waits on the finding out"
     came = asyncio.run(offered[0].does())
     held = ledger.get(project.project_id)
@@ -183,10 +145,10 @@ def test_a_step_is_offered_once_what_it_waits_on_is_done_and_is_done_only_when_w
     # What takes it says it is done.
     done, _ = _doers({"find_out": [("inq", CameOf(got=1.0, what="every question answered: they write a journal"))],
                       "make": [("req", CameOf(got=1.0, what="made it"))]}, {"inq": (objectives.DONE, "https://example.org/journal")})
-    asyncio.run(objectives.take_a_step(project.project_id, first.id, done, ledger=ledger, bears_out=BORNE))
+    asyncio.run(objectives.take_a_step(project.project_id, first.id, done, ledger=ledger))
     held = ledger.get(project.project_id)
     assert held.milestones[0].completed_at is not None and "https://example.org/journal" in held.artifacts
-    offered = asyncio.run(objectives.objectives_of_hers(_hers(), done, _thinks(), ledger=ledger, bears_out=BORNE))
+    offered = asyncio.run(objectives.objectives_of_hers(_hers(), done, ledger=ledger))
     assert [o.id for o in offered] == [f"objective:{project.project_id}:{second.id}"]
 
 
@@ -196,61 +158,55 @@ def test_what_a_step_waited_on_came_to_is_given_to_it(ledger):
     first, second = project.milestones
     doers, taken = _doers({"find_out": [("inq", CameOf(got=1.0, what="answered: they write a journal"))],
                            "make": [("req", CameOf(got=0.4, what="begun"))]}, {"inq": (objectives.DONE, "a page")})
-    asyncio.run(objectives.take_a_step(project.project_id, first.id, doers, ledger=ledger, bears_out=BORNE))
-    asyncio.run(objectives.take_a_step(project.project_id, second.id, doers, ledger=ledger, bears_out=BORNE))
+    asyncio.run(objectives.take_a_step(project.project_id, first.id, doers, ledger=ledger))
+    asyncio.run(objectives.take_a_step(project.project_id, second.id, doers, ledger=ledger))
     assert taken[-1][0] == "make" and taken[-1][2] == [f"{first.description}: answered: they write a journal"]
 
 
-def test_what_she_said_would_end_it_is_read_against_each_pass(ledger):
-    _set_out(ledger)
-    project = objectives.standing(ledger)
-    first = project.milestones[0]
-    doers, _ = _doers({"find_out": [("inq", CameOf(got=1.0, what="answered: her records are already written atomically"))]}, {})
-    asyncio.run(objectives.take_a_step(project.project_id, first.id, doers, ledger=ledger,
-                                       bears_out=_reader({NOT_WORTH_IT_IF: 0.8})))
-    held = ledger.get(project.project_id)
-    assert held.to_think_over.endswith(NOT_WORTH_IT_IF)
-    offered = asyncio.run(objectives.objectives_of_hers(_hers(), doers, _thinks(), ledger=ledger, bears_out=BORNE))
-    assert [o.id for o in offered] == [f"objective:{project.project_id}:over"]
-
-
-def test_it_ends_done_only_where_what_its_steps_came_to_bears_out_what_she_said_will_be_so(ledger):
-    _set_out(ledger)
-    project = objectives.standing(ledger)
-    doers, _ = _doers({"find_out": [("inq", CameOf(got=1.0, what="answered"))], "make": [("req", CameOf(got=1.0, what="made it, and its checks hold"))]},
-                      {"inq": (objectives.DONE, "a page"), "req": (objectives.DONE, "a tool")})
-    for m in project.milestones:
-        asyncio.run(objectives.take_a_step(project.project_id, m.id, doers, ledger=ledger, bears_out=BORNE))
-    offered = asyncio.run(objectives.objectives_of_hers(_hers(), doers, _thinks(), ledger=ledger, bears_out=BORNE))
-    assert [o.id for o in offered] == [f"objective:{project.project_id}:end"]
-    came = asyncio.run(objectives.see_whether_it_is_so(project.project_id, _thinks(), ledger=ledger, bears_out=_reader({DONE_WHEN: -0.5})))
-    held = ledger.get(project.project_id)
-    assert came.got == 0.0 and held.lifecycle == Lifecycle.ACTIVE and held.to_think_over
-    held.to_think_over = ""
-    looked = _thinks(("It works, and next time I would find out less before making.", None))
-    came = asyncio.run(objectives.see_whether_it_is_so(project.project_id, looked, ledger=ledger, bears_out=_reader({DONE_WHEN: 0.7})))
-    held = ledger.get(project.project_id)
-    assert came.got == 1.0 and held.lifecycle == Lifecycle.COMPLETED
-    assert held.reflections[-1].startswith("It works") and looked.asked[0][1] == objectives.THE_QUESTION_AT_THE_END
-
-
-@pytest.mark.parametrize("said", [None, ("  ", None)])
-def test_it_is_done_whether_or_not_her_model_can_say_what_came_of_it(ledger, said):
+def test_prose_only_completion_is_held_without_repeating_after_restart(ledger):
     project = _set_out(ledger)
-    doers, _ = _doers({"find_out": [("inq", CameOf(got=1.0, what="answered"))], "make": [("req", CameOf(got=1.0, what="made it"))]},
-                      {"inq": (objectives.DONE, "a page"), "req": (objectives.DONE, "a tool")})
-    for milestone in ("MS-0", "MS-1"):
-        asyncio.run(objectives.take_a_step(project.project_id, milestone, doers, ledger=ledger, bears_out=BORNE))
-    came = asyncio.run(objectives.see_whether_it_is_so(project.project_id, _thinks(said), ledger=ledger, bears_out=_reader({DONE_WHEN: 0.7})))
-    held = ledger.get(project.project_id)
-    assert came.got == 1.0 and held.lifecycle == Lifecycle.COMPLETED and "made it" in held.reflections[-1]
+    for milestone in project.milestones:
+        ledger.complete_milestone(project.project_id, milestone.id, artifacts=["It works perfectly."])
+    doers, _ = _doers({}, {})
+    (option,) = asyncio.run(objectives.objectives_of_hers(_hers(), doers, ledger=ledger))
+    came = asyncio.run(option.does())
+    assert came.declined and "independent checks" in came.what
+    held = ProjectLedger(ledger.path)
+    state = held.get(project.project_id)
+    assert state.lifecycle == Lifecycle.BLOCKED and not state.completion_checks
+    assert state.artifacts == ["It works perfectly."] * 2
+    assert _offered(held, doers) == ["objective:new"]
+
+
+def test_completion_requires_every_current_criterion(ledger):
+    project = _set_out(ledger)
+    pid = project.project_id
+    for milestone in project.milestones:
+        ledger.complete_milestone(pid, milestone.id, artifacts=["artifact"])
+    check = CriterionCheck(DONE_WHEN, "restart_probe", (("passed_runs", 1),))
+    scope = project.acceptance_scope()
+    extra = "All saved records can be read."
+    ledger.revise(pid, reason="include the read probe", diff={"acceptance_criteria": [DONE_WHEN, extra]})
+    with pytest.raises(ValueError, match="changed since"):
+        ledger.mark_completed(pid, scope=scope, checks=(check,), reflection="")
+    scope = project.acceptance_scope()
+    with pytest.raises(ValueError, match="every acceptance criterion"):
+        ledger.mark_completed(pid, scope=scope, checks=(check,), reflection="")
+    with pytest.raises(ValueError, match="recorded acceptance checks"):
+        ledger.transition(pid, Lifecycle.COMPLETED)
+    with pytest.raises(ValueError, match="recorded acceptance checks"):
+        ledger.revise(pid, reason="prose alone", diff={"lifecycle": Lifecycle.COMPLETED})
+    read = CriterionCheck(extra, "record_probe", (("unreadable_records", 0),))
+    ledger.mark_completed(pid, scope=scope, checks=(check, read), reflection="Both probes passed.")
+    done = ProjectLedger(ledger.path).get(pid)
+    assert done.lifecycle == Lifecycle.COMPLETED and done.completion_checks == [check, read]
 
 
 def test_what_she_set_out_to_do_is_read_back_whole_after_a_restart(ledger, tmp_path):
     _set_out(ledger)
     project = objectives.standing(ledger)
     doers, _ = _doers({"find_out": [("inq", CameOf(got=0.5, what="asked one"))]}, {})
-    asyncio.run(objectives.take_a_step(project.project_id, project.milestones[0].id, doers, ledger=ledger, bears_out=BORNE))
+    asyncio.run(objectives.take_a_step(project.project_id, project.milestones[0].id, doers, ledger=ledger))
     again = ProjectLedger(path=tmp_path / "ledger.jsonl")
     held = objectives.standing(again)
     assert held is not None and held.project_id == project.project_id
@@ -305,7 +261,7 @@ def _another(ledger, what, *, key="", measured=None, kind="make"):
 
 
 def _offered(ledger, doers):
-    return [o.id for o in asyncio.run(objectives.objectives_of_hers(_hers(), doers, _thinks(), ledger=ledger, bears_out=BORNE))]
+    return [o.id for o in asyncio.run(objectives.objectives_of_hers(_hers(), doers, ledger=ledger))]
 
 
 def test_the_steps_of_all_she_set_out_to_do_are_hers_to_choose_among(ledger):
@@ -322,7 +278,7 @@ def test_where_one_waits_the_rest_go_on_and_where_all_do_she_can_set_out_on_anot
     doers, _ = _doers({}, stands)
     assert _offered(ledger, doers) == [f"objective:{goes.project_id}:MS-0"], "with something to do, she sets out on nothing more"
     stands["goes"] = (objectives.WAITS, "")
-    (new,) = asyncio.run(objectives.objectives_of_hers(_hers(), doers, _thinks(), ledger=ledger, bears_out=BORNE))
+    (new,) = asyncio.run(objectives.objectives_of_hers(_hers(), doers, ledger=ledger))
     assert new.id == "objective:new" and new.known["waiting"] == pytest.approx(2 / 3) and "2 more" in new.why
     # What she sets out on then is beside them.
     _set_out(ledger)

@@ -30,6 +30,7 @@ from core.runtime.errors import record_degradation
 
 
 
+import hashlib
 import json
 import logging
 import os
@@ -48,6 +49,10 @@ logger = logging.getLogger("Aura.Projects")
 _PROJECT_DIR = state_root() / "data" / "projects"
 _PROJECT_DIR.mkdir(parents=True, exist_ok=True)
 _LEDGER_PATH = _PROJECT_DIR / "ledger.jsonl"
+
+
+class ProjectChanged(ValueError):
+    """The observed project state is no longer current."""
 
 
 class Lifecycle(str, Enum):
@@ -97,6 +102,15 @@ class PermissionRequest:
     rationale: str
 
 
+@dataclass(frozen=True)
+class CriterionCheck:
+    """A passing check recorded by the component that observed a project's criterion."""
+
+    criterion: str
+    source: str
+    observations: tuple[tuple[str, str | int | float], ...]
+
+
 @dataclass
 class Project:
     project_id: str
@@ -126,10 +140,18 @@ class Project:
     #: (core/agency/bettering_herself.py). Empty where it was not.
     measured: Dict[str, Any] = field(default_factory=dict)
 
+    completion_checks: list[CriterionCheck] = field(default_factory=list)
+
+    def acceptance_scope(self) -> str:
+        """Bind a check to the project state the checking component actually observed."""
+        snapshot = json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":"), default=str)
+        return hashlib.sha256(snapshot.encode()).hexdigest()
+
     def is_completable(self) -> bool:
         if not self.acceptance_criteria:
             return False
-        return all(m.completed_at is not None or m.set_aside for m in self.milestones) and bool(self.artifacts)
+        return bool(self.artifacts and any(m.completed_at is not None for m in self.milestones)
+                    and all(m.completed_at is not None or m.set_aside for m in self.milestones))
 
     def to_dict(self) -> Dict[str, Any]:
         d = asdict(self)
@@ -172,6 +194,8 @@ class ProjectLedger:
         milestones: Optional[List[Any]] = None,
         **about: Any,
     ) -> Project:
+        if "lifecycle" in about or "completion_checks" in about:
+            raise ValueError("A proposal has no lifecycle decision or acceptance checks")
         project_id = f"PRJ-{uuid.uuid4().hex[:10]}"
         proj = Project(
             project_id=project_id,
@@ -185,6 +209,8 @@ class ProjectLedger:
         return proj
 
     def transition(self, project_id: str, lifecycle: Lifecycle, *, reason: str = "") -> Project:
+        if lifecycle == Lifecycle.COMPLETED:
+            raise ValueError("Project completion requires recorded acceptance checks")
         with self._writes:
             proj = self._cache[project_id]
             proj.lifecycle = lifecycle
@@ -193,6 +219,8 @@ class ProjectLedger:
             return proj
 
     def revise(self, project_id: str, *, reason: str, diff: Dict[str, Any]) -> Project:
+        if diff.get("lifecycle") == Lifecycle.COMPLETED or "completion_checks" in diff:
+            raise ValueError("Project completion requires recorded acceptance checks")
         with self._writes:
             proj = self._cache[project_id]
             proj.revisions.append(Revision(when=time.time(), reason=reason, diff=diff))
@@ -251,15 +279,48 @@ class ProjectLedger:
             proj.last_touched_at = time.time()
             self._record_event(proj, "permission", {"action": action, "decision": decision, "receipt": receipt_id})
 
-    def mark_completed(self, project_id: str, *, reflection: str) -> Project:
+    def mark_completed(self, project_id: str, *, reflection: str, scope: str,
+                       checks: tuple[CriterionCheck, ...], last_step: tuple[str, str] | None = None) -> Project:
+        """Record acceptance and the last measured step in the same durable transition."""
         with self._writes:
             proj = self._cache[project_id]
-            if not proj.is_completable():
-                raise ValueError(
-                    f"Project {project_id} is not completable: missing acceptance criteria, milestones, or artifacts"
-                )
-            proj.reflections.append(reflection)
-            return self.transition(project_id, Lifecycle.COMPLETED, reason=reflection)
+            if proj.acceptance_scope() != scope:
+                raise ProjectChanged(f"Project {project_id} changed since the acceptance checks")
+            if proj.lifecycle not in (Lifecycle.ACTIVE, Lifecycle.APPROVED, Lifecycle.BLOCKED):
+                raise ValueError(f"Project {project_id} is not standing")
+            if (not checks or tuple(check.criterion for check in checks) != tuple(proj.acceptance_criteria)
+                    or any(not check.source or not check.observations for check in checks)):
+                raise ValueError(f"Project {project_id} requires observed checks for every acceptance criterion")
+
+            # Stage the entire change away from published state. No partial completion is visible if appending fails.
+            done = self._project_from_snap(proj.to_dict())
+            completed_at = time.time()
+            if last_step is not None:
+                milestone_id, artifact = last_step
+                milestone = next((m for m in done.milestones if m.id == milestone_id), None)
+                if milestone is None or milestone.completed_at is not None or milestone.set_aside or not artifact:
+                    raise ValueError(f"Project {project_id} has no such remaining measured milestone")
+                milestone.completed_at = completed_at
+                milestone.artifacts.append(artifact)
+                done.artifacts.append(artifact)
+            if not done.is_completable():
+                raise ValueError(f"Project {project_id} is missing completed work or artifacts")
+            done.completion_checks = list(checks)
+            done.reflections.append(reflection)
+            done.lifecycle = Lifecycle.COMPLETED
+            done.last_touched_at = completed_at
+            self._record_event(done, "completed", {"checks": len(checks), "scope": scope})
+            return done
+
+    def wait_for_acceptance(self, project_id: str, *, scope: str) -> bool:
+        """Suspend an old prose-only objective while its completion conditions are unverified."""
+        with self._writes:
+            proj = self._cache[project_id]
+            if proj.lifecycle not in (Lifecycle.ACTIVE, Lifecycle.APPROVED) or proj.acceptance_scope() != scope:
+                return False
+            reason = "The work is recorded. Its acceptance criteria still need independent checks."
+            self.revise(project_id, reason=reason, diff={"lifecycle": Lifecycle.BLOCKED})
+            return True
 
     def abandon(self, project_id: str, *, reason: str) -> Project:
         return self.transition(project_id, Lifecycle.ABANDONED, reason=reason)
@@ -360,6 +421,10 @@ class ProjectLedger:
             left_out=list(snap.get("left_out", []) or []),
             to_think_over=str(snap.get("to_think_over") or ""),
             measured=dict(snap.get("measured") or {}),
+            completion_checks=[
+                CriterionCheck(check["criterion"], check["source"], tuple(tuple(entry) for entry in check["observations"]))
+                for check in snap.get("completion_checks", [])
+            ],
         )
 
 
@@ -374,9 +439,11 @@ def get_ledger() -> ProjectLedger:
 
 
 __all__ = [
+    "CriterionCheck",
     "Lifecycle",
     "Milestone",
     "Project",
+    "ProjectChanged",
     "ProjectLedger",
     "get_ledger",
 ]

@@ -37,7 +37,7 @@ from statistics import median
 from typing import Any
 
 from core.agency.her_inquiries import LET_GO_AFTER
-from core.agency.projects import Lifecycle, Milestone, Project, ProjectLedger
+from core.agency.projects import CriterionCheck, Lifecycle, Milestone, Project, ProjectChanged, ProjectLedger
 from core.agency.what_she_does_next import CameOf
 from core.agency.where_she_falls_short import (
     ACT,
@@ -206,6 +206,8 @@ def _ended_on(ledger: ProjectLedger) -> dict[str, tuple[int, int]]:
     """Of the objectives she ended on each shortfall: how many came out better, of how many."""
     out: dict[str, tuple[int, int]] = {}
     for project in ledger.all():
+        if project.lifecycle == Lifecycle.COMPLETED and not project.completion_checks:
+            continue
         key = str((project.measured or {}).get("key") or "")
         judged = project.lifecycle == Lifecycle.COMPLETED or any(m.kind == CHANGE and (m.completed_at or m.set_aside) for m in project.milestones)
         if key and "least" in project.measured and judged and project.lifecycle in (Lifecycle.COMPLETED, Lifecycle.ABANDONED):
@@ -336,28 +338,42 @@ def _came_since(measured: dict[str, Any], since: float, hers: Any) -> list[bool]
     return [one for one in read if one is not None]
 
 
-def how_it_stands(measured: dict[str, Any], since: float, hers: Any) -> tuple[str, str]:
-    """How a shortfall stands by what has come since ``since``: BETTER, NOT_BETTER or NOT_YET, and by what.
+@dataclass(frozen=True)
+class _Measurement:
+    stands: str
+    description: str
+    failures: int
+    observations: int
 
-    It is NOT_YET until as many have come as were settled beforehand. Those and no others are what it is judged by, so it
-    comes to the same whenever it is looked at, and however often."""
+
+def _measure_since(measured: dict[str, Any], since: float, hers: Any) -> _Measurement:
     of, failed, total = str(measured["of"]), int(measured["failed"]), int(measured["said_by"])
     tries, wrong = int(measured["tries"]), Fraction(str(measured["wrong"]))
     if measured["measure"] == WAY:
+        from core.agency.her_goal_at_work import DONE, MERGED, STALLED
         from core.agency.what_keeps_failing_her import ways_she_fails
 
         begun = sorted((r for r in _goal_records() if float(getattr(r, "started_at", 0.0) or 0.0) > since), key=lambda r: r.started_at)[:tries]
+        finished = sum(record.status in (DONE, MERGED, STALLED) for record in begun)
         again = sum(len(way.goals) for way in ways_she_fails(begun, same_way=1) if way.how == of)
         said = f"it stopped {failed} of {total} goals, and {again} of the {len(begun)} begun since, of {tries} to tell by"
-        # One is enough to say that it has not stopped, and as many as it takes have to go by without it to say it has.
-        return (NOT_BETTER if again else BETTER if tries and len(begun) >= tries else NOT_YET), said
+        # A recorded recurrence refutes the criterion immediately. Absence requires resolved work throughout the cohort.
+        stands = NOT_BETTER if again else BETTER if tries and finished == tries else NOT_YET
+        return _Measurement(stands, said, again, finished)
     came = _came_since(measured, since, hers)[:tries]
     again = sum(came)
     said = f"it happened {failed} times of {total} before anything changed, and {again} of the {len(came)} since, of {tries} to tell by"
     if not tries or len(came) < tries:
-        return NOT_YET, said
+        return _Measurement(NOT_YET, said, again, len(came))
     least = int(measured.get("least") or 0)
-    return (BETTER if happens_less(failed, total, again, len(came), wrong=wrong, least=least) else NOT_BETTER), said
+    stands = BETTER if happens_less(failed, total, again, len(came), wrong=wrong, least=least) else NOT_BETTER
+    return _Measurement(stands, said, again, len(came))
+
+
+def how_it_stands(measured: dict[str, Any], since: float, hers: Any) -> tuple[str, str]:
+    """Report the outcome of the first prospectively selected cohort after the change."""
+    result = _measure_since(measured, since, hers)
+    return result.stands, result.description
 
 
 def _ended(project: Project, ledger: ProjectLedger, why: str, *, told: bool = False) -> None:
@@ -432,17 +448,32 @@ def settled(project: Project, hers: Any, ledger: ProjectLedger) -> str:
     if not any(one.startswith("commit ") for one in change.artifacts):
         _next_cause(project, ledger, "looking for what makes it happen ended with nothing changed")
         return "its steps were changed"
-    stands, said = how_it_stands(project.measured, float(change.completed_at), hers)
+    criteria = (f"it is measured, beyond chance, that {project.measured['better']}",)
+    if tuple(project.acceptance_criteria) != criteria:
+        ledger.wait_for_acceptance(project.project_id, scope=project.acceptance_scope())
+        return ""
+    scope = project.acceptance_scope()
+    result = _measure_since(project.measured, float(change.completed_at), hers)
+    stands, said = result.stands, result.description
     if stands == NOT_YET:
         return ""
     if stands == NOT_BETTER:
         _next_cause(project, ledger, f"it was not shown to be better once this was changed: {said}")
         return "its steps were changed"
-    ledger.complete_milestone(project.project_id, measured.id, artifacts=[said])
     since = "; ".join(one for one in change.artifacts if one.startswith("commit "))
-    ledger.mark_completed(project.project_id, reflection=f"Since {since}, it is measured that {project.measured['better']}: {said}. "
-                                                         "Her code was open to other changes meanwhile, so it is better since hers, and "
-                                                         "whether hers is why was not tested.")
+    check = CriterionCheck(criteria[0], "agency.bettering_herself", (
+        ("measure", str(project.measured["key"])), ("since", float(change.completed_at)),
+        ("baseline_failures", int(project.measured["failed"])), ("baseline_count", int(project.measured["said_by"])),
+        ("observed_failures", result.failures), ("observed_count", result.observations),
+        ("risk_budget", str(project.measured["wrong"])), ("change", since),
+    ))
+    try:
+        ledger.mark_completed(project.project_id, scope=scope, checks=(check,), last_step=(measured.id, said),
+                              reflection=f"Since {since}, it is measured that {project.measured['better']}: {said}. "
+                                         "Her code was open to other changes meanwhile, so it is better since hers, and "
+                                         "whether hers is why was not tested.")
+    except ProjectChanged:
+        return ""
     _told_what_came_of_it(project, True)
     logger.info("What she set out to better is measured better (%s): %s", project.measured.get("key"), said)
     return "it is done"

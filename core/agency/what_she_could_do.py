@@ -685,7 +685,7 @@ async def _nothing_reads(_goal: str) -> str:
 
 def begin_her_own_time(hers: HerOwnTime, *, carry_on: Callable[[Any], Awaitable[None]], looks: LooksInto,
                        tell: Callable[[dict[str, Any]], Awaitable[bool]], here: Callable[[], float], asks: Asks = _nothing_reads,
-                       make: Callable[[Any], Awaitable[None]] | None = None, thinks: Any = None) -> HerOwnTime:
+                       make: Callable[[Any], Awaitable[None]] | None = None) -> HerOwnTime:
     """Give her own time the work its carriers can take up."""
     def as_done_now(options: list[Option]) -> list[Option]:
         return [dataclasses.replace(option, way=way_of(option.kind)) for option in options]
@@ -710,14 +710,13 @@ def begin_her_own_time(hers: HerOwnTime, *, carry_on: Callable[[Any], Awaitable[
             return await asyncio.to_thread(lambda: as_done_now(things_to_make(make)))
 
         hers.offers("makes", makes)
-    if thinks is not None:
-        from core.agency.her_objectives import objectives_of_hers
+    from core.agency.her_objectives import objectives_of_hers
 
-        doers = doers_of_her_objectives(hers, looks, make)
+    doers = doers_of_her_objectives(hers, looks, make)
 
-        async def objectives() -> list[Option]:
-            return as_done_now(await objectives_of_hers(hers, doers, thinks))
+    async def objectives() -> list[Option]:
+        return as_done_now(await objectives_of_hers(hers, doers))
 
-        hers.offers("objectives", objectives)
+    hers.offers("objectives", objectives)
     hers.act_of = lambda goal: act_of_a_goal(goal, hers=hers, asks=asks, looks=looks, make=make)
     return hers

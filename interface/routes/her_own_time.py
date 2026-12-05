@@ -280,7 +280,7 @@ def begin_what_she_does_unasked() -> None:
     from core.container import ServiceContainer
 
     hers = begin_her_own_time(get_her_own_time(), carry_on=_carry_on, looks=_looks, tell=_tell, here=_here, asks=_asks,
-                              make=_make_her_own, thinks=_thinks)
+                              make=_make_her_own)
     hers.may, hers.reflects = _her_will_says, _reflects
     # Where the runtime's own loop, which is under her agency and may not reach up to it, finds it.
     ServiceContainer.register_instance("her_own_time", hers)
