@@ -43,6 +43,7 @@ from core.runtime.flags import FlagKind as _FlagKind
 from core.runtime.flags import declare as _declare_flag
 from core.runtime.state_ownership import shared_asset_root, state_root
 from core.runtime.wall_clock import monotonic_time, wall_time
+from core.runtime.what_this_turn_asks import begin_request_reading
 from core.runtime.what_this_turn_asks import take as take_what_is_asked
 
 from .mlx_worker_loop_steps import (  # noqa: F401  (re-exported: they were defined here)
@@ -6685,6 +6686,7 @@ def _mlx_worker_loop(
 
     worker_active = True
     while worker_active:
+        close_reading = None
         try:
             if ipc_writer.broken.is_set():
                 # The parent cannot hear ANY result. Consuming further jobs
@@ -6733,6 +6735,7 @@ def _mlx_worker_loop(
                 continue
 
             action = job.get("action")
+            close_reading = begin_request_reading()
             take_what_is_asked(job.get("what_is_asked"))
             if action == "generate" and job.get("states_at_turn"):
                 # Her states where her turn opens, for a reading of what was asked; nothing is written.
@@ -10382,6 +10385,9 @@ def _mlx_worker_loop(
                 job=locals().get("job"),
                 action=locals().get("action"),
             )
+        finally:
+            if close_reading is not None:
+                close_reading()
 
     _shutdown_worker_runtime(
         ipc_writer=ipc_writer,

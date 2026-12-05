@@ -1185,6 +1185,52 @@ def test_cpu_worker_boot_installs_the_process_local_generation_contract(monkeypa
     assert responses.writes[-1]["action"] == "init"
 
 
+def test_worker_releases_request_reading_before_the_next_queue_read(monkeypatch, tmp_path):
+    from contextvars import copy_context
+
+    from core.brain.llm import mlx_worker
+    from core.runtime.what_this_turn_asks import asked_by, this_turn
+
+    model = types.SimpleNamespace(parameters=lambda: {"weight": types.SimpleNamespace(size=1, shape=(1,))})
+    tokenizer = types.SimpleNamespace(encode=lambda words, **_: list(words.encode()))
+    queue_factory = _install_worker_fakes(
+        monkeypatch, mlx_worker, load_impl=lambda *_args, **_kwargs: (model, tokenizer),
+    )
+    words = "Continue with that."
+    reading = {"said": words, "decision": "act", "effect": "resume", "request_id": "first"}
+    requests = queue_factory([
+        {"id": "first", "action": "generate", "states_at_turn": True, "what_is_asked": reading},
+        {"id": "second", "action": "generate", "states_at_turn": True},
+        None,
+    ])
+    responses = queue_factory()
+    take = requests.get
+    states = []
+    inherited = []
+    at_queue = []
+
+    def pending(*args, **kwargs):
+        at_queue.append(this_turn())
+        return take(*args, **kwargs)
+
+    def produce(job, *_args):
+        admitted = asked_by(words)
+        states.append(admitted.request_id if admitted else None)
+        inherited.append(copy_context())
+        if job["id"] == "first":
+            raise RuntimeError("first job failed")
+        return {"status": "ok", "id": job["id"]}
+
+    monkeypatch.setattr(requests, "get", pending)
+    monkeypatch.setattr(mlx_worker, "states_as_a_job", produce)
+    mlx_worker._mlx_worker_loop(str(tmp_path), requests, responses, device="cpu")
+
+    assert states == ["first", None]
+    assert at_queue == [None, None, None]
+    assert all(context.run(asked_by, words) is None for context in inherited)
+    assert responses.writes[-1] == {"status": "ok", "id": "second"}
+
+
 def test_worker_shutdown_releases_every_owned_resource(monkeypatch):
     from core.brain.llm import mlx_worker
 

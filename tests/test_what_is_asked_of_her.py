@@ -816,6 +816,10 @@ def test_what_a_turn_asks_is_held_where_her_worker_reads_her_drafts():
     clear()
     assert carried(said) is None
     hold(dataclasses.replace(_read(said, "resume"), request_id="a1"))
+    assert carried(None) is None
+    assert carried("the flatmates app") is None
+    assert carried(f"A colleague said {said} yesterday.") is None
+    assert carried("try  the flatmates app again") == carried(said)
     job = {"what_is_asked": carried(said)}
     clear()
     take(None)

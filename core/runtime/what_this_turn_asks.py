@@ -12,12 +12,12 @@ from __future__ import annotations
 
 import contextvars
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
-__all__ = ["Asked", "asked_by", "carried", "clear", "hold", "in_request_reading", "is_done_and_not_said",
+__all__ = ["Asked", "asked_by", "begin_request_reading", "carried", "clear", "hold", "in_request_reading", "is_done_and_not_said",
            "licensed", "not_read", "take", "this_turn", "was_not_read"]
 
 
@@ -58,17 +58,27 @@ class _TurnReading:
 _READING: contextvars.ContextVar[_TurnReading | None] = contextvars.ContextVar("aura_turn_reading", default=None)
 
 
-@contextmanager
-def in_request_reading() -> Iterator[None]:
-    """Share updates with the tasks of this turn until its owner closes it."""
+def begin_request_reading() -> Callable[[], None]:
+    """Open a reading frame and return its owning execution's close operation."""
     frame = _TurnReading()
     token = _READING.set(frame)
-    try:
-        yield
-    finally:
+
+    def close() -> None:
         frame.closed = True
         frame.asked, frame.unread = None, ""
         _READING.reset(token)
+
+    return close
+
+
+@contextmanager
+def in_request_reading() -> Iterator[None]:
+    """Share updates with the tasks of this turn until its owner closes it."""
+    close = begin_request_reading()
+    try:
+        yield
+    finally:
+        close()
 
 
 def _words(text: Any) -> str:
@@ -136,10 +146,11 @@ def asked_by(text: Any) -> Asked | None:
     return None
 
 
-def carried(words: Any = "") -> dict[str, Any] | None:
-    """The reading of this turn, as a job for another process of hers carries it."""
-    asked = asked_by(words) if str(words or "").strip() else this_turn()
-    if asked is None:
+def carried(words: Any) -> dict[str, Any] | None:
+    """Carry the reading only with the same visible request."""
+    asked = this_turn()
+    visible = _words(words)
+    if asked is None or not visible or visible != _words(asked.said):
         return None
     return {"said": asked.said[:4000], "effect": asked.effect, "decision": asked.decision, "request_id": asked.request_id}
 
