@@ -507,26 +507,39 @@ def test_finetune_pipe_persists_processing_metadata(tmp_path):
     assert '"readiness_level": "production"' in lines[0]
 
 
-def test_crsm_lora_bridge_quality_bonus_tracks_processing_context(monkeypatch, tmp_path):
-    import core.consciousness.crsm_lora_bridge as bridge_mod
+def test_crsm_affect_observations_keep_their_turn_without_training_a_draft(monkeypatch, tmp_path):
+    import json
+
+    from core.adaptation.finetune_pipe import FinetunePipe
+    from core.consciousness import crsm_lora_bridge as bridge_mod
+    from core.runtime import file_write_gateway
+
+    records = []
+
+    def retain(_path, payload, **_):
+        records.extend(json.loads(line) for line in payload.splitlines())
+        return True
+
+    async def forbidden(*_args, **_kwargs):
+        raise AssertionError("affect supplied no outcome verifier")
 
     monkeypatch.setattr(bridge_mod, "PERSIST_PATH", tmp_path / "crsm_buffer.jsonl")
+    monkeypatch.setattr(file_write_gateway, "write_text_behind", retain)
+    monkeypatch.setattr(FinetunePipe, "register_success", forbidden)
     bridge = bridge_mod.CRSMLoraBridge()
-    monkeypatch.setattr(
-        bridge,
-        "_capture_processing_context",
-        lambda: {"steering": {"readiness_level": "production", "adaptive_alpha": 7.5}, "mood": {"valence": 0.7}},
-    )
-
     bridge.pre_inference_capture(
-        context_text="context",
-        surprise_magnitude=0.35,
-        hedonic_score=0.3,
-        crsm_hidden_norm=0.8,
+        turn_id="first", surprise_magnitude=0.01, hedonic_score=0.2, crsm_hidden_norm=0.8,
     )
-    bridge.post_inference_capture("response", hedonic_after=0.45)
+    bridge.pre_inference_capture(
+        turn_id="second", surprise_magnitude=0.3, hedonic_score=0.8, crsm_hidden_norm=0.5,
+    )
+    bridge.post_inference_capture(turn_id="unknown", hedonic_after=0.5)
+    bridge.post_inference_capture(turn_id="second", hedonic_after=0.4)
+    bridge.post_inference_capture(turn_id="first", hedonic_after=0.5)
+    bridge.post_inference_capture(turn_id="first", hedonic_after=0.9)
+    bridge.flush_all()
 
-    status = bridge.get_status()
-    assert status["buffer_size"] == 1
-    assert status["last_processing_context"]["steering"]["readiness_level"] == "production"
-    assert bridge._buffer[-1].quality_score >= 0.88
+    assert bridge.get_status()["buffer_size"] == 2
+    assert [(row["hedonic_before"], row["hedonic_after"]) for row in records] == [(0.8, 0.4), (0.2, 0.5)]
+    assert all(set(row) == {"timestamp", "surprise", "hedonic_before", "hedonic_after", "crsm_hidden_norm"}
+               for row in records)

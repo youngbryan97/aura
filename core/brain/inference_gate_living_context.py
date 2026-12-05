@@ -802,38 +802,24 @@ class _BuildsTheLivingContext:
             )
             logger.debug("ExperienceConsolidator injection unavailable: %s", exc)
 
-        # ── Substrate Learning (CRSM LoRA Bridge) ─────────────────────────────
+        # Observe affect on the same turn without adding any training claim
+        # or content from an older turn to the prompt.
         try:
+            from core.consciousness.crsm import get_crsm
             from core.consciousness.crsm_lora_bridge import get_crsm_lora_bridge
+            from core.consciousness.hedonic_gradient import get_hedonic_gradient
+            from core.runtime.turn_outcome import current_turn
 
-            _lora_bridge = get_crsm_lora_bridge()
-            _lora_block = _lora_bridge.get_context_block()
-            if _lora_block:
-                segments.add("crsm_lora_bridge", _lora_block)
-            # Pre-inference capture: record current state before thinking
-            from core.consciousness.crsm import get_crsm as _get_crsm2
-
-            _crsm2 = _get_crsm2()
-            from core.consciousness.hedonic_gradient import get_hedonic_gradient as _get_hg2
-
-            _hg2 = _get_hg2()
-            _lora_bridge.pre_inference_capture(
-                context_text=prompt,
-                surprise_magnitude=_crsm2.surprise_signal,
-                hedonic_score=_hg2.score,
-                crsm_hidden_norm=float(
-                    sum(x**2 for x in _crsm2.hidden_state) ** 0.5
-                    if hasattr(_crsm2, "hidden_state")
-                    else 0.0
-                ),
-            )
+            if (turn := current_turn()) is not None:
+                crsm = get_crsm()
+                get_crsm_lora_bridge().pre_inference_capture(
+                    turn_id=turn.turn_id,
+                    surprise_magnitude=crsm.surprise_signal,
+                    hedonic_score=get_hedonic_gradient().score,
+                    crsm_hidden_norm=float(sum(value**2 for value in crsm.hidden_state) ** 0.5),
+                )
         except _INFERENCE_RECOVERABLE_ERRORS as exc:
-            segments.omit("crsm_lora_bridge", exc)
-            _record_inference_degradation(
-                exc,
-                action="omitted unavailable living-mind context signal and continued prompt assembly",
-            )
-            logger.debug("CRSMLoraBridge injection unavailable: %s", exc)
+            _record_inference_degradation(exc, action="continued without the before-inference affect observation")
 
     async def _build_living_mind_context(
         self,

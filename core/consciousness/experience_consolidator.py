@@ -374,13 +374,11 @@ class ExperienceConsolidator:
             from core.consciousness.crsm_lora_bridge import get_crsm_lora_bridge
 
             bridge = get_crsm_lora_bridge()
-            for m in list(bridge._buffer)[-20:]:
+            for m in bridge.recent_observations()[-20:]:
                 material["experiences"].append(
                     {
                         "type": "felt_moment",
-                        "context": m.context_summary[:200],
-                        "response": m.response_summary[:200],
-                        "quality": m.quality_score,
+                        "surprise": m.surprise_magnitude,
                         "hedonic_delta": m.hedonic_after - m.hedonic_before,
                     }
                 )

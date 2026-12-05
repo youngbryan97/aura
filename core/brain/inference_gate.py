@@ -10563,10 +10563,10 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
             try:
                 from core.consciousness.crsm_lora_bridge import get_crsm_lora_bridge
 
-                get_crsm_lora_bridge().post_inference_capture(
-                    response_text=response_text,
-                    hedonic_after=hg.score,
-                )
+                from core.runtime.turn_outcome import current_turn
+
+                if (turn := current_turn()) is not None:
+                    get_crsm_lora_bridge().post_inference_capture(turn_id=turn.turn_id, hedonic_after=hg.score)
             except _INFERENCE_RECOVERABLE_ERRORS as _exc:
                 _record_inference_degradation(
                     _exc,
