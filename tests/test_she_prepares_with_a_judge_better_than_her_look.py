@@ -85,12 +85,13 @@ def test_what_a_weaker_look_chose_is_worked_out_again_by_a_better_one_before_the
     prepared.prepare(CHESS, start, weights, positions=1, plies=2, search=a_better_ones_look(
         _the_last_offered(asked), JUDGE, at_least=1_000), by_a_better_one=JUDGE)
     held = prepared.answer(_a_place(start), among(moves(CHESS, start)))
-    assert held["by_a_better_one"] == JUDGE and len(asked) == 1
+    # Asked twice there: once to learn its pace, once for the answer kept.
+    assert held["by_a_better_one"] == JUDGE and len(asked) == 2 and asked[0][0] == asked[1][0]
     assert held["move"] == _named(moves(CHESS, start)[-1])
     # What the better one worked out is followed: the next look goes past it, not to it again.
     prepared.prepare(CHESS, start, weights, positions=1, plies=3, search=a_better_ones_look(
         _the_last_offered(asked), JUDGE, at_least=1_000), by_a_better_one=JUDGE)
-    assert len(asked) == 2 and asked[1][0] != asked[0][0]
+    assert len(asked) == 4 and asked[3][0] != asked[1][0]
 
 
 def test_a_better_ones_look_plays_its_choice_among_what_is_left_and_looks_as_long_as_the_time_affords_it() -> None:
@@ -101,11 +102,13 @@ def test_a_better_ones_look_plays_its_choice_among_what_is_left_and_looks_as_lon
     aside = [legal[-1]]
     found = look(CHESS, start, seconds=0.05, set_aside=aside)
     assert found.move == legal[-2] and found.by == f"looked at by {JUDGE}"
-    assert all(tuple(o) != (aside[0].start, aside[0].end, aside[0].becomes) for o in asked[0][1])
-    assert asked[0][2] == 1_000
-    # Its pace is known from the first look: the next looks at as many positions as its time affords.
+    assert all(tuple(o) != (aside[0].start, aside[0].end, aside[0].becomes) for ask in asked for o in ask[1])
+    # Its pace is measured on a look at the fewest positions, whose choice is not the answer; the answer is a look at
+    # as many positions as its time affords.
+    assert asked[0][2] == 1_000 and asked[1][2] > 10 * asked[0][2] and len(asked) == 2
+    # Its pace known, the next look is asked once.
     look(CHESS, start, seconds=0.05)
-    assert asked[1][2] > 10 * asked[0][2]
+    assert len(asked) == 3 and asked[2][2] > 10 * asked[0][2]
 
 
 @pytest.mark.parametrize("hers_first", [True, False])
@@ -115,10 +118,15 @@ def test_practice_prepares_with_the_examiner_her_record_shows_and_lets_its_copy_
     import core.skills.screen_pursuit_board_of_pieces as board
     from core.agency.pieces_by_their_kind import FIRST, SECOND
 
+    from types import SimpleNamespace
+
     start = CHESS.the_start()
     rules = HowThePiecesMove.from_the_start(CHESS.rows, CHESS.columns, dict(start.cells))
     rules.first_was_hers = hers_first
-    monkeypatch.setattr(board, "_kept_under", lambda name: {"rules": rules, "app": "anything"})
+    # Her record of judges is kept with her rehearsal: the examiner is looked for there.
+    record = SimpleNamespace(earned=[], better_one=object())
+    monkeypatch.setattr(board, "_kept_under", lambda name: {"rules": rules, "app": "anything", "rehearsal": record})
+    monkeypatch.setitem(practice._HELD, "rehearsal", None)
     monkeypatch.setattr(learned, "remember_beside", lambda *a, **k: None)
     monkeypatch.setattr(practice, "_the_other_side_as_the_world_runs_it",
                         lambda kept, name, family, first: (None, "", lambda: None))
@@ -133,9 +141,12 @@ def test_practice_prepares_with_the_examiner_her_record_shows_and_lets_its_copy_
         def __exit__(self, *exc):
             events.append("let go")
 
-    monkeypatch.setattr(practice, "_the_examiner_of_how_she_looks",
-                        lambda name, kept, family, rehearsal, copies=None, first=None:
-                        events.append(("lined up with", first)) or ((JUDGE, _Hold), lambda: events.append("closed")))
+    def examiner(name, kept, family, rehearsal, copies=None, first=None):
+        events.append(("lined up with", first))
+        assert rehearsal.better_one is record.better_one
+        return (JUDGE, _Hold), lambda: events.append("closed")
+
+    monkeypatch.setattr(practice, "_the_examiner_of_how_she_looks", examiner)
     seen: dict = {}
     real = before.Prepared.prepare
 

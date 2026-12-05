@@ -120,6 +120,43 @@ def test_the_program_is_greeted_lined_up_and_asked(program: Path):
         judge.close()
 
 
+#: A program that looks until it is told to stop, and then plays the first move it was offered.
+_SLOW = textwrap.dedent("""\
+    #!{python}
+    import sys
+    offered = []
+    for line in sys.stdin:
+        words = line.split()
+        if not words:
+            continue
+        if words[0] == "uci":
+            print("id name a slow one", flush=True); print("uciok", flush=True)
+        elif words[0] == "isready":
+            print("readyok", flush=True)
+        elif words[0] == "go":
+            offered = words[words.index("searchmoves") + 1:] if "searchmoves" in words else []
+        elif words[0] == "stop":
+            print("bestmove " + (offered[0] if offered else "0000"), flush=True)
+        elif words[0] == "quit":
+            break
+    """)
+
+
+def test_a_program_whose_time_runs_out_is_stopped_and_its_search_so_far_is_its_choice(tmp_path: Path, monkeypatch):
+    import core.skills.a_judge_her_world_keeps as module
+
+    slow = tmp_path / "slow"
+    slow.write_text(_SLOW.format(python=sys.executable))
+    slow.chmod(slow.stat().st_mode | stat.S_IXUSR)
+    judge = AJudge.started(slow)
+    assert judge is not None
+    monkeypatch.setattr(module, "ANSWERED_WITHIN_S", 0.3)
+    try:
+        assert judge.chose("3k/4/4/R2K w - - 0 1", ["a1a2", "a1b1"], 10 ** 9) == "a1a2"
+    finally:
+        judge.close()
+
+
 def test_a_program_that_does_not_answer_the_greeting_is_not_kept(tmp_path: Path):
     silent = tmp_path / "silent"
     silent.write_text(f"#!{sys.executable}\nimport sys\nfor line in sys.stdin:\n    pass\n")

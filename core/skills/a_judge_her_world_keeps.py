@@ -429,14 +429,18 @@ class AJudge:
 
     def chose(self, written: str, offered: list[str], nodes: int) -> str | None:
         """The move the program would play in a position written in its notation, of the moves ``offered`` (written as
-        it writes moves), looking at about ``nodes`` positions. None where it plays none of them or does not answer."""
+        it writes moves), looking at about ``nodes`` positions. Where it has not answered when its time is up, it is
+        stopped, and the move its search held then is its choice: a look cut short still chose. LIVE 4 December 2026
+        her preparation sized a look to its time at the program's last pace, a slower position ran over, and the
+        answer thrown away ended the round. None where it plays none of them or does not answer even when stopped."""
         self._say("position fen " + written)
         self._say(f"go nodes {max(1, int(nodes))} searchmoves " + " ".join(offered))
         said = self._until("bestmove", ANSWERED_WITHIN_S)
         if said is None:
             self._say("stop")
-            self._until("bestmove", GREETED_WITHIN_S)
-            return None
+            said = self._until("bestmove", GREETED_WITHIN_S)
+            if said is None:
+                return None
         words = said[-1].split()
         return words[1] if len(words) > 1 and words[1] in offered else None
 

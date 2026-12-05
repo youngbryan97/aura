@@ -132,12 +132,23 @@ def a_better_ones_look(choose: Callable[[Any, list[tuple[Any, Any, Any]], float]
         legal = [m for m in moves(family, position) if not set_aside or m not in set_aside]
         if not legal:
             return Found(None, 0, 0, 0, [])
+        place, offered = place_of(position), [(m.start, m.end, m.becomes) for m in legal]
+
+        def asked(setting: int) -> Any:
+            began = time.monotonic()
+            chosen = choose(place, offered, setting)
+            took = time.monotonic() - began
+            if took > 0:
+                pace[:] = [setting / took]
+            return chosen
+
+        if not pace:
+            # Its pace is measured on a short look first, whose choice is not kept: kept as worked out by a better
+            # one, an answer stands, and it is to be as long a look as the time affords. LIVE 4 December 2026 each
+            # round's first answer came from a look at the fewest positions.
+            asked(int(at_least))
         setting = max(int(at_least), int(pace[-1] * seconds)) if pace else int(at_least)
-        began = time.monotonic()
-        chosen = choose(place_of(position), [(m.start, m.end, m.becomes) for m in legal], setting)
-        took = time.monotonic() - began
-        if took > 0:
-            pace[:] = [setting / took]
+        chosen = asked(setting)
         move = legal[chosen] if chosen is not None and 0 <= chosen < len(legal) else None
         return Found(move, 0, 0, setting if move is not None else 0, [move] if move is not None else [],
                      by=f"looked at by {named}")

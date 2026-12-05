@@ -132,7 +132,9 @@ def _prepare_some(name: str) -> int:
     from core.agency.what_a_kind_is_worth import GAME_PLIES_AT_MOST, LONGER_LOOK_NODES
 
     # Her answers worked out by the judge her record shows better than her look, where it shows one the world keeps.
-    examined_by, close_judge = _the_examiner_of_how_she_looks(name, kept, family, rehearsing, copies=1,
+    # Her record of judges is kept with her rehearsal, not with what holds it while she plays: given the holder, the
+    # first version found no judge and her own look prepared everything (LIVE 4 December 2026).
+    examined_by, close_judge = _the_examiner_of_how_she_looks(name, kept, family, rehearsing.rehearsal, copies=1,
                                                               first=start.turn)
     held_judge, look, judge = None, None, ""
     try:
