@@ -34,7 +34,7 @@ def _the_last_offered(asked: list) -> object:
 def test_an_answer_a_better_one_worked_out_stands_whatever_her_judgement_and_falls_with_her_rules() -> None:
     start, weights = CHESS.the_start(), first_weights(CHESS)
     prepared = Prepared()
-    prepared.prepare(CHESS, start, weights, positions=1, plies=2, search=a_better_ones_look(
+    prepared.prepare(CHESS, start, weights, positions=1, plies=2, seconds=0.05, search=a_better_ones_look(
         _the_last_offered([]), JUDGE, at_least=1_000), by_a_better_one=JUDGE)
     held = prepared.answer(_a_place(start), among(moves(CHESS, start)))
     assert held["by_a_better_one"] == JUDGE
@@ -82,16 +82,57 @@ def test_what_a_weaker_look_chose_is_worked_out_again_by_a_better_one_before_the
     assert held["by_a_better_one"] == ""
     # Her own look worked out the start: a better one preparing now works it out again, and its answer replaces hers.
     asked: list = []
-    prepared.prepare(CHESS, start, weights, positions=1, plies=2, search=a_better_ones_look(
+    prepared.prepare(CHESS, start, weights, positions=1, plies=2, seconds=0.05, search=a_better_ones_look(
         _the_last_offered(asked), JUDGE, at_least=1_000), by_a_better_one=JUDGE)
     held = prepared.answer(_a_place(start), among(moves(CHESS, start)))
     # Asked twice there: once to learn its pace, once for the answer kept.
     assert held["by_a_better_one"] == JUDGE and len(asked) == 2 and asked[0][0] == asked[1][0]
     assert held["move"] == _named(moves(CHESS, start)[-1])
     # What the better one worked out is followed: the next look goes past it, not to it again.
-    prepared.prepare(CHESS, start, weights, positions=1, plies=3, search=a_better_ones_look(
+    prepared.prepare(CHESS, start, weights, positions=1, plies=3, seconds=0.05, search=a_better_ones_look(
         _the_last_offered(asked), JUDGE, at_least=1_000), by_a_better_one=JUDGE)
     assert len(asked) == 4 and asked[3][0] != asked[1][0]
+
+
+def _her_first(family, position, **_):
+    first = sorted(moves(family, position), key=_named)[0]
+    return Found(first, 0, 1, 1, [first])
+
+
+def test_a_situation_of_theirs_is_asked_again_and_an_answer_the_copy_had_not_given_is_prepared_for() -> None:
+    start, weights = CHESS.the_start(), first_weights(CHESS)
+    told: list = []
+
+    def answering(position, earlier, legal):
+        # Its commonest answer, and on its third ask, another.
+        told.append(position)
+        ordered = sorted(legal, key=_named)
+        return ordered[1] if len(told) == 3 else ordered[0]
+
+    prepared = Prepared()
+    prepared.prepare(CHESS, start, weights, positions=3, plies=3, search=_her_first, answering=answering,
+                     answering_named="a copy")
+    # Asked until an answer came twice, then once more once all that answer leads to was worked out.
+    assert len(told) == 3
+    theirs = after(CHESS, start, sorted(moves(CHESS, start), key=_named)[0])
+    for answer in sorted(moves(CHESS, theirs), key=_named)[:2]:
+        then = after(CHESS, theirs, answer)
+        assert prepared.answer(_a_place(then), among(moves(CHESS, then))) is not None
+
+
+def test_a_copy_that_answers_at_once_is_not_asked_again_without_end() -> None:
+    from core.agency.thinking_before_it_comes import KEPT_AT_MOST
+
+    start, weights = CHESS.the_start(), first_weights(CHESS)
+    told: list = []
+
+    def answering(position, earlier, legal):
+        told.append(position)
+        return sorted(legal, key=_named)[0]
+
+    Prepared().prepare(CHESS, start, weights, positions=10, plies=3, search=_her_first, answering=answering,
+                       answering_named="a copy")
+    assert 2 < len(told) <= KEPT_AT_MOST
 
 
 def test_a_better_ones_look_plays_its_choice_among_what_is_left_and_looks_as_long_as_the_time_affords_it() -> None:
@@ -152,7 +193,7 @@ def test_practice_prepares_with_the_examiner_her_record_shows_and_lets_its_copy_
 
     def prepare(self, family, start, weights, **how):
         seen.update(how)
-        return real(self, family, start, weights, **{**how, "positions": 1})
+        return real(self, family, start, weights, **{**how, "positions": 1, "seconds": 0.05})
 
     monkeypatch.setattr(before.Prepared, "prepare", prepare)
     assert practice._prepare_some("anything-board-of-pieces") == 1

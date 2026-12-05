@@ -217,7 +217,12 @@ class Prepared:
         move a copy of the other side answers, or None) named ``answering_named``, the walk goes through the answers
         the copy gives where they have given none she has seen, and a situation of theirs the copy has not been asked
         about is asked about where it is reached by as large a share of her games as any of hers left to work out.
-        An ask costs the share of a look its time comes to: against a program that answers at once, asking takes
+        A situation of theirs the copy has answered is asked about again where the share of her games that would meet
+        an answer it has not given there is as large as that of any of hers left to work out: the program is not
+        bound to answer alike twice. MEASURED 4 December 2026, a fresh copy run as the world runs Stockfish, asked six
+        times at each of its 25 turns along a game she drew: 8 turns drew a second answer, from one time in six to
+        three in six, and the move it played in the game she lost from that line was one of them, given once in
+        six. An ask costs the share of a look its time comes to: against a program that answers at once, asking takes
         none of her looks, and against one that thinks for a few seconds, a few seconds' worth. With
         ``by_a_better_one`` (the name of the judge her record shows better than her look whose look ``search`` is),
         each answer is kept as that judge's, to stand at the board whatever her own judgement becomes. How many
@@ -238,15 +243,26 @@ class Prepared:
         while done + asking_s / max(seconds, 1e-9) < positions:
             theirs: list[tuple[Any, list[Any], int, str, float, Any]] = []
             unasked: list[tuple[Any, list[Any], int, str, float]] = []
+            doubted: list[tuple[Any, list[Any], int, str, float]] = []
             mine = [item for item in self._walked(family, start, they_answered, went_wrong, plies,
                                                   FIRST, after, moves, _a_place, _named, doubtful=doubtful,
-                                                  foretelling=foretelling, unasked=unasked, by=by_a_better_one)
+                                                  foretelling=foretelling, unasked=unasked, doubted=doubted,
+                                                  by=by_a_better_one)
                     if not item[4]]
             if unasked:
                 ask = max(unasked, key=lambda t: (t[4], -t[2]))
                 if not mine or ask[4] >= max(item[5] for item in mine):
                     began = time.monotonic()
                     if self._asked(answering, foretelling, family, ask, moves, _named) is None:
+                        break
+                    asking_s += time.monotonic() - began
+                    asked += 1
+                    continue
+            if doubted:
+                again = max(doubted, key=lambda t: (t[4], -t[2]))
+                if not mine or again[4] >= max(item[5] for item in mine):
+                    began = time.monotonic()
+                    if self._asked_again(answering, foretelling, family, again, moves, _named) is None:
                         break
                     asking_s += time.monotonic() - began
                     asked += 1
@@ -284,7 +300,8 @@ class Prepared:
     def _walked(self, family: Any, start: Any, they_answered: Any, went_wrong: Any,
                 plies: int, first: int, after: Any, moves: Any, _a_place: Any, _named: Any,
                 widened: list[Any] | None = None, doubtful: Any = None, foretelling: str | None = None,
-                unasked: list[Any] | None = None, by: str = "") -> list[tuple[Any, list[Any], int, str, float, float]]:
+                unasked: list[Any] | None = None, doubted: list[Any] | None = None,
+                by: str = "") -> list[tuple[Any, list[Any], int, str, float, float]]:
         """Her situations on the way from ``start``: through her answers where she has them, the answers the other
         side has given (or the one she expects), each with how far from the start it is, how long she has looked at it
         among the choices it offers now (nought where she has not, or where her answer is a move that lost there),
@@ -296,7 +313,10 @@ class Prepared:
         With ``foretelling`` (the name of a copy of the other side), where they have given no answer she has seen, the
         walk goes through the answers that copy gave, each weighed by how often it gave it; where it has not been
         asked, the walk stops there and gathers the situation in ``unasked``, with how far from the start it is and the
-        share of games that reach it: what follows depends on their answer. With ``by`` (the name of a judge her record
+        share of games that reach it: what follows depends on their answer. ``doubted``, where given, gathers each
+        situation of theirs the copy has answered, with how far from the start it is and the share of her games that
+        would meet there an answer the copy has not given: after n asks, one in n + 1 of those that reach it. With
+        ``by`` (the name of a judge her record
         shows better than her look, preparing now), an answer of hers that judge did not work out counts as not worked
         out: what a weaker look chose is worked out again by the better one before the walk goes past it."""
         found: list[tuple[Any, list[Any], int, str, float, float]] = []
@@ -335,6 +355,10 @@ class Prepared:
                         unasked.append((position, earlier, ply, place, share))
                     continue
                 given = {str(name): int(n) for name, n in dict(held.get("given") or {}).items()}
+                unseen = share / (sum(given.values()) + 1)
+                # One met by fewer of her games than the most situations she keeps is not asked about again.
+                if doubted is not None and unseen * KEPT_AT_MOST >= 1:
+                    doubted.append((position, earlier, ply, place, unseen))
             total = sum(given.values())
             named = sorted(given, key=lambda m: -given[m])[:ANSWERS_FOLLOWED] or ([expected] if expected else [])
             if widened is not None and not given:
@@ -445,6 +469,24 @@ class Prepared:
                                       "ply": int(ply)}
         logger.info("asked the other side's program %d turn(s) from the start, %d time(s) in %.0f s: %s", ply,
                     sum(given.values()), time.monotonic() - began, given)
+        return given
+
+    def _asked_again(self, answering: Any, foretelling: str | None, family: Any,
+                     theirs: tuple[Any, list[Any], int, str, float], moves: Any, _named: Any) -> dict[str, int] | None:
+        """A copy of the other side asked once more about a situation of theirs it has answered, for an answer it has
+        not given there: what it gives is added to what it gave. None where it answers nothing her rules allow."""
+        position, earlier, ply, place, _share = theirs
+        began = time.monotonic()
+        move = answering(position, list(earlier), moves(family, position))
+        if move is None:
+            return None
+        held = self.foretold[_key(place)]
+        given = {str(name): int(n) for name, n in dict(held.get("given") or {}).items()}
+        name = _named(move)
+        given[name] = given.get(name, 0) + 1
+        held.update(given=given, at=time.time())
+        logger.info("asked the other side's program again %d turn(s) from the start in %.0f s: %s", ply,
+                    time.monotonic() - began, given)
         return given
 
     def as_bytes(self) -> bytes:
