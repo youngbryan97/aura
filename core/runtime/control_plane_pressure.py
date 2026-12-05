@@ -138,11 +138,9 @@ def _default_pressure_provider() -> PressureSnapshot:
         from core.runtime.service_registry import get_runtime_service
 
         stakes = get_runtime_service("resource_stakes", default=None)
-        if stakes is not None and hasattr(stakes, "state"):
-            state = stakes.state()
-            raw["suspended_capabilities"] = tuple(
-                getattr(state, "suspended_capabilities", ()) or ()
-            )
+        if stakes is not None and hasattr(stakes, "action_envelope"):
+            envelope = stakes.action_envelope("normal")
+            raw["suspended_capabilities"] = tuple(envelope.disabled_capabilities)
     except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
         logger.debug("resource stakes unavailable: %s", exc)
 

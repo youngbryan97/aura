@@ -413,7 +413,9 @@ class ResourceAdmissionController:
             return "runtime_shutdown_requested", True
 
         suspended = set(pressure.suspended_capabilities)
-        if request.work_class == WorkClass.BACKGROUND and "background_exploration" in suspended:
+        if request.work_class in {WorkClass.BACKGROUND, WorkClass.EVOLUTION} and (
+            "background_exploration" in suspended or "tool_use" in suspended
+        ):
             return "background_capability_suspended", True
         if request.work_class == WorkClass.MODEL_LOAD and "large_model_cortex" in suspended:
             return "large_model_capability_suspended", True

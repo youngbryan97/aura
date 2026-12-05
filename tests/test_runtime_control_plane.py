@@ -116,6 +116,41 @@ async def test_background_admission_fails_closed_under_memory_pressure(tmp_path)
 
 
 @pytest.mark.asyncio
+async def test_durable_viability_envelope_controls_admission(tmp_path, service_container, monkeypatch):
+    from core.autonomic.resource_stakes import ResourceStakesLedger, ViabilityState
+    from core.runtime.runtime_pressure import get_unified_runtime_pressure
+
+    ledger = ResourceStakesLedger(tmp_path / "stakes.sqlite3", initial=ViabilityState(0.5, 0.5, 0.5, 0.5, 0.5))
+    assert ledger.state().suspended_capabilities == ()
+    service_container.register_instance("resource_stakes", ledger)
+    monkeypatch.setattr(get_unified_runtime_pressure(), "runtime_pressure_snapshot", lambda: {
+        "memory_pct": 42.0, "memory_observation_available": True,
+    })
+    for work in (WorkClass.BACKGROUND, WorkClass.EVOLUTION):
+        held = await ResourceAdmissionController().acquire(
+            AdmissionRequest(owner="experiment", work_class=work, priority=AdmissionPriority.BACKGROUND, timeout_s=0),
+        )
+        assert held.outcome is AdmissionOutcome.REJECTED
+        assert held.reason == "background_capability_suspended"
+        assert "background_exploration" in held.pressure.suspended_capabilities
+
+    controller = ResourceAdmissionController()
+    reply = await controller.acquire(
+        AdmissionRequest(owner="chat", work_class=WorkClass.INFERENCE, priority=AdmissionPriority.FOREGROUND, timeout_s=0),
+    )
+    assert reply.admitted
+    await controller.release(reply.lease_id)
+
+    ledger.earn("resources restored", {"energy": 0.5, "tool_budget": 0.5, "memory_budget": 0.5, "storage_budget": 0.5})
+    controller = ResourceAdmissionController()
+    available = await controller.acquire(
+        AdmissionRequest(owner="experiment", work_class=WorkClass.BACKGROUND, priority=AdmissionPriority.BACKGROUND, timeout_s=0),
+    )
+    assert available.admitted
+    await controller.release(available.lease_id)
+
+
+@pytest.mark.asyncio
 async def test_default_admission_requires_observed_memory_for_background_work(
     tmp_path, monkeypatch,
 ):
