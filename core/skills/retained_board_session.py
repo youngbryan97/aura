@@ -21,8 +21,13 @@ from core.cognition.the_furthest_she_has_got import WhatFailedWhere
 from core.governance_context import local_internal_governed_scope
 from core.perception.pieces_by_their_look import Lattice, Looks
 from core.runtime.atomic_writer import AtomicWriteError, read_json_envelope
-from core.runtime.file_write_gateway import get_file_write_gateway
 from core.runtime.state_ownership import state_root
+from core.state.where_checkpoints_are_kept import (
+    AKeptCheckpoint,
+    ATrigger,
+    InJson,
+    WhatCameBackIsNotWhatWentIn,
+)
 
 logger = logging.getLogger("Aura.ScreenPursuit.RetainedBoardSession")
 _SCHEMA = "retained_board_session"
@@ -39,7 +44,7 @@ class WindowGame:
 
 def _path(app_key: str) -> Path:
     digest = hashlib.sha256(app_key.encode()).hexdigest()
-    return state_root() / "state" / "board_sessions" / f"{digest}.json"
+    return state_root() / "state" / "board_sessions" / f"{digest}.checkpoint.json"
 
 
 def _tuples(value: Any) -> Any:
@@ -133,26 +138,35 @@ def _restore(data: dict[str, Any], owner: tuple[int, int]) -> WindowGame | None:
 
 def load(app_key: str, owner: tuple[int, int], process_started: float) -> WindowGame | None:
     try:
-        held = read_json_envelope(_path(app_key))
-        if held["schema"] != _SCHEMA or held["schema_version"] != _VERSION:
-            return None
-        payload = held["payload"]
+        path = _path(app_key)
+        if path.exists():
+            held = InJson(path).get(_SCHEMA)
+            if held is None or held.state["version"] != _VERSION:
+                return None
+            payload = held.state
+        else:
+            # A running game can have a checkpoint from before this store used the shared checkpoint provider.
+            legacy = read_json_envelope(path.with_suffix("").with_suffix(".json"))
+            if legacy["schema"] != _SCHEMA or legacy["schema_version"] != _VERSION:
+                return None
+            payload = legacy["payload"]
         if payload["owner"] != [*owner, process_started] or payload["game"] is None:
             return None
         return _restore(payload["game"], owner)
     except FileNotFoundError:
         return None
-    except (AtomicWriteError, AttributeError, IndexError, KeyError, OSError, TypeError, ValueError) as exc:
+    except (AtomicWriteError, WhatCameBackIsNotWhatWentIn, AttributeError, IndexError,
+            KeyError, OSError, TypeError, ValueError) as exc:
         logger.warning("could not recover the board session for %s: %s", app_key, exc)
         return None
 
 
 def _write(app_key: str, owner: tuple[int, int], process_started: float, playing: WindowGame | None) -> None:
-    payload = {"owner": [*owner, process_started], "game": None if playing is None else _record(playing)}
+    payload = {"version": _VERSION, "owner": [*owner, process_started],
+               "game": None if playing is None else _record(playing)}
     source = "retained_board_session.save"
     with local_internal_governed_scope(source, constraints={"application": app_key}):
-        get_file_write_gateway().write_json(_path(app_key), payload, schema_name=_SCHEMA, schema_version=_VERSION,
-                                            indent=None, require_sync=True, source=source)
+        InJson(_path(app_key)).put(AKeptCheckpoint.of(_SCHEMA, payload, trigger=ATrigger.TOOL_RAN))
 
 
 async def save(app_key: str, owner: tuple[int, int], process_started: float, playing: WindowGame | None) -> None:
