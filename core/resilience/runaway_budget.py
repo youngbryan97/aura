@@ -216,7 +216,7 @@ class RunawayDetector:
 
         if len(samples) < self.policy.min_samples:
             return self._verdict(
-                RunawayState.NOMINAL, 0.0, len(samples), 0.0, 0.0, 0, None,
+                RunawayState.UNKNOWN, 0.0, len(samples), 0.0, 0.0, 0, None,
                 f"insufficient history ({len(samples)}/{self.policy.min_samples})",
             )
 
@@ -224,7 +224,7 @@ class RunawayDetector:
         window = t1 - t0
         if window < self.policy.min_window_s:
             return self._verdict(
-                RunawayState.NOMINAL, 0.0, len(samples), window, 0.0, 0, None,
+                RunawayState.UNKNOWN, 0.0, len(samples), window, 0.0, 0, None,
                 f"window too short ({window:.0f}s/{self.policy.min_window_s:.0f}s)",
             )
 
@@ -241,21 +241,20 @@ class RunawayDetector:
                 mitigations_in_window += 1
                 intervals_without_relief += int(after >= before)
 
-        if slope_per_hour < self.policy.min_slope_per_hour:
-            return self._verdict(
-                RunawayState.NOMINAL, slope_per_hour, len(samples), window,
-                net_change, mitigations_in_window, None,
-                f"slope {slope_per_hour:.1f}/h below {self.policy.min_slope_per_hour:.1f}/h",
-            )
-
-        # Growth is real over the window. But "is it still happening" is a
-        # different question, and only the second one licenses a refusal.
+        # The recent trend can reverse before a fresh rise changes the
+        # window average. A prior recovery must not hide approaching limits.
         recent_slope = _recent_slope_per_hour(
             samples,
             self.policy.confirm_fraction,
             self.policy.confirm_min_samples,
             self.policy.confirm_min_window_s,
         )
+        if recent_slope is None:
+            return self._verdict(
+                RunawayState.UNKNOWN, slope_per_hour, len(samples), window,
+                net_change, mitigations_in_window, None,
+                "the recent tail has insufficient evidence to classify current growth",
+            )
         recent_positive_fraction = _recent_positive_delta_fraction(
             samples,
             self.policy.confirm_fraction,
@@ -263,21 +262,27 @@ class RunawayDetector:
             self.policy.confirm_min_window_s,
         )
         still_growing = (
-            recent_slope is not None
-            and recent_slope >= self.policy.min_slope_per_hour
+            recent_slope >= self.policy.min_slope_per_hour
             and recent_positive_fraction is not None
             and recent_positive_fraction >= self.policy.confirm_positive_fraction
         )
+        if not still_growing and slope_per_hour < self.policy.min_slope_per_hour:
+            return self._verdict(
+                RunawayState.NOMINAL, slope_per_hour, len(samples), window,
+                net_change, mitigations_in_window, None,
+                f"recent slope {recent_slope:.1f}/h without confirmed growth "
+                f"({slope_per_hour:.1f}/h across the window)",
+            )
         # A projection is a statement about the CURRENT rate, so it is computed
         # from the recent slope when there is one. Using the whole-window slope
         # was the defect: see _recent_slope_per_hour.
         projected = _projected_breach_s(
             samples[-1][1],
-            recent_slope if still_growing and recent_slope is not None else 0.0,
+            recent_slope if still_growing else 0.0,
             self.policy.ceiling,
         )
 
-        if still_growing or recent_slope is None:
+        if still_growing:
             settled = ""
         elif (
             recent_positive_fraction is not None
@@ -327,13 +332,6 @@ class RunawayDetector:
             )
 
         if not still_growing:
-            if recent_slope is None:
-                return self._verdict(
-                    RunawayState.UNKNOWN, slope_per_hour, len(samples), window,
-                    net_change, mitigations_in_window, None,
-                    "whole-window growth exists, but the recent tail has "
-                    "insufficient evidence to classify current growth",
-                )
             return self._verdict(
                 RunawayState.LEVEL_SHIFT, slope_per_hour, len(samples), window,
                 net_change, mitigations_in_window, projected,
@@ -343,7 +341,7 @@ class RunawayDetector:
         return self._verdict(
             RunawayState.DRIFT, slope_per_hour, len(samples), window,
             net_change, mitigations_in_window, projected,
-            f"rising {slope_per_hour:.1f}/h — watching whether mitigation holds it",
+            f"rising {recent_slope:.1f}/h now — watching whether mitigation holds it",
         )
 
     def _verdict(

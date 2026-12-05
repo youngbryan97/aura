@@ -101,7 +101,7 @@ def test_insufficient_history_is_not_a_verdict():
     det.observe(8000.0, now=1000.0)
     det.observe(9000.0, now=1060.0)
     verdict = det.assess(now=1060.0)
-    assert verdict.state is RunawayState.NOMINAL
+    assert verdict.state is RunawayState.UNKNOWN
     assert "insufficient history" in verdict.reason
 
 
@@ -218,6 +218,18 @@ def test_fast_growth_toward_the_ceiling_is_a_runaway_without_waiting():
     assert verdict.projected_breach_s is not None
     assert verdict.projected_breach_s <= 3600.0
     assert "ceiling" in verdict.reason
+
+
+def test_current_growth_can_breach_the_ceiling_after_a_measured_recovery():
+    detector = RunawayDetector("rss", _policy(ceiling=48000.0))
+    for minute in range(31):
+        measured = 47000.0 - 600.0 * minute if minute < 20 else 35000.0 + 1000.0 * (minute - 20)
+        detector.observe(measured, now=1000.0 + minute * 60)
+
+    verdict = detector.assess(now=2800.0)
+    assert verdict.slope_per_hour < 0
+    assert verdict.state is RunawayState.RUNAWAY
+    assert verdict.projected_breach_s == pytest.approx(180.0)
 
 
 def test_slow_growth_far_from_the_ceiling_is_only_drift():
