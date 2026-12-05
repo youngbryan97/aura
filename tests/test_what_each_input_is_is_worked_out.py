@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 import core.cognition.what_each_input_is as inputs
 from core.cognition.what_each_input_is import Held, found, held_in, what_each_input_is
 from core.runtime.argument_types import (
-    ArgumentRole, ArgumentType, FilesystemPath, OperationField, OperationInput, PythonDistribution,
+    ArgumentRole, ArgumentType, FilesystemPath, IntervalEndpoint, OperationField, OperationInput, PythonDistribution,
     SequenceComponent, operation_argument_contracts,
 )
 from core.runtime.evidence_ancestry import MODEL_ROOT
@@ -1327,3 +1327,45 @@ def test_unsettled_lookup_subject_stays_unbound(said):
     bound = what_each_input_is(SearchInput, held_in(said), said=said, finds_out=True, near=lambda *_: {})
     assert bound.given == {}
     assert set(bound.open) == {"query"}
+
+
+def test_typed_interval_projects_its_endpoints_with_literal_custody():
+    class SampleRange(BaseModel):
+        terminal: Annotated[int | None, IntervalEndpoint("sample", "upper")] = None
+        initial: Annotated[int | None, IntervalEndpoint("sample", "lower")] = None
+
+    said = "Use samples 5 through 12"
+    bound = what_each_input_is(SampleRange, held_in(said), said=said, near=lambda *_: {})
+    assert bound.ready and bound.given == {"initial": 5, "terminal": 12}
+    assert {name: said[slice(*piece.at)] for name, piece in bound.came_from.items()} == {
+        "initial": "5", "terminal": "12",
+    }
+
+
+def test_an_open_upper_endpoint_is_not_filled_from_another_number():
+    from core.skills.file_operation import FileOpInput
+
+    said = "From line 100 onward, read /tmp/log.txt in 3 seconds"
+    near = lambda _part, fields: {name: 8.0 for name in fields if name in {"path", "end_line"}}
+    bound = what_each_input_is(FileOpInput, held_in(said), said=said, near=near)
+    assert bound.ready and bound.given == {"path": "/tmp/log.txt", "action": "read", "start_line": 100}
+
+
+@pytest.mark.parametrize("said", ["Use samples 12 through 5", "Use samples 1 through 2 and samples 5 through 12"])
+def test_an_inconsistent_interval_leaves_both_ends_open(said):
+    class SampleRange(BaseModel):
+        initial: Annotated[int | None, IntervalEndpoint("sample", "lower")] = None
+        terminal: Annotated[int | None, IntervalEndpoint("sample", "upper")] = None
+
+    bound = what_each_input_is(SampleRange, held_in(said), said=said, near=lambda *_: {})
+    assert not bound.ready and set(bound.open) == {"initial", "terminal"} and not bound.given
+
+
+def test_quoted_range_is_not_an_instruction_to_bind_numeric_endpoints():
+    class SampleRange(BaseModel):
+        initial: Annotated[int | None, IntervalEndpoint("sample", "lower")] = None
+        terminal: Annotated[int | None, IntervalEndpoint("sample", "upper")] = None
+
+    said = 'Record the label "samples 5 through 12"'
+    bound = what_each_input_is(SampleRange, held_in(said), said=said, near=lambda *_: {})
+    assert not bound.given

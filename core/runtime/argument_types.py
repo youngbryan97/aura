@@ -50,6 +50,20 @@ class InquiryContent:
 
 
 @dataclass(frozen=True, slots=True)
+class IntervalEndpoint:
+    """A bound of an ordered integer interval named by the capability's resource unit."""
+
+    unit: str
+    side: Literal["lower", "upper"]
+
+    def __post_init__(self) -> None:
+        unit = " ".join(self.unit.casefold().split())
+        if not unit or self.side not in ("lower", "upper"):
+            raise ValueError("an interval endpoint needs a unit and a direction")
+        object.__setattr__(self, "unit", unit)
+
+
+@dataclass(frozen=True, slots=True)
 class SequenceComponent:
     """One field of a schema's named, fixed-order sequence."""
 

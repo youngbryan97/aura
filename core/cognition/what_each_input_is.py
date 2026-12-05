@@ -74,7 +74,7 @@ from core.language.what_she_is_asked_to_do import (
 )
 from core.language.words_of_the_language import is_a_word
 from core.runtime.argument_types import (
-    ArgumentRole, ArgumentType, InquiryContent, OperationField, SequenceComponent, operation_argument_contracts,
+    ArgumentRole, ArgumentType, InquiryContent, IntervalEndpoint, OperationField, SequenceComponent, operation_argument_contracts,
 )
 from core.runtime.evidence_ancestry import MODEL_ROOT, UNKNOWN_ROOT
 
@@ -822,6 +822,74 @@ def _addressed_arguments(
     return bound, unresolved, [one for observations in mentions.values() for one in observations]
 
 
+def _addressed_intervals(
+    said: str, has: Sequence[Held], fields: Mapping[str, Any], hers: Collection[str],
+) -> tuple[dict[str, tuple[Any, Held]], dict[str, str], list[Held], set[str]]:
+    """Project written closed intervals and open lower bounds onto their declared endpoints."""
+    units: dict[str, dict[str, str]] = {}
+    for name, info in fields.items():
+        for item in _argument_metadata(info):
+            if isinstance(item, IntervalEndpoint) and name not in hers:
+                sides = units.setdefault(item.unit, {})
+                sides[item.side] = name if item.side not in sides else ""
+    units = {unit: sides for unit, sides in units.items() if sides.get("lower") and sides.get("upper")}
+    if not units:
+        return {}, {}, [], set()
+    from core.language.english_grammar import parse
+
+    parsed = parse(said)
+    if parsed is None:
+        return {}, {}, [], set()
+    digest = hashlib.sha256(said.encode()).hexdigest()
+    # Held literal spans already exclude numeric-looking text inside a quoted string, address or path.
+    numerals = {item.at: item for item in has if item.sort == "number" and not item.outside
+                and not item.asks and not item.reference and item.measure is None and item.utterance_digest == digest
+                and item.at is not None and re.fullmatch(r"-?\d+", str(item.value))
+                and said[slice(*item.at)] == item.value}
+    offsets = {(token.idx, token.idx + len(token.text)): token for token in parsed}
+    intervals: dict[str, list[tuple[Held, Held | None]]] = {}
+    for at, first in numerals.items():
+        token = offsets.get(at)
+        if token is None or token.i == 0 or token.i + 1 == len(parsed):
+            continue
+        preceding = parsed[token.i - 1]
+        for unit in units:
+            label = unit.split()
+            begin = token.i - len(label)
+            words = parsed[begin:token.i] if begin >= 0 else ()
+            if tuple(word.lemma_.casefold() for word in words) != tuple(label) or preceding.pos_ != "NOUN":
+                continue
+            operator = parsed[token.i + 1]
+            if operator.lower_ == "through" and operator.i + 1 < len(parsed):
+                end = parsed[operator.i + 1]
+                last = numerals.get((end.idx, end.idx + len(end.text)))
+                if last is not None and end.sent == token.sent:
+                    intervals.setdefault(unit, []).append((first, last))
+            elif begin > 0 and parsed[begin - 1].lower_ == "from" and operator.lower_ == "onward":
+                intervals.setdefault(unit, []).append((first, None))
+
+    bound, unresolved, reserved, unspoken = {}, {}, [], set()
+    for unit, readings in intervals.items():
+        sides = units[unit]
+        reserved.extend(item for pair in readings for item in pair if item is not None)
+        if len(readings) != 1:
+            unresolved.update(dict.fromkeys(sides.values(), "multiple written intervals address the same bounds"))
+            continue
+        (first, last), = readings
+        lower, upper = sides["lower"], sides["upper"]
+        low_ok, low = _could_be(first, fields[lower])
+        high_ok, high = _could_be(last, fields[upper]) if last is not None else (True, None)
+        if not low_ok or not high_ok or (last is not None and low > high):
+            unresolved.update(dict.fromkeys(sides.values(), "the written interval does not fit the ordered bound contract"))
+            continue
+        bound[lower] = low, first
+        if last is None:
+            unspoken.add(upper)
+        else:
+            bound[upper] = high, last
+    return bound, unresolved, reserved, unspoken
+
+
 # Product notation is a literal tuple only for a schema that declares it,
 # and only as a separate annotation. Text like "a 2 by 4 shelf" stays text.
 _PRODUCT_NOTATION = re.compile(
@@ -1254,6 +1322,10 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
         addressed.update(inquiry)
         address_gaps.update(inquiry_gaps)
         reserved.extend(inquiry_spans)
+    bounds, bound_gaps, bound_spans, unspoken_bounds = _addressed_intervals(said, has, named_fields, hers)
+    addressed.update(bounds)
+    address_gaps.update(bound_gaps)
+    reserved.extend(bound_spans)
     written = _written_sequences(said, has, named_fields)
     if grouped or written:
         try:
@@ -1279,7 +1351,7 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
         given[name], came_from[name] = value, source
     ambiguous.update(address_gaps)
     why.update(address_gaps)
-    names = [name for name in names if name not in addressed and name not in address_gaps
+    names = [name for name in names if name not in addressed and name not in address_gaps and name not in unspoken_bounds
              and not any(isinstance(entry, ArgumentRole) and entry.requires_address
                          for entry in _argument_metadata(fields[name]))]
     has = [one for one in has if not one.address_only

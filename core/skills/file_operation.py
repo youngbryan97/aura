@@ -10,7 +10,7 @@ from pydantic import Field, ValidationError, model_validator
 
 from core.governance.action_domain import ActionDomain
 from core.runtime.action_executor import ActionExecutor
-from core.runtime.argument_types import ArgumentType, FilesystemPath, OperationField, OperationInput
+from core.runtime.argument_types import ArgumentType, FilesystemPath, IntervalEndpoint, OperationField, OperationInput
 from core.runtime.errors import record_degradation
 from core.skills.base_skill import BaseSkill
 from core.skills.what_every_skill_gives_back import THE_SHARED_RESULT
@@ -96,9 +96,9 @@ class FileOpInput(OperationInput):
     destination: Annotated[
         str | None, ArgumentType.FILESYSTEM_PATH, OperationField("action", _DESTINATION_ACTIONS, _DESTINATION_ACTIONS),
     ] = Field(None, description="Destination path for move or copy actions.")
-    start_line: Annotated[Optional[int], OperationField("action", _RANGE_ACTIONS, _PATCH)] = Field(
+    start_line: Annotated[Optional[int], IntervalEndpoint("line", "lower"), OperationField("action", _RANGE_ACTIONS, _PATCH)] = Field(
         None, description="Starting line number for 'read' and 'patch' actions (inclusive, 1-indexed). For 'read', bounds the lines returned.")
-    end_line: Annotated[Optional[int], OperationField("action", _RANGE_ACTIONS, _PATCH)] = Field(
+    end_line: Annotated[Optional[int], IntervalEndpoint("line", "upper"), OperationField("action", _RANGE_ACTIONS, _PATCH)] = Field(
         None, description="Ending line number for 'read' and 'patch' actions (inclusive, 1-indexed). For 'read', bounds the lines returned.")
 
     @model_validator(mode="after")
