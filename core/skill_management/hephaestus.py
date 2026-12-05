@@ -149,18 +149,22 @@ class HephaestusEngine(AuraBaseModule):
                 )
                 return {"ok": False, "error": f"Verified skill could not be installed: {exc}"}
 
-            await get_forge_ledger().record_async(
-                LedgerEntry(
-                    skill_name=capability_name,
-                    digest=artifact.digest,
-                    path=str(skill_file),
-                    verified_at=report.verified_at,
-                    boundary=report.boundary,
-                    probes_executed=report.executed,
-                    probes_precommitted=report.precommitted,
-                    summary=report.summary,
+            try:
+                await get_forge_ledger().record_async(
+                    LedgerEntry(
+                        skill_name=capability_name,
+                        digest=artifact.digest,
+                        path=str(skill_file),
+                        verified_at=report.verified_at,
+                        boundary=report.boundary,
+                        probes_executed=report.executed,
+                        probes_precommitted=report.precommitted,
+                        summary=report.summary,
+                    )
                 )
-            )
+            except (OSError, RuntimeError, ValueError) as exc:
+                record_degradation("hephaestus", exc, action="retained no dispatch authority for the uncommitted forge")
+                return {"ok": False, "error": "The skill's verification could not be committed."}
 
             self.logger.info(
                 "Skill '%s' forged, verified under %s, and installed.",

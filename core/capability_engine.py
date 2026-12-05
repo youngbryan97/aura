@@ -2664,7 +2664,8 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
         if not source_path:
             raise RuntimeError(f"forged skill '{skill_name}' has no source file on record")
 
-        entry = get_forge_ledger().entry_for(skill_name)
+        ledger = get_forge_ledger()
+        entry = await asyncio.to_thread(ledger.entry_for, skill_name)
         if entry is None:
             return {
                 "ok": False,
@@ -2684,27 +2685,16 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
         result = await asyncio.get_running_loop().run_in_executor(
             None, lambda: sandbox.execute(code, FORGED_ENTRYPOINT, params)
         )
-        return result if isinstance(result, dict) else {"ok": True, "result": result}
-
-    async def _record_forge_outcome(self, skill_name: str, result: dict[str, Any]) -> None:
-        """Fold a real call into the forge ledger's reliability counts.
-
-        Verification says a skill worked once, under probes its own drafter
-        chose. This is the only channel that says whether it keeps working on
-        the inputs it actually meets.
-        """
-        from core.skill_management.forged_artifact import get_forge_ledger
-
+        result = result if isinstance(result, dict) else {"ok": True, "result": result}
         try:
-            await get_forge_ledger().record_outcome_async(
-                skill_name, succeeded=bool(result.get("ok"))
-            )
+            await ledger.record_outcome_async(entry, succeeded=result.get("ok") is True)
         except (OSError, RuntimeError, TypeError, ValueError) as exc:
             _record_capability_degradation(
                 exc,
                 action="executed a forged skill but failed to record its outcome",
                 severity="warning",
             )
+        return result
 
     def reload_skills(self) -> None:
         """Serialize catalog mutations while allowing readers to use the live generation."""
@@ -5864,7 +5854,6 @@ class CapabilityEngine(_AsksWhetherThePersonWouldWantThis, AuraBaseModule):
                     )
                     self.logger.error("Sandbox execution failed for %s: %s", skill_name, e)
                     return {"ok": False, "error": f"Sandbox failed: {e}"}
-                await self._record_forge_outcome(skill_name, result)
                 return result
 
             if self.rosetta_stone:

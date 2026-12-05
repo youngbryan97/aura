@@ -418,8 +418,8 @@ async def test_re_verifying_unchanged_code_keeps_its_record(tmp_path):
         summary="",
     )
     await ledger.record_async(LedgerEntry(digest="aaa", **base))
-    await ledger.record_outcome_async("s", succeeded=True)
-    await ledger.record_outcome_async("s", succeeded=True)
+    await ledger.record_outcome_async(ledger.entry_for("s"), succeeded=True)
+    await ledger.record_outcome_async(ledger.entry_for("s"), succeeded=True)
 
     await ledger.record_async(LedgerEntry(digest="aaa", **base))
     entry = ledger.entry_for("s")
@@ -442,7 +442,7 @@ async def test_replacing_the_code_does_not_inherit_the_old_record(tmp_path):
         summary="",
     )
     await ledger.record_async(LedgerEntry(digest="aaa", **base))
-    await ledger.record_outcome_async("s", succeeded=True)
+    await ledger.record_outcome_async(ledger.entry_for("s"), succeeded=True)
     await ledger.record_async(LedgerEntry(digest="bbb", **base))
     entry = ledger.entry_for("s")
     assert (entry.version, entry.successes, entry.failures) == (2, 0, 0)
@@ -465,8 +465,8 @@ async def test_outcomes_accumulate_against_the_entry(tmp_path):
             summary="",
         )
     )
-    await ledger.record_outcome_async("s", succeeded=True)
-    await ledger.record_outcome_async("s", succeeded=False)
+    await ledger.record_outcome_async(ledger.entry_for("s"), succeeded=True)
+    await ledger.record_outcome_async(ledger.entry_for("s"), succeeded=False)
     entry = ledger.entry_for("s")
     assert (entry.successes, entry.failures) == (1, 1)
 
@@ -476,8 +476,67 @@ async def test_an_outcome_for_an_unknown_skill_is_ignored(tmp_path):
     from core.skill_management.forged_artifact import ForgeLedger
 
     ledger = ForgeLedger(tmp_path / "ledger.json")
-    await ledger.record_outcome_async("never_forged", succeeded=True)
+    from core.skill_management.forged_artifact import LedgerEntry
+
+    missing = LedgerEntry("never_forged", "d", "p", 1.0, "seatbelt", 1, 1, "")
+    assert not await ledger.record_outcome_async(missing, succeeded=True)
     assert ledger.entries() == []
+
+
+@pytest.mark.asyncio
+async def test_failed_ledger_write_never_publishes_new_verification(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from core.skill_management.forged_artifact import ForgeLedger
+
+    ledger = ForgeLedger(tmp_path / "ledger.json")
+    prior = LedgerEntry("s", "old", "p", 1.0, "seatbelt", 1, 1, "")
+    await ledger.record_async(prior)
+
+    def refuse(_):
+        raise OSError("write refused")
+
+    monkeypatch.setattr(ledger, "_write", refuse)
+    with pytest.raises(OSError, match="write refused"):
+        await ledger.record_async(replace(prior, digest="new"))
+    assert ledger.entry_for("s") == prior
+    assert ForgeLedger(ledger.path).entry_for("s") == prior
+
+
+@pytest.mark.asyncio
+async def test_concurrent_verification_and_outcome_keep_one_durable_order(tmp_path, monkeypatch):
+    import asyncio
+    from dataclasses import replace
+    from threading import Event
+
+    from core.skill_management.forged_artifact import ForgeLedger
+
+    ledger = ForgeLedger(tmp_path / "ledger.json")
+    old = LedgerEntry("s", "old", "p", 1.0, "seatbelt", 1, 1, "")
+    await ledger.record_async(old)
+    started, release = Event(), Event()
+    original = ledger._write
+
+    def controlled(payload):
+        if '"digest": "new"' in payload:
+            started.set()
+            assert release.wait(5)
+        return original(payload)
+
+    monkeypatch.setattr(ledger, "_write", controlled)
+    replace_skill = asyncio.create_task(ledger.record_async(replace(old, digest="new")))
+    try:
+        assert await asyncio.to_thread(started.wait, 5)
+        assert ledger.entry_for("s") == old
+        late_result = asyncio.create_task(ledger.record_outcome_async(old, succeeded=True))
+    finally:
+        release.set()
+    await replace_skill
+    assert not await late_result
+    new = ledger.entry_for("s")
+    assert (new.digest, new.version, new.successes) == ("new", 2, 0)
+    assert await ledger.record_outcome_async(new, succeeded=True)
+    assert ForgeLedger(ledger.path).entry_for("s").successes == 1
 
 
 def test_a_corrupt_ledger_yields_no_entries_rather_than_raising(tmp_path):

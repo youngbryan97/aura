@@ -48,10 +48,12 @@ and a system that stays verified.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import re
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from core.runtime.lockdep import checked_lock
@@ -344,6 +346,7 @@ class ForgeLedger:
             path = Path(config.paths.data_dir) / "forge" / "verified_skills.json"
         self._path = Path(path)
         self._lock = checked_lock("core.skill_management.forged_artifact")
+        self._writer_lock = checked_lock("core.skill_management.forged_artifact.writer")
         self._entries: dict[str, LedgerEntry] = {}
         self._loaded = False
 
@@ -359,6 +362,8 @@ class ForgeLedger:
             return
         try:
             raw = json.loads(self._path.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict) or not isinstance(raw.get("skills"), list):
+                raise ValueError("the forge ledger does not contain a skill list")
         except (OSError, ValueError) as exc:
             from core.runtime.errors import record_degradation
 
@@ -369,10 +374,10 @@ class ForgeLedger:
                 severity="warning",
             )
             return
-        for item in (raw or {}).get("skills", []):
+        for item in raw["skills"]:
             try:
                 entry = LedgerEntry.from_dict(item)
-            except ArtifactError:
+            except (ArtifactError, TypeError, ValueError, OverflowError):
                 continue
             self._entries[entry.skill_name] = entry
 
@@ -386,99 +391,65 @@ class ForgeLedger:
             self._load_locked()
             return self._entries.get(str(skill_name))
 
-    def _payload_locked(self) -> str:
-        return json.dumps(
-            {"skills": [e.to_dict() for e in sorted(self._entries.values(), key=lambda x: x.skill_name)]},
-            indent=2,
-            sort_keys=True,
-        )
+    def _commit(self, update: Callable[[dict[str, LedgerEntry]], bool]) -> bool:
+        # Only writers serialize across disk I/O. Readers continue to see the
+        # previous committed verification generation until the write succeeds.
+        with self._writer_lock:
+            with self._lock:
+                self._load_locked()
+                pending = dict(self._entries)
+            if not update(pending):
+                return False
+            payload = json.dumps(
+                {"skills": [entry.to_dict() for _, entry in sorted(pending.items())]},
+                indent=2, sort_keys=True,
+            )
+            self._write(payload)
+            with self._lock:
+                self._entries = pending
+            return True
 
     async def record_async(self, entry: LedgerEntry) -> None:
-        """Add or replace an entry and persist it through the write gateway.
+        """Publish verification after the ledger write becomes durable."""
+        def install(entries: dict[str, LedgerEntry]) -> bool:
+            previous = entries.get(entry.skill_name)
+            if previous is None:
+                current = entry
+            elif previous.digest == entry.digest:
+                current = replace(
+                    entry, version=previous.version,
+                    successes=previous.successes, failures=previous.failures,
+                )
+            else:
+                current = replace(entry, version=previous.version + 1, successes=0, failures=0)
+            entries[entry.skill_name] = current
+            return True
 
-        The version and the reliability counts both belong to a *digest*, not to
-        a name, and the two cases are opposites.
+        await asyncio.to_thread(self._commit, install)
 
-        Re-recording the same digest — a re-verification of unchanged code —
-        keeps both. Without that, verifying a skill again resets its version to
-        one and erases every success and failure it has accumulated, so the
-        record would say the skill is new and untried each time anyone checked
-        it.
-
-        A new digest is different code. Its version increments and the counts
-        start at zero, because the successes belonged to the implementation that
-        was just replaced and carrying them over would credit new code with the
-        old code's record.
-        """
-        with self._lock:
-            self._load_locked()
-            previous = self._entries.get(entry.skill_name)
-            if previous is not None:
-                if previous.digest == entry.digest:
-                    entry = LedgerEntry(
-                        **{
-                            **entry.to_dict(),  # type: ignore[arg-type]
-                            "version": previous.version,
-                            "successes": previous.successes,
-                            "failures": previous.failures,
-                        }
-                    )
-                else:
-                    entry = LedgerEntry(
-                        **{
-                            **entry.to_dict(),  # type: ignore[arg-type]
-                            "version": previous.version + 1,
-                            "successes": 0,
-                            "failures": 0,
-                        }
-                    )
-            self._entries[entry.skill_name] = entry
-            payload = self._payload_locked()
-        await self._write_async(payload)
-
-    async def record_outcome_async(self, skill_name: str, *, succeeded: bool) -> None:
-        """Fold a real call into the entry's counts.
-
-        This is the half Voyager leaves out: its library records that a skill
-        once worked, never that it has since stopped. A skill whose failures
-        accumulate is visible here without anyone having to re-verify it.
-        """
-        with self._lock:
-            self._load_locked()
-            entry = self._entries.get(str(skill_name))
-            if entry is None:
-                return
-            self._entries[entry.skill_name] = LedgerEntry(
-                **{
-                    **entry.to_dict(),  # type: ignore[arg-type]
-                    "successes": entry.successes + (1 if succeeded else 0),
-                    "failures": entry.failures + (0 if succeeded else 1),
-                }
+    async def record_outcome_async(self, execution: LedgerEntry, *, succeeded: bool) -> bool:
+        """Credit only the verification revision that actually executed."""
+        def observe(entries: dict[str, LedgerEntry]) -> bool:
+            current = entries.get(execution.skill_name)
+            if current is None or (current.digest, current.version) != (execution.digest, execution.version):
+                return False
+            entries[execution.skill_name] = replace(
+                current, successes=current.successes + int(succeeded),
+                failures=current.failures + int(not succeeded),
             )
-            payload = self._payload_locked()
-        await self._write_async(payload)
+            return True
 
-    async def _write_async(self, payload: str) -> None:
+        return await asyncio.to_thread(self._commit, observe)
+
+    def _write(self, payload: str) -> None:
         from core.governance_context import local_internal_governed_scope
-        from core.runtime.errors import record_degradation
         from core.runtime.file_write_gateway import get_file_write_gateway
 
         gateway = get_file_write_gateway()
-        try:
-            with local_internal_governed_scope("skill_management.forge_ledger"):
-                await gateway.ensure_directory_async(
-                    self._path.parent, source="skill_management.forge_ledger"
-                )
-                await gateway.write_text_async(
-                    self._path, payload, source="skill_management.forge_ledger"
-                )
-        except (OSError, RuntimeError, ValueError) as exc:
-            record_degradation(
-                "forge_ledger",
-                exc,
-                action="kept the in-memory forge ledger but failed to persist it",
-                severity="warning",
-            )
+        with local_internal_governed_scope("skill_management.forge_ledger"):
+            gateway.ensure_directory(self._path.parent, source="skill_management.forge_ledger")
+        with local_internal_governed_scope("skill_management.forge_ledger"):
+            gateway.write_text(self._path, payload, source="skill_management.forge_ledger")
 
 
 _ledger: ForgeLedger | None = None
