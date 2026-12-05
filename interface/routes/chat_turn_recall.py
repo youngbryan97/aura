@@ -322,7 +322,9 @@ async def _build_retained_memory_evidence_context(
             if aura_text:
                 lines.append(f"turn_{idx}.aura={aura_text}")
 
-    durable = await _chat_memory_state._recall_durable_conversation_snippets(user_message, limit=4)
+    durable = await _chat_memory_state._recall_durable_conversation_snippets(
+        user_message, limit=4, session_id=session_id,
+    )
     if durable:
         lines.append("source=durable_memory_search")
         for idx, snippet in enumerate(durable, start=1):

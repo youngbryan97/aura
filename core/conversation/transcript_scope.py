@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from ipaddress import ip_address
 
 _EPOCH = re.compile(r"(.+):[0-9a-f]{8}:[0-9a-f]{8}")
@@ -36,3 +37,17 @@ def same_transcript(record_session: str, session_id: str, *, desktop_host: str |
     return record_session == session_id or (
         desktop_host is not None and desktop_transcript_host(record_session) == desktop_host
     )
+
+
+def recall_matches_transcript(
+    metadata: Mapping[str, object], session_id: str, *, desktop_host: str | None = None,
+) -> bool:
+    """Keep shared knowledge and require conversation records to match their origin."""
+    if not session_id:
+        return True
+    origin = str(metadata.get("session_id") or metadata.get("chat_session_id") or "")
+    conversation = (
+        origin or metadata.get("conversation_lane") or metadata.get("exchange_id")
+        or metadata.get("memory_type") == "conversation"
+    )
+    return not conversation or same_transcript(origin, session_id, desktop_host=desktop_host)

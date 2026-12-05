@@ -2111,7 +2111,12 @@ async def _load_durable_conversation_exchanges(
     return snapshot.exchanges
 
 
-async def _recall_durable_conversation_snippets(user_message: str, *, limit: int = 3) -> list[str]:
+async def _recall_durable_conversation_snippets(
+    user_message: str, *, limit: int = 3, session_id: str = "",
+) -> list[str]:
+    from core.conversation.our_shared_past import current_shared_past_scope
+    from core.conversation.transcript_scope import desktop_transcript_host, recall_matches_transcript
+
     try:
         memory_facade = ServiceContainer.get("memory_facade", default=None)
         if memory_facade is None:
@@ -2123,6 +2128,15 @@ async def _recall_durable_conversation_snippets(user_message: str, *, limit: int
             return []
         query = f"recent conversation continuity {str(user_message or '').strip()[:160]}"
         principal_id, principal_surface = _chat_memory_identity()
+        scope = current_shared_past_scope()
+        if scope is not None:
+            if session_id and session_id != scope.session_id:
+                return []
+            session_id = scope.session_id
+            principal_id, principal_surface = scope.principal_id, scope.principal_surface
+            host = scope.desktop_host
+        else:
+            host = desktop_transcript_host(session_id) if principal_surface == "owner" else None
         scope_kwargs = (
             {
                 "principal_id": principal_id,
@@ -2131,6 +2145,8 @@ async def _recall_durable_conversation_snippets(user_message: str, *, limit: int
             if principal_id and principal_surface
             else {}
         )
+        if session_id:
+            scope_kwargs.update(conversation_session_id=session_id, desktop_transcript_host=host)
         result = search(query, limit=max(1, int(limit)), **scope_kwargs)
         records = await result if hasattr(result, "__await__") else result
         snippets: list[str] = []
@@ -2138,6 +2154,8 @@ async def _recall_durable_conversation_snippets(user_message: str, *, limit: int
             if isinstance(item, dict):
                 metadata = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
                 if metadata and metadata.get("private"):
+                    continue
+                if not recall_matches_transcript(metadata, session_id, desktop_host=host):
                     continue
                 content = str(
                     item.get("content") or item.get("text") or item.get("summary") or ""
@@ -2412,7 +2430,7 @@ async def _what_the_conversation_holds_for(
             )
             return heading + "\n" + "\n".join(lines)
 
-    durable = await _recall_durable_conversation_snippets(user_message, limit=3)
+    durable = await _recall_durable_conversation_snippets(user_message, limit=3, session_id=session_id)
     if durable:
         lines_kept = "\n".join(f"- {snippet}" for snippet in durable)
         return "No completed turn in this live session. From durable memory:\n" + lines_kept

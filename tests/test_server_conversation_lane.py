@@ -4279,7 +4279,7 @@ def test_canonical_memory_state_grounding_reply_uses_memory_and_live_context():
 async def test_retained_memory_evidence_context_collects_auditable_sources(monkeypatch):
     from interface.routes import chat as chat_routes
 
-    async def _fake_durable_snippets(_message, *, limit=3):
+    async def _fake_durable_snippets(_message, *, limit=3, session_id=""):
         return [
             "Bryan and Aura discussed retained memory as behavioral reuse with receipts.",
             "Aura should distinguish durable transcript evidence from subjective recollection.",
@@ -4344,7 +4344,7 @@ async def test_desktop_cognitive_engine_receives_retained_memory_evidence_contex
         async def execute_with_retry(self, _name, operation, **_kwargs):
             return await operation()
 
-    async def _fake_durable_snippets(_message, *, limit=3):
+    async def _fake_durable_snippets(_message, *, limit=3, session_id=""):
         return [
             "Bryan and Aura discussed retained memory as behavioral reuse with receipts."
         ][:limit]

@@ -317,3 +317,33 @@ async def test_same_owner_automation_session_stays_out_of_desktop_transcript_and
         _CHAT_REQUEST_PRINCIPAL.reset(principal)
     assert [row["exchange_id"] for row in desktop] == ["desktop", "voice"]
     assert {row["exchange_id"] for row in explicit} == {"probe", "live-probe"}
+
+
+@pytest.mark.asyncio
+async def test_memory_recall_preserves_the_same_transcript_boundary(monkeypatch):
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+
+    class Memory:
+        async def search(self, _query, **scope):
+            assert scope["conversation_session_id"] == DESKTOP
+            assert scope["desktop_transcript_host"] == "127.0.0.1"
+            assert scope["principal_id"] == "owner-a"
+            return [
+                {"content": "probe result", "metadata": {"session_id": "another-chat"}},
+                {"content": "unknown transcript", "metadata": {"conversation_lane": True}},
+                {"content": "recorded earlier chat", "metadata": {"session_id": "127.0.0.1:aaaaaaaa:bbbbbbbb"}},
+                {"content": "shared fact", "metadata": {"source": "reference"}},
+            ]
+
+    original = ServiceContainer.get
+    monkeypatch.setattr(ServiceContainer, "get", staticmethod(
+        lambda key, default=None: Memory() if key == "memory_facade" else original(key, default=default)
+    ))
+    scope = SharedPastScope(DESKTOP, "owner-a", "owner", desktop_continuity=True)
+    with bind_shared_past_scope(scope):
+        assert await chat_memory_state._recall_durable_conversation_snippets("what did we talk about?") == [
+            "recorded earlier chat", "shared fact",
+        ]
+        assert await chat_memory_state._recall_durable_conversation_snippets(
+            "what happened?", session_id="another-chat",
+        ) == []
