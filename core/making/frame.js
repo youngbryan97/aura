@@ -33,6 +33,8 @@ const Frame = (() => {
   let watching = null;
   // While a rule is tried with nothing else about: what keeps the lists it does not name empty, whatever comes into them.
   let emptied = null;
+  // While a test that failed is tried pressing another control in place of one it pressed: the label it pressed, and the other.
+  let instead = null;
   // Whether the program's code names what an event sends, as a string anywhere but where it is shown or drawn, which name what
   // their controls send and read no event: worked out once for each program it is given.
   let namedFor = null, namedIn = "";
@@ -543,7 +545,7 @@ const Frame = (() => {
     // What the test did, in order, to be told with what it found: what it put in and what it pressed. LIVE 28 November 2026 a test took
     // the answer to type from the field it was to type it in, typed nothing, and the program was blamed for counting that wrong.
     // And what each of those did to the state, as a debugger steps through: where pressing something changed nothing is where to look.
-    const steps = []; let lastDid = [];
+    const steps = [], pressed = [], ordered = []; let lastDid = [];
     const thatDid = () => (isGame() ? "" : lastDid.length ? ` (${lastDid.join("; ")})` : " (nothing changed)");
     const wasPut = (label, v, value) => { const k = keyOf(v), said = String(value).toLowerCase(), l = String(label).toLowerCase().trim(); put.set(k, said); done.add(k); putBy.set(l, [...(putBy.get(l) || []), said]); steps.push(`put “${String(value).slice(0, 60)}” in “${label}”${thatDid()}`); };
     let first = null, did = 0; const began = Object.keys(s), act = (f) => { only(s); if (!first) first = copy(s); prior = isGame() ? null : JSON.stringify(s); s = f(s); did++; if (prior !== null) { try { lastDid = changed(JSON.parse(prior), s).slice(0, 2); } catch (e) { lastDid = []; } } still(); if (watching) watching(s); return t; };
@@ -584,7 +586,8 @@ const Frame = (() => {
       hold(k, seconds) { return act((s) => run(s, seconds == null ? 0.1 : seconds, { held: { [k]: true } })); },
       press(k) { return t.hold(k, STEP); },
       point(x, y, seconds) { return act((s) => run(s, seconds == null ? STEP : seconds, { pointer: { x, y, down: false } })); },
-      click(x, y) { if (typeof x === "string") { const v = find(x, (n) => n.props.do, true); try { act((s) => apply(s, { type: "do", name: v.props.do[0], value: v.props.do[1] })); } catch (e) { steps.push(`pressed “${x}” (it broke)`); throw e; } steps.push(`pressed “${x}”${thatDid()}`); return t; } return act((s) => run(s, STEP, { pointer: { x, y, down: true } })); },
+      click(x, y) { if (typeof x === "string") { pressed.push([x, every(shown(s)).filter((n) => n.props.do && !n.props.disabled).map((n) => String(n.props["aria-label"] || words(n)).trim()).filter(Boolean)]);
+        const v = find(instead && instead[0] === x ? instead[1] : x, (n) => n.props.do, true); try { act((s) => apply(s, { type: "do", name: v.props.do[0], value: v.props.do[1] })); } catch (e) { steps.push(`pressed “${x}” (it broke)`); throw e; } steps.push(`pressed “${x}”${thatDid()}`); return t; } return act((s) => run(s, STEP, { pointer: { x, y, down: true } })); },
       type(label, text) { return set(label, text); },
       choose(label, value) { return t.type(label, value); },
       enter(label) { const v = find(label, (n) => n.props.enter); return act((s) => apply(s, { type: "do", name: v.props.enter, value: null })); },
@@ -605,7 +608,7 @@ const Frame = (() => {
       // A function of the program's own, given these and nothing else.
       call(name, ...args) { if (typeof P[name] !== "function") { const e = new Error(`the test calls ${name}, and the program has no such function`); e.theTest = true; throw e; } return P[name](...args); },
       // Which of two things shown comes first.
-      comesBefore(a, b) { const all = isGame() ? "" : words(shown(s)).toLowerCase(), one = whereIn(all, String(a).toLowerCase()), two = whereIn(all, String(b).toLowerCase()); return one >= 0 && two >= 0 && one < two; },
+      comesBefore(a, b) { const all = isGame() ? "" : words(shown(s)).toLowerCase(), one = whereIn(all, String(a).toLowerCase()), two = whereIn(all, String(b).toLowerCase()); if (one < 0 || two < 0 || one > two) ordered.push([String(a), String(b)]); return one >= 0 && two >= 0 && one < two; },
       get shown() { return isGame() ? t.draw().filter((c) => c.what === "text").map((c) => c.args[0]).join(" ") : words(shown(s)); },
       // What is drawn for the state as it is: each call of the pen, with what it was given.
       draw() { const calls = []; const canvas = document.createElement("canvas"); canvas.width = W; canvas.height = H; const real = pen(canvas.getContext("2d"), 1);
@@ -613,7 +616,7 @@ const Frame = (() => {
         P.draw(s, g); return calls; },
       get score() { return scoreOf(s); }, get over() { return ended(s) || false; }, get won() { const e = ended(s); return !!(e && e.won); }, get played() { return played.slice(); },
       expect, initial() { s = P.initial(); return s; }, update(e) { return t.send(e); } };
-    const told = { did: () => did, steps: () => steps.slice(), changed: () => (first ? changed(first, s) : []), asked: (body) => readIn(body).filter((k) => !began.includes(k) && !(P.designed && k in P.designed) && !later().includes(k)), held: () => Object.keys(s), looked: () => [...looked] };
+    const told = { did: () => did, steps: () => steps.slice(), changed: () => (first ? changed(first, s) : []), stayed: (k) => !first || JSON.stringify(first[k]) === JSON.stringify(s[k]), pressed: () => pressed.slice(), ordered: () => ordered.slice(), asked: (body) => readIn(body).filter((k) => !began.includes(k) && !(P.designed && k in P.designed) && !later().includes(k)), held: () => Object.keys(s), looked: () => [...looked] };
     return new Proxy(t, { get(o, k) { if (k === "__told") return told; if (k in o || typeof k === "symbol") return o[k];
       // A function of the program's own, asked of the test: given the state as it is, where it was not given one.
       if (typeof P[k] === "function") return (...args) => P[k](...(args.length && args[0] && typeof args[0] === "object" && !Array.isArray(args[0]) ? args : [s, ...args]));
@@ -637,7 +640,7 @@ const Frame = (() => {
   // told apart by what the test uses, and not by anything it expects (core/making/searching.py, how_strongly_each_test_holds).
   const expected = (why) => { const e = new Error(why); e.expected = true; return e; };
   function judged() { const left = waiting.filter((w) => !w.judged); waiting = []; for (const w of left) if (!w.value) throw expected(w.why || "what was expected is not so"); }
-  function tryOne(name, act) { const at = performance.now(); try { const note = act(); return { name, ok: true, why: note || "", ms: Math.round(performance.now() - at) }; } catch (e) { return { name, ok: false, got: (e && e.got) || 0, theTest: !!(e && e.theTest), expected: !!(e && e.expected), broke: e instanceof TypeError || e instanceof ReferenceError || e instanceof RangeError || e instanceof SyntaxError, why: String((e && e.message) || e).slice(0, 760) + has(String((e && e.message) || e)) + where(e), ms: Math.round(performance.now() - at) }; } }
+  function tryOne(name, act) { const at = performance.now(); try { const note = act(); return { name, ok: true, why: note || "", ms: Math.round(performance.now() - at) }; } catch (e) { return { name, ok: false, got: (e && e.got) || 0, theTest: !!(e && e.theTest), expected: !!(e && e.expected), unseen: (e && e.unseen) || [], reads: (e && e.reads) || [], pressed: (e && e.pressed) || [], broke: e instanceof TypeError || e instanceof ReferenceError || e instanceof RangeError || e instanceof SyntaxError, why: String((e && e.message) || e).slice(0, 760) + has(String((e && e.message) || e)) + where(e), ms: Math.round(performance.now() - at) }; } }
   // Where something went wrong, by the names of the program's own functions, the innermost first.
   const OURS = new Set(["apply", "run", "once", "explore", "tryOne", "check", "generic", "rules", "ruled", "tried", "wander", "look", "act", "shown", "judged", "fail", "must", "expect", "expected", "judge", "ways", "every", "words", "pen", "tester", "body", "map", "filter", "forEach", "reduce", "some", "every", "find", "eval", "evaluate", "__try", "get", "send", "tick", "hold", "press", "point", "click", "type", "test"]);
   const where = (e) => { const names = []; for (const line of String((e && e.stack) || "").split("\n").slice(1)) { const m = /at (?:async )?(?:Object\.|Proxy\.|PROGRAM\.)?([A-Za-z_$][\w$]*)(?: \[as [^\]]+\])? \(/.exec(line); if (m && !OURS.has(m[1]) && names[names.length - 1] !== m[1]) names.push(m[1]); if (names.length >= 4) break; } return names.length ? ` (in ${names.join(", called by ")})` : ""; };
@@ -863,6 +866,7 @@ const Frame = (() => {
     finally { for (const k of own) P[k] = was[k]; ran = null; }
   }
   function ruled(name, body, nothing) { const was = tryOne(name, () => once(body)); if (!was.ok && !was.broke && !was.theTest && !nothing) writtenToTheExample(name, body, was);
+    if (!was.ok && !was.broke && !was.theTest && !nothing && !isGame()) pressedAnother(name, body, was); delete was.pressed;
     if (was.ok || was.broke || was.theTest || nothing || !isGame()) return was;
     // What the test does not name may be what came between: a crow that was near takes the letter before it is had. So it is tried again with nothing else about.
     const alone = tryOne(name, () => { try { once(body, readIn(body).filter((k) => !setEmpty(body, k))); } finally { emptied = null; } return "with nothing else about"; }); return alone.ok ? alone : was; }
@@ -874,6 +878,18 @@ const Frame = (() => {
     const begins = P.initial, had = cameTo; P.initial = function (...a) { return { ...begins.apply(this, a), ...copy(P.designed) }; };
     let from; try { from = tryOne(name, () => once(body)); } finally { P.initial = begins; cameTo = had; }
     if (from.ok) { was.theTest = true; was.why += "; it holds where it begins from the design's example of its state, which is some way in and not where it begins: the test is written to the example"; } }
+  // A test that fails and holds where, in place of the last control it pressed, it presses another that was shown beside it, is
+  // told so: which of the two is wrong, the test or what the program calls its controls, is not told by that. Only the last:
+  // what comes of the whole test is what comes of that, where pressing another earlier sends it down another way. LIVE 5
+  // December 2026 a plant tracker's tests filled in its form and pressed "Add Plant", which opened and shut the form, where
+  // "Save" put the plant in; seven of its tests failed so through four makings.
+  function pressedAnother(name, body, was) {
+    const had = cameTo, all = was.pressed || [];
+    for (const [label, shownThen] of all.slice(-1).filter(([label]) => all.filter(([l]) => l === label).length === 1)) {
+      for (const other of [...new Set(shownThen)].filter((o) => o.toLowerCase() !== String(label).toLowerCase()).slice(0, 12)) {
+        instead = [label, other]; let got;
+        try { got = tryOne(name, () => once(body)); } finally { instead = null; cameTo = had; }
+        if (got.ok) { was.why += `; it holds where it presses “${other}” in place of “${label}”, which was shown beside it`; return; } } } }
   // Whether all a test says of a list is that it is empty.
   function setEmpty(body, k) { const src = String(body), all = src.match(new RegExp(`\\.s\\.${k}(?![\\w$])`, "g")) || [], none = src.match(new RegExp(`\\.s\\.${k}\\s*=\\s*\\[\\s*\\]`, "g")) || []; return all.length > 0 && all.length === none.length; }
   // What the program came to in the last test that was run: what it holds, and what it shows.
@@ -896,13 +912,18 @@ const Frame = (() => {
         // Where each thing it looked for is shown, by the headings it is under: what is cut from "it shows" may be where it is.
         // LIVE 30 November 2026 a dinner planner's test looked for "shrimp" gone from its shopping list, which came after the
         // first 260 letters, and the shrimp it saw was a dish's and a guest's.
-        let where = []; try { const root = shown(cameTo.s); where = t_.looked().slice(0, 4).map((text) => { const at = whereShown(root, text); return `“${text}” ${at.length ? `under ${at.slice(0, 5).join(", ")}` : "nowhere"}`; }); } catch (x) { where = []; }
-        if (where.length) e.message += `; where what it looked for is shown: ${where.join("; ")}`; } e.message += then.length ? `; from where the test began it to its end, what changed: ${then.join("; ")}` : "; nothing in the state changed"; const did = t_.steps(); if (did.length) e.message += `; what the test did: ${did.slice(-10).join(", ")}`;
+        let where = []; try { const root = shown(cameTo.s); where = t_.looked().slice(0, 4).map((text) => { const at = whereShown(root, text); if (!at.length) e.unseen = [...(e.unseen || []), text]; return `“${text}” ${at.length ? `under ${at.slice(0, 5).join(", ")}` : "nowhere"}`; }); } catch (x) { where = []; }
+        if (where.length) e.message += `; where what it looked for is shown: ${where.join("; ")}`;
+        // Which comes first in each part both are shown in, the innermost: the whole page has them in more places than one. LIVE 5
+        // December 2026 a dinner planner's tests of its shopping list's order found "zucchini" first in a dish above it.
+        let order = []; try { const root = shown(cameTo.s); order = t_.ordered().slice(0, 3).flatMap(([a, b]) => { const A = a.toLowerCase(), B = b.toLowerCase(), both = partsOf(root).filter((p) => p.said.includes(A) && p.said.includes(B));
+          return both.filter((p) => !both.some((q) => q !== p && p.nodes.has(q.kids[0]))).slice(0, 4).map((p) => `under “${p.title}”, “${a}” comes ${p.said.indexOf(A) < p.said.indexOf(B) ? "before" : "after"} “${b}”`); }); } catch (x) { order = []; }
+        if (order.length) e.message += `; where both are shown together: ${order.join("; ")}`; } e.message += then.length ? `; from where the test began it to its end, what changed: ${then.join("; ")}` : "; nothing in the state changed"; const did = t_.steps(); if (did.length) e.message += `; what the test did: ${did.slice(-10).join(", ")}`;
       // What the test reads of the state, and what each was at its end, as a test runner shows the values in an assertion that
       // failed: "squirrel.y 316, fence.y 332" says where a mend is to go, where "should stay on top of the fence" says only that.
       const read = readAt(body).map((path) => { let v; try { v = path.split(/[.[\]]/).filter(Boolean).reduce((x, k) => (x == null ? undefined : x[k]), t.s); } catch (x) { v = undefined; }
         return `${path} ${typeof v === "number" ? String(Math.round(v * 100) / 100) : typeof v === "string" ? JSON.stringify(v.slice(0, 40)) : Array.isArray(v) ? `${v.length} long` : v && typeof v === "object" ? "{…}" : String(v)}`; });
-      if (read.length) e.message += `; at its end, what the test reads: ${read.join(", ")}`;
+      if (read.length) e.message += `; at its end, what the test reads: ${read.join(", ")}`; e.reads = readAt(body).filter((path) => t_.stayed(path.split(/[.[]/)[0])); e.pressed = t_.pressed();
       throw e; } } }
   // The paths of the state a test reads, as it writes them: t.s.squirrel.y, t.s.acorns[0].collected.
   function readAt(body) { const src = String(body), t = (/^\s*(?:async\s*)?(?:function\s*\w*\s*)?\(?\s*([\w$]+)/.exec(src) || [])[1] || "t", found = new Set();

@@ -11,7 +11,7 @@ import ast
 import re
 from collections.abc import Iterator
 
-__all__ = ["BEFORE", "assembled", "halves", "parts_in", "patched", "python_parts_in", "python_patched", "each_test_in"]
+__all__ = ["BEFORE", "assembled", "each_test_in", "halves", "literals_in", "parts_in", "patched", "python_parts_in", "python_patched"]
 
 #: What marks a part that stands before the object, a constant or a function of its own; and what a Python file runs.
 BEFORE, RUNS = "before:", "what runs"
@@ -74,6 +74,26 @@ def _walk(code: str, start: int = 0) -> Iterator[tuple[int, str]]:
             continue
         c = code[at]
         yield at, c
+        if not c.isspace():
+            word = re.search(r"[A-Za-z_$]+$", code[max(0, at - 8):at + 1])
+            last = "return" if word and word.group(0) == "return" else c
+        at += 1
+
+
+def literals_in(code: str) -> Iterator[tuple[int, int]]:
+    """Where each string and template in the code begins and ends: what is written in it as words to show, and not as code.
+    It goes through the code as :func:`_walk` does, and keeps what that passes over where it begins with a quote."""
+    at, last = 0, ""
+    while at < len(code):
+        end = _passed_over(code, at, last)
+        if end > at:
+            if code[at] in "\"'`":
+                yield at, end
+            if code[at:at + 2] not in {"//", "/*"}:
+                last = "x"
+            at = end
+            continue
+        c = code[at]
         if not c.isspace():
             word = re.search(r"[A-Za-z_$]+$", code[max(0, at - 8):at + 1])
             last = "return" if word and word.group(0) == "return" else c

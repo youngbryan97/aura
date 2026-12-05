@@ -530,6 +530,67 @@ def test_an_app_is_tried_by_its_controls(tmp_path):
     assert {"removing"} <= {r.name for r in dead}
 
 
+def test_a_failing_test_is_told_where_what_it_wants_is_written_and_nothing_ran(tmp_path):
+    """The browser's count of what ran, laid beside where the words a test looked for are written and where what it reads is
+    set. LIVE 5 December 2026 a run tracker's "Runs" label was written in a card its view never called, and five mends took
+    the fault for one in how runs were counted; a plant tracker's tests pressed "Add Plant", which opened its form, where
+    "Save" put the plant in."""
+    design = _design(name="Loaves", kind="app", controls=[], state={"name": "", "items": [{"name": "spelt"}], "made": 0})
+    app = (APP.replace('items: [] }', 'items: [], made: 0 }', 1)
+           .replace("  view(s, ui) {", "  counted(s) { s.made++; },\n  view(s, ui) { const baked = (n) => ui.row(ui.text(\"Baked\"), ui.text(String(n)));", 1)
+           .replace('ui.button("Add", "add")', 'ui.button("Add", "nothing"), ui.button("Keep", "add")', 1))
+    tests = ('test("its loaves are named", t => { t.type("Loaf", "rye").click("Keep"); t.expect(t.sees("Baked"), "no name"); });'
+             'test("its loaves are counted", t => { t.type("Loaf", "rye").click("Keep"); t.expect(t.s.made === 1, "not counted"); });'
+             'test("adding keeps it", t => { t.type("Loaf", "rye").click("Add"); t.expect(t.sees("Remove rye"), "no rye"); });'
+             'test("it holds", t => { t.type("Loaf", "rye").click("Keep"); t.expect(t.sees("Remove rye"), "no rye"); });')
+    got = {r.name: r for r in _tried(page_of(design, app, tests=tests), tmp_path).rules}
+    assert "“Baked” is written in baked, in view, where nothing ran while it was tried" in got["its loaves are named"].why
+    assert "what it reads, s.made, is set in counted, where nothing ran while it was tried: counted(s) { s.made++; }" in got["its loaves are counted"].why
+    assert "it holds where it presses “Keep” in place of “Add”" in got["adding keeps it"].why and not got["adding keeps it"].the_test
+    assert got["it holds"].ok and "nothing ran" not in got["it holds"].why
+    # Where nothing of what it wants is written where nothing ran, nothing is said of it.
+    again = {r.name: r for r in _tried(page_of(design, APP, tests='test("named", t => { t.expect(t.sees("Loaves made"), "no"); });'), tmp_path).rules}
+    assert not again["named"].ok and "nothing ran" not in again["named"].why
+
+
+def test_a_failing_test_of_order_is_told_the_order_in_each_part_both_are_shown_in(tmp_path):
+    """LIVE 5 December 2026 a dinner planner's tests of its shopping list's order found "zucchini" first in a dish above it."""
+    design = _design(name="Loaves", kind="app", controls=[], state={"name": "", "items": [{"name": "spelt"}]})
+    app = APP.replace('ui.title("Loaves"),', 'ui.title("Loaves"), ui.heading("Ovens"), ui.text("rye, barley"), ui.heading("Bought"), ui.text("barley, rye"),', 1)
+    tests = 'test("barley comes first", t => { t.expect(t.comesBefore("barley", "rye"), "rye first"); });'
+    (failed,) = _tried(page_of(design, app, tests=tests), tmp_path).rules
+    assert not failed.ok and "under “Ovens”, “barley” comes after “rye”; under “Bought”, “barley” comes before “rye”" in failed.why
+
+
+def test_what_nothing_reaches_is_taken_out_where_that_leaves_it_no_worse(tmp_path):
+    """LIVE 5 December 2026 nothing reached a watchlist's render; sixteen mends said they took it out, and none could, since a
+    mend writes what it changes and what it leaves out stays."""
+    from core.making.code_parts import parts_in
+    from core.making.maker import Parts, _Maker
+
+    design = _design(name="Loaves", kind="app", controls=[], state={"name": "", "items": [{"name": "spelt"}]})
+    left = APP.replace("  view(s, ui) {", "  shelf(s) { return s.items.length; },\n  card(s, ui) { return ui.text(\"Baked\"); },\n  view(s, ui) {", 1)
+    tests = 'test("its loaves are named", t => { t.type("Loaf", "rye").click("Add"); t.expect(t.sees("Baked"), "no name"); });'
+
+    async def go(browser):
+        made = _Maker("Loaves", ask=None, write=None, work=Work("w", "loaves"), folder=tmp_path, browser=browser)
+        made.design, made.parts = design, Parts(functions=parts_in(left), tests=tests)
+        made.trial = await made.tried()
+        return await made._left_over_taken_out(), made
+
+    taken, made = _in_a_browser(go)
+    # What a test that fails finds written there, and nothing ran, was meant to be used, and stays.
+    assert taken and "shelf" not in made.parts.functions and "card" in made.parts.functions
+    assert [r.name for r in made.trial.failing()] == ["what is written in it is used", "its loaves are named"]
+
+
+def test_what_is_written_as_words_is_found_apart_from_the_code():
+    from core.making.code_parts import literals_in
+
+    code = 'view(s, ui) { const a = "Runs"; // it\'s "x"\n const r = /ab"c/g; return `t ${s.x} u` + \'q\' + s.runs / 2; }'
+    assert [code[a:b] for a, b in literals_in(code)] == ['"Runs"', "`t ${s.x} u`", "'q'"]
+
+
 HIDDEN = '''({
   initial() { return { plants: [], adding: false, name: "", gone: 0 }; },
   update(s, e) {
@@ -1553,10 +1614,13 @@ def test_a_label_the_design_has_not_is_the_tests_own_and_one_it_has_is_looked_fo
     design = _design(name="Shelf", kind="app", state=SHELF_STATE, controls=[Control(input="Title", does="what it is called"), Control(input="Add", does="puts it in"), Control(input="Drop", does="takes it out")])
     tests = '''test("a", t => { t.type("Title", "Emma"); t.click("Add"); t.click("Drop Emma"); t.expect(t.s.books.length === 0); });
 test("b", t => { t.type("Heading", "Emma"); });
-test("c", t => { t.click("Drop"); });'''
+test("c", t => { t.click("Drop"); });
+test("d", t => { t.s = { books: [{ id: 1, title: "Emma", who: "Ana" }] }; t.click("Drop Emma"); t.click("Drop"); });'''
     trial = _tried(page_of(design, SHELF, tests=tests), tmp_path)
     got = {r.name: r for r in trial.rules}
-    assert got["a"].ok and got["b"].the_test and "the design has none of that name" in got["b"].why and not got["c"].the_test
+    assert got["a"].ok and got["b"].the_test and "the design has none of that name" in got["b"].why and not got["d"].the_test
+    # The shelf begins with nothing on it to drop, and its design's example has a book: that test is written to the example.
+    assert got["c"].the_test and "written to the example" in got["c"].why
     assert "the controls it was designed with are there" in {r.name for r in trial.passing()}
     design.controls.append(Control(input="Lend to", does="lends it"))
     trial = _tried(page_of(design, SHELF, tests=""), tmp_path)

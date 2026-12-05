@@ -106,6 +106,8 @@ WHOLE_AGAIN = 2
 LINES_AT_A_TIME = 16
 #: The check of any game that what the player does changes how it goes (frame.js).
 PLAY_MATTERS = "how it is played changes how it goes"
+#: The check of any program that every function in it is reached from what the window calls.
+LEFT_OVER = "what is written in it is used"
 #: How many rules are tested again at once, and how many of the ways a search finds are tried whole.
 A_FEW_RULES, BELIEVED = 6, 6
 #: How many of the changes a search found that break what held are tried whole and kept aside, and how many of those kept
@@ -229,6 +231,8 @@ class _Maker:
         self._searched: set[str] = set()
         #: The rules that have had a second test written of them.
         self._twice: set[str] = set()
+        #: What nothing reaches and was tried taken out, which left it worse.
+        self._kept_in: set[str] = set()
         self._guessed_at: set[str] = set()
         self._known: set[str] = set()
         self._said_of_it = ""
@@ -1184,6 +1188,8 @@ class _Maker:
                     self._known = set()
                     self.trial = await self.tried(what="Trying it, with the tests put right")
                     continue
+            if await self._left_over_taken_out():
+                continue
             if nothing_gained >= (GAINED_NOTHING if any(not r.ok for r in self.trial.generic) else 1):
                 if doubted or self.design.kind == "site" or not [r for r in self.trial.rules if not r.ok]:
                     # What mending a part at a time does not reach may be how the whole of it is made: written whole again, kept where
@@ -2006,6 +2012,27 @@ class _Maker:
             return None
         return parts
 
+    async def _left_over_taken_out(self) -> bool:
+        """What nothing it does reaches, taken out where that leaves every check that held holding and less wrong: no mend of her
+        model's is needed for it. One where a test that fails finds what it wants written, and nothing ran, was meant to be used,
+        and stays. LIVE 5 December 2026 nothing reached a watchlist's render; sixteen mends said they took it out, and none could,
+        since a mend writes what it changes and what it leaves out stays."""
+        meant = {name for r in self.trial.rules if not r.ok for name in r.untried}
+        names = [n for n in _left_over(self.trial) if n in self.parts.functions and n not in meant and n not in self._kept_in]
+        if not names:
+            return False
+        parts = self.parts.copy()
+        for name in names:
+            parts.functions.pop(name)
+        trial = await self.tried(parts, "Trying it without what nothing it does reaches")
+        held = {r.name for r in self.trial.passing()}
+        if any(r.name in held for r in trial.failing()) or self._wrong(trial) > self._wrong(self.trial) or any(n in names for n in _left_over(trial)):
+            self._kept_in |= set(names)
+            return False
+        self.parts, self.trial = parts, trial
+        self.work.says("Taken out, since nothing it does reaches " + ("them" if len(names) > 1 else "it") + ": " + ", ".join(names) + ".")
+        return True
+
     def _first_to_mend(self, failing: list[Result]) -> list[Result]:
         """What is mended first: what most stands on, and a few of them, for a mend is small where what it mends is; a check of
         any program by itself, before the rules, for it says where it is wrong and what to do. LIVE 29 November 2026 a picture
@@ -2362,6 +2389,12 @@ def shape_of(state: Any) -> dict[str, tuple[str, ...]]:
 
     of(state)
     return {name: tuple(sorted(kinds)) for name, kinds in found.items()}
+
+
+def _left_over(trial: Trial) -> list[str]:
+    """The functions the check of any program that each is reached finds nothing reaches, as it names them."""
+    found = next((r for r in trial.generic if r.name == LEFT_OVER and not r.ok), None)
+    return [name.strip() for name in found.why.split(":", 1)[0].split(",")] if found is not None else []
 
 
 def where_the_fault_is(trial: Trial) -> list[tuple[str, float]]:

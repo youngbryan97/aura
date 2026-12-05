@@ -9202,6 +9202,29 @@ needs her 27B free (her app down, or her app's own influence trials).
       watchlist's year); words of other work filed into a request before 4 December (the watchlist's, Fence Dash's); and
       faults of the programs themselves that her mends have not reached (a lighthouse game that counts a wreck as a win,
       the virtual computer's STORE, the run tracker's missing label).
+    - 5 December, 01:40. Why her mends did not reach what was left. Over the 20 works on her bench, 19.3 hours went to
+      building, a fifth of it to mending; of 256 mends her model wrote, about 60 were kept, and one diagnosis was written
+      16 times. What a mend was told, and what it could do, was short of the fault:
+      - A run tracker's tests looked for "Runs" beside each week's count. The label is written in a card its view defines
+        and never calls. Five mends took the fault for one in how a count of runs is said. A trial now reads the browser's
+        own count of what ran, and a failing test is told where the words it looked for are written and nothing ran.
+      - What a failing test reads, and stayed as it was, set only where nothing ran: a lighthouse game's lives are taken
+        in a branch no test reached, and a wreck counts as a win. On the failure companion this named a place that sets
+        the right part of the state to the wrong value, and helps nothing there.
+      - A plant tracker's tests filled in its form and pressed "Add Plant", which opens the form; "Save" puts the plant
+        in, as its design says. A failing test is now tried again pressing, in place of its last press, each other control
+        shown with it, and told which one holds (2 of its 7 failures). Tried for every press, the failure companion gave
+        one that held for another reason, so only the last press is tried. Which is wrong, the test or the name, is left
+        to whoever reads it.
+      - A dinner planner's tests of its shopping list's order found "zucchini" first in a dish above the list. A failure
+        of order now says which comes first under each heading both are shown under.
+      - Nothing reached a watchlist's render, and sixteen mends said they took it out. A mend writes the functions it
+        changes, and what it leaves out stays, so none could. What nothing reaches is now taken out by her own code where
+        every check that held still holds: six functions of the plant tracker and the watchlist's render; refused on the
+        vocabulary trainer, where two checks that held would fail. A function where a failing test finds what it wants
+        written stays, since it was meant to be used.
+      Tried on 15 of her programs, none of this changes which checks hold; it changes what her mend is told. Whether her
+      mends then land is seen only when she next goes on with them, since her model runs only in her.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her

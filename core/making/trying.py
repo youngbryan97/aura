@@ -6,6 +6,7 @@ A program that never comes back is stopped and said to be that.
 from __future__ import annotations
 
 import asyncio
+import bisect
 import json
 import logging
 import re
@@ -13,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from core.making.code_parts import BEFORE, each_test_in, halves, parts_in
+from core.making.code_parts import BEFORE, each_test_in, halves, literals_in, parts_in
 from core.making.design import Design, that_can_be_read_on, tokens_of
 from core.making.pieces import bundle, with_needs
 from core.runtime.matched_progress import CheckRun
@@ -50,6 +51,12 @@ class Result:
     got: int = 0
     #: For a test of a rule, which of the program's own functions it ran.
     ran: tuple[str, ...] = ()
+    #: What a test that failed looked for and found shown nowhere, and what of the state it reads that stayed as it was from
+    #: where the test began it to its end, as it writes them.
+    unseen: tuple[str, ...] = ()
+    reads: tuple[str, ...] = ()
+    #: The program's own functions where what it looked for is written, or what it reads is set, and nothing ran.
+    untried: tuple[str, ...] = ()
 
 
 #: What nothing runs without.
@@ -210,7 +217,8 @@ def _program(beside: str, facts: dict[str, Any], code: str, program: str = "") -
 
 def _result(row: dict[str, Any]) -> Result:
     return Result(str(row["name"]), bool(row["ok"]), str(row.get("why") or ""), bool(row.get("broke")), bool(row.get("theTest")), int(row.get("got") or 0),
-                  tuple(str(name) for name in row.get("ran") or ()))
+                  tuple(str(name) for name in row.get("ran") or ()), tuple(str(text) for text in row.get("unseen") or ()),
+                  tuple(str(path) for path in row.get("reads") or ()))
 
 
 async def _watched(context: Any, page: Any) -> Any:
@@ -225,15 +233,31 @@ async def _watched(context: Any, page: Any) -> Any:
         return None
 
 
-async def _gone_through(page: Any, watch: Any) -> dict[str, Any]:
-    """The program played or used, what of it ran in that, and then its tests."""
+async def _gone_through(page: Any, watch: Any, *, played: bool) -> dict[str, Any]:
+    """The program played or used, what of it ran in that, and then its tests; one that is not played, its checks and tests.
+    ``counts`` is what of it ran, by the browser's own count, once for each part of trying it: the counts start again each
+    time they are read."""
+    if not played:
+        got = dict(await get_page_gateway().read(page, _TRY, source="making.trying"))
+        return {**got, "counts": [await _ran(watch)]}
+    was = dict(await get_page_gateway().read(page, _PLAY, source="making.trying"))
+    if was.get("missing"):
+        return was
+    ran = await _ran(watch)
+    rules = dict(await get_page_gateway().read(page, _RULES, source="making.trying"))
+    return {**was, **rules, "ran": ran, "counts": [ran, await _ran(watch)]}
+
+
+async def _ran(watch: Any) -> list[dict[str, Any]]:
+    """What of the page's programs ran since the watch was last read, by the browser's own count; nothing where it is not
+    watched."""
     if watch is None:
-        return dict(await get_page_gateway().read(page, _TRY, source="making.trying"))
-    played = dict(await get_page_gateway().read(page, _PLAY, source="making.trying"))
-    if played.get("missing"):
-        return played
-    ran = (await watch.send("Profiler.takePreciseCoverage")).get("result") or []
-    return {**played, **dict(await get_page_gateway().read(page, _RULES, source="making.trying")), "ran": ran}
+        return []
+    try:
+        return (await watch.send("Profiler.takePreciseCoverage")).get("result") or []
+    except Exception as exc:  # noqa: BLE001 - a watch that cannot be read says nothing of what ran
+        logger.info("What of a program ran could not be read: %s", exc)
+        return []
 
 
 #: What something that bears on what happens does: it sets something, or makes a sound, or ends.
@@ -270,6 +294,86 @@ def _never_ran(ran: list[dict[str, Any]], html: str, *, most: int = 8) -> list[s
     return [text for _first, text in sorted(dict.fromkeys(rows), key=lambda row: row[0])][:most]
 
 
+def _the_program_in(html: str) -> str | None:
+    """The script of the page that is the program, as it stands in it."""
+    found = re.search(r"<script>(const PROGRAM = [\s\S]*?)</script>", html)
+    return found.group(1) if found else None
+
+
+def _its_functions(counts: list[list[dict[str, Any]]], program: str) -> list[list[dict[str, Any]]] | None:
+    """Of each count of what ran, the program's script's functions, each with the blocks of it counted; None where the
+    first count, taken as it opened, does not have the script. A later count leaves out what did not run in it, the top of
+    the script among it, and so the script is known in it by the browser's name for it. The browser counts in UTF-16 units."""
+    length = len(program.encode("utf-16-le")) // 2
+    first = next((s for s in counts[0] if s.get("functions") and s["functions"][0]["ranges"][0]["endOffset"] == length), None) if counts else None
+    if first is None:
+        return None
+    return [next((s["functions"] for s in count if s.get("scriptId") == first.get("scriptId")), []) for count in counts]
+
+
+def _count_at(functions: list[dict[str, Any]], at: int) -> int:
+    """How many times the innermost block counted around this place ran."""
+    inside = [r for f in functions for r in f["ranges"] if r["startOffset"] <= at < r["endOffset"]]
+    return min(inside, key=lambda r: r["endOffset"] - r["startOffset"])["count"] if inside else 0
+
+
+def _named_around(functions: list[dict[str, Any]], at: int) -> list[str]:
+    """The names of the functions this place is written in, the innermost first, the program itself left out."""
+    around = [f for f in functions if f.get("functionName") and f["functionName"] != "PROGRAM"
+              and f["ranges"][0]["startOffset"] <= at < f["ranges"][0]["endOffset"]]
+    return [f["functionName"] for f in sorted(around, key=lambda f: f["ranges"][0]["endOffset"] - f["ranges"][0]["startOffset"])]
+
+
+def _where_nothing_ran(rules: list[Result], counts: list[list[dict[str, Any]]], html: str) -> list[Result]:
+    """Each test of a rule that failed, told where in the program what it looked for is written, or what of the state it
+    reads is set, and nothing ran while it was tried: in a function nothing calls, or in a branch nothing takes. The
+    browser counts what ran, block by block, in every check and test.
+
+    LIVE 5 December 2026 a run tracker's tests looked for the label "Runs" in its weekly cards, and it showed none. The label was
+    written, in a card nothing called, and five mends over ten days took the fault for one in how a count of runs was said."""
+    program = _the_program_in(html)
+    failing = [r for r in rules if not r.ok and not r.the_test and (r.unseen or r.reads)]
+    if program is None or not failing or not counts:
+        return rules
+    takes = _its_functions(counts, program)
+    if takes is None:
+        return rules
+    units = [0]
+    for c in program:
+        units.append(units[-1] + (2 if ord(c) > 0xFFFF else 1))
+    ran = lambda at: sum(_count_at(take, units[at]) for take in takes) > 0  # noqa: E731
+    literals = [(a, program[a:b].lower()) for a, b in literals_in(program)]
+    # The blocks of it that never ran, each with nothing around it that never ran either.
+    never: list[tuple[int, int]] = []
+    for a, b in sorted((bisect.bisect_left(units, r["startOffset"]), bisect.bisect_left(units, r["endOffset"]))
+                       for f in takes[0] for r in f["ranges"]):
+        if not any(x <= a and b <= y for x, y in never) and not ran(a):
+            never.append((a, b))
+
+    def place(at: int, result: Result) -> str:
+        names = _named_around(takes[0], units[at])
+        result.untried = tuple(dict.fromkeys([*result.untried, *names[-1:]]))
+        line = program[program.rfind("\n", 0, at) + 1: (program.find("\n", at) + 1 or len(program) + 1) - 1].strip()
+        return ((f"in {names[0]}" + (f", in {names[-1]}" if len(names) > 1 else "")) if names else "in it") + f", where nothing ran while it was tried: {line[:160]}"
+
+    for result in failing:
+        told = []
+        for text in dict.fromkeys(result.unseen):
+            at = next((a for a, said in literals if text.strip() and text.lower() in said and not ran(a)), None)
+            if at is not None:
+                told.append(f"“{text}” is written {place(at, result)}")
+        # What of the state it reads and stayed as it was through the test, by the name the state has it under: where that is
+        # set, in a state given back whole or in place, and nothing ran.
+        for key in dict.fromkeys(re.match(r"[A-Za-z_$][\w$]*", path).group(0) for path in result.reads if re.match(r"[A-Za-z_$]", path)):
+            sets = re.compile(rf"(?<![\w$.]){re.escape(key)}\s*:(?!:)|\.{re.escape(key)}\s*(?:[-+*/%|&]?=(?![=>])|\+\+|--|\.\s*(?:push|splice|pop|shift|unshift)\()")
+            at = next((m.start() for a, b in never if (m := sets.search(program, a, b))), None)
+            if at is not None:
+                told.append(f"what it reads, s.{key}, is set {place(at, result)}")
+        if told:
+            result.why += "; " + "; ".join(dict.fromkeys(told[:3]))
+    return rules
+
+
 async def try_page(html: str, where: Path, browser: Any) -> Trial:
     """What trying the program in a page shows."""
     from core.rebuilding.her_build_writes import governed
@@ -294,7 +398,7 @@ async def try_page(html: str, where: Path, browser: Any) -> Trial:
         if not there:
             return Trial(generic=[Result("it can be read", False, "; ".join(problems)[:400])])
         try:
-            got = await asyncio.wait_for(_gone_through(page, watch), timeout=TRIAL_S)
+            got = await asyncio.wait_for(_gone_through(page, watch, played="window.__played" in html and watch is not None), timeout=TRIAL_S)
         except TimeoutError:
             return Trial(generic=[Result("it comes to an end", False, f"trying it took longer than {TRIAL_S:.0f} seconds: something in it goes round without end, or a list in its state grows without end")])
         except Exception as exc:  # noqa: BLE001 - what a page raises while it is tried is what trying it shows
@@ -304,7 +408,8 @@ async def try_page(html: str, where: Path, browser: Any) -> Trial:
     generic = [_result(r) for r in got.get("generic") or []]
     if got.get("missing"):
         generic.insert(0, Result("it has its functions", False, f"these are missing: {', '.join(got['missing'])}"))
-    return Trial(generic=generic, rules=[_result(r) for r in got.get("rules") or []],
+    rules = _where_nothing_ran([_result(r) for r in got.get("rules") or []], got.get("counts") or [], html)
+    return Trial(generic=generic, rules=rules,
                  hollow=[str(r["name"]) for r in got.get("hollow") or [] if r["ok"] and not str(r["name"]).endswith(ANOTHER_WAY)],
                  never_ran=_never_ran(got.get("ran") or [], html))
 
