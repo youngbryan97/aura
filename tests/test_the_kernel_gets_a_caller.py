@@ -161,7 +161,7 @@ def test_learned_leaf_changes_matched_depth_search_with_lesion_and_rescue(monkey
 def test_live_sequence_boundary_records_complete_examples_once(monkeypatch):
     from core.cognition import sequence_induction as sequence
 
-    monkeypatch.setattr(sequence, "_the_sequence_answer", lambda _: "")
+    monkeypatch.setattr(sequence, "_the_sequence_answer", lambda _: None)
     asked = "[1,2,3] becomes [2,3]. [4,5,6,7] becomes [5,6,7]. What does [6,7,8,9] become?"
     assert sequence.answer_sequence_question(asked) == ""
     residual = next(iter(the_kernel()._residuals.values()))

@@ -57,7 +57,7 @@ def test_retained_operator_is_visible_to_development_and_answering():
     assert measured.agreed_on((100, 102)) == (107, 102)
     assert development._how_it_stands([("new-inputs", pairs)]) == {"new-inputs": (1, True)}
     question = SequenceQuestion(tuple(Transition(before=x, after=y) for x, y in pairs), (100, 102))
-    assert _work_the_meaning_out(question).startswith("[107, 102]")
+    assert _work_the_meaning_out(question).text.startswith("[107, 102]")
     invention.the_kernel().withdraw("offset-first")
     assert not measure_sequence_reach(pairs).solved
 

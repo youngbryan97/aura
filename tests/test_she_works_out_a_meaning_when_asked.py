@@ -117,6 +117,39 @@ def test_a_family_her_own_rules_explain_is_not_given_a_new_meaning():
     assert KINDS == {}, "a meaning was invented where an ordinary rule sufficed"
 
 
+def test_save_refusal_does_not_turn_into_a_continuity_claim(monkeypatch):
+    from core.cognition import what_she_gave_meaning
+
+    monkeypatch.setattr(what_she_gave_meaning, "keep", lambda: False)
+    said = answer_sequence_question(PAIRWISE)
+    assert said.startswith("[9, 9, 2, 2]")
+    assert "I can use the rule in this session." in said
+    assert "future sessions" not in said
+    assert KINDS
+
+
+@pytest.mark.parametrize("status, text, solved, pending", [
+    ("NEEDS_EXAMPLE", "One more observation can separate these rules.", False, True),
+    ("NO_RULE", "There is no supported rule in this language.", False, False),
+    ("RESOLVED", "['I cannot answer this one yet']", True, False),
+])
+def test_learning_and_experiment_pressure_follow_computation(monkeypatch, status, text, solved, pending):
+    from core.cognition import sequence_induction as sequence
+
+    outcome = sequence._SequenceAnswer(text, getattr(sequence._SequenceStatus, status))
+    monkeypatch.setattr(sequence, "_the_sequence_answer", lambda _: outcome)
+    monkeypatch.setattr(sequence, "WHAT_WOULD_SETTLE_IT", {})
+    observed = []
+    improved = []
+    monkeypatch.setattr("core.cognition.an_operator_she_invents.note_how_it_went",
+                        lambda *args, **kwargs: observed.append(kwargs["solved"]))
+    monkeypatch.setattr(sequence, "_she_may_improve_a_working_answer", lambda *args: improved.append(True))
+    assert answer_sequence_question(PAIRWISE) == text
+    assert observed == [solved]
+    assert bool(improved) is solved
+    assert bool(sequence.WHAT_WOULD_SETTLE_IT) is pending
+
+
 def test_what_she_worked_out_is_kept():
     answer_sequence_question(PAIRWISE)
     from core.cognition.what_she_gave_meaning import _KEPT_AT

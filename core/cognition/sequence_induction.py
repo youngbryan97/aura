@@ -34,6 +34,7 @@ import logging
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -93,6 +94,19 @@ class SequenceQuestion:
     asked: tuple[Any, ...]
 
 
+
+class _SequenceStatus(StrEnum):
+    RESOLVED = "resolved"
+    NEEDS_EXAMPLE = "needs_example"
+    NO_RULE = "no_rule"
+
+
+@dataclass(frozen=True, slots=True)
+class _SequenceAnswer:
+    text: str
+    status: _SequenceStatus
+
+
 def _cells(inside: str) -> tuple[Any, ...] | None:
     """The cells of one bracketed run, read as values rather than as text."""
 
@@ -113,7 +127,7 @@ def _cells(inside: str) -> tuple[Any, ...] | None:
         return None
 
 
-def _a_meaning_worked_out(question: SequenceQuestion) -> str | None:
+def _a_meaning_worked_out(question: SequenceQuestion) -> _SequenceAnswer | None:
     """An answer from a meaning she induced. Kept as its own step for the trace."""
     return _work_the_meaning_out(question)
 
@@ -265,7 +279,7 @@ def _she_may_improve_a_working_answer(
     return said
 
 
-def _work_the_meaning_out(question: SequenceQuestion) -> str | None:
+def _work_the_meaning_out(question: SequenceQuestion) -> _SequenceAnswer | None:
     """An answer from a meaning she induced, when the language has none.
 
     The examples are before-and-after pairs, which is exactly what a meaning is
@@ -295,14 +309,16 @@ def _work_the_meaning_out(question: SequenceQuestion) -> str | None:
     # it, and that is worth more than another answer.
     for unsure in list(UNSETTLED):
         if settle_with(unsure, pairs) == "settled":
+            _keep_what_she_worked_out()
             known = KINDS[unsure]
             answer = known.read(tuple(question.asked))
             if answer is not None:
-                return (
+                return _SequenceAnswer(
                     f"{list(answer)}\n\n"
                     f"That settles something I was unsure about. Several readings "
                     f"fitted what you had shown me before; these rule out all but "
-                    f"one, and it is {known.name}."
+                    f"one, and it is {known.name}.",
+                    _SequenceStatus.RESOLVED,
                 )
 
     # Then something already settled, which is what makes the second question
@@ -313,15 +329,17 @@ def _work_the_meaning_out(question: SequenceQuestion) -> str | None:
     if retained.solved:
         answer = retained.agreed_on(question.asked)
         if answer is not None:
-            return (
+            return _SequenceAnswer(
                 f"{list(answer)}\n\n"
                 "The executable meanings I retained agree with every example "
-                "you gave and produce this result for your new case."
+                "you gave and produce this result for your new case.",
+                _SequenceStatus.RESOLVED,
             )
-        return (
+        return _SequenceAnswer(
             "I cannot answer this one yet: your examples fit retained meanings "
             "that do not agree on this case. "
-            "One more example distinguishing them would settle the answer."
+            "One more example distinguishing them would settle the answer.",
+            _SequenceStatus.NEEDS_EXAMPLE,
         )
 
     # Then a case she has an unsettled reading of already, where the readings
@@ -333,10 +351,11 @@ def _work_the_meaning_out(question: SequenceQuestion) -> str | None:
             continue
         agreed = what_they_agree_on(unsure, tuple(question.asked))
         if agreed is not None:
-            return (
+            return _SequenceAnswer(
                 f"{list(agreed)}\n\n"
                 f"I am still unsure which of {len(meanings)} readings this is, "
-                "but they all say the same thing about this one."
+                "but they all say the same thing about this one.",
+                _SequenceStatus.RESOLVED,
             )
 
     meaning = induce_from(pairs)
@@ -363,23 +382,26 @@ def _work_the_meaning_out(question: SequenceQuestion) -> str | None:
             return None
         answer = meaning.read(tuple(question.asked))
         if answer is None:
-            return (
+            _keep_what_she_worked_out()
+            return _SequenceAnswer(
                 "I had to invent a way of saying this, and it still does not "
                 f"reach your case.\n\nNothing I could say described what your "
                 f"examples do, so I worked out {widened} and added it "
                 "to the language I make rules out of. It was read off what you "
                 "showed me, and your case has parts it has never seen. Show me "
-                "one more example covering them and it will."
+                "one more example covering them and it will.",
+                _SequenceStatus.NEEDS_EXAMPLE,
             )
         admit(meaning.name, meaning)
         _keep_what_she_worked_out()
-        return (
+        return _SequenceAnswer(
             f"{list(answer)}\n\n"
             "What your examples do sat outside the language I make rules out "
             "of, so no rule I could form would have described it. I worked "
             f"out {widened} and added it to that language. The rule is now "
             f"sayable: {meaning.name}. Everything I work out from here can "
-            "use it."
+            "use it.",
+            _SequenceStatus.RESOLVED,
         )
     fits = everything_that_fits(pairs)
 
@@ -394,38 +416,34 @@ def _work_the_meaning_out(question: SequenceQuestion) -> str | None:
             lambda reading, state: reading.read(state),
         )
         if agreed is not None:
-            return (
+            return _SequenceAnswer(
                 f"{list(agreed)}\n\n"
                 f"{len(fits)} readings account for every example you showed me, "
                 "and they all say the same thing about this one — so I can answer "
                 "it without knowing which is right. I have not decided between "
-                f"them.{settle}"
+                f"them.{settle}",
+                _SequenceStatus.RESOLVED,
             )
-        return (
+        return _SequenceAnswer(
             f"I cannot answer this one yet, and it is worth saying why.\n\n"
             f"{len(fits)} readings account for every example you showed me and "
             "they disagree about this case, so any answer I gave would be a "
-            f"guess dressed as a rule.{settle}"
+            f"guess dressed as a rule.{settle}",
+            _SequenceStatus.NEEDS_EXAMPLE,
         )
 
     answer = meaning.read(tuple(question.asked))
     if answer is None:
         return None
     admit(meaning.name, meaning)
-    try:
-        from core.cognition.what_she_gave_meaning import keep
-
-        keep()
-    except (ImportError, OSError, RuntimeError, ValueError) as exc:
-        # It answers THIS question. The next boot does not have it.
-        logger.debug("a meaning she induced was not kept (%s: %s)", type(exc).__name__, exc)
-    return (
+    retained = _keep_what_she_worked_out()
+    return _SequenceAnswer(
         f"{list(answer)}\n\n"
         "No rule I had could say this, so I worked out what the examples are "
         f"doing and gave it a meaning: {meaning.name}. It accounts for every "
         "example you showed me, including the ones I did not use to work it "
-        "out, and I have kept it — ask me another of these and I will already "
-        "know it."
+        "out. " + ("I saved the rule for future sessions." if retained else "I can use the rule in this session."),
+        _SequenceStatus.RESOLVED,
     )
 
 
@@ -477,14 +495,15 @@ def meaning_lengths(pairs: Sequence[tuple[Sequence[Any], Sequence[Any]]]) -> set
     return {len(tuple(before)) for before, _after in pairs}
 
 
-def _keep_what_she_worked_out() -> None:
+def _keep_what_she_worked_out() -> bool:
     """Write down meanings and words alike, or carry on without."""
     try:
         from core.cognition.what_she_gave_meaning import keep
 
-        keep()
+        return keep()
     except (ImportError, OSError, RuntimeError, ValueError) as exc:
         logger.debug("what she worked out was not written down (%s: %s)", type(exc).__name__, exc)
+        return False
 
 
 #: Families where several readings survive and disagree, and the case that
@@ -1194,7 +1213,8 @@ def answer_sequence_question(text: Any) -> str:
     if question is None:
         return ""
     start_counting_again()
-    said = _the_sequence_answer(text)
+    result = _the_sequence_answer(text)
+    solved = result is not None and result.status is _SequenceStatus.RESOLVED
     walked = max(0, how_many_were_walked())
     pairs = [(one.before, one.after) for one in question.shown]
     family = _what_family_this_is(pairs)
@@ -1207,12 +1227,10 @@ def answer_sequence_question(text: Any) -> str:
 
     note_how_it_went(
         family,
-        solved=bool(said) and "I cannot answer this one yet" not in said,
+        solved=solved,
         probes=tuple(question.asked),
         cases=tuple((tuple(before), tuple(after)) for before, after in pairs),
     )
-    if not said:
-        return said
     # What is still open, kept where the asking action can find it.
     #
     # Several readings fitting everything shown and disagreeing about the case
@@ -1220,15 +1238,16 @@ def answer_sequence_question(text: Any) -> str:
     # the evidence does not contain the answer. Deciding to ask is a different
     # decision from searching longer, and it cannot be made about something
     # nobody wrote down.
-    if "I cannot answer this one yet" in said:
+    if result is not None and result.status is _SequenceStatus.NEEDS_EXAMPLE:
         WHAT_WOULD_SETTLE_IT[family] = tuple(question.asked)
     else:
         WHAT_WOULD_SETTLE_IT.pop(family, None)
-    _she_may_improve_a_working_answer(pairs, family, walked)
-    return said
+    if solved:
+        _she_may_improve_a_working_answer(pairs, family, walked)
+    return result.text if result is not None else ""
 
 
-def _the_sequence_answer(text: Any) -> str:
+def _the_sequence_answer(text: Any) -> _SequenceAnswer | None:
     """The answer and the rule behind it, or "" when there is nothing to say.
 
     The shape is kept afterwards, so a later question of the same kind is
@@ -1237,7 +1256,7 @@ def _the_sequence_answer(text: Any) -> str:
 
     question = read_sequence_question(text)
     if question is None:
-        return ""
+        return None
     language = _language()
     found = language.explain(list(question.shown))
 
@@ -1269,9 +1288,10 @@ def _the_sequence_answer(text: Any) -> str:
     if known is not None and (found is None or thin):
         answer = known.apply(tuple(question.asked))
         if answer is not None:
-            return (
+            return _SequenceAnswer(
                 f"{list(answer)}\n\n"
-                f"The rule, from a shape worked out earlier: {known.describe()}."
+                f"The rule, from a shape worked out earlier: {known.describe()}.",
+                _SequenceStatus.RESOLVED,
             )
 
     if found is None:
@@ -1309,10 +1329,11 @@ def _the_sequence_answer(text: Any) -> str:
                         if target is not None:
                             language.path = target
                             language.save()
-                        return (
+                        return _SequenceAnswer(
                             f"{list(answer)}\n\n"
                             f"The rule, worked out from the examples: "
-                            f"{composed.describe()}."
+                            f"{composed.describe()}.",
+                            _SequenceStatus.RESOLVED,
                         )
             if ordering is not None:
                 answer = ordering.apply(tuple(question.asked))
@@ -1322,16 +1343,17 @@ def _the_sequence_answer(text: Any) -> str:
                     if target is not None:
                         language.path = target
                         language.save()
-                    return (
+                    return _SequenceAnswer(
                         f"{list(answer)}\n\n"
                         f"The rule, worked out from the examples: "
-                        f"{ordering.describe()}."
+                        f"{ordering.describe()}.",
+                        _SequenceStatus.RESOLVED,
                     )
                 # The rule was worked out and this case is outside what it
                 # covers. Saying no rule exists would be the wrong reason, and
                 # a wrong reason is worse than no reason: it sends the person
                 # looking for better examples of the wrong thing.
-                return (
+                return _SequenceAnswer(
                     "I worked the rule out — "
                     f"{ordering.describe()} — and I still cannot answer this "
                     "one.\n\n"
@@ -1339,7 +1361,8 @@ def _the_sequence_answer(text: Any) -> str:
                     f"{list(question.asked)} holds cells that were not among "
                     "them, so I have nothing that says where they go. Ask me "
                     "about cells from your examples and I can, or show me one "
-                    "more example using these."
+                    "more example using these.",
+                    _SequenceStatus.NEEDS_EXAMPLE,
                 )
             # Before saying she cannot: work out a MEANING from the examples.
             #
@@ -1360,7 +1383,7 @@ def _the_sequence_answer(text: Any) -> str:
             if said is not None:
                 return said
 
-            return (
+            return _SequenceAnswer(
                 "I cannot work this one out, and I can say why rather than "
                 "just that.\n\n"
                 f"{verdict.reason.capitalize()}.\n\n"
@@ -1369,7 +1392,8 @@ def _the_sequence_answer(text: Any) -> str:
                 "Composing those only ever makes another one of them, so no "
                 "amount of looking would find it — the rule you have in mind "
                 "reads the values themselves, and that is a kind of rule I "
-                "have no way to write."
+                "have no way to write.",
+                _SequenceStatus.NO_RULE,
             )
         # Nothing found, and nothing proved either way.
         #
@@ -1384,13 +1408,13 @@ def _the_sequence_answer(text: Any) -> str:
         said = _a_meaning_worked_out(question)
         if said is not None:
             return said
-        return ""
+        return None
     try:
         result = tuple(found.apply(tuple(question.asked)))
     except Exception:  # noqa: BLE001 - foreign code: a relation that throws has not answered
-        return ""
+        return None
     if len(result) > len(question.asked):
-        return ""
+        return None
 
     # What the evidence did not settle is not learned.
     #
@@ -1429,12 +1453,13 @@ def _the_sequence_answer(text: Any) -> str:
     if unsettled and rival_says is not None and tuple(rival_says) != tuple(result):
         # They disagree about THIS case. Any answer would be a guess dressed as
         # a rule.
-        return (
+        return _SequenceAnswer(
             "I cannot answer this one yet, and it is worth saying why.\n\n"
             f"{found.form.capitalize()} and {rival_form}{also} account for every "
             "example you showed me, and they disagree about this case: one says "
             f"{list(result)} and the other {list(rival_says)}."
-            f"{_which_example_parts_the_forms(probe, found, question, language)}"
+            f"{_which_example_parts_the_forms(probe, found, question, language)}",
+            _SequenceStatus.NEEDS_EXAMPLE,
         )
 
     said = (
@@ -1454,7 +1479,7 @@ def _the_sequence_answer(text: Any) -> str:
             f"without deciding between them, and I have not."
             f"{_which_example_parts_the_forms(probe, found, question, language)}"
         )
-    return said
+    return _SequenceAnswer(said, _SequenceStatus.RESOLVED)
 
 
 def _which_example_parts_the_forms(
