@@ -46,7 +46,8 @@ from core.understanding.workbench import PutDown, get_workbench, this_work, work
 
 logger = logging.getLogger("Aura.Understanding")
 
-__all__ = ["BY_THE_TURN", "CameTo", "Carrier", "begin", "carriers", "carry_out", "is_under_way", "put_down"]
+__all__ = ["BY_THE_TURN", "CameTo", "Carrier", "begin", "carriers", "carry_out", "is_under_way", "put_down",
+           "told_what_it_came_to"]
 
 #: The kinds a turn does for itself where its own words say what is wanted. One whose words do not, as "do it" does not,
 #: is carried out as work, from what it goes on from. Until 30 November 2026 nothing carried these out. The turn had one
@@ -275,7 +276,7 @@ async def take_up_what_was_left(*, tell: Tell, told: Callable[[Request], Awaitab
         await nobody_waiting()
         if request.stands != CUT_SHORT:
             continue  # somebody has spoken of it since
-        if begin(request, tell=tell, told=told, asks=asks, ledger=ledger):
+        if begin(request, tell=tell, told=told, asks=asks, ledger=ledger, by_them=False):
             taken.append(request)
             get_workbench().begin(request.id, _title(request), request.effect).says("I was closed in the middle of this, so I'm going on with it.")
     return taken
@@ -309,10 +310,23 @@ def put_down(request: Request) -> bool:
     return True
 
 
+def told_what_it_came_to(request: Request) -> bool:
+    """Whether whoever asked for it has been told what it came to at least once: a try of it ended other than by being cut
+    short or set aside, and what it came to was said in the conversation."""
+    return any(one.came_to not in {"cut short", "set aside"} and one.how not in {LEFT_OFF, PUT_DOWN} for one in request.tries)
+
+
 def begin(request: Request, *, tell: Tell, told: Callable[[Request], Awaitable[None]],
           carrier: Carrier | None = None, ledger: RequestsOfHer | None = None,
-          asks: Callable[[Request, Any], Awaitable[None]] | None = None) -> bool:
-    """Start carrying a request out on her own time; False where nothing does this kind of thing or it is under way."""
+          asks: Callable[[Request, Any], Awaitable[None]] | None = None, by_them: bool = True) -> bool:
+    """Start carrying a request out on her own time; False where nothing does this kind of thing or it is under way.
+
+    ``by_them`` is whether whoever asked for it began it now, by asking or by telling it to go on. Begun by them, it is
+    work somebody waits for, and what she does of her own waits for it. Taken up by her, it is that only while they wait
+    for the first of what it comes to. LIVE 4 December 2026 she went on, by her own choice, with a game asked for weeks
+    before and told 16 of 17 parts were so, and her preparing for the game Bryan had asked her to play that evening
+    waited for it. Bryan: "Absolutely should not take precedence over this. Especially since this was asked for."
+    """
     from core.utils.task_tracker import get_task_tracker
 
     carrier = carrier or carriers().get(request.effect)
@@ -321,10 +335,11 @@ def begin(request: Request, *, tell: Tell, told: Callable[[Request], Awaitable[N
 
     bench = get_workbench().begin(request.id, _title(request), request.effect)
     bench.when_asked = lambda words, goes_with: _asked_of_them(request, words, goes_with, asks)
+    somebody_waits = request.conversation != HERSELF and (by_them or not told_what_it_came_to(request))
 
     async def work() -> None:
         # What she does of her own holds nothing else back as somebody's work does. Until 30 November 2026 it did.
-        if request.conversation != HERSELF:
+        if somebody_waits:
             work_somebody_asked_for.begun(request.id)
         keeper = get_task_tracker().create_task(_keeps_the_bench(), name=f"request.bench.{request.id}")
         try:

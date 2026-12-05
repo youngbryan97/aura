@@ -211,6 +211,59 @@ def test_only_what_somebody_asked_for_counts_as_that(works, conversation, counts
     assert works.counted == [counts] and not work_somebody_asked_for.under_way()
 
 
+#: A try that came to something, and so was told in the conversation; one cut short when she was closed, which was not.
+_TOLD = Try(at=1.0, how="built", came_to="16 of 17 parts are so")
+_CUT = Try(at=2.0, how=LEFT_OFF, came_to="cut short")
+
+
+@pytest.mark.parametrize(("tries", "counts"), [([], True), ([_CUT], True), ([_TOLD], False), ([_TOLD, _CUT], False)])
+def test_what_she_takes_up_herself_waits_on_nothing_once_they_were_told_what_it_came_to(works, tries, counts):
+    """She chose to go on with something asked weeks before, and her preparing for what was asked that evening waited for it
+    (LIVE 4 December 2026). Until they hear the first of what it comes to, they wait for it, and the rest of hers waits too."""
+    works.ends = 1
+    request = _asked(works, "c", tries=list(tries))
+
+    async def run():
+        await route._carry_on(request)
+        await asyncio.gather(*carrying_out._UNDER_WAY.values())
+
+    asyncio.run(run())
+    assert works.counted == [counts] and request.stands == MET and not work_somebody_asked_for.under_way()
+
+
+@pytest.mark.parametrize(("tries", "counts"), [([_CUT], True), ([_TOLD, _CUT], False)])
+def test_what_is_taken_up_when_she_is_opened_waits_on_nothing_once_they_were_told_what_it_came_to(works, tries, counts):
+    works.ends = 1
+    request = _asked(works, "c", stands=CUT_SHORT, tries=list(tries))
+
+    async def told(_request):
+        return None
+
+    async def run():
+        taken = await carrying_out.take_up_what_was_left(tell=lambda _line: None, told=told, ledger=works.ledger, waits_s=0.01)
+        await asyncio.gather(*carrying_out._UNDER_WAY.values())
+        return taken
+
+    assert asyncio.run(run()) == [request] and works.counted == [counts] and request.stands == MET
+
+
+@pytest.mark.parametrize("tries", [[], [_TOLD], [_TOLD, _CUT]])
+def test_what_they_begin_is_waited_for_however_often_they_were_told_of_it(works, tries):
+    """Asked again, or told to go on with it, it is theirs and waited for now."""
+    works.ends = 1
+    request = _asked(works, "c", tries=list(tries))
+
+    async def told(_request):
+        return None
+
+    async def run():
+        carrying_out.begin(request, tell=lambda _line: None, told=told)
+        await carrying_out._UNDER_WAY[request.id]
+
+    asyncio.run(run())
+    assert works.counted == [True]
+
+
 def test_what_was_her_own_is_not_taken_up_for_her_when_she_is_opened(works):
     hers = _asked(works, stands=CUT_SHORT, tries=[Try(at=1.0, how=LEFT_OFF)])
     theirs = _asked(works, "c", stands=CUT_SHORT, tries=[Try(at=1.0, how=LEFT_OFF)])

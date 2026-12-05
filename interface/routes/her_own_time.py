@@ -52,12 +52,13 @@ async def _while_under_way(request: Any, for_s: float, *, yield_when: Callable[[
 
 async def _carry_on(request: Any) -> None:
     """Go on with a request, until it has come to what it comes to. It is somebody's, so what is left of it when her time
-    for it is over goes on."""
+    for it is over goes on. She took it up herself, so once they have been told what it came to it holds nothing else of
+    hers back."""
     from core.skills.screen_pursuit import _tell
     from core.understanding import carrying_out
     from interface.routes.chat_carrying_out import ask_them, tell_what_it_came_to
 
-    if carrying_out.begin(request, tell=_tell, told=tell_what_it_came_to, asks=ask_them):
+    if carrying_out.begin(request, tell=_tell, told=tell_what_it_came_to, asks=ask_them, by_them=False):
         await _while_under_way(request, CARRIED_S)
 
 
