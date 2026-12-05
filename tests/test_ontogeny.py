@@ -401,23 +401,24 @@ class TestOntogeneticState:
         from datetime import UTC, datetime
 
         from core.brain.present_moment import present_moment_block
-        from core.ontogeny import lifetime
+        from core.ontogeny import lifetime, service
 
         schema = lifetime.SETTLED_AFFECT_SCHEMA
         path = sandbox / "settled-affect.npz"
         args = {"input_width": lifetime.LIFETIME_SCHEMA.width, "units": 16, "path": path}
         state = OntogeneticState(**args)
         monkeypatch.setattr(lifetime, "state", lambda: state)
-        monkeypatch.setattr(lifetime, "_last_affect", None)
         state.observe(lifetime.LIFETIME_SCHEMA.vector({"affect_valence": 0.99}))
         lifetime.measure_settled_affect({"valence": -0.2, "arousal": 0.5})
-        lifetime.measure_settled_affect({"valence": 0.4})
+        historical = lifetime.measure_settled_affect({"valence": 0.4})
         assert state.steps == 1
         assert state.save()
 
         restored = OntogeneticState(**args)
         assert restored.load()
         monkeypatch.setattr(lifetime, "state", lambda: restored)
+        monkeypatch.setattr(service, "peek_lifetime_state", lambda: restored)
+        assert historical is not None and lifetime.settled_affect_observation() == historical
         after = lifetime.measure_settled_affect({"valence": 0.8, "arousal": 0.7, "curiosity": 0.3})
         assert after is not None and after.schema_id == schema.schema_id
         assert restored.steps == 1
@@ -885,6 +886,61 @@ class TestOrganEndToEnd:
             requires_tool=False, requires_memory_commit=False, identity_check=True,
             self_model_available=True, source="autonomous", action_type="spawn_task",
         )
+
+    @pytest.mark.parametrize("has_checkpoint", [False, True])
+    def test_reservoir_width_does_not_depend_on_the_first_observer(self, sandbox: Path, has_checkpoint):
+        from core.ontogeny.lifetime import LIFETIME_SCHEMA
+
+        if has_checkpoint:
+            owner = OntogeneticState(input_width=LIFETIME_SCHEMA.width, path=sandbox / "state.npz")
+            owner.observe(LIFETIME_SCHEMA.vector({"affect_valence": 0.3}))
+            assert owner.save()
+
+        core = self._core(sandbox)
+        try:
+            reservoir = core._state_for(EXECUTIVE_ADMISSION if has_checkpoint else LIFETIME_SCHEMA)
+            assert reservoir.input_width == (LIFETIME_SCHEMA.width if has_checkpoint else EXECUTIVE_ADMISSION.width)
+            assert reservoir.steps == int(has_checkpoint)
+        finally:
+            core.stop()
+
+    def test_a_persistence_delegate_keeps_admission_without_owning_development(
+        self, sandbox: Path, monkeypatch,
+    ):
+        from core.ontogeny import service
+        from core.runtime.state_ownership import delegated_state_persistence
+        from core.world_model import learned_world_model
+
+        core_cls = service.OntogenyCore
+        monkeypatch.setattr(service, "_core", None)
+        monkeypatch.setattr(service, "OntogenyCore", lambda **kwargs: core_cls(
+            spine=ExperienceSpine(sandbox / "delegate.db", autoflush=False),
+            authority=AuthorityLedger(sandbox / "delegate-authority.json"),
+            **kwargs,
+        ))
+
+        def no_second_model():
+            pytest.fail("the persistence delegate started a second world model")
+
+        monkeypatch.setattr(learned_world_model, "get_learned_world_model", no_second_model)
+        with delegated_state_persistence():
+            core = service.get_ontogeny()
+
+        try:
+            verdict = core.consider(
+                EXECUTIVE_ADMISSION.control_point, {"priority": 0.8},
+                incumbent_choice="approved", seed="state-commit", stakes=1.0,
+                provenance=Provenance.TEST,
+            )
+            assert verdict.choice == "approved"
+            assert verdict.episode_id is not None
+            assert verdict.surprise is None
+            assert core._maintenance is None
+            assert core.train() == {}
+        finally:
+            core.stop()
+
+        assert not (sandbox / "state.npz").exists()
 
     def test_health_report_never_scans_the_experience_corpus(
         self,

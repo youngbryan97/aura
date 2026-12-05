@@ -41,7 +41,9 @@ import platform
 import sys
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -302,6 +304,23 @@ def runtime_instance_id() -> str:
     place names its own origin without a lookup.
     """
     return f"{runtime_profile().value}-{_INSTANCE_NONCE}"
+
+
+_delegated_persistence: ContextVar[bool] = ContextVar("delegated_state_persistence", default=False)
+
+
+@contextmanager
+def delegated_state_persistence() -> Iterator[None]:
+    """Run a store delegate without appointing it owner of cognitive checkpoints."""
+    token = _delegated_persistence.set(True)
+    try:
+        yield
+    finally:
+        _delegated_persistence.reset(token)
+
+
+def is_delegated_state_persistence() -> bool:
+    return _delegated_persistence.get()
 
 
 def state_root_override() -> str:

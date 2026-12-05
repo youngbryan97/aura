@@ -84,7 +84,6 @@ SETTLED_AFFECT_SCHEMA = FeatureSchema(
 
 _lock = checked_lock("core.ontogeny.lifetime._lock")
 _last: Any = None
-_last_affect: FeatureObservation | None = None
 
 
 def advance(features: Mapping[str, float]) -> Any:
@@ -137,24 +136,22 @@ def last_reading() -> Any:
 
 def measure_settled_affect(features: Mapping[str, float]) -> FeatureObservation | None:
     """Record the affect left by the phase for downstream cognition."""
-    global _last_affect
     try:
         reservoir = state()
         if reservoir is None:
             return None
-        reading = reservoir.measure(SETTLED_AFFECT_SCHEMA.vector(features))
+        return reservoir.measure(SETTLED_AFFECT_SCHEMA.vector(features))
     except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
         record_degradation("ontogeny_lifetime", exc, action="could not compare settled affect")
         return None
-    with _lock:
-        _last_affect = reading
-    return reading
 
 
 def settled_affect_observation() -> FeatureObservation | None:
     """The latest settled-affect readout and its same-schema historical baseline."""
-    with _lock:
-        return _last_affect
+    from core.ontogeny.service import peek_lifetime_state
+
+    reservoir = peek_lifetime_state()
+    return reservoir.latest_measurement(SETTLED_AFFECT_SCHEMA) if reservoir is not None else None
 
 
 def affect_history_grounding(*, now: float | None = None) -> str:
@@ -183,7 +180,6 @@ def affect_history_grounding(*, now: float | None = None) -> str:
 
 
 def reset_for_test() -> None:
-    global _last, _last_affect
+    global _last
     with _lock:
         _last = None
-        _last_affect = None

@@ -43,13 +43,13 @@ from __future__ import annotations
 import json
 import logging
 import time
-from dataclasses import dataclass, replace
+from dataclasses import astuple, dataclass, replace
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from core.ontogeny.features import FeatureVector, RunningMoments, design_row
+from core.ontogeny.features import FeatureSchema, FeatureVector, RunningMoments, design_row
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import LockRank, checked_lock
 from core.runtime.state_ownership import state_root
@@ -176,6 +176,7 @@ class OntogeneticState:
         self._displacement_mean: float = 0.0
         self._displacement_seen: float = 0.0
         self._observations: dict[_ObservationKey, RunningMoments] = {}
+        self._latest_measurements: dict[_ObservationKey, FeatureObservation] = {}
 
     # ── the step ─────────────────────────────────────────────────────────
 
@@ -221,7 +222,12 @@ class OntogeneticState:
         with self._lock:
             moments, observation = self._observation_before_update(vector)
             moments.update(vector.values, vector.present)
+            self._latest_measurements[(vector.control_point, vector.schema_id, vector.names)] = observation
             return observation
+
+    def latest_measurement(self, schema: FeatureSchema) -> FeatureObservation | None:
+        with self._lock:
+            return self._latest_measurements.get((schema.control_point, schema.schema_id, schema.names))
 
     def _observation_before_update(self, vector: FeatureVector) -> tuple[RunningMoments, FeatureObservation]:
         key = (vector.control_point, vector.schema_id, vector.names)
@@ -292,6 +298,46 @@ class OntogeneticState:
                 raise ValueError("duplicate observation identity")
             observations[key] = cls._decode_observation_moments(rows, len(names))
         return observations
+
+    @staticmethod
+    def _load_latest_measurements(
+        data: Any, observations: dict[_ObservationKey, RunningMoments],
+    ) -> dict[_ObservationKey, FeatureObservation]:
+        latest = {}
+        for owner, schema_id, names, sampled_at, readings in json.loads(data["latest_measurements"].item()):
+            key = (owner, schema_id, tuple(names))
+            moments = observations.get(key)
+            if moments is None or key in latest or not np.isfinite(sampled_at) or sampled_at <= 0:
+                raise ValueError("invalid latest measurement custody")
+            comparisons = []
+            seen = set()
+            for name, observed, samples, mean, spread in readings:
+                if name in seen or name not in names or type(samples) is not int or samples <= 0:
+                    raise ValueError("invalid latest measurement field")
+                if samples >= moments.count[names.index(name)] or not np.isfinite([observed, mean]).all():
+                    raise ValueError("latest measurement has no matching history")
+                if spread is not None and (not np.isfinite(spread) or spread < 0 or samples < 2):
+                    raise ValueError("invalid latest measurement dispersion")
+                comparisons.append(FeatureComparison(name, observed, samples, mean, spread))
+                seen.add(name)
+            latest[key] = FeatureObservation(schema_id, sampled_at, tuple(comparisons))
+        return latest
+
+    @staticmethod
+    def checkpoint_width(path: Path, supported: set[int]) -> int | None:
+        """Read the old reservoir's width before allocating a compatible one."""
+        try:
+            with np.load(path) as data:
+                config = data["config"]
+                if config.shape != (6,) or not np.isfinite(config).all():
+                    return None
+                width = config[0]
+                return int(width) if width in supported else None
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            record_degradation("ontogeny_state", exc, action="could not read reservoir checkpoint configuration")
+            return None
 
     def _relative_displacement(self, displacement: float, *, learn: bool) -> float:
         """This step's movement against how much this reservoir usually moves.
@@ -375,9 +421,14 @@ class OntogeneticState:
                     (owner, schema, names, [moments.count.tolist(), moments.mean.tolist(), moments.m2.tolist()])
                     for (owner, schema, names), moments in sorted(self._observations.items())
                 ]
+                latest = [
+                    (owner, schema, names, reading.sampled_at, [astuple(item) for item in reading.comparisons])
+                    for (owner, schema, names), reading in sorted(self._latest_measurements.items())
+                ]
                 np.savez_compressed(
                     buffer,
                     observations=np.asarray(json.dumps(observations, allow_nan=False)),
+                    latest_measurements=np.asarray(json.dumps(latest, allow_nan=False)),
                     displacement=np.array([self._displacement_mean, self._displacement_seen]),
                     h=self.h,
                     centre=self._centre,
@@ -429,6 +480,15 @@ class OntogeneticState:
                         action="restored the reservoir without malformed historical feature observations",
                     )
                     observations = {}
+                latest = {}
+                if "latest_measurements" in data:
+                    try:
+                        latest = self._load_latest_measurements(data, observations)
+                    except (KeyError, ValueError, TypeError) as exc:
+                        record_degradation(
+                            "ontogeny_state", exc,
+                            action="restored developmental history without malformed latest measurements",
+                        )
                 h, centre, scatter = (np.asarray(data[name], dtype=np.float64) for name in ("h", "centre", "scatter"))
                 if any(row.shape != (self.units,) or not np.isfinite(row).all() for row in (h, centre, scatter)):
                     raise ValueError("invalid reservoir vectors")
@@ -450,6 +510,7 @@ class OntogeneticState:
                     self._born_at = float(born_at)
                     self._displacement_mean, self._displacement_seen = map(float, displacement)
                     self._observations = observations
+                    self._latest_measurements = latest
             return True
         except (OSError, ValueError, KeyError, TypeError) as exc:
             record_degradation(

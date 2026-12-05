@@ -74,6 +74,7 @@ from core.ontogeny.trainer import Trainer, TrainingResult, design_names, design_
 from core.runtime.errors import record_degradation
 from core.runtime.foreground_guard import foreground_activity_reason
 from core.runtime.lockdep import LockRank, checked_lock
+from core.runtime.state_ownership import is_delegated_state_persistence
 
 from .service_heads import (
     _BUCKET_MEMORY,
@@ -250,6 +251,7 @@ class OntogenyCore(_KeepsItsHeadsOnDisk, AuthorityObservationMixin):
         units: int = DEFAULT_UNITS,
         seed: int = DEFAULT_SEED,
         autostart: bool = True,
+        owns_development: bool = True,
     ) -> None:
         self._spine = spine or get_experience_spine()
         self._authority = authority or get_authority_ledger()
@@ -265,6 +267,7 @@ class OntogenyCore(_KeepsItsHeadsOnDisk, AuthorityObservationMixin):
         self._runtime_revision = _runtime_revision()
         self._units = int(units)
         self._seed = int(seed)
+        self._owns_development = owns_development
         self._lock = checked_lock("ontogeny.core", rank=LockRank.LEAF, reentrant=True)
         self._control_points: dict[str, ControlPoint] = {}
         self._state: OntogeneticState | None = None
@@ -285,7 +288,7 @@ class OntogenyCore(_KeepsItsHeadsOnDisk, AuthorityObservationMixin):
         self._started_at = time.time()
         self._track = TrackRecordIndex()
         #: The VRNN, or ``False`` once it has proved unavailable.
-        self._world_model: Any = None
+        self._world_model: Any = None if self._owns_development else False
         self._episode_buckets: OrderedDict[str, _PendingEpisode] = OrderedDict()
         self._spine.on_resolve(self._note_resolution)
 
@@ -366,23 +369,32 @@ class OntogenyCore(_KeepsItsHeadsOnDisk, AuthorityObservationMixin):
         return self._reservation.report()
 
     def _state_for(self, schema: FeatureSchema) -> OntogeneticState:
-        """The reservoir. Width is fixed by the first schema that asks for it.
+        """Restore a shared trajectory independently of which organ gets here first."""
+        current = self._state
+        if current is not None:
+            return current
 
-        All control points share one state on purpose: it is *her* state, not a
-        per-subsystem scratchpad, and what happened in the executive is
-        legitimately context for what happens in memory retrieval.
-        """
-        if self._state is None:
-            # Rooted at the spine, like the heads and for the same reason: a
-            # sandbox has to be total. A state grown from simulated episodes
-            # and checkpointed to the live path would be picked up by the real
-            # instance at next boot as though she had lived it.
-            self._state = OntogeneticState(
-                input_width=schema.width, units=self._units, seed=self._seed,
-                path=self._spine.db_path.parent / "state.npz",
-            )
-            self._state.load()
-        return self._state
+        from core.ontogeny.lifetime import LIFETIME_SCHEMA
+
+        with self._lock:
+            registered_widths = {point.schema.width for point in self._control_points.values()}
+        # Old checkpoints took their width from the first writer. Preserve their
+        # dynamics when that width belongs to one of this runtime's schemas.
+        # A new trajectory uses the declared executive observation dimension
+        # independently of thread scheduling and phase order.
+        path = self._spine.db_path.parent / "state.npz"
+        width = OntogeneticState.checkpoint_width(
+            path, registered_widths | {LIFETIME_SCHEMA.width, schema.width},
+        )
+        candidate = OntogeneticState(
+            input_width=width or EXECUTIVE_ADMISSION.width,
+            units=self._units, seed=self._seed, path=path,
+        )
+        candidate.load()
+        with self._lock:
+            if self._state is None:
+                self._state = candidate
+            return self._state
 
     # ── the live seam ────────────────────────────────────────────────────
 
@@ -723,6 +735,8 @@ class OntogenyCore(_KeepsItsHeadsOnDisk, AuthorityObservationMixin):
         yield_to_foreground: bool = False,
     ) -> dict[str, TrainingResult]:
         """Refit heads from the corpus. Off the cognitive path, always."""
+        if not self._owns_development:
+            return {}
         with self._lock:
             targets = (
                 [self._control_points[control_point]]
@@ -806,7 +820,7 @@ class OntogenyCore(_KeepsItsHeadsOnDisk, AuthorityObservationMixin):
         if self._sweeper is None:
             self._sweeper = OutcomeSweeper(self._resolvers, self._spine, interval_s=60.0)
             self._sweeper.start()
-        if self._maintenance is None:
+        if self._owns_development and self._maintenance is None:
             self._maintenance = threading.Thread(
                 target=self._maintenance_loop, name="ontogeny-maintenance", daemon=True
             )
@@ -868,7 +882,7 @@ class OntogenyCore(_KeepsItsHeadsOnDisk, AuthorityObservationMixin):
                     severity="warning",
                     action="saved state with a maintenance pass still running",
                 )
-        if self._state is not None:
+        if self._owns_development and self._state is not None:
             self._state.save()
         self._spine.off_resolve(self._note_resolution)
         self._spine.flush()
@@ -1059,7 +1073,9 @@ def get_ontogeny() -> OntogenyCore:
     # stopping them afterwards is a race of its own: the winner publishes, the
     # loser's maintenance loop wakes on the shared spine, and the organ that
     # nothing holds a reference to is still writing checkpoints.
-    built: OntogenyCore | None = OntogenyCore(autostart=False)
+    built: OntogenyCore | None = OntogenyCore(
+        autostart=False, owns_development=not is_delegated_state_persistence(),
+    )
     with _core_lock:
         if _core is None:
             _core, built = built, None
@@ -1081,6 +1097,12 @@ def ontogeny_report() -> dict[str, Any]:
         record_degradation("ontogeny", exc, severity="warning",
                            action="ontogeny report unavailable")
         return {"available": False, "error": type(exc).__name__}
+
+
+def peek_lifetime_state() -> OntogeneticState | None:
+    """Read the already-open reservoir without constructing a service or loading a file."""
+    core = _core
+    return core._state if core is not None else None
 
 
 def ontogeny_built() -> bool:

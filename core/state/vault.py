@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from core.runtime.errors import record_degradation
+from core.runtime.state_ownership import delegated_state_persistence
 from core.utils.task_tracker import get_task_tracker
 
 from ..bus.shared_mem_bus import SharedMemoryTransport
@@ -387,7 +388,8 @@ def vault_process_entry(db_path: str, pipe):
         asyncio.set_event_loop(loop)
         installed_signal_handlers = _install_vault_signal_handlers(loop, actor)
         try:
-            loop.run_until_complete(actor.run(pipe))
+            with delegated_state_persistence():
+                loop.run_until_complete(actor.run(pipe))
             pending = [task for task in asyncio.all_tasks(loop) if not task.done()]
             if pending:
                 logger.debug(
