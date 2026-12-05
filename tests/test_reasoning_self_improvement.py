@@ -38,10 +38,12 @@ def test_rejects_unverified_low_conf_and_source_dependent(si):
     assert si.pending_count() == 0
 
 
-def test_dedup_by_problem_key(si):
-    si.record_win("solve x", "math", answer="1", confidence=0.9, mode="deep", verified=True)
-    si.record_win("Solve  x", "math", answer="1", confidence=0.9, mode="deep", verified=True)
-    assert si.pending_count() == 1  # normalized key collides
+def test_dedup_uses_the_exact_verified_problem(si):
+    si.record_win("Convert 'A B'", "math", answer="1", confidence=0.9, mode="deep", verified=True)
+    si.record_win("Convert 'A B'", "math", answer="1", confidence=0.9, mode="deep", verified=True)
+    assert si.pending_count() == 1
+    si.record_win("Convert 'a  b'", "math", answer="2", confidence=0.9, mode="deep", verified=True)
+    assert si.pending_count() == 2
 
 
 def test_disabled_by_flag(tmp_path, monkeypatch):
@@ -96,3 +98,59 @@ def test_max_traces_bounded(tmp_path):
         s.record_win(f"p{i}", "math", answer=str(i), confidence=0.9, mode="fast", verified=True)
     assert len(s._traces) <= 64
     assert s.stats()["evicted"] > 0
+
+
+def test_only_the_confirmed_cohort_is_retired_while_new_traces_arrive(si, monkeypatch):
+    import threading
+
+    from core.adaptation import online_lora_governor as gov
+
+    checking_threads = []
+
+    class Governor:
+        def active_lora_processes(self):
+            checking_threads.append(threading.get_ident())
+            return []
+
+    monkeypatch.setattr(gov, "get_online_lora_governor", Governor)
+
+    async def scenario():
+        owner = threading.get_ident()
+        assert await asyncio.to_thread(si.record_win, "original", "math", answer="1", confidence=0.9,
+                                       mode="deep", verified=True)
+
+        async def feed(batch):
+            assert [each["prompt"] for each in batch] == ["original"]
+            assert await si.maybe_improve(min_traces=1) == {"status": "feed_in_progress"}
+            assert await asyncio.to_thread(si.record_win, "new", "math", answer="2", confidence=0.9,
+                                           mode="deep", verified=True)
+            return {"ok": True, "fed": 1}
+
+        assert (await si.maybe_improve(min_traces=1, feed_fn=feed))["status"] == "fed"
+        assert checking_threads and checking_threads[0] != owner
+        assert [example["prompt"] for example in si.export_training_examples()] == ["new"]
+
+    asyncio.run(scenario())
+
+
+def test_verified_training_dataset_is_idempotent_across_writers(tmp_path):
+    import json
+
+    from core.adaptation.finetune_pipe import FinetunePipe
+
+    first, second = FinetunePipe(str(tmp_path)), FinetunePipe(str(tmp_path))
+    left = {"prompt": "Find the area of this 2 by 4 rectangle.", "completion": "8", "task_type": "math"}
+    right = {"prompt": "Return the first x after y.", "completion": "x", "task_type": "code"}
+
+    async def scenario():
+        assert await asyncio.gather(
+            first.record_verified_reasoning([left, right]),
+            second.record_verified_reasoning([right]),
+        ) == [2, 1]
+
+    asyncio.run(scenario())
+    rows = [json.loads(line) for line in first.dataset_path.read_text().splitlines()]
+    assert len({row["_meta"]["verified_reasoning_sample_id"] for row in rows}) == len(rows) == 2
+    assert {row["text"] for row in rows} == {
+        f"User: {item['prompt']}\nAura: {item['completion']}" for item in (left, right)
+    }

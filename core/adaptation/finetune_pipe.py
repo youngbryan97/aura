@@ -4,11 +4,12 @@ This module hooks into the event bus to listen for successful task executions,
 extracts the reasoning trajectory, and writes it to a JSONL dataset in Alpaca/ShareGPT format.
 This allows Aura to generate her own active-learning data for future fine-tuning.
 """
+from core.runtime.atomic_writer import interprocess_file_lock
 from core.runtime.numeric_guards import is_finite_number, unit_float
 
 from core.runtime.errors import record_degradation
 from core.runtime.file_write_gateway import get_file_write_gateway
-import os
+import hashlib
 import json
 import logging
 import asyncio
@@ -16,6 +17,7 @@ from typing import Dict, Any, List
 from pathlib import Path
 
 logger = logging.getLogger("Aura.FinetunePipe")
+DATASET_CAPACITY = 1000
 
 class FinetunePipe:
     """Listens for successful events and writes them to a JSONL dataset."""
@@ -97,78 +99,87 @@ class FinetunePipe:
             record_degradation('finetune_pipe', e)
             logger.error("Failed to register success trace: %s", e)
 
-    async def flush(self):
-        """Writes the current batch to the JSONL dataset file asynchronously."""
-        if not self._batch:
-            return
-            
-        async with self._flush_lock:
+    async def record_verified_reasoning(self, examples: list[dict[str, str]]) -> int:
+        """Publish the admitted cohort and report its durable count."""
+        if not examples:
+            return 0
+        entries = []
+        for example in examples:
+            task, prompt, answer = (example[key] for key in ("task_type", "prompt", "completion"))
+            if not all(isinstance(part, str) and part.strip() for part in (task, prompt, answer)):
+                raise ValueError("verified reasoning requires a task, prompt and answer")
+            key = hashlib.sha256(json.dumps([task, prompt, answer], ensure_ascii=False).encode()).hexdigest()
+            entry = self._format_text_prompt(prompt, "", answer)
+            entry.update(_quality=1.0, _meta={"verified_reasoning_sample_id": key, "task_type": task})
+            entries.append(entry)
+        return await asyncio.to_thread(self._commit_entries, entries)
+
+    def _commit_entries(self, added: list[dict[str, Any]]) -> int:
+        """Publish a complete dataset revision with stable verified identities."""
+        from core.governance_context import local_internal_governed_scope
+
+        def sample_id(row: dict[str, Any]) -> str:
+            meta = row.get("_meta")
+            return str(meta.get("verified_reasoning_sample_id") or "") if isinstance(meta, dict) else ""
+
+        path = self.dataset_path
+        wanted = {key for row in added if (key := sample_id(row))}
+        with interprocess_file_lock(path.with_name(f".{path.name}.lock")):
             try:
-                # Offload synchronous file append to a background thread
-                def _write_batch(batch, path):
-                    from core.governance_context import local_internal_governed_scope
-
-                    payload = "".join(json.dumps(entry) + "\n" for entry in batch)
-                    # Governed scope, established INSIDE the worker thread:
-                    # without it the live runtime refused every flush as a
-                    # governance violation ("append_text:adaptation.
-                    # finetune_pipe.dataset called outside governed context",
-                    # ×12 in the Jul 18 live log) and the learning traces
-                    # were silently dropped.
-                    with local_internal_governed_scope(
-                        "adaptation.finetune_pipe.dataset"
-                    ):
-                        get_file_write_gateway().append_text(
-                            path,
-                            payload,
-                            source="adaptation.finetune_pipe.dataset",
-                        )
-                            
-                await asyncio.to_thread(_write_batch, self._batch.copy(), self.dataset_path)
-                
-                logger.info("FinetunePipe: Flushed %d traces to %s", len(self._batch), self.dataset_path)
-                self._batch.clear()
-                
-                # AUDIT-FIX: Quality-score-based rotation — keep highest-quality 1000 samples,
-                # not the most recent 1000 (chronological rotation discards good old samples).
-                def _rotate_dataset(path):
-                    from core.governance_context import local_internal_governed_scope
-
-                    lines = path.read_text(encoding="utf-8").splitlines()
-                    if len(lines) <= 1000:
-                        return
-                    logger.info("FinetunePipe: Dataset exceeds 1000 samples. Quality-rotating...")
-                    # Parse entries and sort by quality score descending
-                    entries = []
-                    for line in lines:
-                        line = line.strip()
-                        if not line:
-                            continue
-                        try:
-                            obj = json.loads(line)
-                            q = obj.pop("_quality", 0.5)
-                            entries.append((q, json.dumps(obj)))
-                        except (json.JSONDecodeError, TypeError, ValueError):
-                            entries.append((0.5, line))
-                    entries.sort(key=lambda x: x[0], reverse=True)
-                    with local_internal_governed_scope(
-                        "adaptation.finetune_pipe.rotate_dataset"
-                    ):
-                        get_file_write_gateway().write_text(
-                            path,
-                            "".join(line + "\n" for _, line in entries[:1000]),
-                            source="adaptation.finetune_pipe.rotate_dataset",
-                        )
-                            
+                lines = path.read_text(encoding="utf-8").splitlines()
+            except FileNotFoundError:
+                lines = []
+            entries: list[tuple[str, float, str]] = []
+            seen = set()
+            for line in [*lines, *(json.dumps(row, ensure_ascii=False) for row in added)]:
                 try:
-                    await asyncio.to_thread(_rotate_dataset, self.dataset_path)
-                except (RuntimeError, AttributeError, TypeError, ValueError) as rotate_err:
-                    record_degradation('finetune_pipe', rotate_err)
-                    logger.debug("Dataset rotation skipped: %s", rotate_err)
-                    
-            except (json.JSONDecodeError, TypeError, ValueError) as e:
-                record_degradation('finetune_pipe', e)
-                logger.error("Failed to flush traces to disk: %s", e)
+                    parsed = json.loads(line)
+                except json.JSONDecodeError:
+                    parsed = None
+                row = parsed if isinstance(parsed, dict) else {}
+                key = sample_id(row)
+                if key in seen:
+                    continue
+                if key:
+                    seen.add(key)
+                quality = row.get("_quality")
+                score = unit_float(quality, default=0.5) if is_finite_number(quality) else 0.5
+                entries.append((key, score, line))
+            if len(entries) > DATASET_CAPACITY:
+                entries.sort(key=lambda entry: (entry[0] in wanted, entry[1]), reverse=True)
+                entries = entries[:DATASET_CAPACITY]
+            if not wanted <= {key for key, _, _ in entries}:
+                raise ValueError("verified reasoning cohort exceeds the durable dataset capacity")
+            with local_internal_governed_scope("adaptation.finetune_pipe.dataset"):
+                get_file_write_gateway().write_text(
+                    path, "".join(line + "\n" for _, _, line in entries),
+                    source="adaptation.finetune_pipe.dataset",
+                )
+        return len(added)
+
+    async def flush(self) -> None:
+        async with self._flush_lock:
+            batch = self._batch.copy()
+            if not batch:
+                return
+            cancelled = False
+            write = asyncio.create_task(asyncio.to_thread(self._commit_entries, batch))
+            try:
+                while not write.done():
+                    try:
+                        await asyncio.shield(write)
+                    except asyncio.CancelledError:
+                        cancelled = True
+                write.result()
+            except (OSError, RuntimeError, TypeError, ValueError) as exc:
+                record_degradation("finetune_pipe", exc)
+                logger.error("Failed to flush traces to disk: %s", exc)
+            else:
+                # A capture appended during the write belongs to the next batch.
+                del self._batch[:len(batch)]
+            if cancelled:
+                raise asyncio.CancelledError
+
 
 # Singleton instance
 _pipe_instance = None

@@ -673,7 +673,7 @@ class AutonomyConductor:
         governor = get_online_lora_governor()
         return {
             "enabled": governor.enabled(),
-            "active_lora_processes": governor.active_lora_processes(),
+            "active_lora_processes": await asyncio.to_thread(governor.active_lora_processes),
             "last_receipt": governor.last_receipt.to_dict() if governor.last_receipt else None,
         }
 

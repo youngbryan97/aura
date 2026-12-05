@@ -23,11 +23,13 @@ Boundaries (deliberate, honest):
 """
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Mapping
+from itertools import islice
 import logging
+import math
 import os
-import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
@@ -100,7 +102,7 @@ def _feed_was_accepted(result: Any, *, expected: int) -> tuple[bool, str]:
     if isinstance(result, Mapping):
         if result.get("ok") is False or result.get("error"):
             return False, f"feed reported an error: {str(result.get('error'))[:120]}"
-        accepted = result.get("accepted", result.get("count"))
+        accepted = result.get("accepted", result.get("count", result.get("fed")))
         if isinstance(accepted, int) and not isinstance(accepted, bool):
             if accepted < expected:
                 return False, f"feed accepted {accepted} of {expected}"
@@ -131,6 +133,7 @@ class ReasoningSelfImprovement:
         self._cacheable = frozenset(cacheable_task_types)
         self._lock = threading.RLock()
         self._traces: dict[str, ReasoningTrace] = {}
+        self._feeding = False
         self._stats = {"captured": 0, "skipped": 0, "fed": 0, "evicted": 0}
         self._load()
 
@@ -154,7 +157,9 @@ class ReasoningSelfImprovement:
             self._stats["skipped"] += 1
             return False
         clean = str(answer or "").strip()
-        if not clean or float(confidence) < self._min_confidence:
+        objective = str(objective or "").strip()
+        confidence = float(confidence)
+        if not objective or not clean or not math.isfinite(confidence) or confidence < self._min_confidence:
             self._stats["skipped"] += 1
             return False
         if not self._domain_admitted(tt):
@@ -168,16 +173,21 @@ class ReasoningSelfImprovement:
             return False
         key = _problem_key(objective, tt)
         with self._lock:
+            previous = self._traces.copy()
+            evicted = self._stats["evicted"]
             self._traces[key] = ReasoningTrace(
-                objective=str(objective or "").strip(),
+                objective=objective,
                 answer=clean,
                 task_type=tt,
                 confidence=float(confidence),
                 mode=str(mode or ""),
             )
-            self._stats["captured"] += 1
             self._evict_if_needed()
-            self._persist()
+            if not self._persist():
+                self._traces = previous
+                self._stats["evicted"] = evicted
+                return False
+            self._stats["captured"] += 1
         return True
 
     @staticmethod
@@ -238,88 +248,116 @@ class ReasoningSelfImprovement:
         """
         if not _flag_on("AURA_REASONING_SELF_IMPROVEMENT"):
             return {"status": "disabled"}
-        pending = self.export_training_examples()
-        if len(pending) < int(min_traces):
-            return {"status": "insufficient_traces", "pending": len(pending), "need": int(min_traces)}
-
-        # Never compete with an in-flight LoRA run.
-        #
-        # CP126 237ae4c2. This used to record a degradation and CONTINUE
-        # feeding when the governor was missing or its check raised — so
-        # governance infrastructure being absent or broken EXPANDED training
-        # authority instead of restraining it. Not knowing whether a LoRA
-        # run is active is not permission to start another; it is precisely
-        # the state in which to wait.
-        try:
-            from core.adaptation.online_lora_governor import get_online_lora_governor
-
-            if get_online_lora_governor().active_lora_processes():
-                return {"status": "blocked_existing_training", "pending": len(pending)}
-        except (ImportError, RuntimeError, AttributeError) as exc:
-            record_degradation(
-                "reasoning_self_improvement_governor",
-                exc,
-                severity="warning",
-                action="refused to feed self-training while LoRA activity was unobservable",
-            )
-            return {
-                "status": "blocked_governor_unavailable",
-                "pending": len(pending),
-                "error": f"{type(exc).__name__}: {exc}",
-            }
-
-        fed_fn = feed_fn or self._default_feed
-        try:
-            result = fed_fn(pending)
-            if hasattr(result, "__await__"):
-                result = await result  # type: ignore[assignment]
-        except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
-            record_degradation("reasoning_self_improvement_feed", exc)
-            return {"status": "feed_failed", "error": f"{type(exc).__name__}: {exc}"}
-
-        # CP126 2aaf46cd. Any result that did not RAISE marked every trace
-        # fed and reported status "fed" — so False, None, an error envelope
-        # or a partial count all retired the traces. A trace marked fed is
-        # never offered again, so a feed that silently did nothing discarded
-        # the work permanently while reporting success.
-        accepted, reason = _feed_was_accepted(result, expected=len(pending))
-        if not accepted:
-            record_degradation(
-                "reasoning_self_improvement_feed",
-                RuntimeError(f"training feed not confirmed: {reason}"),
-                severity="warning",
-                action="left traces unfed after an unconfirmed training feed",
-            )
-            return {
-                "status": "feed_unconfirmed",
-                "reason": reason,
-                "pending": len(pending),
-                "feed_result": result,
-            }
+        from core.adaptation.finetune_pipe import DATASET_CAPACITY
 
         with self._lock:
-            for t in self._traces.values():
-                t.fed = True
-            self._stats["fed"] += len(pending)
-            self._persist()
-        logger.info("[SelfImprove] fed %d verifier-clean traces to the governed train pipe.", len(pending))
-        return {"status": "fed", "count": len(pending), "feed_result": result}
+            if self._feeding:
+                return {"status": "feed_in_progress"}
+            pending_traces = {key: trace for key, trace in self._traces.items() if not trace.fed}
+            if len(pending_traces) < int(min_traces):
+                return {"status": "insufficient_traces", "pending": len(pending_traces), "need": int(min_traces)}
+            batch = dict(islice(pending_traces.items(), DATASET_CAPACITY))
+            self._feeding = True
+        pending = [
+            {"prompt": trace.objective, "completion": trace.answer, "task_type": trace.task_type}
+            for trace in batch.values()
+        ]
+
+        retirement_started = False
+        try:
+            # Never compete with an in-flight LoRA run.
+            #
+            # CP126 237ae4c2. This used to record a degradation and CONTINUE
+            # feeding when the governor was missing or its check raised — so
+            # governance infrastructure being absent or broken EXPANDED training
+            # authority instead of restraining it. Not knowing whether a LoRA
+            # run is active is not permission to start another; it is precisely
+            # the state in which to wait.
+            try:
+                from core.adaptation.online_lora_governor import get_online_lora_governor
+
+                governor = get_online_lora_governor()
+                if await asyncio.to_thread(governor.active_lora_processes):
+                    return {"status": "blocked_existing_training", "pending": len(pending)}
+            except (ImportError, RuntimeError, AttributeError) as exc:
+                record_degradation(
+                    "reasoning_self_improvement_governor",
+                    exc,
+                    severity="warning",
+                    action="refused to feed self-training while LoRA activity was unobservable",
+                )
+                return {
+                    "status": "blocked_governor_unavailable",
+                    "pending": len(pending),
+                    "error": f"{type(exc).__name__}: {exc}",
+                }
+
+            fed_fn = feed_fn or self._default_feed
+            try:
+                result = fed_fn(pending)
+                if hasattr(result, "__await__"):
+                    result = await result  # type: ignore[assignment]
+            except (OSError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
+                record_degradation("reasoning_self_improvement_feed", exc)
+                return {"status": "feed_failed", "error": f"{type(exc).__name__}: {exc}"}
+
+            # CP126 2aaf46cd. Any result that did not RAISE marked every trace
+            # fed and reported status "fed" — so False, None, an error envelope
+            # or a partial count all retired the traces. A trace marked fed is
+            # never offered again, so a feed that silently did nothing discarded
+            # the work permanently while reporting success.
+            accepted, reason = _feed_was_accepted(result, expected=len(pending))
+            if not accepted:
+                record_degradation(
+                    "reasoning_self_improvement_feed",
+                    RuntimeError(f"training feed not confirmed: {reason}"),
+                    severity="warning",
+                    action="left traces unfed after an unconfirmed training feed",
+                )
+                return {
+                    "status": "feed_unconfirmed",
+                    "reason": reason,
+                    "pending": len(pending),
+                    "feed_result": result,
+                }
+
+            retirement = asyncio.create_task(asyncio.to_thread(self._retire_fed_batch, batch))
+            retirement_started = True
+            if not await asyncio.shield(retirement):
+                return {"status": "feed_retirement_not_persisted", "count": len(batch), "feed_result": result}
+            logger.info("[SelfImprove] fed %d verifier-clean traces to the governed train pipe.", len(batch))
+            return {"status": "fed", "count": len(batch), "feed_result": result}
+        finally:
+            if not retirement_started:
+                with self._lock:
+                    self._feeding = False
+
+    def _retire_fed_batch(self, batch: Mapping[str, ReasoningTrace]) -> bool:
+        with self._lock:
+            try:
+                # New captures, including replacements at the same problem key,
+                # were outside the cohort handed to the training pipe.
+                finished = [trace for key, trace in batch.items() if self._traces.get(key) is trace]
+                for trace in finished:
+                    trace.fed = True
+                if self._persist():
+                    self._stats["fed"] += len(batch)
+                    return True
+                for trace in finished:
+                    trace.fed = False
+                return False
+
+            finally:
+                self._feeding = False
+
 
     async def _default_feed(self, examples: list[dict[str, str]]) -> dict[str, Any]:
         """Feed traces into the existing governed fine-tune pipe (collect-only)."""
         from core.adaptation.finetune_pipe import get_finetune_pipe
 
         pipe = get_finetune_pipe()
-        for ex in examples:
-            await pipe.register_success(
-                task_description=ex.get("prompt", "")[:800],
-                context="",
-                reasoning="verifier-clean reasoning win (STaR self-improvement)",
-                final_action=ex.get("completion", "")[:2000],
-                quality_score=0.85,
-            )
-        await pipe.flush()
-        return {"ok": True, "fed": len(examples), "dataset_path": str(getattr(pipe, "dataset_path", ""))}
+        taken = await pipe.record_verified_reasoning(examples)
+        return {"ok": True, "fed": taken, "dataset_path": str(pipe.dataset_path)}
 
     def stats(self) -> dict[str, Any]:
         with self._lock:
@@ -354,24 +392,25 @@ class ReasoningSelfImprovement:
         except self._ERRORS as exc:
             record_degradation("reasoning_self_improvement_load", exc)
 
-    def _persist(self) -> None:
+    def _persist(self) -> bool:
+        from core.governance_context import local_internal_governed_scope
+        from core.runtime.file_write_gateway import get_file_write_gateway
+
         try:
-            self._path.parent.mkdir(parents=True, exist_ok=True)
             payload = {
                 "schema_version": 1,
                 "saved_at": time.time(),
-                "traces": {k: t.to_dict() for k, t in self._traces.items()},
+                "traces": {key: trace.to_dict() for key, trace in self._traces.items()},
             }
-            fd, tmp = tempfile.mkstemp(prefix=".traces_", suffix=".json", dir=str(self._path.parent))
-            try:
-                with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                    json.dump(payload, fh, ensure_ascii=False)
-                os.replace(tmp, self._path)
-            finally:
-                if os.path.exists(tmp):
-                    os.unlink(tmp)
-        except self._ERRORS as exc:
+            with local_internal_governed_scope("brain.reasoning_self_improvement.traces"):
+                get_file_write_gateway().write_text(
+                    self._path, json.dumps(payload, ensure_ascii=False),
+                    source="brain.reasoning_self_improvement.traces",
+                )
+            return True
+        except (*self._ERRORS, RuntimeError) as exc:
             record_degradation("reasoning_self_improvement_persist", exc)
+            return False
 
 
 _singleton: ReasoningSelfImprovement | None = None

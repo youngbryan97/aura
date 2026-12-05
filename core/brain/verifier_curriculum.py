@@ -43,6 +43,8 @@ call site needs the same standard.
 """
 from __future__ import annotations
 
+import asyncio
+
 import logging
 import random
 from collections.abc import Awaitable, Callable
@@ -295,7 +297,7 @@ class VerifierCurriculumLoop:
             report.verified += 1
 
             if capture:
-                captured = self._capture_win(task, answer, won)
+                captured = await asyncio.to_thread(self._capture_win, task, answer, won)
                 report.captured += 1 if captured else 0
         return report
 
@@ -379,8 +381,9 @@ class VerifierCurriculumLoop:
                     get_reasoning_self_improvement,
                 )
 
-                if get_reasoning_self_improvement().record_win(
-                    task.prompt, task.task_type, answer=answer,
+                sink = await asyncio.to_thread(get_reasoning_self_improvement)
+                if await asyncio.to_thread(
+                    sink.record_win, task.prompt, task.task_type, answer=answer,
                     confidence=max(0.7, won),
                     mode="teacher_distillation",   # provenance, never hidden
                     verified=True,

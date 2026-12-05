@@ -1216,7 +1216,7 @@ class ReasoningAmplifierV2:
         # truth forever. The hard bench caught exactly this poisoning.
         if "solved_cache_hit" not in fallbacks and not read_only_evaluation:
             learned_pass = verified_pass and self._executable_verdict_is_authoritative(verdict)
-            self._amplify_cp126_d45893c2_verification(answer, calibrated_answer, confidence, mode, problem, request, strategy, learned_pass, verifiers_run)
+            await asyncio.to_thread(self._amplify_cp126_d45893c2_verification, answer, calibrated_answer, confidence, mode, problem, request, strategy, learned_pass, verifiers_run)
 
         # 10. record the episode so the next one is wiser.
         original_reached = self._executable_verdict_is_authoritative(verdict)
