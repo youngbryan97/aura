@@ -197,7 +197,9 @@ window.__checks = (() => {
   }
   const toRgb = (c) => { const el = document.createElement("span"); el.style.color = c; document.body.append(el);
     const v = getComputedStyle(el).color; el.remove(); return v; };
-  const rgb = (c) => (String(c).match(/[\d.]+/g) || []).slice(0, 3).map(Number);
+  // rgb() is in channels to 255, and color(srgb ...), what a mix of two colours is computed as, in channels to 1.
+  const rgb = (c) => { const said = String(c), to = /^color\(/.test(said) ? 255 : 1;
+    return (said.replace(/^color\(\s*srgb/, "").match(/[\d.]+(e-?\d+)?/g) || []).slice(0, 3).map((x) => Number(x) * to); };
   const near = (a, b) => { const x = rgb(a), y = rgb(b); return x.length === 3 && y.length === 3 && x.every((v, i) => Math.abs(v - y[i]) <= 24); };
   function upward(el, fn) { for (let e = el; e && e !== document.body; e = e.parentElement) { const v = fn(e, getComputedStyle(e)); if (v) return v; } return null; }
   function style(target, property, value) {

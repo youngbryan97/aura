@@ -286,6 +286,20 @@ def test_a_program_with_something_wrong_is_told_what(tmp_path, change, named):
     assert named in [r.name for r in trial.failing()], [(r.name, r.why) for r in trial.failing()]
 
 
+def test_its_tests_are_tried_on_the_day_they_were_written_to(tmp_path):
+    """LIVE 5 December 2026 a run tracker's tests said "today is 2026-11-23" and were tried on whatever day it was: what held the
+    week it was written failed the week after."""
+    design = _design(pieces=["vec", "dates"])
+    design.tried_on = "2026-11-23"
+    tests = ('test("today", t => { t.expect(dates.today() === "2026-11-23", dates.today()); t.expect(new Date().getDay() === 1, String(new Date())); });'
+             'test("apart", t => { const a = Date.now(), b = Date.now(); t.expect(b > a && typeof Date() === "string" && new Date(2020, 0, 2).getFullYear() === 2020, "apart"); });')
+    got = {r.name: (r.ok, r.why) for r in _tried(page_of(design, GOOD, tests=tests), tmp_path).rules}
+    assert got == {"today": (True, got["today"][1]), "apart": (True, got["apart"][1])}, got
+    assert "Monday 23 November 2026" in design.said()
+    design.tried_on = ""
+    assert not _tried(page_of(design, GOOD, tests=tests), tmp_path).rules[0].ok, "on any other day it is not the day it was written to"
+
+
 def test_a_test_that_sets_a_state_sets_it_over_one_that_has_begun(tmp_path):
     tests = 'test("set", t => { t.s = { moths: [{ x: 500, y: 100 }], next: 9 }; t.point(500, 100, 0.1); t.expect(t.s.lamp === 3 && t.score === 1); });'
     assert _tried(page_of(_design(pieces=["vec"]), GOOD, tests=tests), tmp_path).rules[0].ok
@@ -554,6 +568,10 @@ def test_an_app_that_shows_the_machines_words_or_begins_filled_is_told_so(tmp_pa
         bad = APP.replace(change, {'ui.title("Loaves")': 'ui.text("" + s.never)', "items: [] }": 'items: [{ id: 1, name: "rye" }] }'}[change], 1)
         assert bad != APP
         assert named in [r.name for r in _tried(page_of(design, bad, tests=""), tmp_path).failing()]
+    # What shows what it was made with begins with it. LIVE 5 December 2026 an album explorer was held to begin with no tracks.
+    shows = design.model_copy(update={"used": "something else"})
+    filled = APP.replace("items: [] }", 'items: [{ id: 1, name: "rye" }] }', 1)
+    assert "it begins with nothing in it that nobody put there" not in [r.name for r in _tried(page_of(shows, filled, tests=""), tmp_path).failing()]
 
 
 def test_an_app_does_not_begin_with_the_examples_own_sums(tmp_path):
@@ -1946,3 +1964,4 @@ def test_a_test_that_tells_nothing_apart_is_written_again_and_kept_only_where_it
     asyncio.run(made.tests_made_to_tell())
     assert ('t.click("Add")' in made.parts.tests) is tells
     asyncio.run(made.tests_made_to_tell())
+

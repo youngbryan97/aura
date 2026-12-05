@@ -9175,6 +9175,33 @@ needs her 27B free (her app down, or her app's own influence trials).
       and storms fall; a chequered banner stands at the end. Open: weather read from what was asked (7 of 72 requests
       mention any, and the reading of the sky already covers snow and storms), and the sums of an app, which her model
       still fills in.
+    - 5 December, 01:00, Bryan: her builds take days and are never done, "almost becoming spamlike", and she has to be able
+      to finish them herself and be done with them; "lets understand why she cant/wont/isnt". Of the 41 program requests in
+      her ledger, ten stood unfinished with a program kept, each one to eight checks short, gone on with up to 36 times over
+      as long as ten days. What stood in the way, by kind:
+      - Checks no mend of the program could reach, which were the engine's own. A program's own look set no red, green or
+        amber for its ground, so the window's Start over read 2.4 to 3.0 to 1 on every dark look (five apps). The contrast
+        measure read a mixed background as black (a run tracker's cards, 1.4 to 1). Quiet words were set to read on the
+        surface and not on the ground (two dinner planners, 4.48). An accent a program set as it ran was darkened for white
+        words that were near black (a watchlist, 3.7). Rebuilt by this engine from what she kept, the ten went from 16 such
+        findings to none, and Letting Go, tried whole, holds all 28 of its checks.
+      - Tests tried on whatever day it was. A run tracker's said "today is 2026-11-23" and failed the week after. A program's
+        tests are now tried on one day, kept with its design, and her model is told that day when it writes them. Tried on
+        23 November, the run tracker's two failures of dates go, and what is left is one fault: no "Runs" beside the count.
+      - Checks of any program that take its lists to be kept by whoever uses it, held to programs that show what they are made
+        with: an album's tracks, a computer's settings. Held now only where the design does not say it is for something else.
+        The album explorer went from 24 of 28 to 28 of 29, the settings explorer from 25 of 28 to 27 of 28.
+      - No end. "As far as it goes" was kept for one engine, and every change to the engine reopened every program left so,
+        each for a quarter of an hour of mending: Hedgehog Hill was gone on with 35 times, a dinner planner 36. A program
+        left by another engine is now tried as it was left, in seconds, and left where it fails just as it did.
+      - What she read of it. Her own time named the work by its request cut at 120 letters ("and it…"), and handed her model
+        how far it got as a bare 0.0. She told Bryan the request was cut off, built what she guessed its end to be, and said
+        "the metric is a binary gate". The work is named by its name now, and what came of it is given in words only.
+      Open: two tests of one rule where the first holds and the second fails (Hedgehog Hill's asks for the 500 of the
+      design's example state, which is not where the game begins); a design without a control its own rule names (the
+      watchlist's year); words of other work filed into a request before 4 December (the watchlist's, Fence Dash's); and
+      faults of the programs themselves that her mends have not reached (a lighthouse game that counts a wreck as a win,
+      the virtual computer's STORE, the run tracker's missing label).
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her

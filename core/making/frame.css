@@ -50,7 +50,7 @@ button { display: inline-flex; align-items: center; justify-content: center; gap
 .dialog { width: min(440px, 100%); max-height: 90vh; overflow: auto; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 16px; padding: 22px 22px 18px; display: grid; gap: 12px; box-shadow: 0 24px 70px rgba(0, 0, 0, .28); animation: made-rise .18s cubic-bezier(.2, .8, .2, 1); }
 .dialog .row { justify-content: flex-end; } .dialog .row > button { flex: none; }
 .toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 30; max-width: min(520px, 90vw); padding: 10px 16px; border-radius: 11px; background: var(--ink); color: var(--surface); font-weight: 550; box-shadow: 0 10px 30px rgba(0, 0, 0, .25); animation: made-toast .22s cubic-bezier(.2, .8, .2, 1), made-gone .35s ease-in 3.4s forwards; pointer-events: none; }
-.toast.good { background: var(--good); color: #fff; } .toast.bad { background: var(--bad); color: #fff; }
+.toast.good { background: var(--good); color: var(--on-accent, #fff); } .toast.bad { background: var(--bad); color: var(--on-accent, #fff); }
 .list > li, tbody tr, .card { animation: made-in .2s ease-out; }
 @keyframes made-in { from { opacity: 0; transform: translateY(3px); } } @keyframes made-fade { from { opacity: 0; } } @keyframes made-rise { from { opacity: 0; transform: translateY(10px) scale(.98); } } @keyframes made-toast { from { opacity: 0; transform: translate(-50%, 8px); } } @keyframes made-gone { to { opacity: 0; visibility: hidden; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

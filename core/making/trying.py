@@ -162,7 +162,7 @@ def page_of(design: Design, code: str, *, tests: str | None = None, program: str
     tokens = tokens_of(design.look)
     facts = {"name": design.name, "kind": design.kind, "about": design.about,
              "look": {"accent": tokens.get("--accent") or that_can_be_read_on(design.look.accent), "own": "--ground" in tokens},
-             "controls": [c.model_dump() for c in design.controls], "ticks": bool(design.moves_by_itself),
+             "controls": [c.model_dump() for c in design.controls], "ticks": bool(design.moves_by_itself), "used": design.used,
              **({"pictures": pictures} if pictures else {}), **({"designed": design.state} if tests is not None else {}),
              **({"typed": typed} if tests is not None and (typed := typed_in(tests)) else {}),
              **({"painted": list(painted)} if tests is not None and painted is not None else {})}
@@ -183,6 +183,9 @@ def page_of(design: Design, code: str, *, tests: str | None = None, program: str
     if tests is None:
         parts.append(_script("Frame.open(PROGRAM);"))
     else:
+        if design.tried_on:
+            # Tried on the day its tests were written to, whatever day it is (Design.tried_on), before anything of it reads the clock.
+            parts.insert(0, _script(_ON_ITS_DAY.replace("%DAY%", design.tried_on)))
         parts.append(_script("window.TESTS = []; function test(name, body) { window.TESTS.push([name, body]); }"))
         parts += [_script(text) for text in _tests_apart(tests)]
         parts.append(_script("window.__missing = () => ['initial', 'update', PROGRAM.kind === 'app' ? 'view' : 'draw'].filter((k) => typeof PROGRAM[k] !== 'function');"
@@ -192,6 +195,13 @@ def page_of(design: Design, code: str, *, tests: str | None = None, program: str
     if after:
         parts.append(_script(after))
     return f"{head}<style>{style}</style></head><body><div id=\"program\"></div>{''.join(parts)}</body></html>"
+
+
+#: The clock of a page that tries a program: noon on its day, a thousandth of a second on each time it is read, so that what is
+#: numbered by the time it was made is numbered apart.
+_ON_ITS_DAY = """(() => { const Real = Date, [y, m, d] = "%DAY%".split("-").map(Number); let at = new Real(y, m - 1, d, 12).getTime(); const now = () => at++;
+  function OnItsDay(...a) { if (!new.target) return new Real(now()).toString(); return new Real(...(a.length ? a : [now()])); }
+  OnItsDay.prototype = Real.prototype; OnItsDay.now = now; OnItsDay.UTC = Real.UTC; OnItsDay.parse = Real.parse; window.Date = OnItsDay; })();"""
 
 
 def _program(beside: str, facts: dict[str, Any], code: str, program: str = "") -> str:

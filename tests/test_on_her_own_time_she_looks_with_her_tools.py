@@ -159,7 +159,7 @@ async def test_her_capability_engine_runs_what_she_made_on_her_own_time_and_not_
     ({"about": "Run tracker", "what": "There is more to check.", "thought": True,
       "outcome": {"what_came_of_it": "1 of 2 checks held", "how_far_it_got": 0.5}},
      {"about": "Run tracker", "what_you_made_of_it": "There is more to check.",
-      "recorded_outcome": {"what_came_of_it": "1 of 2 checks held", "how_far_it_got": 0.5}}),
+      "recorded_outcome": {"what_came_of_it": "1 of 2 checks held"}}),
     ({"about": "an internal observer", "what": "The check held.", "where": "observer:run-48"},
      {"about": "an internal observer", "what_you_found": "The check held.", "where": "observer:run-48"}),
     ({"about": "An old project", "what": "I remember starting it.", "thought": True},

@@ -52,3 +52,15 @@ async def test_what_a_person_would_notice_is_measured(tmp_path):
     said = seen.said()
     assert seen.dead == ["Sparkle"]
     assert "hard to read" in said and "no name" in said and "drawn over each other" in said
+
+
+async def test_words_on_a_mix_of_two_colours_are_measured_against_the_mix(tmp_path):
+    """A mix is computed as color(srgb ...) with channels to 1. LIVE 5 December 2026 a card mixed from two light colours was read as
+    black, and the dark words on it as standing out 1.4 to 1."""
+    mixed = "background:color-mix(in srgb, #ffffff 92%, #e8eee8);min-height:200px;padding:20px"
+    dark = ProgramAsBuilt("Runs", style=f".card{{{mixed}}} .card h1{{color:#252524}}", parts=[
+        Part("card", 'const c = app.make("section",{class:"card"}); c.innerHTML = "<h1>This Week</h1>"; app.work.append(c);')])
+    assert "hard to read" not in (await what_is_unfinished(dark.write(tmp_path / "dark.html"))).said()
+    faint = ProgramAsBuilt("Runs", style=f".card{{{mixed}}} .card h1{{color:#d8d8d8}}", parts=[
+        Part("card", 'const c = app.make("section",{class:"card"}); c.innerHTML = "<h1>This Week</h1>"; app.work.append(c);')])
+    assert '"This Week" is hard to read' in (await what_is_unfinished(faint.write(tmp_path / "faint.html"))).said()

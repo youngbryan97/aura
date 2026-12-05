@@ -345,6 +345,8 @@ class _Maker:
         if best is not None and not best.course and (kit := kit_for(best)) is not None:
             best = await self._on_a_kit(best, kit)
         if best is not None:
+            # Designed again, its tests are still tried on the day they were written to.
+            best.tried_on = best.tried_on or (before.tried_on if before is not None else "")
             self.design = best
             self.work.happened("design", design=best.model_dump())
             self.work.says(f"{best.name}: {best.about} {len(best.rules)} rules"
@@ -602,7 +604,13 @@ class _Maker:
         """What every ask about the program begins with: how such a program is written, and the design of this one. It
         goes to her model as a message of its own, so the next ask reads on from the end of it."""
         assert self.design is not None
+        self._on_its_day()
         return f"{self._interface()}\n\n{self.design.said()}"
+
+    def _on_its_day(self) -> None:
+        """The day its tests are tried on, where it has none yet: today, and that day from then on (Design.tried_on)."""
+        if self.design is not None and not self.design.tried_on and self.design.kind in {"app", "game"}:
+            self.design.tried_on = time.strftime("%Y-%m-%d")
 
     def _interface(self) -> str:
         design = self.design
@@ -959,9 +967,13 @@ class _Maker:
         again would go round again. LIVE 29 November 2026 a hedgehog game was gone on with for two days, and each time a test was
         written, the mend tried the time before was tried, it was put back, and it was made again, 28 checks holding each time."""
         was = self.came_from
-        # A program left by another engine is gone on with by this one: what it can do now may be what that one could not.
-        if not was or was.get("code") != _sha(self.parts.code()) or was.get("engine") != engine() or int(was.get("again") or 0) < 1:
+        if not was or was.get("code") != _sha(self.parts.code()) or int(was.get("again") or 0) < 1:
             return False
+        # A program left by another engine is tried by this one as it was left, and gone on with where it fails otherwise: what
+        # the engine can do now may be what it could not. Where it fails just as it did, what changed in the engine does not reach
+        # what fails of it, and going on would go round again. LIVE 5 December 2026 every change to the engine reopened every
+        # program left as far as it goes: Hedgehog Hill was gone on with 35 times in ten days, a dinner planner 36, each going on
+        # costing her a quarter of an hour, and neither held one check more for it.
         self.trial = await self.tried(what="Trying it as it was left")
         failing = sorted(r.name for r in self.trial.failing())
         if not failing or failing != sorted(was.get("failing") or []):
@@ -1086,6 +1098,7 @@ class _Maker:
     # ── 4. trying and mending ────────────────────────────────────────
 
     async def tried(self, parts: Parts | None = None, what: str = "Trying it", *, quiet: bool = False) -> Trial:
+        self._on_its_day()
         design, parts = self.design, parts or self.parts
         assert design is not None
         if design.kind == "tool":
@@ -2303,9 +2316,11 @@ class _Maker:
                 logger.info("%s does not run as it stands (%s); what ran before it is what is opened.", design.name, ", ".join(r.name for r in self.trial.breaks()))
             else:
                 await asyncio.to_thread(lambda: governed("write_text", path, self.page()))
-        code, came = _sha(self.parts.code()), self.came_from
-        stood = {"code": code, "failing": sorted(r.name for r in self.trial.failing()), "engine": engine(),
-                 "again": int(came.get("again") or 0) + 1 if came.get("code") == code and came.get("engine") == engine() else 0,
+        code, came, failing = _sha(self.parts.code()), self.came_from, sorted(r.name for r in self.trial.failing())
+        # How many times in a row it was gone on with and came out as it went in: the same code, failing the same checks. Counted
+        # across changes to the engine that makes it, where they change nothing of what fails (_as_far_as_it_goes).
+        stood = {"code": code, "failing": failing, "engine": engine(),
+                 "again": int(came.get("again") or 0) + 1 if came.get("code") == code and sorted(came.get("failing") or []) == failing else 0,
                  "rewritten": self._rewritten or str(came.get("rewritten") or "")}
         record = {"title": design.name, "accent": design.look.accent, "asked": self.asked, "design": design.model_dump(),
                   "parts": {"functions": self.parts.functions, "text": self.parts.text, "tests": self.parts.tests,
@@ -2684,7 +2699,8 @@ def engine() -> str:
 
 def at_its_end(folder: Path) -> bool:
     """Whether a program was last left as far as it goes as this engine makes it: gone on with from where it stood more than
-    once, and nothing came of it. Her own time does not go on with it again (core/agency/what_she_could_do.py)."""
+    once, and nothing came of it. Her own time does not go on with it again (core/agency/what_she_could_do.py). One left so by
+    another engine is gone on with once more, and that once is a trial of it as it was left (_as_far_as_it_goes)."""
     _diagnosed, _tried, stood = _mending_of(folder)
     return bool(stood) and stood.get("engine") == engine() and int(stood.get("again") or 0) >= 2
 

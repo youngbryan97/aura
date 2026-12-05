@@ -178,7 +178,7 @@ def test_what_she_chooses_is_done_and_what_came_of_it_is_learned_and_kept(tmp_pa
     (finding,) = again.found
     assert finding["what"] == "There is something left to explore."
     assert finding["outcome"]["what_came_of_it"] == "three steps further"
-    assert finding["outcome"]["how_far_it_got"] == 0.75
+    assert finding["got"] == 0.75 and "how_far_it_got" not in finding["outcome"], "kept beside what is told of it, and not among it"
 
 
 def test_what_she_was_in_the_middle_of_when_she_was_closed_is_known_when_she_is_opened(tmp_path):

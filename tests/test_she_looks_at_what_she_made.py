@@ -183,7 +183,7 @@ def test_what_she_makes_of_what_she_did_is_hers_kept_and_hers_to_tell(tmp_path, 
     hers.reflects = reflects
     hers.offers("wants", lambda: [Option("find_out:tides", "find_out", "find out more about tides", "she wondered", does=does)])
     done = asyncio.run(hers.once())
-    assert asked[0]["what_you_did"] == "find out more about tides" and asked[0]["how_far_it_got"] == 0.5
+    assert asked[0]["what_you_did"] == "find out more about tides" and "how_far_it_got" not in asked[0], "what came of it is told in words"
     assert done["thinks"].startswith("The moon half") and hers.thoughts[-1]["worth"] == 0.9
     assert done["reward"] == pytest.approx(CameOf(0.5, 0.9).reward(60.0), abs=0.02), "what was read of her counts beside how far it got"
     assert hers.found[-1]["thought"] and "what you made of it: The moon half" in hers.where_she_is()

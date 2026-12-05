@@ -223,6 +223,8 @@ async def _tell(find: dict[str, Any]) -> bool:
         evidence = {"what_you_made_of_it": find["what"], "about": find["about"]}
     else:
         evidence = {"what_you_found": find["what"], "about": find["about"], "where": find.get("where") or ""}
+    # How far it got is her chooser's reckoning, kept with findings made before 5 December 2026, and not hers to read out as a figure.
+    outcome = {name: value for name, value in outcome.items() if name != "how_far_it_got"}
     if outcome:
         evidence["recorded_outcome"] = outcome
     await nobody_waiting()

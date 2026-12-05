@@ -189,7 +189,10 @@ class HerOwnTime:
         she would tell. None where she was not asked or said nothing that could be read."""
         if self.reflects is None:
             return None
-        facts = {"what_you_did": option.what, "why_you_did_it": option.why, "what_came_of_it": came.what, "how_far_it_got": round(came.got, 2),
+        # What came of it is given in words. How far it got is her chooser's reckoning, and is not handed to her model as a number to
+        # read: LIVE 4 December 2026 "how_far_it_got": 0.0 beside "16 of 17 things asked of it are so" came back to Bryan as "the
+        # metric is a binary gate ... the whole thing reads as 0.0 to whatever's tracking it".
+        facts = {"what_you_did": option.what, "why_you_did_it": option.why, "what_came_of_it": came.what,
                  **({"it_was_stopped": True} if came.put_down else {})}
         try:
             got = await asyncio.wait_for(self.reflects(facts), timeout=THINKING_S)
@@ -210,7 +213,7 @@ class HerOwnTime:
             # among everything she could do.
             if option.kind != "tell":
                 self.finds(option.what, thinks, thought=True, moved=abs(came.worth) if came.worth is not None else 0.0,
-                           outcome=facts)
+                           outcome=facts, got=came.got)
             logger.info("What she makes of it (%s): %s", "its worth not read" if came.worth is None else f"{came.worth:+.2f}", thinks[:200])
         return thought
 
@@ -228,13 +231,15 @@ class HerOwnTime:
         return new
 
     def finds(self, about: str, what: str, where: str = "", *, thought: bool = False, moved: float = 0.0,
-              outcome: dict[str, Any] | None = None) -> None:
+              outcome: dict[str, Any] | None = None, got: float | None = None) -> None:
         """Something she found on her own, or ``thought`` of something she did that ``moved`` her that far, 0 to 1, held
-        until it is told or is old."""
+        until it is told or is old; ``got`` is how far what she did got, kept beside it and not among what is told of it."""
         with self._lock:
-            self.found.append({"about": str(about)[:120], "what": " ".join(str(what).split())[:600], "where": str(where)[:300], "at": time.time(),
+            # What it is about is kept whole: a request cut off where its words ran over was read as cut off by whoever asked.
+            self.found.append({"about": " ".join(str(about).split())[:600], "what": " ".join(str(what).split())[:600], "where": str(where)[:300], "at": time.time(),
                                **({"thought": True, "moved": round(float(moved), 3)} if thought else {}),
-                               **({"outcome": dict(outcome)} if outcome is not None else {})})
+                               **({"outcome": dict(outcome)} if outcome is not None else {}),
+                               **({"got": round(float(got), 3)} if got is not None else {})})
             del self.found[:-HELD]
 
     def reads_what_her_agents_found(self) -> int:

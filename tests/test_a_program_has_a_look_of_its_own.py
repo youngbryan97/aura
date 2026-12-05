@@ -30,7 +30,11 @@ ACCENTS = ["#ffd166", "#4c6ef5", "#e63946", "#2a9d8f", "#f4a261", "#111111", "#f
 def test_every_colour_worked_out_stands_out_as_far_as_the_standard_asks(ground, accent):
     t = tokens_of(Look(accent=accent, ground=ground))
     assert _contrast(t["--ink"], t["--surface"]) >= STANDS_OUT and _contrast(t["--ink"], t["--ground"]) >= QUIET_STANDS_OUT
-    assert _contrast(t["--quiet"], t["--surface"]) >= QUIET_STANDS_OUT
+    assert _contrast(t["--quiet"], t["--surface"]) >= QUIET_STANDS_OUT and _contrast(t["--quiet"], t["--ground"]) >= QUIET_STANDS_OUT
+    # What is good, bad or to be watched, which the window's own Start over is said in: LIVE 5 December 2026 at 2.4 to 1 on a dark look.
+    for signal in ("--good", "--bad", "--warm"):
+        assert min(_contrast(t[signal], t["--surface"]), _contrast(t[signal], t["--ground"])) >= STANDS_OUT, (signal, t[signal])
+        assert _contrast(t[signal], t["--on-accent"]) >= QUIET_STANDS_OUT, (signal, t[signal])
     assert _contrast(t["--accent"], t["--ground"]) >= A_CONTROL_STANDS_OUT
     assert _contrast(t["--on-accent"], t["--accent"]) >= QUIET_STANDS_OUT
     assert t["color-scheme"] == ("dark" if ground in ("#0b1d2e", "#1a1a1a", "#2b1a3d", "#004d40") else "light") or ground == "#7a7a7a"

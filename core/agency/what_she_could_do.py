@@ -130,7 +130,9 @@ def left_unmet(carry_on: Callable[[Any], Awaitable[None]]) -> list[Option]:
                           what=f"{now} of {len(request.parts)} things asked of it are so, and {met} were" + (f"; {holds:.0%} of what it is tried by holds, and {held:.0%} did" if held is not None and holds is not None else ""))
 
         why = f"{holds:.0%} of what it is tried by holds" if short and not missing else f"{missing} of what they asked is not so yet"
-        out.append(Option(f"carry_on:{request.id}", "carry_on", f"go on with what was asked: {_short(request.said)}", why,
+        # Named by the work, or by the whole of what was asked: never cut off. LIVE 4 December 2026 a request cut at "and it…" was
+        # read by her as cut off by whoever asked, and she built what she guessed its end to be.
+        out.append(Option(f"carry_on:{request.id}", "carry_on", f"go on with {_the_work(request)}", why,
                           known={"waiting": 1.0 - math.exp(-age / 3600.0), "met": met / max(1, met + missing), "tried": len(request.tries) / (len(request.tries) + 2.0),
                                  **({"holds": holds} if holds is not None else {})},
                           drives={"integrity": _asking("integrity")}, cost_s=900.0, does=does, about=kind_of_request(request)))
@@ -188,7 +190,7 @@ async def _look_into(hers: HerOwnTime, looks: LooksInto, of: str, about: str) ->
         hers.finds(question.question, evidence.answer, ", ".join(r.address for r in evidence.readings),
                    outcome={"inquiry_evidence": dataclasses.asdict(evidence)})
     result = "it is answered" if question.credit else "it remains unresolved"
-    return CameOf(got=one.got, what=f"asked “{_short(question.question)}”, and {result}; {len(one.read)} pages read, {len(new)} new"), inquiry
+    return CameOf(got=one.got, what=f"asked “{_whole(question.question)}”, and {result}; {len(one.read)} pages read, {len(new)} new"), inquiry
 
 
 
@@ -217,7 +219,7 @@ def things_to_find_out(hers: HerOwnTime, looks: LooksInto) -> list[Option]:
 
         held = hers.inquiries.get(f"want:{want.thing}")
         open_one = held.next() if held is not None else None
-        out.append(Option(f"find_out:{want.thing}", "find_out", f"find out more about {want.label}" + (f": {_short(open_one.question)}" if open_one is not None else ""), _short(want.why),
+        out.append(Option(f"find_out:{want.thing}", "find_out", f"find out more about {want.label}" + (f": {_whole(open_one.question)}" if open_one is not None else ""), _short(want.why),
                           known={"wanted": max(0.0, min(1.0, float(want.utility))), "new": 1.0 / (1.0 + want.contacts), "unfinished": 1.0 if want.unfinished else 0.0,
                                  "answered": held.met if held is not None else 0.0},
                           drives={"curiosity": _asking("curiosity")}, cost_s=90.0, does=does))
@@ -245,7 +247,7 @@ def things_to_tell(hers: HerOwnTime, tell: Callable[[dict[str, Any]], Awaitable[
             return CameOf(got=0.5, what=f"told them about {find['about']}")
 
         age = time.time() - float(find.get("at") or 0.0)
-        said = f"tell them what she thinks of {_short(find['about'], 90)}" if find.get("thought") else f"tell them what she found about {find['about']}"
+        said = f"tell them what she thinks of {find['about']}" if find.get("thought") else f"tell them what she found about {find['about']}"
         out.append(Option(f"tell:{find['about']}", "tell", said, _short(find["what"], 160),
                           known={"here": here(), "fresh": math.exp(-age / 21600.0), "moved": float(find.get("moved") or 0.0)},
                           drives={"social": _asking("social")}, cost_s=30.0, does=does))
@@ -293,7 +295,7 @@ async def _made(request: Any, make: Callable[[Any], Awaitable[None]], *, began: 
     so = met / max(1, len(request.parts))
     got = so if holds is None else holds if held is None or held >= 1.0 else max(0.0, (holds - held) / (1.0 - held))
     view = _what_she_thought_of(request)
-    return CameOf(got=max(0.0, min(1.0, got)), what=f"“{_short(request.said, 80)}”: {met} of {len(request.parts)} things asked of it are so"
+    return CameOf(got=max(0.0, min(1.0, got)), what=f"{_the_work(request)}: {met} of {len(request.parts)} things asked of it are so"
                   + (f"; {holds:.0%} of what it is tried by holds" + (f", and {held:.0%} did" if held is not None else "") if holds is not None else "")
                   + (f"; looking at it, she thought: {_short(view, 400)}" if view else ""))
 
@@ -349,7 +351,7 @@ def things_to_make(make: Callable[[Any], Awaitable[None]]) -> list[Option]:
         if request.stands not in {OPEN, PARTLY, UNMET, CUT_SHORT} or time.time() - (request.changed_at or request.opened_at) > STILL_WANTED_S:
             continue
         met = sum(1 for p in request.parts if p.stands == "met")
-        out.append(Option(f"make:{request.id}", "make", f"go on making what she set out to make: {_short(request.said)}", f"{len(request.missing())} of it is not so yet",
+        out.append(Option(f"make:{request.id}", "make", f"go on making {_the_work(request)}", f"{len(request.missing())} of it is not so yet",
                           known={"met": met / max(1, len(request.parts)), "tried": len(request.tries) / (len(request.tries) + 2.0)},
                           drives={"competence": _asking("competence")}, cost_s=900.0, does=lambda request=request: _made(request, make)))
         if len(out) >= OF_A_SORT - 1:
@@ -470,7 +472,7 @@ async def _by_any_part_of_her(goal: str, slug: str, goal_id: str, make: Callable
 
     parts, tries = (len(held.parts), len(held.tries)) if held is not None else (0, 0)
     met = sum(1 for part in held.parts if part.stands == "met") if held is not None else 0
-    return Option(f"act:{slug}", "act", f"do what she set herself: {_short(goal)}", "a goal of hers that asks for something to be done",
+    return Option(f"act:{slug}", "act", f"do what she set herself: {_whole(goal)}", "a goal of hers that asks for something to be done",
                   known={"met": met / max(1, parts), "tried": tries / (tries + 2.0)},
                   drives={"competence": _asking("competence")}, cost_s=900.0, does=acts)
 
@@ -509,7 +511,7 @@ async def act_of_a_goal(goal: str, *, hers: HerOwnTime, asks: Asks, looks: Looks
             return came
 
         held = hers.inquiries.get(f"goal:{slug}")
-        return Option(f"look_up:{slug}", "look_up", f"look into what she set herself: {_short(goal)}", "a goal of hers that asks for something to be known",
+        return Option(f"look_up:{slug}", "look_up", f"look into what she set herself: {_whole(goal)}", "a goal of hers that asks for something to be known",
                       known={"answered": held.met if held is not None else 0.0},
                       drives={"curiosity": _asking("curiosity")}, cost_s=90.0, does=looked)
     # One she has begun is gone on with where she began it while her model is not there to read it.
@@ -526,7 +528,7 @@ async def act_of_a_goal(goal: str, *, hers: HerOwnTime, asks: Asks, looks: Looks
         got = min(1.0, observed / goals.CALLS_A_PASS)
         return CameOf(got=got, what=f"{observed} observed steps further. The record is {after.status}.")
 
-    return Option(f"goal:{slug}", "goal", f"work on her own goal: {_short(goal)}", f"{record.passes} passes at it, {len(record.steps)} steps",
+    return Option(f"goal:{slug}", "goal", f"work on her own goal: {_whole(goal)}", f"{record.passes} passes at it, {len(record.steps)} steps",
                   known={"tried": record.passes / (record.passes + 4.0), "quiet": record.quiet_passes / (record.quiet_passes + 1.0), "stalled": float(record.status == goals.STALLED)},
                   drives={"competence": _asking("competence")}, cost_s=240.0, does=works)
 
@@ -560,6 +562,18 @@ async def goals_of_hers(hers: HerOwnTime, asks: Asks, looks: LooksInto,
         if len(out) >= OF_A_SORT:
             break
     return out
+
+
+def _whole(words: str) -> str:
+    """Words as they were said, on one line, and never cut: what was asked or wondered, cut where it ran long, was read by her
+    model as cut off by whoever said it (LIVE 4 December 2026, "the request cut off at 'and it…'")."""
+    return " ".join(str(words).split())
+
+
+def _the_work(request: Any) -> str:
+    """A request by the name of what was made for it, or by the whole of what was asked where nothing is named yet."""
+    name = " ".join(str(getattr(request, "project_name", "") or "").split())
+    return name or f"what was asked: “{_whole(request.said)}”"
 
 
 def _short(words: str, most: int = 120) -> str:

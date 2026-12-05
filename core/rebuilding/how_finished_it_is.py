@@ -59,9 +59,14 @@ _MEASURED = page_script(r"""
     if (/^(BUTTON|A)$/.test(el.tagName) && el.scrollWidth > el.clientWidth + 2 && getComputedStyle(el).overflow !== 'visible') found.push(`the text of "${say(el)}" is cut off`);
   }
   if (document.documentElement.scrollWidth > innerWidth + 2) found.push(`the window scrolls sideways at ${innerWidth} pixels wide`);
-  const lum = (c) => { const v = (c.match(/[\d.]+/g) || [0, 0, 0]).slice(0, 3).map((x) => { x = Number(x) / 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); });
+  // A colour as the page computes it: rgb() with channels to 255, or color(srgb ...) with channels to 1, which is what a mix of
+  // two colours comes to. LIVE 5 December 2026 a card mixed from two light colours was read as black, and its dark words as
+  // standing out 1.4 to 1 from it.
+  const channels = (c) => { const m = (c.replace(/^color\(\s*srgb/, "").match(/[\d.]+(e-?\d+)?/g) || [0, 0, 0]).map(Number); const scale = /^color\(/.test(c) ? 1 : 255;
+    return [m.slice(0, 3).map((x) => x / scale), m.length >= 4 ? m[3] : 1]; };
+  const lum = (c) => { const v = channels(c)[0].map((x) => (x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4)));
     return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
-  const opaque = (c) => { const m = c.match(/[\d.]+/g) || []; return m.length >= 3 && (m.length < 4 || Number(m[3]) > 0.5); };
+  const opaque = (c) => { const [v, alpha] = channels(c); return v.length >= 3 && alpha > 0.5; };
   const behind = (el) => { for (let e = el; e; e = e.parentElement) { const bg = getComputedStyle(e).backgroundColor; if (opaque(bg)) return bg; } return 'rgb(255,255,255)'; };
   const seen = new Set();
   const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);

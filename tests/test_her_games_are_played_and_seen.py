@@ -159,7 +159,8 @@ def test_a_rule_is_tested_again_once_however_often_it_is_gone_on_with(tmp_path):
 
 
 def test_going_on_from_where_going_on_changed_nothing_is_as_far_as_it_goes(tmp_path, monkeypatch):
-    made = _maker(tmp_path, _Model())
+    model = _Model()
+    made = _maker(tmp_path, model)
     rewrites: list[str] = []
 
     async def tried(*_a, **_k):
@@ -174,8 +175,8 @@ def test_going_on_from_where_going_on_changed_nothing_is_as_far_as_it_goes(tmp_p
     code, engine = maker._sha(made.parts.code()), maker.engine()
     made.came_from = {"code": code, "failing": ["a puddle touched ends it"], "again": 0, "engine": engine}
     assert asyncio.run(made._as_far_as_it_goes()) is False and not made.at_its_end
-    made.came_from = {"code": code, "failing": ["a puddle touched ends it"], "again": 1, "engine": "another"}
-    assert asyncio.run(made._as_far_as_it_goes()) is False, "a program left by another engine is gone on with by this one"
+    made.came_from = {"code": code, "failing": ["it rolls"], "again": 1, "engine": "another"}
+    assert asyncio.run(made._as_far_as_it_goes()) is False, "left by another engine and failing otherwise now, it is gone on with"
     made.came_from = {"code": code, "failing": ["a puddle touched ends it"], "again": 1, "engine": engine}
     assert asyncio.run(made._as_far_as_it_goes()) is True and made.at_its_end and len(rewrites) == 1
     said = " ".join(row.get("words", "") for row in made.work.seen()["happened"])
@@ -183,6 +184,12 @@ def test_going_on_from_where_going_on_changed_nothing_is_as_far_as_it_goes(tmp_p
     # Written whole again from just there once already: not again.
     made.came_from = {"code": code, "failing": ["a puddle touched ends it"], "again": 2, "rewritten": code, "engine": engine}
     assert asyncio.run(made._as_far_as_it_goes()) is True and len(rewrites) == 1
+    # Left so by another engine, and failing just as it did: tried as it was left, and left. LIVE 5 December 2026 every change to
+    # the engine reopened every program left as far as it goes, Hedgehog Hill 35 times in ten days, holding not one check more.
+    made.at_its_end, made.came_from = False, {"code": code, "failing": ["a puddle touched ends it"], "again": 2, "rewritten": code, "engine": "another"}
+    asked = list(model.asked)
+    assert asyncio.run(made._as_far_as_it_goes()) is True and made.at_its_end and len(rewrites) == 1
+    assert model.asked == asked, "her model was asked nothing"
     # What fails having changed (a new check, say) is not where it was left: it is gone on with.
     made.came_from = {"code": code, "failing": ["something else"], "again": 3, "engine": engine}
     assert asyncio.run(made._as_far_as_it_goes()) is False

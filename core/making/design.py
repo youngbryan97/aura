@@ -96,6 +96,10 @@ class Design(BaseModel):
     #: For a game built on a kit (core/making/kits.py), what the kit is given. Worked out after the design and never asked for in it,
     #: so it is no part of the shape her model writes a design in.
     course: SkipJsonSchema[dict[str, Any]] = Field(default_factory=dict)
+    #: The day its tests are tried on, YYYY-MM-DD: the day they were first written to, and the same every day after, so that a test
+    #: of "this week" means the week it was written in. LIVE 5 December 2026 a run tracker's tests said "today is 2026-11-23" and
+    #: were tried on the clock of whatever day it was, and what held on one day failed a week later. Never asked of her model.
+    tried_on: SkipJsonSchema[str] = Field("")
 
     def said(self) -> str:
         """The design as whoever writes it reads it."""
@@ -117,7 +121,17 @@ class Design(BaseModel):
         painted = [p for p in self.pictures if p.kind != "icon"]
         if painted and self.kind in {"game", "app"}:
             lines += ["Pictures there are of it, by their names:", *(f"  {p.name} ({p.kind}): {p.shows}" for p in painted)]
+        if self.tried_on and self.kind in {"game", "app"}:
+            lines.append(f"Its tests are tried as on {on_the_day(self.tried_on)}, at noon: in them new Date(), Date.now() and dates.today() give that day.")
         return "\n".join(lines)
+
+
+def on_the_day(day: str) -> str:
+    """A day, YYYY-MM-DD, as it is said: "Saturday 5 December 2026"."""
+    import datetime
+
+    at = datetime.date.fromisoformat(day)
+    return f"{at:%A} {at.day} {at:%B %Y}"
 
 
 def with_an_icon(design: Design) -> Design:
@@ -243,6 +257,8 @@ def that_can_be_read_on(accent: str) -> str:
 A_CONTROL_STANDS_OUT = 3.0
 #: How far words are to stand out where they are quiet, and still read (WCAG 2.1, 1.4.3, AA).
 QUIET_STANDS_OUT = 4.5
+#: The colours what is good, bad, or to be watched is said in, on a light ground and on a dark one (core/making/frame.css).
+SIGNALS = {"--good": ("#17803d", "#4ccb7c"), "--bad": ("#c0362c", "#ff8177"), "--warm": ("#9a6700", "#e0a93b")}
 #: The type a program may be set in: each a family of faces this machine and most others have, best first.
 TYPE = {"system": '-apple-system, "SF Pro Text", system-ui, sans-serif',
         "humanist": '"Avenir Next", "Segoe UI", "Gill Sans", system-ui, sans-serif',
@@ -291,7 +307,10 @@ def tokens_of(look: Look) -> dict[str, str]:
         # Words are read on what stands on the ground and on the ground itself.
         ink = _moved_until(_mixed(ground, far, 0.85), far,
                            lambda c: _contrast(c, surface) >= STANDS_OUT and _contrast(c, ground) >= QUIET_STANDS_OUT)
-        quiet = _moved_until(_mixed(surface, ink, 0.55), ink, lambda c: _contrast(c, surface) >= QUIET_STANDS_OUT)
+        # Quiet words are read on the ground as well as on what stands on it. LIVE 5 December 2026 two dinner planners' quiet words
+        # stood out 4.5 to 1 from their surface and 4.48 from the ground they were written on.
+        quiet = _moved_until(_mixed(surface, ink, 0.55), ink,
+                             lambda c: _contrast(c, surface) >= QUIET_STANDS_OUT and _contrast(c, ground) >= QUIET_STANDS_OUT)
         # Words on the accent are near black on a dark ground and white on a light one, so that moving the accent away from the
         # ground makes it stand out from the ground and its words stand out from it, both at once.
         on_accent = "#111111" if dark else "#ffffff"
@@ -299,6 +318,13 @@ def tokens_of(look: Look) -> dict[str, str]:
                               lambda c: _contrast(c, ground) >= A_CONTROL_STANDS_OUT and _contrast(c, on_accent) >= QUIET_STANDS_OUT)
         out.update({"--ground": ground, "--surface": surface, "--ink": ink, "--quiet": quiet, "--line": _mixed(surface, ink, 0.14),
                     "--accent": accent, "--on-accent": on_accent, "color-scheme": "dark" if dark else "light"})
+        # What is good, bad or to be watched is said in its colour, on the ground and on what stands on it, and words are written
+        # on it as on the accent. LIVE 5 December 2026 five of her apps with a dark look of their own had the window's Start over
+        # at 2.4 to 3.0 to 1, in the red that is read on a light ground: no mend of the program could reach it.
+        for name, (light, on_dark) in SIGNALS.items():
+            out[name] = _moved_until(on_dark if dark else light, far,
+                                     lambda c: _contrast(c, surface) >= STANDS_OUT and _contrast(c, ground) >= STANDS_OUT
+                                     and _contrast(c, on_accent) >= QUIET_STANDS_OUT)
     if look.type:
         out["--font"] = TYPE[look.type]
     if look.corners:

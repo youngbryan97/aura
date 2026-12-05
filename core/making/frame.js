@@ -266,7 +266,12 @@ const Frame = (() => {
   // An accent white words can be read on, darkened until they can (core/making/design.py, that_can_be_read_on), whoever set it:
   // its design, or the program itself with look: { accent }.
   const lightOf = (hex) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
-  const readable = (hex) => { if (!/^#[0-9a-f]{6}$/i.test(hex || "")) return null; let c = hex.toLowerCase(); for (let i = 0; i < 40 && 1.05 / (lightOf(c) + 0.05) < 4.8; i++) c = "#" + [1, 3, 5].map((j) => Math.floor(parseInt(c.slice(j, j + 2), 16) * 0.95).toString(16).padStart(2, "0")).join(""); return c; };
+  // An accent the words on it can be read on: darkened under white words, and lightened under the near black ones a dark look of
+  // its own writes on it. LIVE 5 December 2026 a watchlist with a dark look set its accent as it ran, and it was darkened for white
+  // words that were near black, 3.7 to 1.
+  const readable = (hex) => { if (!/^#[0-9a-f]{6}$/i.test(hex || "")) return null; const on = getComputedStyle(document.documentElement).getPropertyValue("--on-accent").trim(), dark = /^#[0-9a-f]{6}$/i.test(on) && lightOf(on) < 0.179;
+    const stands = (c) => (dark ? (lightOf(c) + 0.05) / (lightOf(on) + 0.05) : 1.05 / (lightOf(c) + 0.05)) >= 4.8;
+    let c = hex.toLowerCase(); for (let i = 0; i < 40 && !stands(c); i++) c = "#" + [1, 3, 5].map((j) => { const v = parseInt(c.slice(j, j + 2), 16); return Math.min(255, dark ? Math.ceil(v + (255 - v) * 0.08) : Math.floor(v * 0.95)).toString(16).padStart(2, "0"); }).join(""); return c; };
   function open(program) {
     P = program; live = true; seed = (Date.now() ^ (Math.random() * 1e9)) | 0;
     document.title = P.name;
@@ -712,7 +717,11 @@ const Frame = (() => {
         // Where there are tabs, one of them is the one that is open. LIVE 28 November 2026 a vocabulary trainer's tabs showed none as open.
         const tabs = every(v).find((n) => n.props.role === "tablist" && n.kids.length && !n.kids.some((k) => String(k.props && k.props.class || "") === "on")); must(!tabs, `none of its tabs (${tabs && tabs.kids.map(words).join(", ")}) is shown as the one open: what is chosen is none of them`); return v; };
       check("it is shown", () => { seed = 7; shownAt(P.initial()); if (P.designed) shownAt({ ...P.initial(), ...copy(P.designed) }); });
-      check("it begins with nothing in it that nobody put there", () => { seed = 7; const s = P.initial(); const mine = Object.keys(P.designed || {}).filter((k) => Array.isArray(P.designed[k]) && Array.isArray(s[k]) && s[k].some((x) => x && typeof x === "object" && "id" in x && Object.values(x).every((v) => v === null || typeof v !== "object"))); must(!mine.length, `it begins with records already in ${mine.join(", ")}: it is to begin empty, for whoever uses it to fill`);
+      // What its lists hold is kept by whoever uses it, where its design says it is for keeping things or says nothing of it, and
+      // not where it shows what it was made with. LIVE 5 December 2026 an album explorer was held to begin with no tracks, and a
+      // settings explorer to fill its panels by being used.
+      const keptByThem = () => P.used !== "something else";
+      check("it begins with nothing in it that nobody put there", () => { if (!keptByThem()) return ""; seed = 7; const s = P.initial(); const mine = Object.keys(P.designed || {}).filter((k) => Array.isArray(P.designed[k]) && Array.isArray(s[k]) && s[k].some((x) => x && typeof x === "object" && "id" in x && Object.values(x).every((v) => v === null || typeof v !== "object"))); must(!mine.length, `it begins with records already in ${mine.join(", ")}: it is to begin empty, for whoever uses it to fill`);
         // What is worked out from what is put in is nothing, too, where nothing has been: the example of the design's state is an example.
         const tells = (x) => (typeof x === "number" ? x !== 0 : x && typeof x === "object" && Object.values(x).some(tells));
         const copied = Object.keys(P.designed || {}).filter((k) => P.designed[k] && typeof P.designed[k] === "object" && tells(P.designed[k]) && JSON.stringify(P.designed[k]) === JSON.stringify(s[k]));
@@ -815,7 +824,7 @@ const Frame = (() => {
         while (edge.length) for (const k of reaches(edge.pop())) if (!seen.has(k)) { seen.add(k); edge.push(k); }
         const unused = named.filter((k) => !seen.has(k));
         must(!unused.length, `${unused.slice(0, 8).join(", ")}: written in it, and nothing it does reaches ${unused.length > 1 ? "them" : "it"}; use ${unused.length > 1 ? "them" : "it"} where meant, or take ${unused.length > 1 ? "them" : "it"} out`); });
-      check("it can be filled from how it opens", () => { const kept = Object.keys(P.designed || {}).filter((k) => Array.isArray(P.designed[k])); if (!kept.length) return "";
+      check("it can be filled from how it opens", () => { const kept = Object.keys(P.designed || {}).filter((k) => Array.isArray(P.designed[k])); if (!kept.length || !keptByThem()) return "";
         const sizes = (s) => kept.map((k) => (s && Array.isArray(s[k]) ? s[k].length : 0));
         for (let sd = 1; sd <= 4; sd++) { seed = sd; let s = P.initial(); const at = sizes(s); for (let i = 0; i < 60; i++) { s = fill(s, i + sd); s = act(s); const j = sizes(s).findIndex((n, j) => n > at[j]); if (j >= 0) return `${kept[j]} is filled from how it opens`; } }
         // What each button shown as it opens does, pressed there, as a debugger steps through: one that changes nothing is where to
