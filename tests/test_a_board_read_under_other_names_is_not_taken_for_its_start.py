@@ -49,6 +49,41 @@ def test_a_first_game_has_nothing_to_hold_it_to() -> None:
     assert not _other_kinds_than_it_begins_with(_start("12345321", "6"), None)
 
 
+def test_refreshing_an_opening_checks_another_grid_without_replacing_retained_kinds(monkeypatch) -> None:
+    from core.agency import playing_pieces_by_kind as play
+    from core.perception.pieces_by_their_look import Looks
+
+    bad, good = (SimpleNamespace(rows=8, columns=8, top=top) for top in (200, 160))
+    known = SimpleNamespace(start=KEPT.start, rows=8, columns=8)
+    retained = Looks(kinds=[object()], cut=0.25)
+    monkeypatch.setattr(play, "squares_of_one_ground", lambda _: bad)
+    monkeypatch.setattr(play, "_ruled_by_its_period", lambda _: good)
+
+    def read(_, current, *, lattice):
+        assert current.cut_before == retained.cut and current.before == retained.kinds
+        return SimpleNamespace(start=_start("12345321", "6") if lattice is bad else KEPT.start, lattice=lattice)
+
+    monkeypatch.setattr(play, "a_board_of_two_sides_at_its_start", read)
+    assert play.a_start_known_again(object(), retained, known).lattice is good
+
+
+def test_a_learned_piece_name_survives_a_checkpoint_and_is_used_in_speech() -> None:
+    from core.agency.how_the_pieces_move import HowThePiecesMove
+    from core.agency.pieces_by_their_kind import Move, Position
+    from core.agency.playing_pieces_by_kind import said_of_a_move
+
+    start = {(0, 0): (0, "0"), (3, 3): (1, "0")}
+    learned = HowThePiecesMove.from_the_start(4, 4, start)
+    learned.names["0"] = "runner"
+    saved = learned.as_memory()
+    restored = HowThePiecesMove.from_memory(saved)
+    assert restored is not None
+    position = Position(cells=start, turn=0)
+    assert said_of_a_move(restored.family(), position, Move((0, 0), (1, 0)), restored, True) == "my runner from a1 to a2"
+    del saved["names"]
+    assert HowThePiecesMove.from_memory(saved).names == {}
+
+
 def test_looks_kept_that_cannot_be_read_back_are_said(caplog, monkeypatch) -> None:
     """Read back as none, kept looks would have the next board name its kinds afresh; that is said."""
     import logging

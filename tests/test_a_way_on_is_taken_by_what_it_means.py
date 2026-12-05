@@ -213,6 +213,10 @@ def test_a_mixed_surface_uses_what_previously_worked_before_reopening_it(monkeyp
     assert asyncio.run(way_on.took_a_way_on(app, goal, keep, nothing_answered=True, seen=current))
     assert pressed == ["Send"]
     assert keep["surface_is_controls"]
+    keep.update(board_kinds_unresolved=True, way_on_looked_at=-1e9)
+    assert not asyncio.run(way_on.took_a_way_on(app, goal, keep, nothing_answered=True, seen=current))
+    assert pressed == ["Send"]
+    assert not keep["surface_is_controls"]
 
 
 def test_a_retry_uses_the_matching_native_control_when_the_pointer_did_not_change_the_view(monkeypatch):

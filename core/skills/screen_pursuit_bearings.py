@@ -696,10 +696,8 @@ def _say_what_kind_of_problem(
 ) -> None:
     """Name the shape of what she is in, once she has worked out enough to name it.
 
-    Recognising the kind of problem is the general part; what it calls for is
-    allowed to be as specialised as the problem is. Said out loud because a
-    watcher cannot otherwise tell a mind that recognised its situation from
-    one that got lucky in it.
+    Keep the computational classification in diagnostics. It describes what
+    her solver can measure at this point, independently of the world's name.
     """
     # Imported here rather than at module level: the module these
     # came from imports this one. A call-time import also still
@@ -724,7 +722,7 @@ def _say_what_kind_of_problem(
     if not suits.shape.transition_known:
         return
     said_already["shape"] = True
-    _said_unless_playing(f"I know what kind of thing this is now: {suits.shape.named()}.")
+    logger.info("problem shape recognised: %s", suits.shape.named())
 
 
 #: How many screenfuls down she will look for the thing before deciding the

@@ -202,11 +202,12 @@ def _ruled_by_its_period(picture: Any) -> Lattice | None:
     return Lattice(left=left, top=top, width=width, height=height, columns=columns, rows=rows)
 
 
-def a_board_of_two_sides_at_its_start(picture: Any, looks: Looks | None = None) -> Seat | None:
+def a_board_of_two_sides_at_its_start(picture: Any, looks: Looks | None = None, *,
+                                      lattice: Lattice | None = None) -> Seat | None:
     """A board with two sides of pieces facing each other, each in the rows at its own end, nothing between: a game of
     pieces about to begin. Her seat is at the side nearest the bottom of the picture. ``looks`` are the looks she knows
     from an earlier sitting, so each kind keeps its name. None where the picture shows none."""
-    lattice = squares_of_one_ground(picture) or _ruled_by_its_period(picture)
+    lattice = lattice or squares_of_one_ground(picture) or _ruled_by_its_period(picture)
     if lattice is None or lattice.rows < 4:
         return None
     looks = looks if looks is not None else Looks()
@@ -239,6 +240,23 @@ def a_board_of_two_sides_at_its_start(picture: Any, looks: Looks | None = None) 
     seat = Seat(lattice=lattice, looks=looks, her_seen_side=other, rows=lattice.rows, columns=lattice.columns)
     seat.start = seat.as_rules(seen)
     return seat
+
+
+def a_start_known_again(picture: Any, looks: Looks, learned: HowThePiecesMove) -> Seat | None:
+    """Refresh the visual templates on a grid whose complete opening position matches the retained kinds."""
+    from core.agency.how_the_pieces_move import turned_round_from
+
+    opening = learned.start
+    turned = turned_round_from(opening, learned.rows, learned.columns)
+    for detect in (squares_of_one_ground, _ruled_by_its_period):
+        grid = detect(picture)
+        if grid is None or (grid.rows, grid.columns) != (learned.rows, learned.columns):
+            continue
+        current = Looks(before=list(looks.kinds), cut_before=looks.cut)
+        seat = a_board_of_two_sides_at_its_start(picture, current, lattice=grid)
+        if seat is not None and (seat.start == opening or seat.start == turned):
+            return seat
+    return None
 
 
 def _square_named(square: tuple[int, int], first_is_hers: bool, rows: int, columns: int) -> str:

@@ -404,11 +404,14 @@ async def took_a_way_on(target_app: str, goal: str, keep: dict[str, Any], *, not
     # What the goal sets comes before what it asks done: a form is filled in before it is sent
     # (core/skills/screen_pursuit_a_setting.py).
     from .screen_pursuit_a_setting import set_what_the_goal_sets, without_its_settings
-    from .screen_pursuit_what_a_control_led_to import transitions_known_here
+    from .screen_pursuit_what_a_control_led_to import reached_a_known_destination, transitions_known_here
 
-    transitions = await asyncio.to_thread(
-        transitions_known_here, target_app, [region["text"] for region in _regions(reading)],
-    )
+    labels = [region["text"] for region in _regions(reading)]
+    if keep.get("board_kinds_unresolved") and await asyncio.to_thread(reached_a_known_destination, target_app, labels):
+        logger.info("%r shows a known destination while the board is being read again", target_app)
+        keep["surface_is_controls"] = False
+        return False
+    transitions = await asyncio.to_thread(transitions_known_here, target_app, labels)
     if from_a_window and transitions:
         keep["surface_is_controls"] = True
 

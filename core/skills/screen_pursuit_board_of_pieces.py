@@ -78,6 +78,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     from core.agency.playing_pieces_by_kind import (
         BoardSession,
         a_board_of_two_sides_at_its_start,
+        a_start_known_again,
         play_pieces_by_kind,
     )
     from core.capabilities import window_server
@@ -118,6 +119,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         keep["board_refused_with_words"] = words
         return None
     keep["board_looked_for_at"] = now
+    keep.pop("board_kinds_unresolved", None)
     window = await asyncio.to_thread(window_server.window_of, target_app)
     if window is None:
         return None
@@ -145,9 +147,20 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     kept = await asyncio.to_thread(_what_she_kept, target_app)
     seat = (retained.seat if retained is not None else
             await asyncio.to_thread(a_board_of_two_sides_at_its_start, picture, kept.get("looks")))
+    learned = keep.get("pieces_learned") or kept.get("rules")
+    if retained is None and learned is not None and kept.get("looks") is not None and (
+        seat is None or _fewer_than_it_begins_with(seat.start, learned) or
+        _other_kinds_than_it_begins_with(seat.start, learned)
+    ):
+        from core.perception.pieces_by_their_look import Looks
+
+        remembered = Looks.from_memory(kept_looks) if (kept_looks := kept.get("remembered_looks")) else kept["looks"]
+        fresh = await asyncio.to_thread(a_start_known_again, picture, remembered, learned)
+        if fresh is not None:
+            logger.info("%r opening matches the retained kinds on a refreshed grid at %s", target_app, fresh.lattice)
+            seat = fresh
     if seat is None:
         return None
-    learned = keep.get("pieces_learned") or kept.get("rules")
     if retained is None and _fewer_than_it_begins_with(seat.start, learned):
         # A game begins with every piece it will have and loses them as it goes: a board of two sides with fewer is a
         # game under way or over. LIVE 25 November 2026 a finished game's board, its sides still apart, was taken for
@@ -163,6 +176,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
                        target_app)
         keep["board_would_not_take"] = True
         keep["board_refused_with_words"] = words
+        keep["board_kinds_unresolved"] = True
         return None
     # The rehearsal she has in hand from a game this sitting, or the one kept with her record, whichever has run more
     # rounds: practice between games (core/agency/practising_between_games.py) keeps its rounds with the record.
@@ -536,6 +550,7 @@ def _kept_under(record: str) -> dict[str, Any]:
     kept: dict[str, Any] = {"app": str(held.get("app") or "")}
     if held.get("looks"):
         kept["looks"] = Looks.from_memory(held["looks"])
+        kept["remembered_looks"] = held["looks"]
         if not kept["looks"].kinds and (held["looks"] or {}).get("kinds"):
             # Its looks are what names the kinds everything else here is kept under: read back as none, the next
             # board would name them afresh, in the order a reading meets them.

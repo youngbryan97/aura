@@ -1162,6 +1162,7 @@ class HowThePiecesMove:
         return {
             "rows": self.rows, "columns": self.columns,
             "start": {key(sq): [side, kind] for sq, (side, kind) in self.start.items()},
+            "names": dict(self.names),
             "seen": {kind: {f"{d[0]},{d[1]}": way(w) for d, w in ways.items()} for kind, ways in self.seen.items()},
             "kept_off_attacked": dict(self.kept_off_attacked), "went_onto_attacked": dict(self.went_onto_attacked),
             "crosses": dict(self.crosses), "becomes": {k: list(v) for k, v in self.becomes.items()},
@@ -1186,7 +1187,9 @@ class HowThePiecesMove:
                 return int(row), int(column)
 
             learned = cls(rows=int(kept["rows"]), columns=int(kept["columns"]),
-                          start={square(k): (int(v[0]), str(v[1])) for k, v in kept["start"].items()})
+                          start={square(k): (int(v[0]), str(v[1])) for k, v in kept["start"].items()},
+                          names={k: v for k, v in (kept.get("names") or {}).items()
+                                 if isinstance(k, str) and isinstance(v, str) and v.strip()})
             for kind, ways in kept.get("seen", {}).items():
                 for d, w in ways.items():
                     seen = learned._of(kind, square(d))
