@@ -242,3 +242,29 @@ def test_the_programs_her_world_keeps_are_played_in_every_round_and_closed_with_
     name, written = practice._the_board_she_last_played()
     practice._learn_from_a_better_one(name, written)
     assert given[-1][1] is True
+
+
+def test_whether_a_practice_game_is_due_is_not_asked_on_her_loop(monkeypatch) -> None:
+    """Asking reads her record of the board back whole where it was written since. LIVE 5 December 2026 at 14:35 UTC
+    that held her event loop 5.4 s."""
+    import threading
+
+    import core.runtime.background_policy as policy
+
+    monkeypatch.setattr(policy, "background_activity_reason", lambda *a, **k: "")
+    _rounds_run(monkeypatch)
+    _a_board_she_played("A Practice Board")
+    asked_in: list[int] = []
+
+    def due(board):
+        asked_in.append(threading.get_ident())
+
+    monkeypatch.setattr(practice, "_a_practice_game_due", due)
+    assert _practise()
+    assert asked_in and asked_in[0] != threading.get_ident()
+
+
+def test_the_app_of_a_board_is_read_without_the_rest_of_it() -> None:
+    _a_board_she_played("A Practice Board")
+    name = pursuit._her_record("A Practice Board")
+    assert pursuit.the_app_kept_under(name) == pursuit._kept_under(name)["app"] == "A Practice Board"

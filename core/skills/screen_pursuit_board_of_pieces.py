@@ -619,6 +619,15 @@ def _what_she_kept(target_app: str) -> dict[str, Any]:
     return _kept_under(_her_record(target_app))
 
 
+def the_app_kept_under(record: str) -> str:
+    """The application the board kept as ``record`` was played in, read without the rest of what is kept of it: that
+    is read back whole, with all she has learned of it. LIVE 5 December 2026 at 14:35 UTC asking whether a practice
+    game would be let through read it whole on her event loop, and held it 5.4 s."""
+    from core.runtime.what_she_learned import recall
+
+    return str(recall(record).get("app") or "")
+
+
 def _kept_under(record: str) -> dict[str, Any]:
     from core.agency.how_the_pieces_move import HowThePiecesMove
     from core.agency.searching_by_kind import Weights

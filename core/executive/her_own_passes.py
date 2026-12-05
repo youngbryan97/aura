@@ -269,11 +269,14 @@ def _a_practice_game_allowed(tool_name: str, arguments: dict[str, Any]) -> tuple
     if not re.fullmatch(r"Play a game against the other player, with the other player's strength set to \d+\.",
                         str(target.get("goal") or "")):
         return False, "her_practice_game_goal_is_not_a_practice_game"
-    from core.agency.practising_between_games import _the_board_she_last_played, nobody_at_the_machine
-    from core.skills.screen_pursuit_board_of_pieces import _kept_under
+    from core.agency.practising_between_games import (
+        _the_board_she_last_played,
+        nobody_at_the_machine,
+    )
+    from core.skills.screen_pursuit_board_of_pieces import the_app_kept_under
 
     board = _the_board_she_last_played()
-    app = str((_kept_under(board[0]) if board is not None else {}).get("app") or "")
+    app = the_app_kept_under(board[0]) if board is not None else ""
     if not app or str(target.get("target_app") or "") != app:
         return False, "her_practice_game_is_not_in_the_board_she_last_played"
     if not nobody_at_the_machine():

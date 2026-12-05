@@ -711,6 +711,16 @@ def _written_now(name: str) -> tuple[int, int] | None:
     return held[1] if held is not None and held[0] == name else None
 
 
+async def _practise(board: tuple[str, tuple[int, int]]) -> Any:
+    """A practice game where one is due, or else a round of rehearsal. Whether one is due is read in a thread: it reads
+    her record of the board back whole when it was written since. LIVE 5 December 2026 at 14:35 UTC that read held her
+    event loop 5.4 s, from the metabolic coordinator's pacing tick."""
+    game = await asyncio.to_thread(_a_practice_game_due, board)
+    if game is not None:
+        return await _a_practice_game(*game)
+    return await asyncio.to_thread(_one_round, *board)
+
+
 def practise_when_idle(orch: Any, track: Any = None) -> bool:
     """A round of practice, where she is idle, no game of hers is being played, and none is under way. Whether one
     was begun."""
@@ -739,14 +749,7 @@ def practise_when_idle(orch: Any, track: Any = None) -> bool:
     except RuntimeError:
         return False
     _waits("")
-    game = _a_practice_game_due(board)
-    if game is not None:
-        work = _a_practice_game(*game)
-        _RUNNING = track("metabolic.practice_between_games", work) if track is not None else loop.create_task(work)
-        if not isinstance(_RUNNING, asyncio.Task):
-            _RUNNING = None
-        return True
-    work = asyncio.to_thread(_one_round, *board)
+    work = _practise(board)
     _RUNNING = track("metabolic.practice_between_games", work) if track is not None else loop.create_task(work)
     if not isinstance(_RUNNING, asyncio.Task):
         _RUNNING = None

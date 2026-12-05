@@ -33,6 +33,7 @@ def nobody_at_a_board(monkeypatch):
 
     monkeypatch.setattr(practice, "_the_board_she_last_played", lambda: ("a-board", (1, 1)))
     monkeypatch.setattr(board, "_kept_under", lambda name: {"app": "a-board-app"})
+    monkeypatch.setattr(board, "the_app_kept_under", lambda name: "a-board-app")
     monkeypatch.setattr(window_server, "seconds_since_someone_touched_it", lambda: 2_000.0)
     return window_server
 
