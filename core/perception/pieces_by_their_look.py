@@ -418,6 +418,17 @@ class Looks:
     before: list[np.ndarray] = field(default_factory=list, repr=False)
     cut_before: float = field(default=0.0, repr=False)
 
+    def is_the_kind(self, look: int, kind: int) -> None:
+        """The look named ``look`` is the kind named ``kind``: the two looks trade names, so the look read now is read
+        under the name everything learned of that kind is kept under, and the look the kind had is kept under the other.
+        No name moves but these two."""
+        if not (0 <= look < len(self.kinds) and 0 <= kind < len(self.kinds)) or look == kind:
+            return
+        self.kinds[look], self.kinds[kind] = self.kinds[kind], self.kinds[look]
+        sides = {kind: self.side_of_kind[look]} if look in self.side_of_kind else {}
+        sides.update({look: self.side_of_kind[kind]} if kind in self.side_of_kind else {})
+        self.side_of_kind = {k: v for k, v in self.side_of_kind.items() if k not in (look, kind)} | sides
+
     def as_memory(self) -> dict:
         """The looks she knows on this board, kept with what she learned of the game, so the next sitting calls each
         kind by the same name. Each look is kept whole, as one string of bytes: kept as rows of numbers, a record too

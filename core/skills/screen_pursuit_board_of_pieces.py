@@ -120,6 +120,38 @@ def _other_kinds_than_it_begins_with(start: dict, learned: Any) -> bool:
     return 2 * max(agreeing(False), agreeing(True)) < len(start)
 
 
+def _kinds_met_again_under_new_looks(start: dict, learned: Any) -> dict[str, str]:
+    """Each kind a board read at its start names that her record's start does not, that her rules have never seen move,
+    and that stands on the very squares one kind of her record's start began on, where that kind is not read: the name
+    her record keeps that kind under. What she learned of a game is kept under its kinds' names, and a look learned
+    again that matched no look kept took a new name. LIVE 5 December 2026 her knight's look was learned again as a new
+    kind, the start was written over under it, and how the knight moves and what it is worth stayed under the old name:
+    learned again from too little, her knight was worth less than a pawn to her search, and she gave it for one."""
+    kept = getattr(learned, "start", None) or {}
+    if not kept or not start:
+        return {}
+    seen = getattr(learned, "seen", None) or {}
+    columns = 1 + max(column for _row, column in kept)
+    kept_kinds = {kind for _side, kind in kept.values()}
+    read_kinds = {kind for _side, kind in start.values() if kind is not None}
+
+    def where(board: dict, kind: str, turned: bool) -> frozenset:
+        return frozenset((row, columns - 1 - column) if turned else (row, column)
+                         for (row, column), (_side, named) in board.items() if named == kind)
+
+    again: dict[str, str] = {}
+    for new in sorted(read_kinds - kept_kinds):
+        if seen.get(new):
+            continue
+        for turned in (False, True):
+            stands = where(start, new, turned)
+            was = [kind for kind in kept_kinds - read_kinds - set(again.values()) if where(kept, kind, False) == stands]
+            if len(was) == 1:
+                again[new] = was[0]
+                break
+    return again
+
+
 def _fewer_than_it_begins_with(start: dict, learned: Any) -> bool:
     """Whether a board read as two sides at their start holds fewer pieces than her record says this board's game
     begins with."""
@@ -288,6 +320,12 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
             seat = fresh
     if seat is None:
         return None
+    if retained is None and learned is not None and kept.get("looks") is not None:
+        for new, was in _kinds_met_again_under_new_looks(seat.start, learned).items():
+            seat.looks.is_the_kind(int(new), int(was))
+            seat.start = {square: (side, was if kind == new else kind) for square, (side, kind) in seat.start.items()}
+            logger.warning("in %r a look read as a new kind %s stands where kind %s began, and is read as %s",
+                           target_app, new, was, was)
     if retained is None and _fewer_than_it_begins_with(seat.start, learned):
         # A game begins with every piece it will have and loses them as it goes: a board of two sides with fewer is a
         # game under way or over. LIVE 25 November 2026 a finished game's board, its sides still apart, was taken for
