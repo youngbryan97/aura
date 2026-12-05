@@ -242,3 +242,33 @@ def test_a_silent_account_does_not_supply_an_unobserved_experiment_result():
     assert experiment is not None
     assert experiment.settles == pytest.approx(2 / 3)
     assert experiment.silent == ("silent",)
+
+
+def test_typed_outcomes_preserve_structure_across_prediction_and_refutation():
+    field = {
+        "logical": {"value": (True,), "status": "ready"},
+        "numeric": {"status": "ready", "value": (1,)},
+        "same logical": {"status": "ready", "value": (True,)},
+    }
+    predicts = lambda outcome, _act: outcome
+    chosen = what_to_try(field, ["read"], predicts=predicts, plausibility=lambda *_: 1.0)
+    assert chosen is not None and chosen.tells_apart == 2
+    assert what_these_acts_cannot_separate(field, ["read"], predicts=predicts).groups == (("logical", "same logical"),)
+    assert set(what_it_ruled_out(field, "read", {"value": (1,), "status": "ready"}, predicts=predicts)) == {"numeric"}
+    assert set(what_it_ruled_out(field, "read", object(), predicts=predicts)) == set(field)
+
+
+def test_unchecked_branches_prevent_a_guaranteed_experiment_depth():
+    field = {"left": True, "right": False, "uncommitted": None}
+    predicts = lambda outcome, _act: outcome
+    assert how_many_would_settle_it(field, ["read"], predicts=predicts) is None
+    assert how_many_would_settle_it({"left": True, "uncommitted": None}, ["read"], predicts=predicts) is None
+
+
+def test_unknown_cost_or_missing_probability_cannot_decide_the_next_experiment():
+    field = {"left": True, "right": False}
+    predicts = lambda outcome, _act: outcome
+    assert what_to_try(field, ["read"], predicts=predicts, plausibility=lambda *_: 0.0) is None
+    choose = what_to_try(field, ["unknown", "negative", "measured"], predicts=predicts,
+                         costs={"unknown": float("nan"), "negative": -1.0, "measured": 2.0}.__getitem__)
+    assert choose is not None and choose.do == "measured"

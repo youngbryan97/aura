@@ -113,23 +113,24 @@ def _how_likely_before_any_of_it(
     accounts one symbol longer. When an account will not say how long it is,
     the honest weight is the same as its neighbours'.
     """
-    weights: dict[str, float] = {}
     if plausibility is not None:
-        for name, one in hypotheses.items():
-            weights[name] = max(0.0, float(plausibility(name, one)))
+        weights = {name: float(plausibility(name, one)) for name, one in hypotheses.items()}
+        if any(not math.isfinite(weight) or weight < 0 for weight in weights.values()):
+            return {}
     else:
         lengths = {name: _how_long(one) for name, one in hypotheses.items()}
         measured = [n for n in lengths.values() if n is not None]
-        # An account that will not say how long it is weighs like its
-        # neighbours. Reading it as length zero made it the LIKELIEST account
-        # in the set, because every account that DID answer is at least one
-        # symbol long and so weighs at most a half.
         typical = sum(measured) / len(measured) if measured else 1.0
-        for name, length in lengths.items():
-            weights[name] = 2.0 ** -(typical if length is None else length)
-    total = sum(weights.values())
-    if total <= 0:
-        return {name: 1.0 / len(hypotheses) for name in hypotheses}
+        order = {name: typical if length is None else length for name, length in lengths.items()}
+        shortest = min(order.values())
+        # The common factor cancels. Subtract it before taking powers so
+        # unusually long but nearly equal accounts keep their relative prior.
+        weights = {name: 2.0 ** (shortest - length) for name, length in order.items()}
+    maximum = max(weights.values(), default=0.0)
+    if maximum <= 0.0:
+        return {}
+    weights = {name: weight / maximum for name, weight in weights.items()}
+    total = math.fsum(weights.values())
     return {name: weight / total for name, weight in weights.items()}
 
 
@@ -163,31 +164,44 @@ def _doubt(weights: Mapping[str, float]) -> float:
     return bits
 
 
+def _prediction(one: Any, act: Any, predicts: Callable[[Any, Any], Any]) -> Any:
+    try:
+        answer = predicts(one, act)
+    except Exception:  # noqa: BLE001 - these are predictions from caller-supplied code
+        return SILENT
+    return SILENT if answer is None or _key(answer) is SILENT else answer
+
+
 def _what_each_expects(
     hypotheses: Mapping[str, Any],
     act: Any,
     predicts: Callable[[Any, Any], Any],
 ) -> dict[str, Any]:
-    """Every account's expectation of one act. Refusing to say is an answer."""
-    said: dict[str, Any] = {}
-    for name, one in hypotheses.items():
-        try:
-            answer = predicts(one, act)
-        except Exception:  # noqa: BLE001 - refusing to say IS an answer here
-            answer = SILENT
-        said[name] = SILENT if answer is None else answer
-    return said
+    """Every account's expectation of one act."""
+    return {name: _prediction(one, act, predicts) for name, one in hypotheses.items()}
 
 
 def _key(answer: Any) -> Any:
-    """Something hashable that two equal answers share."""
-    if answer is SILENT:
-        return SILENT
+    """An equality key that retains type and structure, or SILENT for opaque outcomes."""
+    def freeze(value: Any) -> tuple[type, Any]:
+        kind = type(value)
+        if value is SILENT or (kind is float and not math.isfinite(value)):
+            raise ValueError("outcome is not comparable")
+        if kind is dict:
+            return kind, frozenset((freeze(key), freeze(item)) for key, item in value.items())
+        if kind in (set, frozenset):
+            return kind, frozenset(freeze(item) for item in value)
+        if kind in (list, tuple):
+            return kind, tuple(freeze(item) for item in value)
+        if kind.__eq__ is object.__eq__ and kind is not type(None):
+            raise ValueError("outcome has no value equality")
+        hash(value)
+        return kind, value
+
     try:
-        hash(answer)
-    except TypeError:
-        return repr(answer)
-    return answer
+        return freeze(answer)
+    except (TypeError, ValueError, RecursionError):
+        return SILENT
 
 
 def _weigh_one_act(
@@ -263,9 +277,13 @@ def what_to_try(
     if len(hypotheses) < 2:
         return None
     before = _how_likely_before_any_of_it(hypotheses, plausibility)
+    if not before:
+        return None
     best: Experiment | None = None
     for act in could_try:
-        price = 1.0 if costs is None else max(0.0, float(costs(act)))
+        price = 1.0 if costs is None else float(costs(act))
+        if not math.isfinite(price) or price < 0:
+            continue
         weighed = _weigh_one_act(hypotheses, act, predicts, before, price)
         if weighed.settles <= 0:
             continue
@@ -286,8 +304,10 @@ def what_it_ruled_out(
     An account that expected something else is gone. An account that would not
     say is untouched: it was never on the hook for this one.
     """
-    said = _what_each_expects(hypotheses, tried, predicts)
     seen = _key(saw)
+    if seen is SILENT:
+        return dict(hypotheses)
+    said = _what_each_expects(hypotheses, tried, predicts)
     return {
         name: one
         for name, one in hypotheses.items()
@@ -339,14 +359,8 @@ def what_these_acts_cannot_separate(
     acts = list(could_try)
     signatures: dict[tuple[Any, ...], list[str]] = {}
     for name, one in hypotheses.items():
-        marks = []
-        for act in acts:
-            try:
-                answer = predicts(one, act)
-            except Exception:  # noqa: BLE001 - refusing to say IS an answer here
-                answer = SILENT
-            marks.append(_key(SILENT if answer is None else answer))
-        signatures.setdefault(tuple(marks), []).append(name)
+        marks = tuple(_key(_prediction(one, act, predicts)) for act in acts)
+        signatures.setdefault(marks, []).append(name)
     return WhatTheseActsSaw(
         groups=tuple(
             tuple(sorted(names)) for names in signatures.values() if len(names) > 1
@@ -365,9 +379,8 @@ def how_many_would_settle_it(
     """Acts needed in the worst case, or None if these acts never settle it.
 
     She chooses greedily at each step, as she would in life, and the count is
-    the deepest branch that choosing can lead to. None means some pair agrees
-    on every act she was offered — which is a fact about the offer as much as
-    about the pair.
+    the deepest branch that choosing can lead to. None means some branch remains
+    unresolved, including when a surviving account makes no checkable prediction.
     """
     acts = list(could_try)
     if what_these_acts_cannot_separate(hypotheses, acts, predicts=predicts):
@@ -381,7 +394,7 @@ def _depth(
     predicts: Callable[[Any, Any], Any],
     plausibility: Callable[[str, Any], float] | None,
     done: set[int],
-) -> int:
+) -> int | None:
     if len(standing) < 2:
         return 0
     left = [act for index, act in enumerate(acts) if index not in done]
@@ -389,7 +402,7 @@ def _depth(
         standing, left, predicts=predicts, plausibility=plausibility
     )
     if chosen is None:
-        return 0
+        return None
     where = next(
         index
         for index, act in enumerate(acts)
@@ -402,11 +415,10 @@ def _depth(
             for name, one in standing.items()
             if name in chosen.silent or _key(chosen.expects[name]) == answer
         }
-        if len(after) == len(standing):
-            continue
-        deepest = max(
-            deepest, _depth(after, acts, predicts, plausibility, done | {where})
-        )
+        steps = _depth(after, acts, predicts, plausibility, done | {where})
+        if steps is None:
+            return None
+        deepest = max(deepest, steps)
     return 1 + deepest
 
 
