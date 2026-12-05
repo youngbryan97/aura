@@ -1437,6 +1437,10 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
         found = None
         areas = None
         learned_until, searched_s = monotonic_time(), 0.0
+        # What the time between her look and her move went on: her pause over a hard decision, picking the piece up to
+        # see the move offered, and looking again that the board is as she read it. Game 6 of 5 December 2026 spent 5.5
+        # minutes there, a median of 3.9 s a turn, and nothing said on what.
+        paused_s = checked_s = again_s = 0.0
         # What is left of her time, where she has a count of it: her clock's, else the task's own end. With neither, a
         # look on a clock had its share and nothing for a move tried again after one refused, and a game given 25 s
         # ended at its third move with "I couldn't get another move to register".
@@ -1536,7 +1540,9 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                                       set_aside=set_aside, threads=_cores_free(), wary=FIRST, expected=expected,
                                       endings=endings)
 
+                    pause_began = monotonic_time()
                     found = await _at_her_turn(game, found, spare, seconds, looking_longer, tell)
+                    paused_s += monotonic_time() - pause_began
                     game.judged_position = decision_at
                     if game.put_down:
                         return {"ended": "she put it down", "moves": game.made, "theirs": game.theirs,
@@ -1556,7 +1562,9 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 away, game.back = game.back, False
                 if not _looks_first(game, pressed=pressed, unseen=unseen, away=away):
                     break
+                check_began = monotonic_time()
                 squares = await _offers_for(seat, look, click, picture, found.move.start)
+                checked_s += monotonic_time() - check_began
                 if squares is not None:
                     offered[found.move.start] = squares
                     if squares:
@@ -1651,7 +1659,10 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             how += f" My small solver compared {small['moves']} modeled moves through {small['depth']} plies."
             how += (" This was among its best." if small["rank"] == 1 else
                     f" My deeper search backed this move, which the small solver ranked {small['rank']}.")
-        if not await _as_it_was(seat, look, picture):
+        again_began = monotonic_time()
+        as_it_was = await _as_it_was(seat, look, picture)
+        again_s += monotonic_time() - again_began
+        if not as_it_was:
             continue
         act = game.did.proposed(_as_played(game, move))
         game.did.attempted(act)
@@ -1710,11 +1721,13 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             # Moving is sending the move and then seeing it shown, said apart: turns of 5 December 2026 spent 3.7 to 9.2
             # s moving, and nothing said which.
             logger.info("her turn %d took %.1f s: %.1f s before it began (%.1f s following their move), %.1f s "
-                        "learning, %.1f s thinking, %.1f s between, %.1f s moving (%.1f s sending it, %.1f s seeing it "
+                        "learning, %.1f s thinking, %.1f s between (%.1f s pausing over it, %.1f s picking it up to "
+                        "check, %.1f s looking again), %.1f s moving (%.1f s sending it, %.1f s seeing it "
                         "shown); her share of the clock was %s",
                         game.made, monotonic_time() - seen, turn_began - seen, followed - seen,
                         learned_until - turn_began, searched_s,
-                        finish_began - learned_until - searched_s, monotonic_time() - finish_began,
+                        finish_began - learned_until - searched_s, paused_s, checked_s, again_s,
+                        monotonic_time() - finish_began,
                         moved_at - finish_began, monotonic_time() - moved_at,
                         f"{share:.1f} s" if on_her_clock else "not on a clock")
             looked = getattr(found, "accounting", None) or {}
