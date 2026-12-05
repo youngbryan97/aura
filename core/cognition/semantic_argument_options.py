@@ -326,7 +326,7 @@ class EffectForecast:
         preserved = {key: before[key] for key in self.unchanged if key in before}
         after = self.signature.apply(preserved | dict.fromkeys(self.absent))
         computed = dict(self.integer_outputs)
-        mixed_comparisons: list[tuple[str, bool, FloorPartition]] = []
+        comparisons_with_refutations: list[tuple[str, bool, FloorPartition]] = []
         analyzed_axes = dict(domains)
 
         def across(
@@ -345,13 +345,18 @@ class EffectForecast:
                 prediction = evaluation.evaluate(query, possibilities)
             else:
                 prediction = evaluation.evaluate(query, inputs) if all(inputs) else None
-            if prediction is None or not prediction.complete:
+            if prediction is None:
                 return None
             outcomes = {bool(value) if target is not None else check({key: value}) for value, _ in prediction.counts}
-            if target is not None and outcomes == {False, True}:
-                mixed_comparisons.append((key, expected_outcome, prediction))
+            if prediction.complete and len(outcomes) == 1:
+                return next(iter(outcomes))
+            opposite = not expected_outcome
+            if target is not None and opposite in outcomes:
+                # A checked class can refute these worlds even when another
+                # class hit a resource limit or has no defined result.
+                comparisons_with_refutations.append((key, expected_outcome, prediction))
                 analyzed_axes.update(zip(program.scope, inputs, strict=True))
-            return next(iter(outcomes)) if len(outcomes) == 1 else None
+            return None
 
         def observe(requirement: Precondition, *, expected_outcome: bool = True) -> bool | None:
             use_equality = (
@@ -375,13 +380,14 @@ class EffectForecast:
                 target=before[key] if type(before.get(key)) is int else None,
             ))
         joint = frozenset()
-        if not contradicted and len(mixed_comparisons) > 1:
+        if not contradicted and len(comparisons_with_refutations) > 1:
             retained = possibilities.conditioned({}) if possibilities is not None else IntegerPossibilities(analyzed_axes)
             possible_count = retained.count()
             excluded_by: set[str] = set()
-            for key, expected, partition in mixed_comparisons:
+            for key, expected, partition in comparisons_with_refutations:
                 without_effect = (
-                    cell for cell in partition.classes if bool(cell.outcome) != expected and cell.size
+                    cell for cell in partition.classes
+                    if cell.status == "computed" and bool(cell.outcome) != expected and cell.size
                 )
                 # Bound symbolic intersection work across candidates as well
                 # as the Floor evaluations producing the individual classes.

@@ -551,3 +551,35 @@ def test_binding_refutes_jointly_impossible_effects_over_shared_input_worlds():
         effects=effects, before={}, forecast=lambda bindings: forecasts[dict(bindings)["operation"]],
     )
     assert choice.binding.executable and choice.binding.bindings == (("operation", compatible.key),)
+
+
+def test_incomplete_effect_partitions_refute_only_their_proved_classes():
+    from core.cognition.floor_classes import OpenFloorProgram
+    from core.cognition.the_floor_she_stands_on import BELOW, IF, N, OVER, V
+
+    axis = V("input")
+    undefined = OVER(N(1), N(0))
+    signature = Signature(effects=(Effect("first", "integer"), Effect("second", "integer")))
+
+    def forecast(cut: int) -> EffectForecast:
+        return EffectForecast(
+            signature,
+            integer_outputs=(
+                ("first", OpenFloorProgram.from_expression(IF(BELOW(axis, N(1)), N(9), undefined), ("input",))),
+                ("second", OpenFloorProgram.from_expression(IF(BELOW(axis, N(cut)), undefined, N(9)), ("input",))),
+            ),
+            input_domains={"input": range(3)},
+        )
+
+    first = Precondition("first", "integer", 7)
+    second = Precondition("second", "integer", 7)
+    effects = RequestedEffects(required=(first, second))
+    # Each independently checked class disproves one requirement. Only the
+    # union of those classes can establish that no world satisfies both.
+    assert forecast(1).assess(RequestedEffects(required=(first,)), {}).unobserved == {"first"}
+    assert forecast(1).assess(RequestedEffects(required=(second,)), {}).unobserved == {"second"}
+    assert forecast(1).assess(effects, {}).jointly_incompatible == {"first", "second"}
+
+    gap = forecast(2).assess(effects, {})
+    assert gap.unobserved == {"first", "second"}
+    assert not (gap.satisfied or gap.contradicted or gap.jointly_incompatible)
