@@ -1033,9 +1033,8 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
         still = await _seen_still(seat, look)
         if still is None:
             return {"ended": "resume unavailable", "moves": 0, "theirs": 0}
-        if session.pending is not None and not await _reconcile_interrupted_move(seat, still[1], session):
-            return {"ended": "resume unavailable", "moves": 0, "theirs": 0}
-        if not _matches_the_retained_game(seat, still[1], game):
+        still = await _resume_from_the_visible_board(seat, look, still, session, tell)
+        if still is None:
             return {"ended": "resume unavailable", "moves": 0, "theirs": 0}
         before_input = session.before_input
         if game.believed.turn == FIRST and before_input is not None and (
@@ -1170,9 +1169,19 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                     # clock running. LIVE 20 November 2026 she stopped 22 seconds after her tenth move against
                     # Stockfish, and her clock ran out seven seconds later on a board she could read square by square.
                     turn = await _whose_turn_by_the_clock(clock)
-                    tell("I've lost the thread of the moves, so I'll go by the board as it stands.")
                     held = game.believed
                     cells = seat.filled(seen, held.cells)
+                    if len(cells) > len(held.cells):
+                        # The model moves pieces, swaps them, or changes their kind. A larger inventory is evidence
+                        # of a bad reading until there is an independently verified transition that explains it.
+                        recovered = await _read_at_a_fresh_grid(seat, look, picture, game, held)
+                        if recovered is not None:
+                            misread, unexplained = 0, None
+                            continue
+                        if misread >= MISREAD_AT_MOST:
+                            return {"ended": "the board went out of sight", "moves": game.made, "theirs": game.theirs}
+                        continue
+                    tell("I've lost the thread of the moves, so I'll go by the board as it stands.")
                     game.played.extend([UNSEEN] * _unseen_between(held, cells, turn))
                     # A look read as the kind it is most like may be one she has never seen move.
                     game.learned.knows_of({kind for _side, kind in cells.values()})
@@ -1645,6 +1654,67 @@ def _matches_the_retained_game(seat: Seat, seen: PiecesSeen, game: _Game) -> boo
     """Check the retained position or one unambiguous reply before sending input."""
     position = game.believed
     return _matches_position(seat, seen, game, position)
+
+
+async def _read_at_a_fresh_grid(seat: Seat, look: Look, picture: Any, game: _Game, position: Position,
+                                *, reply: bool = True) -> tuple[Any, PiecesSeen] | None:
+    """Reacquire the grid from its own pixels, then bind its coordinates to a known position."""
+    for detect in (squares_of_one_ground, _ruled_by_its_period):
+        lattice = await asyncio.to_thread(detect, picture)
+        if lattice is None or (lattice.rows, lattice.columns) != (seat.rows, seat.columns):
+            continue
+        candidate = replace(seat, lattice=lattice, last_still="")
+        if (reading := await _seen_still(candidate, look)) is None:
+            continue
+        if ((candidate.lattice.rows, candidate.lattice.columns) == (seat.rows, seat.columns)
+                and _matches_position(candidate, reading[1], game, position, reply=reply)):
+            seat.lattice, seat.last_still = candidate.lattice, candidate.last_still
+            logger.info("the live grid matches the retained position at %s", seat.lattice)
+            return reading
+    return None
+
+
+async def _resume_from_the_visible_board(seat: Seat, look: Look, still: tuple[Any, PiecesSeen], session: BoardSession,
+                                        tell: Callable[[str], None]) -> tuple[Any, PiecesSeen] | None:
+    game = session.game
+    gap_end = next((i + 1 for i in range(len(game.played) - 1, -1, -1) if game.played[i] == UNSEEN), 0)
+    tail = game.played[gap_end:]
+    anchor_at = len(game.earlier) - len(tail) - 1
+    if gap_end and anchor_at >= 0:
+        anchor = game.earlier[anchor_at]
+        after_gap = [*game.earlier[anchor_at + 1:], game.believed]
+        if len(after_gap[0].cells) > len(anchor.cells):
+            restored = await _read_at_a_fresh_grid(seat, look, still[0], game, anchor, reply=False)
+            if restored is None:
+                return None
+            gap_start = gap_end - 1
+            while gap_start > 0 and game.played[gap_start - 1] == UNSEEN:
+                gap_start -= 1
+            game.did = WhatSheDid(game.did.acts)
+            for move, before in reversed(list(zip(tail, after_gap[:-1], strict=True))):
+                if before.turn == FIRST:
+                    game.made -= game.did.dispute(move, known_by="the fresh grid matches the position before the bad reading")
+                else:
+                    game.theirs = max(0, game.theirs - 1)
+            game.believed = anchor
+            del game.played[gap_start:]
+            del game.earlier[anchor_at:]
+            game.last_followed = game.becoming = None
+            session.pending = session.confirmed_move = session.before_input = None
+            tell("I had the board grid wrong. I checked the live board again and recovered the earlier position.")
+            return restored
+    if session.pending is not None:
+        if await _reconcile_interrupted_move(seat, still[1], session):
+            return still
+        move, _act = session.pending
+        placed = after(game.learned.family(unseen_go_every_way=True), game.believed, move)
+        reading = await _read_at_a_fresh_grid(seat, look, still[0], game, game.believed, reply=False)
+        if reading is None:
+            reading = await _read_at_a_fresh_grid(seat, look, still[0], game, placed)
+        return reading if reading and await _reconcile_interrupted_move(seat, reading[1], session) else None
+    if _matches_the_retained_game(seat, still[1], game):
+        return still
+    return await _read_at_a_fresh_grid(seat, look, still[0], game, game.believed)
 
 
 def _matches_position(seat: Seat, seen: PiecesSeen, game: _Game, position: Position, *, reply: bool = True) -> bool:
@@ -2317,8 +2387,6 @@ async def _comes_to_show(seat: Seat, look: Look, game: _Game, move: Move) -> boo
     ends_at = monotonic_time() + MOVE_SHOWS_S
     family = game.learned.family(unseen_go_every_way=True)
     expected = after(family, game.believed, move)
-    footprint = {sq: expected.cells.get(sq) for sq in expected.cells.keys() | game.believed.cells.keys()
-                 if expected.cells.get(sq) != game.believed.cells.get(sq)}
     while monotonic_time() < ends_at:
         # One look that shows her move's squares as her move leaves them is enough; a board still moving cannot show
         # that. Waiting for it to read the same twice first took 2.1 s a move, a third of game 11's clock.
@@ -2339,10 +2407,6 @@ async def _comes_to_show(seat: Seat, look: Look, game: _Game, move: Move) -> boo
         if not _agrees(shown, game.believed.cells):
             seen_moves = moves_seen(game.believed, shown, FIRST, family)
             if seen_moves and seen_moves[0] == move:
-                return True
-            # The game may change elsewhere before a stable observation. This still requires every changed square
-            # of the dispatched move to agree, including captures, transformations and any partner movement.
-            if footprint and all(shown.get(sq) == held for sq, held in footprint.items()):
                 return True
         await asyncio.sleep(0.15)
     return False

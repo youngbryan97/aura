@@ -53,12 +53,20 @@ class WhatSheDid:
     def done(self) -> list[str]:
         return [act["what"] for act in self.acts if act["stage"] == ACCEPTED]
 
+    def dispute(self, what: str, *, known_by: str) -> bool:
+        """Withdraw the most recent matching acceptance when a later observation contradicts it."""
+        for act in reversed(self.acts):
+            if act["what"] == what and act["stage"] == ACCEPTED:
+                act.update(stage="disputed", disputed_by=known_by)
+                return True
+        return False
+
     def refused(self) -> list[str]:
         return [act["what"] for act in self.acts if act["stage"] == REFUSED]
 
     def unsettled(self) -> list[str]:
         """Proposals and inputs without a confirmed outcome."""
-        return [act["what"] for act in self.acts if act["stage"] in ("proposed", "attempted", "dispatched")]
+        return [act["what"] for act in self.acts if act["stage"] in ("proposed", "attempted", "dispatched", "disputed")]
 
     def as_record(self) -> dict[str, Any]:
         return {"done": len(self.done()), "refused": self.refused(), "unsettled": self.unsettled()}

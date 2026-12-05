@@ -188,3 +188,29 @@ async def test_an_interrupted_dispatch_can_advance_the_board_without_inventing_c
 
     await checkpoints.save("fixture board", window_game.owner, 1000.0, None)
     assert checkpoints.load("fixture board", window_game.owner, 1000.0) is None
+
+
+@pytest.mark.asyncio
+async def test_recovery_corrects_a_displaced_grid_and_withdraws_a_false_move(monkeypatch):
+    monkeypatch.setattr(playing, "STILL_S", 0.02)
+    app = BoardApplication(NOBODYS_GAME, seed=5)
+    picture = await app.look()
+    seat = playing.a_board_of_two_sides_at_its_start(picture)
+    correct = seat.lattice
+    seat.lattice = replace(correct, top=correct.top + correct.height)
+    known = playing.Position(cells=seat.start, turn=playing.FIRST)
+    extra = next((r, c) for r in range(seat.rows) for c in range(seat.columns) if (r, c) not in known.cells)
+    bad = replace(known, cells={**known.cells, extra: (playing.FIRST, next(iter(known.cells.values()))[1])})
+    learned = playing.HowThePiecesMove.from_the_start(seat.rows, seat.columns, seat.start)
+    game = playing._Game(learned, replace(bad, turn=SECOND), earlier=[known, bad],
+                         played=[playing.UNSEEN, playing.UNSEEN, "a false move"], made=1)
+    act = game.did.proposed("a false move")
+    game.did.attempted(act)
+    game.did.dispatched(act)
+    game.did.settled(act, playing.ACCEPTED, known_by="a shifted picture")
+    session = playing.BoardSession(game=game)
+
+    before = seat.looks.read(picture, seat.lattice, settled=True)
+    assert await playing._resume_from_the_visible_board(seat, app.look, (picture, before), session, lambda _: None)
+    assert seat.lattice == correct and game.believed == known
+    assert game.made == 0 and game.did.done() == [] and game.did.unsettled() == ["a false move"]
