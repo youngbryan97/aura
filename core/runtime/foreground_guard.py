@@ -17,6 +17,8 @@ from typing import Any, Optional
 
 _LOCK = threading.RLock()
 _ACTIVE: dict[str, dict[str, Any]] = {}
+#: Leases set aside by work waiting on a person, not working: they hold nothing back until taken up again.
+_SET_ASIDE: dict[str, dict[str, Any]] = {}
 _QUIET_UNTIL = 0.0
 _LAST_USER_AT = 0.0
 
@@ -94,7 +96,30 @@ def end_foreground_turn(token: str, *, quiet_seconds: Optional[float] = None) ->
     with _LOCK:
         global _QUIET_UNTIL
         _ACTIVE.pop(str(token or ""), None)
+        # A lease closed while set aside stays closed.
+        _SET_ASIDE.pop(str(token or ""), None)
         _QUIET_UNTIL = max(_QUIET_UNTIL, now + quiet_s)
+
+
+def set_aside(source: str) -> list[str]:
+    """The leases held for ``source`` set aside, for as long as the work holding them waits on a person rather than
+    working: what she does by herself goes on meanwhile. The tokens set aside, to take up again
+    (``taken_up_again``). LIVE 4 December 2026 a request to practise waited on a locked screen holding its lease,
+    and her practice, her dreams and her memory's upkeep waited with it."""
+    with _LOCK:
+        tokens = [token for token, held in _ACTIVE.items() if held.get("source") == source]
+        for token in tokens:
+            _SET_ASIDE[token] = _ACTIVE.pop(token)
+    return tokens
+
+
+def taken_up_again(tokens: list[str]) -> None:
+    """Leases set aside (``set_aside``) held again, but for any closed meanwhile."""
+    with _LOCK:
+        for token in tokens:
+            held = _SET_ASIDE.pop(token, None)
+            if held is not None:
+                _ACTIVE[token] = held
 
 
 def foreground_activity_reason() -> str:
@@ -129,5 +154,6 @@ def _reset_for_tests() -> None:
     with _LOCK:
         global _QUIET_UNTIL, _LAST_USER_AT
         _ACTIVE.clear()
+        _SET_ASIDE.clear()
         _QUIET_UNTIL = 0.0
         _LAST_USER_AT = 0.0

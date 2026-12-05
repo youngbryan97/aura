@@ -117,3 +117,57 @@ def test_the_conditions_that_pass_are_the_ones_somebody_can_change():
     assert "session_locked" in PASSES_ON_ITS_OWN
     assert "private_foreground" in PASSES_ON_ITS_OWN
     assert "policy_unavailable" not in PASSES_ON_ITS_OWN
+
+
+def test_a_lease_set_aside_holds_nothing_back_until_taken_up_and_stays_closed_if_closed_meanwhile():
+    from core.runtime import foreground_guard as guard
+
+    guard._reset_for_tests()
+    try:
+        lease = guard.begin_foreground_turn(owner="screen_pursuit", source="desktop_task", quiet_seconds=0.0)
+        chat = guard.begin_foreground_turn(owner="chat_api", source="chat_api", quiet_seconds=0.0)
+        assert guard.set_aside("desktop_task") == [lease.token]
+        # Somebody talking to her still holds the foreground; the waiting task does not.
+        assert guard.foreground_activity_reason() == "foreground_chat_active"
+        chat.close()
+        assert guard.foreground_activity_reason() == ""
+        guard.taken_up_again([lease.token])
+        assert guard.foreground_activity_reason() == "foreground_chat_active"
+        tokens = guard.set_aside("desktop_task")
+        lease.close()
+        guard.taken_up_again(tokens)
+        assert guard.foreground_activity_reason() == ""
+    finally:
+        guard._reset_for_tests()
+
+
+@pytest.mark.asyncio
+async def test_a_task_waiting_for_a_locked_screen_holds_nothing_back_and_holds_the_foreground_again_to_look(
+        monkeypatch):
+    from core.runtime import foreground_guard as guard
+
+    asked: list[str] = []
+
+    async def check():
+        asked.append(guard.foreground_activity_reason())
+        return _Refused("session_locked") if len(asked) < 3 else _Allowed()
+
+    async def said(_line):
+        return None
+
+    import core.security.screen_capture_policy as policy
+
+    patch_pursuit(monkeypatch, "evaluate_screen_capture_admission_async", check, raising=False)
+    monkeypatch.setattr(policy, "evaluate_screen_capture_admission_async", check)
+    import core.skills.screen_pursuit_looking as looking
+
+    monkeypatch.setattr(looking, "_say_line", said)
+    guard._reset_for_tests()
+    try:
+        guard.begin_foreground_turn(owner="screen_pursuit", source="desktop_task", quiet_seconds=0.0)
+        assert await wait_for_a_screen_to_look_at(time.monotonic() + 10.0) is True
+        # Held when it first asked, set aside while it waited, held again once it could look.
+        assert asked[0] == "foreground_chat_active" and asked[1] == ""
+        assert guard.foreground_activity_reason() == "foreground_chat_active"
+    finally:
+        guard._reset_for_tests()

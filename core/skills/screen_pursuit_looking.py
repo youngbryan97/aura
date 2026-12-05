@@ -411,6 +411,27 @@ def _what_being_refused_a_look_means(why: str) -> str:
     }.get(str(why or ""), f"I am not able to read the screen ({why or 'no reason given'})")
 
 
+def _set_aside_the_foreground() -> list[str]:
+    try:
+        from core.runtime.foreground_guard import set_aside  # noqa: PLC0415
+
+        return set_aside("desktop_task")
+    except (ImportError, AttributeError, RuntimeError) as exc:
+        record_degradation("screen_pursuit", exc, severity="info",
+                           action="waited for a screen holding the foreground")
+        return []
+
+
+def _take_up_the_foreground(tokens: list[str]) -> None:
+    try:
+        from core.runtime.foreground_guard import taken_up_again  # noqa: PLC0415
+
+        taken_up_again(tokens)
+    except (ImportError, AttributeError, RuntimeError) as exc:
+        record_degradation("screen_pursuit", exc, severity="info",
+                           action="went on with a task without holding the foreground again")
+
+
 async def wait_for_a_screen_to_look_at(ends_at: float, *, app: str = "") -> bool:
     """Wait for a locked screen, rather than failing at one.
 
@@ -479,46 +500,55 @@ async def wait_for_a_screen_to_look_at(ends_at: float, *, app: str = "") -> bool
         )
 
     told = ""
-    while True:
-        try:
-            admission = await may_she_look()
-        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError):
-            _WHY_SHE_CANNOT_LOOK["value"] = ""
-            return True
-        why = str(getattr(admission.reason, "value", admission.reason) or "")
-        if admission.allowed:
-            if told:
-                logger.info("she can see the screen again; carrying on")
-            _WHY_SHE_CANNOT_LOOK["value"] = ""
-            return True
-        _WHY_SHE_CANNOT_LOOK["value"] = why
-        if why not in PASSES_ON_ITS_OWN:
-            # Nothing about waiting changes this one, and waiting out the
-            # whole budget on it is failing slowly.
-            logger.info("she cannot look and waiting will not help: %s", why)
-            return False
-        left = ends_at - time.monotonic()
-        if left <= 0.0:
-            logger.info("she could not look for the whole of this task: %s", why)
-            return False
-        if told != why:
-            logger.info("she cannot look yet (%s); waiting rather than failing", why)
-            # Say it where the person asked, which is the conversation.
-            #
-            # Waiting in silence for the whole deadline and then explaining is
-            # the same information delivered too late to act on — the person
-            # is the one who can change it. Said to the bubble alone it never
-            # arrived at all: LIVE 2026-09-17, two requests to play a game
-            # waited out an hour of locked screen and the conversation showed
-            # nothing until the run ended, "no_screen_to_look_at".
-            await _say_line(
-                f"{_what_being_refused_a_look_means(why).capitalize()}. "
-                "I will start the moment that changes."
-            )
-            told = why
-        # Looked again as often as a person unlocks a screen, not as seldom as the task is long: LIVE 20 November
-        # 2026 a task given 34,024 s looked every 567 s, and missed an unlock by nine minutes.
-        await asyncio.sleep(min(1.0, left))
+    # Waiting on a person, she is not working: the foreground this task holds is set aside while she waits, so that
+    # what she does by herself goes on meanwhile, and held again when she can look (core/runtime/foreground_guard.py).
+    set_aside: list[str] = []
+    try:
+        while True:
+            try:
+                admission = await may_she_look()
+            except (ImportError, AttributeError, RuntimeError, TypeError, ValueError):
+                _WHY_SHE_CANNOT_LOOK["value"] = ""
+                return True
+            why = str(getattr(admission.reason, "value", admission.reason) or "")
+            if admission.allowed:
+                if told:
+                    logger.info("she can see the screen again; carrying on")
+                _WHY_SHE_CANNOT_LOOK["value"] = ""
+                return True
+            _WHY_SHE_CANNOT_LOOK["value"] = why
+            if why not in PASSES_ON_ITS_OWN:
+                # Nothing about waiting changes this one, and waiting out the
+                # whole budget on it is failing slowly.
+                logger.info("she cannot look and waiting will not help: %s", why)
+                return False
+            left = ends_at - time.monotonic()
+            if left <= 0.0:
+                logger.info("she could not look for the whole of this task: %s", why)
+                return False
+            if told != why:
+                logger.info("she cannot look yet (%s); waiting rather than failing", why)
+                if not set_aside:
+                    set_aside = _set_aside_the_foreground()
+                # Say it where the person asked, which is the conversation.
+                #
+                # Waiting in silence for the whole deadline and then explaining is
+                # the same information delivered too late to act on — the person
+                # is the one who can change it. Said to the bubble alone it never
+                # arrived at all: LIVE 2026-09-17, two requests to play a game
+                # waited out an hour of locked screen and the conversation showed
+                # nothing until the run ended, "no_screen_to_look_at".
+                await _say_line(
+                    f"{_what_being_refused_a_look_means(why).capitalize()}. "
+                    "I will start the moment that changes."
+                )
+                told = why
+            # Looked again as often as a person unlocks a screen, not as seldom as the task is long: LIVE 20 November
+            # 2026 a task given 34,024 s looked every 567 s, and missed an unlock by nine minutes.
+            await asyncio.sleep(min(1.0, left))
+    finally:
+        if set_aside:
+            _take_up_the_foreground(set_aside)
 
 
 #: Why the last look was refused, for the caller that has to say so. Kept
