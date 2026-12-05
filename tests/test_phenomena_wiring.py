@@ -93,6 +93,30 @@ def test_every_disposition_resolves_from_the_container(wired):
     assert len(wired.SERVICE_NAMES) == 15
 
 
+
+@pytest.mark.parametrize("population, expected", [
+    ("all", "pass"), ("missing_one", "fail"), ("unregistered", "not_measured"),
+])
+def test_reachability_claim_measures_service_resolutions(monkeypatch, population, expected):
+    from types import SimpleNamespace
+
+    from core import container, phenomena_wiring
+    from core.organism.model_validation import ValidationSuite
+    from core.organism.model_validation_phenomena import _install_phenomena_claims
+
+    names = phenomena_wiring.SERVICE_NAMES
+    present = names if population == "all" else names[:-1] if population == "missing_one" else ()
+    monkeypatch.setattr(container, "get_container", lambda: SimpleNamespace(
+        has=lambda name: name in present,
+        get=lambda name, default: object() if name in present else default,
+    ))
+    suite = ValidationSuite()
+    _install_phenomena_claims(suite)
+    result = suite.run(SimpleNamespace(name="live", capabilities=lambda: {"phenomena_wiring"}))
+    measured = next(row for row in result["results"] if row["test"] == "phenomena_dispositions_are_reachable")
+    assert measured["score"]["outcome"] == expected
+    assert (measured["test"] in {c["test"] for c in suite.unsupported_claims()}) is (expected != "pass")
+
 def test_boot_declares_the_channels_and_registers_the_invariants(wired):
     from core.fsw.phenomena_channels import channel_names, event_names, reset_for_test
 

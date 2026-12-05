@@ -10,41 +10,36 @@ from typing import Any
 
 
 def _phenomena_reachable() -> int:
-    """How many of the fourteen dispositions the live container resolves."""
-    from .model_validation import (
-        logger,
-    )
+    """Count live container resolutions for the declared dispositions."""
+    from core.container import get_container
+    from core.phenomena_wiring import SERVICE_NAMES
 
+    from .model_validation import NothingMeasured
 
-    try:
-        from core.container import get_container
-        from core.phenomena_wiring import SERVICE_NAMES
-
-        container = get_container()
-        found = 0
-        for name in SERVICE_NAMES:
-            # A disposition the container does not hold resolves to None and is
-            # not counted. Asked without a default it raised, and the claim
-            # errored instead of reporting a number.
-            try:
-                if container.get(name, None) is not None:
-                    found += 1
-            except (ImportError, AttributeError, KeyError, RuntimeError, TypeError, ValueError):
-                continue
-        return found
-    except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
-        logger.debug("Phenomena services unreachable, reporting none wired: %s", exc)
-        return 0
+    container = get_container()
+    registered = [name for name in SERVICE_NAMES if container.has(name)]
+    if not registered:
+        raise NothingMeasured("no disposition services were registered in this process")
+    found = 0
+    for name in registered:
+        try:
+            if container.get(name, None) is not None:
+                found += 1
+        except (ImportError, AttributeError, KeyError, RuntimeError, TypeError, ValueError):
+            continue
+    return found
 
 
 def _install_phenomena_claims(suite: Any) -> None:
-    """Fourteen dispositions, and the five statements about them worth binding.
+    """Five claims about the disposition mechanisms and their container wiring.
 
     Only the reachability claim is measured live; it reads the running
     container and nothing else. The other four run their mechanism against a
     constructed case with a known answer, which establishes the mechanism and
     not any behaviour of the live system, and they say so.
     """
+    from core.phenomena_wiring import SERVICE_NAMES
+
     from .model_validation import (
         Claim,
         Evidence,
@@ -68,8 +63,8 @@ def _install_phenomena_claims(suite: Any) -> None:
             "phenomena_wiring",
             Observation(
                 name="dispositions_resolving",
-                value=14,
-                source="core/phenomena_wiring.py and tests/test_phenomena_wiring.py",
+                value=len(SERVICE_NAMES),
+                source="core.phenomena_wiring.SERVICE_NAMES",
                 units="services",
             ),
             lambda _m: _phenomena_reachable(),
@@ -157,19 +152,13 @@ def _install_phenomena_claims(suite: Any) -> None:
     suite.add_claim(
         Claim(
             statement=(
-                "Fourteen dispositions built as separate mechanisms are each "
-                "reachable from the running container."
+                "Every declared disposition is reachable from the running container."
             ),
             test="phenomena_dispositions_are_reachable",
             owner="core/phenomena_wiring.py",
             asserted_in="docs/PHENOMENA_AS_MECHANISMS.md",
             evidence=Evidence.MEASURED_LIVE,
-            live_channels=("empathy.autonomy", "care.depleted"),
-            evidence_note=(
-                "reads the live container. It establishes that each disposition "
-                "resolves and reports, and nothing about whether anything in the "
-                "running system drives them"
-            ),
+            evidence_note="the validation test observes each resolution directly in the live container",
         )
     )
     for statement, test_name, owner, note in (
