@@ -1244,7 +1244,9 @@ class AutonomousResilienceMesh:
         }
         error_count = int(state_snapshot.get("error_count", 0) or 0)
         if force_code_scan or error_count > 0 or (now - self._last_code_scan) >= self._code_scan_interval_s:
-            static_findings = self.static_faults.audit_codebase(limit=24)
+            # Off the event loop: the audit reads and parses source files until it has its findings. LIVE 5 December
+            # 2026 at 14:37 UTC it held her loop 8.7 s inside the kernel's integration phase, in a practice game.
+            static_findings = await asyncio.to_thread(self.static_faults.audit_codebase, limit=24)
             self._last_static_findings = [finding.to_dict() for finding in static_findings]
             static_report = {
                 "findings": list(self._last_static_findings),
