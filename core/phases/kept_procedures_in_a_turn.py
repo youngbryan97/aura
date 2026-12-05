@@ -5,8 +5,9 @@ every answer she knew for that kind, computes the answer in milliseconds
 (core/learning/procedures_from_solved_examples.py). A request worded like the
 kind's problems is answered as it stands. One that means the kind but is
 worded otherwise is found by her embedding (core/learning/kinds_by_meaning.py),
-restated in the kind's form by her model, and answered from the restatement;
-that answer is evidence only, since nothing checked the restatement.
+restated in the kind's form by her model, and answered from the restatement.
+Its result enters the turn only after an independent verifier reaches the
+answer to the original request.
 
 Both response phases use this, and so does the path that answers her desktop
 chat (core/brain/cognitive_engine_quick_reply.py), which runs before the
@@ -79,16 +80,12 @@ def states_the_answer(draft: str, answer: str) -> bool:
 
 
 async def kept_answer_by_meaning(objective: str, *, router: Any, origin: str, tier: str | None) -> Any:
-    """A kept procedure's answer to a request that means its kind in other words; None when there is none.
-
-    Her embedding model is used only if the runtime already holds it, so a turn never waits on loading one. The kind is
-    the one the request means by her embedding; where it means several about as much, each of them is tried: the
-    request written in that kind's form (one short decode of hers, words only), and kept where her own check reads the
-    restatement as the problem asked (core/learning/kinds_by_meaning.py restates). Exactly one kept decides it; none, or
-    more than one, leaves it unanswered. Her model chose among the near kinds by number until 2 December 2026, and the
-    kind it chose computed her answer.
-    """
+    """Use restatements as proposals and check results against the original request."""
     from core.brain.reasoning_amplifier_v2 import amplified_from_kept_receipt
+    from core.brain.reasoning_task_kinds import classify_task_type
+    from core.brain.verifiers.base import verifies_answer
+    from core.brain.verifiers.registry import verify_candidate
+    from core.conversation.computable_math import complete_integer_arithmetic
     from core.learning.kinds_by_meaning import TASK, kinds_near_by_meaning
     from core.learning.procedures_from_solved_examples import kept_procedure_book
 
@@ -103,21 +100,33 @@ async def kept_answer_by_meaning(objective: str, *, router: Any, origin: str, ti
     kind, similarity, why = book.route_by_meaning(vector)
     tried = [kind] if kind is not None else [k for k in kinds_near_by_meaning(vector, book.meanings)
                                              if book.procedures.get(k) and book.examples.get(k)]
-    restated: dict[str, str] = {}
+    whole_expression = await asyncio.to_thread(complete_integer_arithmetic, objective)
+    task_type = "math" if whole_expression is not None else await asyncio.to_thread(classify_task_type, objective)
+    checked = {}
     for one in tried:
-        if one in book.procedures and book.examples.get(one):
-            written = await _restated_as(objective, one, book.examples[one], router=router, origin=origin, tier=tier)
-            if written:
-                restated[one] = written
-    if len(restated) != 1:
-        logger.debug("no one kept kind meant by this request (%s, %.3f; restated as %d of %d tried)", why, similarity,
-                     len(restated), len(tried))
+        if not book.procedures.get(one) or not book.examples.get(one):
+            continue
+        written = await _restated_as(objective, one, book.examples[one], router=router, origin=origin, tier=tier)
+        if not written:
+            continue
+        receipt = await asyncio.to_thread(book.answer_restated, one, written)
+        candidate = receipt.get("answer")
+        if not isinstance(candidate, str) or not candidate.strip():
+            continue
+        verdict = await verify_candidate(
+            candidate, task_type=task_type,
+            context={"objective": objective, "read_only_evaluation": True},
+        )
+        if verifies_answer(verdict):
+            receipt["original_request_verification"] = verdict.to_dict()
+            checked.setdefault(candidate.strip(), []).append(receipt)
+    if len(checked) != 1:
+        logger.debug("no unique restated answer passed the original request (%s, %.3f; %d of %d)",
+                     why, similarity, len(checked), len(tried))
         return None
-    (kind, written), = restated.items()
-    if len(tried) > 1:
-        logger.info("the request read as %s, the one of the kinds near it by meaning it restates as (%s)", kind,
-                    ", ".join(tried))
-    receipt = await asyncio.to_thread(book.answer_restated, kind, written)
+    witnesses, = checked.values()
+    receipt = witnesses[0]
+    receipt["verified_proposals"] = [witness.get("family") for witness in witnesses]
     receipt["similarity"] = round(similarity, 4)
     return amplified_from_kept_receipt(receipt)
 
@@ -231,7 +240,8 @@ async def kept_answer_for(objective: str, *, router: Any, origin: str, tier: str
         f"which agreed with all {known} answers she knows for that kind"
     )
     if form == "restated":
-        summary += f"; the request was first written in that kind's form, as: {operation.get('restated', '')}"
+        summary += (f"; the request was first written in that kind's form, as: {operation.get('restated', '')}. "
+                    "An independent check also reached this answer on the original request.")
     return {
         "objective": objective,
         "answer": kept.answer,
@@ -259,8 +269,7 @@ def planted_for(state: Any, objective: str) -> dict[str, Any] | None:
 
 
 def after_the_draft(draft: str, planted: dict[str, Any]) -> tuple[bool, str]:
-    """(her reply stands, how): her words stand when they state the computed answer, or when the answer rests on
-    a restatement nothing checked; otherwise the computed answer is served."""
+    """Keep restated solutions as evidence for drafting. Direct procedures keep their delivery contract."""
     if planted.get("form") == "restated":
         return True, "evidence_for_a_restated_request"
     if states_the_answer(draft, str(planted.get("answer") or "")):

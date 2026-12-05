@@ -79,8 +79,8 @@ class _AmplifiesTheDraft:
         except ImportError:
             return draft
         # A kept procedure found before the draft put its answer in front of her: her reply stands in her own
-        # words when it states the answer, or when the answer rests on a restatement nothing checked; otherwise
-        # the computed answer is served (core/phases/kept_procedures_in_a_turn.py).
+        # words when it states the direct result. A checked restatement remains evidence for drafting.
+        # The direct result can be served under its existing contract.
         from core.phases.kept_procedures_in_a_turn import after_the_draft, planted_for
 
         planted = planted_for(state, objective)

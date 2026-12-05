@@ -125,3 +125,10 @@ def test_the_amplifier_searches_past_a_draft_that_reached_no_answer():
     assert "incumbent_verified" not in receipt["fallbacks_used"]
     assert receipt["promotion_authority"] != "preserve_incumbent"
     assert asked, "no candidate was asked for"
+
+
+def test_shared_expression_evaluator_checks_chat_and_reasoning_the_same_way():
+    objective = "What is (37 × 19) − 4?"
+    assert _verify("37 × 19 = 703.\nAnswer: 703", objective).ok is False
+    assert _verify("37 × 19 = 703.\nAnswer: 699", objective).reaches_the_answer
+    assert _verify("9007199254740993", "What is 9007199254740993 / 1?").reaches_the_answer

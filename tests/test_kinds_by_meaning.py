@@ -83,7 +83,7 @@ async def test_her_turn_finds_the_kind_by_meaning_restates_it_and_keeps_her_word
 
     monkeypatch.setattr("core.brain.reasoning_amplifier_v2.answer_from_kept_procedures", lambda *a, **k: None)
     monkeypatch.setattr("core.learning.procedures_from_solved_examples.kept_procedure_book", _book)
-    monkeypatch.setattr("core.phases.kept_procedures_in_a_turn.her_query_vector", lambda text, task: _embed([text])[0])
+    monkeypatch.setattr("core.phases.kept_procedures_in_a_turn.her_query_vector", lambda text, task: _embed(["percent"])[0])
     asked: list[dict] = []
 
     class Router:
@@ -92,7 +92,7 @@ async def test_her_turn_finds_the_kind_by_meaning_restates_it_and_keeps_her_word
             return "Calculate 0.15*340."
 
     phase, state = ResponseGenerationPhase(types.SimpleNamespace()), AuraState.default()
-    assert await phase._consult_kept_procedures(state=state, objective="what's 15 percent of 340?",
+    assert await phase._consult_kept_procedures(state=state, objective="What is 0.15 × 340?",
                                                 router=Router(), origin="desktop", tier="primary")
     planted = state.response_modifiers["kept_procedure"]
     assert planted["answer"] == "51" and planted["form"] == "restated"
@@ -106,7 +106,7 @@ async def test_her_turn_finds_the_kind_by_meaning_restates_it_and_keeps_her_word
     monkeypatch.setattr("core.brain.reasoning_amplifier_v2.amplify_turn", no_search)
     draft = "Fifteen percent of 340 is 52, I think."
     out = await phase._maybe_amplify_response(
-        objective="what's 15 percent of 340?", draft=draft, router=None, state=state, request_timeout=20.0,
+        objective="What is 0.15 × 340?", draft=draft, router=None, state=state, request_timeout=20.0,
         origin="desktop", tier="primary", runtime_context={}, is_user_facing=True, is_background=False,
         proof_or_benchmark=False)
     assert str(out) == draft
@@ -141,14 +141,14 @@ async def test_the_phase_her_kernel_runs_finds_the_kind_by_meaning_and_shows_her
     monkeypatch.setattr("core.brain.reasoning_amplifier_v2.answer_from_kept_procedures", lambda *a, **k: None)
     monkeypatch.setattr("core.learning.procedures_from_solved_examples.kept_procedure_book", _book)
     monkeypatch.setattr("core.phases.kept_procedures_in_a_turn.her_query_vector",
-                        lambda text, task: _embed([text])[0])
+                        lambda text, task: _embed(["percent"])[0])
 
     class Router:
         async def think(self, **kwargs):
             return "Calculate 0.15*340."
 
     phase, state = UnitaryResponsePhase(types.SimpleNamespace()), AuraState.default()
-    asked = "what's 15 percent of 340?"
+    asked = "What is 0.15 × 340?"
     await phase._consult_kept_procedures(state, asked, llm=Router(), origin="desktop", tier="primary")
     evidence = UnitaryResponsePhase._build_active_grounding_message(state, asked, None)
     assert evidence is not None and "Answer: 51" in evidence["content"]
@@ -355,19 +355,30 @@ def test_a_request_between_two_near_kinds_is_narrowed_to_them_and_the_one_it_res
     book = SimpleNamespace(meanings=meanings, procedures={k: ["kept"] for k in near},
                            examples={k: [{"problem": f"{k} problem 0", "answer": "1"}] for k in near},
                            route_by_meaning=lambda vector: (None, 0.5, "a neighbour too near"),
-                           answer_restated=lambda kind, written: {"kind": kind, "written": written})
+                           answer_restated=lambda kind, written: {
+                               "family": kind, "written": written, "answer": kind.removeprefix("kind"),
+                           })
     monkeypatch.setattr(procedures, "kept_procedure_book", lambda: book)
     monkeypatch.setattr(phase, "her_query_vector", lambda text, task: between)
     monkeypatch.setattr(by_meaning, "kinds_near_by_meaning", lambda vector, kept: list(near))
     monkeypatch.setattr(amplifier, "amplified_from_kept_receipt", lambda receipt: receipt)
-    restates_as = {"kind7"}
+    restates_as = {"kind3", "kind7"}
+
+    from core.brain.verifiers.base import VerificationResult
+
+    async def verify(answer, *, task_type, context):
+        assert context == {"objective": "a request of either kind", "read_only_evaluation": True}
+        return VerificationResult(task_type, ok=answer == "7", checked=True, reaches_the_answer=answer == "7")
+
+    monkeypatch.setattr("core.brain.verifiers.registry.verify_candidate", verify)
 
     async def restated(objective, kind, examples, **_how):
         return f"{kind} problem, restated" if kind in restates_as else ""
 
     monkeypatch.setattr(phase, "_restated_as", restated)
     got = asyncio.run(phase.kept_answer_by_meaning("a request of either kind", router=object(), origin="t", tier=None))
-    assert got["kind"] == "kind7" and got["written"] == "kind7 problem, restated"
-    restates_as = {"kind3", "kind7"}                                     # both: neither is chosen
+    assert got["family"] == "kind7" and got["written"] == "kind7 problem, restated"
+    assert got["original_request_verification"]["reaches_the_answer"] is True
+    restates_as = {"kind3"}
     assert asyncio.run(phase.kept_answer_by_meaning("a request of either kind", router=object(), origin="t",
                                                     tier=None)) is None

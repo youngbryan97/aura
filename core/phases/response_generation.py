@@ -939,8 +939,8 @@ class ResponseGenerationPhase(_RunsTheGenerationSteps, _RunsTheRequiredSearch, B
         request worded like the kind's problems is answered as it stands. One
         that means the kind but is worded otherwise is found by her embedding
         (core/learning/kinds_by_meaning.py), restated in the kind's form by her
-        model, and answered from the restatement; that answer is evidence only,
-        since nothing checked the restatement. Either way it goes into her
+        model, and answered from the restatement. Its result must pass an
+        independent check on the original request. Either way it goes into her
         working memory as a stamped skill result, so she drafts her reply in
         her own words with the computed answer as the fact she builds on.
         """
