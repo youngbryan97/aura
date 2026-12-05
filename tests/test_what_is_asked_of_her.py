@@ -640,8 +640,8 @@ def test_the_turn_is_read_before_any_door_and_taken_up_before_any_lane():
     assert "and not taken_up" in body
 
 
-@pytest.mark.parametrize("decision", ("act", "ask_first"))
-def test_resume_in_an_installed_game_leaves_background_work_alone(monkeypatch, decision):
+@pytest.mark.parametrize(("effect", "decision"), (("resume", "act"), ("resume", "ask_first"), ("talk", "talk")))
+def test_resume_in_an_installed_game_leaves_background_work_alone(monkeypatch, effect, decision):
     from unittest.mock import Mock
 
     from core.runtime import watched_goal
@@ -654,7 +654,7 @@ def test_resume_in_an_installed_game_leaves_background_work_alone(monkeypatch, d
     ledger = Mock(side_effect=RuntimeError("test stops on entering the work ledger"))
     monkeypatch.setattr(chat, "get_requests_of_her", ledger)
     asked = "Continue the current game in Logic Board."
-    hold(_read(asked, "resume", decision))
+    hold(_read(asked, effect, decision))
     assert not asyncio.run(chat.take_up_what_is_asked(asked, session_id="c"))
     ledger.assert_not_called()
 

@@ -856,6 +856,10 @@ def _desktop_objective_self_sufficient_without_cognitive_text(user_message: str)
         return False
     if _chat_capability_inventory._looks_like_program_dna_execution_request(user_message):
         return False
+    from core.runtime.watched_goal import read_named_continuation
+
+    if read_named_continuation(user_message) is not None:
+        return True
     if not _chat_preflight._looks_like_desktop_objective(user_message):
         return False
     if _asks_what_is_on_the_screen(user_message):

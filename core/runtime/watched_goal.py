@@ -1061,6 +1061,14 @@ def _nothing_to_watch(text: str) -> bool:
     return not _named_app(text)
 
 
+def read_named_continuation(objective: str) -> WatchedGoal | None:
+    """Recognize the explicit continuation before a general work or conversation classifier claims it."""
+    if not _RESUMING.search(objective):
+        return None
+    watched = read_watched_goal(objective)
+    return watched if watched is not None and watched.resume and watched.target_app else None
+
+
 def read_watched_goal(objective: str) -> WatchedGoal | None:
     """A watched goal, when the request is one. Otherwise nothing."""
     text = str(objective or "").strip()

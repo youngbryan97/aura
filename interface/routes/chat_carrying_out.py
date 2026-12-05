@@ -170,14 +170,11 @@ async def _take_up(
     asked: Asked, said: str, *, session_id: str, attachments: list[str], his: bool,
     on_admitted: Callable[[str], None] | None = None,
 ) -> bool:
-    if asked.acts or asked.effect == "resume":
-        from core.runtime.watched_goal import read_watched_goal
+    from core.runtime.watched_goal import read_named_continuation
 
-        pursuit = await asyncio.to_thread(read_watched_goal, said)
-        if pursuit is not None and pursuit.resume and pursuit.target_app:
-            # A named live session owns its continuation. The work ledger
-            # must not resolve it against an unrelated project in chat.
-            return False
+    if await asyncio.to_thread(read_named_continuation, said) is not None:
+        # The recognized undertaking owns continuation even when the work classifier reads this turn as talk.
+        return False
     from core.understanding import carrying_out
     from core.understanding.taking_up import settle
     from core.understanding.what_is_meant import what_it_goes_on_from
