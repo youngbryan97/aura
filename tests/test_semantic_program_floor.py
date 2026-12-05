@@ -253,3 +253,37 @@ def test_open_semantic_floor_only_demands_inputs_that_instructions_read():
     result = classify_floor_program(compiled, {"quantity": (2,), "divisor": (0, 1)})
     assert [cell.status for cell in result.classes] == ["stuck", "computed"]
     assert result.counts == ((4, 1),)
+
+
+def test_closed_procedure_does_not_materialize_unread_inputs():
+    from core.learning.procedure_induction import Instruction, Program
+    from core.learning.semantic_program_floor import compile_source_independent_program_to_floor
+
+    program = Program(2, (Instruction("neg", (0,)),))
+    compact = compile_source_independent_program_to_floor(program, (7, ()), provenance_receipt_sha256=SHA)
+    large = compile_source_independent_program_to_floor(program, (7, tuple(range(64))), provenance_receipt_sha256=SHA)
+
+    assert large.code == compact.code
+    assert large.receipt["public_inputs_sha256"] != compact.receipt["public_inputs_sha256"]
+    assert execute_semantic_floor_program(large, fuel=20).result == -7
+
+    strict = Program(3, (Instruction("idiv", (0, 1)), Instruction("neg", (0,))))
+    compiled = compile_source_independent_program_to_floor(
+        strict, (7, 0, tuple(range(64))), provenance_receipt_sha256=SHA,
+    )
+    with pytest.raises(Stuck):
+        execute_semantic_floor_program(compiled)
+
+
+def test_the_execution_receipt_is_bound_to_the_actual_floor_code():
+    from dataclasses import replace
+
+    from core.cognition.the_floor_she_stands_on import Code
+
+    program = compile_semantic_program_to_floor(_ir(2, (("add", (0, 1)),)), (7, 8))
+    with pytest.raises(ValueError, match="program receipt"):
+        replace(program, code=Code("a number", value=99))
+
+    program.receipt["ir_receipt_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="program receipt"):
+        execute_semantic_floor_program(program)

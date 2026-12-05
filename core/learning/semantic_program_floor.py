@@ -44,6 +44,7 @@ from core.cognition.the_floor_she_stands_on import (
     Y,
     build,
     run,
+    written_down,
 )
 from core.learning.procedure_induction import PRIMITIVES_BY_NAME, Program
 from core.learning.semantic_program_ir import (
@@ -613,7 +614,11 @@ def _compile_closed_body(program: Program, inputs: tuple[SemanticValue, ...]) ->
     body = _compile_body(program, tuple(
         _INT if isinstance(value, int) else _SEQUENCE for value in inputs
     ))
-    for index in reversed(range(len(inputs))):
+    # The caller already validated and committed to all supplied inputs.
+    # Materialize only registers any instruction reads. Every instruction
+    # remains strict, including an unused result whose computation can fail.
+    needed = {index for instruction in program.instructions for index in instruction.args if index < len(inputs)}
+    for index in sorted(needed, reverse=True):
         body = LET(f"register_{index}", _floor_value(inputs[index]), body)
     return build(body)
 
@@ -640,9 +645,14 @@ class SemanticFloorProgram:
     receipt: dict[str, Any]
 
     def __post_init__(self) -> None:
+        self.validate()
+
+    def validate(self) -> None:
+        """Bind the recorded sources and actual compiled term before execution."""
         body = {key: value for key, value in self.receipt.items() if key != "receipt_sha256"}
         if (
             not isinstance(self.code, Code)
+            or body.get("code_sha256") != _sha(written_down(self.code))
             or body.get("schema")
             not in {SEMANTIC_FLOOR_PROGRAM_SCHEMA, SEMANTIC_FLOOR_PROCEDURE_SCHEMA}
             or self.receipt.get("receipt_sha256") != _sha(body)
@@ -685,6 +695,7 @@ def compile_semantic_program_to_floor(
     code = _compile_closed_body(ir.to_program(), inputs)
     body = {
         "schema": SEMANTIC_FLOOR_PROGRAM_SCHEMA,
+        "code_sha256": _sha(written_down(code)),
         "ir_receipt_sha256": ir.receipt()["receipt_sha256"],
         "alpha_normalized_sha256": ir.alpha_normalized_sha256,
         "public_inputs_sha256": _sha(
@@ -729,6 +740,7 @@ def compile_source_independent_program_to_floor(
     code = _compile_closed_body(program, inputs)
     body = {
         "schema": SEMANTIC_FLOOR_PROCEDURE_SCHEMA,
+        "code_sha256": _sha(written_down(code)),
         "program_sha256": program.sha(),
         "provenance_receipt_sha256": provenance_receipt_sha256,
         "public_inputs_sha256": _sha(
@@ -764,6 +776,7 @@ def execute_semantic_floor_program(
         raise TypeError("semantic floor execution requires a compiled program")
     if type(fuel) is not int or fuel < 1:
         raise ValueError("semantic floor fuel must be a positive integer")
+    program.validate()
     result = normalize_semantic_value(_semantic_value(run(program.code, fuel=fuel)))
     body = {
         "schema": SEMANTIC_FLOOR_EXECUTION_SCHEMA,
