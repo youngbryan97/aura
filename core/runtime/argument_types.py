@@ -45,6 +45,18 @@ class ArgumentRole:
 
 
 @dataclass(frozen=True, slots=True)
+class SequenceComponent:
+    """One field of a schema's named, fixed-order sequence."""
+
+    group: str
+    index: int
+
+    def __post_init__(self) -> None:
+        if type(self.group) is not str or not self.group.strip() or type(self.index) is not int or self.index < 0:
+            raise ValueError("a sequence component needs a group and a nonnegative index")
+
+
+@dataclass(frozen=True, slots=True)
 class OperationField:
     """When a schema field participates in a declared operation."""
 

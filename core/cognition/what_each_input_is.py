@@ -73,7 +73,9 @@ from core.language.what_she_is_asked_to_do import (
     the_verbs_asked_of_her,
 )
 from core.language.words_of_the_language import is_a_word
-from core.runtime.argument_types import ArgumentRole, ArgumentType, OperationField, operation_argument_contracts
+from core.runtime.argument_types import (
+    ArgumentRole, ArgumentType, OperationField, SequenceComponent, operation_argument_contracts,
+)
 from core.runtime.evidence_ancestry import MODEL_ROOT, UNKNOWN_ROOT
 
 if TYPE_CHECKING:
@@ -166,6 +168,7 @@ class ArgumentExpression:
     source_token_ids: tuple[int, ...]
     offset_mapping: tuple[tuple[int, int], ...]
     program: SemanticProgramIR
+    result_group: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,6 +207,8 @@ class Held:
     utterance_digest: str = ""
     role_label: str = ""
     address_only: bool = False
+    result_group: str | None = None
+    component_index: int | None = None
 
 
 @dataclass(frozen=True)
@@ -783,6 +788,59 @@ def _addressed_arguments(
     return bound, unresolved, [one for observations in mentions.values() for one in observations]
 
 
+def _bind_sequence_components(
+    grouped: Sequence[Held], fields: Mapping[str, Any], addressed: dict[str, tuple[Any, Held]],
+    address_gaps: dict[str, str], hers: Collection[str],
+) -> None:
+    """Project an addressed computation through the schema as one unit."""
+    by_group: dict[str, list[tuple[int, str]]] = {}
+    for name, info in fields.items():
+        declarations = [entry for entry in _argument_metadata(info) if isinstance(entry, SequenceComponent)]
+        if len(declarations) > 1:
+            raise ValueError("a field cannot be an output of more than one sequence")
+        if declarations:
+            component, = declarations
+            by_group.setdefault(component.group, []).append((component.index, name))
+    by_observation: dict[str, list[Held]] = {}
+    for one in grouped:
+        assert one.result_group is not None
+        by_observation.setdefault(one.result_group, []).append(one)
+    for group, observations in by_observation.items():
+        members = sorted(by_group.get(group, ()))
+        if not members or [index for index, _ in members] != list(range(len(members))):
+            raise ValueError("the computed sequence has no matching ordered fields")
+        if any(name in hers for _, name in members):
+            raise ValueError("a computed sequence cannot supply fields reserved for her own words")
+        first = observations[0]
+        values = first.value
+        if type(values) is not tuple or first.computation is None:
+            raise ValueError("the sequence has no computed observation")
+        error = ""
+        if any(not _same_value(values, one.value) for one in observations[1:]):
+            error = "observations of the same sequence disagree"
+        elif len(values) != len(members):
+            error = "the computed sequence has the wrong number of components"
+        else:
+            projected = {}
+            for (index, name), value in zip(members, values, strict=True):
+                component = replace(first, value=value, sort="number", component_index=index)
+                info = fields[name]
+                compatible, taken = _could_be(component, info, _semantic_type(info))
+                if not compatible:
+                    error = "a computed component does not fit the input's type or limits"
+                    break
+                if name in address_gaps or (name in addressed and not _same_value(taken, addressed[name][0])):
+                    error = "the computed sequence and addressed arguments disagree"
+                    break
+                projected[name] = taken, component
+            if not error:
+                addressed.update(projected)
+        if error:
+            for _, name in members:
+                addressed.pop(name, None)
+                address_gaps[name] = error
+
+
 # ── 3. which goes where ───────────────────────────────────────────────────────
 
 Near = Callable[[str, Mapping[str, str]], Mapping[str, float]]
@@ -995,11 +1053,17 @@ def _read_computations(said: str, has: Iterable[Held], custody: ArgumentComputat
 
     written = _written_in(said)
     candidates = {}
+    groups = dict.fromkeys(custody.arithmetic_spans)
     for span in custody.arithmetic_spans:
         candidates.setdefault(span, []).append(evaluate_written_argument(
             said, source_id=custody.source, character_span=span, scope=custody.scope, tick=custody.tick,
         ))
     for expression in custody.expressions:
+        group = expression.result_group
+        if group is not None and (type(group) is not str or not group.strip()):
+            raise ValueError("the expression has an invalid sequence address")
+        if groups.setdefault(expression.character_span, group) != group:
+            raise ValueError("the expression's readings address different sequence groups")
         try:
             result = evaluate_argument_expression(
                 said, source_id=custody.source, character_span=expression.character_span,
@@ -1017,6 +1081,8 @@ def _read_computations(said: str, has: Iterable[Held], custody: ArgumentComputat
                     and all(type(item) is int for item in result.value))
         if not scalar and not sequence:
             raise ValueError("the expression did not produce a supported integer value")
+        if scalar and groups[begin, end] is not None:
+            raise ValueError("an addressed sequence requires a computed sequence value")
         if (begin < previous_end or any(
             begin < high and low < end and (kind != "number" or not begin <= low < high <= end)
             for kind, _, low, high in written
@@ -1040,14 +1106,16 @@ def _read_computations(said: str, has: Iterable[Held], custody: ArgumentComputat
             if candidate.sort in ("number", "integer sequence") and len(matching) == 1:
                 result, = matching
                 value = result.value if candidate.sort == "integer sequence" else candidate.value
-                observed.append(replace(candidate, value=value, computation=result))
+                observed.append(replace(candidate, value=value, computation=result,
+                                        result_group=groups[result.character_span]))
         else:
             observed.append(candidate)
     if {item.computation.character_span for item in observed if item.computation is not None} != set(computed):
         raise ValueError("the expression's place in the request could not be observed")
     digest = hashlib.sha256(said.encode("utf-8")).hexdigest()
     retained = [item for item in has if item.source != custody.source
-                and item.utterance_digest != digest and item.computation is None]
+                and item.utterance_digest != digest and item.computation is None
+                and item.result_group is None and item.component_index is None]
     return [*(replace(candidate, utterance_digest=digest) for candidate in observed), *retained]
 
 
@@ -1066,7 +1134,8 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
             return Inputs(open=dict.fromkeys(fields, str(exc)), assignment_complete=False)
     else:
         has = tuple(has)
-        if any(item.computation is not None for item in has):
+        if any(item.computation is not None or item.result_group is not None or item.component_index is not None
+               for item in has):
             fields = getattr(form, "model_fields", None) or {}
             return Inputs(open=dict.fromkeys(fields, "the computed argument has no current request custody"),
                           assignment_complete=False)
@@ -1093,7 +1162,16 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
     ambiguous: dict[str, str] = {}
 
     names = [name for name, info in fields.items() if not _set_of(info.annotation)]
-    addressed, address_gaps, reserved = _addressed_arguments(said, has, {name: fields[name] for name in names}, hers)
+    named_fields = {name: fields[name] for name in names}
+    grouped = [one for one in has if one.result_group is not None]
+    if grouped:
+        has = [one for one in has if one.result_group is None]
+    addressed, address_gaps, reserved = _addressed_arguments(said, has, named_fields, hers)
+    if grouped:
+        try:
+            _bind_sequence_components(grouped, named_fields, addressed, address_gaps, hers)
+        except ValueError as exc:
+            return Inputs(open=dict.fromkeys(fields, str(exc)), assignment_complete=False)
     for name, (value, source) in addressed.items():
         given[name], came_from[name] = value, source
     ambiguous.update(address_gaps)

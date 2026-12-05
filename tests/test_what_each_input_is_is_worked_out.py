@@ -14,7 +14,7 @@ import core.cognition.what_each_input_is as inputs
 from core.cognition.what_each_input_is import Held, found, held_in, what_each_input_is
 from core.runtime.argument_types import (
     ArgumentRole, ArgumentType, FilesystemPath, OperationField, OperationInput, PythonDistribution,
-    operation_argument_contracts,
+    SequenceComponent, operation_argument_contracts,
 )
 from core.runtime.evidence_ancestry import MODEL_ROOT
 from tests.fixtures.inputs_to_work_out import BLIND, FORMS, HELD_OUT, SETTLED_ON, Case
@@ -1189,15 +1189,12 @@ def test_current_argument_can_be_an_invariant_of_unsupplied_integer_inputs():
     assert not bind("baseline + adjustment").ready
 
 
-@pytest.mark.parametrize(("annotation", "expected"), [(tuple[int, int], (4, 9)), (list[int], [4, 9])])
-def test_computed_integer_sequence_reaches_its_typed_input(annotation, expected):
+@pytest.fixture
+def computed_sequence_request():
     import hashlib
-
-    from pydantic import create_model
 
     from core.learning.semantic_program_ir import SemanticIRInstruction, SemanticProgramIR, TokenSpan
 
-    form = create_model("Instrument", samples=(annotation, ...), untyped=(object, None))
     prefix, expression = "Calibrate with ", "sort [9, 4]"
     said = prefix + expression
     span = (len(prefix), len(said))
@@ -1210,6 +1207,15 @@ def test_computed_integer_sequence_reaches_its_typed_input(annotation, expected)
     )
     observation = inputs.ArgumentExpression(span, (0, 1), ((0, 4), (5, 11)), program)
     custody = inputs.ArgumentComputations("request:4", ("owner", "session"), 4, (observation,))
+    return said, span, custody
+
+
+@pytest.mark.parametrize(("annotation", "expected"), [(tuple[int, int], (4, 9)), (list[int], [4, 9])])
+def test_computed_integer_sequence_reaches_its_typed_input(annotation, expected, computed_sequence_request):
+    from pydantic import create_model
+
+    form = create_model("Instrument", samples=(annotation, ...), untyped=(object, None))
+    said, span, custody = computed_sequence_request
     result = what_each_input_is(
         form, held_in(said), said=said, computations=custody,
         near=lambda _part, fields: dict.fromkeys(fields, 8.0),
@@ -1227,3 +1233,34 @@ def test_computed_integer_sequence_reaches_its_typed_input(annotation, expected)
     )
     assert not rejected.ready and not rejected.given
     assert rejected.open["samples"] == "the computed value does not fit the input's type or limits"
+
+
+def test_one_checked_sequence_binds_a_group_of_scalar_inputs_atomically(computed_sequence_request):
+    class Calibration(BaseModel):
+        upper: Annotated[int, SequenceComponent("calibration", 1)] = 1
+        lower: Annotated[int, SequenceComponent("calibration", 0)] = 0
+
+    class RestrictedCalibration(Calibration):
+        upper: Annotated[int, SequenceComponent("calibration", 1), Field(le=8)] = 1
+
+    said, span, custody = computed_sequence_request
+    expression, = custody.expressions
+    custody = replace(custody, expressions=(replace(expression, result_group="calibration"),))
+    bound = what_each_input_is(Calibration, held_in(said), said=said, computations=custody,
+                                near=lambda *_args: {})
+
+    assert bound.ready and bound.given == {"lower": 4, "upper": 9}
+    lower, upper = bound.came_from["lower"], bound.came_from["upper"]
+    assert lower.at == upper.at == span
+    assert (lower.component_index, upper.component_index) == (0, 1)
+    assert lower.computation is upper.computation
+    assert not what_each_input_is(Calibration, (lower, upper), said=said).ready
+
+    invalid = what_each_input_is(RestrictedCalibration, held_in(said), said=said, computations=custody,
+                                  near=lambda *_args: {})
+    assert invalid.given == {}
+    assert invalid.open == dict.fromkeys(("lower", "upper"), "a computed component does not fit the input's type or limits")
+
+    disagreement = replace(custody, expressions=(expression, *custody.expressions))
+    conflicting = what_each_input_is(Calibration, held_in(said), said=said, computations=disagreement)
+    assert not conflicting.assignment_complete and not conflicting.given
