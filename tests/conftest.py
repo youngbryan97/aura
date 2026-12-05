@@ -1621,9 +1621,19 @@ def _no_test_reads_the_real_window_list(request, monkeypatch):
     except ImportError:
         yield
         return
-    monkeypatch.setattr(window_server, "windows", lambda **_kwargs: ())
+    # A test that stands in for the layer underneath (Quartz, AppleScript) says what is there itself.
+    real_windows, real_quartz = window_server.windows, window_server._quartz
+    real_in_front, real_runner = host_automation.HostAutomationProvider.get_frontmost_app, \
+        host_automation.AppleScriptRunner.run
+
+    def _no_windows(**kwargs):
+        return real_windows(**kwargs) if window_server._quartz is not real_quartz else ()
+
+    monkeypatch.setattr(window_server, "windows", _no_windows)
 
     async def _nothing_known_in_front(self):
+        if host_automation.AppleScriptRunner.run is not real_runner:
+            return await real_in_front(self)
         return host_automation.AutomationReceipt(
             action="get_frontmost_app", target="", adapter="applescript", success=False,
             error="a test sees no windows")
