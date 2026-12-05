@@ -134,8 +134,11 @@ async def by_her(seen: str, width: int, height: int, seed: int) -> Path | None:
         {"prompt": seen, "enhance": False, "width": width, "height": height, "steps": 4, "guidance_scale": 0.0, "seed": seed},
         context={"origin": "work_asked_for", "source": "making.pictures", "route": "making.pictures", "objective": "Paint a picture of the program they asked her to make",
                  "desktop_execution_contract": True, "foreground_request": True, "user_requested_action": True, "user_explicit_action_request": True,
-                 "user_explicitly_authorized": True, "local_desktop_action": True, "verification_required": True,
+                 "local_desktop_action": True, "verification_required": True,
                  "predicted_outcome": "A picture is in her folder of pictures, to be put in the program."})
+    # No "user_explicitly_authorized" here: nobody authorized a picture, and the runtime ignores the flag without a
+    # token. Her standing authority issues the token for the work asked of her. The flag only logged a warning on every
+    # picture (5 December 2026, 16 times).
     path = Path(str(result.get("path") or "")) if isinstance(result, dict) and result.get("ok") else None
     if path is None:
         logger.info("No picture came: %s", (result or {}).get("error") if isinstance(result, dict) else result)
