@@ -1110,6 +1110,8 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
     misread = 0
     unexplained: dict | None = None
     unread_since: float | None = None
+    budget_position = None
+    search_deadline = 0.0
     while monotonic_time() - began < seconds:
         if still_hers is not None and not still_hers():
             if screen_back is not None and await screen_back():
@@ -1374,15 +1376,18 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                       if at.key() == game.believed.key() and m in legal and m not in set_aside]
         found = None
         areas = None
+        judged_this_turn = False
         learned_until, searched_s = monotonic_time(), 0.0
         # What is left of her time, where she has a count of it: her clock's, else the task's own end. With neither, a
         # look on a clock had its share and nothing for a move tried again after one refused, and a game given 25 s
         # ended at its third move with "I couldn't get another move to register".
         time_left = game.count.value if game.count.value is not None else (
             max(0.0, began + seconds - monotonic_time()) if on_her_clock else None)
-        search_deadline = min(began + seconds, learned_until + _the_most_a_look_may_take(
-            share, on_her_clock, time_left,
-        ))
+        if budget_position != game.believed:
+            budget_position = game.believed
+            search_deadline = min(began + seconds, learned_until + _the_most_a_look_may_take(
+                share, on_her_clock, time_left,
+            ))
         for _ in range(CHECKS_A_TURN):
             # A readable offer settles every destination for this piece at
             # this position, even where the learned rules still allow it.
@@ -1458,12 +1463,15 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                     [m for m in legal if m not in set_aside], search_only,
                 )
                 searched_s += monotonic_time() - search_began
-                # Her turn, with time to spare, is a pause in what she is doing: what she does there is hers
-                # (core/agency/in_the_middle_of_something.py).
-                if not on_her_clock:
-                    spare = min(_time_to_spare(began + seconds - monotonic_time(), share,
-                                               rehearsing.moves_left(game.made), thinks),
-                                 max(0.0, search_deadline - monotonic_time() - game.finish_s))
+                # Every turn contributes one comparable judgment. Refused candidates can consume search budget,
+                # but they are not separate steps of the undertaking.
+                if not judged_this_turn:
+                    judged_this_turn = True
+                    spare = 0.0
+                    if not on_her_clock:
+                        spare = min(_time_to_spare(began + seconds - monotonic_time(), share,
+                                                   rehearsing.moves_left(game.made), thinks),
+                                     max(0.0, search_deadline - monotonic_time() - game.finish_s))
 
                     def looking_longer(for_s: float) -> Found:
                         return search(family, game.believed, seconds=for_s, weights=weights, earlier=game.earlier,
@@ -1528,14 +1536,20 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
         move = found.move if found is not None else None
         if move is None:
             # Her rules leave her nothing the game has not refused, and what the game offers decides, not her rules.
-            # LIVE 23 November 2026, the start of a game: her rules gave her three moves, the game refused all three,
-            # and she said she had lost with the game offering her pawns' moves in the same turn's looks.
-            offers_left = {sq: ends for sq, ends in offered.items() if ends}
+            untaken = {(m.start, _landing(m)) for at, m, _rules in game.untaken if at == game.believed}
+            offers_left = {start: choices for start, ends in offered.items()
+                           if (choices := {end for end in ends if (start, end) not in untaken})}
             if not offers_left:
-                offers_left = await _what_the_game_still_offers(seat, look, click, picture, game.believed)
+                offers_left = await _what_the_game_still_offers(seat, look, click, picture, game.believed,
+                                                               excluding=untaken)
                 for start, ends in offers_left.items():
                     game.learned.offered(game.believed, start, ends, family=family)
+                offers_left = {start: choices for start, ends in offers_left.items()
+                               if (choices := {end for end in ends if (start, end) not in untaken})}
             if not offers_left:
+                if untaken:
+                    return {"ended": "result unconfirmed", "moves": game.made, "theirs": game.theirs,
+                            "learned": game.learned, "acts": game.did.as_record()}
                 return await _finish_game(await _when_the_game_offers_no_move(game), game, tell, read_end)
             logger.info("her rules leave her no move and the game offers %d", sum(len(v) for v in offers_left.values()))
             family = game.learned.family(unseen_go_every_way=True)
@@ -2360,14 +2374,14 @@ async def _made_as_offered(seat: Seat, look: Look, click: Click, picture: Any, g
 
 
 async def _what_the_game_still_offers(seat: Seat, look: Look, click: Click, picture: Any,
-                                      position: Position) -> dict[tuple[int, int], set]:
+                                      position: Position, *, excluding: set | None = None) -> dict[tuple[int, int], set]:
     """Her pieces picked up in turn, those with room around them first, until the game offers one of them anything:
     one is enough to know the game goes on, and her clock is running."""
     offered: dict[tuple[int, int], set] = {}
     mine = [square for square, (side, _kind) in position.cells.items() if side == FIRST]
     for square in sorted(mine, key=lambda sq: -_room_around(position, sq)):
         squares = await _offers_for(seat, look, click, picture, square)
-        if squares:
+        if squares and any((square, end) not in (excluding or ()) for end in squares):
             offered[square] = squares
             break
     return offered
