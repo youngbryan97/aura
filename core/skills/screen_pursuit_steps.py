@@ -6,6 +6,7 @@ take from that module is imported at CALL time, for the same reason.
 """
 from __future__ import annotations
 
+from contextlib import AsyncExitStack
 from typing import Any
 
 
@@ -122,7 +123,7 @@ async def _pursue_on_screen_part_2(
         already["value"] = True
     return began
 
-def _pursue_on_screen_she_has_taken(goal: str, target_app: str) -> tuple[Any, Any, Any]:
+def _pursue_on_screen_she_has_taken(goal: str, target_app: str) -> tuple[Any, Any]:
     from core.agency import what_she_is_doing as doing
     from core.skills.fluid_executor import FluidExecutor
 
@@ -146,25 +147,6 @@ def _pursue_on_screen_she_has_taken(goal: str, target_app: str) -> tuple[Any, An
     # inference lanes were exhausted — by her own reimplementation lab and
     # curriculum loop, running against the model she needed to choose a move.
     holding_the_foreground = None
-    # And the display stays awake while she works on it.
-    #
-    # She types with keys addressed to a process and looks with a picture of
-    # a window, so from the outside the machine looks untouched and locks
-    # itself. LIVE 2026-09-17: the screen locked on move 226 of a game she
-    # had been asked to play and was winning.
-    try:
-        from core.capabilities.keeping_the_screen_awake import (  # noqa: PLC0415
-            keeping_it_awake,
-        )
-
-        awake = keeping_it_awake(f"she is working on {target_app or 'the screen'}")
-        awake.__enter__()
-    except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
-        awake = None
-        record_degradation(
-            "screen_pursuit", exc, severity="info",
-            action="worked on a screen that may sleep under her",
-        )
     try:
         from core.runtime.foreground_guard import begin_foreground_turn  # noqa: PLC0415
 
@@ -176,7 +158,7 @@ def _pursue_on_screen_she_has_taken(goal: str, target_app: str) -> tuple[Any, An
             "screen_pursuit", exc, severity="info",
             action="pursued a task without holding the foreground",
         )
-    return executor, holding_the_foreground, awake
+    return executor, holding_the_foreground
 
 def _pursue_on_screen_result(
     already: dict[str, bool],
@@ -454,7 +436,6 @@ def _start_the_narrator(
 
 async def _wait_for_a_screen_or_stop(
     *,
-    awake_from_here: Any,
     ends_at: Any,
     target_app: Any,
 ) -> Any:
@@ -477,8 +458,6 @@ async def _wait_for_a_screen_or_stop(
 
     async def _block() -> Any:
         if not await wait_for_a_screen_to_look_at(ends_at, app=target_app):
-            if awake_from_here is not None:
-                awake_from_here.__exit__(None, None, None)
             why = _WHY_SHE_CANNOT_LOOK["value"]
             return {
                 "ok": False,
@@ -501,35 +480,19 @@ async def _wait_for_a_screen_or_stop(
     return _seam_early_response
 
 
-def _keep_the_screen_awake(
-    *,
-    awake_from_here: Any,
-    target_app: Any,
-) -> Any:
-    """Hold the screen awake for the length of the pursuit, where that can be done.
-
-    Moved out of ``pursue_on_screen`` by tools/extract_seam.py, which
-    checks the body against the original token for token before
-    writing. It reads 1 name(s) from the turn and hands back
-    1.
-    """
-    from .screen_pursuit import (
-        record_degradation,
-    )
+async def _keep_the_screen_awake(display: AsyncExitStack, target_app: str) -> None:
+    """Keep the display awake while the pursuit looks and acts."""
+    from .screen_pursuit import record_degradation
 
     try:
-        from core.capabilities.keeping_the_screen_awake import (  # noqa: PLC0415
-            keeping_it_awake,
-        )
+        from core.capabilities.keeping_the_screen_awake import keeping_it_awake_async
 
-        awake_from_here = keeping_it_awake(f"she is getting to {target_app or 'the screen'}")
-        awake_from_here.__enter__()
+        await display.enter_async_context(keeping_it_awake_async(f"she is working on {target_app or 'the screen'}"))
     except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
         record_degradation(
             "screen_pursuit", exc, severity="info",
-            action="waited for a screen that may sleep under her",
+            action="worked on a screen that may sleep under her",
         )
-    return awake_from_here
 
 
 def _remember_how_worlds_like_it_move(

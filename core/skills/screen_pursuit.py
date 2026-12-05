@@ -32,6 +32,7 @@ import math
 import time
 from collections import Counter
 from collections.abc import Awaitable, Callable, Sequence
+from contextlib import AsyncExitStack
 from contextvars import ContextVar
 from types import SimpleNamespace
 from typing import Any
@@ -838,9 +839,9 @@ ABOVE_EVERYTHING = 20
 
 
 async def _set_out(
-    *, goal: str, target_app: str, move_keys: Any, narrate: bool, ends_at: float
-) -> tuple[Any, Any]:
-    """Everything before her first look, as (early response, display hold).
+    *, goal: str, target_app: str, move_keys: Any, narrate: bool, ends_at: float, display: AsyncExitStack,
+) -> Any:
+    """Prepare for the first look and acquire a display lease if needed.
 
     The early response is ``_SEAM_FELL_THROUGH`` when the pursuit goes on.
     """
@@ -853,7 +854,7 @@ async def _set_out(
         return await a_trip_for_the_pursuit(
             a_trip_asked_for(goal), target_app, move_keys,
             tell=_tell if narrate else None, within_s=max(1.0, ends_at - time.monotonic()),
-        ), None
+        )
     # How far she could see is a fact about this run, not the last one.
     from core.agency.looking_ahead import forget_how_far_she_saw
 
@@ -864,16 +865,8 @@ async def _set_out(
     # bringing it forward and waiting for whatever is in the way — minutes,
     # in which nobody has touched the machine and its idle timer runs out
     # under her (live, 2026-09-18, twice).
-    awake_from_here = None
-    awake_from_here = _keep_the_screen_awake(
-        awake_from_here=awake_from_here,
-        target_app=target_app,
-    )
-    return await _wait_for_a_screen_or_stop(
-        awake_from_here=awake_from_here,
-        ends_at=ends_at,
-        target_app=target_app,
-    ), awake_from_here
+    await _keep_the_screen_awake(display, target_app)
+    return await _wait_for_a_screen_or_stop(ends_at=ends_at, target_app=target_app)
 
 
 def _a_handed_over_run_is_over(observation: dict[str, Any], can_do: Any) -> bool:
@@ -985,234 +978,204 @@ async def pursue_on_screen(
         logger.info("nothing in front but her own window, and nothing named to act in; not started")
         return {"ok": False, "outcome": "needs_person", "moves": [], "goal": goal,
                 "needs_person": "nothing is in front of me but my own window, so I need to be told where to do it"}
-    awake_from_here = None
-    if not resume:
-        from .screen_pursuit_a_setting import her_practice_begins_from_the_opening
+    async with AsyncExitStack() as display:
+        if not resume:
+            from .screen_pursuit_a_setting import her_practice_begins_from_the_opening
 
-        await her_practice_begins_from_the_opening(target_app)
-        _seam_early_response, awake_from_here = await _set_out(
-            goal=goal, target_app=target_app, move_keys=move_keys, narrate=narrate, ends_at=ends_at,
+            await her_practice_begins_from_the_opening(target_app)
+            early_response = await _set_out(
+                goal=goal, target_app=target_app, move_keys=move_keys, narrate=narrate, ends_at=ends_at, display=display,
+            )
+            if early_response is not _SEAM_FELL_THROUGH:
+                return early_response
+        else:
+            await _keep_the_screen_awake(display, target_app)
+        moves: list[dict[str, Any]] = []
+        history: list[Attempt] = []
+        #: Situations she has been in and whether things went well from there,
+        #: which is what a property gets weighed against. Watching somebody clear
+        #: 2048 in 989 moves and beat a hard checkers engine while three pieces
+        #: down, the difference was never how far they searched. It was that they
+        #: had decided on something to keep true, and most of what she considers
+        #: they never considered at all.
+        went: list[tuple[Any, bool]] = []
+        #: What she has settled on keeping true, and why. Named apart from the
+        #: line she is taking, which `decide` already calls `holding`.
+        she_keeps: dict[str, Any] = {"it": None, "why": "", "at": -1}
+        #: Situations she was in and how things went from there, so a property her
+        #: measure cannot account for has somewhere to come from. See
+        #: core/agency/what_i_cannot_explain.py.
+        cannot_explain = WhatICannotExplain()
+        #: The property she is currently trying out, if any. Nothing replays a
+        #: life, so a change to her own judgement is tried IN one.
+        #
+        # Read from where trials actually live, not started blank. A trial takes
+        # sixty observations, which is more than one run, so a handle kept in the
+        # run that started it is lost the moment that run ends — and the property
+        # went on being used with no verdict ever reached about it.
+        trying: dict[str, Any] = {"name": _a_trial_is_running()}
+        #: Where she stood when this run began, so what it came to can be reported
+        #: as a rate rather than a total. A total says where the window sat.
+        began_at: dict[str, Any] = {"worth": None, "seen": 0}
+        #: The largest thing she has ever made in this world. A watcher of a run
+        #: wants to know when it goes past what she has managed here before, and
+        #: she has the fact and has never said it.
+        #: ``here`` is what she brought in, ``again`` is the biggest she has seen
+        #: THIS sitting. A carried record is provisional until something at least
+        #: that big turns up again — see below.
+        furthest: dict[str, float] = {"here": 0.0, "again": 0.0}
+        #: Where the page says it draws, asked once when the run gets its bearings.
+        drawn: dict[str, Any] = {"where": drawn_at, "asked": drawn_at is not None}
+        #: Why the last cycle ended without a move. Eleven different facts used
+        #: to arrive at the executor as one silence, and the run then reported
+        #: "nothing on screen offered a move" for every one of them — which cost
+        #: three wrong diagnoses in a row before this line existed.
+        no_move: dict[str, str] = {"because": ""}
+        #: The picture of the surface once it had come to rest, kept for the
+        #: reading that would otherwise be taken of exactly the same thing.
+        #:
+        #: Waiting for a move to land means watching until the screen changes and
+        #: then stops changing, which is two readings at least. The next cycle
+        #: then took a third of the same still surface, and a reading is a
+        #: screenshot and an OCR — about a third of the whole cost of a move.
+        at_rest: dict[str, Any] = {"reading": None}
+        #: How long her last few looks took, so a busy machine is not mistaken
+        #: for a wedged one.
+        reading_took: list[float] = []
+        #: Whether a restart control has APPEARED — turned up where there was
+        #: none — which is a thing saying it has finished.
+        #:
+        #: ``was_there`` is what the first reading of this task showed, and it is
+        #: the whole point: a control that has been on screen since before she
+        #: made a move is furniture, not an ending. LIVE 2026-09-04: the 2048
+        #: desktop app keeps a "New Game" button above the board at all times, so
+        #: the presence test fired on cycle one, every cycle, and a run of twelve
+        #: cycles pressed no key at all and clicked New Game eleven times. Every
+        #: form with a Reset, every wizard with Start Over, every game with a
+        #: permanent restart is the same page.
+        #:
+        #: ``said`` keeps it said once rather than every cycle.
+        offered_a_restart: dict[str, Any] = {"was_there": None, "said": False}
+        pending: dict[str, Any] = {
+            "deliberation": None,
+            "before": "",
+            "observed_before": {},
+            "arranged": None,
+            # The whole reading, uncropped. The shape of the NEXT reading is held
+            # against this one — a board whose top row is empty has no top row to
+            # infer, so without a previous reading to place it in, the thing
+            # changes shape under her and no rule can survive the comparison. The
+            # cropped board beside it is what she learns from; this is what keeps
+            # the two readings comparable.
+            "whole": None,
+            "watched": {},
+        }
+        # One surface for questions about what a world would do. The rules facet
+        # is per-run on purpose: a rule that held on one thing is a guess about
+        # the next one, and she should find out rather than assume.
+        # What she worked out about this thing last time she was in it.
+        #
+        # Everything she learns about a world — which part answers to her, how it
+        # moves when she pushes it — has been dying with the process, so the
+        # fortieth run started as ignorant as the first. Brought back discounted:
+        # something she worked out yesterday is evidence about today and not a
+        # fact about it, and a few acts that disagree should overturn it.
+        this_world = named(target_app, expect_page or open_page)
+        knew = recall(this_world)
+        # And whether she has been anywhere LIKE it, asked once she has seen it.
+        like_it: dict[str, Any] = {"kind": "", "looked": False, "this_world": this_world}
+        # Moves she made and could not learn from, by what stopped her.
+        # A tally, not a fixed set of keys.
+        #
+        # It was a plain dict holding the two reasons that had ever fired, and
+        # two later reasons were written as `dropped[name] += 1` against keys
+        # that were not in it. Both raise KeyError out of the middle of the
+        # deciding step — so a branch written to protect the learner took the
+        # whole run down the first time it was reached. LIVE 2026-09-04: it had
+        # never been reached, because the count it was gated on was never set.
+        dropped: Counter[str] = Counter()
+        if knew:
+            logger.info("she has been in %r before: %s", this_world, sorted(knew))
+        # Which of her acts do anything here, found out rather than declared.
+        #
+        # A solver written for one thing is handed its action set. She was handed
+        # hers the same way, and it was the last large thing about an unfamiliar
+        # world that somebody else was still establishing for her.
+        can_do = WhatWorksHere.from_memory(knew.get("acts") or {}, told=tuple(move_keys))
+        knows = UnifiedWorldModel(
+            rules=HowItMoves.from_memory(knew.get("moves") or {}, TRUST_CARRIED_OVER)
         )
-        if _seam_early_response is not _SEAM_FELL_THROUGH:
-            return _seam_early_response
-    moves: list[dict[str, Any]] = []
-    history: list[Attempt] = []
-    #: Situations she has been in and whether things went well from there,
-    #: which is what a property gets weighed against. Watching somebody clear
-    #: 2048 in 989 moves and beat a hard checkers engine while three pieces
-    #: down, the difference was never how far they searched. It was that they
-    #: had decided on something to keep true, and most of what she considers
-    #: they never considered at all.
-    went: list[tuple[Any, bool]] = []
-    #: What she has settled on keeping true, and why. Named apart from the
-    #: line she is taking, which `decide` already calls `holding`.
-    she_keeps: dict[str, Any] = {"it": None, "why": "", "at": -1}
-    #: Situations she was in and how things went from there, so a property her
-    #: measure cannot account for has somewhere to come from. See
-    #: core/agency/what_i_cannot_explain.py.
-    cannot_explain = WhatICannotExplain()
-    #: The property she is currently trying out, if any. Nothing replays a
-    #: life, so a change to her own judgement is tried IN one.
-    #
-    # Read from where trials actually live, not started blank. A trial takes
-    # sixty observations, which is more than one run, so a handle kept in the
-    # run that started it is lost the moment that run ends — and the property
-    # went on being used with no verdict ever reached about it.
-    trying: dict[str, Any] = {"name": _a_trial_is_running()}
-    #: Where she stood when this run began, so what it came to can be reported
-    #: as a rate rather than a total. A total says where the window sat.
-    began_at: dict[str, Any] = {"worth": None, "seen": 0}
-    #: The largest thing she has ever made in this world. A watcher of a run
-    #: wants to know when it goes past what she has managed here before, and
-    #: she has the fact and has never said it.
-    #: ``here`` is what she brought in, ``again`` is the biggest she has seen
-    #: THIS sitting. A carried record is provisional until something at least
-    #: that big turns up again — see below.
-    furthest: dict[str, float] = {"here": 0.0, "again": 0.0}
-    #: Where the page says it draws, asked once when the run gets its bearings.
-    drawn: dict[str, Any] = {"where": drawn_at, "asked": drawn_at is not None}
-    #: Why the last cycle ended without a move. Eleven different facts used
-    #: to arrive at the executor as one silence, and the run then reported
-    #: "nothing on screen offered a move" for every one of them — which cost
-    #: three wrong diagnoses in a row before this line existed.
-    no_move: dict[str, str] = {"because": ""}
-    #: The picture of the surface once it had come to rest, kept for the
-    #: reading that would otherwise be taken of exactly the same thing.
-    #:
-    #: Waiting for a move to land means watching until the screen changes and
-    #: then stops changing, which is two readings at least. The next cycle
-    #: then took a third of the same still surface, and a reading is a
-    #: screenshot and an OCR — about a third of the whole cost of a move.
-    at_rest: dict[str, Any] = {"reading": None}
-    #: How long her last few looks took, so a busy machine is not mistaken
-    #: for a wedged one.
-    reading_took: list[float] = []
-    #: Whether a restart control has APPEARED — turned up where there was
-    #: none — which is a thing saying it has finished.
-    #:
-    #: ``was_there`` is what the first reading of this task showed, and it is
-    #: the whole point: a control that has been on screen since before she
-    #: made a move is furniture, not an ending. LIVE 2026-09-04: the 2048
-    #: desktop app keeps a "New Game" button above the board at all times, so
-    #: the presence test fired on cycle one, every cycle, and a run of twelve
-    #: cycles pressed no key at all and clicked New Game eleven times. Every
-    #: form with a Reset, every wizard with Start Over, every game with a
-    #: permanent restart is the same page.
-    #:
-    #: ``said`` keeps it said once rather than every cycle.
-    offered_a_restart: dict[str, Any] = {"was_there": None, "said": False}
-    pending: dict[str, Any] = {
-        "deliberation": None,
-        "before": "",
-        "observed_before": {},
-        "arranged": None,
-        # The whole reading, uncropped. The shape of the NEXT reading is held
-        # against this one — a board whose top row is empty has no top row to
-        # infer, so without a previous reading to place it in, the thing
-        # changes shape under her and no rule can survive the comparison. The
-        # cropped board beside it is what she learns from; this is what keeps
-        # the two readings comparable.
-        "whole": None,
-        "watched": {},
-    }
-    # One surface for questions about what a world would do. The rules facet
-    # is per-run on purpose: a rule that held on one thing is a guess about
-    # the next one, and she should find out rather than assume.
-    # What she worked out about this thing last time she was in it.
-    #
-    # Everything she learns about a world — which part answers to her, how it
-    # moves when she pushes it — has been dying with the process, so the
-    # fortieth run started as ignorant as the first. Brought back discounted:
-    # something she worked out yesterday is evidence about today and not a
-    # fact about it, and a few acts that disagree should overturn it.
-    this_world = named(target_app, expect_page or open_page)
-    knew = recall(this_world)
-    # And whether she has been anywhere LIKE it, asked once she has seen it.
-    like_it: dict[str, Any] = {"kind": "", "looked": False, "this_world": this_world}
-    # Moves she made and could not learn from, by what stopped her.
-    # A tally, not a fixed set of keys.
-    #
-    # It was a plain dict holding the two reasons that had ever fired, and
-    # two later reasons were written as `dropped[name] += 1` against keys
-    # that were not in it. Both raise KeyError out of the middle of the
-    # deciding step — so a branch written to protect the learner took the
-    # whole run down the first time it was reached. LIVE 2026-09-04: it had
-    # never been reached, because the count it was gated on was never set.
-    dropped: Counter[str] = Counter()
-    if knew:
-        logger.info("she has been in %r before: %s", this_world, sorted(knew))
-    # Which of her acts do anything here, found out rather than declared.
-    #
-    # A solver written for one thing is handed its action set. She was handed
-    # hers the same way, and it was the last large thing about an unfamiliar
-    # world that somebody else was still establishing for her.
-    can_do = WhatWorksHere.from_memory(knew.get("acts") or {}, told=tuple(move_keys))
-    knows = UnifiedWorldModel(
-        rules=HowItMoves.from_memory(knew.get("moves") or {}, TRUST_CARRIED_OVER)
-    )
-    # And what she has got GOOD at here, which is a different thing from what
-    # she has worked out. Knowing exactly how a world moves and still paying
-    # the full price of deciding every time is what she was doing.
-    skilled = WhatWorkedBefore.from_memory(knew.get("skill") or {}, TRUST_CARRIED_OVER)
-    # And what the world does between her acts, which she was tolerating
-    # without ever learning. A future worked out as if the world sits still is
-    # a future that cannot happen.
-    world = WhatTheWorldDoes.from_memory(knew.get("world") or {}, TRUST_CARRIED_OVER)
-    # And which of the lines she has taken here actually left her better off.
-    #
-    # She wrote down the last approach she happened to be holding when a run
-    # ended, and nothing ever read it back — a writer with no reader, storing
-    # the most recent line rather than the one that worked. Graded the same
-    # way a move is, and resumed as a stance rather than as words, so the
-    # first reading of the new run can drop it.
-    lines = WhatWorkedBefore.from_memory(knew.get("lines") or {}, TRUST_CARRIED_OVER)
-    lines_held: dict[str, Any] = dict(knew.get("lines_held") or {})
-    undecided: dict[str, str] = {"reason": ""}
-    #: Why the screen could not be read, when that is what stopped her.
-    #:
-    #: "Nothing on screen offered a move" and "I cannot see the screen" are
-    #: different facts and only one of them is about the screen's contents.
-    #: LIVE 2026-08-27: nine runs reported the first while the truth was the
-    #: second — the machine had no interactive session, so no capture was
-    #: possible at all, and every layer above read that as an empty board.
-    cannot_see: dict[str, str] = {"reason": ""}
-    #: She decided to play this attempt out rather than restart it.
-    seen_through: dict[str, Any] = {"value": False, "because": ""}
-    #: The finishing condition was already met on the first reading.
-    already: dict[str, bool] = {"value": False}
-    #: What she has just deliberately decided to do, so a dialog confirming
-    #: that decision is not read as an ambush. Named apart from the policy's
-    #: own "intent" local, which made this one local to decide() and unbound.
-    intending: dict[str, str] = {"value": ""}
-    #: Attempts she chose to begin again, and why.
-    restarts: dict[str, Any] = {"count": 0, "because": ""}
-    foreseen: dict[str, bool] = {"said": False}
-    #: The last call about whether a decision was worth thinking over, so a
-    #: standing answer is not said again every cycle.
-    last_call: dict[str, Any] = {"asked": None, "why": ""}
-    #: How she has decided to handle acting faster than she can speak.
-    pacing: dict[str, Any] = {"choice": "", "because": "", "brief": False, "waits": 0}
-    #: When language was last consulted, so it is asked where it counts.
-    asked: dict[str, int] = {"at": -LANGUAGE_EVERY, "after_restarts": 0}
-    #: What she knows about doing this, learned once at the start and again
-    #: whenever what she is doing stops working.
-    knowledge: dict[str, Any] = {"held": None, "relearned": 0, "meant": []}
-    # The approach she is taking, and how often she has had to change it.
-    plan: dict[str, Any] = {"held": None, "changes": 0, "asked_at": -1}
+        # And what she has got GOOD at here, which is a different thing from what
+        # she has worked out. Knowing exactly how a world moves and still paying
+        # the full price of deciding every time is what she was doing.
+        skilled = WhatWorkedBefore.from_memory(knew.get("skill") or {}, TRUST_CARRIED_OVER)
+        # And what the world does between her acts, which she was tolerating
+        # without ever learning. A future worked out as if the world sits still is
+        # a future that cannot happen.
+        world = WhatTheWorldDoes.from_memory(knew.get("world") or {}, TRUST_CARRIED_OVER)
+        # And which of the lines she has taken here actually left her better off.
+        #
+        # She wrote down the last approach she happened to be holding when a run
+        # ended, and nothing ever read it back — a writer with no reader, storing
+        # the most recent line rather than the one that worked. Graded the same
+        # way a move is, and resumed as a stance rather than as words, so the
+        # first reading of the new run can drop it.
+        lines = WhatWorkedBefore.from_memory(knew.get("lines") or {}, TRUST_CARRIED_OVER)
+        lines_held: dict[str, Any] = dict(knew.get("lines_held") or {})
+        undecided: dict[str, str] = {"reason": ""}
+        #: Why the screen could not be read, when that is what stopped her.
+        #:
+        #: "Nothing on screen offered a move" and "I cannot see the screen" are
+        #: different facts and only one of them is about the screen's contents.
+        #: LIVE 2026-08-27: nine runs reported the first while the truth was the
+        #: second — the machine had no interactive session, so no capture was
+        #: possible at all, and every layer above read that as an empty board.
+        cannot_see: dict[str, str] = {"reason": ""}
+        #: She decided to play this attempt out rather than restart it.
+        seen_through: dict[str, Any] = {"value": False, "because": ""}
+        #: The finishing condition was already met on the first reading.
+        already: dict[str, bool] = {"value": False}
+        #: What she has just deliberately decided to do, so a dialog confirming
+        #: that decision is not read as an ambush. Named apart from the policy's
+        #: own "intent" local, which made this one local to decide() and unbound.
+        intending: dict[str, str] = {"value": ""}
+        #: Attempts she chose to begin again, and why.
+        restarts: dict[str, Any] = {"count": 0, "because": ""}
+        foreseen: dict[str, bool] = {"said": False}
+        #: The last call about whether a decision was worth thinking over, so a
+        #: standing answer is not said again every cycle.
+        last_call: dict[str, Any] = {"asked": None, "why": ""}
+        #: How she has decided to handle acting faster than she can speak.
+        pacing: dict[str, Any] = {"choice": "", "because": "", "brief": False, "waits": 0}
+        #: When language was last consulted, so it is asked where it counts.
+        asked: dict[str, int] = {"at": -LANGUAGE_EVERY, "after_restarts": 0}
+        #: What she knows about doing this, learned once at the start and again
+        #: whenever what she is doing stops working.
+        knowledge: dict[str, Any] = {"held": None, "relearned": 0, "meant": []}
+        # The approach she is taking, and how often she has had to change it.
+        plan: dict[str, Any] = {"held": None, "changes": 0, "asked_at": -1}
 
-    async def observe() -> dict[str, Any]:
-        """Lifted to screen_pursuit_observing.py; the scope is handed over per call.
+        async def observe() -> dict[str, Any]:
+            """Lifted to screen_pursuit_observing.py; the scope is handed over per call.
 
-        Where the hand-over brought reflexes, what moves on its own is played
-        as it happens first, and this look is of the screen that play ends on.
-        """
-        from .screen_pursuit_as_it_happens import looked_at_as_it_happens
-        from .screen_pursuit_board_of_pieces import played_a_board_of_pieces
+            Where the hand-over brought reflexes, what moves on its own is played
+            as it happens first, and this look is of the screen that play ends on.
+            """
+            from .screen_pursuit_as_it_happens import looked_at_as_it_happens
+            from .screen_pursuit_board_of_pieces import played_a_board_of_pieces
 
-        given_way = her_practice_gives_way()
-        if given_way is not None:
-            drawn["board_of_pieces"] = dict(given_way)
-            return {"board_of_pieces": given_way}
-        if resume:
-            played = await played_a_board_of_pieces(target_app, ends_at, pending, resume=True, finishes_at=finishes_at)
-            if played is None:
-                played = {"ended": "resume unavailable", "moves": 0, "theirs": 0}
-            drawn["board_of_pieces"] = dict(played)
-            return {"board_of_pieces": played}
+            given_way = her_practice_gives_way()
+            if given_way is not None:
+                drawn["board_of_pieces"] = dict(given_way)
+                return {"board_of_pieces": given_way}
+            if resume:
+                played = await played_a_board_of_pieces(target_app, ends_at, pending, resume=True, finishes_at=finishes_at)
+                if played is None:
+                    played = {"ended": "resume unavailable", "moves": 0, "theirs": 0}
+                drawn["board_of_pieces"] = dict(played)
+                return {"board_of_pieces": played}
 
-        seen = await looked_at_as_it_happens(lambda: observe_the_screen(
-            SimpleNamespace(
-                anchor=anchor,
-                at_rest=at_rest,
-                drawn=drawn,
-                ends_at=ends_at,
-                expect_page=expect_page,
-                lost_page=lost_page,
-                open_page=open_page,
-                reading_took=reading_took,
-                target_app=target_app,
-            ),
-        ))
-        if seen.get("laid_over") and blocker_attempts["count"] < MAX_BLOCKER_ATTEMPTS:
-            # A panel laid over the window, the rest darkened behind it: what is under it cannot be pressed or played
-            # until it is closed, and closing it is this cycle's (core/perception/something_laid_over_it.py). LIVE 23
-            # November 2026 "Player not found" lay over the board and she pressed the up arrow at the board under it.
-            return seen
-        # Two sides of pieces at their start, in the window she is working in: a game to learn and play by search, not
-        # to press keys at (core/skills/screen_pursuit_board_of_pieces.py).
-        played = await played_a_board_of_pieces(target_app or anchor.get("app", ""), ends_at, pending, seen,
-                                                finishes_at=finishes_at)
-        if played is not None:
-            drawn["board_of_pieces"] = dict(played)
-            return {**seen, "board_of_pieces": played}
-        # A window of labelled choices that nothing she has pressed has changed: the way on is the control whose words
-        # mean what she was asked (core/skills/screen_pursuit_a_way_on.py), not the arrow keys.
-        from .screen_pursuit_a_way_on import took_a_way_on
-
-        if await took_a_way_on(target_app or anchor.get("app", ""), goal, pending,
-                               nothing_answered=nothing_has_answered(pending, can_do), seen=seen):
-            # What the press changed is looked at again before anything is done on it.
-            fresh = await looked_at_as_it_happens(lambda: observe_the_screen(
+            seen = await looked_at_as_it_happens(lambda: observe_the_screen(
                 SimpleNamespace(
                     anchor=anchor,
                     at_rest=at_rest,
@@ -1225,540 +1188,564 @@ async def pursue_on_screen(
                     target_app=target_app,
                 ),
             ))
-            # What the press changed may be a board now ready to play: it is looked for at once, not after the wait a
-            # board that would not take a move was left for. LIVE 20 November 2026 she pressed "Start game", and in the
-            # eight seconds the setup's board was left for she pressed the up arrow at the game twice.
-            pending.pop("board_left_until", None)
-            pending.pop("board_looked_for_at", None)
-            pending.pop("board_refused_with_words", None)
-            return {**fresh, "surface": "a way on taken"}
-        if pending.get("surface_is_controls"):
-            return {**seen, "surface": "controls", "nothing_to_press": bool(pending.get("way_on_found_nothing"))}
-        if a_board_waited_on(pending):
-            return {**seen, "surface": "a board of pieces"}
-        return seen
+            if seen.get("laid_over") and blocker_attempts["count"] < MAX_BLOCKER_ATTEMPTS:
+                # A panel laid over the window, the rest darkened behind it: what is under it cannot be pressed or played
+                # until it is closed, and closing it is this cycle's (core/perception/something_laid_over_it.py). LIVE 23
+                # November 2026 "Player not found" lay over the board and she pressed the up arrow at the board under it.
+                return seen
+            # Two sides of pieces at their start, in the window she is working in: a game to learn and play by search, not
+            # to press keys at (core/skills/screen_pursuit_board_of_pieces.py).
+            played = await played_a_board_of_pieces(target_app or anchor.get("app", ""), ends_at, pending, seen,
+                                                    finishes_at=finishes_at)
+            if played is not None:
+                drawn["board_of_pieces"] = dict(played)
+                return {**seen, "board_of_pieces": played}
+            # A window of labelled choices that nothing she has pressed has changed: the way on is the control whose words
+            # mean what she was asked (core/skills/screen_pursuit_a_way_on.py), not the arrow keys.
+            from .screen_pursuit_a_way_on import took_a_way_on
 
-    async def satisfied(observation: dict[str, Any]) -> bool:
-        if _a_handed_over_run_is_over(observation, can_do):
-            return True
-        if (observation.get("board_of_pieces") or {}).get("ended"):
-            return True
-        # A layout is met on the board, which the decision reads and says.
-        if pending.get("the_layout_is_made"):
-            return _already_or_not(True)
-        reached = goal_reached(
-            observation,
-            success_when,
-            region_top=region_top,
-            region_bottom=region_bottom,
-        )
-        if not reached:
-            reached = await asyncio.to_thread(the_end_read_as_reached, goal, observation)
-        # Met where she is acting, or only in the furniture around it.
-        #
-        # A window that names its own purpose says the finishing words from
-        # the first glance: an app called 2048 has "2048" as its heading, a
-        # build tool says "Build succeeded" in its history, a form says
-        # "Submit" before anything is filled in. LIVE 2026-09-17: asked to
-        # play until a 2048 tile, the run ended on its first reading, twice,
-        # "already true after 0 moves", because the heading was a run of text
-        # that said 2048 and nothing else.
-        #
-        # Where she can see the thing she is acting in, the condition counts
-        # only inside it.
-        if reached:
-            reached = _met_where_she_acts(observation)
-        return _already_or_not(reached)
+            if await took_a_way_on(target_app or anchor.get("app", ""), goal, pending,
+                                   nothing_answered=nothing_has_answered(pending, can_do), seen=seen):
+                # What the press changed is looked at again before anything is done on it.
+                fresh = await looked_at_as_it_happens(lambda: observe_the_screen(
+                    SimpleNamespace(
+                        anchor=anchor,
+                        at_rest=at_rest,
+                        drawn=drawn,
+                        ends_at=ends_at,
+                        expect_page=expect_page,
+                        lost_page=lost_page,
+                        open_page=open_page,
+                        reading_took=reading_took,
+                        target_app=target_app,
+                    ),
+                ))
+                # What the press changed may be a board now ready to play: it is looked for at once, not after the wait a
+                # board that would not take a move was left for. LIVE 20 November 2026 she pressed "Start game", and in the
+                # eight seconds the setup's board was left for she pressed the up arrow at the game twice.
+                pending.pop("board_left_until", None)
+                pending.pop("board_looked_for_at", None)
+                pending.pop("board_refused_with_words", None)
+                return {**fresh, "surface": "a way on taken"}
+            if pending.get("surface_is_controls"):
+                return {**seen, "surface": "controls", "nothing_to_press": bool(pending.get("way_on_found_nothing"))}
+            if a_board_waited_on(pending):
+                return {**seen, "surface": "a board of pieces"}
+            return seen
 
-    def _met_where_she_acts(observation: dict[str, Any]) -> bool:
-        from .screen_pursuit_surface import where_the_goal_shows
-
-        places = where_the_goal_shows(observation, success_when)
-        if not places:
-            # Matched across runs with no one place to it; nothing to judge by
-            # position, so the reading stands as it was.
-            return True
-        outlines: list[tuple[float, float, float, float]] = []
-        for grid in observation.get("grids") or []:
-            try:
-                across, down = list(grid["across_at"]), list(grid["down_at"])
-                half_w, half_h = float(grid["cell_width"]) / 2.0, float(grid["cell_height"]) / 2.0
-                outlines.append(
-                    (across[0] - half_w, down[0] - half_h, across[-1] + half_w, down[-1] + half_h)
-                )
-            except (KeyError, IndexError, TypeError, ValueError):
-                continue
-        if outlines:
-            inside = [
-                (x, y)
-                for x, y in places
-                if any(left <= x <= right and top <= y <= bottom
-                       for left, top, right, bottom in outlines)
-            ]
-            if not inside and not furniture_said["value"]:
-                furniture_said["value"] = True
-                logger.info(
-                    "%r is on screen outside the thing she is acting in; that is the page, not the goal",
-                    success_when,
-                )
-            return bool(inside)
-        # Without the thing's own places she cannot tell furniture from a
-        # result, and the reading stands as it always did: a condition met
-        # before she moved is reported as met before she moved.
-        return True
-
-    def _already_or_not(reached: bool) -> bool:
-        # True before she did anything is not something she did.
-        #
-        # A run that reports success off its first reading has not achieved
-        # the goal, it has found the condition already met — which usually
-        # means the condition is describing something other than the thing
-        # being waited for. Measured live: asked to play until a 128 tile,
-        # she opened the game, matched the number in the score, and reported
-        # the goal reached in 1.2 seconds without a move.
-        if (
-            reached
-            and not moves
-            and not restarts["count"]
-            and not blocker_attempts["dismissed"]
-        ):
-            already["value"] = True
-        return reached
-
-    #: Whether it has been said that the goal's words are furniture here.
-    furniture_said: dict[str, Any] = {"value": False}
-
-    async def clear_blocker(observation: dict[str, Any]) -> Step | None:
-        """Lifted to screen_pursuit_blockers.py; the scope is handed over per call."""
-        return await clear_what_blocks_the_run(
-            observation,
-            SimpleNamespace(
-                anchor=anchor,
-                intending=intending,
-                needs_person=needs_person,
-                target_app=target_app,
-                unblock_with=unblock_with,
-            ),
-        )
-
-    #: ``count`` is the consecutive run, reset the moment the screen is clear,
-    #: because that is what decides whether dismissal is working. ``dismissed``
-    #: only goes up: clearing a banner IS something she did, and without a
-    #: record that survives the reset, a goal met on the very next reading was
-    #: reported as "already true before she started" — completed False on a
-    #: pursuit that had just succeeded.
-    blocker_attempts = {"count": 0, "last": "", "dismissed": 0}
-    lost_page = {"value": False}
-    needs_person: dict[str, Any] = {"reason": "", "seen": "", "times": 0}
-    #: The page this run belongs to, learned on the first cycle when the caller
-    #: did not name one.
-    anchor: dict[str, str] = {"page": expect_page.strip(), "app": target_app.strip()}
-    reaches, responds = _pursue_on_screen_where_her_actions(knew, knows, skilled, world)
-    #: How long her acts take, and what the world does while they run. A jump
-    #: in Ghosts 'n Goblins cannot be called off, and for that second the
-    #: knight cannot answer anything — so the decision to jump is a decision
-    #: to be unable to respond, taken while knowing what is coming. Pressing a
-    #: key and starting something that runs for five minutes were the same
-    #: kind of move to her, and the difference is the whole of it.
-    busy = WhatItCostsToBeBusy()
-    #: What a language pass costs and what a whole cycle costs, both measured
-    #: here, so "is this worth thinking about" can weigh the price.
-    costs: dict[str, float] = {
-        "pass_s": 0.0, "passes": 0.0, "quiet_s": 0.0, "quiet": 0.0, "at": 0.0,
-        # What a whole cycle takes, so a pass has something to be dear
-        # against before she has ever gone without one.
-        "cycle_s": 0.0, "cycles": 0.0,
-    }
-    #: How far she has got into this before, and where it stopped. A player on
-    #: their sixth go at Ninja Gaiden is not reacting — they are replaying
-    #: what they know and thinking only where they died last time.
-    got_to = TheFurthestSheHasGot.from_memory(knew.get("got_to") or {})
-    #: How far ahead her model of this world has been worth using, measured
-    #: while she uses it. What bounds a search is not the clock: a level
-    #: deeper than her model is right is a level of fiction.
-    from core.agency.how_far_her_model_carries import HowFarHerModelCarries
-
-    #: What she is working toward, the rungs she has passed on the way, and
-    #: whether this one is taking longer than her own record says it should.
-    #: A goal that exists only as a finishing condition can be passed or
-    #: failed and says nothing in between, which is where all the deciding is.
-    from core.agency.how_it_is_going import HowItIsGoing
-
-    carries = HowFarHerModelCarries.from_memory(knew.get("carries") or {})
-    going = HowItIsGoing.from_memory(
-        knew.get("how_it_is_going") or {},
-        toward=_a_number_in(success_when),
-    )
-    # What each thing about a situation is worth HERE, rather than the
-    # standing guess. The organ was written, tested and never called by
-    # anything: she judged every world by the same five numbers somebody
-    # picked, including the worlds she had played for hours.
-    matters = WhatMakesItGoodHere.from_memory(
-        knew.get("matters") or {}, TRUST_CARRIED_OVER
-    )
-    # Each discounted memory as it came back, before this sitting added to it.
-    # A part that is still exactly this at the end learned nothing here, and is
-    # written back as it was remembered — see _kept_as_it_was.
-    loaded_as = {
-        "moves": knows.rules.as_memory() if knows.rules is not None else {},
-        "skill": skilled.as_memory(),
-        "world": world.as_memory(),
-        "lines": lines.as_memory(),
-        "matters": matters.as_memory(),
-    }
-    # And the properties she invented here and proved worth steering by.
-    #
-    # A measure she composed lived in the process that composed it. Inventing
-    # one takes a run's worth of unexplained pairs and proving one takes sixty
-    # observations under trial — more than a run — so every restart threw away
-    # the only part of her judgement that was hers rather than authored, and
-    # the next run started composing it again from nothing.
-    #
-    # A measure is four words and a weight; putting it back is looking its
-    # name up in the space it came from.
-    for name, worth in (knew.get("judging") or {}).items():
-        try:
-            found = measure_named(str(name))
-        except (AttributeError, TypeError, ValueError):
-            continue
-        if found is not None:
-            promote(found, float(worth))
-            logger.info("she judges situations here by %r, worth %.2f", name, float(worth))
-    # A finished game is a whole game played by what she judges by, so it is
-    # the moment to play those out in her model — not only the end of a run.
-    # LIVE 2026-09-20: a run asked to reach 2048 carried two invented
-    # measures that had been measured to cost three games in four, because
-    # the run had not ended yet and would not for hours.
-    pending["when_a_game_ends"] = lambda: _judge_what_she_judges_by_in_her_model(
-        knows, world, pending, matters, move_keys,
-        success_when or pending.get("aiming_at") or "", narrate,
-        within_s=max(0.0, ends_at - time.monotonic()), this_world=this_world,
-    )
-    try:
-        furthest["here"] = float(knew.get("furthest") or 0.0)
-    except (TypeError, ValueError):
-        # not a failure: a record that is not a number is not a record.
-        furthest["here"] = 0.0
-    #: Places she has been, marked, so the way back is on the ground rather
-    #: than in her head.
-    marks = MarksOnTheGround.from_memory(knew.get("marks") or {})
-    #: Which of her acts started working once something else was true. An act
-    #: that does nothing is written down as an act that does nothing HERE,
-    #: which is true and useless — the interesting thing is that it would work
-    #: given one thing, and that the thing is gettable. Without it a wall is a
-    #: wall for ever and the way round it is never something to go and fetch.
-    opens = WhatOpensWhat.from_memory(knew.get("opens") or {})
-    #: What has turned up before, how often, and what it wanted — so the work
-    #: is done in the light rather than when the sun is already down.
-    coming = WhatUsuallyComes.from_memory(knew.get("coming") or {})
-    #: How many uses each act has of its own. The strong move runs out while
-    #: the weak one is still there, and a fight is lost by somebody who never
-    #: lost a turn.
-    supply = WhatEachActHasLeft()
-    #: What she has started and not seen the end of. Sending a fourth fleet to
-    #: a place three are already arriving at is not caution, it is doing the
-    #: thing twice.
-    in_flight = WhatIsComing()
-    #: How her runs here have ended, so she can play for the one she can
-    #: bring about rather than the one that sounds best. Kept as the shapes
-    #: she passed through and the word it finished on.
-    endings: list[tuple[list[str], str]] = [
-        (list(one.get("shapes") or []), str(one.get("ended") or ""))
-        for one in (knew.get("endings") or [])
-        if isinstance(one, dict)
-    ]
-    beats, repeats, wears = _how_this_world_answers_her(knew)
-    #: How the stretch in progress is going. A stretch is over once the score
-    #: has moved as many times as there are ways of leaning to compare, which
-    #: is how long it takes for the comparison to be worth making and is read
-    #: off the size of the choice rather than picked.
-    stretch: dict[str, int] = {"rises": 0}
-    #: How far she is willing to go on the model between looks, and the board
-    #: she expects to find when she next looks.
-    far = HowFarToGo()
-    expected: dict[str, Any] = {"after": None, "took": 0}
-    #: Said once, when the thing she is working in stops answering at all.
-    said_it_ended: dict[str, bool] = {"value": False}
-    #: Whether she has confirmed being in the thing she was asked to act in.
-    confirmed_here: dict[str, bool] = {"value": False}
-    not_there: dict[str, str] = {"reason": ""}
-    #: What she last tried to move out of her way, so a thing that will not
-    #: close is not pressed at once a cycle for the rest of the run.
-    in_the_way: dict[str, str] = {"last": ""}
-
-    async def decide(observation: dict[str, Any]) -> Step | None:
-        """Lifted to screen_pursuit_decision.py; the scope is handed over per call."""
-        if observation.get("surface") in ("a way on taken", "a board of pieces"):
-            # A control pressed in the look changed the screen: progress, and the new screen is looked at next. A board
-            # of pieces is played by its own player when it takes a move, never by the arrow keys.
-            from core.skills.fluid_executor import WAITING
-
-            return WAITING
-        if observation.get("surface") == "controls":
-            # An application's own interface: its controls are pressed by what they mean, in the look
-            # (core/skills/screen_pursuit_a_way_on.py). The arrow keys are for a surface that answers to them. Where
-            # the look read it and found nothing to press, that is no progress; otherwise it is looked at again.
-            logger.info("a surface of controls: pressed by what they mean, not tried with keys")
-            if observation.get("nothing_to_press"):
-                return None
-            from core.skills.fluid_executor import WAITING
-
-            return WAITING
-        return await decide_the_next_move(
-            observation,
-            SimpleNamespace(
-                anchor=anchor,
-                asked=asked,
-                at_rest=at_rest,
-                beats=beats,
-                began=began,
-                began_at=began_at,
-                blocker_attempts=blocker_attempts,
-                busy=busy,
-                can_do=can_do,
-                cannot_explain=cannot_explain,
-                clear_blocker=clear_blocker,
-                coming=coming,
-                confirmed_here=confirmed_here,
-                costs=costs,
-                drawn=drawn,
-                dropped=dropped,
-                ends_at=ends_at,
-                expect_page=expect_page,
-                expected=expected,
-                far=far,
-                foreseen=foreseen,
-                furthest=furthest,
-                goal=goal,
-                got_to=got_to,
-                going=going,
-                carries=carries,
-                graph=graph,
-                history=history,
-                in_flight=in_flight,
-                in_the_way=in_the_way,
-                intending=intending,
-                knowledge=knowledge,
-                knows=knows,
-                last_call=last_call,
-                like_it=like_it,
-                lines=lines,
-                lines_held=lines_held,
-                lived=lived,
-                marks=marks,
-                matters=matters,
-                move_keys=move_keys,
-                moves=moves,
-                narrate=narrate,
-                needs_person=needs_person,
-                no_move=no_move,
-                not_there=not_there,
-                observe=observe,
-                offered_a_restart=offered_a_restart,
-                open_page=open_page,
-                opens=opens,
-                pacing=pacing,
-                pending=pending,
-                plan=plan,
-                policy=policy,
-                reaches=reaches,
-                region_bottom=region_bottom,
+        async def satisfied(observation: dict[str, Any]) -> bool:
+            if _a_handed_over_run_is_over(observation, can_do):
+                return True
+            if (observation.get("board_of_pieces") or {}).get("ended"):
+                return True
+            # A layout is met on the board, which the decision reads and says.
+            if pending.get("the_layout_is_made"):
+                return _already_or_not(True)
+            reached = goal_reached(
+                observation,
+                success_when,
                 region_top=region_top,
-                repeats=repeats,
-                wears=wears,
-                research=research,
-                responds=responds,
-                restarts=restarts,
-                said_it_ended=said_it_ended,
-                seen_through=seen_through,
-                she_keeps=she_keeps,
-                skilled=skilled,
-                spine=spine,
-                stakes=stakes,
-                stretch=stretch,
-                success_when=success_when,
-                reading_took=reading_took,
-                target_app=target_app,
-                think=think,
-                trying=trying,
-                undecided=undecided,
-                went=went,
-                world=world,
-            ),
-        )
-
-    # Get to where the task happens before looking at anything.
-    #
-    # A goal that names a place is not doing anything until she is there, and
-    # somebody else opening the page first is the part of the task she should
-    # be doing herself. Naming a URL makes it an open; naming only the thing
-    # makes it a search and then a decision about which result really is it.
-    reached = None
-    if open_page:
-        from core.agency.reach_place import reach
-
-        reached = await reach(open_page, think=think, lived=lived, purpose=goal, graph=graph)
-        if not reached.arrived:
-            return {
-                "goal": goal,
-                "completed": False,
-                "outcome": "could_not_get_there",
-                "could_not_get_there": reached.reason,
-                "wanted": open_page,
-                "considered": list(reached.considered),
-                "moves": [],
-                "attempts": [],
-                "success_when": success_when,
-            }
-        if not expect_page:
-            # The run belongs to the page she just opened.
-            expect_page = reached.url or reached.title
-            anchor["page"] = expect_page
-        if not target_app and reached.app:
-            # And to the application that page is in.
+                region_bottom=region_bottom,
+            )
+            if not reached:
+                reached = await asyncio.to_thread(the_end_read_as_reached, goal, observation)
+            # Met where she is acting, or only in the furniture around it.
             #
-            # Opening a page does not put it in front. Measured live: she
-            # found the game, opened it, and then read whatever window
-            # happened to be frontmost — reporting that nothing on screen
-            # offered a move, half a second in, having never seen the board.
-            target_app = reached.app
-    elif target_app:
-        # An application is a place too, and arriving at one was the only
-        # arrival nobody made.
-        #
-        # `reach` puts a page in front before anything looks at it, and the
-        # docstring above says why: a goal that names a place is not doing
-        # anything until she is there. An application named instead of a page
-        # got none of that. It was raised only reactively — when a reading
-        # came back covered, or when the thing changed shape — so the first
-        # look, the first decision and the first keystroke all happened
-        # against whatever was already frontmost.
-        #
-        # LIVE 2026-09-01: asked to play 2048, the run anchored to the
-        # installed "2048 Game", never launched it, read a job posting that
-        # was open in a browser behind everything, reasoned about its "Did you
-        # finish applying?" prompt, and made zero moves in 176 seconds.
-        if not await _bring_the_thing_back_to_the_front(target_app):
-            return {
-                "goal": goal,
-                "completed": False,
-                "outcome": "could_not_get_there",
-                "could_not_get_there": (
-                    f"{target_app!r} would not come to the front and would not start"
-                ),
-                "wanted": target_app,
-                "considered": [],
-                "moves": [],
-                "attempts": [],
-                "success_when": success_when,
-            }
+            # A window that names its own purpose says the finishing words from
+            # the first glance: an app called 2048 has "2048" as its heading, a
+            # build tool says "Build succeeded" in its history, a form says
+            # "Submit" before anything is filled in. LIVE 2026-09-17: asked to
+            # play until a 2048 tile, the run ended on its first reading, twice,
+            # "already true after 0 moves", because the heading was a run of text
+            # that said 2048 and nothing else.
+            #
+            # Where she can see the thing she is acting in, the condition counts
+            # only inside it.
+            if reached:
+                reached = _met_where_she_acts(observation)
+            return _already_or_not(reached)
 
-    # A goal already met by what was left behind is a decision, not a finish.
-    #
-    # Someone else's finished board satisfies "play until a 128 tile" without
-    # her having played, and stopping there hands back a result she did not
-    # produce. Whether to accept it or begin again is hers, made the same way
-    # every other choice is, and it is only offered when there is really a
-    # way to begin again.
-    # The line that worked here before, resumed as a stance rather than as
-    # words. She holds it from the first move, and the ordinary machinery
-    # tests it against what is really here: still_holds drops it the moment
-    # its condition stops being true, exactly as it would drop a fresh one.
-    if plan["held"] is None:
-        worked = lines.suggests(A_LINE_HERE)
-        if worked:
-            again = Strategy.from_memory(lines_held.get(worked) or knew.get("approach") or worked)
-            if again is not None:
-                plan["held"] = again
-                logger.info("taking up the line that worked here before: %r", again.approach)
+        def _met_where_she_acts(observation: dict[str, Any]) -> bool:
+            from .screen_pursuit_surface import where_the_goal_shows
 
-    # Before anything else, put what she came for on screen.
-    #
-    # A page is taller than a screen, and what she came for is usually below
-    # the writing about it. Without this she reads the heading and the
-    # advertising, finds no part of what she can see that answers to her, and
-    # says so — truthfully, with the thing itself further down.
-    await _bring_it_into_view(
-        observe, lambda seen: what_is_there(seen, None, like=None), cannot_see
-    )
+            places = where_the_goal_shows(observation, success_when)
+            if not places:
+                # Matched across runs with no one place to it; nothing to judge by
+                # position, so the reading stands as it was.
+                return True
+            outlines: list[tuple[float, float, float, float]] = []
+            for grid in observation.get("grids") or []:
+                try:
+                    across, down = list(grid["across_at"]), list(grid["down_at"])
+                    half_w, half_h = float(grid["cell_width"]) / 2.0, float(grid["cell_height"]) / 2.0
+                    outlines.append(
+                        (across[0] - half_w, down[0] - half_h, across[-1] + half_w, down[-1] + half_h)
+                    )
+                except (KeyError, IndexError, TypeError, ValueError):
+                    continue
+            if outlines:
+                inside = [
+                    (x, y)
+                    for x, y in places
+                    if any(left <= x <= right and top <= y <= bottom
+                           for left, top, right, bottom in outlines)
+                ]
+                if not inside and not furniture_said["value"]:
+                    furniture_said["value"] = True
+                    logger.info(
+                        "%r is on screen outside the thing she is acting in; that is the page, not the goal",
+                        success_when,
+                    )
+                return bool(inside)
+            # Without the thing's own places she cannot tell furniture from a
+            # result, and the reading stands as it always did: a condition met
+            # before she moved is reported as met before she moved.
+            return True
 
-    if not moves:
-        first = await observe()
-        # What the place says it is for, when she was not told what finishing
-        # is. "Play until you win" names no thing to wait for; the place
-        # usually does — a board saying to get to a tile, a wizard saying what
-        # done looks like — and it is the thing that would know. Where the
-        # person named a finish, theirs stands.
-        if first.get("ok") and not success_when:
-            success_when = _the_finish_the_place_says(first, goal, narrate, region_top, region_bottom)
-        if first.get("ok") and await satisfied(first):
-            already["value"] = False
-            fresh = restart_control(first)
-            if fresh is not None:
-                from core.agency.deliberate_action import deliberate as _decide
-
-                settle = await _decide(
-                    goal,
-                    f"the finishing condition ({success_when}) is already true, "
-                    "and nothing here was done by me",
-                    # By this task's own measure the attempt in front of her has ended: what finishes it holds.
-                    # Offered as still going, seeing it through stood beside starting again, and starting again
-                    # needs words, which decide nothing since 1 December 2026: she took the old game's result as
-                    # it stood every time, and began again never.
-                    ways_out(first, ended=True),
-                    think=_within_the_run(think or _her_reasoning(stakes), ends_at),
-                    control_point="screen_pursuit.pre_met",
-                    lived=lived,
-                    spine=spine,
-                    graph=graph,
-                )
-                began = await _pursue_on_screen_part_2(already, anchor, began, first, fresh, intending, restarts, settle, target_app)
-            else:
+        def _already_or_not(reached: bool) -> bool:
+            # True before she did anything is not something she did.
+            #
+            # A run that reports success off its first reading has not achieved
+            # the goal, it has found the condition already met — which usually
+            # means the condition is describing something other than the thing
+            # being waited for. Measured live: asked to play until a 128 tile,
+            # she opened the game, matched the number in the score, and reported
+            # the goal reached in 1.2 seconds without a move.
+            if (
+                reached
+                and not moves
+                and not restarts["count"]
+                and not blocker_attempts["dismissed"]
+            ):
                 already["value"] = True
+            return reached
 
-    # Narration runs beside the pursuit, never inside it.
-    #
-    # Asking for it starts a separate faculty that listens to the global
-    # workspace and speaks; the loop below offers its decisions there and
-    # carries on regardless. Not asking for it changes nothing else — silent
-    # play is the absence of a narrator, not a different code path.
-    #
-    # Scoped to this run's decisions by default, because a caller asking for
-    # a running commentary on a game wants that and not everything she is
-    # thinking. A narrator started with no scope narrates whatever reaches
-    # her, which is the same faculty doing the more general thing.
-    speaker = None
-    speaker = _start_the_narrator(
-        narrate=narrate,
-        speaker=speaker,
-    )
+        #: Whether it has been said that the goal's words are furniture here.
+        furniture_said: dict[str, Any] = {"value": False}
 
-    executor, holding_the_foreground, awake = _pursue_on_screen_she_has_taken(goal, target_app)
-    try:
-        receipt = await executor.pursue(
-            goal,
-            observe=observe,
-            decide=decide,
-            is_satisfied=satisfied,
-            max_cycles=max_cycles,
-            max_seconds=max(1.0, ends_at - time.monotonic()),
-            perception_reason=f"pursuing on screen: {goal[:60]}",
+        async def clear_blocker(observation: dict[str, Any]) -> Step | None:
+            """Lifted to screen_pursuit_blockers.py; the scope is handed over per call."""
+            return await clear_what_blocks_the_run(
+                observation,
+                SimpleNamespace(
+                    anchor=anchor,
+                    intending=intending,
+                    needs_person=needs_person,
+                    target_app=target_app,
+                    unblock_with=unblock_with,
+                ),
+            )
+
+        #: ``count`` is the consecutive run, reset the moment the screen is clear,
+        #: because that is what decides whether dismissal is working. ``dismissed``
+        #: only goes up: clearing a banner IS something she did, and without a
+        #: record that survives the reset, a goal met on the very next reading was
+        #: reported as "already true before she started" — completed False on a
+        #: pursuit that had just succeeded.
+        blocker_attempts = {"count": 0, "last": "", "dismissed": 0}
+        lost_page = {"value": False}
+        needs_person: dict[str, Any] = {"reason": "", "seen": "", "times": 0}
+        #: The page this run belongs to, learned on the first cycle when the caller
+        #: did not name one.
+        anchor: dict[str, str] = {"page": expect_page.strip(), "app": target_app.strip()}
+        reaches, responds = _pursue_on_screen_where_her_actions(knew, knows, skilled, world)
+        #: How long her acts take, and what the world does while they run. A jump
+        #: in Ghosts 'n Goblins cannot be called off, and for that second the
+        #: knight cannot answer anything — so the decision to jump is a decision
+        #: to be unable to respond, taken while knowing what is coming. Pressing a
+        #: key and starting something that runs for five minutes were the same
+        #: kind of move to her, and the difference is the whole of it.
+        busy = WhatItCostsToBeBusy()
+        #: What a language pass costs and what a whole cycle costs, both measured
+        #: here, so "is this worth thinking about" can weigh the price.
+        costs: dict[str, float] = {
+            "pass_s": 0.0, "passes": 0.0, "quiet_s": 0.0, "quiet": 0.0, "at": 0.0,
+            # What a whole cycle takes, so a pass has something to be dear
+            # against before she has ever gone without one.
+            "cycle_s": 0.0, "cycles": 0.0,
+        }
+        #: How far she has got into this before, and where it stopped. A player on
+        #: their sixth go at Ninja Gaiden is not reacting — they are replaying
+        #: what they know and thinking only where they died last time.
+        got_to = TheFurthestSheHasGot.from_memory(knew.get("got_to") or {})
+        #: How far ahead her model of this world has been worth using, measured
+        #: while she uses it. What bounds a search is not the clock: a level
+        #: deeper than her model is right is a level of fiction.
+        from core.agency.how_far_her_model_carries import HowFarHerModelCarries
+
+        #: What she is working toward, the rungs she has passed on the way, and
+        #: whether this one is taking longer than her own record says it should.
+        #: A goal that exists only as a finishing condition can be passed or
+        #: failed and says nothing in between, which is where all the deciding is.
+        from core.agency.how_it_is_going import HowItIsGoing
+
+        carries = HowFarHerModelCarries.from_memory(knew.get("carries") or {})
+        going = HowItIsGoing.from_memory(
+            knew.get("how_it_is_going") or {},
+            toward=_a_number_in(success_when),
         )
-    finally:
-        if speaker is not None:
-            await speaker.stop()
-        for holding_it_open in (awake, awake_from_here):
-            if holding_it_open is None:
-                continue
+        # What each thing about a situation is worth HERE, rather than the
+        # standing guess. The organ was written, tested and never called by
+        # anything: she judged every world by the same five numbers somebody
+        # picked, including the worlds she had played for hours.
+        matters = WhatMakesItGoodHere.from_memory(
+            knew.get("matters") or {}, TRUST_CARRIED_OVER
+        )
+        # Each discounted memory as it came back, before this sitting added to it.
+        # A part that is still exactly this at the end learned nothing here, and is
+        # written back as it was remembered — see _kept_as_it_was.
+        loaded_as = {
+            "moves": knows.rules.as_memory() if knows.rules is not None else {},
+            "skill": skilled.as_memory(),
+            "world": world.as_memory(),
+            "lines": lines.as_memory(),
+            "matters": matters.as_memory(),
+        }
+        # And the properties she invented here and proved worth steering by.
+        #
+        # A measure she composed lived in the process that composed it. Inventing
+        # one takes a run's worth of unexplained pairs and proving one takes sixty
+        # observations under trial — more than a run — so every restart threw away
+        # the only part of her judgement that was hers rather than authored, and
+        # the next run started composing it again from nothing.
+        #
+        # A measure is four words and a weight; putting it back is looking its
+        # name up in the space it came from.
+        for name, worth in (knew.get("judging") or {}).items():
             try:
-                holding_it_open.__exit__(None, None, None)
-            except (OSError, RuntimeError, TypeError, ValueError) as exc:
-                record_degradation(
-                    "screen_pursuit", exc, severity="info",
-                    action="left the display held awake",
-                )
-        if holding_the_foreground is not None:
-            holding_the_foreground.close()
+                found = measure_named(str(name))
+            except (AttributeError, TypeError, ValueError):
+                continue
+            if found is not None:
+                promote(found, float(worth))
+                logger.info("she judges situations here by %r, worth %.2f", name, float(worth))
+        # A finished game is a whole game played by what she judges by, so it is
+        # the moment to play those out in her model — not only the end of a run.
+        # LIVE 2026-09-20: a run asked to reach 2048 carried two invented
+        # measures that had been measured to cost three games in four, because
+        # the run had not ended yet and would not for hours.
+        pending["when_a_game_ends"] = lambda: _judge_what_she_judges_by_in_her_model(
+            knows, world, pending, matters, move_keys,
+            success_when or pending.get("aiming_at") or "", narrate,
+            within_s=max(0.0, ends_at - time.monotonic()), this_world=this_world,
+        )
+        try:
+            furthest["here"] = float(knew.get("furthest") or 0.0)
+        except (TypeError, ValueError):
+            # not a failure: a record that is not a number is not a record.
+            furthest["here"] = 0.0
+        #: Places she has been, marked, so the way back is on the ground rather
+        #: than in her head.
+        marks = MarksOnTheGround.from_memory(knew.get("marks") or {})
+        #: Which of her acts started working once something else was true. An act
+        #: that does nothing is written down as an act that does nothing HERE,
+        #: which is true and useless — the interesting thing is that it would work
+        #: given one thing, and that the thing is gettable. Without it a wall is a
+        #: wall for ever and the way round it is never something to go and fetch.
+        opens = WhatOpensWhat.from_memory(knew.get("opens") or {})
+        #: What has turned up before, how often, and what it wanted — so the work
+        #: is done in the light rather than when the sun is already down.
+        coming = WhatUsuallyComes.from_memory(knew.get("coming") or {})
+        #: How many uses each act has of its own. The strong move runs out while
+        #: the weak one is still there, and a fight is lost by somebody who never
+        #: lost a turn.
+        supply = WhatEachActHasLeft()
+        #: What she has started and not seen the end of. Sending a fourth fleet to
+        #: a place three are already arriving at is not caution, it is doing the
+        #: thing twice.
+        in_flight = WhatIsComing()
+        #: How her runs here have ended, so she can play for the one she can
+        #: bring about rather than the one that sounds best. Kept as the shapes
+        #: she passed through and the word it finished on.
+        endings: list[tuple[list[str], str]] = [
+            (list(one.get("shapes") or []), str(one.get("ended") or ""))
+            for one in (knew.get("endings") or [])
+            if isinstance(one, dict)
+        ]
+        beats, repeats, wears = _how_this_world_answers_her(knew)
+        #: How the stretch in progress is going. A stretch is over once the score
+        #: has moved as many times as there are ways of leaning to compare, which
+        #: is how long it takes for the comparison to be worth making and is read
+        #: off the size of the choice rather than picked.
+        stretch: dict[str, int] = {"rises": 0}
+        #: How far she is willing to go on the model between looks, and the board
+        #: she expects to find when she next looks.
+        far = HowFarToGo()
+        expected: dict[str, Any] = {"after": None, "took": 0}
+        #: Said once, when the thing she is working in stops answering at all.
+        said_it_ended: dict[str, bool] = {"value": False}
+        #: Whether she has confirmed being in the thing she was asked to act in.
+        confirmed_here: dict[str, bool] = {"value": False}
+        not_there: dict[str, str] = {"reason": ""}
+        #: What she last tried to move out of her way, so a thing that will not
+        #: close is not pressed at once a cycle for the rest of the run.
+        in_the_way: dict[str, str] = {"last": ""}
+
+        async def decide(observation: dict[str, Any]) -> Step | None:
+            """Lifted to screen_pursuit_decision.py; the scope is handed over per call."""
+            if observation.get("surface") in ("a way on taken", "a board of pieces"):
+                # A control pressed in the look changed the screen: progress, and the new screen is looked at next. A board
+                # of pieces is played by its own player when it takes a move, never by the arrow keys.
+                from core.skills.fluid_executor import WAITING
+
+                return WAITING
+            if observation.get("surface") == "controls":
+                # An application's own interface: its controls are pressed by what they mean, in the look
+                # (core/skills/screen_pursuit_a_way_on.py). The arrow keys are for a surface that answers to them. Where
+                # the look read it and found nothing to press, that is no progress; otherwise it is looked at again.
+                logger.info("a surface of controls: pressed by what they mean, not tried with keys")
+                if observation.get("nothing_to_press"):
+                    return None
+                from core.skills.fluid_executor import WAITING
+
+                return WAITING
+            return await decide_the_next_move(
+                observation,
+                SimpleNamespace(
+                    anchor=anchor,
+                    asked=asked,
+                    at_rest=at_rest,
+                    beats=beats,
+                    began=began,
+                    began_at=began_at,
+                    blocker_attempts=blocker_attempts,
+                    busy=busy,
+                    can_do=can_do,
+                    cannot_explain=cannot_explain,
+                    clear_blocker=clear_blocker,
+                    coming=coming,
+                    confirmed_here=confirmed_here,
+                    costs=costs,
+                    drawn=drawn,
+                    dropped=dropped,
+                    ends_at=ends_at,
+                    expect_page=expect_page,
+                    expected=expected,
+                    far=far,
+                    foreseen=foreseen,
+                    furthest=furthest,
+                    goal=goal,
+                    got_to=got_to,
+                    going=going,
+                    carries=carries,
+                    graph=graph,
+                    history=history,
+                    in_flight=in_flight,
+                    in_the_way=in_the_way,
+                    intending=intending,
+                    knowledge=knowledge,
+                    knows=knows,
+                    last_call=last_call,
+                    like_it=like_it,
+                    lines=lines,
+                    lines_held=lines_held,
+                    lived=lived,
+                    marks=marks,
+                    matters=matters,
+                    move_keys=move_keys,
+                    moves=moves,
+                    narrate=narrate,
+                    needs_person=needs_person,
+                    no_move=no_move,
+                    not_there=not_there,
+                    observe=observe,
+                    offered_a_restart=offered_a_restart,
+                    open_page=open_page,
+                    opens=opens,
+                    pacing=pacing,
+                    pending=pending,
+                    plan=plan,
+                    policy=policy,
+                    reaches=reaches,
+                    region_bottom=region_bottom,
+                    region_top=region_top,
+                    repeats=repeats,
+                    wears=wears,
+                    research=research,
+                    responds=responds,
+                    restarts=restarts,
+                    said_it_ended=said_it_ended,
+                    seen_through=seen_through,
+                    she_keeps=she_keeps,
+                    skilled=skilled,
+                    spine=spine,
+                    stakes=stakes,
+                    stretch=stretch,
+                    success_when=success_when,
+                    reading_took=reading_took,
+                    target_app=target_app,
+                    think=think,
+                    trying=trying,
+                    undecided=undecided,
+                    went=went,
+                    world=world,
+                ),
+            )
+
+        # Get to where the task happens before looking at anything.
+        #
+        # A goal that names a place is not doing anything until she is there, and
+        # somebody else opening the page first is the part of the task she should
+        # be doing herself. Naming a URL makes it an open; naming only the thing
+        # makes it a search and then a decision about which result really is it.
+        reached = None
+        if open_page:
+            from core.agency.reach_place import reach
+
+            reached = await reach(open_page, think=think, lived=lived, purpose=goal, graph=graph)
+            if not reached.arrived:
+                return {
+                    "goal": goal,
+                    "completed": False,
+                    "outcome": "could_not_get_there",
+                    "could_not_get_there": reached.reason,
+                    "wanted": open_page,
+                    "considered": list(reached.considered),
+                    "moves": [],
+                    "attempts": [],
+                    "success_when": success_when,
+                }
+            if not expect_page:
+                # The run belongs to the page she just opened.
+                expect_page = reached.url or reached.title
+                anchor["page"] = expect_page
+            if not target_app and reached.app:
+                # And to the application that page is in.
+                #
+                # Opening a page does not put it in front. Measured live: she
+                # found the game, opened it, and then read whatever window
+                # happened to be frontmost — reporting that nothing on screen
+                # offered a move, half a second in, having never seen the board.
+                target_app = reached.app
+        elif target_app:
+            # An application is a place too, and arriving at one was the only
+            # arrival nobody made.
+            #
+            # `reach` puts a page in front before anything looks at it, and the
+            # docstring above says why: a goal that names a place is not doing
+            # anything until she is there. An application named instead of a page
+            # got none of that. It was raised only reactively — when a reading
+            # came back covered, or when the thing changed shape — so the first
+            # look, the first decision and the first keystroke all happened
+            # against whatever was already frontmost.
+            #
+            # LIVE 2026-09-01: asked to play 2048, the run anchored to the
+            # installed "2048 Game", never launched it, read a job posting that
+            # was open in a browser behind everything, reasoned about its "Did you
+            # finish applying?" prompt, and made zero moves in 176 seconds.
+            if not await _bring_the_thing_back_to_the_front(target_app):
+                return {
+                    "goal": goal,
+                    "completed": False,
+                    "outcome": "could_not_get_there",
+                    "could_not_get_there": (
+                        f"{target_app!r} would not come to the front and would not start"
+                    ),
+                    "wanted": target_app,
+                    "considered": [],
+                    "moves": [],
+                    "attempts": [],
+                    "success_when": success_when,
+                }
+
+        # A goal already met by what was left behind is a decision, not a finish.
+        #
+        # Someone else's finished board satisfies "play until a 128 tile" without
+        # her having played, and stopping there hands back a result she did not
+        # produce. Whether to accept it or begin again is hers, made the same way
+        # every other choice is, and it is only offered when there is really a
+        # way to begin again.
+        # The line that worked here before, resumed as a stance rather than as
+        # words. She holds it from the first move, and the ordinary machinery
+        # tests it against what is really here: still_holds drops it the moment
+        # its condition stops being true, exactly as it would drop a fresh one.
+        if plan["held"] is None:
+            worked = lines.suggests(A_LINE_HERE)
+            if worked:
+                again = Strategy.from_memory(lines_held.get(worked) or knew.get("approach") or worked)
+                if again is not None:
+                    plan["held"] = again
+                    logger.info("taking up the line that worked here before: %r", again.approach)
+
+        # Before anything else, put what she came for on screen.
+        #
+        # A page is taller than a screen, and what she came for is usually below
+        # the writing about it. Without this she reads the heading and the
+        # advertising, finds no part of what she can see that answers to her, and
+        # says so — truthfully, with the thing itself further down.
+        await _bring_it_into_view(
+            observe, lambda seen: what_is_there(seen, None, like=None), cannot_see
+        )
+
+        if not moves:
+            first = await observe()
+            # What the place says it is for, when she was not told what finishing
+            # is. "Play until you win" names no thing to wait for; the place
+            # usually does — a board saying to get to a tile, a wizard saying what
+            # done looks like — and it is the thing that would know. Where the
+            # person named a finish, theirs stands.
+            if first.get("ok") and not success_when:
+                success_when = _the_finish_the_place_says(first, goal, narrate, region_top, region_bottom)
+            if first.get("ok") and await satisfied(first):
+                already["value"] = False
+                fresh = restart_control(first)
+                if fresh is not None:
+                    from core.agency.deliberate_action import deliberate as _decide
+
+                    settle = await _decide(
+                        goal,
+                        f"the finishing condition ({success_when}) is already true, "
+                        "and nothing here was done by me",
+                        # By this task's own measure the attempt in front of her has ended: what finishes it holds.
+                        # Offered as still going, seeing it through stood beside starting again, and starting again
+                        # needs words, which decide nothing since 1 December 2026: she took the old game's result as
+                        # it stood every time, and began again never.
+                        ways_out(first, ended=True),
+                        think=_within_the_run(think or _her_reasoning(stakes), ends_at),
+                        control_point="screen_pursuit.pre_met",
+                        lived=lived,
+                        spine=spine,
+                        graph=graph,
+                    )
+                    began = await _pursue_on_screen_part_2(already, anchor, began, first, fresh, intending, restarts, settle, target_app)
+                else:
+                    already["value"] = True
+
+        # Narration runs beside the pursuit, never inside it.
+        #
+        # Asking for it starts a separate faculty that listens to the global
+        # workspace and speaks; the loop below offers its decisions there and
+        # carries on regardless. Not asking for it changes nothing else — silent
+        # play is the absence of a narrator, not a different code path.
+        #
+        # Scoped to this run's decisions by default, because a caller asking for
+        # a running commentary on a game wants that and not everything she is
+        # thinking. A narrator started with no scope narrates whatever reaches
+        # her, which is the same faculty doing the more general thing.
+        speaker = None
+        speaker = _start_the_narrator(
+            narrate=narrate,
+            speaker=speaker,
+        )
+
+        executor, holding_the_foreground = _pursue_on_screen_she_has_taken(goal, target_app)
+        try:
+            receipt = await executor.pursue(
+                goal,
+                observe=observe,
+                decide=decide,
+                is_satisfied=satisfied,
+                max_cycles=max_cycles,
+                max_seconds=max(1.0, ends_at - time.monotonic()),
+                perception_reason=f"pursuing on screen: {goal[:60]}",
+            )
+        finally:
+            try:
+                if speaker is not None:
+                    await speaker.stop()
+            finally:
+                if holding_the_foreground is not None:
+                    holding_the_foreground.close()
     result = _pursue_on_screen_result(already, blocker_attempts, history, moves, pacing, receipt, restarts, seen_through, success_when, drawn)
     result["said_along_the_way"] = list(said_this_run)
     _SAID_THIS_RUN.reset(said_token)

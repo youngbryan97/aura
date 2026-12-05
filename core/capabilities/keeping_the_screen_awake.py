@@ -14,20 +14,22 @@ not the person.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import subprocess
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from typing import Any
 
 from core.governance_context import GovernanceViolation, local_internal_governed_scope
 from core.runtime.lockdep import checked_lock
 from core.runtime.subprocess_gateway import get_subprocess_gateway
+from core.runtime.task_ownership import drain_owned_awaitable
 
 logger = logging.getLogger("Aura.KeepingTheScreenAwake")
 
-__all__ = ["keeping_it_awake", "it_is_being_kept_awake"]
+__all__ = ["keeping_it_awake", "keeping_it_awake_async", "it_is_being_kept_awake"]
 
 #: How long a declaration of activity lasts before it is asked for again.
 #: Longer than any task, because the hold ends with the task rather than with
@@ -117,3 +119,25 @@ def keeping_it_awake(why: str = "she is working on the screen") -> Iterator[bool
         if done and holder is not None:
             logger.info("letting the display sleep again")
             _let_go(holder)
+
+
+@asynccontextmanager
+async def keeping_it_awake_async(why: str) -> AsyncIterator[bool]:
+    """Own the display hold across acquisition, cancellation and release."""
+    hold = keeping_it_awake(why)
+    admitted = await drain_owned_awaitable(
+        asyncio.to_thread(hold.__enter__), name="screen_awake.acquire", owner="screen_awake",
+    )
+    held = admitted.task.result()
+    try:
+        if admitted.cancellation is not None:
+            raise admitted.cancellation
+        yield held
+    finally:
+        released = await drain_owned_awaitable(
+            asyncio.to_thread(hold.__exit__, None, None, None),
+            name="screen_awake.release", owner="screen_awake", allow_during_shutdown=True,
+        )
+        released.task.result()
+        if released.cancellation is not None:
+            raise released.cancellation

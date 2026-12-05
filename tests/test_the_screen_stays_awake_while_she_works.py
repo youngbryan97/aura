@@ -119,6 +119,7 @@ async def test_a_run_on_screen_holds_it(monkeypatch):
     held: list[str] = []
     loop_thread = threading.get_ident()
     goal_read_threads: list[int] = []
+    display_threads: list[int] = []
 
     def read_goal(*_):
         goal_read_threads.append(threading.get_ident())
@@ -131,10 +132,12 @@ async def test_a_run_on_screen_holds_it(monkeypatch):
             self.why = why
 
         def __enter__(self):
+            display_threads.append(threading.get_ident())
             held.append(self.why)
             return True
 
         def __exit__(self, *_a):
+            display_threads.append(threading.get_ident())
             held.append("let go")
             return False
 
@@ -164,5 +167,73 @@ async def test_a_run_on_screen_holds_it(monkeypatch):
     )
     assert held and "Some Game" in held[0]
     assert held[-1] == "let go"
+    assert len(display_threads) == 2
+    assert loop_thread not in display_threads
     assert len(goal_read_threads) >= 2
     assert loop_thread not in goal_read_threads
+
+
+@pytest.mark.asyncio
+async def test_cancelling_an_inflight_display_acquisition_releases_it(monkeypatch):
+    import asyncio
+    from threading import Event
+
+    loop = asyncio.get_running_loop()
+    entered = asyncio.Event()
+    finish_acquiring = Event()
+    holder = _Holder()
+
+    def take_hold(_):
+        loop.call_soon_threadsafe(entered.set)
+        assert finish_acquiring.wait(5)
+        return holder
+
+    monkeypatch.setattr(awake, "_take_hold", take_hold)
+
+    async def pursue():
+        async with awake.keeping_it_awake_async("pursuit"):
+            pytest.fail("cancelled pursuit entered the display scope")
+
+    task = asyncio.create_task(pursue())
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        task.cancel()
+        await asyncio.sleep(0)
+        task.cancel()
+    finally:
+        finish_acquiring.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, timeout=5)
+    assert holder.let_go
+    assert not awake.it_is_being_kept_awake()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel", [False, True])
+async def test_display_is_released_when_a_pursuit_cannot_take_its_first_look(monkeypatch, cancel):
+    import asyncio
+
+    from core.skills import screen_pursuit as sp
+
+    holder = _Holder()
+    monkeypatch.setattr(awake, "_take_hold", lambda _: holder)
+
+    async def prepare(_):
+        return None
+
+    async def wait(*args, **kwargs):
+        assert awake.it_is_being_kept_awake()
+        if cancel:
+            raise asyncio.CancelledError
+        return False
+
+    monkeypatch.setattr("core.skills.screen_pursuit_a_setting.her_practice_begins_from_the_opening", prepare)
+    monkeypatch.setattr(sp, "wait_for_a_screen_to_look_at", wait)
+    pursuit = sp.pursue_on_screen(goal="inspect a page", success_when="done", target_app="Browser", narrate=False)
+    if cancel:
+        with pytest.raises(asyncio.CancelledError):
+            await pursuit
+    else:
+        assert (await pursuit)["ok"] is False
+    assert holder.let_go
+    assert not awake.it_is_being_kept_awake()
