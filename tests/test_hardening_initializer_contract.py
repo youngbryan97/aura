@@ -426,6 +426,40 @@ def test_metabolic_monitor_default_ram_threshold_scales_for_primary_model_lane(m
     )
 
 
+@pytest.mark.asyncio
+async def test_metabolic_reads_and_repairs_do_not_sample_on_the_conversation_loop(monkeypatch):
+    from core.ops.metabolic_monitor import MetabolicMonitor, MetabolismSnapshot
+
+    monitor = MetabolicMonitor(ram_threshold_mb=4096)
+    loop = asyncio.get_running_loop()
+    sampled = asyncio.Event()
+    reading = MetabolismSnapshot(
+        cpu_percent=10, ram_rss_mb=300, ram_percent=35, disk_usage_percent=20,
+        llm_latency_avg=0.4, health_score=0.9,
+    )
+
+    def sample():
+        with pytest.raises(RuntimeError, match="no running event loop"):
+            asyncio.get_running_loop()
+        monitor._last_snapshot = reading
+        loop.call_soon_threadsafe(sampled.set)
+        return reading
+
+    def reclaim():
+        with pytest.raises(RuntimeError, match="no running event loop"):
+            asyncio.get_running_loop()
+        return True
+
+    monkeypatch.setattr(monitor, "_sample_now", sample)
+    monkeypatch.setattr(monitor, "reduce_load", reclaim)
+    initial = monitor.get_current_metabolism()
+    assert initial.sample_valid is False
+    async with asyncio.timeout(5):
+        await sampled.wait()
+    assert monitor.get_current_metabolism() is reading
+    assert await monitor.recover_memory_pressure() is True
+
+
 def test_metabolic_monitor_cpu_only_pressure_does_not_dispatch_eviction(monkeypatch):
     import core.ops.metabolic_monitor as metabolic_module
     import core.resource.resource_governor as governor_module

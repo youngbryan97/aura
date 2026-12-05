@@ -6,6 +6,7 @@ triggers resource mitigation when pressure crosses operational thresholds.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
@@ -98,6 +99,7 @@ class MetabolicMonitor:
 
         self._last_snapshot: MetabolismSnapshot | None = None
         self._lock = threading.RLock()
+        self._pressure_lock = threading.Lock()
         self._running = False
         self._thread: threading.Thread | None = None
         self._stop_event = threading.Event()
@@ -235,7 +237,24 @@ class MetabolicMonitor:
             del self.latency_history[:-self.max_latency_history]
 
     def get_current_metabolism(self) -> MetabolismSnapshot:
-        """Collect current resource stats and calculate health score."""
+        """Read the background observation from an event-loop caller."""
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return self._sample_now()
+
+        # A read here used to run process probes, GC and cache eviction on
+        # cognition's loop, including synchronous worker control requests.
+        # The monitor already owns continuous measurement in its thread.
+        snapshot = self._last_snapshot
+        if not self.is_alive() and (snapshot is None or time.time() - snapshot.timestamp >= self._interval):
+            from core.runtime.executors import behind_the_loop
+
+            behind_the_loop(f"metabolic_monitor.sample:{id(self)}", self._sample_now)
+        return snapshot if snapshot is not None else self._unmeasured_snapshot("Metabolic sampling is pending")
+
+    def _sample_now(self) -> MetabolismSnapshot:
+        """Collect and apply a physical pressure observation off the loop."""
         try:
             self._refresh_process()
             if self.process is None:
@@ -425,7 +444,32 @@ class MetabolicMonitor:
         self._apply_pressure_controls(self.get_current_metabolism())
         return self._pressure_actions_total > before
 
+    async def recover_memory_pressure(self) -> bool:
+        """Complete the physical repair before returning its result."""
+        return await asyncio.to_thread(self.reduce_load)
+
     def _apply_pressure_controls(self, snapshot: MetabolismSnapshot) -> None:
+        if not snapshot.sample_valid:
+            return
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            pass
+        else:
+            from core.runtime.executors import behind_the_loop
+
+            # Resample after crossing the boundary. An old read does not
+            # authorize a delayed change to the live cache.
+            behind_the_loop(f"metabolic_monitor.sample:{id(self)}", self._sample_now)
+            return
+        if not self._pressure_lock.acquire(blocking=False):
+            return
+        try:
+            self._apply_observed_pressure(snapshot)
+        finally:
+            self._pressure_lock.release()
+
+    def _apply_observed_pressure(self, snapshot: MetabolismSnapshot) -> None:
         if snapshot.pressure_state == "nominal":
             if getattr(self, "_mitigating", False):
                 logger.info("Metabolic pressure is over after %d mitigations.", self._pressure_actions_total)
@@ -487,19 +531,17 @@ class MetabolicMonitor:
                     fault=fault[:240],
                 )
             else:
-                snapshot = MetabolismSnapshot(
-                    cpu_percent=0.0,
-                    ram_rss_mb=0.0,
-                    ram_percent=0.0,
-                    disk_usage_percent=0.0,
-                    llm_latency_avg=0.0,
-                    health_score=0.25,
-                    pressure_state="degraded",
-                    sample_valid=False,
-                    fault=fault[:240],
-                )
+                snapshot = self._unmeasured_snapshot(fault)
             self._last_snapshot = snapshot
             return snapshot
+
+    @staticmethod
+    def _unmeasured_snapshot(fault: str) -> MetabolismSnapshot:
+        return MetabolismSnapshot(
+            cpu_percent=0.0, ram_rss_mb=0.0, ram_percent=0.0, disk_usage_percent=0.0,
+            llm_latency_avg=0.0, health_score=0.25, pressure_state="degraded",
+            sample_valid=False, fault=fault[:240],
+        )
 
     def _remember_error(self, exc: BaseException) -> None:
         self._consecutive_failures += 1
@@ -513,6 +555,8 @@ class MetabolicMonitor:
         if snapshot is None:
             snapshot = self.get_current_metabolism()
         status = "OPTIMAL" if snapshot.health_score > 0.8 else "STRESSED" if snapshot.health_score > 0.4 else "CRITICAL"
+        if not snapshot.sample_valid:
+            status = "UNKNOWN"
         return {
             "health": round(snapshot.health_score * 100),
             "cpu": f"{snapshot.cpu_percent:.1f}%",

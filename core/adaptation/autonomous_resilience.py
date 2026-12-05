@@ -512,7 +512,9 @@ class IntegrationAuditor:
         # is her metabolism, under its own name. Nothing answered reduce_load/global, recorded as a gap at each of the
         # nineteen boots of 21 November 2026.
         metabolism = ready.get("metabolic_monitor")
-        shed = getattr(metabolism, "reduce_load", None)
+        shed = getattr(metabolism, "recover_memory_pressure", None)
+        if not callable(shed):
+            shed = getattr(metabolism, "reduce_load", None)
         if callable(shed):
             wire = self._wires.setdefault(("metabolic_monitor", "global"), _WiredService("metabolic_monitor", metabolism))
             try:
