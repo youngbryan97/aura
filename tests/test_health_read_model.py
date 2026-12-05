@@ -573,6 +573,51 @@ async def test_snapshot_collector_observes_without_constructing_services(monkeyp
     assert payload["runtime_revision"] == revision
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("lane_state", "blockers", "expected_code"),
+    [("ready", [], 200), ("warming", [], 503), ("ready", ["runtime_integrity"], 503)],
+)
+async def test_collected_snapshot_admits_a_serving_lane_while_preserving_real_blockers(
+    monkeypatch, lane_state, blockers, expected_code,
+):
+    from core.runtime.health_contract import REQUIRED_HEALTH_PROBE_GROUPS
+    from interface.routes import system as system_routes
+
+    lane = {
+        "state": lane_state,
+        "conversation_ready": False,
+        "active_generations": int(lane_state == "ready"),
+        "warmup_in_flight": lane_state == "warming",
+    }
+    probes = {
+        group: {"ok": True, "components": dict.fromkeys(parts, True)}
+        for group, parts in REQUIRED_HEALTH_PROBE_GROUPS.items()
+    }
+    probes["all_passed"] = True
+    monkeypatch.setattr(system_routes.ServiceContainer, "peek", lambda _name, default=None: default)
+    monkeypatch.setattr(system_routes, "get_runtime_state", lambda: {"state": {}})
+    monkeypatch.setattr(system_routes, "_collect_conversation_lane_status_resilient", lambda: lane)
+    monkeypatch.setattr(system_routes, "build_boot_health_snapshot", lambda *args, **kwargs: ({
+        "system_ready": True, "required_probes": probes, "blockers": list(blockers),
+    }, 200))
+    monkeypatch.setattr(system_routes, "_collect_full_runtime_status", lambda *_: {"ready": True})
+    monkeypatch.setattr(system_routes, "_collect_runtime_integrity_report", dict)
+    monkeypatch.setattr(system_routes, "_runtime_revision_contract", lambda: {
+        "schema": "aura.runtime_revision.v2", "required": False, "verified": False,
+    })
+    monkeypatch.setattr(system_routes, "is_shutdown_requested", lambda: False)
+    monkeypatch.setattr(system_routes, "_shutdown_health_status", lambda: {"request": {"requested": False}})
+    snapshot = await system_routes._collect_api_health_payload(allow_owner_loop_reads=False)
+    monkeypatch.setattr(system_routes, "read_runtime_health_snapshot", lambda: snapshot)
+    response = await system_routes.readyz(None)
+    assert response.status_code == expected_code, (response.body, snapshot.get("error"))
+    assert snapshot["readiness_contract"]["conversation_ready"] is False
+    if expected_code == 200:
+        assert snapshot["healthy"] is True and snapshot["status"] == "working"
+        assert json.loads(response.body)["conversation_busy"] is True
+
+
 def test_runtime_revision_contract_covers_exact_source_workspace_and_shell_identity(
     monkeypatch,
     tmp_path,
@@ -1842,6 +1887,10 @@ def test_legacy_shell_handoff_preserves_draft_active_and_queued_turns():
         assert.equal(state.chatSendQueue[1].resumePending, false);
 
         state.conversationLane = {{ active: true }};
+        drainQueuedChatMessages();
+        assert.equal(sent.length, 0);
+        assert.equal(state.chatSendQueue.length, 2);
+        state.conversationReady = true;
         drainQueuedChatMessages();
         assert.equal(sent.length, 1);
         assert.equal(sent[0][0].idempotencyKey, activeKey);

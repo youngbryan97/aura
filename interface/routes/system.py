@@ -32,7 +32,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from core.config import config
 from core.container import ServiceContainer
 from core.health.boot_status import build_boot_health_snapshot
-from core.health.conversation_lane import conversation_lane_is_busy
+from core.health.conversation_lane import conversation_lane_is_busy, conversation_lane_is_serving
 from core.health.read_model import HealthReadModelConfig, HealthSnapshotReadModel
 from core.runtime import resource_psutil as psutil
 from core.runtime.errors import record_degradation
@@ -5258,7 +5258,7 @@ async def _collect_api_health_payload(
         healthy_ready = bool(
             service_ok
             and required_probes_ok
-            and conversation_ready
+            and (conversation_ready or conversation_lane_is_serving(conversation_lane))
             and not health_blockers
         )
         integrity_report = _collect_runtime_integrity_report()
@@ -5934,7 +5934,7 @@ def _derive_api_health_status(
     state = lane_state.strip().lower()
 
     if healthy_ready:
-        return "ok"
+        return "working" if conversation_busy and not conversation_ready else "ok"
     if service_ok:
         if lane_is_standby:
             return "standby"
