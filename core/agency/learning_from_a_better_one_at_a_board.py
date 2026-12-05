@@ -41,10 +41,10 @@ from typing import Any
 
 import numpy as np
 
-from core.agency.games_against_another_player import paired_games
+from core.agency.games_against_another_player import a_game, an_opening, paired_games
 from core.agency.games_against_another_player import place_of as _place
 from core.agency.games_against_another_player import position_of as _position
-from core.agency.pieces_by_their_kind import Family, Position, after
+from core.agency.pieces_by_their_kind import FIRST, SECOND, Family, Position, after
 from core.agency.searching_by_kind import described, placed, search
 from core.agency.what_a_kind_is_worth import (
     GAME_PLIES_AT_MOST,
@@ -101,6 +101,14 @@ SETTLED_AT = 3000.0
 #: and 480 openings, against the bound for two judgements on test (2.67 standard errors), a gain of that size is kept 85
 #: times in a hundred and one of 0.12 99 times; with 240 openings at most, 52 and 81 times (simulated at that spread).
 GAMES_LOOKED_AT = (60, 120, 240, 480)
+#: Why her lessons come also from her games against the examiner. MEASURED 4 December 2026 on 1,264 positions of 57 of
+#: her games against Stockfish that no fit saw, each within three pawns as Stockfish judged it at depth 12: her
+#: judgement did not follow Stockfish's there (correlation -0.13, slope of hers on its -0.19), so that she read a
+#: position she was losing by two pawns as about even. A layer taught by Stockfish's scores on 20,000 positions of her
+#: practice games against herself left that at -0.01 and -0.02, on 150,000 at 0.20 and 0.21; on 20,000 positions of
+#: her games against Stockfish, at 0.40 and 0.43; on 10,000 of each, 0.29 and 0.37. Her practice games are hers on
+#: both sides of the board, and teach her nothing of where another player leads her.
+JUDGED_WHERE_SHE_PLAYS = "her games against the examiner, beside her practice games"
 #: How her games in a test by games name the judgement she keeps, beside the judges that taught the ones on test.
 _KEPT = "the judgement she keeps"
 #: The looks a judge outside her is asked at: as many positions as she looks at for a move in her practice games, and
@@ -444,13 +452,60 @@ def _played(engine: Any, family: Family, weights: Any, games: int, *, seed: int,
     return merged
 
 
+def _met_against(engine: Any, family: Family, weights: Any, player: Callable[[], Any], setting: float,
+                 openings: list[int], *, threads: int, seconds: float,
+                 called_away: Callable[[], bool] | None = None) -> dict[str, Any]:
+    """Her games against ``player`` at ``setting``, one from each of ``openings``, she playing as in her practice games
+    (NODES_A_MOVE positions a move, by ``weights``), the first side in openings of an even seed and the second in odd
+    ones; and every position a move was asked for in them, read as her practice reads the positions it keeps, under
+    the same names as a round's practice games give them (see _kept_from). Nothing where none was met."""
+
+    def her_way(position: Position, earlier: list[Position]) -> Any:
+        if called_away is not None and called_away():
+            return None
+        return search(family, position, seconds=seconds, nodes=NODES_A_MOVE, weights=weights, threads=1,
+                      wary=position.turn, earlier=earlier).move
+
+    def one(opening: int) -> list[Position]:
+        begun = an_opening(family, opening)
+        if begun is None:
+            return []
+        position, earlier = begun
+        met: list[Position] = []
+        with player() as choose:
+
+            def theirs(where: Position, legal: list[Any]) -> Any:
+                chosen = choose(_place(where), [(m.start, m.end, m.becomes) for m in legal], setting)
+                return None if chosen is None else legal[chosen]
+
+            a_game(family, position, earlier, hers=FIRST if int(opening) % 2 == 0 else SECOND, her_way=her_way,
+                   their_way=theirs, met=met)
+        return met
+
+    with ThreadPoolExecutor(max_workers=max(1, int(threads))) as pool:
+        games = list(pool.map(one, openings))
+    positions = [position for met in games for position in met]
+    if not positions:
+        return {}
+    order, rows = engine.seen_as_practice_sees(described(family), [placed(p) for p in positions], weights.as_json())
+    return {"kind_order": list(order), "sample_cells": [list(row[0]) for row in rows],
+            "sample_static": [int(row[1]) for row in rows], "sample_quiet": [bool(row[2]) for row in rows],
+            "sample_places": [_place(p) for p in positions],
+            "sample_games": [game for game, met in enumerate(games) for _ in met]}
+
+
 def _lessons(engine: Any, family: Family, weights: Any, better: ABetterOne,
              judges: Mapping[str, Callable[[Any], float | None]], teachers: Collection[str], took: Mapping[str, float],
-             *, seed: int, threads: int, called_away: Callable[[], bool] | None = None) -> dict[str, int]:
+             *, seed: int, threads: int, called_away: Callable[[], bool] | None = None,
+             player: Callable[[], Any] | None = None, setting: float | None = None) -> dict[str, int]:
     """Lessons from each teacher outside her: every judge of a round is given as long as the slowest of them took, her
     longer look's positions counted as its time, and a teacher that took less is asked about the positions of more
-    practice games, played with no longer look, for the rest of that time. A judge that answers in a tenth of the time
-    is told about ten times the positions. What each teacher was told about, by name.
+    games, played with no longer look, for the rest of that time. A judge that answers in a tenth of the time is told
+    about ten times the positions. What each teacher was told about, by name.
+
+    Where ``player`` is given, the games of every second batch are hers against it at ``setting``, the rest her
+    practice games against herself. Her practice games teach her positions only her own way of playing leads to, on
+    both sides of the board, and her judgement goes wrong where another player leads her (see JUDGED_WHERE_SHE_PLAYS).
 
     The positions it is told about are kept with what it said alone, so that each teacher is fitted on every position it
     judged; her record of judges is kept of the round's own positions only, where every judge was asked of the same
@@ -468,8 +523,14 @@ def _lessons(engine: Any, family: Family, weights: Any, better: ABetterOne,
         spent, told[teacher] = float(took.get(teacher, 0.0)), 0
         while spent < given and batch < batches_at_most and not (called_away is not None and called_away()):
             began = time.monotonic()
-            played = _played(engine, family, weights, GAMES_A_ROUND, seed=seed, threads=threads, longer_look=False,
-                             first_part=batch * parts)
+            if (player is not None and setting is not None and batch % 2 == 1
+                    and hasattr(engine, "seen_as_practice_sees")):
+                played = _met_against(engine, family, weights, player, setting,
+                                      [seed * PARTS_AT_MOST + batch * GAMES_A_ROUND + n for n in range(GAMES_A_ROUND)],
+                                      threads=threads, seconds=max(1.0, given), called_away=called_away)
+            else:
+                played = _played(engine, family, weights, GAMES_A_ROUND, seed=seed, threads=threads,
+                                 longer_look=False, first_part=batch * parts)
             places = list(played.get("sample_places") or [])
             quiet = list(played.get("sample_quiet") or [])
             games_of = list(played.get("sample_games") or [])
@@ -577,8 +638,14 @@ def a_round(family: Family, rehearsal: Any, better: ABetterOne, judges: Mapping[
                    better.rounds, squares, columns)
         told += 1
     if not (called_away is not None and called_away()):
+        # Her lessons come also from her games against the examiner where it can be played, at the setting of its
+        # strength where her results against it vary, as its test by games plays it.
+        ladder = Ladder()
+        for setting, points in better.against:
+            ladder.came(setting, points)
         lessons = _lessons(engine, family, weights, better, judges, teachers, took, seed=seed, threads=threads,
-                           called_away=called_away)
+                           called_away=called_away, player=(players or {}).get(examiner) if examiner else None,
+                           setting=ladder.next_setting(LOWEST))
         if lessons:
             did["lessons"] = lessons
             told += sum(lessons.values())

@@ -566,3 +566,105 @@ def test_each_judgement_on_test_looks_at_what_half_a_second_affords_her_at_its_o
                      threads=1, seconds=60.0)
     assert asked[0] == (False, 0)
     assert sorted(set(asked[1:])) == [(False, 40_000), (True, 20_000)]
+
+
+def _another_player(stops_after: int, settings: list[float]):
+    """A player that plays the first move offered and gives none after ``stops_after`` of its own moves in a game, so
+    that a game against it is short; each setting it was asked at is kept in ``settings``."""
+    import contextlib
+
+    @contextlib.contextmanager
+    def a_game():
+        made = [0]
+
+        def choose(_place, _offered, setting):
+            settings.append(setting)
+            made[0] += 1
+            return 0 if made[0] <= stops_after else None
+
+        yield choose
+
+    return a_game
+
+
+def _reading_what_she_met(practice: _Practice, monkeypatch) -> list:
+    """Her compiled practice's reading of positions met in the world stood in for: each position as the side to move
+    sees it, a first look of 7, quiet, its turn. Her own moves stood in for too: the first her rules allow, and each
+    side she played them for is kept."""
+    from types import SimpleNamespace
+
+    from core.agency.pieces_by_their_kind import moves
+
+    monkeypatch.setattr(board, "placed", lambda position, *_a, **_o: position)
+
+    def seen_as_practice_sees(_description, positions, _weights):
+        return ORDER, [(_cells(p.cells, p.turn), 7, True, p.turn) for p in positions]
+
+    practice.seen_as_practice_sees = seen_as_practice_sees
+    hers: list[int] = []
+
+    def search(family, position, **_options):
+        hers.append(position.turn)
+        return SimpleNamespace(move=moves(family, position)[0])
+
+    monkeypatch.setattr(board, "search", search)
+    return hers
+
+
+def _answering_anything(practice: _Practice):
+    """A judge that answers of the positions her practice sampled as the others do, and of any other as a pawn up."""
+    known = _judge(practice, 0.05)
+    return lambda place: known(place) if repr(place) in practice.standing else 100.0
+
+
+def test_her_games_against_another_player_give_every_position_she_met_read_as_her_practice_reads_one(practice,
+                                                                                                    monkeypatch):
+    hers = _reading_what_she_met(practice, monkeypatch)
+    settings: list[float] = []
+    met = board._met_against(practice, CHESS, first_weights(CHESS), _another_player(3, settings), 2.5, [10, 11],
+                             threads=2, seconds=1.0)
+    assert settings and set(settings) == {2.5}
+    assert set(met) >= {"kind_order", "sample_cells", "sample_static", "sample_quiet", "sample_places", "sample_games"}
+    assert len(met["sample_cells"]) == len(met["sample_static"]) == len(met["sample_places"]) == len(met["sample_games"])
+    assert set(met["sample_games"]) == {0, 1} and set(met["sample_static"]) == {7}
+    # She played the first side from an opening of an even seed and the second from an odd one.
+    assert set(hers) == {0, 1}
+    # Every position a move was asked for is met: each of hers, and each of the player's up to the one it gave none.
+    turns = [board._position(p).turn for p in met["sample_places"]]
+    theirs = {0: 1, 1: 0}
+    assert sum(1 for t, g in zip(turns, met["sample_games"], strict=True) if t == theirs[g]) == 2 * 4
+    assert sum(1 for t, g in zip(turns, met["sample_games"], strict=True) if t != theirs[g]) == len(hers)
+
+
+def test_where_the_examiner_can_be_played_every_second_lesson_is_her_games_against_it(practice, monkeypatch):
+    """Her practice games lead only where her own way of playing leads both sides of the board. Where the examiner can
+    be played, every second batch of a lesson is her games against it, at the setting of its strength where her
+    results against it vary, and the positions she met there are kept with what the teacher said of them."""
+    now = _clocked(practice, monkeypatch, a_game_s=0.1, a_game_looked_at_longer_s=1.0)
+    hers = _reading_what_she_met(practice, monkeypatch)
+    judges = {"quick": _taking(_answering_anything(practice), now, 0.001)}
+    better, rehearsal = ABetterOne(), _Rehearsal()
+    for seed in range(6):
+        a_round(CHESS, rehearsal, better, judges, seed=seed)
+    assert not hers
+    better.against = [(4.0, 1.0), (8.0, 0.0)]
+    settings: list[float] = []
+    rows_before = len(better.taught.parts)
+    played_before = practice.sampled
+    did = a_round(CHESS, rehearsal, better, judges, seed=6, players={"quick": _another_player(3, settings)})
+    from core.agency.where_her_results_vary import LOWEST, Ladder
+
+    ladder = Ladder()
+    for setting, points in better.against:
+        ladder.came(setting, points)
+    assert settings and set(settings) == {ladder.next_setting(LOWEST)}
+    assert hers, "no game of hers against the examiner was played"
+    kept = range(rows_before, len(better.taught.parts))
+    from_practice = practice.sampled - played_before
+    from_games_against_it = len(kept) - from_practice
+    assert from_games_against_it > 0 and did["lessons"]["quick"] + 12 * board.GAMES_A_ROUND == len(kept)
+    # A position met against the examiner is kept with her first look at it and what the teacher said, for the side to
+    # move, and nothing of her longer look, which did not look at it.
+    against = [i for i in kept if better.taught.glance[i] == 7]
+    assert len(against) == from_games_against_it
+    assert all(better.said["quick"][i] == 100.0 and math.isnan(better.taught.slow[i]) for i in against)

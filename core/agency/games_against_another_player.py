@@ -79,16 +79,18 @@ def _points(ended: str, hers: int) -> float:
 
 def a_game(family: Family, position: Position, earlier: Sequence[Position], *, hers: int, her_way: HerWay,
            their_way: Callable[[Position, list[Move]], Move | None],
-           plies_at_most: int = GAME_PLIES_AT_MOST) -> float | None:
+           plies_at_most: int = GAME_PLIES_AT_MOST, met: list[Position] | None = None) -> float | None:
     """One game from ``position``, she playing side ``hers`` by ``her_way`` and the other player the other side by
     ``their_way``, which is given the moves her rules allow; her points, by her rules. None where either plays no move
-    her rules allow."""
+    her rules allow. Each position a move was asked for is added to ``met``, where given."""
     earlier = list(earlier)
     for _ in range(int(plies_at_most)):
         legal = moves(family, position)
         ended = outcome(family, position, legal)
         if ended:
             return _points(ended, hers)
+        if met is not None:
+            met.append(position)
         chosen = her_way(position, earlier) if position.turn == hers else their_way(position, legal)
         allowed = {(m.start, m.end, m.becomes): m for m in legal}
         move = None if chosen is None else allowed.get((chosen.start, chosen.end, chosen.becomes))

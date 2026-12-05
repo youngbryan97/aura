@@ -205,9 +205,10 @@ def test_each_round_of_learning_from_a_better_one_is_seeded_by_how_many_she_has_
     assert pursuit._what_she_kept("A Practice Board")["rehearsal"].better_one.rounds == 3
 
 
-def test_the_programs_her_world_keeps_are_played_only_while_what_she_learned_is_on_test(monkeypatch):
-    """The programs are opened as players, named as the judges are, only while a test of what she learned is on, and
-    are closed with the round; a game in the world calls the round's games off."""
+def test_the_programs_her_world_keeps_are_played_in_every_round_and_closed_with_it(monkeypatch):
+    """The programs are opened as players, named as the judges are, in every round: what she learned is tested by
+    games against them, and her lessons come also from her games against them. They are closed with the round; a game
+    in the world calls the round's games off."""
     import core.agency.learning_from_a_better_one_at_a_board as board
     import core.skills.a_judge_her_world_keeps as judges
     from core.cognition.learning_from_a_better_one import ChoicesJudged
@@ -234,9 +235,9 @@ def test_the_programs_her_world_keeps_are_played_only_while_what_she_learned_is_
     for _ in range(2):
         name, written = practice._the_board_she_last_played()
         practice._learn_from_a_better_one(name, written)
-    assert given == [({}, False), ({"outside": player}, False)]
+    assert given == [({"outside": player}, False), ({"outside": player}, False)]
     # Named at each look a judge is asked at, so that the examiner her record shows best is found at either.
-    assert opened == [board.JUDGES_LOOK_AT] and closed == [True]
+    assert opened == [board.JUDGES_LOOK_AT] * 2 and closed == [True] * 2
     monkeypatch.setattr(practice, "_PLAYING", 1)
     name, written = practice._the_board_she_last_played()
     practice._learn_from_a_better_one(name, written)

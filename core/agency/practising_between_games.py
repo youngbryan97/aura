@@ -292,13 +292,11 @@ def _learn_from_a_better_one(name: str, written: tuple[int, int]) -> dict[str, A
         return None
     if getattr(rehearsal, "better_one", None) is None:
         rehearsal.better_one = ABetterOne()
-    # The same programs as players, opened only while a test of what she learned is on: what she learned is tested by
-    # games against the examiner where it can be played.
-    players, close_players = ({}, lambda: None)
-    if rehearsal.better_one.learning.testing is not None:
-        players, close_players = players_her_world_keeps(kept.get("app") or name, dict(rules.start),
-                                                         first=family.the_start().turn, royal=royal_kinds(family),
-                                                         named_at=JUDGES_LOOK_AT, copies=cores)
+    # The same programs as players: what she learned is tested by games against the examiner where it can be played,
+    # and her lessons come also from her games against it.
+    players, close_players = players_her_world_keeps(kept.get("app") or name, dict(rules.start),
+                                                     first=family.the_start().turn, royal=royal_kinds(family),
+                                                     named_at=JUDGES_LOOK_AT, copies=cores)
     began = time.monotonic()
     # Each round is seeded by how many rounds she has had: a seed from the clock came round again every 27.8 hours, and a
     # round on a seed played before, with a judgement unchanged since, plays the same games and teaches nothing new.
