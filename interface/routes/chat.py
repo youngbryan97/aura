@@ -6969,6 +6969,7 @@ async def api_chat(
         bind_turn_evidence_custody,
         record_turn_capability_availability,
     )
+    from core.runtime.what_this_turn_asks import in_request_reading
 
     request_profile = request_access_profile(request)
     if not request_profile.get("conversation_only") and body.session_id:
@@ -7034,6 +7035,7 @@ async def api_chat(
                 bind_shared_past_scope(shared_scope),
                 bind_failure_ledger(),
                 a_turn_is_asked(conversation_session),
+                in_request_reading(),
             ):
                 tools_available = _chat_desktop_repair._runtime_tool_governance_available()
                 for capability in ("web", "desktop", "files"):

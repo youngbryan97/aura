@@ -45,7 +45,7 @@ def test_only_the_unread_turn_is_held_back_and_a_new_turn_is_read_afresh():
     assert not turn.was_not_read(SAID)
 
 
-@pytest.mark.parametrize("how", ["timed out", "not ready"])
+@pytest.mark.parametrize("how", ["timed out", "not ready", "no client"])
 def test_a_turn_not_read_in_time_or_at_all_is_marked_unread(monkeypatch, how):
     from core.understanding import what_is_asked
     from interface.routes import chat_what_is_asked as chat

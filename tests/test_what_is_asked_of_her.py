@@ -41,10 +41,8 @@ from core.understanding.what_she_says_she_does import (
 @pytest.fixture(autouse=True)
 def _nothing_held():
     held.clear()
-    held._BY_WORDS.clear()
     yield
     held.clear()
-    held._BY_WORDS.clear()
 
 
 def _read(said: str, effect: str, decision: str = "act", **p: float) -> Asked:
@@ -289,7 +287,7 @@ def test_a_reading_is_found_by_its_words_and_by_parts_of_them():
     assert asked_by("Something else entirely") is None
     assert licensed(asked.said, "program") is True and licensed(asked.said, "found") is False
     held.clear()
-    assert asked_by(asked.said) is asked, "by its words, where the turn's context is gone"
+    assert asked_by(asked.said) is None
     assert licensed("never read") is None
 
 
@@ -827,6 +825,57 @@ def test_what_a_turn_asks_is_held_where_her_worker_reads_her_drafts():
     assert _has_internal_task_prompt_leak("ORIGINAL PROBLEM: the user asked for an app.", said), "what is never hers to say is still caught"
     take({})
     assert this_turn() is None
+
+
+@pytest.mark.asyncio
+async def test_identical_words_in_two_live_turns_do_not_share_admission():
+    said = "Continue with that."
+    outer = dataclasses.replace(_read(said, "resume"), request_id="original")
+    ready = asyncio.Event()
+    release = asyncio.Event()
+
+    async def other_turn():
+        with held.in_request_reading():
+            held.not_read(said)
+            ready.set()
+            await release.wait()
+            assert held.asked_by(said) is None
+            assert held.licensed(said, "resume") is None
+            assert held.carried(said) is None and held.was_not_read(said)
+
+    with held.in_request_reading():
+        task = asyncio.create_task(other_turn())
+        try:
+            await ready.wait()
+            held.hold(outer)
+            assert held.asked_by(said) is outer and not held.was_not_read(said)
+        finally:
+            release.set()
+            await task
+    assert held.asked_by(said) is None
+
+
+@pytest.mark.asyncio
+async def test_turn_reading_reaches_its_parent_and_expires_for_inherited_tasks():
+    said = "What is the project for?"
+    result = _read(said, "status")
+    release = asyncio.Event()
+
+    async def read_in_child():
+        held.hold(result)
+
+    async def late_child():
+        await release.wait()
+        held.hold(result)
+        return held.asked_by(said), held.carried(said)
+
+    with held.in_request_reading():
+        await asyncio.create_task(read_in_child())
+        assert held.asked_by(said) is result
+        assert held.carried("an unrelated request") is None
+        late = asyncio.create_task(late_child())
+    release.set()
+    assert await late == (None, None)
 
 
 def test_what_they_set_aside_is_gone_on_with_and_not_changed(tmp_path):
