@@ -90,6 +90,23 @@ def test_every_way_is_held_at_once_and_the_engines_rules_kill_what_cannot_be(sta
     assert "forest" not in {t.picture for t in game.things} and game.world.length > 0, "where it happens is no thing in it"
 
 
+def test_what_is_held_of_a_game_naming_many_things_is_bounded_and_a_game_is_still_built(stand_ins, monkeypatch):
+    """LIVE 5 December 2026 a request naming seven things split into blocks that took 23 GB. A request naming few things is
+    weighed exactly; one naming many holds no more blocks than the bound, and the likeliest game left is still built."""
+    favour, follows = stand_ins
+    follows += [("fox", "controls"), ("forest", "takes place"), ("acorns", "collects"), ("logs", "avoid")]
+    reading = made_of.read(_FOX)
+    assert made_of.held(reading).off_by_at_most() == 0, "three things are weighed exactly"
+    favour.update(moves="runs onward")
+    things = [made_of.AThing(name=f"thing{i}", picture=f"thing{i}", doing="collecting something" if i % 2 else "avoiding something",
+                             moving="falls from the sky") for i in range(7)]
+    many = made_of.Reading(asked=_FOX, player="fox", going="runs through the forest", doings=["collecting", "jumping"], things=things)
+    monkeypatch.setattr(made_of, "HELD_AT_MOST", 8)
+    ways = made_of.held(many)
+    assert ways.most_blocks == 8 and len(ways.blocks) <= 8 and ways.aside, "past the bound the least likely are set aside (32 unbounded)"
+    assert made_of.course_of(many, ways) is not None, "what is left still builds a game"
+
+
 def test_a_way_that_could_not_be_begun_dies_and_the_next_likeliest_is_built(stand_ins):
     favour, follows = stand_ins
     follows += [("fox", "controls"), ("forest", "takes place"), ("acorns", "collects"), ("logs", "avoid")]

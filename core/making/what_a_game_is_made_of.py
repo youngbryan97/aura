@@ -448,6 +448,17 @@ FAMILIES: dict[str, tuple[str, ...]] = {
 }
 
 
+#: The most blocks of ways held apart at once (core/cognition/what_could_still_be.py, ``most_blocks``): past it the least
+#: likely are set aside, and each later reading still weighs them. It bounds the memory of what is held. LIVE 5 December 2026
+#: a request naming seven things (a kite over rooftops, with chimneys, gusts and crows) split into blocks that took 23 GB
+#: before it was stopped, beside her 27B. Held to this, the same request took 2.4 GB with her readers loaded, and 21 s. Every
+#: request read that day that names three things or fewer held fewer than 7,800 blocks, and is weighed exactly as before.
+#: Where much is set aside, what is left can be wrong: a hedgehog naming six things read as moving left and right. Holding
+#: each thing's unknowns apart from the others', which share only how the player moves and whether it jumps, would weigh
+#: them exactly; that is not built.
+HELD_AT_MOST = 10_000
+
+
 def held(reading: Reading, played: str = "") -> Any:
     """Every way the engine could make the game ``reading`` asks for, held at once, weighed by what was read and with what
     the engine's rules make impossible ruled out; and where ``played`` says how the game is played, every way that does not
@@ -460,7 +471,7 @@ def held(reading: Reading, played: str = "") -> Any:
         unknowns[f"is{i}"] = ("a thing", "a place") if thing.on_the_way else ("a thing",)
         unknowns[f"role{i}"] = tuple(ROLES)
         unknowns[f"motion{i}"] = ("", *MOTIONS, "something else")
-    ways = WhatCouldStillBe.of(unknowns)
+    ways = WhatCouldStillBe.of(unknowns, most_blocks=HELD_AT_MOST)
 
     def weigh(reads: list[str], texts: list[str], choices: Mapping[str, Sequence[str]], because: list[str], values: Sequence[str] | None = None,
               nothing: str = _NOTHING_OF_THEM) -> bool:
