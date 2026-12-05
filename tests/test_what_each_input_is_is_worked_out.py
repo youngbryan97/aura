@@ -1158,3 +1158,43 @@ def test_current_argument_can_be_an_invariant_of_unsupplied_integer_inputs():
 
     assert bind("(baseline + adjustment) - baseline - adjustment + 4").given == {"sample_count": 4}
     assert not bind("baseline + adjustment").ready
+
+
+@pytest.mark.parametrize(("annotation", "expected"), [(tuple[int, int], (4, 9)), (list[int], [4, 9])])
+def test_computed_integer_sequence_reaches_its_typed_input(annotation, expected):
+    import hashlib
+
+    from pydantic import create_model
+
+    from core.learning.semantic_program_ir import SemanticIRInstruction, SemanticProgramIR, TokenSpan
+
+    form = create_model("Instrument", samples=(annotation, ...), untyped=(object, None))
+    prefix, expression = "Calibrate with ", "sort [9, 4]"
+    said = prefix + expression
+    span = (len(prefix), len(said))
+    vector = TokenSpan(1, 2)
+    program = SemanticProgramIR(
+        source_token_ids=(0, 1), source_text_sha256=hashlib.sha256(expression.encode()).hexdigest(),
+        input_spans=(vector,),
+        instructions=(SemanticIRInstruction("sorted_up", (0,), TokenSpan(0, 1), (vector,), ()),),
+        report_value=1, model_basis_receipt_sha256="1" * 64, transducer_receipt_sha256="2" * 64,
+    )
+    observation = inputs.ArgumentExpression(span, (0, 1), ((0, 4), (5, 11)), program)
+    custody = inputs.ArgumentComputations("request:4", ("owner", "session"), 4, (observation,))
+    result = what_each_input_is(
+        form, held_in(said), said=said, computations=custody,
+        near=lambda _part, fields: dict.fromkeys(fields, 8.0),
+    )
+
+    assert result.ready and result.given == {"samples": expected}
+    assert result.came_from["samples"].computation.value == (4, 9)
+    assert result.came_from["samples"].at == span
+    assert not what_each_input_is(form, result.came_from.values(), said=said).ready
+
+    wrong_size = create_model("Instrument", samples=(tuple[int], (0,)))
+    rejected = what_each_input_is(
+        wrong_size, held_in(said), said=said, computations=custody,
+        near=lambda _part, fields: dict.fromkeys(fields, 8.0),
+    )
+    assert not rejected.ready and not rejected.given
+    assert rejected.open["samples"] == "the computed value does not fit the input's type or limits"

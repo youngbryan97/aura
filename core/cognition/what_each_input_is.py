@@ -665,6 +665,20 @@ def _could_be(one: Held, info: Any, kind: ArgumentType | None = None) -> tuple[b
     if not _has_the_semantic_type(one, kind):
         return False, None
     observed = one.value
+    if one.sort == "integer sequence":
+        if one.computation is None or type(observed) is not tuple:
+            return False, None
+        containers = {get_origin(candidate) or candidate for candidate in kinds}
+        for container in (tuple, list):
+            if container not in containers:
+                continue
+            try:
+                value = TypeAdapter(takes).validate_python(container(observed), strict=True)
+            except (ValidationError, TypeError, ValueError):
+                continue
+            if type(value) is container and all(type(item) is int for item in value) and tuple(value) == observed:
+                return True, value
+        return False, None
     try:
         unit = next((item for item in _argument_metadata(info) if isinstance(item, QuantityInput)), None)
         if one.measure is not None:
@@ -977,8 +991,11 @@ def _read_computations(said: str, has: Iterable[Held], custody: ArgumentComputat
     computed = {span: converge_computed_arguments(options) for span, options in candidates.items()}
     previous_end = 0
     for (begin, end), result in sorted(computed.items()):
-        if type(result.value) is not int or result.referent.type_name != "integer":
-            raise ValueError("the expression did not produce a scalar integer")
+        scalar = type(result.value) is int and result.referent.type_name == "integer"
+        sequence = (type(result.value) is tuple and result.referent.type_name == "integer_sequence"
+                    and all(type(item) is int for item in result.value))
+        if not scalar and not sequence:
+            raise ValueError("the expression did not produce a supported integer value")
         if (begin < previous_end or any(
             begin < high and low < end and (kind != "number" or not begin <= low < high <= end)
             for kind, _, low, high in written
@@ -990,7 +1007,8 @@ def _read_computations(said: str, has: Iterable[Held], custody: ArgumentComputat
         return any(start < right and left < end for left, right in computed)
 
     literals = [value for value in written if not overlaps_computation(value[2], value[3])]
-    literals.extend(("number", str(result.value), start, end)
+    literals.extend(("number", str(result.value), start, end) if type(result.value) is int
+                    else ("integer sequence", said[start:end], start, end)
                     for (start, end), result in computed.items())
     observed = []
     for candidate in _held_in(said, custody.source, written=sorted(literals, key=lambda item: item[2])):
@@ -998,8 +1016,10 @@ def _read_computations(said: str, has: Iterable[Held], custody: ArgumentComputat
             start, end = candidate.at
             matching = [result for (left, right), result in computed.items()
                         if start == left and right <= end]
-            if candidate.sort == "number" and len(matching) == 1:
-                observed.append(replace(candidate, computation=matching[0]))
+            if candidate.sort in ("number", "integer sequence") and len(matching) == 1:
+                result, = matching
+                value = result.value if candidate.sort == "integer sequence" else candidate.value
+                observed.append(replace(candidate, value=value, computation=result))
         else:
             observed.append(candidate)
     if {item.computation.character_span for item in observed if item.computation is not None} != set(computed):
@@ -1113,10 +1133,13 @@ def _bind_inputs(form: Any, has: Iterable[Held], *, hers: Collection[str], said:
                     could[name] = value
                 elif one.measure is not None and name in quantity_slots:
                     incompatible_quantities.append((one, name))
-                elif one.computation is not None and {int, float} & (
-                    {fields[name].annotation} | set(get_args(fields[name].annotation))
-                ):
-                    incompatible_computations.append((one, name))
+                elif one.computation is not None:
+                    annotation = fields[name].annotation
+                    containers = {get_origin(candidate) or candidate
+                                  for candidate in {annotation, *get_args(annotation)}}
+                    expected = {tuple, list} if one.sort == "integer sequence" else {int, float}
+                    if containers & expected:
+                        incompatible_computations.append((one, name))
         # What is for her own words is somebody's only where they say it in so many words.
         could = {name: value for name, value in could.items() if name not in hers or one.sort == "quoted words"}
         fits = near(one.part, {name: for_what[name] for name in could}) if could else {}
