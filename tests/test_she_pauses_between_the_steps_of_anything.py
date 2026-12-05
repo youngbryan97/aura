@@ -211,6 +211,37 @@ def test_the_pause_is_the_turns_own(monkeypatch, paused):
     assert paused.pauses and not any(pause.somebody_waits for pause in paused.pauses)
 
 
+def test_tool_loops_keep_and_release_separate_undertakings(monkeypatch, paused):
+    from core.cognition import invoking_herself as invoking
+
+    original = middle.at_a_pause
+    seen = []
+
+    async def at_a_pause(pause, *, say=None):
+        key = (pause.task, pause.instance)
+        seen.append((key, invoking.outcomes_in_undertaking(*key)))
+        invoking.restore_undertaking_outcomes(*key, {"an earlier capability": [False]})
+        return await original(pause, say=say)
+
+    monkeypatch.setattr(middle, "at_a_pause", at_a_pause)
+    for _ in range(2):
+        _loop(monkeypatch, context=_soon())
+
+    first, second = seen[0][0], seen[3][0]
+    assert first[0] == second[0] and first[1] and first[1] != second[1]
+    for start, key in ((0, first), (3, second)):
+        remembered = {"an earlier capability": [False]}
+        assert seen[start:start + 3] == [(key, {}), (key, remembered), (key, remembered)]
+        assert invoking.outcomes_in_undertaking(*key) == {}
+
+
+def test_a_step_requiring_reconciliation_does_not_grade_the_previous_pause(monkeypatch, paused):
+    result = {"ok": False, "error": "the effect is unknown", "manual_reconciliation_required": True}
+    _loop(monkeypatch, context=_soon(), results={"change": result})
+    assert len(paused.pauses) == 1
+    assert paused.told == [(None, 1.0)]
+
+
 def test_a_step_that_did_not_come_back_done_is_what_stands_out(monkeypatch, paused):
     _loop(monkeypatch, context=_soon(), results={"find": {"ok": False, "error": "nothing there"}})
     assert paused.pauses[0].concern is not None and paused.pauses[0].concern.kind == "a step that did not come back done"

@@ -63,18 +63,21 @@ def spare_s(write_by: float, longest_pass_s: float, now: float) -> float:
 
 
 async def what_came_between(course: InSteps, step: str, done: bool, brought_back: Any, *, write_by: float,
-                            longest_pass_s: float, serialize: Callable[[str, Any], str]) -> Aside | None:
+                            longest_pass_s: float, serialize: Callable[[str, Any], str],
+                            can_pause: bool = True) -> Aside | None:
     """The moment after a step, and what came of it; None where she goes on. It never ends the loop."""
-    has_s = spare_s(write_by, longest_pass_s, time.monotonic())
+    has_s = spare_s(write_by, longest_pass_s, time.monotonic()) if can_pause else 0.0
     began = time.monotonic()
     from core.brain.llm_health_router_gate_owners import lending_the_gate
 
     try:
         # The loop generates nothing until this is over, so what she turns to can have her model. Choosing takes time
         # too, so all of it is held to what there is.
+        if has_s <= 0.0:
+            await course.after(step, done, "", has_s=0.0)
+            return None
         async with lending_the_gate():
-            came = await (asyncio.wait_for(course.after(step, done, str(brought_back or ""), has_s=has_s), timeout=has_s)
-                          if has_s > 0.0 else course.after(step, done, str(brought_back or ""), has_s=0.0))
+            came = await asyncio.wait_for(course.after(step, done, str(brought_back or ""), has_s=has_s), timeout=has_s)
     except TimeoutError:
         logger.info("what she turned to between two steps did not come back in the %.0f s there were", has_s)
         return None

@@ -11121,338 +11121,342 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
         )
         write_by, longest_pass_s = float((context or {}).get("write_by") or 0.0), 0.0
         course = in_steps(objective, context)
-        reconciliation_required = False
-        for turn in range(max_turns):
-            writes = reconciliation_required or this_pass_writes(turn, max_turns, write_by, longest_pass_s, time.monotonic())
-            step = None
-            if steps is not None and not writes:
-                step = steps.next(last_result)
-                if step is None:
-                    writes = True  # her steps are done: what is left is her answer
-            if writes:
-                native_tools, template_tools = None, None
-                messages[0]["content"] = system_prompt
-            elif step is not None:
-                # This pass offers her step alone.
-                template_tools = self._normalize_tool_definitions_for_template({step: tools[step]})
-                native_tools = (template_tools or None) if native_on else None
-                messages[0]["content"] = system_prompt if native_tools else system_prompt + block_for({step: tools[step]})
-            # A step that takes nothing has nothing for her model to write: her steps make the call, and her model reads what
-            # came back. LIVE 28 November 2026, 00:4x, her model wrote no call for how_i_am_running, which takes nothing,
-            # and the step was let go.
-            given = {"tool": step, "args": {}} if step is not None and not _takes_anything(tools.get(step)) else None
-            pass_began = time.monotonic()
-            raw = "" if given is not None else await self.generate_text_async(
-                "",
-                messages=messages,
-                tools=native_tools,
-                writes_no_call=writes,
-                # What this turn may call, for budgeting, whichever protocol it speaks.
-                tool_budget_definitions=template_tools or None,
-                # A call is not a reply, and inheriting the reply's budget cut
-                # one in half.
-                #
-                # LIVE, 2026-08-20. The desktop lane planned 970 tokens for
-                # its answer — a fair size for a conversational reply — and
-                # the tool loop took the same number for a call whose argument
-                # was an HTML page. It stopped inside the string, an
-                # incomplete object is not a call, and the loop reported "none
-                # called" for the second time in one turn.
-                #
-                # Where the offered tools take a document, the call asks for
-                # what this client is configured to allow rather than what
-                # this turn's prose was budgeted at.
-                max_tokens=_tool_call_budget(
-                    kwargs.get("max_tokens", self.max_tokens),
-                    self.max_tokens,
-                    native_tools or tools,
-                ),
-                # A loop of hers on her own goal is background work: each of its generations stands aside while
-                # someone is talking with her (core/agency/her_goal_at_work.py).
-                **_how_the_loop_generates(kwargs),
-                # A tool call is structured output, and affective steering
-                # destroys structured output.
-                #
-                # LIVE, 2026-08-19: with five tools offered and the engine
-                # alpha at 3.8, this generation returned ONE token and no text
-                # survived — "Generation produced 1 token(s) but no text
-                # survived to the caller". Every tool-using turn therefore
-                # looked like a model that declined to call anything, when
-                # nothing had been generated at all.
-                #
-                # NOT under the clean-user-surface contract: its quality gate never passes a tool call.
-                # A call reaches the parser as produced; the REPLY is judged later, on the reply.
-            )
-            longest_pass_s = max(longest_pass_s, time.monotonic() - pass_began)
-            if given is None and (not raw or not raw.strip()):
-                # An empty generation in tool mode looks identical from the
-                # outside to a model that declined to call anything: both end
-                # the loop with no tool_calls. They are different faults —
-                # nothing generated versus something generated that was not a
-                # call — and only one of them is about tool calling at all.
-                if tools:
-                    # The tool this pass offered: her step alone where her steps hold one.
-                    logger.info(
-                        "Tools offered (%s) and the generation came back empty "
-                        "on turn %d.",
-                        step or ",".join(sorted(tools)),
-                        turn + 1,
-                    )
-                # A checkpoint that ends its turn on a native tool prompt has
-                # not refused the work — it has refused the PROTOCOL. Live
-                # 2026-08-19 this model emitted <|im_end|> as its first token
-                # against a correct, small, well-formed ChatML tool prompt,
-                # every time, so nothing could ever be executed from chat.
-                #
-                # The JSON contract asks for the same call as an ordinary
-                # answer, which needs no native tool-calling behaviour at all.
-                # Both protocols were already built here; only one was reachable.
-                if native_tools and tools and kwargs.get("native_tools_only"):
-                    # Tools offered as data only: the JSON contract is rules written to her model, which a loop on
-                    # her own goal does not use. An empty turn there is a generation held for someone else.
-                    break
-                if native_tools and tools:
-                    logger.info(
-                        "Native tool protocol produced nothing; retrying on the "
-                        "JSON tool contract."
-                    )
-                    native_tools, native_on = None, False
-                    messages[0]["content"] = system_prompt + (block_for({step: tools[step]}) if step else tool_block)
-                    if step is not None:
-                        steps.taken.pop()  # the protocol failed, not the step: the same step is offered again
-                    continue
-                break
-
-            response_text = raw.strip()
-
-            tool_call = given or (
-                self._extract_tool_call_payload(
-                    response_text,
-                    allowed_tools=None,  # a call to a tool not offered is a call, refused below, not words to serve
-                    tool_definitions=tools,
+        try:
+            reconciliation_required = False
+            for turn in range(max_turns):
+                writes = reconciliation_required or this_pass_writes(turn, max_turns, write_by, longest_pass_s, time.monotonic())
+                step = None
+                if steps is not None and not writes:
+                    step = steps.next(last_result)
+                    if step is None:
+                        writes = True  # her steps are done: what is left is her answer
+                if writes:
+                    native_tools, template_tools = None, None
+                    messages[0]["content"] = system_prompt
+                elif step is not None:
+                    # This pass offers her step alone.
+                    template_tools = self._normalize_tool_definitions_for_template({step: tools[step]})
+                    native_tools = (template_tools or None) if native_on else None
+                    messages[0]["content"] = system_prompt if native_tools else system_prompt + block_for({step: tools[step]})
+                # A step that takes nothing has nothing for her model to write: her steps make the call, and her model reads what
+                # came back. LIVE 28 November 2026, 00:4x, her model wrote no call for how_i_am_running, which takes nothing,
+                # and the step was let go.
+                given = {"tool": step, "args": {}} if step is not None and not _takes_anything(tools.get(step)) else None
+                pass_began = time.monotonic()
+                raw = "" if given is not None else await self.generate_text_async(
+                    "",
+                    messages=messages,
+                    tools=native_tools,
+                    writes_no_call=writes,
+                    # What this turn may call, for budgeting, whichever protocol it speaks.
+                    tool_budget_definitions=template_tools or None,
+                    # A call is not a reply, and inheriting the reply's budget cut
+                    # one in half.
+                    #
+                    # LIVE, 2026-08-20. The desktop lane planned 970 tokens for
+                    # its answer — a fair size for a conversational reply — and
+                    # the tool loop took the same number for a call whose argument
+                    # was an HTML page. It stopped inside the string, an
+                    # incomplete object is not a call, and the loop reported "none
+                    # called" for the second time in one turn.
+                    #
+                    # Where the offered tools take a document, the call asks for
+                    # what this client is configured to allow rather than what
+                    # this turn's prose was budgeted at.
+                    max_tokens=_tool_call_budget(
+                        kwargs.get("max_tokens", self.max_tokens),
+                        self.max_tokens,
+                        native_tools or tools,
+                    ),
+                    # A loop of hers on her own goal is background work: each of its generations stands aside while
+                    # someone is talking with her (core/agency/her_goal_at_work.py).
+                    **_how_the_loop_generates(kwargs),
+                    # A tool call is structured output, and affective steering
+                    # destroys structured output.
+                    #
+                    # LIVE, 2026-08-19: with five tools offered and the engine
+                    # alpha at 3.8, this generation returned ONE token and no text
+                    # survived — "Generation produced 1 token(s) but no text
+                    # survived to the caller". Every tool-using turn therefore
+                    # looked like a model that declined to call anything, when
+                    # nothing had been generated at all.
+                    #
+                    # NOT under the clean-user-surface contract: its quality gate never passes a tool call.
+                    # A call reaches the parser as produced; the REPLY is judged later, on the reply.
                 )
-                if tools
-                else None
-            )
-            if step is not None and not tool_call:
-                # Her model wrote no call for her step: the step is tried once more, or let go, as her steps say.
-                steps.not_filled(step)
-                messages.append({"role": "assistant", "content": response_text})
-                continue
-            if not tool_call:
-                # What it said INSTEAD is the only way to tell a malformed
-                # call from a model that simply answered. Without this the two
-                # are indistinguishable from the outside, and they need
-                # opposite fixes: a parser change versus a decoding one.
-                if tools and not tool_calls_made:
-                    logger.info(
-                        "Tools offered (%s) and none called; model produced: %s",
-                        step or ",".join(sorted(tools)),
-                        " ".join(response_text.split())[:200],
+                longest_pass_s = max(longest_pass_s, time.monotonic() - pass_began)
+                if given is None and (not raw or not raw.strip()):
+                    # An empty generation in tool mode looks identical from the
+                    # outside to a model that declined to call anything: both end
+                    # the loop with no tool_calls. They are different faults —
+                    # nothing generated versus something generated that was not a
+                    # call — and only one of them is about tool calling at all.
+                    if tools:
+                        # The tool this pass offered: her step alone where her steps hold one.
+                        logger.info(
+                            "Tools offered (%s) and the generation came back empty "
+                            "on turn %d.",
+                            step or ",".join(sorted(tools)),
+                            turn + 1,
+                        )
+                    # A checkpoint that ends its turn on a native tool prompt has
+                    # not refused the work — it has refused the PROTOCOL. Live
+                    # 2026-08-19 this model emitted <|im_end|> as its first token
+                    # against a correct, small, well-formed ChatML tool prompt,
+                    # every time, so nothing could ever be executed from chat.
+                    #
+                    # The JSON contract asks for the same call as an ordinary
+                    # answer, which needs no native tool-calling behaviour at all.
+                    # Both protocols were already built here; only one was reachable.
+                    if native_tools and tools and kwargs.get("native_tools_only"):
+                        # Tools offered as data only: the JSON contract is rules written to her model, which a loop on
+                        # her own goal does not use. An empty turn there is a generation held for someone else.
+                        break
+                    if native_tools and tools:
+                        logger.info(
+                            "Native tool protocol produced nothing; retrying on the "
+                            "JSON tool contract."
+                        )
+                        native_tools, native_on = None, False
+                        messages[0]["content"] = system_prompt + (block_for({step: tools[step]}) if step else tool_block)
+                        if step is not None:
+                            steps.taken.pop()  # the protocol failed, not the step: the same step is offered again
+                        continue
+                    break
+
+                response_text = raw.strip()
+
+                tool_call = given or (
+                    self._extract_tool_call_payload(
+                        response_text,
+                        allowed_tools=None,  # a call to a tool not offered is a call, refused below, not words to serve
+                        tool_definitions=tools,
                     )
-                # An announced action with no action is not an answer.
-                #
-                # LIVE, 2026-08-20. Given a seating problem and a Python
-                # sandbox, the model produced exactly "Let's break down the
-                # problem step by step and use code to help us figure out the
-                # seating arrangement." and ended its turn. The loop read that
-                # as a final answer, so the turn was decided by a sentence
-                # describing work nobody did — and the reply that followed got
-                # the neighbours wrong.
-                #
-                # Once, and only while turns remain: the announcement stays in
-                # the history, so the next turn continues from a model that has
-                # already said what it was about to do.
-                if (
-                    tools
-                    and not tool_calls_made
-                    and not announced_without_acting
-                    and turn + 1 < max_turns
-                    and _announces_an_action_it_did_not_take(response_text)
-                ):
-                    announced_without_acting = True
-                    logger.info(
-                        "The model announced a tool it did not call; continuing the loop."
-                    )
+                    if tools
+                    else None
+                )
+                if step is not None and not tool_call:
+                    # Her model wrote no call for her step: the step is tried once more, or let go, as her steps say.
+                    steps.not_filled(step)
                     messages.append({"role": "assistant", "content": response_text})
                     continue
-                return {"content": response_text, "turns": turn + 1, "tool_calls": tool_calls_made,
-                        "generation_stop_reason": self.get_last_surface_control_receipt().get("generation_stop_reason")}
+                if not tool_call:
+                    # What it said INSTEAD is the only way to tell a malformed
+                    # call from a model that simply answered. Without this the two
+                    # are indistinguishable from the outside, and they need
+                    # opposite fixes: a parser change versus a decoding one.
+                    if tools and not tool_calls_made:
+                        logger.info(
+                            "Tools offered (%s) and none called; model produced: %s",
+                            step or ",".join(sorted(tools)),
+                            " ".join(response_text.split())[:200],
+                        )
+                    # An announced action with no action is not an answer.
+                    #
+                    # LIVE, 2026-08-20. Given a seating problem and a Python
+                    # sandbox, the model produced exactly "Let's break down the
+                    # problem step by step and use code to help us figure out the
+                    # seating arrangement." and ended its turn. The loop read that
+                    # as a final answer, so the turn was decided by a sentence
+                    # describing work nobody did — and the reply that followed got
+                    # the neighbours wrong.
+                    #
+                    # Once, and only while turns remain: the announcement stays in
+                    # the history, so the next turn continues from a model that has
+                    # already said what it was about to do.
+                    if (
+                        tools
+                        and not tool_calls_made
+                        and not announced_without_acting
+                        and turn + 1 < max_turns
+                        and _announces_an_action_it_did_not_take(response_text)
+                    ):
+                        announced_without_acting = True
+                        logger.info(
+                            "The model announced a tool it did not call; continuing the loop."
+                        )
+                        messages.append({"role": "assistant", "content": response_text})
+                        continue
+                    return {"content": response_text, "turns": turn + 1, "tool_calls": tool_calls_made,
+                            "generation_stop_reason": self.get_last_surface_control_receipt().get("generation_stop_reason")}
 
-            if writes:
-                break
-            tool_name = tool_call.get("tool", "")
-            tool_args = tool_call.get("args", {})
-            # CP126 0da5db2e: bind the parsed arguments to the tool's own
-            # advertised JSON schema before anything executes. A call whose
-            # arguments do not satisfy the schema is a malformed call, not an
-            # effect to attempt.
-            schema_error = (_tool_arguments_schema_error(tools.get(tool_name), tool_args) if tool_name in tools
-                            else "no tool by that name was offered")
-            if step is not None and tool_name != step and not schema_error:
-                schema_error = f"the step being taken is {step}"
-            if schema_error and step is not None:
-                steps.not_filled(step)
-            if schema_error:
-                _record_mlx_degradation(
-                    ValueError(f"tool_arguments_invalid:{tool_name}:{schema_error}"),
-                    action="refused a tool call whose arguments failed its advertised schema", severity="warning",
-                )
-                messages.append({"role": "assistant", "content": response_text})
-                messages.append(
-                    {
-                        "role": "user",
-                        "content": (
-                            f"That call to '{tool_name}' was rejected: {schema_error}. "
-                            "Correct the arguments or answer directly."
-                        ),
-                    }
-                )
-                continue
-            # CP126 abd93abf: every call gets a stable id so the assistant
-            # turn and its tool result are unambiguously paired in history.
-            tool_call_id = f"call_{uuid.uuid4().hex[:12]}"
-
-            # ── Execute the tool via FunctionCallingAdapter ───────────
-            raw_result: Any = {
-                "ok": False,
-                "status": "error",
-                "error": f"Tool '{tool_name}' is unavailable",
-                "engine": "capability_engine",
-            }
-            try:
-                from core.container import ServiceContainer
-
-                adapter_or_cap = ServiceContainer.get("capability_engine", default=None)
-                refusal = _refuse_action_beyond_authority(
-                    adapter_or_cap, tool_name, tool_args, context
-                )
-                if refusal:
-                    raw_result = refusal
-                elif adapter_or_cap:
-                    raw_result = await adapter_or_cap.execute(
-                        tool_name,
-                        tool_args,
-                        _agent_execution_context(
-                            context,
-                            objective=objective,
-                            tool_name=tool_name,
-                            tool_call_id=tool_call_id,
-                            model_path=self.model_path,
-                        ),
+                if writes:
+                    break
+                tool_name = tool_call.get("tool", "")
+                tool_args = tool_call.get("args", {})
+                # CP126 0da5db2e: bind the parsed arguments to the tool's own
+                # advertised JSON schema before anything executes. A call whose
+                # arguments do not satisfy the schema is a malformed call, not an
+                # effect to attempt.
+                schema_error = (_tool_arguments_schema_error(tools.get(tool_name), tool_args) if tool_name in tools
+                                else "no tool by that name was offered")
+                if step is not None and tool_name != step and not schema_error:
+                    schema_error = f"the step being taken is {step}"
+                if schema_error and step is not None:
+                    steps.not_filled(step)
+                if schema_error:
+                    _record_mlx_degradation(
+                        ValueError(f"tool_arguments_invalid:{tool_name}:{schema_error}"),
+                        action="refused a tool call whose arguments failed its advertised schema", severity="warning",
                     )
-            except (ImportError, AttributeError, RuntimeError) as exc:
-                raw_result = {
+                    messages.append({"role": "assistant", "content": response_text})
+                    messages.append(
+                        {
+                            "role": "user",
+                            "content": (
+                                f"That call to '{tool_name}' was rejected: {schema_error}. "
+                                "Correct the arguments or answer directly."
+                            ),
+                        }
+                    )
+                    continue
+                # CP126 abd93abf: every call gets a stable id so the assistant
+                # turn and its tool result are unambiguously paired in history.
+                tool_call_id = f"call_{uuid.uuid4().hex[:12]}"
+
+                # ── Execute the tool via FunctionCallingAdapter ───────────
+                raw_result: Any = {
                     "ok": False,
                     "status": "error",
-                    "error": f"{type(exc).__name__}: {exc}",
+                    "error": f"Tool '{tool_name}' is unavailable",
                     "engine": "capability_engine",
                 }
-                _record_mlx_degradation(
-                    exc,
-                    action="returned structured tool error to the model loop",
-                    severity="error",
+                try:
+                    from core.container import ServiceContainer
+
+                    adapter_or_cap = ServiceContainer.get("capability_engine", default=None)
+                    refusal = _refuse_action_beyond_authority(
+                        adapter_or_cap, tool_name, tool_args, context
+                    )
+                    if refusal:
+                        raw_result = refusal
+                    elif adapter_or_cap:
+                        raw_result = await adapter_or_cap.execute(
+                            tool_name,
+                            tool_args,
+                            _agent_execution_context(
+                                context,
+                                objective=objective,
+                                tool_name=tool_name,
+                                tool_call_id=tool_call_id,
+                                model_path=self.model_path,
+                            ),
+                        )
+                except (ImportError, AttributeError, RuntimeError) as exc:
+                    raw_result = {
+                        "ok": False,
+                        "status": "error",
+                        "error": f"{type(exc).__name__}: {exc}",
+                        "engine": "capability_engine",
+                    }
+                    _record_mlx_degradation(
+                        exc,
+                        action="returned structured tool error to the model loop",
+                        severity="error",
+                    )
+                    logger.warning("[think_and_act] Tool '%s' failed: %s", tool_name, exc)
+                tool_result = _serialize_tool_result_for_model(
+                    tool_name,
+                    raw_result,
                 )
-                logger.warning("[think_and_act] Tool '%s' failed: %s", tool_name, exc)
-            tool_result = _serialize_tool_result_for_model(
-                tool_name,
-                raw_result,
-            )
-            reconciliation_required = tool_requires_reconciliation(raw_result)
-            completed = came_back_done(raw_result)
+                reconciliation_required = tool_requires_reconciliation(raw_result)
+                completed = came_back_done(raw_result)
 
-            tool_calls_made.append(
-                {
-                    "id": tool_call_id,
-                    "tool": tool_name,
-                    "args": tool_args,
-                    "result": tool_result,
-                    "effect_observed": _tool_effect_observed(raw_result),
-                }
-            )
-            if steps is not None:
-                tool_calls_made[-1]["ok"] = completed
-                steps.called(tool_name, completed, may_retry=not reconciliation_required)
-                last_result = str(tool_result or "")[-600:]
-            # The turn owns this the moment it exists.
-            #
-            # The caller recorded receipts for the whole loop after the loop
-            # returned, which means a loop that did not return recorded
-            # nothing. LIVE 2026-08-29: six tool turns, a code_repl that ran
-            # and produced the answer on turn six, and then the loop ran out
-            # of time — every result dropped, the salvage that reports what
-            # the tools found had nothing to report ("custody=present
-            # admits=True" with no receipts), and the person got "I couldn't
-            # get to an answer I'd stand behind".
-            #
-            # Writing it here costs nothing and makes the record independent
-            # of how the loop ends. The caller still writes the whole batch on
-            # the path where it finishes, and custody now treats a receipt
-            # naming the same call and the same result as the one call it is.
-            _record_tool_receipt_for_this_turn(
-                tool_name, tool_args, raw_result, tool_result, tool_call_id
-            )
-            # Report what actually happened. This line said "ok" for every
-            # outcome — a missing capability engine, a caught exception, and a
-            # governance DENIAL encoded as a normal result all logged
-            # identically to a success. Telemetry that cannot tell refusal from
-            # execution is worse than absent: it reads as proof the tool ran.
-            outcome = _tool_turn_outcome(raw_result)
-            # Name the arguments too. A call with none and a call whose
-            # arguments went missing on the way to dispatch logged identically,
-            # and telling them apart took three live turns.
-            logger.info(
-                "[think_and_act] turn=%d tool=%s args=%s %s",
-                turn + 1,
-                tool_name,
-                sorted(str(key) for key in (tool_args or {}))[:6] or "none",
-                outcome,
-            )
+                tool_calls_made.append(
+                    {
+                        "id": tool_call_id,
+                        "tool": tool_name,
+                        "args": tool_args,
+                        "result": tool_result,
+                        "effect_observed": _tool_effect_observed(raw_result),
+                    }
+                )
+                if steps is not None:
+                    tool_calls_made[-1]["ok"] = completed
+                    steps.called(tool_name, completed, may_retry=not reconciliation_required)
+                    last_result = str(tool_result or "")[-600:]
+                # The turn owns this the moment it exists.
+                #
+                # The caller recorded receipts for the whole loop after the loop
+                # returned, which means a loop that did not return recorded
+                # nothing. LIVE 2026-08-29: six tool turns, a code_repl that ran
+                # and produced the answer on turn six, and then the loop ran out
+                # of time — every result dropped, the salvage that reports what
+                # the tools found had nothing to report ("custody=present
+                # admits=True" with no receipts), and the person got "I couldn't
+                # get to an answer I'd stand behind".
+                #
+                # Writing it here costs nothing and makes the record independent
+                # of how the loop ends. The caller still writes the whole batch on
+                # the path where it finishes, and custody now treats a receipt
+                # naming the same call and the same result as the one call it is.
+                _record_tool_receipt_for_this_turn(
+                    tool_name, tool_args, raw_result, tool_result, tool_call_id
+                )
+                # Report what actually happened. This line said "ok" for every
+                # outcome — a missing capability engine, a caught exception, and a
+                # governance DENIAL encoded as a normal result all logged
+                # identically to a success. Telemetry that cannot tell refusal from
+                # execution is worse than absent: it reads as proof the tool ran.
+                outcome = _tool_turn_outcome(raw_result)
+                # Name the arguments too. A call with none and a call whose
+                # arguments went missing on the way to dispatch logged identically,
+                # and telling them apart took three live turns.
+                logger.info(
+                    "[think_and_act] turn=%d tool=%s args=%s %s",
+                    turn + 1,
+                    tool_name,
+                    sorted(str(key) for key in (tool_args or {}))[:6] or "none",
+                    outcome,
+                )
 
-            # ── Feed result back into history ─────────────────────────
-            messages.append(
-                {
-                    "role": "assistant",
-                    "content": "",
-                    "tool_calls": [
-                        {
-                            "id": tool_call_id,
-                            "type": "function",
-                            "function": {
-                                "name": tool_name,
-                                # Canonical state keeps the typed object the
-                                # executor consumed. chat_format adapts this
-                                # at the active tokenizer's wire boundary.
-                                "arguments": dict(tool_args),
-                            },
-                        }
-                    ],
-                }
-            )
+                # ── Feed result back into history ─────────────────────────
+                messages.append(
+                    {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [
+                            {
+                                "id": tool_call_id,
+                                "type": "function",
+                                "function": {
+                                    "name": tool_name,
+                                    # Canonical state keeps the typed object the
+                                    # executor consumed. chat_format adapts this
+                                    # at the active tokenizer's wire boundary.
+                                    "arguments": dict(tool_args),
+                                },
+                            }
+                        ],
+                    }
+                )
 
-            messages.append(
-                {
-                    "role": "tool",
-                    "tool_call_id": tool_call_id,
-                    "name": tool_name,
-                    "content": tool_result,
-                }
-            )
-            # The moment after a step is hers (core/brain/llm/pausing_between_steps.py), where another can follow it.
-            aside = None if reconciliation_required or turn + 1 >= max_turns else await what_came_between(
-                course, tool_name, completed, tool_result, write_by=write_by,
-                longest_pass_s=longest_pass_s, serialize=_serialize_tool_result_for_model)
-            if aside is not None:
-                messages.extend(aside.messages)
-                if aside.call is not None:
-                    tool_calls_made.append(aside.call)
-                    _record_tool_receipt_for_this_turn(aside.call["tool"], {}, {"ok": True, "result": aside.call["result"]},
-                                                       aside.call["result"], aside.call["id"])
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tool_call_id,
+                        "name": tool_name,
+                        "content": tool_result,
+                    }
+                )
+                # The moment after a step is hers (core/brain/llm/pausing_between_steps.py), where another can follow it.
+                aside = None if reconciliation_required else await what_came_between(
+                    course, tool_name, completed, tool_result, write_by=write_by,
+                    longest_pass_s=longest_pass_s, serialize=_serialize_tool_result_for_model,
+                    can_pause=turn + 1 < max_turns)
+                if aside is not None:
+                    messages.extend(aside.messages)
+                    if aside.call is not None:
+                        tool_calls_made.append(aside.call)
+                        _record_tool_receipt_for_this_turn(aside.call["tool"], {}, {"ok": True, "result": aside.call["result"]},
+                                                           aside.call["result"], aside.call["id"])
 
-        # Out of turns: the last text was a call or an announcement, and a line the runtime wrote
-        # for her is not her reply either. Both were served as one. The receipts say what ran.
-        return {"content": "", "turns": max_turns, "tool_calls": tool_calls_made, "exhausted": True,
-                "her_steps_let_go": steps.let_go() if steps is not None else []}
+            # Out of turns: the last text was a call or an announcement, and a line the runtime wrote
+            # for her is not her reply either. Both were served as one. The receipts say what ran.
+            return {"content": "", "turns": max_turns, "tool_calls": tool_calls_made, "exhausted": True,
+                    "her_steps_let_go": steps.let_go() if steps is not None else []}
+        finally:
+            await course.finish()
 
 
 

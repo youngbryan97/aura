@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any
+from uuid import uuid4
 
 __all__ = ["InSteps"]
 
@@ -43,12 +44,21 @@ class InSteps:
     done: list[bool] = field(default_factory=list)
     steps: list[str] = field(default_factory=list)
     _paused: Any = None
+    #: A course keeps its own decisions even when another course has the same task name and objective.
+    instance: str = field(default_factory=lambda: uuid4().hex, init=False)
 
     def known(self) -> dict[str, float]:
         """How it is going, from its steps alone: how many came back done, and how many had been taken before."""
         n = len(self.steps)
         return {"steps that came back done": (sum(self.done) + 0.5) / (n + 1.0),
                 "steps taken before": (n - len(set(self.steps))) / n if n else 0.0}
+
+    async def finish(self) -> None:
+        """Release this course without grading an action whose next step never ran."""
+        from core.agency.in_the_middle_of_something import ended
+
+        self._paused = None
+        await ended(self.task, None, instance=self.instance)
 
     async def after(self, step: str, done: bool, brought_back: str, *, has_s: float) -> tuple[str, Any] | None:
         """A step taken, and what she did with the moment after it: the part of her she turned to and what that came
@@ -69,7 +79,8 @@ class InSteps:
                         no_more_than=(self.no_more_than or NO_MORE_THAN) if self.for_somebody_else else "")
         self._paused = await at_a_pause(Pause(
             self.task, f"{len(self.steps)} steps taken; the last {'came back done' if done else 'did not come back done'}",
-            has_s=has_s, concern=None if done else about, about=about, known=self.known(), next="take the next step",
+            has_s=has_s, instance=self.instance, concern=None if done else about, about=about, known=self.known(),
+            next="take the next step",
             somebody_waits=self.somebody_waits, can_be_planned=False))
         invoked = self._paused.invoked
         return (invoked.way, self._paused.found) if invoked is not None and self._paused.found is not None else None
