@@ -132,6 +132,16 @@ def _names(text: str, app: str) -> bool:
     return bool(letters) and letters in re.sub(r"[^a-z0-9]+", "", str(text or "").lower())
 
 
+def _acts_still_to_do(goal: str, app: str) -> list[str]:
+    """Each act she was asked, apart, less those done by her being in ``app``: "open it and play a game against X" is
+    two, and the first is done once she is in. One that names where she is and asks more there ("start a fresh game of
+    chess in En Croissant") is not done by being in it."""
+    from core.language.what_she_is_asked_to_do import asks_only_to_be_in, the_parts_that_ask_her
+
+    return [act for act in (the_parts_that_ask_her(goal) or [goal])
+            if not (_names(act, app) and asks_only_to_be_in(act, app) is not False)] or [goal]
+
+
 def _the_words_differ(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> bool:
     one = {r["text"] for r in before}
     other = {r["text"] for r in after}
@@ -497,10 +507,7 @@ async def _a_way_on_pressed(target_app: str, goal: str, keep: dict[str, Any], re
     if len(controls) < 2:
         return False
     texts = [" ".join(r["text"] for r in control) for control in controls]
-    # Each act she was asked, apart: "open it and play a game against X" is two, and the first is done once she is in.
-    from core.language.what_she_is_asked_to_do import the_parts_that_ask_her
-
-    acts = [act for act in (the_parts_that_ask_her(goal) or [goal]) if not _names(act, target_app)] or [goal]
+    acts = _acts_still_to_do(goal, target_app)
     transitions = transitions or {}
     spent = {text for done in [*taken, *keep.get("ways_on_answered", [])] for text in str(done).split(" / ")}
     eligible = {label: after for label, after in transitions.items() if label not in spent}

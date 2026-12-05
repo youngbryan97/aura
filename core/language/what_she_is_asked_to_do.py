@@ -27,7 +27,8 @@ from core.language.english_grammar import parse as _parse
 
 logger = logging.getLogger("Aura.WhatSheIsAsked")
 
-__all__ = ["the_acts_asked_of_her", "the_parts_that_ask_her", "the_sentences_that_ask_her", "the_verbs_asked_of_her"]
+__all__ = ["asks_only_to_be_in", "the_acts_asked_of_her", "the_parts_that_ask_her", "the_sentences_that_ask_her",
+           "the_verbs_asked_of_her"]
 
 
 def _person(token: Any) -> str:
@@ -148,6 +149,54 @@ def _acts_in(doc: Any) -> Iterator[Any]:
         act = wanted if wanted is not None and _person(_subject(verb)) == "1" else verb
         if not _told_not_to(act):
             yield act
+
+
+#: What a verb's dependents are that are not what it acts on: who acts, its helpers, the acts joined to it, a word of
+#: courtesy, the marks between.
+_NOT_WHAT_IT_ACTS_ON = ("nsubj", "nsubjpass", "aux", "auxpass", "neg", "conj", "cc", "punct", "intj", "mark", "dep")
+#: The kinds of word that are something to act on or to do: a thing, a name, an act, a number.
+_SOMETHING = ("NOUN", "PROPN", "VERB", "NUM")
+
+
+def _letters(text: str) -> str:
+    import re
+
+    return re.sub(r"[^a-z0-9]+", "", str(text or "").lower())
+
+
+def _the_words_naming(doc: Any, name: str) -> set[int]:
+    """The places of the words in ``doc`` that together are ``name``, as one run of words; none where no run is."""
+    for start in range(len(doc)):
+        joined = ""
+        for end in range(start, len(doc)):
+            joined += _letters(doc[end].text)
+            if joined == name:
+                return set(range(start, end + 1))
+            if not name.startswith(joined):
+                break
+    return set()
+
+
+def asks_only_to_be_in(text: str, name: str) -> bool | None:
+    """Whether the act asked in ``text`` asks of the thing called ``name`` only that she be in it, and nothing to be done
+    there: with the words naming it set apart, its verb has nothing left to act on. "Open En Croissant", "go to Safari"
+    and "bring up Spotify" are done once she is in it; "start a fresh game of chess in En Croissant", "use Keynote to make
+    a slide" and "search Safari for the weather" are not. None where the act or the name cannot be found in it.
+
+    LIVE 5 December 2026 "start a fresh game of chess in En Croissant against Stockfish" was set aside as done for naming
+    the application she was in, and the control "Start game" was weighed against "play it through to the end" alone:
+    she pressed "Unlimited", then the window's own zoom button, beside a game set up and waiting to be started."""
+    target = _letters(name)
+    doc = _parse(str(text or "")) if target else None
+    if doc is None:
+        return None
+    verb = next(_acts_in(doc), None)
+    named = _the_words_naming(doc, target)
+    if verb is None or not named:
+        return None
+    return not any(token.pos_ in _SOMETHING and token.i not in named
+                   for child in verb.children if child.dep_ not in _NOT_WHAT_IT_ACTS_ON
+                   for token in child.subtree)
 
 
 def requested_predicates(document: Any) -> frozenset[int]:
