@@ -13,6 +13,7 @@ from core.agi.curiosity_explorer import (
     CuriosityExplorer,
     ExplorationItem,
     ExplorationOutcome,
+    ExplorationSource,
 )
 from core.runtime.lockdep import assert_no_locks_held
 
@@ -270,11 +271,44 @@ def test_context_block_is_bounded_redacted_and_data_only(explorer):
     assert len(block) < 3_000
 
 
-def test_action_selection_uses_memory_freshness_and_internal_reasoning(explorer):
-    assert explorer._choose_action_type("Did I discuss this before?") == "MEMORY_QUERY"
-    assert explorer._choose_action_type("Latest research on octopus cognition?") == "WEB_SEARCH"
-    assert explorer._choose_action_type("Why might camouflage evolve?") == "LLM_SYNTHESIS"
-    assert explorer._choose_action_type("Reflect on this concept") == "LLM_SYNTHESIS"
+@pytest.mark.parametrize("question", [
+    "Did I discuss this before?", "Latest research on octopus cognition?",
+    "Why might camouflage evolve?", "Reflect on this concept",
+])
+@pytest.mark.asyncio
+async def test_private_gap_reads_memory_then_local_references(explorer, monkeypatch, question):
+    read_memory = _Recorder(ExplorationOutcome(False, "no_evidence", source_type="memory"))
+    read_reference = _Recorder({"ok": True, "results": [
+        {"provenance": "local_corpus", "title": "Octopus", "source": "Wikipedia snapshot", "snippet": "An observed extract"},
+        {"provenance": "generated", "title": "Generated", "source": "Model", "snippet": "An invented extract"},
+    ]})
+    monkeypatch.setattr(explorer, "_query_memory_outcome", read_memory)
+    monkeypatch.setattr(explorer, "_llm_synthesis_outcome", lambda *_: pytest.fail("model selected by request text"))
+    explorer.tick(0.9, "metacognition", [question])
+    assert explorer._queue[0].action_type is ExplorationSource.LOCAL_EVIDENCE
+    assert explorer.observe_health().score is None
+    finished = await explorer.run_exploration(SimpleNamespace(execute_tool=read_reference))
+    assert len(finished) == 1 and finished[0].completed is True
+    assert len(read_memory.calls) == 1 and len(read_reference.calls) == 1
+    assert read_reference.calls[0][0][0] == "local_reference_search"
+    assert finished[0].outcome_receipt["evidence"] == ["Wikipedia snapshot / Octopus"]
+    assert finished[0].outcome_receipt["verified"] is False
+    assert explorer.observe_health().measurement_source == "curiosity_explorer.queue"
+    assert explorer.observe_health().score == 1.0
+
+
+@pytest.mark.asyncio
+async def test_external_search_requires_an_explicit_source_from_its_producer(explorer, monkeypatch):
+    web = _Recorder(ExplorationOutcome(True, "success", "reference", "web_search"))
+    monkeypatch.setattr(explorer, "_web_search_outcome", web)
+    explorer.tick(0.9, "public interest", ["Look for an offline reference"], source=ExplorationSource.WEB_SEARCH)
+    assert (await explorer.run_exploration())[0].completed
+    assert len(web.calls) == 1
+
+
+def test_curiosity_health_refutes_duplicate_active_claims(explorer):
+    explorer._queue.extend((_item("One question"), _item("one question")))
+    assert explorer.observe_health().score == 0.0
 
 
 def test_direct_service_fallback_and_keyword_override_are_absent():

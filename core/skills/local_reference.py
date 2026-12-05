@@ -12,6 +12,7 @@ than inventing, and never claims freshness it does not have.
 """
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -61,6 +62,10 @@ class LocalReferenceSearchSkill(BaseSkill):
                 query=str(params.get("query") or params.get("q") or ""),
                 limit=int(params.get("limit", 5) or 5),
             )
+        return await asyncio.to_thread(self._lookup, params)
+
+    @staticmethod
+    def _lookup(params: LocalReferenceInput) -> dict[str, Any]:
         from core.knowledge.local_corpus import get_local_corpus_store
 
         store = get_local_corpus_store()

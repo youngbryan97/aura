@@ -16,10 +16,12 @@ import json
 import logging
 import time
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Any
 from urllib.parse import urlparse
 
 from core.runtime.background_policy import background_activity_allowed
+from core.runtime.component_health import ComponentHealth
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_lock, checked_semaphore
 from core.runtime.principal_context import (
@@ -38,45 +40,10 @@ MAX_ATTEMPTS = 3
 _RECENT_QUESTION_MEMORY = 40
 _MAX_FINDINGS = 100
 _MEMORY_TIMEOUT_S = 5.0
+_REFERENCE_TIMEOUT_S = 8.0
 _WEB_TIMEOUT_S = 25.0
 _LLM_TIMEOUT_S = 15.0
 
-_PLACEHOLDER_TOPICS = frozenset(
-    {
-        "something new",
-        "current interests",
-        "general",
-        "unknown",
-        "none",
-        "n/a",
-        "anything",
-        "stuff",
-    }
-)
-_MEMORY_MARKERS = (
-    "remember",
-    "memory",
-    "did i",
-    "have i",
-    "before",
-    "previously",
-)
-_FRESHNESS_MARKERS = (
-    "latest",
-    "current",
-    "news",
-    "recent",
-    "today",
-    "this week",
-    "new paper",
-    "release",
-)
-_INTERNAL_MARKERS = (
-    "what do i feel",
-    "how do i feel",
-    "my own state",
-    "my internal state",
-)
 _PUBLIC_SCOPES = frozenset({"public", "global", "system_public"})
 _PRINCIPAL_KEYS = frozenset(
     {"principal_id", "owner_id", "user_id", "tenant_id", "agent_id"}
@@ -158,11 +125,17 @@ class ExplorationOutcome:
         }
 
 
+class ExplorationSource(StrEnum):
+    LOCAL_EVIDENCE = "LOCAL_EVIDENCE"
+    MEMORY_QUERY = "MEMORY_QUERY"
+    WEB_SEARCH = "WEB_SEARCH"
+
+
 @dataclass
 class ExplorationItem:
     topic: str
     question: str
-    action_type: str
+    action_type: ExplorationSource
     priority: float
     created_at: float = field(default_factory=lambda: time.time())
     completed: bool = False
@@ -200,10 +173,13 @@ class CuriosityExplorer:
         active_topic: str | None = None,
         knowledge_gaps: list[str] | None = None,
         orchestrator: Any = None,
+        *,
+        source: ExplorationSource = ExplorationSource.LOCAL_EVIDENCE,
     ) -> None:
-        """Queue novel questions atomically when background resources admit work."""
+        """Queue work whose producer declares the scope of its evidence sources."""
         if not _background_learning_allowed(orchestrator) or curiosity < CURIOSITY_THRESHOLD:
             return
+        source = ExplorationSource(source)
         now = time.time()
         with self._state_lock:
             if now - max(self._last_exploration, self._last_enqueue) < MIN_INTERVAL_SECS:
@@ -212,8 +188,7 @@ class CuriosityExplorer:
             if pending_count >= MAX_QUEUE_SIZE:
                 return
             topic = str(active_topic or "").strip()
-            if not topic or topic.lower() in _PLACEHOLDER_TOPICS:
-                logger.debug("CuriosityExplorer: no real topic (%r); not queueing.", active_topic)
+            if not topic:
                 return
             gaps = knowledge_gaps or [f"What do I not know about {topic}?"]
             added = 0
@@ -227,7 +202,7 @@ class CuriosityExplorer:
                     ExplorationItem(
                         topic=_bounded_text(topic, 300)[0],
                         question=question,
-                        action_type=self._choose_action_type(question),
+                        action_type=source,
                         priority=max(0.0, min(1.0, float(curiosity))),
                     )
                 )
@@ -392,34 +367,77 @@ class CuriosityExplorer:
                 ],
             }
 
-    def _choose_action_type(self, question: str) -> str:
-        from core.conversation.word_markers import names_any
-
-        normalized = _normalized_question(question)
-        if names_any(normalized, _MEMORY_MARKERS):
-            return "MEMORY_QUERY"
-        if names_any(normalized, _INTERNAL_MARKERS):
-            return "LLM_SYNTHESIS"
-        if names_any(normalized, _FRESHNESS_MARKERS):
-            return "WEB_SEARCH"
-        if normalized.startswith("what do i not know about"):
-            return "WEB_SEARCH"
-        if normalized.startswith(("why ", "how ")):
-            return "LLM_SYNTHESIS"
-        if normalized.startswith(("who ", "when ", "where ", "which ", "what ")):
-            return "WEB_SEARCH"
-        return "LLM_SYNTHESIS"
+    def observe_health(self) -> ComponentHealth:
+        """Measure the queue's custody independently of the sources it reads."""
+        with self._state_lock:
+            active = [item for item in self._queue if item.status in {"pending", "running"}]
+            questions = {_normalized_question(item.question) for item in active}
+            if (len(questions) != len(active) or "" in questions or len(active) > MAX_QUEUE_SIZE
+                    or sum(item.status == "running" for item in active) > 1
+                    or any(item.completed for item in active)):
+                return ComponentHealth(0.0, "the exploration queue failed its custody checks").at_sample()
+            if not self._last_exploration:
+                return ComponentHealth(None, "no exploration attempt has settled")
+            return ComponentHealth(
+                1.0, "the exploration queue passed its custody checks after observed work",
+                measurement_source="curiosity_explorer.queue",
+            ).at_sample()
 
     async def _execute_outcome(
         self,
         item: ExplorationItem,
         orchestrator: Any = None,
     ) -> ExplorationOutcome:
-        if item.action_type == "MEMORY_QUERY":
-            return await self._query_memory_outcome(item.question, orchestrator)
-        if item.action_type == "WEB_SEARCH":
+        if item.action_type == ExplorationSource.WEB_SEARCH:
             return await self._web_search_outcome(item.question, orchestrator)
-        return await self._llm_synthesis_outcome(item.question, orchestrator)
+        if item.action_type not in (ExplorationSource.MEMORY_QUERY, ExplorationSource.LOCAL_EVIDENCE):
+            return ExplorationOutcome(False, "unsupported_source", error="the request has no admitted evidence source")
+        memory = await self._query_memory_outcome(item.question, orchestrator)
+        if item.action_type == ExplorationSource.MEMORY_QUERY or memory.ok:
+            return memory
+        reference = await self._query_local_reference_outcome(item.question, orchestrator)
+        return reference if reference.ok or not memory.retryable else memory
+
+    async def _query_local_reference_outcome(self, question: str, orchestrator: Any) -> ExplorationOutcome:
+        execute = getattr(orchestrator, "execute_tool", None)
+        source_type = "local_corpus"
+        if not callable(execute):
+            return ExplorationOutcome(False, "unavailable", source_type=source_type)
+        query = _bounded_text(question, 500)[0]
+        try:
+            result = await asyncio.wait_for(
+                execute(
+                    "local_reference_search", {"query": query, "limit": 3}, origin="curiosity_explorer",
+                    payload_context={"origin": "curiosity_explorer", "effect_scope": "read_only"},
+                ),
+                timeout=_REFERENCE_TIMEOUT_S,
+            )
+        except TimeoutError:
+            return ExplorationOutcome(False, "timeout", source_type=source_type, retryable=True)
+        if not isinstance(result, dict) or tool_requires_reconciliation(result):
+            return ExplorationOutcome(False, "unconfirmed_result", source_type=source_type)
+        if result.get("ok", result.get("success")) is not True or result.get("error"):
+            return ExplorationOutcome(False, "lookup_refused", source_type=source_type)
+        rows = result.get("results")
+        if not isinstance(rows, list):
+            return ExplorationOutcome(False, "invalid_result", source_type=source_type)
+        extracts: dict[str, str] = {}
+        for row in rows[:3]:
+            if not isinstance(row, dict) or row.get("provenance") != source_type:
+                continue
+            title, snippet, source = (_bounded_text(row.get(field), 300)[0] for field in ("title", "snippet", "source"))
+            if title and snippet and source:
+                extracts[f"{source} / {title}"] = snippet
+        if not extracts:
+            return ExplorationOutcome(False, "no_evidence", source_type=source_type)
+        receipt = {"tool": "local_reference_search", "claim_verification": "not_performed"}
+        tool_receipt = result.get("receipt") or result.get("receipt_id")
+        if tool_receipt:
+            receipt["tool_receipt"] = _bounded_text(tool_receipt, 300)[0]
+        return ExplorationOutcome(
+            True, "success", content="\n".join(f"{source}: {text}" for source, text in extracts.items()),
+            source_type=source_type, evidence=tuple(extracts), receipt=receipt,
+        )
 
     async def _execute(self, item: ExplorationItem, orchestrator: Any = None) -> str:
         """Compatibility surface; the transactional path consumes typed outcomes."""
@@ -764,6 +782,7 @@ __all__ = [
     "CURIOSITY_THRESHOLD",
     "ExplorationItem",
     "ExplorationOutcome",
+    "ExplorationSource",
     "CuriosityExplorer",
     "get_curiosity_explorer",
 ]
