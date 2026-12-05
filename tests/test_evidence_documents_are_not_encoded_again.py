@@ -14,7 +14,7 @@ def encoder(monkeypatch):
         calls.append(list(texts))
         return [[float(len(text)), 1.] for text in texts]
     engine = SimpleNamespace(embed_batch=encode)
-    monkeypatch.setattr(module, '_embedder', lambda: engine)
+    monkeypatch.setattr(module, '_embedder', lambda **_: engine)
     monkeypatch.setattr(module, '_DOCUMENT_CACHE', OrderedDict())
     monkeypatch.setattr(module, '_CACHE_ENGINE_TOKEN', None)
     for name in ('_ANCHOR_CACHE', '_REQUEST_CACHE', '_ALIGNMENT_QUERY_CACHE'):
@@ -79,6 +79,34 @@ def test_in_place_model_change_during_encoding_cannot_keep_the_old_vector(encode
     engine.embed_batch = switch
     assert module._embed_documents(['history']) == [None]
     assert not module._DOCUMENT_CACHE
+
+
+def test_a_retired_query_cannot_seed_the_replacement_encoder_cache(encoder, monkeypatch):
+    first, _ = encoder
+    replacement = SimpleNamespace(embed=lambda _: [0.0, 1.0])
+    module._bind_cache_to_engine(first)
+
+    def replaced(_):
+        module._bind_cache_to_engine(replacement)
+        return [1.0, 0.0]
+
+    first.embed = replaced
+    assert module._request_vector("same request") is None
+    assert not module._REQUEST_CACHE
+    monkeypatch.setattr(module, "_embedder", lambda **_: replacement)
+    assert module._request_vector("same request") == [0.0, 1.0]
+
+
+def test_empty_anchor_measurements_are_retried(encoder):
+    engine, calls = encoder
+    module._bind_cache_to_engine(engine)
+    encode = engine.embed_batch
+    engine.embed_batch = lambda texts: [None for _ in texts]
+    assert module._anchor_vectors("intent", ("a declared intent",)) == []
+    assert "intent" not in module._ANCHOR_CACHE
+    engine.embed_batch = encode
+    assert module._anchor_vectors("intent", ("a declared intent",)) == [[17.0, 1.0]]
+    assert calls == [["a declared intent"]]
 
 
 def test_an_unsized_measurement_cannot_raise_from_cache_retention(encoder):

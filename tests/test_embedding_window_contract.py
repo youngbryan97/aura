@@ -114,7 +114,7 @@ def test_semantic_evidence_does_not_use_retrieval_fallback_vectors(monkeypatch):
     monkeypatch.setattr(engine, "_checkout_model", checkout)
     fallback = Mock(return_value=[1.0, 0.0])
     monkeypatch.setattr(engine, "embed", fallback)
-    monkeypatch.setattr(evidence, "_embedder", lambda: engine)
+    monkeypatch.setattr(evidence, "_embedder", lambda **_: engine)
     monkeypatch.setattr(evidence, "semantic_routing_ready", lambda: True)
     monkeypatch.setattr(evidence, "_DOCUMENT_CACHE", OrderedDict())
     monkeypatch.setattr(evidence, "_ALIGNMENT_QUERY_CACHE", {})

@@ -573,7 +573,7 @@ def semantic_routing_available() -> bool:
     return True
 
 
-def _embed(text: str, *, as_query: bool = False) -> Any | None:
+def _embed(text: str, *, as_query: bool = False, engine: Any | None = None) -> Any | None:
     """Embed one side of an evidence comparison.
 
     The claim is the QUERY side and carries the "evidence" instruction; the
@@ -583,7 +583,7 @@ def _embed(text: str, *, as_query: bool = False) -> Any | None:
     evidence that CONTRADICTS the claim — the one thing an audit most needs to
     surface. See TASK_INSTRUCTIONS in core/memory/embedding_model.py.
     """
-    embedder = _embedder()
+    embedder = _embedder() if engine is None else engine
     if embedder is None:
         return None
     try:
@@ -651,15 +651,16 @@ def _encode_documents(texts: Sequence[str], embedder: Any) -> list[Any | None]:
     return vectors
 
 
-def _embed_documents(texts: Sequence[str]) -> list[Any | None]:
+def _embed_documents(texts: Sequence[str], *, engine: Any | None = None) -> list[Any | None]:
     """Reuse unchanged evidence only within the encoder that measured it."""
     wanted = [str(text or "") for text in texts]
     if not wanted:
         return []
-    engine = _embedder()
     if engine is None:
-        return [None] * len(wanted)
-    _bind_cache_to_engine(engine)
+        engine = _embedder()
+        if engine is None:
+            return [None] * len(wanted)
+        _bind_cache_to_engine(engine)
     keys = [hashlib.sha256(text.encode('utf-8', 'surrogatepass')).hexdigest() for text in wanted]
     missing: dict[str, str] = {}
     with _LOCK:
@@ -803,26 +804,28 @@ def assess_evidence_alignments(request: Any, passages: Sequence[Any]) -> list[Ev
     query_vector = None
     same_engine = False
     wanted = [index for index, text in enumerate(texts) if text]
-    if query and wanted and semantic_routing_ready():
+    engine = _embedder(initialize=False) if query and wanted and semantic_routing_ready() else None
+    if engine is not None:
         # A search result set has one query and several documents. The old
         # loop paid one identical query forward per result. Keep the query in
         # its asymmetric retrieval geometry, but cache it independently from
         # the symmetric intent vectors.
         with _LOCK:
-            query_vector = _ALIGNMENT_QUERY_CACHE.get(query)
-            engine_before = _CACHE_ENGINE_TOKEN
+            engine_before = _engine_token(engine)
+            if engine_before == _CACHE_ENGINE_TOKEN:
+                query_vector = _ALIGNMENT_QUERY_CACHE.get(query)
         if query_vector is None:
-            query_vector = _embed(query, as_query=True)
+            query_vector = _embed(query, as_query=True, engine=engine)
             if query_vector is not None:
                 with _LOCK:
-                    if engine_before == _CACHE_ENGINE_TOKEN:
+                    if engine_before == _CACHE_ENGINE_TOKEN == _engine_token(engine):
                         if len(_ALIGNMENT_QUERY_CACHE) >= _REQUEST_CACHE_MAX:
                             _ALIGNMENT_QUERY_CACHE.clear()
                         _ALIGNMENT_QUERY_CACHE[query] = query_vector
-        for index, vector in zip(wanted, _embed_documents([texts[index] for index in wanted]), strict=True):
+        for index, vector in zip(wanted, _embed_documents([texts[index] for index in wanted], engine=engine), strict=True):
             vectors[index] = vector
         with _LOCK:
-            same_engine = engine_before == _CACHE_ENGINE_TOKEN
+            same_engine = engine_before == _CACHE_ENGINE_TOKEN == _engine_token(engine)
     boundary = _EVIDENCE_ALIGNMENT_BOUNDARY
     verdicts = []
     for text, overlap, vector in zip(texts, overlaps, vectors, strict=True):
@@ -851,12 +854,20 @@ def assess_evidence_alignments(request: Any, passages: Sequence[Any]) -> list[Ev
 
 
 def _anchor_vectors(key: str, sentences: Sequence[str]) -> list[Any]:
+    engine = _embedder()
+    if engine is None:
+        return []
+    generation = _engine_token(engine)
     with _LOCK:
+        if generation != _CACHE_ENGINE_TOKEN:
+            return []
         cached = _ANCHOR_CACHE.get(key)
     if cached is not None:
         return cached
-    vectors = [vector for vector in _embed_documents(sentences) if vector is not None]
+    vectors = _embed_documents(sentences, engine=engine)
     with _LOCK:
+        if generation != _CACHE_ENGINE_TOKEN or any(vector is None for vector in vectors):
+            return []
         _ANCHOR_CACHE[key] = vectors
     return vectors
 
@@ -869,6 +880,10 @@ def _prewarm_anchor_vectors() -> int:
 
 
 def _prewarm_anchor_vectors_locked() -> int:
+    engine = _embedder()
+    if engine is None:
+        raise RuntimeError("semantic evidence encoder unavailable")
+    generation = _engine_token(engine)
     cohorts: dict[str, tuple[str, ...]] = {}
     for kind, anchors in _ANCHORS.items():
         cohorts[kind] = tuple(anchors)
@@ -876,6 +891,8 @@ def _prewarm_anchor_vectors_locked() -> int:
             _BASELINE_ANCHORS + _CONTRAST_ANCHORS.get(kind, ())
         )
     with _LOCK:
+        if generation != _CACHE_ENGINE_TOKEN:
+            raise RuntimeError("semantic evidence encoder changed before prewarm")
         missing = {
             key: sentences
             for key, sentences in cohorts.items()
@@ -887,11 +904,13 @@ def _prewarm_anchor_vectors_locked() -> int:
     unique_sentences = tuple(
         dict.fromkeys(sentence for sentences in missing.values() for sentence in sentences)
     )
-    vectors = _embed_documents(unique_sentences)
+    vectors = _embed_documents(unique_sentences, engine=engine)
     if len(vectors) != len(unique_sentences) or any(vector is None for vector in vectors):
         raise RuntimeError("semantic evidence routing batch is incomplete")
     by_sentence = dict(zip(unique_sentences, vectors, strict=True))
     with _LOCK:
+        if generation != _CACHE_ENGINE_TOKEN or generation != _engine_token(engine):
+            raise RuntimeError("semantic evidence encoder changed during prewarm")
         for key, sentences in missing.items():
             _ANCHOR_CACHE.setdefault(key, [by_sentence[sentence] for sentence in sentences])
     return len(unique_sentences)
@@ -909,14 +928,22 @@ def _request_vector(request: str) -> Any | None:
     tools into a request to inspect the screen.
     """
 
+    engine = _embedder()
+    if engine is None:
+        return None
+    generation = _engine_token(engine)
     with _LOCK:
+        if generation != _CACHE_ENGINE_TOKEN:
+            return None
         cached = _REQUEST_CACHE.get(request)
     if cached is not None:
         return cached
-    vector = _embed(request)
+    vector = _embed(request, engine=engine)
     if vector is None:
         return None
     with _LOCK:
+        if generation != _CACHE_ENGINE_TOKEN or generation != _engine_token(engine):
+            return None
         if len(_REQUEST_CACHE) >= _REQUEST_CACHE_MAX:
             _REQUEST_CACHE.clear()
         _REQUEST_CACHE[request] = vector

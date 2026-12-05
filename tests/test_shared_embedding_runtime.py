@@ -148,9 +148,10 @@ def test_evidence_prewarm_batches_the_fixed_document_cohort_once(monkeypatch) ->
             return [1.0, 1.0]
 
     engine = _BatchEngine()
-    monkeypatch.setattr(evidence_relevance, "_embedder", lambda: engine)
+    monkeypatch.setattr(evidence_relevance, "_embedder", lambda **_: engine)
     monkeypatch.setattr(evidence_relevance, "_ANCHOR_CACHE", {})
     monkeypatch.setattr(evidence_relevance, "_REQUEST_CACHE", {})
+    monkeypatch.setattr(evidence_relevance, "_CACHE_ENGINE_TOKEN", evidence_relevance._engine_token(engine))
 
     receipt = evidence_relevance.prewarm_evidence_relevance()
 
