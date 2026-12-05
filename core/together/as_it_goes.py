@@ -310,6 +310,7 @@ class AsItGoes:
     say: Callable[[str], Awaitable[bool]] = _to_the_person
     who: Callable[[], str] = _who
     lands: Callable[[Any], Any] | None = None
+    clock: Callable[[], float] = time.time
     #: What each turn came to: whether she spoke, and why.
     weighed: list[Say] = field(default_factory=list)
     #: What she said, in order.
@@ -320,6 +321,7 @@ class AsItGoes:
     _who_with: str = ""
     _began_it: bool = False
     _composing: bool = False
+    _last_at: float | None = None
     _tasks: set[asyncio.Task[Any]] = field(default_factory=set)
     _lock: Any = field(default_factory=lambda: checked_async_lock("core.together.as_it_goes.AsItGoes"))
 
@@ -365,9 +367,11 @@ class AsItGoes:
         if not who:
             return None
         together = self.together or get_together()
-        held = together.current(who)
-        if held is None:
-            held, self._began_it = together.begin(who, self.doing, proposed_by=THEM, at=now), True
+        # Its own with, and not whichever was open. LIVE 4 December 2026, 22:31: the game's turns went into "keeping
+        # company at the desk", begun before it, and were weighed against the screen as it had been before the game.
+        before = together.current(who)
+        held = together.begin(who, self.doing, proposed_by=THEM, at=now)
+        self._began_it = held is not before
         held.invited = max(held.invited, self.invited)
         self._held, self._who_with = held, who
         return held
@@ -394,12 +398,20 @@ class AsItGoes:
             before = list(self.weights)
             self.weights.append(weight)
             stands_out = sum(1 for earlier in before if earlier < weight) / len(before) if before else 0.5
-            now = time.time()
+            now = self.clock()
             held = await self._with(now)
             if held is None:
                 return None
-            held.shown(key, now, change=abs(turn.moved) if turn.moved is not None else None)
-            say = worth_saying_now(held, now, interest=weight * stands_out, thing=key)
+            # How fast it is going now: turns a second since the last. What a turn did to her chances was given here
+            # first, which is her own reading and not what is in view, and it made a turn cost the more to speak of
+            # the more it mattered to her. A turn is what the shared thing does, and a quick run of them holds the
+            # eye as a long pause does not.
+            since = now - self._last_at if self._last_at is not None else None
+            self._last_at = now
+            held.shown(key, now, change=None if since is None else 1.0 / max(since, 1e-3))
+            # Once the next turn comes this one is not there to point at, as a moment of a film is not
+            # (core/skills/watching_together.py): all of what saying it is worth is lost by waiting.
+            say = worth_saying_now(held, now, interest=weight * stands_out, thing=key, lost_by_waiting=1.0)
             self.weighed.append(say)
             busy = self._composing
             logger.info("%s: %s (%s).", key, "she says something" if say.speak and not busy else "she stays quiet",
@@ -411,7 +423,7 @@ class AsItGoes:
             text = await self.compose(HEADING, the_reading(turn, felt))
             if text and await self.say(text):
                 self.said.append(text)
-                at = time.time()
+                at = self.clock()
                 held.said(HER, at, about=[key], until=at, unprompted=True)
         except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError, TimeoutError) as exc:
             record_degradation("together", exc, severity="info", action="what she had to say of a turn was not said")

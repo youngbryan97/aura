@@ -358,6 +358,7 @@ class Together:
     def begin(self, who: str, what: str, *, proposed_by: str = THEM, at: float | None = None) -> With:
         """She and `who` are doing `what` together from now. One with per party."""
         at = time.time() if at is None else at
+        left = None
         with self._lock:
             held = self._withs.get(who)
             if held is not None and held.open:
@@ -365,8 +366,12 @@ class Together:
                     return held
                 held.leave(HER, at)
                 self._past.append(held)
+                left = held
             new = self._withs[who] = With(who=who, what=what, proposed_by=proposed_by, began=at)
-            return new
+        if left is not None:
+            # A with she left for another goes on her record as one ended does; it went nowhere before.
+            _on_her_record(left)
+        return new
 
     def current(self, who: str | None = None) -> With | None:
         """The open with she is in with `who`, or the one she is in if there is one."""

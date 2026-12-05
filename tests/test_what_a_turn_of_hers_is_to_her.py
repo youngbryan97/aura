@@ -127,6 +127,58 @@ def test_asked_to_think_out_loud_she_speaks_of_the_turn_that_stands_out_and_not_
     assert together.current("person:someone") is None
 
 
+class _Clock:
+    def __init__(self) -> None:
+        self.at = 1000.0
+
+    def __call__(self) -> float:
+        return self.at
+
+
+def test_unasked_she_speaks_of_a_turn_that_stands_out_after_a_pause_and_not_in_a_quick_run(interior) -> None:
+    """LIVE 4 December 2026, 22:32: unasked, a turn worth 0.642 to her went unsaid, "0.160 against 0.562", and no turn
+    of the game could have been said: nothing waiting lost was counted, and the cost of speaking rose every turn."""
+    def game(last_gap_s: float) -> list[bool]:
+        spoken, together, clock = _Spoken(), Together(), _Clock()
+        going = _going(interior, spoken, together, clock=clock)
+
+        async def play() -> None:
+            for _ in range(5):
+                clock.at += 2.0
+                await going.take(_turn(theirs="as foreseen", foreseen=True, chance_before=0.3, chance_now=0.3))
+            clock.at += last_gap_s
+            await going.take(_turn(theirs="a move she never saw coming", foreseen=False, chance_before=0.3,
+                                   chance_now=0.1))
+            await going.finished()
+
+        asyncio.run(play())
+        return [say.speak for say in going.weighed]
+
+    after_a_pause, in_a_quick_run = game(60.0), game(2.0)
+    assert after_a_pause[1:5] == [False] * 4 and after_a_pause[5] is True
+    assert in_a_quick_run[1:] == [False] * 5
+
+
+def test_what_she_does_is_a_with_of_its_own_and_the_one_she_left_for_it_goes_on_her_record(interior,
+                                                                                           monkeypatch) -> None:
+    import core.together.a_with as a_with
+
+    recorded: list[str] = []
+    monkeypatch.setattr(a_with, "_on_her_record", lambda held: recorded.append(held.what))
+    spoken, together = _Spoken(), Together()
+    together.begin("person:someone", "keeping company at the desk")
+    going = _going(interior, spoken, together)
+
+    async def game() -> None:
+        await going.take(_turn(theirs="m", foreseen=False, chance_before=0.3, chance_now=0.1))
+        assert together.current("person:someone").what == GAME
+        await going.finished()
+
+    asyncio.run(game())
+    assert recorded == ["keeping company at the desk", GAME]
+    assert together.current("person:someone") is None
+
+
 def test_she_does_not_begin_another_turn_of_hers_while_she_is_putting_one_into_words(interior) -> None:
     spoken, together = _Spoken(), Together()
     going = _going(interior, spoken, together, invited=3)
