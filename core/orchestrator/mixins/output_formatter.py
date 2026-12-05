@@ -73,10 +73,6 @@ class OutputFormatterMixin:
                 filtered = pe.filter_response(text)
                 if isinstance(filtered, str):
                     text = filtered
-                if hasattr(pe, "apply_lexical_style"):
-                    styled = pe.apply_lexical_style(text)
-                    if isinstance(styled, str):
-                        text = styled
             except _OUTPUT_FORMATTER_ERRORS as exc:
                 _record_output_degradation(
                     exc,

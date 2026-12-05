@@ -728,8 +728,6 @@ def _apply_aura_voice_shaping(text: str, user_message: str = "") -> str:
             _persona_before = shaped
             if hasattr(personality, "filter_response"):
                 shaped = personality.filter_response(shaped)
-            if hasattr(personality, "apply_lexical_style"):
-                shaped = personality.apply_lexical_style(shaped)
             _note_organ_effect("personality_engine", changed=shaped != _persona_before)
         else:
             # Silently shipping the base model's register as Aura's voice is

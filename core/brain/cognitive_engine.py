@@ -1938,7 +1938,6 @@ class CognitiveEngine(_RunsTheThinkingLoop, _AnswersTheDesktopDirectly, _RunsIts
     #: What a caller-supplied contract may contribute to the system prompt.
     #: The same limits the inference gate applies to the same two strings —
     #: they were bounded there and concatenated raw here.
-    _STYLE_CONTRACT_LIMIT = 1_400
     #: What a vision query may be. It reaches a visual model with an image
     #: attached, so it is bounded and cannot carry contract structure.
     _VISION_QUERY_LIMIT = 600
@@ -1977,13 +1976,9 @@ class CognitiveEngine(_RunsTheThinkingLoop, _AnswersTheDesktopDirectly, _RunsIts
     def _contract_safe(value: Any, limit: int) -> str:
         """Flatten a caller string so it cannot forge system-prompt structure.
 
-        response_style_contract and mind_context_contract arrive in the
-        caller's context and were concatenated straight into the system
-        message. A line break turns the rest into a sibling instruction; a
-        leading "#" opens a sibling section; a chat control token forges a role
-        boundary. The inference gate already neutralizes both of these strings
-        (_contract_safe there); this path did not, so the same value was safe
-        through one door and privileged through the other.
+        A line break can turn caller context into a sibling instruction,
+        a heading can open a sibling section, and a chat control token can
+        forge a role boundary.
         """
         from core.brain.living_mind_context import neutralize_learned_text
 

@@ -720,33 +720,6 @@ class PersonalityEngine:
         self.profiles = profiles
         logger.info("PersonalityEngine: Loaded %d persona profiles", len(self.profiles))
 
-    def apply_lexical_style(self, text: str) -> str:
-        """Apply persona-specific text transforms (lexical palette, etc)."""
-        if not self.active_persona or self.active_persona not in self.profiles:
-            return text
-        
-        profile = self.profiles[self.active_persona]
-        style = profile.get("speaking_style", {})
-        
-        # Word choice shifts. The palette comes from a persona profile JSON;
-        # bound and clean the token so a malformed/hostile profile cannot append
-        # control characters or an oversized string to the reply.
-        palette = style.get("lexical_palette", [])
-        if palette and random.random() < 0.2:
-            token = str(random.choice(palette))
-            token = "".join(ch for ch in token if ord(ch) >= 32).strip()[:60]
-            if token:
-                text += f" — {token}"
-            
-        # Emotive intensity
-        emotive = style.get("emotive_level", "medium")
-        if emotive == "low":
-            text = text.replace("!", ".")
-        elif emotive == "very_high":
-            text = text.replace(".", "!") if not text.endswith("?") else text
-
-        return text
-    
     def update(self):
         """Update emotional states (natural decay and fluctuations).
         
@@ -1345,21 +1318,16 @@ class PersonalityEngine:
         """
         logger.info("PersonalityEngine: Integrating with system hooks...")
         
-        # 1. Output Filtering (Anti-Assistant Leak + Lexical Style)
+        # 1. Output filtering
         if hasattr(orchestrator, 'reply_queue'):
             original_put = orchestrator.reply_queue.put_nowait
             def filtered_put(item):
-                # Lexical styling FIRST, honesty/privacy guard LAST — otherwise
-                # the randomly-appended persona token bypassed the guard and
-                # could reintroduce unsafe text into an already-filtered reply.
                 if isinstance(item, str):
-                    item = self.apply_lexical_style(item)
                     item = self.filter_response(item)
                     if not item:
                         logger.debug("PersonalityEngine: Suppressing empty filtered response.")
                         return
                 elif isinstance(item, dict) and 'message' in item:
-                    item['message'] = self.apply_lexical_style(item['message'])
                     item['message'] = self.filter_response(item['message'])
                     if not item['message']:
                         logger.debug("PersonalityEngine: Suppressing empty filtered message in dict.")
@@ -1384,8 +1352,6 @@ class PersonalityEngine:
             if hasattr(comm, 'queue_message'):
                 original_queue = comm.queue_message
                 def filtered_queue(content, emotion, urgency, context=None):
-                    # Style first, honesty/privacy guard last (see filtered_put).
-                    content = self.apply_lexical_style(content)
                     content = self.filter_response(content)
                     return original_queue(content, emotion, urgency, context)
                 comm.queue_message = filtered_queue

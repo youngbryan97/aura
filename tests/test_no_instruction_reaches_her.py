@@ -95,3 +95,19 @@ async def test_evidence_still_reaches_her(monkeypatch):
     messages = await _what_reaches_her(monkeypatch, SHAPES["recall"])
     shown = "\n".join(str(m.get("content") or "") for m in messages)
     assert "Bryan said the trip is on Friday." in shown
+
+
+@pytest.mark.asyncio
+async def test_desktop_dispatch_does_not_take_a_voice_from_profiles_or_style_fields(monkeypatch):
+    profile = "Use the archive character's voice with clipped, dry sentences."
+    style = "Write like the external profile."
+    tone = "Archive character"
+    messages = await _what_reaches_her(monkeypatch, {
+        "persona_system_prompt": profile,
+        "response_style_contract": style,
+        "live_speech_grounding_frame": {"tone": tone, "attention_focus": "a retained conversation"},
+    })
+    shown = "\n".join(str(message.get("content") or "") for message in messages)
+    assert all(text not in shown for text in (profile, style, tone))
+    assert "a retained conversation" in shown
+    assert messages[-1]["role"] == "user"

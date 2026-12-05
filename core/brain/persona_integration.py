@@ -6,10 +6,9 @@ the user objective with textual markers, re-wrapped the target method on every
 call to ``initialize_persona_integration``, hid an async method behind a ``def``
 wrapper, and reported success when it had wrapped nothing at all.
 
-The persona now travels as a structured context field consumed at system role
-by ``CognitiveEngine`` (see the ``persona_system_prompt`` seam there), so it
-cannot be overridden by later objective text or contaminate task semantics,
-caching, memory or audit attribution.
+This compatibility adapter passes a persona as structured context to wrapped
+engines that accept it. Aura's CognitiveEngine does not render that field into
+live conversation.
 
 CP126 ab3abbae / 51b7a4a1 / 481779b5 / 96ab9a40 / 71a42eba / 4de64c89.
 """
@@ -26,7 +25,7 @@ from core.runtime.service_registry import get_runtime_service
 
 logger = logging.getLogger("Core.PersonaIntegration")
 
-#: Structured context key the engine reads at system role.
+#: Compatibility key for wrapped engines.
 PERSONA_CONTEXT_KEY = "persona_system_prompt"
 
 #: Attributes stamped on an installed wrapper. CP126 51b7a4a1: without an

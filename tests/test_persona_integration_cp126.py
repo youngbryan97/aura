@@ -100,14 +100,6 @@ def test_caller_supplied_persona_prompt_is_not_overwritten(adapter):
     assert engine.calls[0]["context"][PERSONA_CONTEXT_KEY] == "explicit"
 
 
-def test_engine_applies_the_context_key_at_system_role():
-    """The seam the wrapper targets must exist in the engine."""
-    from tests.source_contract import family_text_at
-
-    # With the modules lifted out of it: the seam is in cognitive_engine_quick_reply.
-    source = family_text_at("core/brain/cognitive_engine.py")
-    assert 'context.get("persona_system_prompt")' in source
-    assert "[PERSONA CONTRACT]" in source
 
 
 # --- 51b7a4a1: installation must be idempotent -----------------------------

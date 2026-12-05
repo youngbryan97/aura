@@ -11,6 +11,7 @@ noticed first.
 from __future__ import annotations
 
 import logging
+import math
 
 logger = logging.getLogger("Aura.InferenceGate")
 
@@ -698,7 +699,7 @@ class _BuildsAndFitsThePrompt:
         constraint this code wrote. Truncating at 900 characters bounds the
         length of that forgery and nothing else.
 
-        Every interpolated value now goes through ``_contract_safe``, which
+        Text values now go through ``_contract_safe``, which
         flattens the structure a value would need to impersonate
         one. This is not a claim to have solved prompt injection: a value
         can still say persuasive things. It can no longer say them *as a
@@ -729,31 +730,20 @@ class _BuildsAndFitsThePrompt:
                 if prompt_block:
                     sections.append(f"Derived runtime signals: {prompt_block}")
 
-        style_contract = InferenceGate._contract_safe(
-            context.get("response_style_contract"), 1400
-        )
-        if style_contract:
-            sections.append(f"Response-style contract: {style_contract}")
-
         speech_frame = context.get("live_speech_grounding_frame")
         if isinstance(speech_frame, dict):
             frame_parts = []
-            for key, value in speech_frame.items():
-                if value in (None, "", [], {}):
+            for key in ("valence", "arousal", "curiosity", "free_energy"):
+                value = speech_frame.get(key)
+                try:
+                    numeric = type(value) in (int, float) and math.isfinite(value)
+                except OverflowError:
+                    numeric = False
+                if not numeric:
                     continue
-                safe_key = InferenceGate._contract_safe(key, 60)
-                safe_value = InferenceGate._contract_safe(value, 180)
-                if not safe_key or not safe_value:
-                    continue
-                frame_parts.append(f"{safe_key}={safe_value}")
-                if len(frame_parts) >= 8:
-                    break
+                frame_parts.append(f"{key}={value}")
             if frame_parts:
                 sections.append("Speech grounding frame: " + " | ".join(frame_parts))
-        elif speech_frame:
-            flattened = InferenceGate._contract_safe(speech_frame, 900)
-            if flattened:
-                sections.append(f"Speech grounding frame: {flattened}")
 
         if not sections:
             return ""

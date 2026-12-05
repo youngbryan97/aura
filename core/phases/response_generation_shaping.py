@@ -43,15 +43,11 @@ class _ShapesTheReply:
                     filtered = personality.filter_response(shaped)
                     if isinstance(filtered, str) and filtered.strip():
                         shaped = filtered.strip()
-                if hasattr(personality, "apply_lexical_style"):
-                    styled = personality.apply_lexical_style(shaped)
-                    if isinstance(styled, str) and styled.strip():
-                        shaped = styled.strip()
         except _RESPONSE_RECOVERABLE_ERRORS as exc:
             _record_response_degradation(
                 exc,
                 "UnitaryResponse: response shaping skipped: %s",
-                action="continued user-facing response shaping without personality lexical filter",
+                action="continued user-facing response shaping without the personality integrity check",
             )
             logger.debug("UnitaryResponse: response shaping skipped: %s", exc)
         try:

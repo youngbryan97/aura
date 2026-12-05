@@ -1320,7 +1320,7 @@ async def test_cognitive_engine_desktop_quick_uses_compact_grounding_when_requir
     assert captured["allow_cloud_fallback"] is False
     grounding_prompt = captured["messages"][-2]["content"]
     assert "LIVE SPEECH GROUNDING" in grounding_prompt
-    assert "not prose to repeat" in grounding_prompt
+    assert "Bryan's live desktop check" in grounding_prompt
     assert captured["messages"][-1]["content"] == "Hey Aura, are you there?"
 
 

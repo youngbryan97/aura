@@ -242,17 +242,9 @@ def test_the_desktop_conversation_lane_is_grounded_too() -> None:
     assert "from core.brain.self_state_report import runtime_self_report" in src
 
 
-def test_grounding_is_added_before_the_style_contract() -> None:
-    """Order matters only in that both must survive to the same prompt."""
-    # The style contract is appended as a PERSONA CONTRACT block now; the
-    # assertion pinned an exact f-string that no longer exists, so it failed on
-    # a rename rather than on a regression. What matters is unchanged: the
-    # grounding is assembled before the contract is appended. Both now live in
-    # the quick reply's module: the grounding through the authority head, which
-    # records the capability inventory miss and adds the present moment.
+def test_grounding_is_added_without_a_persona_contract() -> None:
     quick = Path("core/brain/cognitive_engine_quick_reply.py").read_text(encoding="utf-8")
-    head = quick.index("self._direct_desktop_quick_reply_authority_head_always(")
-    assert head < quick.index('system_prompt = f"{system_prompt}\\n[PERSONA CONTRACT]')
+    assert "[PERSONA CONTRACT]" not in quick
     fitting = Path("core/brain/cognitive_engine_prompt_fitting.py").read_text(encoding="utf-8")
     miss = fitting[fitting.index("def _record_the_capability_inventory_miss("):]
     assert "present_moment_block()" in miss[:2000]

@@ -1245,7 +1245,6 @@ async def _apply_strict_proof_answer_contract(
             _trust_level = await asyncio.get_running_loop().run_in_executor(
                 None, _te.process_message, prompt, _ur
             )
-            _trust_guidance = _te.get_guidance_for_response()
 
             # [STABILITY v58] Force Primary 32B lane for all human-interaction tiers.
             # No brainstem fallbacks for Sovereign, Trusted, or Guest users.
@@ -1341,10 +1340,6 @@ async def _apply_strict_proof_answer_contract(
             if _trust_level in (TrustLevel.SUSPICIOUS, TrustLevel.HOSTILE):
                 context["allow_tools"] = False
                 context["max_tokens"] = min(context.get("max_tokens", 768), 768)
-            # Inject trust guidance into context brief
-            existing_brief = str(context.get("brief", ""))
-            if _trust_guidance:
-                context["brief"] = (_trust_guidance + "\n\n" + existing_brief).strip()
         except _INFERENCE_RECOVERABLE_ERRORS as _te_exc:
             context["allow_tools"] = False
             context["trust_gate_error"] = str(_te_exc)[:240]
@@ -1352,7 +1347,7 @@ async def _apply_strict_proof_answer_contract(
                 "inference_gate",
                 _te_exc,
                 severity="critical",
-                action="disabled tool use and continued without trust guidance",
+                action="disabled tool use because trust could not be resolved",
             )
             logger.warning("Trust gate error (passphrase check may have failed): %s", _te_exc)
     return protected_foreground_lane, requested_tier
@@ -8554,7 +8549,6 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
         # prompt to check for the owner passphrase.  This blocks the event
         # loop for 3-5+ seconds on large prompts.  Fix: offload to thread
         # pool, and skip entirely for background/autonomous requests.
-        _trust_guidance = ""
         strict_proof_answer_request = (
             not benchmark_request and is_strict_proof_answer_prompt(prompt, origin=origin)
         )

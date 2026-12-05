@@ -1889,7 +1889,7 @@ def test_required_desktop_total_budget_preserves_middle_live_mind_context(monkey
     assert compact[-1]["content"] == current_user
 
 
-def test_live_desktop_contract_metadata_is_prompt_visible():
+def test_live_desktop_prompt_keeps_measurements_without_style_instructions():
     block = InferenceGate._prompt_contract_block(
         {
             "mind_context_contract": "Use live_mind_context as causal grounding.",
@@ -1902,18 +1902,20 @@ def test_live_desktop_contract_metadata_is_prompt_visible():
             "live_speech_grounding_frame": {
                 "tone": "grounded",
                 "continuity": "stay on the current user turn",
+                "valence": -0.12,
             },
         }
     )
 
     assert "## LIVE DESKTOP RESPONSE CONTRACT" in block
     assert "Use live_mind_context as causal grounding" in block
-    assert "Do not invent a pitch" in block
-    assert "Do not answer as a generic assistant" in block
+    assert "Do not invent a pitch" not in block
+    assert "Do not answer as a generic assistant" not in block
     assert "DERIVED RUNTIME SIGNALS" in block
     assert "recommended_action=block" in block
-    assert "tone=grounded" in block
-    assert "continuity=stay on the current user turn" in block
+    assert "valence=-0.12" in block
+    assert "tone=grounded" not in block
+    assert "continuity=stay on the current user turn" not in block
 
 
 def test_multi_part_foreground_prompt_retains_deep_compute_profile():

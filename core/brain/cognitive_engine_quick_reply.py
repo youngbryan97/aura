@@ -277,7 +277,6 @@ class _AnswersTheDesktopDirectly:
         memory_state_contract: bool,
         obligation_contract: bool,
         self_condition_contract: bool,
-        style_contract: Any,
         visible_user_message: str,
     ) -> tuple[Any, list[str]]:
         # ONE authority head, always the same bytes.
@@ -358,7 +357,6 @@ class _AnswersTheDesktopDirectly:
                     "dominant_emotions",
                     "interests",
                     "mood",
-                    "tone",
                     "requires_explicit_live_grounding",
                 )
                 if live_speech_frame.get(key) not in (None, "", [], {})
@@ -367,7 +365,6 @@ class _AnswersTheDesktopDirectly:
                 ambient_grounding_blocks.append(
                     "[LIVE SPEECH GROUNDING]\n"
                     f"{compact_frame}\n"
-                    "This frame is grounding, not prose to repeat. Convert it into ordinary speech only when it helps answer the user.\n"
                     "[END LIVE SPEECH GROUNDING]"
                 )
         return ambient_grounding_blocks, task_grounding_blocks
@@ -1100,9 +1097,6 @@ class _AnswersTheDesktopDirectly:
             request_timeout = min(request_timeout, 90.0)
         if capability_inventory_contract:
             request_timeout = min(request_timeout, 28.0)
-        style_contract = self._contract_safe(
-            context.get("response_style_contract"), self._STYLE_CONTRACT_LIMIT
-        )
         visible_user_message = str(context.get("visible_user_message") or objective or "").strip()
         stated = None
         if not (continuation_contract or obligation_contract):
@@ -1209,15 +1203,7 @@ class _AnswersTheDesktopDirectly:
             context.get("live_runtime_payload_required", False)
             or (live_mind_required and isinstance(live_mind_context, dict))
         )
-        system_prompt, turn_dynamic_contracts = self._direct_desktop_quick_reply_authority_head_always(capability_inventory_contract, completion_retry_contract, continuation_contract, memory_state_contract, obligation_contract, self_condition_contract, style_contract, visible_user_message)
-        persona_contract = str(context.get("persona_system_prompt") or "").strip()
-        if persona_contract:
-            # CP126 ab3abbae: persona conditioning arrives as a structured
-            # context field and is applied here, at SYSTEM role. It used to be
-            # string-prepended into the user objective, where later objective
-            # text could override it and it polluted task semantics, caching,
-            # memory and audit attribution.
-            system_prompt = f"{system_prompt}\n[PERSONA CONTRACT]\n{persona_contract[:2000]}"
+        system_prompt, turn_dynamic_contracts = self._direct_desktop_quick_reply_authority_head_always(capability_inventory_contract, completion_retry_contract, continuation_contract, memory_state_contract, obligation_contract, self_condition_contract, visible_user_message)
         mind_context_contract = self._contract_safe(
             context.get("mind_context_contract"), self._MIND_CONTRACT_LIMIT
         )
