@@ -13,7 +13,8 @@ from pydantic import BaseModel, Field
 import core.cognition.what_each_input_is as inputs
 from core.cognition.what_each_input_is import Held, found, held_in, what_each_input_is
 from core.runtime.argument_types import (
-    ArgumentType, FilesystemPath, OperationField, OperationInput, PythonDistribution, operation_argument_contracts,
+    ArgumentRole, ArgumentType, FilesystemPath, OperationField, OperationInput, PythonDistribution,
+    operation_argument_contracts,
 )
 from core.runtime.evidence_ancestry import MODEL_ROOT
 from tests.fixtures.inputs_to_work_out import BLIND, FORMS, HELD_OUT, SETTLED_ON, Case
@@ -57,6 +58,41 @@ def test_numeric_schema_units_constrain_roles_before_similarity():
     assert bound.given == {"aperture": 20.0, "duration": 5.0}
     assert available.count(("aperture",)) == 1
     assert available.count(("duration",)) == 1
+
+
+def test_explicit_grammar_address_binds_without_semantic_similarity():
+    from core.engineering.units import QuantityInput
+
+    class Measurement(BaseModel):
+        wait: Annotated[float | None, QuantityInput("s"), ArgumentRole("timeout")] = None
+        unrelated: str | None = None
+
+    said = "Measure the signal with a 250 ms timeout"
+    result = what_each_input_is(Measurement, held_in(said), said=said, near=lambda *_args: {})
+
+    assert result.given == {"wait": 0.25}
+    assert said[slice(*result.came_from["wait"].at)] == "250 ms"
+
+
+def test_conflicting_addressed_values_block_an_optional_default():
+    class Recipe(BaseModel):
+        servings: Annotated[int, ArgumentRole("serving")] = 4
+
+    said = "Prepare 2 servings. Prepare 3 servings."
+    result = what_each_input_is(Recipe, held_in(said), said=said, near=lambda *_args: {})
+
+    assert "servings" not in result.given
+    assert result.open["servings"] == "different values explicitly address this input"
+
+
+def test_address_evidence_cannot_be_reused_in_another_request():
+    class Recipe(BaseModel):
+        servings: Annotated[int, ArgumentRole("serving")] = 4
+
+    old = held_in("Prepare 2 servings")
+    result = what_each_input_is(Recipe, old, said="Prepare dinner", near=lambda *_args: {})
+
+    assert result.given == {} and result.ready
 
 
 def test_unit_conversion_does_not_round_an_integer_through_a_float():

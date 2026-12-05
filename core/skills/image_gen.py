@@ -18,12 +18,13 @@ import time
 import uuid
 from io import BytesIO
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import BaseModel, Field, model_validator
 
 from core.brain.llm.models_let_go_when_idle import holds_a_model, not_idle_yet
 from core.config import config
+from core.runtime.argument_types import ArgumentType
 from core.runtime.errors import FallbackClassification, record_degradation
 from core.runtime.file_write_gateway import get_file_write_gateway
 from core.runtime.wall_clock import monotonic_time
@@ -108,7 +109,7 @@ class ImageGenInput(BaseModel):
             "mental canvas), since the boosters override its intent."
         ),
     )
-    source_image_path: str | None = Field(
+    source_image_path: Annotated[str | None, ArgumentType.FILESYSTEM_PATH] = Field(
         None,
         description="Path to source image for img2img / editing tasks.",
     )

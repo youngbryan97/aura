@@ -31,6 +31,19 @@ PythonDistribution = Annotated[str, ArgumentType.PYTHON_DISTRIBUTION]
 
 
 @dataclass(frozen=True, slots=True)
+class ArgumentRole:
+    """The grammatical name of an argument when the request names its role."""
+
+    label: str
+
+    def __post_init__(self) -> None:
+        label = " ".join(self.label.casefold().split())
+        if not label:
+            raise ValueError("an argument role needs a label")
+        object.__setattr__(self, "label", label)
+
+
+@dataclass(frozen=True, slots=True)
 class OperationField:
     """When a schema field participates in a declared operation."""
 

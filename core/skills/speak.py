@@ -7,7 +7,7 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, Field
 
-from core.runtime.argument_types import ArgumentType
+from core.runtime.argument_types import ArgumentRole, ArgumentType
 from core.runtime.errors import FallbackClassification, record_degradation
 from core.runtime.subprocess_gateway import get_subprocess_gateway
 from core.skills.base_skill import BaseSkill
@@ -47,7 +47,9 @@ def _env_int(name: str, default: int, *, minimum: int, maximum: int) -> int:
 
 class SpeakInput(BaseModel):
     text: str = Field(..., description="The text to convert to speech.")
-    voice: Annotated[str | None, ArgumentType.ENTITY_NAME] = Field(None, description="Optional voice name (e.g., 'Samantha').")
+    voice: Annotated[str | None, ArgumentType.ENTITY_NAME, ArgumentRole("voice")] = Field(
+        None, description="Optional voice name (e.g., 'Samantha').",
+    )
     rate: int | None = Field(185, ge=80, le=320, description="Speech rate/speed.")
 
 
