@@ -50,6 +50,16 @@ def test_an_unrepresentable_exclusion_leaves_the_remaining_space_unchanged():
     assert not worlds.refutations and len(worlds.deferred) == 1
 
 
+@pytest.mark.parametrize("axis, exclude", [(range(2), {0, 1}), (range(2, 3), range(2, 5))])
+def test_equal_integer_sets_cancel_the_same_product_at_the_term_limit(axis, exclude):
+    worlds = IntegerPossibilities({"position": axis, "other": range(10**30)}, max_terms=1)
+    population = worlds.count()
+
+    assert worlds.exclude_products((({"position": exclude}, "proved impossible"),)) == population
+    assert worlds.count() == worlds.term_count == 0
+    assert len(worlds.refutations) == 1 and not worlds.deferred
+
+
 def test_uncomputed_floor_classes_stay_possible():
     worlds = IntegerPossibilities({"level": range(10**24)})
     test = OpenFloorProgram.from_expression(BELOW(V("level"), N(10)), ("level",))

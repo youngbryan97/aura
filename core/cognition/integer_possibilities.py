@@ -53,9 +53,13 @@ def _intersect(left: Domain, right: Mapping[str, IntegerChoices]) -> Domain | No
     result = []
     for name, values in left:
         if name in right:
-            values = _intersect_axis(values, right[name])
-            if not values:
+            overlap = _intersect_axis(values, right[name])
+            if not overlap:
                 return None
+            # A full intersection must keep the existing term's identity.
+            # A range and an explicit set can describe the same integers.
+            if choices_size(overlap) < choices_size(values):
+                values = overlap
         result.append((name, values))
     return tuple(result)
 
