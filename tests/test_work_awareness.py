@@ -223,13 +223,13 @@ async def test_the_background_catalogue_reaches_only_turns_about_it(catalogue, m
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("retained_id", [False, True])
-async def test_a_project_followup_keeps_the_same_subject_and_excludes_the_job_queue(catalogue, monkeypatch, retained_id):
+@pytest.mark.parametrize("message", ["What’s it used for? What do you think you planned to use it for?",
+                                     "How many of its saved checks are passing now?"])
+async def test_a_project_followup_keeps_the_same_subject_and_excludes_the_job_queue(catalogue, monkeypatch, retained_id, message):
     from core.brain.observable_registry import _matches_queued_work
     from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
 
     _, _, own, _ = catalogue
-    message = "What’s it used for? What do you think you planned to use it for?"
-
     async def previous(**where):
         assert where["session_id"] == SESSION
         assert where["allow_cross_session"] is True

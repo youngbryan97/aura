@@ -177,7 +177,7 @@ def asks_about_a_singular_referent(message: str) -> bool:
     return any(
         token.pos_ == "PRON" and "Sing" in token.morph.get("Number")
         and ("Neut" in token.morph.get("Gender") or "Dem" in token.morph.get("PronType"))
-        and token.dep_ in {"nsubj", "nsubjpass", "obj", "dobj", "pobj"}
+        and token.dep_ in {"nsubj", "nsubjpass", "obj", "dobj", "pobj", "poss"}
         and any(head.i in predicates for head in token.ancestors)
         for token in document
     )
