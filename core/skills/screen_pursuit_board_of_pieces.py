@@ -232,6 +232,24 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         # What happens in the game, as it happens: each move is news, not a remark to be paced.
         _tell(line, news=True)
 
+    # What each turn of the game is to her, and what she says of it when saying is worth more than quiet
+    # (core/together/as_it_goes.py). Her own practice has nobody to say it to; asked to think out loud as she plays, a
+    # remark is what was asked for, as it is while she watches something with somebody.
+    from core.intent.asks_for_remarks import asks_for_remarks
+    from core.together.as_it_goes import AsItGoes, ATurnOfIt
+
+    from .screen_pursuit_looking import MOVES_SAID
+    from .watching_together import INVITED_REMARKS
+
+    asked = str((MOVES_SAID.get() or {}).get("goal") or "")
+    going = AsItGoes(f"playing a game in {target_app}", watched=not FOR_HER_PRACTICE.get(),
+                     invited=INVITED_REMARKS if asks_for_remarks(asked) else 0)
+    other = f"the other side in {target_app}"
+
+    def goes(**turn: Any) -> None:
+        going.took(ATurnOfIt(doing=going.doing, other=other, shown_at_the_start=playing.opening_words[:WORDS_KEPT],
+                             **turn))
+
     def borrow(start: dict, first_is_hers: bool) -> Any:
         return _borrowed_from_a_board_like_it(target_app, start, seat.rows, seat.columns, first_is_hers)
 
@@ -266,7 +284,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
                                          they_answered=keep.get("pieces_they_answered") or kept.get("they_answered"),
                                          prepared=kept.get("prepared"), held=keep.get("pieces_held") or kept.get("held"),
                                          endings=kept.get("endings"), read_end=read_end, session=playing.session,
-                                         still_hers=still_hers, screen_back=screen_back)
+                                         still_hers=still_hers, screen_back=screen_back, goes=goes)
         if came.get("ended") == "resume unavailable":
             return came
         if retained is not None:
@@ -275,6 +293,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     finally:
         began.cancel()
         _ACTIVE_GAMES.discard(app_key)
+        going.ends()
         if came.get("ended") in (*GAME_OVER, "not answered"):
             if _SUSPENDED_GAMES.get(app_key) is playing:
                 del _SUSPENDED_GAMES[app_key]

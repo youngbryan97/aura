@@ -36,6 +36,7 @@ def test_the_only_move_is_made_without_a_search(monkeypatch) -> None:
     monkeypatch.setattr(searching, "search", search_spy)
     app = BoardApplication(NOBODYS_GAME, seed=5)
     said: list[str] = []
+    turns_given: list[dict] = []
 
     async def run() -> dict:
         seat = playing.a_board_of_two_sides_at_its_start(app.draw())
@@ -43,13 +44,14 @@ def test_the_only_move_is_made_without_a_search(monkeypatch) -> None:
         answering = asyncio.create_task(app.answers(stop))
         try:
             return await playing.play_pieces_by_kind(seat, app.look, app.click, seconds=4.0, say=said.append,
-                                                     thinks_s=0.1)
+                                                     thinks_s=0.1, goes=lambda **turn: turns_given.append(turn))
         finally:
             stop.set()
             await answering
 
     came = asyncio.run(run())
     assert came["moves"] >= 1
-    first = next(line for line in said if line.startswith("I played"))
-    assert first.endswith("It's the only move I have"), first
+    # Why goes with the turn to what it is to her (core/together/as_it_goes.py), not after the move in a set line.
+    first = next(turn for turn in turns_given if turn.get("mine"))
+    assert first["because"] == "It's the only move I have", first
     assert 1 not in searched_on, "her first turn, with one move, was searched"

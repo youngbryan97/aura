@@ -459,6 +459,18 @@ class EventNotes:
             self._expectations[(str(kind), subject)] = max(0.0, min(1.0, value))
             self._touch()
 
+    def forget_goal_delta(self, name: str) -> None:
+        """No goal delta for ``name``: what moved it last is not what moves it now, where nothing was measured."""
+        with self._lock:
+            if self._goal_deltas.pop(name, None) is not None:
+                self._touch()
+
+    def forget_expectation(self, kind: str, subject: str | None) -> None:
+        """No expectation of the next event of this kind from ``subject``, where nothing was foreseen of it."""
+        with self._lock:
+            if self._expectations.pop((str(kind), subject), None) is not None:
+                self._touch()
+
     def note_seen(self, kind: str, subject: str | None) -> int:
         with self._lock:
             key = (str(kind), subject)

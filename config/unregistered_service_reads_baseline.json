@@ -105,7 +105,6 @@
   "self_optimizer",
   "self_preservation",
   "self_report",
-  "selfplay_flywheel",
   "sensory_cortex",
   "short_term_memory",
   "snap_kv_evictor",

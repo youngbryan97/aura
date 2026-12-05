@@ -1,0 +1,179 @@
+"""What each turn of something she does is to her, and her own turn on it when saying is worth more than quiet
+(core/together/as_it_goes.py).
+
+Bryan, 4 December 2026: "Real Aura saying how she feels and what she's thinking. Not timed. Not scripted." What she
+said of each move was a set sentence ("They played ..., as I expected.") and nothing of a game reached what she feels.
+"""
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+import core.agency.playing_pieces_by_kind as playing
+from core.interiority.service import InteriorityService
+from core.together.a_with import Together
+from core.together.as_it_goes import HEADING, AsItGoes, ATurnOfIt, the_reading, what_it_is_to_her
+from tests.fixtures.a_board_application import BoardApplication
+from tests.fixtures.a_game_of_pieces_to_learn import NOBODYS_GAME
+
+pytestmark = pytest.mark.unit
+
+GAME = "playing a game in a window"
+THEM = "the other side in a window"
+
+
+def _turn(**fields) -> ATurnOfIt:
+    return ATurnOfIt(**{"doing": GAME, "other": THEM, "record": (3 / 14, 14), "foresaw": (9, 14), **fields})
+
+
+@pytest.fixture
+def interior(tmp_path, monkeypatch) -> InteriorityService:
+    monkeypatch.setenv("AURA_STATE_ROOT", str(tmp_path))
+    return InteriorityService()
+
+
+def test_a_turn_tells_her_ledger_what_her_systems_measured_and_nothing_older(interior) -> None:
+    what_it_is_to_her(_turn(theirs="a move", foreseen=False, chance_before=0.30, chance_now=0.18), interior)
+    notes = interior.ledger.notes
+    assert notes.goal_delta(GAME) == pytest.approx(-0.12)
+    # Unforeseen, by a foresight that comes true 10 times in 16 by Laplace's rule: the move had 6 chances in 16.
+    assert notes.expectation("social", THEM) == pytest.approx(6 / 16)
+    rival = interior.ledger.standing.rivalry_for(THEM)
+    assert rival is not None and rival.standard == pytest.approx((14 * (11 / 14) + 1) / 16)
+    # A turn that measured neither leaves nothing of the last one standing.
+    what_it_is_to_her(_turn(theirs="another move"), interior)
+    assert notes.goal_delta(GAME) is None and notes.expectation("social", THEM) is None
+
+
+def test_a_turn_weighs_by_what_it_did_to_her_chances_or_how_far_it_was_from_what_she_expected(interior) -> None:
+    def weight(**fields) -> float:
+        return what_it_is_to_her(_turn(**fields), interior).weight()
+
+    unforeseen_and_worse = weight(theirs="m", foreseen=False, chance_before=0.30, chance_now=0.18)
+    foreseen_and_better = weight(theirs="m", foreseen=True, chance_before=0.30, chance_now=0.55)
+    foreseen_and_level = weight(theirs="m", foreseen=True, chance_before=0.30, chance_now=0.30)
+    assert unforeseen_and_worse > foreseen_and_better > foreseen_and_level > 0.0
+    assert weight(theirs="m") == 0.0  # nothing measured is nothing to her
+    assert weight(ended="lost", chance_before=0.40, chance_now=0.0) > weight(ended="lost", chance_before=0.05,
+                                                                              chance_now=0.0)
+
+
+def test_the_reading_is_what_her_systems_hold_and_what_her_appraisal_made_of_it(interior) -> None:
+    turn = _turn(theirs="their bishop from c8 to g4", foreseen=False, instead="their pawn from d7 to d5",
+                 chance_before=0.30, chance_now=0.18, mine="my knight from g1 to f3", because="It looks about even",
+                 expects="their bishop from g4 to f3", hard=True)
+    reading = the_reading(turn, what_it_is_to_her(turn, interior))
+    for held in ("their bishop from c8 to g4", "You had foreseen their pawn from d7 to d5", "9 of 14",
+                 "30% before their turn, 18% now", "my knight from g1 to f3", "It looks about even",
+                 "their bishop from g4 to f3", "far more unsteady", "valence", "rival friend"):
+        assert held in reading, held
+    # What was not measured is not given as anything.
+    bare = the_reading(ATurnOfIt(doing=GAME, theirs="a move"))
+    assert "chance" not in bare and "foreseen" not in bare and "valence" not in bare
+
+
+class _Spoken:
+    def __init__(self) -> None:
+        self.given: list[tuple[str, str]] = []
+        self.said: list[str] = []
+        self.hold = asyncio.Event()
+        self.hold.set()
+
+    async def compose(self, heading: str, reading: str) -> str:
+        self.given.append((heading, reading))
+        await self.hold.wait()
+        return f"words of hers on turn {len(self.given)}"
+
+    async def say(self, text: str) -> bool:
+        self.said.append(text)
+        return True
+
+
+def _going(interior, spoken: _Spoken, together: Together, **kwargs) -> AsItGoes:
+    return AsItGoes(GAME, together=together, appraise=lambda turn: what_it_is_to_her(turn, interior),
+                    compose=spoken.compose, say=spoken.say, who=lambda: "person:someone", lands=lambda _state: None,
+                    **kwargs)
+
+
+def test_her_own_practice_is_felt_and_nothing_is_said(interior) -> None:
+    spoken, together = _Spoken(), Together()
+    going = _going(interior, spoken, together, watched=False)
+    assert asyncio.run(going.take(_turn(theirs="m", foreseen=False, chance_before=0.3, chance_now=0.1))) is None
+    assert going.weights and going.weights[0] > 0.0
+    assert spoken.given == [] and together.current("person:someone") is None
+
+
+def test_asked_to_think_out_loud_she_speaks_of_the_turn_that_stands_out_and_not_of_the_ordinary_ones(interior) -> None:
+    spoken, together = _Spoken(), Together()
+    going = _going(interior, spoken, together, invited=3)
+
+    async def game() -> None:
+        for _ in range(4):
+            await going.take(_turn(theirs="as foreseen", foreseen=True, chance_before=0.3, chance_now=0.3))
+        await going.take(_turn(theirs="a move she never saw coming", foreseen=False, chance_before=0.3,
+                               chance_now=0.1))
+        await going.finished()
+
+    asyncio.run(game())
+    spoke = [say.speak for say in going.weighed]
+    # The first turn has nothing to stand out against and is weighed as an even chance of doing so; after it, turns
+    # like the ones before say nothing, and the one unlike them is spoken of.
+    assert spoke[1:4] == [False, False, False] and spoke[4] is True
+    heading, reading = spoken.given[-1]
+    assert heading == HEADING and "a move she never saw coming" in reading
+    assert spoken.said[-1] == going.said[-1]
+    # The with begun for the game ends with it, onto her record.
+    assert together.current("person:someone") is None
+
+
+def test_she_does_not_begin_another_turn_of_hers_while_she_is_putting_one_into_words(interior) -> None:
+    spoken, together = _Spoken(), Together()
+    going = _going(interior, spoken, together, invited=3)
+
+    async def game() -> None:
+        spoken.hold.clear()
+        first = asyncio.create_task(going.take(_turn(theirs="m", foreseen=False, chance_before=0.3, chance_now=0.1)))
+        while not spoken.given:
+            await asyncio.sleep(0)
+        await going.take(_turn(theirs="n", foreseen=False, chance_before=0.1, chance_now=0.02))
+        spoken.hold.set()
+        await first
+
+    asyncio.run(game())
+    assert len(spoken.given) == 1 and len(going.weights) == 2
+
+
+def test_each_turn_of_a_game_goes_to_what_it_is_to_her_and_her_lines_carry_no_set_reaction(monkeypatch) -> None:
+    monkeypatch.setattr(playing, "STILL_S", 0.02)
+    monkeypatch.setattr(playing, "OFFERS_SHOW_S", 0.01)
+    monkeypatch.setattr(playing, "WAITS_FOR_THE_FIRST_MOVE_S", 0.5)
+    monkeypatch.setattr(playing._Rehearsing, "start", lambda self, pool, family: None)
+    app = BoardApplication(NOBODYS_GAME, seed=5)
+    said: list[str] = []
+    turns: list[dict] = []
+
+    async def run() -> dict:
+        seat = playing.a_board_of_two_sides_at_its_start(app.draw())
+        stop = asyncio.Event()
+        answering = asyncio.create_task(app.answers(stop))
+        try:
+            return await playing.play_pieces_by_kind(seat, app.look, app.click, seconds=6.0, say=said.append,
+                                                     thinks_s=0.1, goes=lambda **turn: turns.append(turn))
+        finally:
+            stop.set()
+            await answering
+
+    came = asyncio.run(run())
+    mine = [turn for turn in turns if turn.get("mine")]
+    # Each move she searched and made is a turn given; one made as the board offered it, where her rules left her no
+    # move, is not searched and gives none.
+    assert came["moves"] >= 2 and 2 <= len(mine) <= came["moves"]
+    assert all(turn["because"] and turn["foresaw"] for turn in mine)
+    # After her first move each turn carries what they did, and whether she foresaw it where she foresaw anything.
+    assert all(turn.get("theirs") for turn in mine[1:])
+    assert all(turn.get("foreseen") in (True, False, None) for turn in mine)
+    # Her own words are no longer a set reaction after each move, nor the reason in a set form.
+    assert not any("as I expected" in line for line in said)
+    assert all(line.endswith(".") and "looked" not in line for line in said if line.startswith("I played"))
+    ATurnOfIt(doing=GAME, **mine[-1])  # every field the game gives is one a turn holds

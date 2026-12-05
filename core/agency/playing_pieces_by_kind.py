@@ -49,6 +49,7 @@ from core.cognition.how_long_a_change_takes_to_settle import HowLongItSettles
 from core.cognition.keeping_her_own_count import KeptCount
 from core.cognition.the_furthest_she_has_got import WhatFailedWhere
 from core.perception.pieces_by_their_look import Lattice, Looks, PiecesSeen, squares_of_one_ground
+from core.runtime.errors import record_degradation
 from core.runtime.wall_clock import monotonic_time
 
 logger = logging.getLogger("Aura.PlayingPiecesByKind")
@@ -666,6 +667,15 @@ class _Game:
     also_expected: tuple[Move, Position, Family] | None = None
     foreseen: int = 0
     foreseeable: int = 0
+    #: Where each turn of the game goes to be felt and, where saying it is worth more than quiet, said
+    #: (core/together/as_it_goes.py): given what her systems hold of the turn, and nothing of her model's.
+    goes: Callable[..., None] | None = None
+    #: Her chance of the game as she judged it at her last move, and what they did since, in her systems' words.
+    chance_was: float | None = None
+    their_last: dict[str, Any] = field(default_factory=dict)
+    #: Whether her look at the decision she made last was far more unsteady than her looks in this game have been
+    #: (core/agency/her_judgement_as_it_goes.py); None where it was not read.
+    hard: bool | None = None
     #: How long each of their answers took.
     answers_s: list[float] = field(default_factory=list)
     #: What each of her turns took besides thinking: seeing their move, learning, and making hers.
@@ -763,7 +773,8 @@ async def play_pieces_by_kind(seat: Seat, look: Look, click: Click, *, seconds: 
                               read_end: EndReading | None = None,
                               session: BoardSession | None = None,
                               still_hers: Callable[[], bool] | None = None,
-                              screen_back: Callable[[], Awaitable[bool]] | None = None) -> dict[str, Any]:
+                              screen_back: Callable[[], Awaitable[bool]] | None = None,
+                              goes: Callable[..., None] | None = None) -> dict[str, Any]:
     """Play the game at ``seat`` for ``seconds`` or until it ends, learning its rules as it goes, and what its pieces
     are worth by rehearsing it in her model while the other side thinks. ``clock`` reads the time she has left, where
     the game shows it. Where she has learned nothing of this board, ``borrow`` is asked, once she knows who moves first,
@@ -771,6 +782,7 @@ async def play_pieces_by_kind(seat: Seat, look: Look, click: Click, *, seconds: 
     or None. Where supplied, ``read_end`` confirms the result from the playing surface before it is reported or
     learned from. Where ``still_hers`` says the screen is no longer hers to play on, ``screen_back`` is waited on, and
     the game goes on where it says the screen is hers again; where it says not, or is not given, the game is left there.
+    ``goes`` is given each turn as her systems hold it, and how the game ended (core/together/as_it_goes.py).
     What came of it, with what she learned and the rehearsal, for her to keep."""
     from concurrent.futures import ThreadPoolExecutor
 
@@ -804,7 +816,7 @@ async def play_pieces_by_kind(seat: Seat, look: Look, click: Click, *, seconds: 
                                the_moves=the_moves, went_wrong=went_wrong, ponder_pool=ponder_pool,
                                they_answered=they_answered, prepared=prepared, held=held, endings=endings,
                                map_pool=map_pool, read_end=read_end, session=session, still_hers=still_hers,
-                               screen_back=screen_back, instance=this)
+                               screen_back=screen_back, instance=this, goes=goes)
     finally:
         # Nothing worked out for this game goes on after it, however it ended.
         map_pool.stop()
@@ -1004,7 +1016,8 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 prepared: Any = None, held: Any = None, endings: Any = None, map_pool: Any = None,
                 read_end: EndReading | None = None, session: BoardSession | None = None,
                 still_hers: Callable[[], bool] | None = None,
-                screen_back: Callable[[], Awaitable[bool]] | None = None, instance: str = "") -> dict[str, Any]:
+                screen_back: Callable[[], Awaitable[bool]] | None = None, instance: str = "",
+                goes: Callable[..., None] | None = None) -> dict[str, Any]:
     from core.agency.searching_by_kind import Found
     from core.cognition.when_the_situation_decides import nothing_to_decide
 
@@ -1072,6 +1085,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             game.learned.shown = WhatTheGameShowed()
         if session is not None:
             session.game = game
+    game.goes = goes
     misread = 0
     unexplained: dict | None = None
     while monotonic_time() - began < seconds:
@@ -1157,10 +1171,18 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             for move in seen_moves:
                 if game.believed.turn != FIRST:
                     family = game.learned.family()
+                    foreseeing = game.expected
                     foreseen = _was_expected(game, move)
-                    tell("They played " + said_of_a_move(family, game.believed, move, game.learned,
-                                                         game.first_is_hers, whose="their")
-                         + (", as I expected." if foreseen else "."))
+                    theirs = said_of_a_move(family, game.believed, move, game.learned, game.first_is_hers,
+                                            whose="their")
+                    # What she foresaw goes to what the turn is to her, not into a set line: LIVE 4 December 2026 she
+                    # said "as I expected" of 16 of 44 answers and nothing of the rest, and the turns she had not seen
+                    # coming moved nothing in her.
+                    tell(f"They played {theirs}.")
+                    game.their_last = {"theirs": theirs, "foreseen": None if foreseeing is None else foreseen,
+                                       "instead": "" if foreseeing is None or foreseen else said_of_a_move(
+                                           family, game.believed, foreseeing[0], game.learned, game.first_is_hers,
+                                           whose="their")}
                     game.theirs += 1
                     game.answers_s.append(monotonic_time() - game.waiting_since)
                     game.longest_answer_s = max(game.longest_answer_s, monotonic_time() - game.waiting_since)
@@ -1549,13 +1571,18 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             game.did.settled(act, ACCEPTED, known_by="the board matched the move after my input was sent")
             if found.by not in ("the only move", "worked out to the end", "nothing can change after it"):
                 _judged(game, here, move, found)
-            tell(f"I played {said_of_a_move(family, game.believed, move, game.learned, game.first_is_hers)}. {how}")
+            mine = said_of_a_move(family, game.believed, move, game.learned, game.first_is_hers)
+            # Why goes to what the turn is to her, and to her log, rather than after every move in a set form: Bryan,
+            # 4 December 2026, "Not just make it a report. Real Aura saying how she feels and what she's thinking".
+            tell(f"I played {mine}.")
+            logger.info("why she played %s: %s", _named(move), how)
             # What making a move costs her clock: until it is made, for her clock stops there, and the look that sees it
             # shown runs on theirs. It is held back from her thinking on every turn.
             game.timed_finish(moved_at - finish_began)
             # Her clock stopped when her move was made: what it ran this turn is counted off.
             game.count.step(-(moved_at - clock_began))
             _expect_back(game, family, move, found, prepared)
+            _goes_on(game, family, move, found, mine, how)
             # Where her turn went, for knowing what her clock pays for besides thinking.
             seen = game.their_move_seen_at or turn_began
             game.handling_s.append(max(0.0, monotonic_time() - seen - searched_s))
@@ -2357,12 +2384,13 @@ async def _at_her_turn(game: _Game, found: Any, spare_s: float, of_s: float,
     def put_down() -> None:
         game.put_down = True
 
-    _reading, paused = await game.judgement.at_a_judgement(
+    reading, paused = await game.judgement.at_a_judgement(
         score, unsteady, has_s=spare_s if deciding else 0.0, of_s=of_s,
         situation=(f"{game.made} moves made; her look says {score:.0f} at depth {getattr(found, 'depth', 0)}, "
                    f"moving {abs(unsteady):.0f} between its last depths; {spare_s:.0f} s to spare"),
         offered=(way,), put_down=None if under_way() else put_down, holds_her_hands=True, say=tell,
         details={"moves made": game.made}, then=f"make the move {_named(found.move)}" if deciding else "")
+    game.hard = bool(reading.hard) if deciding else None
     if paused is None:
         return found
     game.back = game.back or paused.stepped_away
@@ -2372,6 +2400,38 @@ async def _at_her_turn(game: _Game, found: Any, spare_s: float, of_s: float,
         return longer
     game.judgement.went_on_with(paused, score, unsteady)
     return found
+
+
+def _her_chance(game: _Game, judgement: float) -> float | None:
+    """Her chance of the game at a judgement of this much, read off what her judgements here have come to, where that
+    has foretold games it was not fitted on better than a coin does; None where it has not
+    (core/cognition/how_far_her_judgement_holds.py)."""
+    return game.held.chance(judgement) if game.held.says(judgement) else None
+
+
+def _her_record_here(held: HowFarItHolds) -> tuple[float, int] | None:
+    """What her games here have come to for her, as a share, and how many there were; None before the first."""
+    outcomes = {undertaking: outcome for _judged, outcome, undertaking in held.pairs}
+    return (sum(outcomes.values()) / len(outcomes), len(outcomes)) if outcomes else None
+
+
+def _goes_on(game: _Game, family: Family, move: Move, found: Any, mine: str, because: str) -> None:
+    """Her turn, as her systems hold it, to where it is felt and perhaps said (core/together/as_it_goes.py): what they
+    did and whether she foresaw it, her chance before it and now, her move and her search's reason, and what she
+    expects back."""
+    chance = _her_chance(game, float(getattr(found, "score", 0) or 0))
+    if game.goes is not None:
+        expects = ""
+        if game.expected is not None:
+            expects = said_of_a_move(family, after(family, game.believed, move), game.expected[0], game.learned,
+                                     game.first_is_hers, whose="their")
+        try:
+            game.goes(**game.their_last, foresaw=(game.foreseen, game.foreseeable), chance_before=game.chance_was,
+                      chance_now=chance, mine=mine, because=because, expects=expects, hard=game.hard,
+                      record=_her_record_here(game.held))
+        except (TypeError, ValueError, RuntimeError) as exc:
+            record_degradation("playing_pieces_by_kind", exc, severity="info", action="a turn of the game went unfelt")
+    game.chance_was, game.their_last, game.hard = chance, {}, None
 
 
 def _judged(game: _Game, place: str, move: Move, found: Any) -> None:
@@ -2637,7 +2697,7 @@ def _the_end(ended: str, game: _Game, tell: Callable[[str], None], *,
             tell("I couldn't get another move to register or verify a result. I'll leave the board open.")
     elif ended.startswith("won:"):
         result = "won" if int(ended.split(":", 1)[1]) == FIRST else "lost"
-        tell("I won." if result == "won" else "I lost. They found the better line.")
+        tell("I won." if result == "won" else "I lost.")
         if result == "lost":
             _where_it_went_wrong(game)
     elif ended == "no move":
@@ -2656,6 +2716,13 @@ def _the_end(ended: str, game: _Game, tell: Callable[[str], None], *,
     if observed is not None and result != "result unconfirmed":
         ended_with["read_from_the_window"] = observed[1]
     outcome = {"won": 1.0, "lost": 0.0, "drawn": 0.5}.get(result)
+    if outcome is not None and game.goes is not None:
+        # How it ended, to what it is to her, against the chance she gave it at her last move and her record before it.
+        try:
+            game.goes(ended=result, chance_before=game.chance_was, chance_now=outcome,
+                      foresaw=(game.foreseen, game.foreseeable), record=_her_record_here(game.held))
+        except (TypeError, ValueError, RuntimeError) as exc:
+            record_degradation("playing_pieces_by_kind", exc, severity="info", action="how the game ended went unfelt")
     if outcome is not None:
         # Where the other side showed her wrong, to be looked at again between games, whatever the game came to.
         from core.agency.where_she_was_shown_wrong import places_shown_wrong

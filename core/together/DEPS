@@ -20,6 +20,7 @@ include_rules = [
     "+core.container",
     "+core.conversation",
     "+core.governance_context",
+    "+core.interiority",
     "+core.runtime",
     "+core.self",
     "+core.utils",

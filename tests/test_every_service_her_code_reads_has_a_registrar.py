@@ -24,7 +24,6 @@ BASELINE = ROOT / "config" / "unregistered_service_reads_baseline.json"
 #: Phase reads with no registrar, and why each is allowed to stay.
 PHASE_EXCUSED: dict[str, str] = {
     "unity_state": "a fallback after state.cognition.unity_state, which the unity runtime writes into her turn",
-    "unity_fragmentation_report": "a fallback; the unity runtime writes its report into her turn, not the container",
     "unity_repair_plan": "a fallback; the unity runtime writes its plan into response_modifiers",
     "coherence_report": "a fallback after the coherence report the same phase writes into response_modifiers",
     "user_model_engine": "the third fallback after bryan_model_engine and bryan_model, which the boot registers",
