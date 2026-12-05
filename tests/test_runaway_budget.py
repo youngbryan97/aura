@@ -166,6 +166,37 @@ def test_two_mitigations_is_not_yet_enough():
     assert det.assess(now=now).state is RunawayState.DRIFT
 
 
+def test_mitigation_requires_independent_follow_up_observations():
+    det = RunawayDetector("rss", _policy())
+    last = _feed(det, 8000.0, 242.0, minutes=20)
+    for stamp in (last - 58, last - 57, last - 56, last, last + 3, last + 4):
+        det.record_mitigation(now=stamp)
+
+    verdict = det.assess(now=last + 20)
+    assert verdict.state is RunawayState.DRIFT
+    assert verdict.mitigations_in_window == 1
+
+    det.observe(8090.0, now=last + 60)
+    assert det.assess(now=last + 60).mitigations_in_window == 2
+
+
+def test_recovery_intervals_that_lower_usage_do_not_prove_ineffective_mitigation():
+    det = RunawayDetector("rss", _policy())
+    value = 8000.0
+    for index in range(35):
+        stamp = 1000.0 + index * 60.0
+        det.observe(value, now=stamp)
+        if index in (5, 10, 15):
+            det.record_mitigation(now=stamp)
+            value -= 2.0
+        else:
+            value += 5.0
+
+    verdict = det.assess(now=stamp)
+    assert verdict.mitigations_in_window == 3
+    assert verdict.state is RunawayState.DRIFT
+
+
 # ---------------------------------------------------------------------------
 # Projection — the 110GB case
 # ---------------------------------------------------------------------------
@@ -366,8 +397,8 @@ def _assess(samples, mitigations: int = 0):
     detector = _memory_detector()
     for stamp, value in samples:
         detector.observe(value, now=stamp)
-    for index in range(mitigations):
-        detector.record_mitigation(now=samples[0][0] + index)
+    for stamp, _ in samples[:mitigations]:
+        detector.record_mitigation(now=stamp)
     return detector.assess(now=samples[-1][0])
 
 

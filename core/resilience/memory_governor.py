@@ -179,24 +179,23 @@ class MemoryGovernor:
         await self._enforce_policy()
         return self.health_snapshot()
 
-    def _remember_cleanup_event(self, action: str, status: str, detail: str = "") -> None:
+    def _remember_cleanup_event(
+        self, action: str, status: str, detail: str = "", *, performed_cleanup: bool = False,
+    ) -> None:
         self._cleanup_events.append(
             {
                 "at": time.time(),
                 "action": action,
                 "status": status,
                 "detail": detail[:240],
+                "performed_cleanup": performed_cleanup,
             }
         )
         if len(self._cleanup_events) > 40:
             self._cleanup_events = self._cleanup_events[-40:]
 
-        # Every mitigation this governor performs passes through here, which
-        # makes it the honest place to tell the runaway detector "I tried
-        # something". Repeated attempts with RSS still climbing is precisely the
-        # evidence that our cleanup does not address this particular growth —
-        # and that is a hard failure, not another receipt.
-        self._runaway.record_mitigation()
+        if performed_cleanup:
+            self._runaway.record_mitigation()
 
     def _record_degradation(
         self,
@@ -615,6 +614,7 @@ class MemoryGovernor:
                         "loop_failure_gc",
                         "ok",
                         f"collected={reclaimed}",
+                        performed_cleanup=True,
                     )
                 await asyncio.sleep(10)
 
@@ -727,7 +727,8 @@ class MemoryGovernor:
             if (now - self._last_critical_action_time) >= self.critical_cooldown_s:
                 self._last_critical_action_time = now
                 if await self._shed_idle_worker_owner():
-                    self._remember_cleanup_event("idle_worker_release", "ok", "one worker stopped")
+                    self._remember_cleanup_event("idle_worker_release", "ok", "one worker stopped",
+                                                 performed_cleanup=True)
                     critical, sys_percent, measured_mb = await self._still_critical()
                     if not critical:
                         return
@@ -784,11 +785,13 @@ class MemoryGovernor:
         dm = getattr(mm, "dual_memory", None)
         errors = (sqlite3.Error, OSError, RuntimeError, AttributeError, TypeError, ValueError)
         failed_lanes = []
+        performed_cleanup = False
         if dm:
             try:
                 episodic = getattr(dm, "episodic", None)
                 if episodic and getattr(dm, "vault_key", None):
                     result["episodes_evaporated"] = await asyncio.to_thread(episodic.prune_expired)
+                    performed_cleanup = True
                     if result["episodes_evaporated"] > 0:
                         logger.info(
                             "Hawking Decay: Evaporated %d forgotten episodes.",
@@ -806,6 +809,7 @@ class MemoryGovernor:
         if vector:
             try:
                 pruned = await asyncio.to_thread(vector.prune_low_salience, threshold_days=30, min_salience=-0.2)
+                performed_cleanup = True
                 result["vectors_pruned"] = int(pruned or 0)
                 if result["vectors_pruned"] > 0:
                     logger.info("Pruned %d low-salience vectors.", result["vectors_pruned"])
@@ -822,6 +826,7 @@ class MemoryGovernor:
             "degraded" if failed_lanes else "ok",
             f"episodes={result['episodes_evaporated']} vectors={result['vectors_pruned']}"
             + (f" failed={','.join(failed_lanes)}" if failed_lanes else ""),
+            performed_cleanup=performed_cleanup,
         )
         return result
 
@@ -895,7 +900,7 @@ class MemoryGovernor:
                 )
                 logger.error("Cognitive nucleus unload failed: %s", e)
 
-        self._remember_cleanup_event("unload_models", "ok", str(result))
+        self._remember_cleanup_event("unload_models", "ok", str(result), performed_cleanup=any(result.values()))
         return result
 
     async def _periodic_db_vacuum(self):
@@ -1013,4 +1018,5 @@ class MemoryGovernor:
             "critical_cleanup",
             "ok",
             f"killed={killed} gc={collected} unload={unload_result} prune={prune_result}",
+            performed_cleanup=True,
         )

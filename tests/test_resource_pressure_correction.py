@@ -202,6 +202,28 @@ async def test_absolute_critical_cleanup_remains_active_during_model_load(monkey
 
 
 @pytest.mark.asyncio
+async def test_only_cleanup_that_ran_is_counted_by_the_governor(monkeypatch):
+    from unittest.mock import Mock
+
+    from core.resilience import memory_governor
+
+    monkeypatch.setattr(memory_governor, "record_degradation", Mock())
+    governor = MemoryGovernor(SimpleNamespace())
+    observer = Mock()
+    monkeypatch.setattr(governor, "_runaway", observer)
+    await governor._prune_memory()
+    governor._record_degradation(RuntimeError("inventory unavailable"), action="skipped inventory")
+    observer.record_mitigation.assert_not_called()
+
+    prune = Mock(return_value=0)
+    governor.orchestrator.memory_manager = SimpleNamespace(vector=SimpleNamespace(prune_low_salience=prune))
+    await governor._prune_memory()
+    prune.assert_called_once()
+    observer.record_mitigation.assert_called_once()
+    assert governor._cleanup_events[-1]["performed_cleanup"]
+
+
+@pytest.mark.asyncio
 async def test_critical_pressure_uses_idle_ownership_and_rechecks_after_release(monkeypatch):
     from unittest.mock import AsyncMock, Mock
 
@@ -290,7 +312,9 @@ async def test_a_runaway_says_which_part_grew_and_what_each_worker_holds(monkeyp
     governor._reset_trend()
     worker = _Process(111)
     clock = [1_800_000_000.0]
-    monkeypatch.setattr(memory_governor, "time", SimpleNamespace(time=lambda: clock[0], monotonic=lambda: clock[0]))
+    monkeypatch.setattr(memory_governor, "time", SimpleNamespace(
+        time=lambda: clock[0], monotonic=lambda: clock[0], monotonic_ns=lambda: int(clock[0] * 10**9),
+    ))
     monkeypatch.setitem(sys.modules, "core.brain.llm.mlx_client", SimpleNamespace(
         _CLIENTS={}, clients_snapshot=lambda: [("/models/Aura-Qwen3.8-27B", _client(worker))]))
     workers_mb = [38_000.0]

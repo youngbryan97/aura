@@ -35,10 +35,12 @@ import logging
 import os
 import threading
 import time
+from bisect import bisect_left
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
+from itertools import pairwise
 from typing import Any
 
 logger = logging.getLogger("Aura.Resilience.RunawayBudget")
@@ -61,7 +63,7 @@ class RunawayVerdict:
     samples: int
     window_s: float
     net_change: float
-    mitigations_in_window: int
+    mitigations_in_window: int          # observed intervals containing one or more mitigations
     projected_breach_s: float | None   # seconds until the ceiling at this slope
     reason: str
 
@@ -228,7 +230,16 @@ class RunawayDetector:
 
         slope_per_hour = _linear_slope(samples) * 3600.0
         net_change = samples[-1][1] - samples[0][1]
-        mitigations_in_window = sum(1 for m in mitigations if m >= t0)
+        # Credit a trial only once the metric has been sampled on both sides.
+        # Several operations between the same samples share one observed result.
+        mitigations.sort()
+        mitigations_in_window = 0
+        intervals_without_relief = 0
+        for (start, before), (end, after) in pairwise(samples):
+            first = bisect_left(mitigations, start)
+            if first < len(mitigations) and mitigations[first] < end:
+                mitigations_in_window += 1
+                intervals_without_relief += int(after >= before)
 
         if slope_per_hour < self.policy.min_slope_per_hour:
             return self._verdict(
@@ -285,15 +296,15 @@ class RunawayDetector:
 
         # 1. Mitigation has had its chances and growth continued.
         if (
-            mitigations_in_window >= self.policy.ineffective_after_mitigations
+            intervals_without_relief >= self.policy.ineffective_after_mitigations
             and net_change > 0
             and still_growing
         ):
             return self._verdict(
                 RunawayState.RUNAWAY, slope_per_hour, len(samples), window,
                 net_change, mitigations_in_window, projected,
-                f"growing {slope_per_hour:.1f}/h despite {mitigations_in_window} "
-                f"mitigations in {window / 60:.0f}min (net +{net_change:.1f}) — "
+                f"growing {slope_per_hour:.1f}/h despite mitigation in {intervals_without_relief} "
+                f"measured intervals over {window / 60:.0f}min (net +{net_change:.1f}) — "
                 "the mitigation does not work on this problem",
             )
 
