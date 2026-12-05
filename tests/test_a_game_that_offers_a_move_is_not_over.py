@@ -14,7 +14,8 @@ import asyncio
 import core.agency.playing_pieces_by_kind as playing
 import core.agency.searching_by_kind as searching
 from core.agency.how_the_pieces_move import READING, ROYAL_AFTER, HowThePiecesMove
-from core.agency.pieces_by_their_kind import FIRST, Position, in_check, moves
+from core.agency.pieces_by_their_kind import FIRST, SECOND, Move, Position, in_check, moves
+from core.agency.what_each_area_of_a_board_comes_to import compare_offered_moves
 from tests.fixtures.a_board_application import BoardApplication
 from tests.fixtures.a_game_of_pieces_to_learn import CHESS, NOBODYS_GAME, from_fen
 
@@ -96,7 +97,23 @@ def test_her_rules_leaving_her_no_move_never_end_a_game_that_offers_one(monkeypa
     assert searches["n"] >= 1
     assert came["ended"] not in ("lost", "over"), (came["ended"], said)
     assert came["moves"] >= 1, said
-    assert any(line.endswith("the move the game offers me.") for line in said), said
+    assert any(line.endswith("the move the game offers me.") or "moves the game showed me." in line
+               for line in said), said
+
+
+def test_the_small_solver_compares_observed_moves_through_the_reply(monkeypatch) -> None:
+    monkeypatch.setattr("core.agency.what_each_area_of_a_board_comes_to._her_judgement", lambda *args: None)
+    position = Position(cells={(2, 2): (FIRST, "W"), (2, 1): (SECOND, "S"), (2, 0): (SECOND, "W")}, turn=FIRST)
+    capture = Move((2, 2), (2, 1), taken_at=(2, 1))
+    safe = Move((2, 2), (2, 4))
+    weights = searching.Weights(worth={"W": 100, "S": 10})
+
+    compared = compare_offered_moves(NOBODYS_GAME, position, [capture, safe], weights, seconds=1.0)
+    assert compared.deep == 2 and compared.act == safe
+    assert [(move, value) for _, move, value in compared.each] == [(safe, -10), (capture, -100)]
+
+    immediate = compare_offered_moves(NOBODYS_GAME, position, [capture, safe], weights, seconds=0.0)
+    assert immediate.deep == 1 and immediate.act == capture and len(immediate.each) == 2
 
 
 def _seen_one_square_forward_often() -> HowThePiecesMove:

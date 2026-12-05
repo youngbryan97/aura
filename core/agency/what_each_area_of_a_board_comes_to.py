@@ -33,6 +33,7 @@ from core.agency.pieces_by_their_kind import (
     _reach,
     after,
     in_check,
+    moves,
 )
 from core.agency.where_pieces_can_meet import _reach_on, movers_of
 from core.cognition.what_each_area_comes_to import (
@@ -53,7 +54,7 @@ from core.cognition.what_each_area_comes_to import (
 )
 from core.cognition.who_can_wait_longer import spare_moves
 
-__all__ = ["BoardReading", "area_of", "areas_of", "possible_on_a_board", "read_board"]
+__all__ = ["BoardReading", "area_of", "areas_of", "compare_offered_moves", "possible_on_a_board", "read_board"]
 
 logger = logging.getLogger("Aura.WhatEachAreaOfABoardComesTo")
 
@@ -254,6 +255,40 @@ def _her_judgement(family: Family, weights: Any, hers: int) -> Callable[[Positio
         return seen[key]
 
     return of
+
+
+def compare_offered_moves(family: Family, position: Position, choices: Sequence[Move], weights: Any,
+                          *, seconds: float) -> SumPlayed:
+    """Use observed actions at the root and modeled replies after them, at one depth across all the choices."""
+    from core.agency.searching_by_kind import first_weights
+
+    weights = weights or first_weights(family)
+    hers = position.turn
+    fuller = None
+
+    def judge(board: Position) -> float:
+        return fuller(board) if fuller is not None else _standing(board, weights.worth, hers)
+
+    def acts(board: Position, side: int) -> Sequence[Move]:
+        return choices if board is position and side == HERS else moves(family, board)
+
+    def moved(board: Position, move: Move) -> Position:
+        return after(family, board, move)
+
+    try:
+        fuller = _her_judgement(family, weights, hers)
+        result = play_the_sum([("board", position)], acts=acts, after=moved, judge=judge,
+                              plies_at_most=2, seconds=seconds, name_of=Position.key)
+        if result.deep:
+            return result
+    except (KeyError, RuntimeError, TypeError, ValueError) as exc:
+        logger.info("could not compare replies to the offered moves: %s", exc)
+    finally:
+        # The evaluator belongs to the thread that created it.
+        fuller = None
+    # If the fuller judge ran out of time, complete one comparable material evaluation for every observed move.
+    return play_the_sum([("board", position)], acts=acts, after=moved, judge=judge,
+                        plies_at_most=1, seconds=math.inf, name_of=Position.key)
 
 
 def _weakening(fuller: Callable[[Position], float], position: Position, area: frozenset[Square], reading: Reading,

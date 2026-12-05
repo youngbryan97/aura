@@ -1339,7 +1339,8 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             family = game.learned.family(unseen_go_every_way=True)
             legal = moves(family, game.believed)
             if not legal:
-                await _made_as_offered(seat, look, click, picture, game, family, offers_left, tell, session)
+                await _made_as_offered(seat, look, click, picture, game, family, offers_left, tell, session,
+                                       weights=rehearsing.weights_to_play(family))
                 continue
         weights = rehearsing.weights_to_play(family)
         set_aside: list[Move] = []
@@ -1519,8 +1520,9 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             if not offers_left:
                 return await _finish_game(await _when_the_game_offers_no_move(game), game, tell, read_end)
             logger.info("her rules leave her no move and the game offers %d", sum(len(v) for v in offers_left.values()))
-            await _made_as_offered(seat, look, click, picture, game, game.learned.family(unseen_go_every_way=True),
-                                   offers_left, tell, session)
+            family = game.learned.family(unseen_go_every_way=True)
+            await _made_as_offered(seat, look, click, picture, game, family, offers_left, tell, session,
+                                   weights=rehearsing.weights_to_play(family))
             continue
         if found.by == "the only move":
             how = "It's the only move I have"
@@ -2241,12 +2243,21 @@ def _read_against(shown: dict, believed: dict, others: dict[int, set[str]] | Non
 
 async def _made_as_offered(seat: Seat, look: Look, click: Click, picture: Any, game: _Game, family: Family,
                            offers: dict[tuple[int, int], set], tell: Callable[[str], None],
-                           session: BoardSession | None = None) -> None:
+                           session: BoardSession | None = None, *, weights: Any = None) -> None:
     """A move the game offers, made where her rules give her none: what the game offers is what the game allows."""
-    start, ends = next(iter(offers.items()))
-    end = sorted(ends)[0]
-    taken = end if game.believed.cells.get(end, (FIRST,))[0] != FIRST else None
-    move = Move(start, end, taken_at=taken)
+    from core.agency.what_each_area_of_a_board_comes_to import compare_offered_moves
+
+    choices = [Move(start, end, taken_at=end if game.believed.cells.get(end, (FIRST,))[0] != FIRST else None)
+               for start, ends in sorted(offers.items()) for end in sorted(ends)]
+    move = choices[0]
+    because = "the move the game offers me."
+    if len(choices) > 1:
+        compared = await asyncio.to_thread(compare_offered_moves, family, game.believed, choices, weights,
+                                           seconds=max(STILL_S, OFFERS_SHOW_S))
+        move = compared.act
+        because = f"after comparing the {len(compared.each)} moves the game showed me."
+        logger.info("small solver compared offered moves at %d plies: %s", compared.deep,
+                    [(_named(candidate), score) for _board, candidate, score in compared.each])
     if not await _as_it_was(seat, look, picture):
         return
     act = game.did.proposed(_as_played(game, move))
@@ -2256,7 +2267,7 @@ async def _made_as_offered(seat: Seat, look: Look, click: Click, picture: Any, g
     if await _comes_to_show(seat, look, game, move):
         await _record_confirmed_move(game, move, act, session)
         tell(f"I played {said_of_a_move(family, game.believed, move, game.learned, game.first_is_hers)}, "
-             "the move the game offers me.")
+             f"{because}")
         _the_untaken_were_refused(game)
 
 
