@@ -328,6 +328,7 @@ def _search(code: str, cases: list[Case], rules: list[Result], lines: list[set[i
     given.mends = mended(chosen, seconds * 0.6, passing)
     if not any(not m.breaks and len(m.mends) == len({cases[i].rule for i in failing}) for m in given.mends):
         held = forced_python(code, ranked)
+        given.of += len(held)
         asked = mended([way for _test, way in held], seconds * 0.7, passing)
         turned = {id(m.way): m for m in asked}
         spots = [test for test, way in held if id(way) in turned]

@@ -228,7 +228,8 @@ class _Maker:
         #: The rules built so far, a layer at a time, and what is told where the program stands each time it is kept.
         self.has: list[str] = []
         self._looked_at: set[str] = set()
-        self._searched: set[str] = set()
+        self._searched: set[tuple[str, bool]] = set()
+        self._exhausted_search = ""
         #: The rules that have had a second test written of them.
         self._twice: set[str] = set()
         #: What nothing reaches and was tried taken out, which left it worse.
@@ -1480,17 +1481,42 @@ class _Maker:
             return False
         code = self.parts.code()
         python = self.design.kind == "tool" and self.language().name == "python"
-        with_tests = f"{of_any_program}\n{code}\n{self.parts.tests}\n{json.dumps(self.parts.cases)}"
-        if not (python or self.design.kind in {"app", "game"}) or with_tests in self._searched:
+        if not (python or self.design.kind in {"app", "game"}):
             return False
-        self._searched.add(with_tests)
+
+        browser_version = getattr(self.browser.browser if self.preview_only else self.browser, "version", "")
+
+        def search_inputs() -> tuple[dict[str, float], str]:
+            pays = {sort: get_kept().pays(sort) for sort in SORTS}
+            # A learned change in ordering can change the finite set generated.
+            # The candidate input includes the check's evidence, not just its name.
+            document = [
+                engine(), browser_version, self.preview_only, self.design.model_dump(mode="json"),
+                self.whole(self.parts) if python else code,
+                list(self.parts.functions), self.parts.tests, self.parts.cases,
+                [dataclasses.asdict(result) for result in failing],
+                [dataclasses.asdict(result) for result in self.trial.rules] if python else [],
+                pays,
+            ]
+            return pays, hashlib.sha256(json.dumps(document, ensure_ascii=False).encode()).hexdigest()
+
+        pays, signature = await asyncio.to_thread(search_inputs)
+        attempt = signature, of_any_program
+        if (attempt in self._searched or signature == self._exhausted_search
+                or (not python and browser_version and signature == self.came_from.get("exhausted_search"))):
+            return False
+        self._searched.add(attempt)
         self.work.step("Searching the ways it could be changed, each tried against its tests")
-        pays = {sort: get_kept().pays(sort) for sort in SORTS}
         if python:
             found = await self._searched_as_python(code, pays)
         else:
             found = await search(self.design, code, self.parts.tests, failing, self.browser, self.folder / "searched.html",
                                  functions=list(self.parts.functions), pays=pays)
+        if found.exhausted_without_mending:
+            # Both callers searched the same candidates. Their acceptance
+            # rules differ only if some change actually mended a check.
+            if not python:
+                self._exhausted_search = signature
         likely = [m for m in found.mends if could_be_believed(m)]
         if found.tried:
             self.work.says(f"Tried {found.says()}, without her model: {len(found.mends)} make something hold that failed"
@@ -2385,7 +2411,8 @@ class _Maker:
         # across changes to the engine that makes it, where they change nothing of what fails (_as_far_as_it_goes).
         stood = {"code": code, "failing": failing, "engine": engine(),
                  "again": int(came.get("again") or 0) + 1 if came.get("code") == code and sorted(came.get("failing") or []) == failing else 0,
-                 "rewritten": self._rewritten or str(came.get("rewritten") or "")}
+                 "rewritten": self._rewritten or str(came.get("rewritten") or ""),
+                 "exhausted_search": self._exhausted_search or str(came.get("exhausted_search") or "")}
         record = {"title": design.name, "accent": design.look.accent, "asked": self.asked, "design": design.model_dump(),
                   "parts": {"functions": self.parts.functions, "text": self.parts.text, "tests": self.parts.tests,
                             "cases": self.parts.cases}, "built": self.has, **({"her_view": self.last_view} if self.last_view else {}),

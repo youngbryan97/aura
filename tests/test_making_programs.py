@@ -2073,3 +2073,67 @@ def test_a_test_that_tells_nothing_apart_is_written_again_and_kept_only_where_it
     assert ('t.click("Add")' in made.parts.tests) is tells
     asyncio.run(made.tests_made_to_tell())
 
+
+
+def test_completed_empty_search_is_reused_by_both_repair_paths_and_after_resume(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    calls = []
+
+    async def search(*args, **kwargs):
+        calls.append(args[2])
+        return searching.Found(tried=918, of=918)
+
+    monkeypatch.setattr(maker, "search", search)
+    failure = Result("it begins", False, why="initial state is missing a field")
+
+    def scene():
+        made = maker._Maker("Count entries", ask=None, write=None, work=Work("w", "entries"),
+                            folder=tmp_path, browser=SimpleNamespace(version="143.0.0.0"))
+        made.design = Design(name="Entries", kind="app", about="Count entries")
+        made.parts.functions = {"initial": "initial() { return {}; }"}
+        made.trial = maker.Trial(generic=[failure])
+        return made
+
+    async def run():
+        made = scene()
+        assert not await made._a_searched_mend([failure], of_any_program=True)
+        assert not await made._a_searched_mend([failure])
+        assert len(calls) == 1
+        await made.kept()
+
+        resumed = scene()
+        _, _, resumed.came_from = maker._mending_of(tmp_path)
+        assert resumed.came_from["exhausted_search"]
+        assert not await resumed._a_searched_mend([failure])
+        assert len(calls) == 1
+
+        # An unchanged program under new tests must be tried again.
+        resumed.parts.tests = 'test("count starts empty", t => t.expect(true));'
+        assert not await resumed._a_searched_mend([failure])
+        assert len(calls) == 2
+
+    asyncio.run(run())
+
+
+def test_incomplete_search_does_not_remove_the_next_repair_attempt(tmp_path, monkeypatch):
+    attempts = []
+
+    async def search(*args, **kwargs):
+        attempts.append(1)
+        return searching.Found(tried=917, of=918)
+
+    monkeypatch.setattr(maker, "search", search)
+    failure = Result("it begins", False, why="initial state is missing a field")
+    made = maker._Maker("Count entries", ask=None, write=None, work=Work("w", "entries"),
+                        folder=tmp_path, browser=None)
+    made.design = Design(name="Entries", kind="app", about="Count entries")
+    made.trial = maker.Trial(generic=[failure])
+
+    async def run():
+        assert not await made._a_searched_mend([failure], of_any_program=True)
+        assert not await made._a_searched_mend([failure])
+        assert len(attempts) == 2
+        assert made._exhausted_search == ""
+
+    asyncio.run(run())

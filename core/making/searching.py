@@ -103,6 +103,11 @@ class Found:
     #: The rules that were held to by two tests.
     twice: frozenset[str] = frozenset()
 
+    @property
+    def exhausted_without_mending(self) -> bool:
+        """There was a search space and every candidate was tried."""
+        return self.of > 0 and self.tried == self.of and not self.mends
+
     def says(self) -> str:
         return f"{self.tried} of {self.of} ways to change it in {self.seconds:.0f} s"
 
