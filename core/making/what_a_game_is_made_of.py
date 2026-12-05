@@ -134,7 +134,9 @@ FLOORS = {"grass": ("a meadow", "a lawn", "a farm"), "stone": ("a cave", "a dung
           "wood": ("a cabin", "a ship's deck"), "dirt": ("a garden bed", "a muddy field"), "space": ("outer space", "among the stars")}
 SKIES = {"day": ("a sunny afternoon", "in daylight"), "night": ("at night under the stars", "a dark night"), "dusk": ("at sunset", "an autumn evening"),
          "dawn": ("at sunrise", "early morning"), "snow": ("in winter snow", "a snowy day"), "desert": ("in the desert heat", "a dry wasteland"),
-         "storm": ("in a thunderstorm", "a stormy sky")}
+         "storm": ("in a thunderstorm", "a stormy sky"), "sea": ("under the sea", "deep underwater"),
+         "cave": ("deep in a cave", "underground in the dark"), "neon": ("a city of neon lights", "glowing signs at night"),
+         "toy": ("a child's playroom", "a land made of sweets"), "space": ("in outer space", "among the planets")}
 
 #: Where the player moves seen from above, and where on one screen.
 _ABOVE = frozenset({"any way", "steers"})
@@ -639,9 +641,9 @@ def course_of(reading: Reading, ways: Any) -> tuple[Any, dict[str, Any]] | None:
     where = places[0] if places else reading.going or reading.asked
     look: dict[str, Any] = {}
     for key, choices in (("scenery", SCENERY), ("floor", FLOORS), ("sky", SKIES)):
-        near = nearness_to([where], choices)
+        near = nearness_to([where, reading.asked], choices)
         if near is not None:
-            look[key] = list(choices)[int(near[0].argmax())]
+            look[key] = list(choices)[int(near.sum(axis=0).argmax())]
     shoots = any(way[f"role{i}"] == "shot" for i, _t in met)
     things = []
     for i, thing in met:

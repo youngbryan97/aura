@@ -249,17 +249,18 @@ class WorldLook(BaseModel):
     length: int = Field(6000, ge=0, le=30000, description="seen from the side, how far it is to the far end, in pixels; 0 where it is all on one screen")
     width: int = Field(2400, ge=960, le=6000, description="seen from above, how wide the world is; 960 for one screen")
     height: int = Field(1600, ge=600, le=4000, description="seen from above, how tall the world is; 600 for one screen")
-    sky: Literal["day", "dawn", "dusk", "night", "snow", "desert", "storm"] = Field("day", description="the sky, seen from the side")
+    sky: Literal["day", "dawn", "dusk", "night", "snow", "desert", "storm", "sea", "cave", "neon", "toy", "space"] = Field(
+        "day", description="the sky, seen from the side; sea is under the water")
     scenery: Literal["hills", "forest", "town", "none"] = Field("hills", description="what stands far off, seen from the side")
     weather: Literal["none", "rain", "snow", "leaves", "fog", "embers"] = Field("none", description="seen from the side, what falls or drifts across the view")
     passes: bool = Field(True, description="for a run onward, whether the day goes on toward its next part as the player goes")
-    land: SideLand = Field(default_factory=SideLand)
+    land: SideLand | None = Field(None, description="seen from the side, the colours of the land where they are not those of what it is all on")
     ground: Literal["rolling", "flat", "platforms"] = Field("rolling", description="seen from the side, what is stood on: rolling land, flat land, or platforms over a fall")
     tilt: float = Field(0.0, ge=-0.3, le=0.4, description="for rolling land, how far down it goes for each pixel across")
     hills: int = Field(50, ge=0, le=160, description="for rolling land, how tall its rolls are")
     climb: int = Field(0, ge=0, le=6000, description="for platforms, how far up the end is")
     below: Literal["water", "lava", "clouds", "pit"] = Field("water", description="for platforms, what a fall goes into")
-    floor: Literal["grass", "stone", "wood", "sand", "snow", "metal", "tiles", "water", "dirt", "space"] = Field("grass", description="seen from above, what it is all on")
+    floor: Literal["grass", "stone", "wood", "sand", "snow", "metal", "tiles", "water", "dirt", "space"] = Field("grass", description="what it is all on, seen from above or from the side")
     stands: AboveScenery = Field(default_factory=AboveScenery, description="seen from above, what stands about and is gone round")
 
 

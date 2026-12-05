@@ -17,13 +17,26 @@ const side = {
   mix: (a, b, t) => { const n = (c) => { const m = /^#?([0-9a-f]{6})$/i.exec(String(c).trim()); return m ? [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)) : [128, 128, 128]; }, x = n(a), y = n(b);
     return "#" + x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, "0")).join(""); },
   // What is far off: hills in layers, each further one nearer the colour of the sky, mist between, moving slower the further it is.
-  far: (s, g, o) => { const at = o.sky && typeof o.sky === "object" ? o.sky : scene.at(o.sky || "day"), sky = at.bottom, near = o.far || scene.shade((s.course.land || {}).top || "#6dbb4a", -0.3);
+  // How high what is far off stands at u (across, in its own lengths), as a share of how tall its layer is: rolling hills, long
+  // dunes, peaks capped white, crags in steps, a low rim of craters, or mounds of rock and coral under water.
+  FAR: { hills: (u, k) => 0.55 + 0.3 * Math.sin(u + k) + 0.15 * Math.sin(u * 2.7 + k * 3),
+    dunes: (u, k) => { const v = u * 0.55 + k; return 0.42 + 0.3 * Math.sin(v + 0.35 * Math.sin(v)) + 0.06 * Math.sin(v * 2.3); },
+    peaks: (u, k) => { const f = u * 1.25 + k, n = Math.floor(f), r = f - n, tall = 0.7 + 0.9 * scene.chance(n, k); return 0.15 + tall * 1.45 * (1 - Math.abs(2 * r - 1)) + 0.05 * Math.sin(u * 21 + k); },
+    crags: (u, k) => { const f = u * 2 + k, n = Math.floor(f), r = f - n, a = 0.35 + 0.85 * scene.chance(n, k), b = 0.35 + 0.85 * scene.chance(n + 1, k), up = Math.max(0, Math.min(1, (r - 0.78) * 5)); return a + (b - a) * up * up * (3 - 2 * up) + 0.04 * Math.sin(u * 17 + k); },
+    craters: (u, k) => 0.3 + 0.07 * Math.sin(u * 0.8 + k) + 0.3 * Math.max(0, Math.sin(u * 2.1 + k)) ** 9,
+    reef: (u, k) => 0.3 + 0.55 * Math.abs(Math.sin(u * 1.05 + k)) ** 0.7 * (0.65 + 0.35 * Math.sin(u * 0.41 + k)) + 0.06 * Math.sin(u * 9 + k) },
+  far: (s, g, o) => { const at = o.sky && typeof o.sky === "object" ? o.sky : scene.at(o.sky || "day"), sky = at.bottom, near = o.far || scene.shade((s.course.land || {}).top || "#6dbb4a", -0.3), shape = side.FAR[o.shape] ? o.shape : "hills", high = side.FAR[shape];
     scene.sky(g, { ...at, scroll: s.cam.x * 0.03 });
     g.screen((d) => { const x = d.ctx;
       for (let i = 0; i < 4; i++) { const colour = side.mix(sky, near, (i + 1) / 5), y0 = H * (0.42 + i * 0.075), tall = 70 - i * 9, k = 0.05 + i * 0.12, seed = 11 + i * 7;
         x.fillStyle = colour; x.beginPath(); x.moveTo(-4, H + 4);
-        for (let a = -4; a <= W + 8; a += 8) { const u = (a + s.cam.x * k) / (260 - i * 35); x.lineTo(a, y0 - tall * (0.55 + 0.3 * Math.sin(u + seed) + 0.15 * Math.sin(u * 2.7 + seed * 3))); }
+        for (let a = -4; a <= W + 8; a += 6) { const u = (a + s.cam.x * k) / (260 - i * 35); x.lineTo(a, y0 - tall * high(u, seed)); }
         x.lineTo(W + 8, H + 4); x.closePath(); x.fill();
+        // Peaks keep snow above a line; each nearer range a little less of it, and greyer for the air before it.
+        if (shape === "peaks") { x.save(); x.clip(); x.fillStyle = side.mix(side.mix(colour, "#ffffff", 0.8), sky, 0.25 - i * 0.05); x.fillRect(0, 0, W, y0 - tall * (0.95 + i * 0.12)); x.restore(); }
+        // The face of each peak or crag away from the light falls into shade, down every slope that faces away.
+        if (shape === "peaks" || shape === "crags") { x.save(); x.clip(); x.globalAlpha = 0.18; x.fillStyle = scene.shade(colour, -0.5);
+          for (let a = -4; a <= W + 8; a += 6) { const u = (a + s.cam.x * k) / (260 - i * 35), here = high(u, seed), next = high(u + 6 / (260 - i * 35), seed); if (next < here) x.fillRect(a, y0 - tall * here, 6, tall * here + 4); } x.restore(); x.globalAlpha = 1; }
         const mist = x.createLinearGradient(0, y0 - 10, 0, y0 + 70); mist.addColorStop(0, "rgba(255,255,255,0)"); mist.addColorStop(1, "rgba(255,255,255,0.10)"); x.fillStyle = mist; x.fillRect(0, y0 - 10, W, 80); } }); },
   begin: (c) => {
     const p = c.player || {}, seed = (c.ground && c.ground.seed) || 1;
@@ -1108,6 +1121,29 @@ const world = {
     if (s.seen === "above") return scene.at(w.floor === "space" ? "space" : "day");
     if (s.view !== "onward" || !then || w.passes === false) return scene.at(kind);
     return scene.toward(scene.at(kind), scene.at(then), Math.max(0, Math.min(1, s.player.x / s.length)) ** 1.4); },
+  // What the land is made of, seen from the side, by what it is all on: its top, what is under it, the shape of what is far off,
+  // and what lies along it. A program's own land colours stand over these.
+  GROUNDS: { grass: { top: "#6dbb4a", soil: "#7a5a3f", far: "hills", lies: "blades" }, dirt: { top: "#8a6a48", soil: "#5e4330", far: "hills", lies: "stones" },
+    sand: { top: "#e6c98a", soil: "#c49a5c", far: "dunes", lies: "ripples" }, snow: { top: "#f3f7fb", soil: "#b9cadc", far: "peaks", lies: "glints" },
+    stone: { top: "#8e939b", soil: "#5b6068", far: "crags", lies: "stones" }, space: { top: "#a19fae", soil: "#4a4856", far: "craters", lies: "craters" },
+    water: { top: "#e0cc96", soil: "#b0925c", far: "reef", lies: "weed" }, wood: { top: "#b07f4e", soil: "#6e4c2e", far: "hills", lies: "planks" },
+    metal: { top: "#8a95a3", soil: "#4a535f", far: "crags", lies: "rivets" }, tiles: { top: "#dfe3e8", soil: "#9aa1ab", far: "hills", lies: "planks" } },
+  ground: (s) => { const w = s.game.world || {}; return { ...(world.GROUNDS[w.floor] || world.GROUNDS.grass), ...(w.land || {}) }; },
+  // What lies along the top of the land and what is in it below, by what it is made of; each the same wherever it is passed again.
+  lies: (s, g, land, L, R) => { const top = land.top, soil = land.soil, at = (x) => side.groundAt(s, x), x0 = (n) => Math.floor(L / n) * n;
+    // Under the top: two seams that follow the land down, and stones set in it.
+    for (const [deep, k] of [[34, -0.16], [78, -0.26]]) { g.ctx.strokeStyle = scene.shade(soil, k); g.ctx.lineWidth = 3; g.ctx.globalAlpha = 0.5; g.ctx.beginPath(); for (let x = x0(10); x <= R; x += 10) { const y = at(x) + deep + 5 * Math.sin(x * 0.013 + deep); x === x0(10) ? g.ctx.moveTo(x, y) : g.ctx.lineTo(x, y); } g.ctx.stroke(); g.ctx.globalAlpha = 1; }
+    for (let x = x0(37); x <= R; x += 37) { const r = scene.chance(Math.round(x / 37), 7); if (r < 0.45) continue; const y = at(x) + 18 + 120 * scene.chance(Math.round(x / 37), 8), wide = 4 + 7 * r; g.ellipse(x, y, wide, wide * 0.62, scene.shade(soil, -0.22)); g.ellipse(x - wide * 0.25, y - wide * 0.22, wide * 0.45, wide * 0.2, scene.shade(soil, 0.12)); }
+    const each = { blades: 23, stones: 29, ripples: 31, glints: 19, craters: 61, weed: 41, planks: 48, rivets: 48 }[land.lies] || 23;
+    for (let x = x0(each); x <= R; x += each) { const n = Math.round(x / each), r = scene.chance(n, 3), y = at(x);
+      if (land.lies === "blades") { if (r > 0.55) { g.line(x, y, x - 3, y - 6 - 5 * r, scene.shade(top, 0.15), 2); g.line(x + 3, y, x + 5, y - 5 - 4 * r, scene.shade(top, 0.05), 2); } if (r > 0.93) g.circle(x + 6, y - 3, 2.4, ["#fff3a6", "#ffc2d6", "#ffffff"][Math.floor(r * 100) % 3]); }
+      else if (land.lies === "stones") { if (r > 0.5) { const wide = 3 + 6 * r; g.ellipse(x, y - wide * 0.3, wide, wide * 0.6, scene.shade(top, -0.18)); g.ellipse(x - wide * 0.3, y - wide * 0.55, wide * 0.45, wide * 0.2, scene.shade(top, 0.25)); } }
+      else if (land.lies === "ripples") { g.ctx.strokeStyle = scene.shade(top, -0.12); g.ctx.lineWidth = 2; g.ctx.beginPath(); g.ctx.moveTo(x - 9, y + 6 + 4 * r); g.ctx.quadraticCurveTo(x, y + 2 + 4 * r, x + 9, y + 6 + 4 * r); g.ctx.stroke(); if (r > 0.92) g.ellipse(x + 5, y - 2, 4, 3, "#f6e9d4"); }
+      else if (land.lies === "glints") { if (r > 0.6) { const k = 0.5 + 0.5 * Math.sin(s.t * 3 + n); g.circle(x, y + 3 + 6 * r, 1.6 + k, scene.rgba("#ffffff", 0.5 + 0.5 * k)); } if (r < 0.2) g.ellipse(x, y + 10, 14, 3, scene.rgba("#9fb8d6", 0.35)); }
+      else if (land.lies === "craters") { if (r > 0.45) { const wide = 8 + 14 * r; g.ellipse(x, y + 5, wide, wide * 0.28, scene.shade(top, -0.3)); g.ctx.strokeStyle = scene.shade(top, 0.2); g.ctx.lineWidth = 1.5; g.ctx.beginPath(); g.ctx.ellipse(x, y + 4, wide, wide * 0.28, 0, Math.PI, 2 * Math.PI); g.ctx.stroke(); } }
+      else if (land.lies === "weed") { if (r > 0.35) { const tall = 22 + 46 * r, sway = Math.sin(s.t * 1.3 + n) * 7, c = ["#2f7d5b", "#3c9a6a", "#7a4f8f"][n % 3]; g.ctx.strokeStyle = c; g.ctx.lineWidth = 4; g.ctx.lineCap = "round"; g.ctx.beginPath(); g.ctx.moveTo(x, y + 2); g.ctx.bezierCurveTo(x + sway, y - tall * 0.35, x - sway, y - tall * 0.7, x + sway * 1.4, y - tall); g.ctx.stroke(); } if (r < 0.08) g.ellipse(x + 8, y - 1, 6, 4, "#f2c6b4"); }
+      else if (land.lies === "planks") { g.line(x, y + 2, x, y + 26, scene.shade(top, -0.28), 2); if (r > 0.6) g.circle(x + 12, y + 10, 1.8, scene.shade(top, -0.35)); }
+      else if (land.lies === "rivets") { g.line(x, y + 2, x, y + 40, scene.shade(top, -0.3), 2); g.circle(x - 6, y + 8, 2, scene.shade(top, 0.25)); g.circle(x + 6, y + 8, 2, scene.shade(top, 0.25)); } } },
   // How long a person takes to see what comes and begin to move: simple reaction to what is seen is about a quarter of a second.
   SEE: 0.3,
   // Whether a harmful thing that comes at the player from ahead on a run onward may come now. The player may be going at any speed
@@ -1311,13 +1347,14 @@ const world = {
     ...(c.time ? [{ label: "Time", value: `${Math.max(0, Math.ceil(c.time - s.t))}s` }] : []), ...(c.goal ? [{ label: "Goal", value: c.goal }] : []),
     ...(s.view === "onward" || s.goal ? [{ label: "Distance", value: `${Math.min(100, Math.round((100 * s.player.x) / (s.goal ? s.goal.x : s.length)))}%` }] : [])]; },
   draw: (s, g) => {
-    const c = s.game, w = c.world || {}, p = s.player, land = w.land || {}, top = land.top || "#6dbb4a", soil = land.soil || "#7a5a3f", sky = world.sky(s), lit = light.of(sky);
+    const c = s.game, w = c.world || {}, p = s.player, land = world.ground(s), top = land.top, soil = land.soil, sky = world.sky(s), lit = light.of(sky), under = sky.kind === "sea";
     // What is behind it.
     if (s.seen === "above") { if ((w.floor || "grass") === "space") { scene.sky(g, { kind: "space" }); scene.stars(g, { n: 140, seed: 1, scroll: { x: s.cam.x * 0.15, y: s.cam.y * 0.15 } }); } else scene.floor(g, { kind: w.floor || "grass", scroll: { x: s.cam.x - W / 2, y: s.cam.y - H / 2 }, seed: 1 }); }
-    else { side.far({ ...s, course: { land: { top } } }, g, { sky });
+    else { side.far({ ...s, course: { land: { top } } }, g, { sky, shape: under ? "reef" : land.far === "reef" ? "hills" : land.far, far: under ? side.mix(scene.shade(sky.mid, -0.35), "#2a5f5a", 0.4) : undefined });
       // What stands between the far hills and the land takes on the colour of the air between, and the air is thicker low down.
-      if (w.scenery === "forest") scene.trees(g, { y: H * 0.72, size: 120, color: side.mix(side.mix(scene.shade(top, -0.45), "#3a4a3a", 0.3), sky.mid, 0.2), seed: 5, scroll: s.cam.x * 0.55 });
-      if (w.scenery === "town") scene.skyline(g, { y: H * 0.74, tall: 150, color: side.mix(side.mix(scene.shade(top, -0.5), "#38405a", 0.5), sky.mid, 0.2), seed: 4, scroll: s.cam.x * 0.45 });
+      // Under the water and in space nothing grows or is built there.
+      if (w.scenery === "forest" && !under && w.floor !== "space") scene.trees(g, { y: H * 0.72, size: 120, color: side.mix(side.mix(scene.shade(top, -0.45), "#3a4a3a", 0.3), sky.mid, 0.2), seed: 5, scroll: s.cam.x * 0.55 });
+      if (w.scenery === "town" && !under && w.floor !== "space") scene.skyline(g, { y: H * 0.74, tall: 150, color: side.mix(side.mix(scene.shade(top, -0.5), "#38405a", 0.5), sky.mid, 0.2), seed: 4, scroll: s.cam.x * 0.45 });
       if (w.scenery === "forest" || w.scenery === "town") g.screen((d) => { const f = d.ctx.createLinearGradient(0, H * 0.5, 0, H * 0.76); f.addColorStop(0, scene.rgba(sky.bottom, 0)); f.addColorStop(1, scene.rgba(sky.bottom, 0.28)); d.ctx.globalAlpha = 1; d.ctx.fillStyle = f; d.ctx.fillRect(0, H * 0.5, W, H * 0.26); }); }
     const sx = s.cam.shake ? Math.sin(s.t * 91) * s.cam.shake : 0, sy = s.cam.shake ? Math.cos(s.t * 77) * s.cam.shake : 0, L = s.cam.x - W / 2 - 60, R = s.cam.x + W / 2 + 60;
     g.ctx.save(); g.ctx.translate(W / 2 - s.cam.x + sx, H / 2 - s.cam.y + sy);
@@ -1325,7 +1362,7 @@ const world = {
     if (s.land) { const edge = []; for (let x = L; x <= R; x += 10) edge.push([x, side.groundAt(s, x)]); const deep = Math.max(...edge.map((e) => e[1])) + H, f = g.ctx.createLinearGradient(0, s.cam.y - H * 0.2, 0, s.cam.y + H * 0.6); f.addColorStop(0, scene.shade(soil, 0.08)); f.addColorStop(1, scene.shade(soil, -0.45));
       g.ctx.fillStyle = f; g.ctx.beginPath(); g.ctx.moveTo(L, deep); edge.forEach(([x, y]) => g.ctx.lineTo(x, y)); g.ctx.lineTo(R, deep); g.ctx.closePath(); g.ctx.fill(); g.ctx.lineJoin = "round"; g.ctx.lineCap = "round";
       [[18, scene.shade(top, -0.22)], [12, top], [3, scene.shade(top, 0.28)]].forEach(([wide, colour], i) => { g.ctx.strokeStyle = colour; g.ctx.lineWidth = wide; g.ctx.beginPath(); edge.forEach(([x, y], j) => (j ? g.ctx.lineTo(x, y + (i === 2 ? -4 : 3)) : g.ctx.moveTo(x, y + (i === 2 ? -4 : 3)))); g.ctx.stroke(); });
-      for (let x = Math.floor(L / 23) * 23; x <= R; x += 23) { const r = scene.chance(Math.round(x / 23), 3), y = side.groundAt(s, x); if (r > 0.55) { g.line(x, y, x - 3, y - 6 - 5 * r, scene.shade(top, 0.15), 2); g.line(x + 3, y, x + 5, y - 5 - 4 * r, scene.shade(top, 0.05), 2); } if (r > 0.93) g.circle(x + 6, y - 3, 2.4, ["#fff3a6", "#ffc2d6", "#ffffff"][Math.floor(r * 100) % 3]); } }
+      world.lies(s, g, land, L, R); }
     if (s.ledges) { const deep = Math.max(...s.ledges.map((l) => l.y)) + 160; g.ctx.fillStyle = { water: "#2f7fc0", lava: "#d0461c", clouds: "#e9eef6", pit: "#1c1720" }[w.below || "water"] || "#2f7fc0"; g.ctx.fillRect(L, deep, R - L, H * 2);
       for (const l of s.ledges) { if (l.x > R || l.x + l.w < L) continue; const body = g.ctx.createLinearGradient(0, l.y, 0, l.y + 90); body.addColorStop(0, scene.shade(soil, 0.05)); body.addColorStop(1, scene.shade(soil, -0.4)); g.ctx.fillStyle = body; g.ctx.beginPath(); g.ctx.moveTo(l.x + 6, l.y); g.ctx.lineTo(l.x + l.w - 6, l.y); g.ctx.quadraticCurveTo(l.x + l.w + 4, l.y + 40, l.x + l.w - 24, l.y + 86); g.ctx.lineTo(l.x + 24, l.y + 86); g.ctx.quadraticCurveTo(l.x - 4, l.y + 40, l.x + 6, l.y); g.ctx.fill();
         g.rect(l.x, l.y - 6, l.w, 16, scene.shade(top, -0.2), { r: 8 }); g.rect(l.x, l.y - 8, l.w, 12, top, { r: 7 }); g.rect(l.x + 6, l.y - 7, l.w - 12, 3, scene.shade(top, 0.3), { r: 2 }); }
@@ -1362,7 +1399,10 @@ const world = {
     for (const t of s.texts) g.text(t.words, t.x, t.y - (0.8 - t.life) * 60, { size: 20, weight: 800, color: "#fff7cf", align: "center", alpha: Math.min(1, t.life * 2.5), glow: 6, glowColor: "#000" });
     g.ctx.restore();
     // What is nearest passes in front, faster than the land; then the weather, and everything in the colours of the one light.
-    if (s.view === "onward" && s.land && w.scenery !== "none") scene.near(g, { kind: w.scenery === "town" ? "posts" : "grass", color: scene.mix(scene.shade(soil, -0.62), sky.top, 0.25), scroll: s.cam.x * 1.3, tall: 84, many: 0.3 });
+    if (s.view === "onward" && s.land && w.scenery !== "none") scene.near(g, { kind: w.scenery === "town" && !under ? "posts" : ["blades", "weed"].includes(land.lies) ? "grass" : "stones", color: scene.mix(scene.shade(soil, -0.62), sky.top, 0.25), scroll: s.cam.x * 1.3, tall: 84, many: 0.3 });
+    // Under the water what breathes there rises: bubbles, each its own size and speed, wobbling as they go.
+    if (under && s.seen === "side") g.screen((d) => { for (let i = 0; i < 26; i++) { const r = scene.chance(i, 17), q = scene.chance(i + 40, 17), size = 2 + 5 * q, y = H + 20 - (((s.t * (30 + 50 * r) + r * 900) % (H + 40))), x = ((r * W * 1.7 - s.cam.x * (0.2 + 0.5 * q)) % W + W) % W + Math.sin(s.t * 2 + i) * 6;
+      d.circle(x, y, size, "rgba(220,245,255,0.14)", { line: "rgba(230,250,255,0.55)", width: 1.2 }); d.circle(x - size * 0.35, y - size * 0.35, size * 0.28, "rgba(255,255,255,0.7)"); } });
     const falls = w.weather && w.weather !== "none" ? w.weather : ({ storm: "rain", snow: "snow" })[w.sky] || ""; if (s.seen === "side" && weather[falls]) weather[falls](g, { wind: 0.25 });
     if (w.sky === "storm" && s.seen === "side" && s.t % 7.3 < 0.14) { weather.lightning(g, W * (0.2 + 0.6 * scene.chance(Math.floor(s.t / 7.3), 4)), Math.floor(s.t / 7.3)); light.flash(g, "#dfe8ff", 0.3); }
     if (s.seen === "side" || w.floor === "space") light.grade(g, sky, 0.14);
