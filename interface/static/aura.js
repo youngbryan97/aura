@@ -1611,6 +1611,15 @@ function updateLanePlaceholder() {
     const messages = DOM.messages || $('messages');
     const show = transcriptIsEmpty(messages) && !state.conversationReady;
     placeholder.hidden = !show;
+    const label = placeholder.querySelector('.sys-box');
+    if (show && label) {
+        const lane = state.conversationLane;
+        const key = conversationLaneStateKey(lane);
+        label.textContent = !lane ? LANE_INITIALIZING_PLACEHOLDER
+            : key === 'working' ? 'Aura is working on another task.'
+            : key === 'thinking' ? 'Aura is replying.'
+            : `Aura is ${LANE_STATES[key].inline}.`;
+    }
 }
 
 function hydrateRecentConversation(entries) {
@@ -2254,7 +2263,8 @@ function applyBootstrapPayload(payload, { hydrateConversationHistory = false } =
         : flags.some(flag => ['thermal_guard', 'coherence_low', 'fragmentation_high', 'contradictions_present', 'beliefs_contested', 'tool_unavailable', 'executive_hold'].includes(flag))
             ? 'degraded'
         : (payload.session && payload.session.connected) ? 'online' : 'offline';
-    setConnectionVisual(connectionMode, !runtimeHealthy ? runtimeHealthStatusText(payload) : laneNotReady ? conversationLaneStatusText(lane) : '');
+    const laneLabel = laneNotReady || laneHasActiveGeneration(lane) ? conversationLaneStatusText(lane) : '';
+    setConnectionVisual(connectionMode, !runtimeHealthy ? runtimeHealthStatusText(payload) : laneLabel);
     syncSplashState(payload);
 
     if (hydrateConversationHistory && payload.conversation && Array.isArray(payload.conversation.recent)) {
@@ -7444,8 +7454,9 @@ function applyRuntimeHeartbeat(payload) {
     state.runtimeHealthBlockers = runtimeHealthBlockers(payload);
     if (healthy) {
         showConnToast(false);
-        if (state.conversationLane) {
-            applyConversationLane(state.conversationLane, payload.runtime_status || payload.status || 'healthy');
+        const lane = conversationLaneFromPayload(payload) || state.conversationLane;
+        if (lane) {
+            applyConversationLane(lane, payload.runtime_status || payload.status || 'healthy');
         } else {
             setConnectionVisual('online');
         }
@@ -7467,7 +7478,8 @@ function applyRuntimeHeartbeat(payload) {
 // `tier`   the technical badge, where our own vocabulary is fine
 const LANE_STATES = {
     ready:        { label: 'Ready',              inline: 'ready',                     tier: 'CORTEX READY' },
-    thinking:     { label: 'Thinking',           inline: 'thinking',                  tier: 'CORTEX THINKING' },
+    thinking:     { label: 'Replying',           inline: 'replying',                  tier: 'CORTEX THINKING' },
+    working:      { label: 'Working',            inline: 'working on another task',   tier: 'CORTEX WORKING' },
     memory_guard: { label: 'Low on memory',      inline: 'low on memory',             tier: 'CORTEX MEMORY GUARD' },
     route_blocked:{ label: 'Reply path blocked', inline: 'unable to route a reply',   tier: 'CORTEX ROUTE BLOCKED' },
     timeout:      { label: 'Took too long',      inline: 'taking longer than usual',  tier: 'CORTEX TIMEOUT' },
@@ -7488,6 +7500,7 @@ function conversationLaneStateKey(lane) {
     const failureClass = laneFailureClass(lane);
     if (lane.conversation_ready) return 'ready';
     if (laneHasForegroundGeneration(lane)) return 'thinking';
+    if (laneHasActiveGeneration(lane)) return 'working';
     if (failureClass === 'memory_guard') return 'memory_guard';
     if (failureClass === 'cognitive_engine') return 'route_blocked';
     // While she is still at the person's own request, one of her own slower thoughts running out of time is not the
@@ -7536,9 +7549,10 @@ function applyConversationLane(lane, healthStatus = '') {
     const activeGeneration = laneHasForegroundGeneration(effectiveLane);
     if (state.connected) {
         const healthy = laneHealthIsOperational(effectiveLane, healthStatus);
-        const laneOperational = (state.conversationReady || activeGeneration) && healthy;
+        const laneBusy = laneHasActiveGeneration(effectiveLane);
+        const laneOperational = (state.conversationReady || laneBusy) && healthy;
         const connectionMode = laneOperational ? 'online' : 'degraded';
-        setConnectionVisual(connectionMode, !laneOperational ? laneText : '');
+        setConnectionVisual(connectionMode, !laneOperational || laneBusy ? laneText : '');
     }
 
     if (state.conversationReady && !activeGeneration && !state.isSubmitting) {

@@ -33,7 +33,7 @@ def _extract(source: str, start_marker: str, end_marker: str) -> str:
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js required")
 def test_thin_heartbeat_keeps_the_last_known_conversation_readiness():
     source = AURA_JS.read_text(encoding="utf-8")
-    production = _extract(
+    production = _extract(source, "function bootSnapshotFromPayload(", "function runtimeRevisionPolicySatisfied(") + "\n" + _extract(
         source,
         "function blockerIsConversationReadiness(",
         "function conversationPayloadBusy(",
@@ -96,3 +96,37 @@ def test_thin_heartbeat_keeps_the_last_known_conversation_readiness():
     )
     assert result.returncode == 0, result.stderr or result.stdout
     assert "OK" in result.stdout
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js required")
+def test_background_work_is_operational_and_never_labelled_startup_or_replying():
+    source = AURA_JS.read_text(encoding="utf-8")
+    parts = [
+        _extract(source, "const LANE_INITIALIZING_PLACEHOLDER", "function hydrateRecentConversation("),
+        _extract(source, "function laneIsStandby(", "function surfaceWorkloadMode("),
+        _extract(source, "function laneFailureClass(", "const REQUIRED_RUNTIME_PROBES"),
+        _extract(source, "const LANE_STATES =", "function applyConversationLane("),
+    ]
+    script = """
+    const assert = require('node:assert/strict');
+    const label = {};
+    const placeholder = { querySelector: () => label };
+    const DOM = { messages: { children: [] } };
+    const $ = () => placeholder;
+    const state = { conversationReady: false, runtimeHealthy: true };
+    """ + "\n".join(parts) + """
+    state.conversationLane = { state: 'ready', conversation_ready: false,
+                               foreground_owned: false, active_generations: 1 };
+    assert.equal(conversationLaneStatusText(state.conversationLane), 'Working');
+    assert.equal(laneHealthIsOperational(state.conversationLane, 'working'), true);
+    updateLanePlaceholder();
+    assert.equal(label.textContent, 'Aura is working on another task.');
+    state.conversationLane.foreground_owned = true;
+    updateLanePlaceholder();
+    assert.equal(label.textContent, 'Aura is replying.');
+    state.conversationReady = true;
+    updateLanePlaceholder();
+    assert.equal(placeholder.hidden, true);
+    """
+    result = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr or result.stdout
