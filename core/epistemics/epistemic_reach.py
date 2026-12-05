@@ -49,6 +49,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
 
+from core.epistemics.what_she_has_verified import INCONCLUSIVE as VERDICT_INCONCLUSIVE
 from core.epistemics.what_she_has_verified import Attestation, SourceReading
 from core.runtime.errors import record_degradation
 
@@ -68,7 +69,6 @@ _RECOVERABLE = (
 
 VERDICT_SUPPORTED = "SUPPORTED"
 VERDICT_CONTRADICTED = "CONTRADICTED"
-VERDICT_INCONCLUSIVE = "INCONCLUSIVE"
 
 # Same threshold family as the calibration gate's felt coupling.
 FELT_CONFIDENCE_GATE = 0.45

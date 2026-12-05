@@ -38,7 +38,7 @@ from core.runtime.lockdep import checked_lock
 
 logger = logging.getLogger("Aura.Epistemics.Verified")
 
-SUPPORTED, CONTRADICTED = "SUPPORTED", "CONTRADICTED"
+SUPPORTED, CONTRADICTED, INCONCLUSIVE = "SUPPORTED", "CONTRADICTED", "INCONCLUSIVE"
 VERIFIED, DISPUTED, SINGLE_SOURCE, REFUTED, UNSETTLED = "verified", "disputed", "single_source", "refuted", "unsettled"
 
 #: What a source is, by its publisher. Reference, official and primary sources stand above news; news above the rest.
@@ -488,7 +488,9 @@ class VerifiedFacts:
     def attest(self, claim: str, url: str, verdict: str, quote: str = "", *, source_digest: str = "",
                canonical_url: str = "") -> Fact | None:
         """Keep what a source said of a checkable claim; a program's own reading is attested with it where it can."""
-        if verdict not in (SUPPORTED, CONTRADICTED) or urlparse(url).scheme not in ("http", "https") or not checkable(claim):
+        if (verdict not in (SUPPORTED, CONTRADICTED, INCONCLUSIVE)
+                or (verdict == INCONCLUSIVE and not source_digest)
+                or urlparse(url).scheme not in ("http", "https") or not checkable(claim)):
             return None
         source = Attestation(url=url, verdict=verdict, quote=" ".join(str(quote).split())[:300],
                              source_digest=source_digest, canonical_url=canonical_url)

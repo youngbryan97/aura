@@ -225,7 +225,7 @@ async def consulted(question: str, *, knowing: str = "", told: Sequence[Told] = 
     """
     from core.epistemics.what_her_record_refutes import reading_of
     from core.epistemics.what_she_has_verified import (
-        SUPPORTED, VERIFIED, Attestation, Fact, counts, dated,
+        INCONCLUSIVE, SUPPORTED, VERIFIED, Attestation, Fact, counts, dated,
     )
     from core.rebuilding.her_model import ask_her_model
     from core.security.prompt_fencing import fence
@@ -259,16 +259,17 @@ async def consulted(question: str, *, knowing: str = "", told: Sequence[Told] = 
             continue
         if requires_current and read_at != today:
             continue
-        reading = Attestation(source.address, SUPPORTED, source.words, read_at, digest,
+        reading = Attestation(source.address, INCONCLUSIVE, source.words, read_at, digest,
                               canonical_url=source.canonical_url, related_urls=source.related_urls)
-        if not counts(reading.tier):
-            continue
-        relation = await asyncio.to_thread(reading_of, source.words, answer)
-        if relation == "contradiction":
-            logger.info("a published source contradicts the consultation answer")
-            return "", THROWN_OUT
-        if relation == "entailment":
-            readings.append(reading)
+        if counts(reading.tier):
+            relation = await asyncio.to_thread(reading_of, source.words, answer)
+            if relation == "contradiction":
+                logger.info("a published source contradicts the consultation answer")
+                return "", THROWN_OUT
+            if relation == "entailment":
+                reading = replace(reading, verdict=SUPPORTED)
+        # Material can connect copies even when its excerpt casts no vote.
+        readings.append(reading)
     assessment = Fact(answer, readings).assessment(today)
     return answer, (CHECKED if assessment.status == VERIFIED else UNCHECKED)
 

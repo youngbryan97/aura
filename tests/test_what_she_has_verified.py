@@ -471,3 +471,22 @@ async def test_explicit_check_preserves_canonical_ancestry_in_the_verified_store
     assert store.get(claim).status == SINGLE_SOURCE
     await asyncio.to_thread(flush_writes_behind)
     assert VerifiedFacts(store.path).get(claim).status == SINGLE_SOURCE
+
+
+def test_inconclusive_material_preserves_lineage_without_casting_a_vote(tmp_path):
+    from core.epistemics.what_she_has_verified import INCONCLUSIVE, SINGLE_SOURCE, SUPPORTED, UNSETTLED, VerifiedFacts
+    from core.runtime.atomic_writer import flush_writes_behind
+
+    claim = "Mount Everest is 8,849 metres tall."
+    original = "https://www.nasa.gov/original"
+    bridge = "https://www.noaa.gov/intermediate"
+    copy = "https://www.reuters.com/reprint"
+    store = VerifiedFacts(tmp_path / "facts.json")
+    assert store.attest(claim, bridge, INCONCLUSIVE, source_digest="intermediate", canonical_url=original).status == UNSETTLED
+    store.attest(claim, original, SUPPORTED, source_digest="original")
+    store.attest(claim, copy, SUPPORTED, source_digest="reprint", canonical_url=bridge)
+    flush_writes_behind()
+
+    observed = VerifiedFacts(store.path).get(claim).assessment()
+    assert observed.status == SINGLE_SOURCE
+    assert tuple(reading.url for reading in observed.basis) == (original,)

@@ -72,6 +72,25 @@ def test_consultation_requires_independent_material_and_publishers(monkeypatch):
         assert asyncio.run(sources.consulted("What is it for?", told=[first, reading])) == (answer, verdict)
 
 
+@pytest.mark.parametrize("bridge_url", ["https://www.noaa.gov/copy", "https://example.org/copy"])
+def test_a_nonvoting_reading_can_connect_two_copies(monkeypatch, bridge_url):
+    import core.epistemics.what_her_record_refutes as record
+    from core.epistemics.what_she_has_verified import source_text_digest
+
+    answer = "You land the craft on the pad."
+    _model_says(monkeypatch, answer)
+    neutral = "The full report is available from the authors."
+    monkeypatch.setattr(record, "reading_of", lambda premise, _: "neutral" if premise == neutral else "entailment")
+    first, = _told("Land on the pad.")
+    bridge = replace(first, address=bridge_url, canonical_url=first.address,
+                     words=neutral, material_digest=source_text_digest(neutral))
+    second = replace(first, address="https://www.esa.int/training", canonical_url=bridge.address,
+                     words="A descent ends on the landing pad.", material_digest=source_text_digest("Reprint"))
+
+    assert asyncio.run(sources.consulted(first.question, told=[first, second])) == (answer, sources.CHECKED)
+    assert asyncio.run(sources.consulted(first.question, told=[first, second, bridge])) == (answer, sources.UNCHECKED)
+
+
 def test_outdated_or_unattributed_sources_cannot_corroborate_a_current_answer(monkeypatch):
     from core.epistemics.what_she_has_verified import source_text_digest
 
