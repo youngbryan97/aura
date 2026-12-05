@@ -9231,6 +9231,20 @@ needs her 27B free (her app down, or her app's own influence trials).
       3dabc06dc says this the wrong way round; what changed is as written here. A lighthouse game still held three tests
       of a hedgehog game made before it, each asking for what it has not. They are let go (85bb1e6b0), leaving the two
       faults that are its own: "Saved" drawn again, and a wreck counted as a win.
+    - 5 December, 11:10. What her own work came to overnight, with what is above running. An album app was finished at
+      03:48, all 28 checks holding, written whole again past the "Track Row" its design asked for. A squirrel game was let
+      go at 21 of 28, and the Little Virtual Computer at 31 of 33, each said to be as far as she can take it as it is made.
+      Six of the squirrel game's seven failures are tests of three rules written from two words filed with it before the
+      4 December fix, while chess was played in En Croissant: "Continue the current game in En Croissant from where you
+      left off" and "Play the game already open in En Croissant. Resume from the current position." Her ledger keeps such
+      words without when or where they were said, so they cannot be bound again by what the conversation was on.
+      Read by meaning instead, by the reader that tells whether a request names a program here, and asked whether what the
+      words ask for is done in that program: of her ledger's 71 texts, the two words above and nothing else. On 20
+      requests written for it afterwards, 10 read right, and four that say how a program being made should be ("Use the
+      same dark colours as Spotify") were read as done in the other program. Asked with the program being made named,
+      the best of three ways of asking read 16 of 21 of those same requests right and still took five of that kind away.
+      Nothing of it is built in: taking a word that is asked from a program is worse than leaving one that is not. Open:
+      telling the words given to a work that are not of it, for those given before 4 December.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her
