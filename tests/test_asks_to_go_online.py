@@ -212,6 +212,30 @@ def test_without_the_reader_a_program_is_named_only_as_written_as_a_name(monkeyp
     assert continues_there("Watch it on youtube.com", "Now another one.", "https://www.youtube.com") is False
 
 
+def test_the_programs_here_are_every_application_the_machine_keeps_and_those_her_registry_knows(monkeypatch):
+    """LIVE 5 December 2026 her registry knew the programs it has a profile of, the Applications folders the rest of what was
+    installed, and none of them Calendar, Music or Maps, which the machine keeps in a folder of its own: "Open Calendar" named
+    no program. The machine's own list of what it can open is read as well."""
+    from core.container import ServiceContainer
+    from core.epistemics import what_her_record_refutes
+    from core.epistemics import where_a_request_is_done as where
+    from core.runtime import app_target_resolution
+
+    class Registry:
+        @staticmethod
+        def all_apps():
+            return [app_target_resolution.InstalledApp(name="Mail", path="/System/Applications/Mail.app")]
+
+    monkeypatch.setattr(ServiceContainer, "peek", staticmethod(lambda name, default=None: Registry() if name == "app_registry" else default))
+    monkeypatch.setattr(app_target_resolution, "installed_app_inventory", lambda **_: (
+        app_target_resolution.InstalledApp(name="Calendar", path="/System/Applications/Calendar.app"),
+        app_target_resolution.InstalledApp(name="en-croissant", path="/Applications/en-croissant.app"),
+    ))
+    assert where.installed_program_names() == ["Calendar", "Mail", "en-croissant"]
+    monkeypatch.setattr(what_her_record_refutes, "_reader", lambda: None)
+    assert where.program_it_names("Open Calendar and add lunch with Sam on Friday.") == "Calendar"
+
+
 def test_the_ceiling_reaches_her_browser_when_she_goes_on_with_it(monkeypatch):
     from core.phases.response_contract import requested_effect_ceiling
 

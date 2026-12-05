@@ -409,14 +409,15 @@ def _a_program_here_named(text: str) -> str:
     try:
         from core.capabilities.app_registry import get_app_registry
 
-        names = [app.name for app in get_app_registry().all_apps() if app.name] or None
+        names = [app.name for app in get_app_registry().all_apps() if app.name]
     except (ImportError, AttributeError, OSError, RuntimeError) as exc:
         record_degradation("desktop_task.programs_here", exc, severity="info",
-                           action="read the objective with the programs found in the Applications folders")
-        names = None
-    from core.epistemics.where_a_request_is_done import program_it_names
+                           action="read the objective with the programs found in the machine's application folders")
+        names = []
+    from core.epistemics.where_a_request_is_done import installed_program_names, program_it_names
 
-    return program_it_names(text, names)
+    # The registry knows the programs it has a profile of; the machine's own folders hold the rest (Calendar, Music, Maps).
+    return program_it_names(text, [*names, *installed_program_names()])
 
 
 class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill):
