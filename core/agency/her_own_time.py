@@ -15,6 +15,7 @@ import asyncio
 import dataclasses
 import json
 import logging
+import re
 import time
 from collections.abc import Awaitable, Callable, Iterable
 from pathlib import Path
@@ -24,7 +25,7 @@ from pydantic import BaseModel, Field
 
 from core.affect.what_an_act_was_worth import as_she_is, what_it_was_worth
 from core.agency.her_inquiries import KEPT, Inquiry
-from core.agency.what_she_does_next import CameOf, Option, WhatSheDoesNext, get_what_she_does_next
+from core.agency.what_she_does_next import CameOf, Chosen, Option, WhatSheDoesNext, get_what_she_does_next
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_async_lock, checked_lock
 from core.understanding.requests_of_her import HERSELF  # noqa: F401 - who her own requests are from, as her own time names it
@@ -46,6 +47,29 @@ ANSWERED_WITHIN_S = 1800.0
 HELD, READ = 24, 4000
 #: How many of her thoughts on what she did are kept, and how long she is given to think of one, in seconds.
 THOUGHTS, THINKING_S = 24, 300.0
+THOUGHT_CHARS = 1600
+_SENTENCE_END = re.compile(r"[.!?][\"”’\)\]]*(?=\s|$)")
+
+
+def _complete_excerpt(text: str, limit: int) -> str:
+    """Keep complete sentences when storage has to shorten a reflection."""
+    words = " ".join(str(text or "").split())
+    if len(words) <= limit:
+        return words
+    end = max((match.end() for match in _SENTENCE_END.finditer(words) if match.end() <= limit), default=0)
+    return words[:end]
+
+
+def recorded_action_account(find: dict[str, Any]) -> str:
+    """Speak from a selected act and its observed outcome, without reinterpreting reflection prose."""
+    outcome = find.get("outcome")
+    if not isinstance(outcome, dict) or not isinstance(outcome.get("decision"), dict):
+        return ""
+    choice = outcome["decision"]
+    what, why, came = (outcome.get(key) for key in ("what_you_did", "why_you_did_it", "what_came_of_it"))
+    if (not choice.get("id") or not choice.get("at") or not all(isinstance(part, str) and part.strip() for part in (what, why, came))):
+        return ""
+    return f"I chose to {what.rstrip('.!?')}. {why} I recorded this outcome. {came[:1].upper() + came[1:].rstrip('.!?')}."
 
 
 class Thought(BaseModel):
@@ -149,7 +173,12 @@ class HerOwnTime:
                 self.chooser.learn(chosen, CameOf(put_down=True, what="her Will refused it"), cost_s=option.cost_s)
                 logger.info("Her Will refused it: %s", option.what[:160])
                 return None
-            self.doing = {"id": option.id, "kind": option.kind, "what": option.what, "why": option.why, "since": time.time()}
+            why = ("I was already committed to this work." if option.owed else
+                   "It ranked first on a draw from my estimates of what the available actions were worth.")
+            decision = {"id": chosen.id, "at": chosen.at, "expected": chosen.expected, "uncertainty": chosen.unsure,
+                        "drawn": chosen.drawn, "counted": chosen.counted, "owed": option.owed}
+            self.doing = {"id": option.id, "kind": option.kind, "what": option.what, "why": why,
+                          "offered_because": option.why, "decision": decision, "since": time.time()}
             await self.keep()
             began = time.monotonic()
             spoken_to, as_it_began = self._spoken_to, await asyncio.to_thread(as_she_is)
@@ -171,7 +200,7 @@ class HerOwnTime:
             if came.worth is None and not (came.put_down or came.declined) and self._spoken_to == spoken_to:
                 worth = await asyncio.to_thread(what_it_was_worth, as_it_began, await asyncio.to_thread(as_she_is))
                 came = dataclasses.replace(came, worth=worth)
-            thought = await self._thought_of(option, came)
+            thought = await self._thought_of(chosen, came)
             reward = await asyncio.to_thread(self.chooser.learn, chosen, came, cost_s=option.cost_s)
             # Where she put something down for what she did next, what this came to is what putting it down came to.
             from core.agency.in_the_middle_of_something import what_came_next
@@ -184,16 +213,15 @@ class HerOwnTime:
             return {"what": option.what, "kind": option.kind, "why": chosen.says(), "came": came.what, "got": came.got, "reward": reward,
                     "thinks": thought["thinks"] if thought is not None else ""}
 
-    async def _thought_of(self, option: Option, came: CameOf) -> dict[str, Any] | None:
+    async def _thought_of(self, chosen: Chosen, came: CameOf) -> dict[str, Any] | None:
         """What she makes of what she did, where she makes anything of it: kept, and where she would tell somebody, among what
         she would tell. None where she was not asked or said nothing that could be read."""
-        if self.reflects is None:
+        if self.reflects is None or came.declined or came.put_down:
             return None
         # What came of it is given in words. How far it got is her chooser's reckoning, and is not handed to her model as a number to
         # read: LIVE 4 December 2026 "how_far_it_got": 0.0 beside "16 of 17 things asked of it are so" came back to Bryan as "the
         # metric is a binary gate ... the whole thing reads as 0.0 to whatever's tracking it".
-        facts = {"what_you_did": option.what, "why_you_did_it": option.why, "what_came_of_it": came.what,
-                 **({"it_was_stopped": True} if came.put_down else {})}
+        facts = {"what_you_did": chosen.what, "why_you_did_it": self.doing["why"], "what_came_of_it": came.what}
         try:
             got = await asyncio.wait_for(self.reflects(facts), timeout=THINKING_S)
         except (TimeoutError, *_RECOVERABLE) as exc:
@@ -201,8 +229,10 @@ class HerOwnTime:
             return None
         if got is None:
             return None
-        thinks = " ".join(str(got.thinks or "").split())[:1600]
-        thought = {"at": time.time(), "of": option.what, "kind": option.kind, "thinks": thinks, "worth": came.worth}
+        thinks = _complete_excerpt(got.thinks, THOUGHT_CHARS)
+        outcome = {**facts, "decision": self.doing["decision"]}
+        thought = {"at": time.time(), "of": chosen.what, "kind": chosen.kind, "thinks": thinks, "worth": came.worth,
+                   "outcome": outcome}
         if thinks:
             with self._lock:
                 self.thoughts.append(thought)
@@ -211,9 +241,9 @@ class HerOwnTime:
             # again and offered again. LIVE 28 November 2026 she chose among "tell them what she thinks of tell them what she
             # thinks of tell them what ...". What else she thinks is something she could tell. Whether she does is chosen
             # among everything she could do.
-            if option.kind != "tell":
-                self.finds(option.what, thinks, thought=True, moved=abs(came.worth) if came.worth is not None else 0.0,
-                           outcome=facts, got=came.got)
+            if chosen.kind != "tell" and recorded_action_account({"outcome": outcome}):
+                self.finds(chosen.what, thinks, thought=True, moved=abs(came.worth) if came.worth is not None else 0.0,
+                           outcome=outcome, got=came.got)
             logger.info("What she makes of it (%s): %s", "its worth not read" if came.worth is None else f"{came.worth:+.2f}", thinks[:200])
         return thought
 
@@ -236,7 +266,8 @@ class HerOwnTime:
         until it is told or is old; ``got`` is how far what she did got, kept beside it and not among what is told of it."""
         with self._lock:
             # What it is about is kept whole: a request cut off where its words ran over was read as cut off by whoever asked.
-            self.found.append({"about": " ".join(str(about).split())[:600], "what": " ".join(str(what).split())[:600], "where": str(where)[:300], "at": time.time(),
+            words = _complete_excerpt(what, THOUGHT_CHARS) if thought else " ".join(str(what).split())[:600]
+            self.found.append({"about": " ".join(str(about).split())[:600], "what": words, "where": str(where)[:300], "at": time.time(),
                                **({"thought": True, "moved": round(float(moved), 3)} if thought else {}),
                                **({"outcome": dict(outcome)} if outcome is not None else {}),
                                **({"got": round(float(got), 3)} if got is not None else {})})
@@ -300,8 +331,8 @@ class HerOwnTime:
             at = time.strftime("%H:%M", time.localtime(self.before["ended"]))
             parts.append(f"last {self.before['what']} (until {at}" + (f", {self.before['came']}" if self.before.get("came") else "") + ")")
         last = self.thoughts[-1] if self.thoughts else None
-        if last is not None and now - float(last.get("at") or 0.0) < 2 * 86400:
-            parts.append(f"what you made of it: {last['thinks'][:300]}")
+        if last is not None and now - float(last.get("at") or 0.0) < 2 * 86400 and (thought := _complete_excerpt(last['thinks'], 300)):
+            parts.append(f"what you made of it: {thought}")
         return "; ".join(" ".join(str(p).split()) for p in parts)[:760]
 
     def _where(self) -> Path:

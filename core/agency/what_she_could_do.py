@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from core.agency.her_inquiries import Answered, Inquiry, NotNowError
-from core.agency.her_own_time import HERSELF, HerOwnTime
+from core.agency.her_own_time import HERSELF, HerOwnTime, recorded_action_account
 from core.agency.what_she_does_next import CameOf, Option
 
 __all__ = ["OBJECTIVE", "act_of_a_goal", "begin_her_own_time", "doers_of_her_objectives", "goals_of_hers", "her_own_makes", "left_unmet",
@@ -183,7 +183,7 @@ async def _look_into(hers: HerOwnTime, looks: LooksInto, of: str, about: str) ->
     except NotNowError as away:
         return CameOf(put_down=True, what=f"it could not be gone on with now: {away}"), inquiry
     if one is None:
-        return CameOf(got=0.0, what=f"there was no open question about {about}"), inquiry
+        return CameOf(declined=True, what=f"there was no open question about {about}"), inquiry
     question = one.question
     evidence = question.evidence
     if evidence is not None and question.verified and one.got > 0.0:
@@ -219,6 +219,8 @@ def things_to_find_out(hers: HerOwnTime, looks: LooksInto) -> list[Option]:
 
         held = hers.inquiries.get(f"want:{want.thing}")
         open_one = held.next() if held is not None else None
+        if held is not None and held.about == want.label and held.questions and open_one is None:
+            continue
         out.append(Option(f"find_out:{want.thing}", "find_out", f"find out more about {want.label}" + (f": {_whole(open_one.question)}" if open_one is not None else ""), _short(want.why),
                           known={"wanted": max(0.0, min(1.0, float(want.utility))), "new": 1.0 / (1.0 + want.contacts), "unfinished": 1.0 if want.unfinished else 0.0,
                                  "answered": held.met if held is not None else 0.0},
@@ -234,6 +236,8 @@ def things_to_tell(hers: HerOwnTime, tell: Callable[[dict[str, Any]], Awaitable[
     out = []
     today = time.strftime("%Y-%m-%d")
     for find in reversed(hers.found):
+        if find.get("thought") and not recorded_action_account(find):
+            continue
         dated = ((find.get("outcome") or {}).get("inquiry_evidence") or {}).get("valid_on")
         if dated and dated != today:
             continue
@@ -248,7 +252,8 @@ def things_to_tell(hers: HerOwnTime, tell: Callable[[dict[str, Any]], Awaitable[
 
         age = time.time() - float(find.get("at") or 0.0)
         said = f"tell them what she thinks of {find['about']}" if find.get("thought") else f"tell them what she found about {find['about']}"
-        out.append(Option(f"tell:{find['about']}", "tell", said, _short(find["what"], 160),
+        why = "there is an observed outcome to share" if find.get("thought") else "there is a finding to share"
+        out.append(Option(f"tell:{find['about']}", "tell", said, why,
                           known={"here": here(), "fresh": math.exp(-age / 21600.0), "moved": float(find.get("moved") or 0.0)},
                           drives={"social": _asking("social")}, cost_s=30.0, does=does))
         if len(out) >= OF_A_SORT:

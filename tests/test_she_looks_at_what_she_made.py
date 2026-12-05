@@ -184,6 +184,9 @@ def test_what_she_makes_of_what_she_did_is_hers_kept_and_hers_to_tell(tmp_path, 
     hers.offers("wants", lambda: [Option("find_out:tides", "find_out", "find out more about tides", "she wondered", does=does)])
     done = asyncio.run(hers.once())
     assert asked[0]["what_you_did"] == "find out more about tides" and "how_far_it_got" not in asked[0], "what came of it is told in words"
+    assert asked[0]["why_you_did_it"] == hers.before["why"] and "ranked first" in hers.before["why"]
+    assert hers.before["offered_because"] == "she wondered"
+    assert hers.found[-1]["outcome"]["decision"]["id"] == "find_out:tides"
     assert done["thinks"].startswith("The moon half") and hers.thoughts[-1]["worth"] == 0.9
     assert done["reward"] == pytest.approx(CameOf(0.5, 0.9).reward(60.0), abs=0.02), "what was read of her counts beside how far it got"
     assert hers.found[-1]["thought"] and "what you made of it: The moon half" in hers.where_she_is()
@@ -197,6 +200,13 @@ def test_what_she_makes_of_what_she_did_is_hers_kept_and_hers_to_tell(tmp_path, 
     again = _hers(tmp_path)
     again._load()
     assert again.thoughts[-1]["thinks"].startswith("The moon half"), "what she thought is there after she is closed"
+
+
+def test_a_long_reflection_is_shared_without_the_storage_cut(tmp_path):
+    hers = _hers(tmp_path)
+    complete = "This whole sentence was retained. " * 40
+    hers.finds("a subject", complete + "An unfinished fragment " * 80, thought=True)
+    assert hers.found[-1]["what"] == complete.strip()
 
 
 def test_where_she_has_nothing_to_say_of_it_nothing_is_kept_and_where_she_cannot_be_asked_it_is_learned_as_ever(tmp_path):

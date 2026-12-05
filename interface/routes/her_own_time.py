@@ -205,6 +205,7 @@ def _here() -> float:
 
 async def _tell(find: dict[str, Any]) -> bool:
     """Say something she found to whoever is here, in her words, where her Will says it may be said; whether it was said."""
+    from core.agency.her_own_time import recorded_action_account
     from core.brain.her_unprompted_turn import her_turn_on
     from core.conversation.said_unasked import she_said_unasked
     from core.runtime.service_access import resolve_orchestrator
@@ -220,16 +221,17 @@ async def _tell(find: dict[str, Any]) -> bool:
         if expires and expires != time.strftime("%Y-%m-%d"):
             return False
     if find.get("thought"):
-        evidence = {"what_you_made_of_it": find["what"], "about": find["about"]}
+        words = recorded_action_account(find)
+        if words:
+            await nobody_waiting()
     else:
         evidence = {"what_you_found": find["what"], "about": find["about"], "where": find.get("where") or ""}
-    # How far it got is her chooser's reckoning, kept with findings made before 5 December 2026, and not hers to read out as a figure.
-    outcome = {name: value for name, value in outcome.items() if name != "how_far_it_got"}
-    if outcome:
-        evidence["recorded_outcome"] = outcome
-    await nobody_waiting()
-    words = await her_turn_on("From your own time", json.dumps(evidence, ensure_ascii=False),
-                              origin=ORIGIN, least_s=60.0, runtime_evidence=True)
+        outcome = {name: value for name, value in outcome.items() if name != "how_far_it_got"}
+        if outcome:
+            evidence["recorded_outcome"] = outcome
+        await nobody_waiting()
+        words = await her_turn_on("From your own time", json.dumps(evidence, ensure_ascii=False),
+                                  origin=ORIGIN, least_s=60.0, runtime_evidence=True)
     if not words:
         return False
     decision = await orchestrator.emit_spontaneous_message(words, origin=ORIGIN, urgency=0.6)

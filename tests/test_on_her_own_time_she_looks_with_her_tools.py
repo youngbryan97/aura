@@ -156,14 +156,8 @@ async def test_her_capability_engine_runs_what_she_made_on_her_own_time_and_not_
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("finding, expected", [
-    ({"about": "Run tracker", "what": "There is more to check.", "thought": True,
-      "outcome": {"what_came_of_it": "1 of 2 checks held", "how_far_it_got": 0.5}},
-     {"about": "Run tracker", "what_you_made_of_it": "There is more to check.",
-      "recorded_outcome": {"what_came_of_it": "1 of 2 checks held"}}),
     ({"about": "an internal observer", "what": "The check held.", "where": "observer:run-48"},
      {"about": "an internal observer", "what_you_found": "The check held.", "where": "observer:run-48"}),
-    ({"about": "An old project", "what": "I remember starting it.", "thought": True},
-     {"about": "An old project", "what_you_made_of_it": "I remember starting it."}),
 ])
 async def test_sharing_a_retained_finding_only_asks_the_voice(monkeypatch, finding, expected):
     from types import SimpleNamespace
@@ -204,6 +198,38 @@ async def test_sharing_a_retained_finding_only_asks_the_voice(monkeypatch, findi
     assert json.loads(evidence["content"].split("\n", 1)[1]) == expected
     assert "tools" not in asked and "tool_calls" not in evidence
     assert delivered == [("I have something to share.", ORIGIN)]
+
+
+@pytest.mark.asyncio
+async def test_a_reflection_cannot_rewrite_the_account_of_her_own_action(monkeypatch):
+    from types import SimpleNamespace
+
+    delivered = []
+
+    async def unexpected(*args, **kwargs):
+        pytest.fail("The voice was asked to decide what happened")
+
+    async def wait():
+        pass
+
+    async def emit(words, **kwargs):
+        delivered.append(words)
+        return {"ok": True}
+
+    async def remember(*args, **kwargs):
+        pass
+
+    monkeypatch.setattr(turn, "her_turn_on", unexpected)
+    monkeypatch.setattr("core.understanding.her_model_between_turns.nobody_waiting", wait)
+    monkeypatch.setattr("core.runtime.service_access.resolve_orchestrator", lambda: SimpleNamespace(emit_spontaneous_message=emit))
+    monkeypatch.setattr("core.conversation.said_unasked.she_said_unasked", remember)
+    found = {"about": "check the stored record", "what": "I didn't do this. You spend", "thought": True,
+             "outcome": {"what_you_did": "check the stored record", "why_you_did_it": "It ranked first.",
+                         "what_came_of_it": "one source was checked"}}
+    assert not await _tell(found)
+    found["outcome"]["decision"] = {"id": "read:record", "at": 12.5}
+    assert await _tell(found)
+    assert delivered == ["I chose to check the stored record. It ranked first. I recorded this outcome. One source was checked."]
 
 
 @pytest.mark.asyncio
