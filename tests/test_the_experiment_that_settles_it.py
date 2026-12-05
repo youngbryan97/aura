@@ -230,3 +230,15 @@ def test_a_board_is_a_world_like_any_other():
         field, best.do, merges(board, best.do), predicts=lambda how, way: how(board, way)
     )
     assert list(left) == ["it merges"]
+
+
+def test_a_silent_account_does_not_supply_an_unobserved_experiment_result():
+    hypotheses = {"left": True, "right": False, "silent": None}
+    predicts = lambda forecast, act: forecast if act == "contrast" else (True if forecast else None)
+    assert what_to_try(hypotheses, ["one expectation"], predicts=predicts,
+                       plausibility=lambda *_: 1.0) is None
+    experiment = what_to_try(hypotheses, ["contrast"], predicts=predicts,
+                             plausibility=lambda *_: 1.0)
+    assert experiment is not None
+    assert experiment.settles == pytest.approx(2 / 3)
+    assert experiment.silent == ("silent",)

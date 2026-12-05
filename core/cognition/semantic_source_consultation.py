@@ -138,15 +138,14 @@ async def consult_semantic_sources(
         law = _fit_bounded_law(suggestion, inventory, outcome_name)
         if law is None:
             continue
-        source = sources.get(suggestion.source_reference)
         added.append(engine.theorize(
-            law, channel=source.channel if source else "model",
-            reference=suggestion.source_reference,
+            law, channel="model", reference=suggestion.source_reference,
+            exposure_sources=tuple(sorted(sources)),
             assumptions=tuple(suggestion.assumptions),
             expected_outcome=suggestion.expected_outcome,
             exposure_audited=False))
     return {"status": "proposed" if added else "no_admissible_proposal",
-            "proposals": tuple(added),
+            "proposals": tuple(dict.fromkeys(added)),
             "leads": tuple(lead.reference for lead in leads),
             "serving_authority": False}
 

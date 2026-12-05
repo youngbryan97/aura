@@ -122,7 +122,7 @@ def test_rival_consequences_stay_in_separate_branches_and_compare_on_future_sour
     assert comparison["status"] == "favored_candidate"
     assert comparison["favored"] == yes
     assert comparison["matched_sources"] == 8
-    assert comparison["one_sided_p_value"] < 0.01
+    assert comparison["two_sided_p_value"] < 0.01
     assert comparison["serving_authority"] is False
     with pytest.raises(ValueError, match="precede"):
         engine.commit_prediction(yes, source_id="prospective-0", context_id="room",
@@ -427,3 +427,46 @@ def test_skill_runtime_generates_fit_hypotheses_for_future_calls(tmp_path, monke
     semantic_runtime.complete_skill_trial(later, True)
     assert all(engine.predictions[identity].status == "matched"
                for identity in later.prediction_ids)
+
+
+def test_another_source_for_the_same_forecast_does_not_inflate_information(tmp_path):
+    engine = _engine(tmp_path)
+    condition = CandidateLaw((Predicate("signal", "==", True),), "transfer")
+    left = engine.theorize(condition, channel="memory", reference="memory:1")
+    alias = engine.theorize(condition, channel="model", reference="model:2")
+    right = engine.theorize(condition, channel="corpus", reference="corpus:3", expected_outcome=False)
+    situations = (SemanticSituation("future", "held-out", {"signal": True}),)
+
+    baseline = engine.choose_experiment((left, right), situations)
+    replicated = engine.choose_experiment((left, alias, right), situations)
+    assert replicated["information_bits"] == baseline["information_bits"] == 1.0
+    assert replicated["expected"] == {left: True, alias: True, right: False}
+    assert replicated["prediction_classes"] == ((left, alias), (right,))
+    assert engine.proposals[alias].channel == "model"
+
+
+def test_late_intake_cannot_make_an_old_observation_prospective(tmp_path):
+    engine = _engine(tmp_path)
+    condition = CandidateLaw((Predicate("signal", "==", True),), "transfer")
+    yes = engine.theorize(condition, channel="memory", reference="memory:1")
+    no = engine.theorize(condition, channel="corpus", reference="corpus:2", expected_outcome=False)
+
+    for index in range(5):
+        source_id = f"sample-{index}"
+        features = {"signal": True}
+        engine.commit_prediction(yes, source_id=source_id, context_id="probe", features=features)
+        engine.commit_prediction(no, source_id=source_id, context_id="probe", features=features)
+        engine.observe(SemanticCase(source_id, "probe", "transfer", True, features))
+
+    tentative = engine.compare_predictions(yes, no)
+    assert tentative["matched_sources"] == 5
+    assert tentative["two_sided_p_value"] == 0.0625
+    assert tentative["status"] == "unresolved"
+
+    old = SemanticCase("late", "probe", "transfer", True, {"signal": True}, observed_at=0)
+    late = engine.commit_prediction(yes, source_id=old.source_id, context_id=old.context_id, features=old.features)
+    engine.commit_prediction(no, source_id=old.source_id, context_id=old.context_id, features=old.features)
+    engine.observe(old)
+
+    assert engine.predictions[late].status == "invalidated_observation_order"
+    assert engine.compare_predictions(yes, no) == tentative

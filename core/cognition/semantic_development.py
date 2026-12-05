@@ -330,9 +330,12 @@ class SemanticDevelopment(_ReadsSensesInContext):
         self._observed_count += 1
         for identity in self._pending_slots.pop(slot, set()):
             prediction = self.predictions[identity]
-            status = ("invalidated_features" if prediction.features_sha256 != _digest(
-                dict(case.features)) else "matched" if prediction.expected_outcome == case.outcome
-                else "contradicted")
+            if case.observed_at <= prediction.committed_at:
+                status = "invalidated_observation_order"
+            elif prediction.features_sha256 != _digest(dict(case.features)):
+                status = "invalidated_features"
+            else:
+                status = "matched" if prediction.expected_outcome == case.outcome else "contradicted"
             self.predictions[identity] = replace(
                 prediction, status=status, observed_outcome=case.outcome)
         return True
@@ -656,15 +659,28 @@ class SemanticDevelopment(_ReadsSensesInContext):
                 return None
             return proposal.expected_outcome
 
+        # Quotient by predictions over the offered panel. Sources and proposal
+        # IDs remain distinct, but another spelling of the same forecast cannot
+        # make an experiment more informative.
+        groups: dict[tuple[bool | None, ...], list[str]] = {}
+        for identity, proposal in rivals.items():
+            signature = tuple(predicts(proposal, situation) for situation in situations)
+            groups.setdefault(signature, []).append(identity)
+        predictions = {members[0]: signature for signature, members in groups.items()}
         chosen = what_to_try(
-            rivals, situations, predicts=predicts,
-            plausibility=lambda _name, _item: 1.0, costs=lambda act: act.cost)
+            predictions, range(len(situations)), predicts=lambda signature, index: signature[index],
+            plausibility=lambda _name, _item: 1.0, costs=lambda index: situations[index].cost)
         if chosen is None:
             return {"status": "no_discriminating_observation", "serving_authority": False}
-        return {"status": "proposed_experiment", "source_id": chosen.do.source_id,
-                "context_id": chosen.do.context_id, "expected": chosen.expects,
-                "silent": chosen.silent, "information_bits": chosen.settles,
-                "cost": chosen.costs, "serving_authority": False}
+        situation = situations[chosen.do]
+        return {"status": "proposed_experiment", "source_id": situation.source_id,
+                "context_id": situation.context_id,
+                "expected": {identity: signature[chosen.do] for signature, members in groups.items()
+                             if signature[chosen.do] is not None for identity in members},
+                "silent": tuple(sorted(identity for signature, members in groups.items()
+                                       if signature[chosen.do] is None for identity in members)),
+                "prediction_classes": tuple(tuple(members) for members in groups.values()),
+                "information_bits": chosen.settles, "cost": chosen.costs, "serving_authority": False}
 
     @_serialized
     def compare_predictions(self, left_id: str, right_id: str) -> dict[str, Any]:
@@ -680,23 +696,30 @@ class SemanticDevelopment(_ReadsSensesInContext):
         shared = set(by_proposal[left_id]) & set(by_proposal[right_id])
         wins = [0, 0]
         sources = set()
-        for slot in shared:
+        for slot in sorted(shared, key=lambda key: (
+            max(by_proposal[left_id][key].committed_at, by_proposal[right_id][key].committed_at), key,
+        )):
             left, right = by_proposal[left_id][slot], by_proposal[right_id][slot]
             if (left.expected_outcome == right.expected_outcome
                     or left.features_sha256 != right.features_sha256
                     or slot[0] in sources):
                 continue
+            case_id = self._case_slots.get(slot)
+            case = self.cases.get(case_id) if case_id is not None else None
+            if case is None or case.observed_at <= max(left.committed_at, right.committed_at):
+                continue
             sources.add(slot[0])
-            wins[0 if left.status == "matched" else 1] += 1
+            wins[0 if left.expected_outcome == case.outcome else 1] += 1
         n = sum(wins)
-        p_value = sum(math.comb(n, index) for index in range(max(wins), n + 1)) / 2**n if n else 1.0
+        # Either direction can be selected after observing the outcomes.
+        p_value = min(1.0, 2 * sum(math.comb(n, index) for index in range(max(wins), n + 1)) / 2**n)
         favored = None
         if n >= self.min_support and p_value <= 0.05:
             favored = left_id if wins[0] > wins[1] else right_id
         return {"status": "favored_candidate" if favored else "unresolved",
                 "favored": favored, "matched_sources": n,
                 "left_wins": wins[0], "right_wins": wins[1],
-                "one_sided_p_value": p_value, "serving_authority": False}
+                "two_sided_p_value": p_value, "serving_authority": False}
 
     @_serialized
     def ground_strange(self, proposal_id: str) -> str | None:

@@ -223,20 +223,20 @@ def _weigh_one_act(
             silent=silent,
         )
 
-    after = 0.0
-    for names in outcomes.values():
-        chance = sum(before.get(name, 0.0) for name in names)
-        if chance <= 0:
-            continue
-        surviving = {name: before.get(name, 0.0) for name in [*names, *silent]}
-        after += chance * _doubt(surviving)
+    known_masses = {outcome: sum(before[name] for name in names) for outcome, names in outcomes.items()}
+    speaking_mass = sum(known_masses.values())
+    # I(H; Y) = I(speaks; Y) + P(speaks) I(H; Y | speaks)
+    #           + P(silent) I(H; Y | silent).
+    # Only the middle term is known. It is a tight lower bound: silent
+    # accounts could share the known outcome distribution and teach nothing.
+    settled = speaking_mass * _doubt(known_masses)
 
     return Experiment(
         do=act,
         expects=dict(speaking),
         tells_apart=len(outcomes),
         unsettled_now=unsettled_now,
-        unsettled_after=after,
+        unsettled_after=max(0.0, unsettled_now - settled),
         costs=costs,
         silent=silent,
     )

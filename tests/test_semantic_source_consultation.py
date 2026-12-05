@@ -51,6 +51,8 @@ def test_local_sources_only_seed_fit_bounded_unaudited_proposals(tmp_path):
     assert result["leads"] == ("corpus:7", "memory:note-1")
     assert len(result["proposals"]) == 1
     proposal = engine.proposals[result["proposals"][0]]
-    assert proposal.channel == "corpus"
+    assert proposal.channel == "model"
+    assert proposal.reference == "corpus:7"
+    assert proposal.exposure_sources == ("corpus:7", "memory:note-1")
     assert proposal.exposure_audited is False
     assert result["serving_authority"] is False
