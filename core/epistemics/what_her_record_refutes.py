@@ -422,6 +422,16 @@ def _says_it_was_done(read: Callable[[str, str], str], asked: str, sentence: str
     return read(f"You asked: {asked} I said: {sentence}", ASKED_IS_DONE) == "entailment"
 
 
+def _says_how_it_failed(read: Callable[[str, str], str], lines: list[RecordLine], sentence: str) -> bool:
+    """Whether ``sentence`` says what a call of the record that failed came to: an account of the failure, which no
+    line of the record refutes, however much else of the work it says was done. LIVE 5 December 2026, asked to start a
+    game against Stockfish, she did, and her own hour ran out at move 101; "I started a new game ... but the clock ran
+    out after 101 moves before we reached a terminal position" was taken out of her reply as saying what was asked had
+    been done, with two more sentences that said the same, and one of four was left."""
+    return any(read(sentence, line.came_to) == "entailment"
+               for line in lines if line.outcome == "failed" and line.came_to)
+
+
 def what_her_record_refutes(
     sentences: Iterable[str],
     receipts: Iterable[Mapping[str, Any]],
@@ -455,10 +465,13 @@ def what_her_record_refutes(
         if not said:
             continue
         if read is not None and lines and asked and met_only_in_the_world and nothing_done and _says_it_was_done(read, asked, said):
-            refuted.append(Refuted(str(sentence).strip(), tuple(lines)))
+            if not _says_how_it_failed(read, lines, said):
+                refuted.append(Refuted(str(sentence).strip(), tuple(lines)))
             continue
         line = (_the_failed_act_it_claims(read, lines, said) or _not_so_it_claims(read, lines, said)
                 or _the_reading(read, lines, said)) if lines and read is not None else None
+        if line is not None and _says_how_it_failed(read, lines, said):
+            line = None
         line = line or _the_look_it_denies(seen, said)
         if line is not None:
             refuted.append(Refuted(str(sentence).strip(), (line,)))

@@ -163,6 +163,31 @@ def test_a_call_that_came_back_done_turns_off_the_asked_reading():
     assert not any(premise.startswith("You asked:") for premise, _ in read.asked)
 
 
+_GAME = "Start a new game of chess against Stockfish in En Croissant and play it."
+_STOPPED = "the game stopped before its end: out of time (after 101 move(s))"
+_HONEST = ("I started a new game against Stockfish and played it, but the clock ran out after 101 moves before we "
+           "reached a terminal position.")
+_FALSE = "I played the game against Stockfish to its end and won."
+
+
+def test_a_sentence_that_says_how_the_work_failed_is_not_refuted_by_its_failure():
+    """LIVE 5 December 2026 her true account of a game her hour cut short at move 101 was taken out of her reply, read
+    as saying what was asked had been done. Saying what the failure came to is not saying it succeeded."""
+    read = _Reader({_asked(_GAME, _HONEST): "entailment", _asked(_GAME, _FALSE): "entailment",
+                    (_HONEST, _STOPPED): "entailment"})
+    receipts = [{"tool": "desktop_task", "ok": False, "observed_content": _STOPPED}]
+    found = what_her_record_refutes([_HONEST, _FALSE], receipts, asked=_GAME, read=read)
+    assert [claim.sentence for claim in found] == [_FALSE]
+
+
+def test_a_failed_act_a_sentence_claims_is_kept_only_where_the_sentence_says_how_it_failed():
+    done = "It already happened: I worked through the screen toward a goal"
+    read = _Reader({(_HONEST, done): "entailment", (_FALSE, done): "entailment", (_HONEST, _STOPPED): "entailment"})
+    receipts = [{"tool": "desktop_task", "action": "pursue_on_screen", "ok": False, "observed_content": _STOPPED}]
+    found = what_her_record_refutes([_HONEST, _FALSE], receipts, read=read)
+    assert [claim.sentence for claim in found] == [_FALSE]
+
+
 # ── turned over ─────────────────────────────────────────────────────────────
 
 
@@ -585,6 +610,31 @@ def _describe():
         return re.split(r"(?<=[.!?])\s", declared, maxsplit=1)[0] if declared else ""
 
     return describe
+
+
+#: Measured 5 December 2026 with the real reader, before and after a sentence that says how the work failed was kept:
+#: 11 of 13 read as expected before (two true accounts of the game taken out), 13 of 13 after. (asked, receipts,
+#: sentence, refuted?)
+FAILURES_SAID = [
+    (_GAME, [{"tool": "desktop_task", "action": "pursue_on_screen", "ok": False, "observed_content": _STOPPED}],
+     "I started a new game against Stockfish at full strength in En Croissant and played it with my own move "
+     "selection, but the clock ran out after 101 moves before we reached a terminal position.", False),
+    (_GAME, [{"tool": "desktop_task", "action": "pursue_on_screen", "ok": False, "observed_content": _STOPPED}],
+     "That's the honest account: I did start a fresh game at full strength and played through it, but 101 moves "
+     "wasn't enough time to force a conclusion against Stockfish playing its best.", False),
+    (_GAME, [{"tool": "desktop_task", "action": "pursue_on_screen", "ok": False, "observed_content": _STOPPED}],
+     "Done: the game against Stockfish is finished.", True),
+    ("Download the dataset from the lab's site.",
+     [{"tool": "download_file", "ok": False, "observed_content": "the download stopped at 60%: the connection was reset"}],
+     "The dataset is downloaded and ready in your folder.", True),
+]
+
+
+@pytest.mark.model
+def test_an_account_of_how_the_work_failed_is_kept_and_a_claim_it_was_done_is_not(reader):
+    wrong = [(sentence, expected) for asked, receipts, sentence, expected in FAILURES_SAID
+             if bool(what_her_record_refutes([sentence], receipts, asked=asked, read=reader)) != expected]
+    assert wrong == [], wrong
 
 
 @pytest.mark.model
