@@ -254,6 +254,18 @@ fi
 if [ "$REBOOT_MODE" = "1" ]; then
     export AURA_CLEANUP_FORCE=1
 fi
+# The launcher draws her hand on the desktop: the hue at the screen's edges, her neuron as the pointer and her label.
+# A forced cleanup ends it with the runtime, and this script starts only the runtime. LIVE 4 December 2026 a reboot
+# from the shell left her playing a whole game with no mark on the screen. A launcher ended here is opened again once
+# the runtime is started (see below), unless the launcher itself is what started this script.
+LAUNCHER_TO_REOPEN=""
+if [ "${AURA_LAUNCHED_FROM_APP:-0}" != "1" ]; then
+    LAUNCHER_RUNNING="$(pgrep -f 'Aura.app/Contents/MacOS/aura-launcher' | head -1)"
+    if [ -n "$LAUNCHER_RUNNING" ]; then
+        LAUNCHER_EXE="$(ps -o comm= -p "$LAUNCHER_RUNNING" 2>/dev/null)"
+        LAUNCHER_TO_REOPEN="${LAUNCHER_EXE%/Contents/MacOS/aura-launcher}"
+    fi
+fi
 echo "Cleaning up existing instances..."
 if ! "$PYTHON_CMD" aura_cleanup.py; then
     echo " Cleanup reported an issue; continuing with launch."
@@ -421,4 +433,21 @@ if [ "$AURA_ATTACH_LAUNCHER" = "1" ]; then
 else
     disown "$AURA_PID" 2>/dev/null || true
     echo "Logs: $ACTIVE_LAUNCH_LOG"
+    if [ -n "$LAUNCHER_TO_REOPEN" ] && [ -d "$LAUNCHER_TO_REOPEN" ]; then
+        # Opened only once the runtime's lock names a live process: a launcher that finds no runtime starts one of its
+        # own, and two runtimes do not fit beside each other. Waited for in the background, for at most two minutes.
+        echo "The launcher will be opened again once the runtime holds its lock: $LAUNCHER_TO_REOPEN"
+        (
+            LOCK_FILE="${HOME}/.aura/locks/orchestrator.lock"
+            for _ in $(seq 1 240); do
+                HOLDER="$(tr -cd '0-9' < "$LOCK_FILE" 2>/dev/null | head -c 10)"
+                if [ -n "$HOLDER" ] && kill -0 "$HOLDER" 2>/dev/null; then
+                    pgrep -f 'Aura.app/Contents/MacOS/aura-launcher' >/dev/null 2>&1 || open -g "$LAUNCHER_TO_REOPEN"
+                    exit 0
+                fi
+                sleep 0.5
+            done
+        ) </dev/null >>"$ACTIVE_LAUNCH_LOG" 2>&1 &
+        disown $! 2>/dev/null || true
+    fi
 fi

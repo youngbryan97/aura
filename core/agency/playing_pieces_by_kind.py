@@ -601,6 +601,9 @@ class _Game:
     played: list[str] = field(default_factory=list)
     #: When she last saw a move of theirs made: from then her clock runs, though her turn has not begun.
     their_move_seen_at: float = 0.0
+    #: When the last of their moves seen was followed in her model: what came between it and the move seen is
+    #: following it, and what came after, everything else before her turn began.
+    their_move_followed_at: float = 0.0
     #: The part of her clock the last turn she could read it took: what a turn whose clock she cannot read is given.
     last_share: float = 0.0
     #: Her clock as her own count keeps it, as it shows while it stands (core/cognition/keeping_her_own_count.py), and
@@ -1178,7 +1181,15 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 if session is not None:
                     session.before_input = None
                     session.confirmed_move = None
-                continue
+                game.their_move_followed_at = monotonic_time()
+                # The board was seen standing still and every change on it is explained by the moves followed: where
+                # the turn is hers now, it begins without another look at a board that cannot change until she moves.
+                # LIVE 4 December 2026 her share of the clock was 0.2 s a turn, and her turns began 2.8 s after their
+                # move was seen, a second wait for the board to stand still among it. Where someone has taken the
+                # machine meanwhile, the turn goes round to the wait for them as it did.
+                if (game.believed.turn != FIRST or not _agrees(shown, game.believed.cells)
+                        or (still_hers is not None and not still_hers())):
+                    continue
             # Nothing moved: what differed was a mark. The board is as she holds it, and the turn goes on from there.
         if game.believed.turn != FIRST:
             # While the other side thinks, she rehearses the game in her model, and looks at what she expects to face.
@@ -1548,9 +1559,11 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
             # Where her turn went, for knowing what her clock pays for besides thinking.
             seen = game.their_move_seen_at or turn_began
             game.handling_s.append(max(0.0, monotonic_time() - seen - searched_s))
-            logger.info("her turn %d took %.1f s: %.1f s before it began, %.1f s learning, %.1f s thinking, %.1f s "
-                        "between, %.1f s moving; her share of the clock was %s", game.made + 1,
-                        monotonic_time() - seen, turn_began - seen, learned_until - turn_began, searched_s,
+            followed = game.their_move_followed_at if game.their_move_followed_at >= seen else seen
+            logger.info("her turn %d took %.1f s: %.1f s before it began (%.1f s following their move), %.1f s "
+                        "learning, %.1f s thinking, %.1f s between, %.1f s moving; her share of the clock was %s",
+                        game.made + 1, monotonic_time() - seen, turn_began - seen, followed - seen,
+                        learned_until - turn_began, searched_s,
                         finish_began - learned_until - searched_s, monotonic_time() - finish_began,
                         f"{share:.1f} s" if on_her_clock else "not on a clock")
             looked = getattr(found, "accounting", None) or {}

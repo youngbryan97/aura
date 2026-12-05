@@ -2114,6 +2114,13 @@ final class TopStripPanGestureRecognizer: NSPanGestureRecognizer {
     }
 }
 
+/// Lets an app that is not in front hide the pointer. Without it CGDisplayHideCursor holds only while the app is in
+/// front, and the launcher never is while she uses another app's window.
+@_silgen_name("_CGSDefaultConnection")
+private func _CGSDefaultConnection() -> Int32
+@_silgen_name("CGSSetConnectionProperty")
+private func CGSSetConnectionProperty(_ connection: Int32, _ target: Int32, _ key: CFString, _ value: CFTypeRef) -> Int32
+
 final class AuraLauncherDelegate: NSObject, NSApplicationDelegate,
     WKScriptMessageHandler, NSWindowDelegate, WKUIDelegate {
     private static let showPrimaryWindowNotification = auraShowPrimaryWindowNotification
@@ -2193,6 +2200,10 @@ final class AuraLauncherDelegate: NSObject, NSApplicationDelegate,
     private var desktopStretchLastActionAt: Date?
     private var desktopStretchLongestGap: TimeInterval = 0
     private var desktopStretchEndWork: DispatchWorkItem?
+    // While her hand is on the desktop her neuron is the pointer: the system's arrow is hidden under it, and shown again
+    // the moment the hardware reports a person's hand (see watchForThePersonsHand).
+    private var systemPointerHiddenForHer = false
+    private var personsHandMonitor: Any?
     // Screen-space anchors for a window drag in progress. Screen space, not
     // window space: the window moves WITH the cursor, so a translation measured
     // against the window nets to zero after the first step and the drag stalls.
@@ -2535,6 +2546,7 @@ final class AuraLauncherDelegate: NSObject, NSApplicationDelegate,
         // A direct launcher child belongs to this app lifecycle. Command-Q,
         // AppleScript quit, logout, and explicit stop must all reap it; an
         // attached pre-existing runtime is absent from spawnedProcesses.
+        showSystemPointer()
         terminateSpawnedProcesses()
         DistributedNotificationCenter.default().removeObserver(self)
         releaseAppInstanceLock()
@@ -2864,7 +2876,11 @@ final class AuraLauncherDelegate: NSObject, NSApplicationDelegate,
         desktopStretchLastActionAt = now
         showDesktopHue()
         showDesktopLabel(activity)
-        if let pointer { moveDesktopPointer(to: pointer) }
+        if let pointer {
+            moveDesktopPointer(to: pointer)
+            hideSystemPointerUnderHers()
+        }
+        watchForThePersonsHand()
 
         desktopStretchEndWork?.cancel()
         let end = DispatchWorkItem { [weak self] in self?.endDesktopStretch() }
@@ -3031,7 +3047,48 @@ final class AuraLauncherDelegate: NSObject, NSApplicationDelegate,
         }
     }
 
+    /// Her neuron as the pointer itself. Bryan, 4 December 2026: her icon was behind the mouse "instead of being it".
+    /// A window cannot be drawn above the system's arrow, so the arrow is hidden while her hand is on the desktop.
+    private func hideSystemPointerUnderHers() {
+        guard !systemPointerHiddenForHer else { return }
+        let connection = _CGSDefaultConnection()
+        _ = CGSSetConnectionProperty(connection, connection, "SetsCursorInBackground" as CFString, kCFBooleanTrue)
+        if CGDisplayHideCursor(CGMainDisplayID()) == .success {
+            systemPointerHiddenForHer = true
+        }
+    }
+
+    private func showSystemPointer() {
+        guard systemPointerHiddenForHer else { return }
+        CGDisplayShowCursor(CGMainDisplayID())
+        systemPointerHiddenForHer = false
+    }
+
+    /// The person's own hand on the mouse or the keys ends her mark at once, and their arrow is back where they look
+    /// for it. An event she posts carries the process that posted it (measured 4 December 2026: her runtime's pid,
+    /// source state 0); the hardware's carry none, or the hardware's own state.
+    private func watchForThePersonsHand() {
+        guard personsHandMonitor == nil else { return }
+        let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown,
+                                           .leftMouseDragged, .rightMouseDragged, .scrollWheel, .keyDown]
+        personsHandMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
+            guard let posted = event.cgEvent else { return }
+            let poster = posted.getIntegerValueField(.eventSourceUnixProcessID)
+            let state = posted.getIntegerValueField(.eventSourceStateID)
+            guard poster == 0 || state == Int64(CGEventSourceStateID.hidSystemState.rawValue) else { return }
+            DispatchQueue.main.async {
+                self?.desktopStretchEndWork?.cancel()
+                self?.endDesktopStretch()
+            }
+        }
+    }
+
     private func endDesktopStretch() {
+        showSystemPointer()
+        if let monitor = personsHandMonitor {
+            NSEvent.removeMonitor(monitor)
+            personsHandMonitor = nil
+        }
         desktopStretchLastActionAt = nil
         desktopStretchLongestGap = 0
         for window in [desktopHueWindow, desktopPointerWindow, desktopLabelWindow].compactMap({ $0 }) {
