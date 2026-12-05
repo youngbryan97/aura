@@ -409,6 +409,42 @@ def test_run_survives_background_policy_failure_at_bounded_backoff(
     assert delays == [12.0]
 
 
+def test_a_process_exit_invalidates_the_foreground_and_the_loop_observes_again(presence, monkeypatch):
+    from core.runtime.background_policy import ConstitutiveComputeBudget
+    from core.runtime.resource_psutil import NoSuchProcess
+
+    _with_context(presence, "Editor", "First window")
+    assert asyncio.run(presence.tick()).observed
+    steady = ConstitutiveComputeBudget("ambient_presence", 1 / 6, 1 / 6, 6, "nominal", False)
+    budgets = iter((None, steady))
+    sleeps = []
+
+    def compute_budget(_interval):
+        reading = next(budgets)
+        if reading is None:
+            raise NoSuchProcess(123)
+        return reading
+
+    async def sleep(delay):
+        sleeps.append(delay)
+        if len(sleeps) == 1:
+            assert not presence.state()["foreground_context_current"]
+            assert presence.fresh_observation_for("what is on my screen?") is None
+            _with_context(presence, "Other editor", "Next window")
+        else:
+            presence.stop()
+
+    async def quiet(_result):
+        return None
+
+    monkeypatch.setattr(presence, "_compute_budget", compute_budget)
+    monkeypatch.setattr(presence, "_consider_speaking", quiet)
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    asyncio.run(presence.run(interval_s=6.0))
+    assert sleeps == [6.0, 6.0]
+    assert presence.state()["foreground_context_current"]
+
+
 def test_the_public_predicate_matches_the_loop():
     """Other surfaces must be able to apply the same rule."""
     assert is_private_context("Safari", "Private Browsing") is True

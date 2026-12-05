@@ -55,6 +55,7 @@ from typing import Any
 
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_lock
+from core.runtime.resource_psutil import NoSuchProcess
 from core.security.screen_capture_policy import is_private_screen_context
 
 from .ambient_bubble import _CarriesTheBubble
@@ -687,9 +688,7 @@ class AmbientPresence(_CarriesTheBubble):
 
         context = await self._current_context()
         if context is None:
-            with self._lock:
-                self._foreground_context = None
-                self._foreground_context_at = time.time()
+            self._invalidate_foreground()
             if self._context_lookup_failure:
                 return self._skip(
                     SkipReason.CAPTURE_FAILED,
@@ -726,6 +725,11 @@ class AmbientPresence(_CarriesTheBubble):
 
         return await self._observe(context)
 
+    def _invalidate_foreground(self) -> None:
+        with self._lock:
+            self._foreground_context = None
+            self._foreground_context_at = time.time()
+
     async def _observe(self, context: ScreenContext) -> TickResult:
         try:
             from core.governance_context import local_internal_governed_scope
@@ -742,6 +746,9 @@ class AmbientPresence(_CarriesTheBubble):
                 "ambient_presence.observe", domain="environment_action"
             ):
                 reading = await self._read_screen_text()
+        except NoSuchProcess:
+            self._invalidate_foreground()
+            return self._skip(SkipReason.NO_FOREGROUND, detail="the window process exited during capture")
         except (RuntimeError, OSError, TypeError, ValueError) as exc:
             record_degradation(
                 "ambient_presence",
@@ -797,6 +804,7 @@ class AmbientPresence(_CarriesTheBubble):
         if ownership is None:
             # The context may no longer identify the window that was read.
             # The next tick starts with a fresh foreground observation.
+            self._invalidate_foreground()
             return self._skip(SkipReason.NO_FOREGROUND, detail="the observed window owner could not be read")
 
         provenance = {
@@ -899,6 +907,8 @@ class AmbientPresence(_CarriesTheBubble):
             from core.capabilities.host_automation import get_host_automation
 
             receipt = await get_host_automation().get_frontmost_window_context()
+        except NoSuchProcess:
+            return None
         except (ImportError, AttributeError, RuntimeError, OSError, TypeError) as exc:
             self._context_lookup_failure = f"context lookup raised {type(exc).__name__}: {exc}"
             record_degradation(
@@ -1038,6 +1048,13 @@ class AmbientPresence(_CarriesTheBubble):
                     await self._consider_speaking(result)
             except asyncio.CancelledError:
                 raise
+            except NoSuchProcess:
+                # Even pressure reads and the companion callback can sample
+                # a process while it exits. Reacquire the foreground on the
+                # next cycle and stop offering the last frame as current.
+                consecutive_failures = 0
+                self._invalidate_foreground()
+                self._skip(SkipReason.NO_FOREGROUND, detail="a process exited during ambient observation")
             except (TimeoutError, RuntimeError, OSError, TypeError, ValueError) as exc:
                 consecutive_failures += 1
                 record_degradation(
