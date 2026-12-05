@@ -18553,6 +18553,11 @@ async def test_usual_condition_uses_the_settled_record_without_a_draft(monkeypat
     async def no_draft(*_args, **_kwargs):
         pytest.fail("the measured condition report should be served before generation")
 
+    def no_unrelated_reading(*_args, **_kwargs):
+        pytest.fail("a complete comparison does not need operational self or general recall")
+
+    monkeypatch.setattr("interface.routes.chat_what_is_asked.begin_what_talk_needs", no_unrelated_reading)
+    monkeypatch.setattr("core.conversation.chat_preflight.inject_operational_self_context", no_unrelated_reading)
     monkeypatch.setattr(present_moment, "settled_affect_observation", reading)
     patch_chat_lane(monkeypatch, "_restore_owner_session_from_request", lambda *_args, **_kwargs: None)
     patch_chat_lane(monkeypatch, "_run_cognitive_engine_chat_turn", no_draft)

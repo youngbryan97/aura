@@ -533,7 +533,6 @@ from interface.routes.chat_reply_as_it_forms import reply_as_it_forms  # noqa: E
 from interface.routes.chat_reading_ahead import read_ahead_of_the_next_turn, stop_waiting_to_read  # noqa: E402
 from interface.routes.chat_what_is_asked import (  # noqa: E402
     REMEMBERED,
-    begin_what_talk_needs,
     files_meant,
     her_client,
     read_what_this_turn_asks,
@@ -7249,7 +7248,7 @@ async def _lifted_execute_narrow_desktop_objective_before_cognition(
 
 
 
-async def _api_chat_turn__grounded_recall_context(_chat_session_id, _defensive_context, _original_user_message, _profile_user_id, _semantic_user_message, body, conversation_only_surface, is_benchmark, request, calculation=None):
+async def _api_chat_turn__grounded_recall_context(_chat_session_id, _defensive_context, _original_user_message, _profile_user_id, _semantic_user_message, body, conversation_only_surface, is_benchmark, request, calculation=None, asked_this_turn=None):
     _grounded_recall_context: str = ""
     _relational_memory_control = getattr(
         getattr(request, "state", None),
@@ -7285,6 +7284,7 @@ async def _api_chat_turn__grounded_recall_context(_chat_session_id, _defensive_c
         _grounded_recall_context=_grounded_recall_context,
         raw_user_message=_original_user_message,
         calculation=calculation,
+        asked_this_turn=asked_this_turn,
     )
     record_latency("preparation", time.time() - _preflight_began)
     logger.info("Chat preflight timing: %s", dict(_preflight.timing_ms))
@@ -7918,11 +7918,10 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
         from core.conversation.computable_math import complete_integer_arithmetic
 
         calculation = complete_integer_arithmetic(_semantic_user_message)
-    if not is_benchmark and calculation is None:
-        begin_what_talk_needs(_semantic_user_message, _asked_this_turn)
     _grounded_recall_context, _preflight = await _api_chat_turn__grounded_recall_context(
         _chat_session_id, _defensive_context, _original_user_message, _profile_user_id, _semantic_user_message,
-        body, conversation_only_surface, is_benchmark, request, calculation=calculation,
+        body, conversation_only_surface, is_benchmark, request,
+        calculation=calculation, asked_this_turn=_asked_this_turn,
     )
     if _preflight.early_response is not None:
         return _preflight.early_response
@@ -9210,6 +9209,9 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 _run_desktop_objective_tracked=_run_desktop_objective_tracked,
             )
 
+        if native_answer := _preflight.native_answer:
+            return await _finalize_fastpath(native_answer.text, status=native_answer.status)
+
         if not _qualified_state_serialization_owner:
             try:
                 prior_answer_provenance = await _resolve_prior_answer_provenance(
@@ -9224,23 +9226,11 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 request, lambda payload: _chat_carrying_out.record_work_reply(request_id, payload),
             )
 
-        if _preflight.calculation is not None:
-            return await _finalize_fastpath(str(_preflight.calculation.value), status="verified_integer_arithmetic")
-
         if not is_benchmark and not conversation_only_surface and not _qualified_state_serialization_owner:
             from core.conversation.her_operational_self import longitudinal_self_report
             from core.runtime.what_this_turn_asks import this_turn
-            from interface.routes.chat_self_reply import read_usual_condition
 
             reading = this_turn()
-            if not body.attachments:
-                try:
-                    condition_report = await asyncio.to_thread(read_usual_condition, _semantic_user_message)
-                except _CHAT_RECOVERABLE_ERRORS as exc:
-                    record_degradation("chat.usual_condition", exc)
-                else:
-                    if condition_report:
-                        return await _finalize_fastpath(condition_report, status="measured_usual_condition")
             if reading is not None and reading.effect in {"talk", "status"}:
                 try:
                     self_report = await asyncio.to_thread(longitudinal_self_report, _semantic_user_message)

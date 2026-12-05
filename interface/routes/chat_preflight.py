@@ -2162,6 +2162,14 @@ if TYPE_CHECKING:
     from core.conversation.computable_math import ComputedNumber
 
 
+@dataclasses.dataclass(frozen=True)
+class _NativeChatAnswer:
+    """A closed request answered from its own computational evidence."""
+
+    text: str
+    status: str
+
+
 @dataclasses.dataclass
 class _ChatPreflight:
     """What the chat-preflight block produces for the rest of the turn.
@@ -2183,7 +2191,7 @@ class _ChatPreflight:
     evidence_profile: str = _CHAT_EVIDENCE_PROFILE_CONTEXTUAL_LANGUAGE
     evidence_owner_receipt: dict[str, Any] | None = None
     skipped_components: tuple[str, ...] = ()
-    calculation: ComputedNumber | None = None
+    native_answer: _NativeChatAnswer | None = None
 
 
 def _run_chat_preflight_grounded_recall_positional(_grounded, _grounded_recall_context, _original_user_message, body, conversation_only_surface):
@@ -2294,6 +2302,25 @@ async def _resolve_play_request_off_the_loop(message: str) -> Any | None:
         return None
 
 
+async def _read_native_chat_answer(message: str, calculation: ComputedNumber | None) -> _NativeChatAnswer | None:
+    if calculation is not None:
+        from core.conversation.session_scope import record_solved_answer
+        from core.conversation.turn_evidence_custody import record_turn_grounding
+
+        record_turn_grounding(f"Computed {calculation.value} using {calculation.source}.")
+        record_solved_answer("computed arithmetic", f"{calculation.value}.")
+        return _NativeChatAnswer(str(calculation.value), "verified_integer_arithmetic")
+
+    from interface.routes.chat_self_reply import read_usual_condition
+
+    try:
+        report = await asyncio.to_thread(read_usual_condition, message)
+    except _CHAT_RECOVERABLE_ERRORS as exc:
+        record_degradation("chat.usual_condition", exc)
+        return None
+    return _NativeChatAnswer(report, "measured_usual_condition") if report else None
+
+
 async def _run_chat_preflight(
     body: Any,
     request: Any,
@@ -2306,6 +2333,7 @@ async def _run_chat_preflight(
     _grounded_recall_context: Any,
     raw_user_message: Any = None,
     calculation: ComputedNumber | None = None,
+    asked_this_turn: Any = None,
 ) -> _ChatPreflight:
     """Session identity, file references, grounded recall,
     directive composition, affordance menu and context clamp.
@@ -2379,19 +2407,21 @@ async def _run_chat_preflight(
                     },
                 )
 
-        if calculation is not None and not (is_benchmark or conversation_only_surface or _state_native_owner or body.attachments):
-            from core.conversation.session_scope import record_solved_answer
-            from core.conversation.turn_evidence_custody import record_turn_grounding
+        if not (is_benchmark or conversation_only_surface or _state_native_owner or body.attachments):
+            native_answer = await _read_native_chat_answer(_original_user_message, calculation)
+            if native_answer is not None:
+                _finish_timing("native_answer")
+                _timing_ms["total"] = _timing_ms["native_answer"]
+                return _ChatPreflight(
+                    chat_session_id=_chat_session_id, grounded_recall_context=_grounded_recall_context,
+                    turn_sensory_evidence=_turn_sensory_evidence, timing_ms=_timing_ms,
+                    evidence_profile=_evidence_profile, native_answer=native_answer,
+                )
 
-            record_turn_grounding(f"Computed {calculation.value} using {calculation.source}.")
-            record_solved_answer("computed arithmetic", f"{calculation.value}.")
-            _finish_timing("calculation")
-            _timing_ms["total"] = _timing_ms["calculation"]
-            return _ChatPreflight(
-                chat_session_id=_chat_session_id, grounded_recall_context=_grounded_recall_context,
-                turn_sensory_evidence=_turn_sensory_evidence, timing_ms=_timing_ms,
-                evidence_profile=_evidence_profile, calculation=calculation,
-            )
+        if not is_benchmark and not _state_native_owner:
+            from interface.routes.chat_what_is_asked import begin_what_talk_needs
+
+            begin_what_talk_needs(_original_user_message, asked_this_turn)
 
         # Delayed model speech is never spliced into a later turn. The old
         # pending-answer queue had no worker receipt and therefore let text
