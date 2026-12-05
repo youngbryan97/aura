@@ -507,6 +507,47 @@ def test_effect_checks_reuse_a_proof_across_distinct_candidate_operations(monkey
     assert len(calls) == 1
 
 
+def test_equal_retained_worlds_share_a_proof_but_equal_counts_do_not(monkeypatch):
+    from core.cognition import semantic_argument_options as options
+    from core.cognition.floor_classes import OpenFloorProgram
+    from core.cognition.integer_possibilities import IntegerPossibilities
+    from core.cognition.the_floor_she_stands_on import V
+
+    operations = tuple(ContextReferent("operation", name, "Action", f"procedure:{name}")
+                       for name in ("first", "equivalent", "different"))
+    context = BindingContext(operations, {"Action": None})
+    program = OpenFloorProgram.from_expression(V("choice"), ("choice",))
+    forecasts = {}
+    counts = []
+    for operation, excluded in zip(operations, (5, 5, 3), strict=True):
+        worlds = IntegerPossibilities({"choice": (3, 5), "context": range(10**30)})
+        worlds.exclude_products((({"choice": {excluded}}, operation.identity),))
+        counts.append(worlds.count())
+        forecasts[operation.key] = EffectForecast(
+            Signature(effects=(Effect("out", "integer"),)),
+            integer_outputs=(("out", program),), input_possibilities=worlds,
+        )
+    assert counts == [10**30] * 3
+
+    classify = options.classify_floor_program
+    calls = []
+
+    def measured(*args, **kwargs):
+        calls.append(args)
+        return classify(*args, **kwargs)
+
+    monkeypatch.setattr(options, "classify_floor_program", measured)
+    got = bind_argument_options(
+        context, BindingRole("operation", "effect", "Action"), (),
+        {operation.key: OptionArguments() for operation in operations},
+        costs={("operation", operation.key): cost for operation, cost in zip(operations, (1., 2., 0.), strict=True)},
+        effects=RequestedEffects(required=(Precondition("out", "integer", 3),)), before={},
+        forecast=lambda bindings: forecasts[dict(bindings)["operation"]],
+    )
+    assert got.binding.executable and got.binding.bindings == (("operation", operations[0].key),)
+    assert len(calls) == 2
+
+
 def test_binding_refutes_jointly_impossible_effects_over_shared_input_worlds():
     from core.cognition.floor_classes import OpenFloorProgram
     from core.cognition.integer_possibilities import IntegerPossibilities

@@ -9,6 +9,7 @@ from types import MappingProxyType
 
 IntegerChoices = frozenset[int] | range
 Domain = tuple[tuple[str, IntegerChoices], ...]
+RetainedWorldsKey = tuple[Domain, frozenset[tuple[Domain, int]]]
 
 
 def choices_size(choices: IntegerChoices) -> int:
@@ -100,6 +101,10 @@ class IntegerPossibilities:
     @property
     def term_count(self) -> int:
         return len(self._terms)
+
+    def retained_worlds_key(self) -> RetainedWorldsKey:
+        """An immutable key for the actual worlds used by a proof."""
+        return self._domain, frozenset(self._terms.items())
 
     def count(self, **bindings: int) -> int:
         """Count retained worlds extending a partial assignment."""

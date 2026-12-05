@@ -26,7 +26,7 @@ from core.cognition.floor_classes import (
     integer_choices,
     prove_floor_constant,
 )
-from core.cognition.integer_possibilities import IntegerPossibilities
+from core.cognition.integer_possibilities import IntegerPossibilities, RetainedWorldsKey
 from core.cognition.procedure import (
     Precondition,
     Signature,
@@ -413,13 +413,24 @@ class _EffectEvaluation:
 
     def __init__(self) -> None:
         self.remaining = ENOUGH_STEPS
-        self.proofs: dict[tuple[OpenFloorProgram, tuple[IntegerChoices, ...] | IntegerPossibilities], FloorPartition] = {}
+        self.proofs: dict[tuple[OpenFloorProgram, tuple[IntegerChoices, ...] | RetainedWorldsKey], FloorPartition] = {}
 
     def evaluate(
         self, program: OpenFloorProgram, inputs: tuple[Iterable[int], ...] | IntegerPossibilities,
     ) -> FloorPartition | None:
-        domain = inputs if isinstance(inputs, IntegerPossibilities) else tuple(map(integer_choices, inputs))
-        key = program, domain
+        key_domain: tuple[IntegerChoices, ...] | RetainedWorldsKey
+        if isinstance(inputs, IntegerPossibilities):
+            work = inputs.term_count
+            if self.remaining < work:
+                return None
+            self.remaining -= work
+            key_domain = inputs.retained_worlds_key()
+            evidence = inputs
+        else:
+            choices = tuple(map(integer_choices, inputs))
+            key_domain = choices
+            evidence = dict(zip(program.scope, choices, strict=True))
+        key = program, key_domain
         try:
             cached = self.proofs.get(key)
         except RecursionError:
@@ -430,7 +441,6 @@ class _EffectEvaluation:
             return cached
         if self.remaining <= 0:
             return None
-        evidence = domain if isinstance(domain, IntegerPossibilities) else dict(zip(program.scope, domain, strict=True))
         prediction = classify_floor_program(program, evidence, fuel=self.remaining)
         self.remaining -= prediction.steps
         # A fuel refusal may leave unused fuel if a snapshot was unaffordable.
