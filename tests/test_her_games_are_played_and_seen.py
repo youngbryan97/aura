@@ -100,6 +100,43 @@ def test_what_is_drawn_is_what_was_painted_and_what_was_painted_is_drawn(tmp_pat
     assert not {"what it draws was painted for it", "what was painted for it is drawn"} & set(_failing(design, drawn, tmp_path, painted=None))
 
 
+def test_what_is_behind_everything_follows_on_from_itself_and_is_never_turned_over(tmp_path):
+    """A backdrop is laid one copy after another as it scrolls. LIVE 5 December 2026 every other copy was turned over so that
+    the copies met, and each tree at a meeting showed twice, as in a mirror, in a fox game of hers. Now each copy follows on
+    from the last, cut where its far edge and its near one differ least. Painted redder from its left to its right, a copy
+    turned over grows less red for as wide as it is; one that follows on, only where it is cut."""
+    import base64
+    import io
+
+    from PIL import Image
+
+    painted = Image.new("RGB", (320, 120))
+    painted.putdata([(round(255 * x / 319), 40, 60) for _y in range(120) for x in range(320)])
+    held = io.BytesIO()
+    painted.save(held, format="PNG")
+    design = _game(pictures=[Picture(name="far", kind="backdrop", shows="far off")])
+    code = DODGE.replace('g.clear("#3a5a40");', 'g.backdrop("far", { scroll: 0 });')
+
+    async def act(browser):
+        page = await browser.new_page()
+        await page.set_content(page_of(design, code, pictures={"far": "data:image/png;base64," + base64.b64encode(held.getvalue()).decode()},
+                                       before="window.__still = true;"), wait_until="load")
+        await page.wait_for_timeout(400)
+        row = await page.evaluate("""() => { const c = document.querySelector('canvas'), x = c.getContext('2d');
+          const d = x.getImageData(0, Math.floor(c.height / 3), c.width, 1).data; return Array.from({ length: c.width }, (_, i) => d[4 * i]); }""")
+        await page.close()
+        return row
+
+    row = _in_a_browser(act)
+    falls, longest, run = 0, 0, 0
+    for a, b in zip(row, row[1:]):
+        run = run + 1 if b < a else 0
+        falls += b < a
+        longest = max(longest, run)
+    assert len(row) > 300 and max(row) - min(row) > 200
+    assert longest < len(row) / 8 and falls < len(row) / 4
+
+
 def test_a_game_is_looked_at_as_it_is_played_and_not_only_as_it_opens(tmp_path):
     from core.making.her_view import looked_at
 

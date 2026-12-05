@@ -120,7 +120,8 @@ const Frame = (() => {
       // What she painted for it, by its name; where there is no such picture, the figure of that name, or the figure named as what
       // stands in for it (o.otherwise: a kit's walker, gem or rock), or a plain shape.
       picture(name, x, y, o) { o = o || {}; const img = painted(name), size = o.size || 40; if (img) { const k = size / Math.max(img.naturalWidth, img.naturalHeight), w = img.naturalWidth * k, h = img.naturalHeight * k; ctx.save(); ctx.translate(x, y); if (o.turn) ctx.rotate(o.turn); if (o.flip) ctx.scale(-1, 1); if (o.alpha != null) ctx.globalAlpha = Math.max(0, Math.min(1, o.alpha)); ctx.drawImage(img, -w / 2, -h / 2, w, h); ctx.restore(); return; } const figure = typeof figures === "undefined" ? null : figures.all[name] ? name : figures.all[o.otherwise] ? o.otherwise : null; if (figure) return figures.draw(g, figure, x, y, { ...o, t: o.t != null ? o.t : g.t }); g.ellipse(x, y, size / 2, size / 3, "rgba(0,0,0,0.16)", { alpha: o.alpha }); },
-      backdrop(name, o) { o = o || {}; const img = painted(name); g.screen(() => { if (!img) return g.sky("#26304a", "#8593b5"); const k = Math.max(W / img.naturalWidth, H / img.naturalHeight), w = img.naturalWidth * k, h = img.naturalHeight * k, off = (((o.scroll || 0) % (2 * w)) + 2 * w) % (2 * w); ctx.globalAlpha = o.alpha != null ? o.alpha : 1; if (o.vertical) { const by = (((o.scroll || 0) % (2 * h)) + 2 * h) % (2 * h); for (let i = 0; i * h - by < H; i++) { const top = i * h - by; if (top + h < 0) continue; if (i % 2) { ctx.save(); ctx.translate((W - w) / 2, top + h); ctx.scale(1, -1); ctx.drawImage(img, 0, 0, w, h); ctx.restore(); } else ctx.drawImage(img, (W - w) / 2, top, w, h); } ctx.globalAlpha = 1; return; } for (let i = 0; i * w - off < W; i++) { const left = i * w - off; if (left + w < 0) continue; if (i % 2) { ctx.save(); ctx.translate(left + w, (H - h) / 2); ctx.scale(-1, 1); ctx.drawImage(img, 0, 0, w, h); ctx.restore(); } else ctx.drawImage(img, left, (H - h) / 2, w, h); } ctx.globalAlpha = 1; }); },
+      // What is behind everything, one copy after another as it scrolls, each following on from the last (followsItself).
+      backdrop(name, o) { o = o || {}; const img = painted(name); g.screen(() => { if (!img) return g.sky("#26304a", "#8593b5"); const t = followsItself(img, !!o.vertical), k = Math.max(W / img.naturalWidth, H / img.naturalHeight), w = t.width * k, h = t.height * k; ctx.globalAlpha = o.alpha != null ? o.alpha : 1; if (o.vertical) { const by = (((o.scroll || 0) % h) + h) % h; for (let i = 0; i * h - by < H; i++) { const top = Math.floor(i * h - by); if (top + h < 0) continue; ctx.drawImage(t, (W - w) / 2, top, w, Math.ceil(h) + 1); } ctx.globalAlpha = 1; return; } const off = (((o.scroll || 0) % w) + w) % w; for (let i = 0; i * w - off < W; i++) { const left = Math.floor(i * w - off); if (left + w < 0) continue; ctx.drawImage(t, left, (H - h) / 2, Math.ceil(w) + 1, h); } ctx.globalAlpha = 1; }); },
       at(x, y, turn, draw) { ctx.save(); ctx.translate(x, y); if (turn) ctx.rotate(turn); draw(drawn); ctx.restore(); },
       // Drawn by one light: what draw(d) puts down about (0, 0) is drawn apart, lightened toward where the light is (o.from, an angle:
       // -Math.PI / 2 is straight above), shaded away from it in o.shade, its edge on the lit side caught in o.color, o.k how strongly,
@@ -204,6 +205,47 @@ const Frame = (() => {
   const pics = {};
   // The names of the pictures drawing has asked for, while something is listening for them (drawnNames).
   let askedFor = null;
+  // A picture made to follow on from itself, along or down, with nothing turned over: its far edge laid over its near one
+  // and cut where the two differ least (image quilting, Efros and Freeman 2001), feathered across the cut; a cross-fade where
+  // its pixels cannot be read. Laid alternately turned over, a picture showed each thing in it twice, as in a mirror.
+  const onFromItself = new WeakMap();
+  function followsItself(img, down) {
+    let made = onFromItself.get(img); if (!made) onFromItself.set(img, made = {});
+    const key = down ? "down" : "along"; if (made[key]) return made[key];
+    const w0 = img.naturalWidth, h0 = img.naturalHeight, long = down ? h0 : w0, across = down ? w0 : h0;
+    const band = Math.max(8, Math.min(Math.round(long * 0.12), Math.floor(long / 3))), soft = Math.max(1, Math.min(4, Math.floor(band / 8)));
+    const out = document.createElement("canvas"); out.width = down ? w0 : w0 - band; out.height = down ? h0 - band : h0;
+    const x = out.getContext("2d"); x.drawImage(img, 0, 0);
+    const far = document.createElement("canvas"); far.width = down ? w0 : band; far.height = down ? band : h0;
+    const f = far.getContext("2d"); f.drawImage(img, down ? 0 : band - w0, down ? band - h0 : 0);
+    try {
+      const near = x.getImageData(0, 0, far.width, far.height), end = f.getImageData(0, 0, far.width, far.height).data, d = near.data;
+      const at = (t, s) => 4 * (down ? s * w0 + t : t * band + s);
+      // The cut keeps its far side at the near edge and its near side at the far one, so each copy runs on into the next.
+      const lo = soft + 1, hi = band - soft - 2, cost = new Float64Array(across * band), from = new Int16Array(across * band);
+      for (let t = 0; t < across; t++) for (let s = lo; s <= hi; s++) {
+        const i = at(t, s); let e = 0; for (let c = 0; c < 3; c++) { const v = d[i + c] - end[i + c]; e += v * v; }
+        let best = 0, by = s;
+        if (t) { best = Infinity; for (let q = Math.max(lo, s - 1); q <= Math.min(hi, s + 1); q++) { const v = cost[(t - 1) * band + q]; if (v < best) { best = v; by = q; } } }
+        cost[t * band + s] = e + best; from[t * band + s] = by;
+      }
+      let s = lo; for (let q = lo; q <= hi; q++) if (cost[(across - 1) * band + q] < cost[(across - 1) * band + s]) s = q;
+      for (let t = across - 1; t >= 0; t--) {
+        for (let u = 0; u < band; u++) {
+          const w = Math.max(0, Math.min(1, (s - u) / (2 * soft) + 0.5)), i = at(t, u);
+          for (let c = 0; c < 4; c++) d[i + c] = end[i + c] * w + d[i + c] * (1 - w);
+        }
+        s = from[t * band + s];
+      }
+      x.putImageData(near, 0, 0);
+    } catch (e) {
+      f.globalCompositeOperation = "destination-in";
+      const fade = down ? f.createLinearGradient(0, 0, 0, band) : f.createLinearGradient(0, 0, band, 0);
+      fade.addColorStop(0, "rgba(0,0,0,1)"); fade.addColorStop(1, "rgba(0,0,0,0)"); f.fillStyle = fade; f.fillRect(0, 0, far.width, far.height);
+      x.drawImage(far, 0, 0);
+    }
+    return (made[key] = out);
+  }
   function painted(name) { if (askedFor) askedFor.add(String(name)); const src = P && P.pictures && P.pictures[name]; if (!src) return null; const img = pics[name] || (pics[name] = Object.assign(new Image(), { src })); return img.complete && img.naturalWidth ? img : null; }
   const field = (label, control) => node("label", { class: "field" }, [node("span", {}, [label]), control]);
   const words = (v) => (v.tag === "#" ? v.text : v.kids.map(words).join(" ")).replace(/\s+/g, " ").trim();
