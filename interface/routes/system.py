@@ -5588,7 +5588,27 @@ def read_runtime_health_snapshot() -> dict[str, Any]:
 
     payload = _apply_health_read_model_truth(_HEALTH_READ_MODEL.read())
     payload = _apply_runtime_revision_truth(payload)
-    return _apply_current_shutdown_truth(payload)
+    payload = _apply_current_shutdown_truth(payload)
+    # Taint is process-wide and monotonic. Read it at publication so a
+    # cached healthy generation cannot outlive a broken assumption.
+    from core.runtime.taint import CREDIBILITY_FLAGS, taint_flags
+
+    flags = [str(flag) for flag in taint_flags() if flag in CREDIBILITY_FLAGS]
+    if not flags:
+        return payload
+    blockers = list(dict.fromkeys([
+        *(payload.get("integrity_blockers") or ()),
+        *(f"integrity:runtime_tainted:{flag}" for flag in flags),
+    ]))
+    integrity = dict(payload.get("integrity") or {})
+    integrity.update(proof_readiness=False, proof_blockers=blockers, credibility_flags=flags)
+    proof = dict(
+        proof_readiness_healthy=False, certification_ready=False,
+        integrity=integrity, integrity_blockers=blockers,
+    )
+    result = {**payload, **proof}
+    result["readiness_contract"] = {**(payload.get("readiness_contract") or {}), **proof}
+    return result
 
 
 @router.get("/health")

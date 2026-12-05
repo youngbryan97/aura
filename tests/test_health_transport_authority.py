@@ -93,3 +93,36 @@ def test_projection_does_not_grant_certification_from_health():
     assert result["healthy"] is True
     assert result["proof_readiness_healthy"] is False
     assert result["certification_ready"] is False
+
+
+@pytest.mark.asyncio
+async def test_current_taint_withholds_cached_certification_without_closing_chat(monkeypatch):
+    from core.runtime import taint
+
+    register = taint.TaintRegister()
+    monkeypatch.setattr(taint, "_REGISTER", register)
+    snapshot = healthy_snapshot()
+    snapshot.update(proof_readiness_healthy=True, certification_ready=True,
+                    integrity={"proof_readiness": True}, integrity_blockers=[])
+    original = deepcopy(snapshot)
+    monkeypatch.setattr(system._HEALTH_READ_MODEL, "read", lambda: snapshot)
+    monkeypatch.setattr(system, "_shutdown_health_status", lambda: {})
+    monkeypatch.setattr(system, "_mark_runtime_service_progress", lambda *_: None)
+    monkeypatch.setattr(system, "_launched_from_app_flag", lambda: False)
+
+    register.add(taint.TaintFlag.DEGRADED_RESULT, "observed fallback")
+    assert websocket.runtime_heartbeat_payload()["certification_ready"] is True
+    register.add(taint.TaintFlag.ASSERTION, "structural proof failed", subsystem="verifier")
+    result = system.read_runtime_health_snapshot()
+    websocket_payload = websocket.runtime_heartbeat_payload()
+    heartbeat = await system.api_heartbeat()
+    assert heartbeat.status_code == 200
+    for payload in (result, result["readiness_contract"], websocket_payload, json.loads(heartbeat.body)):
+        assert payload["proof_readiness_healthy"] is False
+        assert payload["certification_ready"] is False
+        assert payload["integrity"]["proof_readiness"] is False
+        assert payload["integrity"]["credibility_flags"] == ["A"]
+        assert payload["integrity_blockers"] == ["integrity:runtime_tainted:A"]
+    assert websocket_payload["conversation_ready"] is True
+    assert websocket_payload["healthy"] is True
+    assert snapshot == original
