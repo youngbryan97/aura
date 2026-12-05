@@ -56,9 +56,9 @@ SOURCE = pursuit_source()
 # concatenated pursuit holds several modules now, and an index comparison
 # across them compares where two files happen to sit.
 DECISION = pursuit_function_source("decide_the_next_move")
-RESTART = DECISION[
-    DECISION.index("async def begin_again") : DECISION.index("async def begin_again") + 1600
-]
+# The restart itself, whole: a slice of a fixed length ran short of its counting once the restart also booked a
+# press that did not take (5 December 2026).
+RESTART = pursuit_function_source("begin_again")
 
 
 def test_the_verdict_is_not_cleared_when_she_merely_decides_to_restart():
