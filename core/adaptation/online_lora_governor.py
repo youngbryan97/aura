@@ -1,9 +1,4 @@
-"""Governed online LoRA updates from self-reflection cycles.
-
-This is intentionally conservative: a Will-approved reflection can enqueue a
-small adapter update, but the governor refuses to start while another mlx-lm
-LoRA process is active. The current full training run therefore remains safe.
-"""
+"""Governed admission and receipts for online adaptation requests."""
 from __future__ import annotations
 
 import asyncio
@@ -14,6 +9,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from core.governance_context import local_internal_governed_scope
 from core.runtime.atomic_writer import atomic_write_text
 from core.runtime.errors import record_degradation
 from core.runtime.file_write_gateway import get_file_write_gateway
@@ -45,7 +41,7 @@ def _hash_text(text: str) -> str:
 
 
 class OnlineLoRAGovernor:
-    """Owns the reflection -> dataset -> governed LoRA update path."""
+    """Record whether an online adaptation request is eligible for learning."""
 
     def __init__(
         self,
@@ -123,19 +119,20 @@ class OnlineLoRAGovernor:
                 return label
         return ""
 
-    def _record(self, receipt: OnlineLoRAReceipt) -> OnlineLoRAReceipt:
+    async def _record(self, receipt: OnlineLoRAReceipt) -> OnlineLoRAReceipt:
         provenance = (self._observer or get_resource_observer()).provenance
         receipt.observation_source = provenance.source.value
         receipt.observation_scenario_id = provenance.scenario_id
         receipt.process_observation_available = not receipt.reason.startswith(
             "process_table_unavailable"
         )
+        with local_internal_governed_scope("adaptation.online_lora.receipt"):
+            await get_file_write_gateway().append_text_async(
+                self.receipt_path,
+                json.dumps(receipt.to_dict(), sort_keys=True, default=str) + "\n",
+                source="adaptation.online_lora.receipt",
+            )
         self.last_receipt = receipt
-        get_file_write_gateway().append_text(
-            self.receipt_path,
-            json.dumps(receipt.to_dict(), sort_keys=True, default=str) + "\n",
-            source="adaptation.online_lora.receipt",
-        )
         return receipt
 
     async def maybe_update_from_reflection(
@@ -146,10 +143,10 @@ class OnlineLoRAGovernor:
         will_receipt_id: str = "",
         force: bool = False,
     ) -> OnlineLoRAReceipt:
-        """Capture a reflection and, when allowed, run a tiny LoRA update."""
+        """Record the request. An observed outcome must qualify a training example."""
         async with self._lock:
             if not self.enabled() and not force:
-                return self._record(
+                return await self._record(
                     OnlineLoRAReceipt(
                         requested_at=time.time(),
                         status="disabled",
@@ -170,7 +167,7 @@ class OnlineLoRAGovernor:
             running = await asyncio.to_thread(self.active_lora_processes)
             if running:
                 observation_error = str(running[0].get("observation_error") or "")
-                return self._record(
+                return await self._record(
                     OnlineLoRAReceipt(
                         requested_at=time.time(),
                         status="blocked_existing_training",
@@ -189,9 +186,9 @@ class OnlineLoRAGovernor:
                     )
                 )
 
-            decision = self._decide(reflection, will_receipt_id=will_receipt_id)
+            decision = await asyncio.to_thread(self._decide, reflection, will_receipt_id=will_receipt_id)
             if not decision.get("approved"):
-                return self._record(
+                return await self._record(
                     OnlineLoRAReceipt(
                         requested_at=time.time(),
                         status="will_blocked",
@@ -201,67 +198,14 @@ class OnlineLoRAGovernor:
                     )
                 )
 
-            dataset_path = await self._capture_training_example(reflection, conversation_context)
-            
-            # Delegate to the already-booted learning owner. This path is
-            # collect-only; it must not instantiate a second learner or report
-            # a weight update before the scheduler validates and promotes one.
-            try:
-                from core.container import ServiceContainer
-
-                learner = ServiceContainer.get("continuous_learner", default=None)
-                if learner is None:
-                    learner = ServiceContainer.get("live_learner", default=None)
-                if learner is None:
-                    optimizer_result = {
-                        "ok": False,
-                        "message": "queued_collect_only: no canonical learning owner registered",
-                    }
-                elif hasattr(learner, "record_turn"):
-                    learner.record_turn(
-                        system_prompt="You are Aura.",
-                        user_input=conversation_context[-500:] if conversation_context else "Self-reflection trigger.",
-                        response=reflection,
-                        # NOT explicit_positive. This is Aura's own reflection
-                        # with no user feedback, no outcome evidence, and no
-                        # factual verification behind it. Labelling it explicit
-                        # positive feedback made the model train on its own
-                        # output as though a human had endorsed it — the
-                        # textbook self-training loop, where whatever the model
-                        # already tends to say becomes what it is reinforced to
-                        # say. It is captured as unlabelled material for the
-                        # scheduler's own validation to grade.
-                        explicit_positive=False,
-                        emotional_context={"arousal": 0.5, "valence": 0.5},
-                    )
-                    optimizer_result = {
-                        "ok": True,
-                        "message": "queued_for_scheduler_validation",
-                        # Stated on the receipt (which this module owns) so
-                        # nothing downstream can mistake self-authored text for
-                        # externally-corroborated training signal.
-                        "signal_source": "self_reflection",
-                        "externally_validated": False,
-                    }
-                else:
-                    optimizer_result = {
-                        "ok": False,
-                        "message": "queued_collect_only: learning owner lacks record_turn",
-                    }
-            except (ImportError, AttributeError, RuntimeError) as _e:
-                record_degradation("online_lora_governor", _e)
-                optimizer_result = {"ok": False, "message": f"queued_collect_only: {type(_e).__name__}"}
-
-            status = "queued_for_validation" if optimizer_result.get("ok") else "queued_collect_only"
-            return self._record(
+            return await self._record(
                 OnlineLoRAReceipt(
                     requested_at=time.time(),
-                    status=status,
+                    status="awaiting_verified_outcome",
                     reflection_hash=_hash_text(reflection),
                     will_receipt_id=str(decision.get("receipt_id", "")),
-                    reason=str(optimizer_result.get("error") or optimizer_result.get("message") or ""),
-                    dataset_path=str(dataset_path),
-                    optimizer_result=optimizer_result,
+                    reason="the reflection has no independently verified outcome",
+                    optimizer_result={"ok": False, "signal_source": "self_reflection", "externally_validated": False},
                 )
             )
 
@@ -282,9 +226,9 @@ class OnlineLoRAGovernor:
                 return False
             approved = getattr(receipt, "is_approved", None)
             if callable(approved):
-                return bool(approved())
+                return approved() is True
             if isinstance(receipt, dict):
-                return bool(receipt.get("approved"))
+                return receipt.get("approved") is True
             return None
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError):
             # not a failure: a receipt that cannot be read does not say
@@ -340,33 +284,6 @@ class OnlineLoRAGovernor:
         except (ImportError, AttributeError, RuntimeError) as exc:
             record_degradation("online_lora_governor", exc)
             return {"approved": False, "receipt_id": "", "reason": f"will_unavailable:{type(exc).__name__}"}
-
-    async def _capture_training_example(self, reflection: str, conversation_context: str) -> Path:
-        from core.adaptation.finetune_pipe import get_finetune_pipe
-
-        pipe = get_finetune_pipe()
-        await pipe.register_success(
-            task_description="Will-approved self-reflection",
-            context=conversation_context[:800],
-            reasoning="Self-reflection accepted as a plasticity signal.",
-            final_action=reflection[:1200],
-            quality_score=0.72,
-        )
-        await pipe.flush()
-        return pipe.dataset_path
-
-    async def _run_optimizer(self, dataset_path: Path) -> dict[str, Any]:
-        try:
-            from core.adaptation.self_optimizer import SelfOptimizer, get_self_optimizer
-
-            optimizer = get_self_optimizer()
-            if isinstance(optimizer, SelfOptimizer):
-                optimizer.dataset_path = Path(dataset_path)
-            result = await optimizer.optimize(iters=int(os.getenv("AURA_ONLINE_LORA_ITERS", "20")), batch_size=1)
-            return dict(result or {})
-        except (ImportError, AttributeError, RuntimeError) as exc:
-            record_degradation("online_lora_governor", exc)
-            return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
     def write_status(self, path: str | Path) -> dict[str, Any]:
         payload = {

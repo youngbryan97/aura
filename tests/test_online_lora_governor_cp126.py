@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -150,3 +151,27 @@ def test_a_confirmed_receipt_is_accepted(tmp_path, monkeypatch):
 
     assert decision["approved"] is True
     assert decision["receipt_id"] == "w-real"
+
+
+@pytest.mark.asyncio
+async def test_an_approved_reflection_cannot_write_verified_or_conversation_training_rows(tmp_path, monkeypatch):
+    gov = _governor([], tmp_path)
+    monkeypatch.setattr(gov, "enabled", lambda: True)
+    monkeypatch.setattr(gov, "_decide", lambda *args, **kwargs: {"approved": True, "receipt_id": "w-approved"})
+
+    def no_training_access(*args, **kwargs):
+        pytest.fail("an unverified reflection reached a training writer")
+
+    monkeypatch.setattr("core.adaptation.finetune_pipe.get_finetune_pipe", no_training_access)
+    monkeypatch.setattr("core.container.ServiceContainer.get", no_training_access)
+    reflection = "I think my change would help."
+    receipt = await gov.maybe_update_from_reflection(reflection, conversation_context="private conversation")
+
+    assert receipt.status == "awaiting_verified_outcome"
+    assert receipt.dataset_path == ""
+    assert receipt.optimizer_result == {
+        "ok": False, "signal_source": "self_reflection", "externally_validated": False,
+    }
+    saved = gov.receipt_path.read_text(encoding="utf-8")
+    assert json.loads(saved)["will_receipt_id"] == "w-approved"
+    assert reflection not in saved and "private conversation" not in saved
