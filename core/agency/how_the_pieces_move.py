@@ -1090,9 +1090,15 @@ class HowThePiecesMove:
             # answers, the one game in 144 where they fell).
             seldom_to_empty = (way.moved_to_empty <= AGAINST_AT_MOST * way.took
                                or way.moved_to_empty <= AGAINST_AT_MOST * (way.moved_to_empty + way.kept_off))
-            if way.took and not thinly_taken and seldom_to_empty and (way.withheld or way.withheld_unmoved):
+            # Her own takes along it refused more often than the game was seen to offer one, where nothing she knows
+            # explains the refusals (``refused``): what the game answered to what she did outweighs her readings of what
+            # it showed. LIVE 5 December 2026, game 4: her forward-stepping kind, seen to take straight ahead three
+            # times and refused that take eight times, was still held to take; on most turns she tried to take a piece
+            # standing in front of one, was refused, and looked again from the start, half of each turn spent so.
+            refuted = sum(way.refused_taking_at.values()) > way.took
+            if way.took and not refuted and not thinly_taken and seldom_to_empty and (way.withheld or way.withheld_unmoved):
                 may = "takes"
-            elif way.would_not_take and (thinly_taken or way.took <= AGAINST_AT_MOST * way.would_not_take):
+            elif refuted or way.would_not_take and (thinly_taken or way.took <= AGAINST_AT_MOST * way.would_not_take):
                 may = "moves"
             else:
                 may = "either"
