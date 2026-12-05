@@ -900,6 +900,7 @@ async def pursue_on_screen(
     max_cycles: int = 200,
     max_seconds: float = PURSUIT_SECONDS,
     deadline_at: float = 0.0,
+    finish_by: float = 0.0,
     narrate: bool = True,
     region_top: float = 0.0,
     region_bottom: float = 1.0,
@@ -966,6 +967,8 @@ async def pursue_on_screen(
     # from outside and reported as "Completed 0/0 steps".
     began = time.monotonic()
     ends_at = min(began + float(max_seconds), float(deadline_at) if deadline_at > 0.0 else math.inf)
+    # A game begun before ``ends_at`` is played to its own end, up to ``finish_by`` (WatchedGoal.finishing_seconds).
+    finishes_at = max(ends_at, float(finish_by))
     # What her own practice changed in this application is set back before anything else is done there
     # (core/skills/screen_pursuit_a_setting.py).
     from .screen_pursuit_a_setting import with_what_she_puts_back
@@ -1171,7 +1174,7 @@ async def pursue_on_screen(
             drawn["board_of_pieces"] = dict(given_way)
             return {"board_of_pieces": given_way}
         if resume:
-            played = await played_a_board_of_pieces(target_app, ends_at, pending, resume=True)
+            played = await played_a_board_of_pieces(target_app, ends_at, pending, resume=True, finishes_at=finishes_at)
             if played is None:
                 played = {"ended": "resume unavailable", "moves": 0, "theirs": 0}
             drawn["board_of_pieces"] = dict(played)
@@ -1197,7 +1200,8 @@ async def pursue_on_screen(
             return seen
         # Two sides of pieces at their start, in the window she is working in: a game to learn and play by search, not
         # to press keys at (core/skills/screen_pursuit_board_of_pieces.py).
-        played = await played_a_board_of_pieces(target_app or anchor.get("app", ""), ends_at, pending, seen)
+        played = await played_a_board_of_pieces(target_app or anchor.get("app", ""), ends_at, pending, seen,
+                                                finishes_at=finishes_at)
         if played is not None:
             drawn["board_of_pieces"] = dict(played)
             return {**seen, "board_of_pieces": played}

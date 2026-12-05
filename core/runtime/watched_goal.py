@@ -234,6 +234,11 @@ class WatchedGoal:
     max_cycles: int = PURSUIT_CYCLES
     detail: dict[str, Any] = field(default_factory=dict)
     resume: bool = False
+    #: How long something she began within ``max_seconds`` may take to come to its own end. The budget is when she
+    #: stops beginning things; a game she began is played out, and what ends it is its own end or its stalling.
+    #: LIVE 5 December 2026, 17:10 UTC: "Play a game against Stockfish" named no end, so it had the hour, and the game
+    #: was left at move 101 with every move landing.
+    finishing_seconds: float = field(default_factory=time_until_met)
 
     def as_target(self) -> dict[str, Any]:
         """The payload the pursuit action takes."""
@@ -245,6 +250,7 @@ class WatchedGoal:
             "region_bottom": self.region_bottom,
             "max_seconds": self.max_seconds,
             "max_cycles": self.max_cycles,
+            "finishing_seconds": max(self.max_seconds, self.finishing_seconds),
         }
         if self.target_app:
             payload["target_app"] = self.target_app

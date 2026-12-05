@@ -473,7 +473,9 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
         # reported "Operation took too long. Completed 0/0 steps."
         watched = read_watched_goal(objective)
         if watched is not None:
-            return max(cls.timeout_seconds, float(watched.max_seconds) + cls._WATCHED_GOAL_GRACE_S)
+            # As long as what she began within it may take to finish (WatchedGoal.finishing_seconds).
+            most = max(float(watched.max_seconds), float(watched.finishing_seconds))
+            return max(cls.timeout_seconds, most + cls._WATCHED_GOAL_GRACE_S)
         # Work on a page goes to the browser whole, so it costs what the
         # browser says a pursuit costs. The flat budget here would have cut a
         # thirty-two-item test off three minutes in, however well it was going.
@@ -3442,6 +3444,7 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
             # that was playing correctly. LIVE 2026-08-26.
             target = watched.as_target()
             target["deadline_at"] = time.monotonic() + float(watched.max_seconds)
+            target["finish_by"] = time.monotonic() + float(target["finishing_seconds"])
             return [
                 DesktopTaskStep(
                     action="pursue_on_screen",

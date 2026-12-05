@@ -339,16 +339,20 @@ class ComputerUseSkill(_ReadsAndDrivesTheBrowser, _MakesFilesToShow, BaseSkill):
 
     @classmethod
     def _pursuit_budget_s(cls, params: Any) -> float:
-        """The limit a pursuit gave itself, read from its own target."""
+        """The limit a pursuit gave itself, read from its own target: as long as what it began may take to finish."""
         payload = params if isinstance(params, dict) else None
         target = payload.get("target") if payload else getattr(params, "target", "")
         from core.runtime.watched_goal import PURSUIT_SECONDS  # noqa: PLC0415
 
         try:
-            declared = cls._target_json(str(target or "{}")).get("max_seconds")
-            return max(0.0, float(declared))
+            declared = cls._target_json(str(target or "{}"))
+            budget = max(0.0, float(declared.get("max_seconds")))
         except (TypeError, ValueError, AttributeError):
             return PURSUIT_SECONDS
+        try:
+            return max(budget, float(declared.get("finishing_seconds") or 0.0))
+        except (TypeError, ValueError):
+            return budget
 
     PERMISSION_CHECK_TIMEOUT_S = 3.0
     MAX_APPLESCRIPT_CHARS = 4000
@@ -1773,6 +1777,7 @@ end tell
             # run that had built a 64 into the corner was cancelled from
             # outside at exactly the outer budget, 660s to the millisecond.
             deadline_at=float(payload.get("deadline_at") or 0.0),
+            finish_by=float(payload.get("finish_by") or 0.0),
             narrate=bool(payload.get("narrate", True)),
             region_top=float(payload.get("region_top") or 0.0),
             region_bottom=float(payload.get("region_bottom") or 1.0),

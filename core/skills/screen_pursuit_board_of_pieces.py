@@ -183,9 +183,13 @@ async def _object_names_from_appearance(seat: Any, picture: Any, known: set[str]
 
 
 async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[str, Any],
-                                   seen: dict[str, Any] | None = None, *, resume: bool = False) -> dict[str, Any] | None:
+                                   seen: dict[str, Any] | None = None, *, resume: bool = False,
+                                   finishes_at: float = 0.0) -> dict[str, Any] | None:
     """Where ``target_app``'s window shows two sides of pieces at their start, play the game and say what came of it;
-    None where it shows none, or it was looked at a moment ago."""
+    None where it shows none, or it was looked at a moment ago.
+
+    No game is begun at or after ``ends_at``; one begun before it is played until ``finishes_at``, when that is later.
+    """
     from core.agency.playing_pieces_by_kind import (
         BoardSession,
         a_board_of_two_sides_at_its_start,
@@ -207,6 +211,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
     now = time.monotonic()
     if not target_app or now >= ends_at or now < float(keep.get("board_left_until", 0.0)):
         return None
+    game_ends_at = max(ends_at, finishes_at)
     if seen is not None and not seen.get("window_number"):
         # Only behind a look at a window: a reading given any other way is all there is to see, and the desktop is not
         # looked at behind it (a test's reading named an application that was really running).
@@ -357,7 +362,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
             logger.info("someone is using the machine; her game in %r waits for them to finish", target_app)
             # Stopped for them, where going on is looked for: what a turn of theirs saying go on is about.
             await asyncio.to_thread(interrupt, waits_for_them, WhyItStopped.SOMEONE_CAME)
-            back = await their_use.finished(window_server.seconds_since_someone_touched_it, until=ends_at,
+            back = await their_use.finished(window_server.seconds_since_someone_touched_it, until=game_ends_at,
                                             given_up=under_way)
             if back:
                 await asyncio.to_thread(resume, waits_for_them)
@@ -467,7 +472,7 @@ async def played_a_board_of_pieces(target_app: str, ends_at: float, keep: dict[s
         if retained is None:
             # This is a freshly admitted board. A previous game on the same window no longer owns it.
             await save(None)
-        came = await play_pieces_by_kind(seat, look, click, seconds=max(0.0, ends_at - time.monotonic()), say=tell,
+        came = await play_pieces_by_kind(seat, look, click, seconds=max(0.0, game_ends_at - time.monotonic()), say=tell,
                                          learned=learned, rehearsal=rehearsal, clock=clock, borrow=borrow,
                                          went_wrong=keep.get("pieces_went_wrong") or kept.get("went_wrong"),
                                          they_answered=keep.get("pieces_they_answered") or kept.get("they_answered"),

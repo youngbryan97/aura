@@ -58,7 +58,7 @@ def board(monkeypatch):
     async def identity():
         return {"url": "", "title": "", "error": ""}
 
-    async def a_board(target_app, ends_at, keep, seen=None):
+    async def a_board(target_app, ends_at, keep, seen=None, finishes_at=0.0):
         # As the real one: nothing while the board is left, and a board that takes no move is left again.
         if time.monotonic() < float(keep.get("board_left_until", 0.0)):
             return None
