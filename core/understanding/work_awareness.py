@@ -118,6 +118,28 @@ class WorkAwareness:
         return "[WORK RECORD EVIDENCE]\n" + json.dumps(evidence, ensure_ascii=True) + "\n[END WORK RECORD EVIDENCE]"
 
 
+def previous_work_subject(message: str, exchanges: list[dict[str, Any]]) -> str:
+    """Continue from a recorded subject where intervening talk gives no stronger referent."""
+    from core.cognition.what_a_sentence_asks import nearness_to
+    from core.utils.injected_blocks import is_stamped_runtime_payload
+
+    intervened: list[str] = []
+    for exchange in reversed(exchanges):
+        if not is_stamped_runtime_payload(exchange):
+            break
+        subject = str(exchange.get("work_subject_id") or "")
+        said = [_excerpt(exchange.get(role), 400) for role in ("user", "aura") if exchange.get(role)]
+        if subject:
+            if not intervened:
+                return subject
+            if not said:
+                return ""
+            near = nearness_to([message], {"work": said, "intervening": intervened})
+            return subject if near is not None and near[0][0] > near[0][1] else ""
+        intervened.extend(said)
+    return ""
+
+
 def asks_about_a_singular_referent(message: str) -> bool:
     from core.language.english_grammar import parse
     from core.language.what_she_is_asked_to_do import requested_predicates

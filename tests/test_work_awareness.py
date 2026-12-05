@@ -194,6 +194,49 @@ async def test_a_project_followup_keeps_the_same_subject_and_excludes_the_job_qu
     assert _matches_queued_work("What jobs are queued?")
 
 
+@pytest.mark.asyncio
+async def test_a_work_context_survives_an_interlude_and_is_read_once_for_the_turn(catalogue, monkeypatch):
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody, turn_work_subjects
+    from core.runtime.begun_early import in_a_turn
+    from core.utils.injected_blocks import stamp_runtime_payload
+
+    _, _, own, other = catalogue
+    message = "Is it still missing the debugger?"
+    reads = []
+
+    async def previous(**where):
+        reads.append(where)
+        return [stamp_runtime_payload({"user": "Does the simulator have a debugger?", "work_subject_id": own.id}),
+                stamp_runtime_payload({"user": "Thanks. What time is it?"})]
+
+    monkeypatch.setattr(chat._chat_memory_state, "_recent_completed_conversation_exchanges", previous)
+    monkeypatch.setattr("core.cognition.what_a_sentence_asks.nearness_to", lambda *args: [[0.8, 0.2]])
+    with (
+        bind_shared_past_scope(SharedPastScope(SESSION, "local-owner", "owner", desktop_continuity=True)),
+        bind_turn_evidence_custody(session_id=SESSION, turn_id="work-after-interlude"),
+        in_a_turn(),
+    ):
+        observed = await chat_carrying_out.owner_work_awareness(message, session_id=SESSION)
+        assert observed is not None and observed.previous_exchange
+        assert turn_work_subjects() == (own.id,)
+        assert "restore debugger state" in observed.prompt_block()
+        assert await chat_carrying_out.owner_work_awareness(message, session_id=SESSION) is observed
+        assert len(reads) == 1
+        named = await chat_carrying_out.owner_work_awareness("What is Watchlist?", session_id=SESSION)
+        assert tuple(item.request.id for item in named.named) == (other.id,)
+
+
+def test_an_intervening_subject_can_end_work_focus(monkeypatch):
+    from core.understanding.work_awareness import previous_work_subject
+    from core.utils.injected_blocks import stamp_runtime_payload
+
+    exchanges = [stamp_runtime_payload({"user": "Does the simulator have a debugger?", "work_subject_id": "work"}),
+                 stamp_runtime_payload({"user": "Did the music player restore its queue?"})]
+    monkeypatch.setattr("core.cognition.what_a_sentence_asks.nearness_to", lambda *args: [[0.2, 0.8]])
+    assert previous_work_subject("Does it remember the playlist?", exchanges) == ""
+    assert previous_work_subject("What's left to do?", [{"user": "Does it work?", "work_subject_id": "fabricated"}]) == ""
+
+
 def test_reopened_transcript_returns_only_the_sealed_project_subject(tmp_path):
     from core.conversation.persistence import ConversationPersistence
     from interface.routes.chat_memory_state import _load_durable_conversation_exchanges_sync

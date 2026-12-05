@@ -130,7 +130,12 @@ async def owner_work_awareness(said: str, *, session_id: str):
     from core.conversation.our_shared_past import current_shared_past_scope
     from core.conversation.turn_evidence_custody import record_turn_work_subjects
     from core.runtime.begun_early import begin, begun
-    from core.understanding.work_awareness import WorkAwareness, asks_about_a_singular_referent, observe_work
+    from core.understanding.work_awareness import (
+        WorkAwareness,
+        asks_about_a_singular_referent,
+        observe_work,
+        previous_work_subject,
+    )
     from interface.routes import chat_memory_state
 
     scope = current_shared_past_scope()
@@ -147,12 +152,16 @@ async def owner_work_awareness(said: str, *, session_id: str):
         if current.named or not await asyncio.to_thread(asks_about_a_singular_referent, said):
             return current
         recent = await chat_memory_state._recent_completed_conversation_exchanges(
-            current_user_message=said, session_id=session_id, limit=1, allow_cross_session=scope.desktop_host is not None,
+            current_user_message=said, session_id=session_id, limit=8, allow_cross_session=scope.desktop_host is not None,
         )
         if recent:
             antecedent = recent[-1]
             project_id = str(antecedent.get("work_subject_id") or "")
             prior = await asyncio.to_thread(read, str(antecedent.get("user") or ""), project_id)
+            if not prior.named and not project_id:
+                subject = await asyncio.to_thread(previous_work_subject, said, recent)
+                if subject:
+                    prior = await asyncio.to_thread(read, "", subject)
             if len(prior.named) == 1:
                 return WorkAwareness(prior.named, current.active, previous_exchange=True)
         return current

@@ -53,14 +53,14 @@ from interface.routes.chat_common import (
 from core.runtime.lockdep import checked_async_lock
 from core.runtime.shared_read import SharedRead, SharedReadBusy
 
-_durable_history_reads = SharedRead(capacity=16, retention_s=30.0)
+_durable_history_reads = globals().get("_durable_history_reads") or SharedRead(capacity=16, retention_s=30.0)
 
 
 def _get_convo_lock():
     return _locks.setdefault("convo", checked_async_lock("interface.routes.chat_memory_state"))
 
 
-_session_memory_pins: list[dict] = []
+_session_memory_pins: list[dict] = globals().get("_session_memory_pins", [])
 
 _DURABLE_CONVERSATION_CONTEXT_TIMEOUT_S = 1.5
 
@@ -73,9 +73,9 @@ _SESSION_MEMORY_PIN_LEDGER_LIMIT = 500
 
 _CHAT_BLOCKING_MAX_ACTIVE = 8
 
-_chat_blocking_tasks: set[asyncio.Task[Any]] = set()
+_chat_blocking_tasks: set[asyncio.Task[Any]] = globals().get("_chat_blocking_tasks", set())
 
-_chat_blocking_slots = threading.BoundedSemaphore(_CHAT_BLOCKING_MAX_ACTIVE)
+_chat_blocking_slots = globals().get("_chat_blocking_slots") or threading.BoundedSemaphore(_CHAT_BLOCKING_MAX_ACTIVE)
 
 
 class _ChatBlockingBudgetSaturatedError(RuntimeError):
@@ -1662,25 +1662,28 @@ async def _recent_completed_conversation_exchanges(
         if desktop_host is None and principal_surface != "paired_device":
             desktop_host = desktop_transcript_host(safe_session_id)
         allow_cross_session = desktop_host is not None
+    limit = max(1, int(limit))
     async with _get_convo_lock():
-        completed = [
-            entry
-            for entry in _conversation_log
-            if str(entry.get("status") or "complete").strip().lower() == "complete"
-            and _conversation_record_visible_to_principal(
-                entry,
-                principal_id=principal_id,
-                principal_surface=principal_surface,
-            )
-            and (
-                desktop_transcript_host(str(entry.get("session_id") or "")) == desktop_host
-                if desktop_host is not None
-                else not safe_session_id or str(entry.get("session_id") or "")[:64] == safe_session_id
-            )
-        ]
+        completed = []
+        for entry in reversed(_conversation_log):
+            if str(entry.get("status") or "complete").strip().lower() != "complete":
+                continue
+            if not (str(entry.get("user") or "").strip() or str(entry.get("aura") or "").strip()):
+                continue
+            if not _conversation_record_visible_to_principal(entry, principal_id=principal_id,
+                                                             principal_surface=principal_surface):
+                continue
+            origin = str(entry.get("session_id") or "")
+            if desktop_host is not None and desktop_transcript_host(origin) != desktop_host:
+                continue
+            if desktop_host is None and safe_session_id and origin[:64] != safe_session_id:
+                continue
+            completed.append(entry)
+            if len(completed) >= limit:
+                break
 
     exchanges: list[dict[str, str]] = []
-    for entry in reversed(completed):
+    for entry in completed:
         user_text = str(entry.get("user") or "").strip()
         aura_text = str(entry.get("aura") or "").strip()
         if not user_text and not aura_text:
@@ -1716,15 +1719,13 @@ async def _recent_completed_conversation_exchanges(
                 }
             )
         )
-        if len(exchanges) >= max(1, int(limit)):
-            break
     exchanges.reverse()
 
-    if len(exchanges) >= max(1, int(limit)):
+    if len(exchanges) >= limit:
         return exchanges
 
     durable = await _load_durable_conversation_exchanges(
-        limit=max(1, int(limit)),
+        limit=limit,
         session_id=safe_session_id,
         allow_cross_session=allow_cross_session,
         **({"desktop_host": desktop_host} if desktop_host is not None else {}),

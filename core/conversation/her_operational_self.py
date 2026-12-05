@@ -111,17 +111,6 @@ async def inject_operational_self_context(objective: str = "") -> str:
     try:
         from core.consciousness.unified_self import get_unified_self
 
-        unified_self = await get_unified_self()
-        self_state = unified_self.get_state()
-        internals = _live_internals_summary()
-        state_lines = [
-            f"Name: {self_state.name}",
-            f"Runtime state: {self_state.current_state.value}",
-            f"Mood: {self_state.current_mood}",
-            f"Functional agency signal: {self_state.sense_of_agency:.0%}",
-            f"Functional presence signal: {self_state.sense_of_presence:.0%}",
-            f"Continuity: {self_state.continuity:.0%}",
-        ]
         # Read by her encoder, off the loop: nothing else of the turn goes on while the loop is held.
         bears = await asyncio.to_thread(what_of_herself_bears, objective, {
             "state": _HER_STATE,
@@ -142,10 +131,15 @@ async def inject_operational_self_context(objective: str = "") -> str:
         if bears is not None and not bears and not reference:
             return ""
 
+        self_state = (await get_unified_self()).get_state() if wanted("state") or wanted("what_i_am") else None
         lines = ["[Operational Self Context]"]
-        if wanted("state"):
-            lines += [*state_lines, "Evidence boundary: this is live runtime telemetry, "
-                                    "not proof of private qualia, literal personhood, or proven consciousness."]
+        if wanted("state") and self_state is not None:
+            lines += [f"Name: {self_state.name}", f"Runtime state: {self_state.current_state.value}",
+                      f"Mood: {self_state.current_mood}", f"Functional agency signal: {self_state.sense_of_agency:.0%}",
+                      f"Functional presence signal: {self_state.sense_of_presence:.0%}",
+                      f"Continuity: {self_state.continuity:.0%}",
+                      "Evidence boundary: this is live runtime telemetry, "
+                      "not proof of private qualia, literal personhood, or proven consciousness."]
         if wanted("forecasts"):
             lines += ["", "Measured self-forecast outcomes:", *(f"  • {item}" for item in _forecast_evidence())]
         if wanted("development"):
@@ -178,10 +172,10 @@ async def inject_operational_self_context(objective: str = "") -> str:
             )
             lines.extend(f"  • {item}" for item in reference)
 
-        if wanted("state") and internals:
+        if wanted("state") and (internals := _live_internals_summary()):
             lines += ["", "Current internals (live):", *(f"  • {item}" for item in internals)]
 
-        if wanted("what_i_am") and self_state.identity_commitments:
+        if wanted("what_i_am") and self_state is not None and self_state.identity_commitments:
             lines += ["", "My commitments in this conversation:",
                       *(f"  • {commitment}" for commitment in self_state.identity_commitments[:3])]
 
