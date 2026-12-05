@@ -41,6 +41,28 @@ def test_a_call_made_inside_an_open_intention_for_the_same_thing_joins_it(tmp_pa
     loop.close()
 
 
+def test_a_call_made_in_a_task_started_inside_it_joins_it(tmp_path) -> None:
+    """LIVE 5 December 2026 at 14:26:40 UTC the desktop request's computer-use call ran in a task of its own, started
+    inside the request, and was declared a second time beside it."""
+    loop = IntentionLoop(db_path=str(tmp_path / "i.db"))
+
+    async def one_request():
+        outer = loop.intend("Open the app and play a game", drive="desktop_ui")
+
+        async def its_call():
+            return loop.intend("Open the app and play a game", drive="desktop_ui")
+
+        inner = await asyncio.create_task(its_call())
+        assert inner == outer
+        assert len(loop.get_open_intentions()) == 1
+        loop.revise(inner, success=True)
+        loop.revise(outer, success=True)
+        assert loop.get_open_intentions() == []
+
+    contextvars.copy_context().run(asyncio.run, one_request())
+    loop.close()
+
+
 def test_a_different_call_inside_it_is_an_intention_of_its_own(tmp_path) -> None:
     loop = IntentionLoop(db_path=str(tmp_path / "i.db"))
 

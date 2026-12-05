@@ -339,9 +339,12 @@ class IntentionLoop:
         task = _this_task()
         with self._lock:
             open_one = self._active_intentions.get(within) if within else None
-            # Inside it means awaited within the very task that declared it: a value left in a thread's context by
-            # an intention never closed there is not a line of work this call is part of.
-            if (open_one is not None and task is not None and self._declared_in.get(within) == task
+            # Inside it means in a task that carries it: the one that declared it, or one started while it was open,
+            # which takes its context from there. A value left in a thread's context by an intention never closed
+            # there is not a line of work this call is part of, and outside a task nothing joins. Held to the task
+            # that declared it alone, nothing joined live: on 5 December 2026 at 14:26:40 UTC the computer-use call
+            # ran in a task of its own, inside the desktop request, and the request was declared twice again.
+            if (open_one is not None and task is not None
                     and open_one.intention == intention and self._coming.already_coming(intention)):
                 self._joined[within] = self._joined.get(within, 0) + 1
                 logger.info("Intention joined [%s]: a call made inside it for the same thing", within)
