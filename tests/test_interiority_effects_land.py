@@ -444,6 +444,22 @@ def test_every_mapped_budget_exists_on_the_real_drive_engine():
     assert mapped <= real, f"mapped to budgets the engine lacks: {sorted(mapped - real)}"
 
 
+def test_mapped_goals_reach_the_boot_registered_motivation_engine(wired):
+    from core.interiority.service import _DRIVE_FOR_GOAL
+    from core.motivation.engine import MotivationEngine
+
+    engine = MotivationEngine()
+    ServiceContainer.register_instance("drive_engine", engine)
+    goals = tuple(GoalDelta(name, 0.4, "") for name in _DRIVE_FOR_GOAL)
+    result = asyncio.run(InteriorityService().apply(_state(goals=goals)))
+    assert result["landed"]["drives"]["unknown_budgets"] == []
+    assert result["landed"]["drives"]["budgets_touched"] == len(goals)
+    growth = engine.budgets["growth"]
+    assert growth.level == pytest.approx(66.0, abs=0.01)
+    asyncio.run(InteriorityService().apply(_state(goals=(GoalDelta("resume", -0.4, ""),))))
+    assert growth.level == pytest.approx(62.0, abs=0.01)
+
+
 def test_every_goal_a_faculty_emits_reaches_one_of_the_two_lanes():
     """A goal name in neither lane is a faculty conclusion nobody receives."""
     import pathlib

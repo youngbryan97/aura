@@ -623,6 +623,11 @@ class InteriorityService:
                 budget = _DRIVE_FOR_GOAL.get(goal.goal.split(":")[0])
                 if budget is None:
                     continue
+                # The current motivation engine accounts for developing
+                # capability under growth. The earlier drive engine has a
+                # separate competence budget, which still owns these deltas.
+                if budget == "competence" and budget not in known and "growth" in known:
+                    budget = "growth"
                 if known and budget not in known:
                     unknown.append(budget)
                     continue
