@@ -149,11 +149,13 @@ def get_chooser() -> WhatSheDoesNext:
 def keep_the_undertaking(task: str, instance: str) -> dict[str, Any]:
     """State carried by any undertaking with a durable checkpoint."""
     from core.cognition.how_she_goes_about_it import plan_of
+    from core.cognition.invoking_herself import outcomes_in_undertaking
 
     key = (task, instance)
     plan = plan_of(*key)
     return {"pauses": _PAUSES.get(key, 0), "planned_at": _PLANNED_AT.get(key, -1),
             "plan": dataclasses.asdict(plan) if plan is not None else None,
+            "capability_outcomes": outcomes_in_undertaking(*key),
             "awaiting_outcome": [[dataclasses.asdict(chosen), cost, made]
                                   for chosen, cost, made in _UNTIL_THE_END.get(key, ())]}
 
@@ -161,6 +163,7 @@ def keep_the_undertaking(task: str, instance: str) -> dict[str, Any]:
 def return_to_the_undertaking(task: str, instance: str, data: dict[str, Any]) -> None:
     """Attach durable decisions to their original task before its executive runs again."""
     from core.cognition.how_she_goes_about_it import Plan, return_to_plan
+    from core.cognition.invoking_herself import restore_undertaking_outcomes
 
     if not instance or not data:
         return
@@ -172,6 +175,7 @@ def return_to_the_undertaking(task: str, instance: str, data: dict[str, Any]) ->
     _PAUSES.setdefault(key, int(data["pauses"]))
     _PLANNED_AT.setdefault(key, int(data["planned_at"]))
     _UNTIL_THE_END.setdefault(key, awaiting)
+    restore_undertaking_outcomes(*key, data.get("capability_outcomes") or {})
 
 
 async def _nothing() -> CameOf:
@@ -360,11 +364,13 @@ async def ended(task: str, worth: float | None, what: str = "", *, instance: str
     """What this one ``task`` came to in the end, from -1 to 1 where it can be said: what the plans she made of it came
     to. Others of its sort go on as they are."""
     from core.cognition.how_she_goes_about_it import over
+    from core.cognition.invoking_herself import close_undertaking_outcomes
 
     held = _UNTIL_THE_END.pop((task, instance), [])
     _PAUSES.pop((task, instance), None)
     _PLANNED_AT.pop((task, instance), None)
     over(task, instance)
+    close_undertaking_outcomes(task, instance)
     for chosen, cost_s, made in held:
         await asyncio.to_thread(_learned, chosen, CameOf(got=1.0 if made else 0.0, worth=worth, what=what), cost_s)
 

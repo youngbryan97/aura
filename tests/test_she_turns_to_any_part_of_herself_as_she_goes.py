@@ -108,6 +108,31 @@ def test_where_nothing_stands_out_she_goes_on_as_she_is_and_her_model_is_not_ask
     assert way is None and her_model == []
 
 
+def test_an_earlier_subtask_changes_the_next_capability_decision_in_the_same_undertaking(
+        no_skills, meaning, her_model, monkeypatch) -> None:
+    from core.agency.in_the_middle_of_something import keep_the_undertaking, return_to_the_undertaking
+
+    monkeypatch.setattr(herself, "_UNDERTAKING_OUTCOMES", {})
+    monkeypatch.setattr(herself, "_note_came", lambda *_: None)
+    first = Concern("check which record is current", "check source", TASK, instance="one")
+    for _ in range(4):
+        came_of(herself.Invoked(first, "read the source", {"verified": True}, 0.1, None), True)
+        came_of(herself.Invoked(first, "read the cache", {}, 0.1, None), False)
+    saved = keep_the_undertaking(TASK, "one")
+    herself.close_undertaking_outcomes(TASK, "one")
+    return_to_the_undertaking(TASK, "one", saved)
+
+    alternatives = (_way("read the source", "read the current record"), _way("read the cache", "read a retained copy"))
+    related = Concern("check whether the change took effect", "verify outcome", TASK, instance="one")
+    unrelated = Concern(related.what, related.kind, TASK, instance="two")
+    way, heard = asyncio.run(considered(related, alternatives))
+    assert way is not None and way.name == "read the source"
+    assert any(answer.faculty == "what has helped in this undertaking" for answer in heard.answers)
+    _, other = asyncio.run(considered(unrelated, alternatives))
+    assert all(answer.faculty != "what has helped in this undertaking" for answer in other.answers)
+    assert her_model == []
+
+
 def test_how_long_a_way_took_before_counts_against_it_by_how_often_and_never_rules_it_out(
         no_skills, meaning, her_model, monkeypatch) -> None:
     import core.runtime.what_she_learned as learned

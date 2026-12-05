@@ -96,17 +96,24 @@ class HerJudgement:
                 record["waiting"] = {"kind": paused.kind, "what": paused.what, "chosen": asdict(paused.chosen),
                                      "cost_s": paused.cost_s, "took_s": paused.took_s,
                                      "value": value, "unsteady": unsteady}
+                if paused.invoked is not None and not paused.invoked.told:
+                    call = paused.invoked
+                    record["waiting"]["invoked"] = {"kind": call.concern.kind, "way": call.way, "took_s": call.took_s}
         return record
 
     @classmethod
     def from_memory(cls, task: str, instance: str, data: dict[str, Any]) -> HerJudgement:
         from core.agency.in_the_middle_of_something import Paused
         from core.agency.what_she_does_next import Chosen
+        from core.cognition.invoking_herself import Concern, Invoked
 
         history = cls(task, instance, unsteadiness=list(data["unsteadiness"]), falls=list(data["falls"]), last=data["last"])
         if (held := data.get("waiting")) is not None:
             paused = Paused(task, held["kind"], held["what"], took_s=held["took_s"], cost_s=held["cost_s"],
                             chosen=Chosen(**held["chosen"]))
+            if (call := held.get("invoked")) is not None:
+                concern = Concern("", call["kind"], task, instance=instance)
+                paused.invoked = Invoked(concern, call["way"], None, call["took_s"], None)
             history.waiting = (paused, held["value"], held["unsteady"])
         return history
 

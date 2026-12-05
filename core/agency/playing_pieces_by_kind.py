@@ -653,6 +653,7 @@ class _Game:
     judged: list[tuple[str, str, int]] = field(default_factory=list)
     #: Her judgements of this game as it goes, each turn's against the rest (core/agency/her_judgement_as_it_goes.py).
     judgement: Any = None
+    judged_position: str = ""
     #: Which game it is, the same one when it is taken up again.
     instance: str = ""
     #: Whether she put the game down, hers and owed to nobody, for something else.
@@ -1364,6 +1365,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
         weights = rehearsing.weights_to_play(family)
         set_aside: list[Move] = []
         here = _a_place(game.believed, game.learned.start, family)
+        decision_at = f"{len(game.played)}|{here}"
         failed_here = game.went_wrong.already_failed_at(here)
         if failed_here:
             again = [one for one in legal if _named(one) in failed_here]
@@ -1376,7 +1378,6 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                       if at.key() == game.believed.key() and m in legal and m not in set_aside]
         found = None
         areas = None
-        judged_this_turn = False
         learned_until, searched_s = monotonic_time(), 0.0
         # What is left of her time, where she has a count of it: her clock's, else the task's own end. With neither, a
         # look on a clock had its share and nothing for a move tried again after one refused, and a game given 25 s
@@ -1465,8 +1466,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                 searched_s += monotonic_time() - search_began
                 # Every turn contributes one comparable judgment. Refused candidates can consume search budget,
                 # but they are not separate steps of the undertaking.
-                if not judged_this_turn:
-                    judged_this_turn = True
+                if getattr(game, "judged_position", "") != decision_at:
                     spare = 0.0
                     if not on_her_clock:
                         spare = min(_time_to_spare(began + seconds - monotonic_time(), share,
@@ -1479,6 +1479,7 @@ async def _play(seat: Seat, look: Look, click: Click, *, seconds: float, say: Ca
                                       endings=endings)
 
                     found = await _at_her_turn(game, found, spare, seconds, looking_longer, tell)
+                    game.judged_position = decision_at
                     if game.put_down:
                         return {"ended": "she put it down", "moves": game.made, "theirs": game.theirs,
                                 "learned": game.learned, "foresaw": (game.foreseen, game.foreseeable),

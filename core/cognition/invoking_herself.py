@@ -130,6 +130,20 @@ class Invoked:
 
 
 _WAYS: dict[str, AWay] = {}
+_UNDERTAKING_OUTCOMES: dict[tuple[str, str], dict[str, list[bool]]] = globals().get("_UNDERTAKING_OUTCOMES", {})
+
+
+def outcomes_in_undertaking(task: str, instance: str) -> dict[str, list[bool]]:
+    return {way: list(marks) for way, marks in _UNDERTAKING_OUTCOMES.get((task, instance), {}).items()}
+
+
+def restore_undertaking_outcomes(task: str, instance: str, held: Mapping[str, Sequence[bool]]) -> None:
+    if instance and held:
+        _UNDERTAKING_OUTCOMES.setdefault((task, instance), {way: list(marks) for way, marks in held.items()})
+
+
+def close_undertaking_outcomes(task: str, instance: str) -> None:
+    _UNDERTAKING_OUTCOMES.pop((task, instance), None)
 
 
 def a_way_she_can(name: str, what_for: str, *, in_tasks: tuple[str, ...] | None = None,
@@ -499,6 +513,7 @@ def _asked_of(concern: Concern, ways: list[AWay], purposes: Mapping[str, str] | 
                  situation={"task": concern.task, "instance": concern.instance, "concern": concern.kind, "what": concern.what,
                             "to_do": concern.to_do or concern.what,
                             "has_s": concern.has_s, "ways": dict(purposes) if purposes is not None else {w.name: w.what_for for w in ways},
+                            "undertaking_outcomes": outcomes_in_undertaking(concern.task, concern.instance),
                             "bound_calls": tuple(w.name for w in ways if w.name in concern.skill_arguments),
                             "exact_problems": tuple(w.name for w in ways if w.exact_input)},
                  within_s=max(1.0, concern.has_s), asks_her_sources=False)
@@ -569,6 +584,10 @@ def came_of(invocation: Invoked | None, good: bool) -> None:
     if invocation is None or invocation.told:
         return
     invocation.told = True
+    if invocation.concern.instance:
+        key = (invocation.concern.task, invocation.concern.instance)
+        history = _UNDERTAKING_OUTCOMES.setdefault(key, {})
+        history[invocation.way] = [*history.get(invocation.way, [])[-19:], bool(good)]
     _note_came(invocation.concern.task, invocation.way, good)
     if invocation.heard is None:
         return
@@ -663,6 +682,14 @@ def _register() -> None:
         has = float(asked.situation.get("has_s") or 0.0)
         against = {o: 2.0 * chance - 1.0 for o in asked.options if (chance := _chance_in_time(o, has)) is not None and chance < 0.5}
         return Answer("the time she has", against, because=f"{has:.0f} s to spare") if against else None
+
+    @answers("what has helped in this undertaking", kinds=(KIND,))
+    def recent_outcomes(asked: Any) -> Answer | None:
+        held = asked.situation.get("undertaking_outcomes") or {}
+        evidence = {way: (2 * sum(marks) - len(marks)) / (len(marks) + 2)
+                    for way in asked.options if (marks := held.get(way))}
+        return Answer("what has helped in this undertaking", evidence,
+                      because="the same undertaking measured those outcomes") if evidence else None
 
 
 _register()
