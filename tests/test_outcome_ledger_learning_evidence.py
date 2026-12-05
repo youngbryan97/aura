@@ -103,8 +103,12 @@ def test_collapsed_requests_are_one_observation_before_and_after_restart(feeds):
 def test_persisted_statistics_use_the_same_evidence_contract(feeds, changes):
     ledger, *_ = feeds
     receipt_id = ledger.open("invalid", 0.5, context={"state": "context"}, now=1000)
-    receipt = ledger.resolve(receipt_id, 1.0, now=1001)
-    ledger._persist(replace(receipt, **changes))
+    ledger.resolve(receipt_id, 1.0, now=1001)
+    # Seed malformed historical storage directly. Ordinary pending writes may
+    # no longer change a settled receipt.
+    column, value = next(iter(changes.items()))
+    with ledger._connect() as conn:
+        conn.execute(f"UPDATE outcome_receipts SET {column} = ? WHERE receipt_id = ?", (value, receipt_id))
     assert ledger.measured_action_stats() == {}
     assert ledger.measured_action_stats(by_state=True) == {}
 

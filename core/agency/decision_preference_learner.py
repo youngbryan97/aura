@@ -219,10 +219,10 @@ class DecisionPreferenceLearner:
         # Resolve the provenance receipt outside the lock.
         if pending.receipt_id:
             try:
-                from core.cognition.outcome_ledger import get_outcome_ledger
+                from core.cognition.outcome_ledger import record_measured_outcome
 
                 # observed maps reward [-1,1] → [0,1] so the ledger's own credit math agrees.
-                get_outcome_ledger().resolve(
+                record_measured_outcome(
                     pending.receipt_id, 0.5 + 0.5 * reward, note="decision_preference_learner"
                 )
             except (ImportError, AttributeError, RuntimeError, OSError, ValueError, TypeError) as exc:

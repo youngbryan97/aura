@@ -262,8 +262,8 @@ class ScientificEngine:
         # Resolve the experiment receipt (outside the lock — calls other subsystems).
         if receipt_id:
             try:
-                from core.cognition.outcome_ledger import get_outcome_ledger
-                get_outcome_ledger().resolve(receipt_id, observed, note=note or "scientific observation")
+                from core.cognition.outcome_ledger import record_measured_outcome
+                record_measured_outcome(receipt_id, observed, note=note or "scientific observation")
             except (ImportError, AttributeError, RuntimeError, OSError, ValueError, TypeError) as e:
                 record_degradation("scientific_engine", e, severity="debug",
                                    action="observed result without resolving ledger receipt")

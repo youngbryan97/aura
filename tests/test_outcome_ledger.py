@@ -133,3 +133,87 @@ def test_pending_load_cap_does_not_prevent_resolution_by_id(tmp_path, monkeypatc
 
 def test_singleton_is_stable():
     assert get_outcome_ledger() is get_outcome_ledger()
+
+
+def test_two_instances_cannot_credit_the_same_receipt_or_reopen_it(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    path = str(tmp_path / "shared.db")
+    primary = OutcomeLedger(path, default_horizon_s=1_000_000_000_000.0)
+    receipt_id = primary.open("shared result", 0.5, now=1000)
+    second = OutcomeLedger(path)
+    stale = second._pending[receipt_id]
+    ready = Barrier(2)
+    credits = []
+    notifications = []
+    for ledger in (primary, second):
+        monkeypatch.setattr(ledger, "_distribute_credit", credits.append)
+        ledger.add_resolution_observer(notifications.append)
+
+    def settle(ledger, value):
+        ready.wait(timeout=5)
+        return ledger.resolve(receipt_id, value, note=str(value), now=1001)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        attempts = [pool.submit(settle, primary, 1.0), pool.submit(settle, second, 0.0)]
+        results = [job.result(timeout=10) for job in attempts]
+
+    settled, = [receipt for receipt in results if receipt is not None]
+    assert credits == notifications == [settled]
+    second._persist(stale)
+    assert primary.resolve(receipt_id, 0.25, now=1002) is None
+    with primary._connect() as conn:
+        held = conn.execute(
+            "SELECT status, observed FROM outcome_receipts WHERE receipt_id = ?", (receipt_id,)
+        ).fetchone()
+    assert held == ("resolved", settled.observed)
+
+
+def test_failed_settlement_retains_the_receipt_and_publishes_only_after_retry(ledger, monkeypatch):
+    receipt_id = ledger.open("retry after a storage failure", 0.5, now=1000)
+    credited = []
+    observed = []
+    monkeypatch.setattr(ledger, "_distribute_credit", credited.append)
+    ledger.add_resolution_observer(observed.append)
+    with ledger._connect() as conn:
+        conn.execute(
+            "CREATE TRIGGER fail_close BEFORE UPDATE OF status ON outcome_receipts "
+            "BEGIN SELECT RAISE(ABORT, 'injected settlement failure'); END"
+        )
+
+    assert ledger.resolve(receipt_id, 0.9, now=1001) is None
+    assert credited == observed == []
+    assert [entry["receipt_id"] for entry in ledger.pending()] == [receipt_id]
+
+    with ledger._connect() as conn:
+        conn.execute("DROP TRIGGER fail_close")
+    settled = ledger.resolve(receipt_id, 0.9, now=1002)
+    assert settled is not None
+    assert credited == observed == [settled]
+    assert ledger.pending() == []
+
+
+@pytest.mark.asyncio
+async def test_receipt_report_can_be_submitted_on_the_event_loop(ledger, monkeypatch):
+    import asyncio
+    import threading
+
+    from core.cognition import outcome_ledger
+
+    receipt_id = ledger.open("event-loop observation", 0.4)
+    loop = asyncio.get_running_loop()
+    delivered = asyncio.Event()
+    observer_threads = []
+    monkeypatch.setattr(outcome_ledger, "get_outcome_ledger", lambda: ledger)
+
+    def tell(receipt):
+        assert receipt.receipt_id == receipt_id
+        observer_threads.append(threading.get_ident())
+        loop.call_soon_threadsafe(delivered.set)
+
+    ledger.add_resolution_observer(tell)
+    outcome_ledger.record_measured_outcome(receipt_id, 0.9)
+    await asyncio.wait_for(delivered.wait(), timeout=5)
+    assert observer_threads != [threading.get_ident()]
+    assert len(observer_threads) == 1

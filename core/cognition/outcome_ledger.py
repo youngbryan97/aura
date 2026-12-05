@@ -40,12 +40,13 @@ import sqlite3
 import threading
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from core.config import config
 from core.runtime.errors import record_degradation
+from core.runtime.executors import submit_blocking_io
 from core.runtime.lockdep import LockRank, checked_condition
 from core.runtime.sqlite_support import connecting
 from core.runtime.wall_clock import monotonic_time
@@ -284,11 +285,14 @@ class OutcomeLedger:
             record_degradation("outcome_ledger", e)
 
     _INSERT_SQL = (
-        "INSERT OR REPLACE INTO outcome_receipts "
+        "INSERT INTO outcome_receipts "
         "(receipt_id, action, category, expected, sources_json, opened_at, "
         "horizon_s, context_json, observed, resolved_at, status, "
         "prediction_error, observation, repeat_count) "
-        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+        "ON CONFLICT(receipt_id) DO UPDATE SET "
+        "repeat_count = MAX(outcome_receipts.repeat_count, excluded.repeat_count) "
+        "WHERE outcome_receipts.status = 'pending' AND excluded.status = 'pending'"
     )
 
     @staticmethod
@@ -448,22 +452,85 @@ class OutcomeLedger:
             repeat_count=max(1, int(repeat_count or 1)),
         )
 
-    def _fetch_pending_receipt(self, receipt_id: str) -> OutcomeReceipt | None:
-        self._flush_writes()
+    def _close(
+        self,
+        pending: dict[str, OutcomeReceipt | None],
+        *,
+        observed: float | None,
+        now: float,
+        note: str = "",
+    ) -> list[OutcomeReceipt]:
+        """Commit terminal state before assigning credit. SQLite arbitrates across instances."""
+        if not pending:
+            return []
+        if not self._flush_writes():
+            record_degradation("outcome_ledger", TimeoutError("pending writes did not drain before settlement"))
+            return []
+        measured = observed is not None
+        closed = []
+        retired = set()
         try:
             with connecting(self._connect()) as conn:
-                row = conn.execute(
-                    "SELECT receipt_id, action, category, expected, sources_json, opened_at, "
-                    "horizon_s, context_json, repeat_count FROM outcome_receipts "
-                    "WHERE status = 'pending' AND receipt_id = ?",
-                    (receipt_id,),
-                ).fetchone()
-            if row is None:
-                return None
-            return self._hydrate_receipt_row(row)
-        except (sqlite3.Error, OSError, ValueError) as e:
-            record_degradation("outcome_ledger", e, severity="debug")
-            return None
+                conn.execute("BEGIN IMMEDIATE")
+                for receipt_id, cached in pending.items():
+                    if cached is not None:
+                        # Reapply a pending snapshot if the earlier write failed.
+                        # An existing terminal row ignores this upsert.
+                        conn.execute(self._INSERT_SQL, self._row_of(cached))
+                    row = conn.execute(
+                        "SELECT receipt_id, action, category, expected, sources_json, opened_at, "
+                        "horizon_s, context_json, repeat_count FROM outcome_receipts "
+                        "WHERE status = 'pending' AND receipt_id = ?",
+                        (receipt_id,),
+                    ).fetchone()
+                    if row is None:
+                        retired.add(receipt_id)
+                        continue
+                    receipt = self._hydrate_receipt_row(row)
+                    if not measured and now - receipt.opened_at < receipt.horizon_s:
+                        continue
+                    receipt.observed = observed if observed is not None else 0.0
+                    receipt.resolved_at = now
+                    receipt.prediction_error = receipt.observed - receipt.expected
+                    receipt.status = "resolved" if measured else "expired"
+                    receipt.observation = "measured" if measured else "unobserved"
+                    if note:
+                        notes = receipt.context.get("notes")
+                        if notes is None:
+                            notes = []
+                        elif not isinstance(notes, list):
+                            notes = [notes]
+                        receipt.context["notes"] = [*notes, note]
+                    updated = conn.execute(
+                        "UPDATE outcome_receipts SET context_json = ?, observed = ?, resolved_at = ?, "
+                        "status = ?, prediction_error = ?, observation = ? "
+                        "WHERE receipt_id = ? AND status = 'pending'",
+                        (json.dumps(receipt.context), receipt.observed, now, receipt.status,
+                         receipt.prediction_error, receipt.observation, receipt_id),
+                    )
+                    if updated.rowcount == 1:
+                        retired.add(receipt_id)
+                        closed.append(receipt)
+                conn.commit()
+        except (sqlite3.Error, OSError, TypeError, ValueError) as exc:
+            record_degradation(
+                "outcome_ledger", exc, action="settlement rolled back and pending receipts retained",
+            )
+            return []
+        with self._lock:
+            removed = sum(self._pending.pop(receipt_id, None) is not None for receipt_id in retired)
+            cold = sum(pending[receipt.receipt_id] is None for receipt in closed)
+            self._pending_db_count = max(0, self._pending_db_count - removed - cold)
+            if measured:
+                self._calib_err_sum += sum(abs(receipt.prediction_error) for receipt in closed)
+                self._calib_n += len(closed)
+            else:
+                self._unobserved_n += len(closed)
+        for receipt in closed:
+            self._distribute_credit(receipt)
+            if measured:
+                self._notify_resolution(receipt)
+        return closed
 
     # ── lifecycle ────────────────────────────────────────────────────────
 
@@ -570,26 +637,10 @@ class OutcomeLedger:
         observed = _clamp(float(observed))
         now = time.time() if now is None else now
         with self._lock:
-            receipt = self._pending.pop(receipt_id, None)
-            if receipt is None:
-                receipt = self._fetch_pending_receipt(receipt_id)
-                if receipt is None:
-                    return None
-            receipt.observed = observed
-            receipt.resolved_at = now
-            receipt.prediction_error = receipt.observed - receipt.expected
-            receipt.status = "resolved"
-            receipt.observation = "measured"
-            if note:
-                receipt.context.setdefault("notes", []).append(note)
-            self._persist(receipt)
-            self._pending_db_count = max(0, self._pending_db_count - 1)
-            self._calib_err_sum += abs(receipt.prediction_error)
-            self._calib_n += 1
-        # Credit distribution happens outside the lock (it calls into other subsystems).
-        self._distribute_credit(receipt)
-        self._notify_resolution(receipt)
-        return receipt
+            cached = self._pending.get(receipt_id)
+            batch = {receipt_id: replace(cached) if cached is not None else None}
+        closed = self._close(batch, observed=observed, note=note, now=now)
+        return closed[0] if closed else None
 
     def add_resolution_observer(
         self, observer: "Callable[[OutcomeReceipt], None]"
@@ -641,23 +692,13 @@ class OutcomeLedger:
         academic.
         """
         now = time.time() if now is None else now
-        expired: List[OutcomeReceipt] = []
         with self._lock:
-            for rid, r in list(self._pending.items()):
-                if now - r.opened_at >= r.horizon_s:
-                    r.observed = 0.0
-                    r.resolved_at = now
-                    r.prediction_error = 0.0 - r.expected
-                    r.status = "expired"
-                    r.observation = "unobserved"
-                    self._persist(r)
-                    self._pending.pop(rid, None)
-                    self._pending_db_count = max(0, self._pending_db_count - 1)
-                    self._unobserved_n += 1
-                    expired.append(r)
-        for r in expired:
-            self._distribute_credit(r)
-        return expired
+            due = {
+                rid: replace(receipt)
+                for rid, receipt in self._pending.items()
+                if now - receipt.opened_at >= receipt.horizon_s
+            }
+        return self._close(due, observed=None, now=now)
 
     # ── credit ───────────────────────────────────────────────────────────
 
@@ -886,3 +927,20 @@ def get_outcome_ledger() -> OutcomeLedger:
             if _ledger is None:
                 _ledger = OutcomeLedger()
     return _ledger
+
+
+def record_measured_outcome(receipt_id: str, observed: float, *, note: str = "") -> None:
+    """Submit an observation from callers that do not consume a settlement result."""
+    # Capture observation time before the write queues, including on a busy loop.
+    now = time.time()
+
+    def settle() -> None:
+        try:
+            get_outcome_ledger().resolve(receipt_id, observed, note=note, now=now)
+        except (RuntimeError, OSError, TypeError, ValueError) as exc:
+            record_degradation("outcome_ledger", exc, action="the observation could not be recorded")
+
+    if _on_a_running_loop():
+        submit_blocking_io(settle, label="outcome_ledger.settle")
+    else:
+        settle()
