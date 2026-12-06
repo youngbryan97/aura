@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from itertools import chain, islice
 from pathlib import Path
 from typing import Any
 
@@ -44,39 +45,48 @@ class FloorPolicyMemory:
                 rows = db.execute("SELECT body, digest FROM floor_policy WHERE family = ?", (key,)).fetchall()
             else:
                 return ()
-        return self._valid_recipes(rows)
+        return tuple(recipe for body, digest in rows if (recipe := self._valid_recipe(body, digest)) is not None)
 
     @staticmethod
-    def _valid_recipes(rows: list[tuple[str, str]]) -> tuple[dict[str, Any], ...]:
-        admitted = []
-        for body, digest in rows:
-            if not isinstance(body, str) or len(body) > _MAX_RECIPE_BYTES:
-                continue
-            encoded = body.encode()
-            if len(encoded) > _MAX_RECIPE_BYTES or hashlib.sha256(encoded).hexdigest() != digest:
-                continue
-            try:
-                recipe = json.loads(body)
-            except ValueError:
-                continue
-            if isinstance(recipe, dict):
-                admitted.append(recipe)
-        return tuple(admitted)
+    def _valid_recipe(body: str, digest: str) -> dict[str, Any] | None:
+        if not isinstance(body, str) or len(body) > _MAX_RECIPE_BYTES:
+            return None
+        encoded = body.encode()
+        if len(encoded) > _MAX_RECIPE_BYTES or hashlib.sha256(encoded).hexdigest() != digest:
+            return None
+        try:
+            recipe = json.loads(body)
+        except (ValueError, RecursionError):
+            return None
+        return recipe if isinstance(recipe, dict) else None
 
     def analogues(self, key: str, structure: str) -> tuple[dict[str, Any], ...]:
-        """Read distinct prior families with the same typed transition structure."""
+        """Read the newest valid recipe per related family before taking another."""
         if not self._path.is_file():
             return ()
+        ranks: list[list[dict[str, Any]]] = [[] for _ in range(_MAX_PER_FAMILY)]
+        family_sizes: dict[str, int] = {}
         with connecting(sqlite3.connect(self._path, timeout=0.2)) as db:
             columns = {column[1] for column in db.execute("PRAGMA table_info(floor_policy_candidates)")}
             if "structure" not in columns:
                 return ()
             rows = db.execute(
-                "SELECT body, digest FROM floor_policy_candidates WHERE structure = ? AND family <> ? "
-                "ORDER BY revision DESC LIMIT ?",
-                (structure, key, _MAX_PER_FAMILY),
-            ).fetchall()
-        return self._valid_recipes(rows)
+                "SELECT family, body, digest FROM floor_policy_candidates WHERE structure = ? AND family <> ? "
+                "AND length(CAST(body AS BLOB)) <= ? ORDER BY revision DESC LIMIT ?",
+                (structure, key, _MAX_RECIPE_BYTES, _MAX_RECIPES),
+            )
+            for family, body, digest in rows:
+                recipe = self._valid_recipe(body, digest)
+                if recipe is None:
+                    continue
+                rank = family_sizes.get(family, 0)
+                if rank >= _MAX_PER_FAMILY:
+                    continue
+                ranks[rank].append(recipe)
+                family_sizes[family] = rank + 1
+                if len(ranks[0]) == _MAX_PER_FAMILY:
+                    return tuple(ranks[0])
+        return tuple(islice(chain.from_iterable(ranks), _MAX_PER_FAMILY))
 
     def keep(self, key: str, recipe: dict[str, Any], *, structure: str | None = None) -> bool:
         body = json.dumps(recipe, sort_keys=True, separators=(",", ":"))
