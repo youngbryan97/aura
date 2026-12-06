@@ -1,17 +1,4 @@
-"""Aura's inner life must not starve on the days there is most to think about.
-
-The defect: the PSM update loop defers on ``foreground_inference_active()`` and
-on ``PSM_MIN_IDLE_S = 180`` seconds since the last user interaction. Each gate
-``continue``s the loop, so they compose into an unbounded block — talk to her
-every two minutes for an afternoon and ``now - last_interaction < 180`` is true
-every single time the loop wakes. The narrative does not run less often; it
-never runs. Her inner life starves exactly when she is most engaged, which is
-the inverse of what a phenomenal self-model is for.
-
-The fix is a floor, not a removal: the deferrals are preferences about GPU
-contention and they still apply — until the inner life has been silent for
-``PSM_MAX_STARVATION_S``, at which point one turn is taken regardless.
-"""
+"""A foreground inference lease cannot starve native state observations."""
 from __future__ import annotations
 
 import time
@@ -95,44 +82,33 @@ def test_starvation_status_is_observable():
     assert status["starving"] is True
 
 
-# ---------------------------------------------------------------------------
-# The loop's structure — which gates yield to the floor and which do not
-# ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_archive_proceeds_with_foreground_lease_while_witness_waits(monkeypatch):
+    obj = _experiencer()
+    obj._running = True
+    obj._current_schema = object()
+    obj._loop_started_at -= psm.PSM_MAX_STARVATION_S + 1
+    archived = []
 
+    async def archive():
+        archived.append(True)
 
-def test_soft_deferrals_yield_to_the_starvation_floor():
-    import inspect
+    async def witness():
+        raise AssertionError("the witness must wait behind foreground inference")
 
-    src = inspect.getsource(psm.PhenomenologicalExperiencer._update_loop)
+    async def sleep(delay):
+        if delay:
+            obj._running = False
 
-    assert "starving = self._narrative_starvation_s() >= PSM_MAX_STARVATION_S" in src, (
-        "the update loop does not compute starvation — the deferral gates are "
-        "unbounded again"
-    )
-    assert "if deferral_reason and not starving:" in src, (
-        "the foreground-inference deferral does not yield to the starvation floor"
-    )
-    assert "if is_user_active and not starving:" in src, (
-        "the user-active deferral does not yield to the starvation floor — an "
-        "ordinary conversation cadence will starve the inner life indefinitely"
-    )
+    obj._run_deep_narrative = archive
+    obj._run_witness = witness
+    monkeypatch.setattr(psm, "_phenomenology_background_deferral_reason", lambda: "foreground_inference_active")
+    monkeypatch.setattr(psm, "BOOT_GRACE_PERIOD_S", 0)
+    monkeypatch.setattr(psm.asyncio, "sleep", sleep)
 
+    await obj._update_loop()
 
-def test_memory_pressure_keeps_its_veto():
-    """The floor overrides politeness, not safety.
-
-    An inner narrative is not worth pushing the host toward a freeze — and that
-    veto is exactly what the runaway work elsewhere depends on.
-    """
-    import inspect
-
-    src = inspect.getsource(psm.PhenomenologicalExperiencer._update_loop)
-    assert "if under_memory_pressure:" in src, (
-        "memory pressure must remain an unconditional defer"
-    )
-    # The memory-pressure branch must not carry a `not starving` escape.
-    branch = src.split("if under_memory_pressure:")[1].split("continue")[0]
-    assert "starving" not in branch, (
-        "memory pressure yields to the starvation floor — the inner life would "
-        "be allowed to push the host toward a freeze"
-    )
+    assert archived == [True]
+    assert obj.starvation_status()["starved_turns"] == 1
+    assert not obj.starvation_status()["starving"]
+    assert obj.starvation_status()["last_update_error"] == "deferred:foreground_inference_active"

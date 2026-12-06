@@ -1049,7 +1049,7 @@ async def test_phenomenological_experiencer_persistence_uses_internal_governance
         },
     )
 
-    await experiencer._persist_phenomenal_moment("governed archive write")
+    await experiencer._persist_phenomenal_moment({"report": "governed archive write"})
     await asyncio.to_thread(experiencer._save_phenomenal_memory)
 
     archive = (tmp_path / "phenomenal_archive.jsonl").read_text(encoding="utf-8")

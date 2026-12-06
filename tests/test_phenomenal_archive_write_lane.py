@@ -20,9 +20,15 @@ async def test_narrative_archive_runs_off_loop_and_is_awaited(monkeypatch, tmp_p
     experiencer._current_emotion = "curiosity"
     experiencer._dominant_motivation = "understand"
     experiencer.continuity = SimpleNamespace(current_thread="test-thread")
-    async def narrative(**_):
-        return "archived report"
-    experiencer.psm = SimpleNamespace(run_deep_narrative_update=narrative)
+    kept = []
+    observation = {"report": "archived report", "thread": "test-thread"}
+
+    def narrative(**_):
+        return observation
+
+    experiencer.psm = SimpleNamespace(
+        capture_narrative_observation=narrative, keep_narrative_observation=kept.append,
+    )
     experiencer._rebuild_context_string = lambda: None
     loop_thread = threading.get_ident()
     entered = asyncio.Event()
@@ -41,6 +47,7 @@ async def test_narrative_archive_runs_off_loop_and_is_awaited(monkeypatch, tmp_p
     try:
         await asyncio.wait_for(entered.wait(), 2)
         assert not task.done()
+        assert not kept
         assert not (tmp_path / "phenomenal_archive.jsonl").exists()
     finally:
         release.set()
@@ -48,3 +55,4 @@ async def test_narrative_archive_runs_off_loop_and_is_awaited(monkeypatch, tmp_p
     record = json.loads((tmp_path / "phenomenal_archive.jsonl").read_text())
     assert record["report"] == "archived report"
     assert record["thread"] == "test-thread"
+    assert kept == [record]

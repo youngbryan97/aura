@@ -52,13 +52,6 @@ class DeterministicAffect:
         return "curious"
 
 
-class NarrativeRouterDouble:
-    async def think(self, **_kwargs):
-        return SimpleNamespace(
-            content="I feel a sense of clarity as I work through this."
-        )
-
-
 def test_qualia_generator_mapping():
     """Verify that functional states map to qualitative descriptors."""
     gen = QualiaGenerator()
@@ -243,23 +236,15 @@ def test_philosophical_correctness_leakage():
     # Correct phenomenal representation
     assert "I am moderately aware of my own process" in ctx
 
-@pytest.mark.asyncio
-async def test_psm_deep_narrative_uses_router_double(monkeypatch):
-    """Verify that deep narrative updates use the configured router contract."""
+def test_narrative_observation_is_bound_to_the_captured_state():
     psm = PhenomenalSelfModel()
-    
-    def service_lookup(name, default=None):
-        if name == "llm_router":
-            return NarrativeRouterDouble()
-        return default
-
-    monkeypatch.setattr("core.container.ServiceContainer.get", service_lookup)
     continuity = ExperientialContinuityEngine()
     schema = AttentionSchema("math", "clear", "cognitive", 0.8)
+    observation = psm.capture_narrative_observation(continuity, schema, [], "happy", "success")
 
-    report = await psm.run_deep_narrative_update(
-        continuity, schema, [], "happy", "success"
-    )
-
-    assert "clarity" in report
-    assert psm.get_latest_phenomenal_report() == report
+    assert "math" in observation["report"] and "happy" in observation["report"]
+    assert observation["state"]["attention_intensity"] == 0.8
+    assert observation["provenance"] == "phenomenal_state_observation"
+    assert psm.get_latest_phenomenal_report() is None
+    psm.keep_narrative_observation(observation)
+    assert psm.get_latest_phenomenal_report() == observation["report"]
