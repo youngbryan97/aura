@@ -9268,9 +9268,15 @@ needs her 27B free (her app down, or her app's own influence trials).
         unknowns are held apart around how the player moves and whether it jumps, the only unknowns they share. The kite
         request naming seven things took 72.6 s held as joint blocks to 10,000, weighed roughly past them; held apart it
         takes 10.8 s and every share is exact. 6753635c5.
-      Open: no reader yet turns a request into the engine, so it is chosen for nothing; what is worked out ("the fewest
-      payments that settle everyone up", "how this week compares with last week") is read as words and set aside; what
-      kind of program is asked for, and the reckon kit's sums, are still her model's.
+      - What an app that keeps things works out of them is read by her own reader (`core/making/what_an_app_works_out.py`):
+        everything the engine can work out of the kinds read is written in the engine's words, and her entailment reader
+        keeps what the request bears out. Where anything is, the app is built on the engine. On 15 requests written for it
+        and run once, it found what was asked of 11 given the key's kinds, and of 8 taking the kinds from her reader, where
+        nothing was worked out before. On the way: since 377423096 the records kit had dropped every list of words, a
+        recipe's ingredients among them. ea81b76c0.
+      Open: what is worked out that names no field (a pace), in hours, or over a link to many; an app that only works
+      something out of what is put in has no reader, and which kit has no engine option for it; what kind of program is
+      asked for, and the reckon kit's sums, are still her model's.
 - [ ] F18 She persists between sessions. Added 24 November, Bryan. A request belongs to who asked it and not to one start
     of hers; what she was in the middle of when she was closed is gone on with unasked
     (`tests/test_what_she_does_next.py`); the works are kept (`tests/test_making_programs.py`); what she was doing on her
