@@ -50,6 +50,19 @@ def test_the_line_is_the_one_the_need_was_judged_against() -> None:
     assert MotivationUpdatePhase._close_met_intentions(just_over) == 1
 
 
+def test_real_recovery_is_checked_against_the_admitted_need_even_when_energy_moves() -> None:
+    state = _with_intention(5.0)
+    state.motivation.budgets["growth"].update(level=5.0, capacity=10.0)
+    threshold = MotivationUpdatePhase._need_threshold(state.motivation)
+    state.cognition.pending_initiatives[0]["metadata"]["reserve_threshold_percent"] = threshold
+
+    state.motivation.budgets["energy"]["level"] = 0.0
+    assert MotivationUpdatePhase._close_met_intentions(state) == 0
+
+    state.motivation.budgets["growth"]["level"] = 7.0
+    assert MotivationUpdatePhase._close_met_intentions(state) == 1
+
+
 def test_something_to_pass_on_closes_once_there_is_nothing_left_to_pass_on() -> None:
     state = AuraState.default()
     state.cognition.pending_initiatives = [

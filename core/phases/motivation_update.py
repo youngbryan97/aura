@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import random
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -20,6 +19,7 @@ from core.runtime.service_registry import (  # noqa: F401  (read at call time by
 )
 from core.social.their_rise import stasis_now
 from core.state.aura_state import AuraState  # noqa: F401  (read at call time by the lifted module)
+from core.state.readings_of_her import DriveReserve
 
 from .motivation_signals import _ReadsTheDriveSignals
 
@@ -53,10 +53,8 @@ _DISTRESS: tuple[str, ...] = ("fear", "sadness", "anger", "frustration", "upset"
 def _what_she_wants_most() -> str:
     """The name of the thing she most wants, as last asked, or nothing.
 
-    Her curiosity took its subject from a fixed list of interests by
-    `random.choice`. A subject she has come to want, from what her own turns
-    with it were worth, comes before the list. Read from the standing answer,
-    because asking afresh appraises every thing and this is called each tick.
+    The standing answer comes from what her turns with the subject were worth.
+    Reading it here lets these ticks reuse that appraisal.
     """
     try:
         from core.conation.what_she_wants import get_what_she_wants
@@ -64,7 +62,7 @@ def _what_she_wants_most() -> str:
         for want in get_what_she_wants().standing():
             if want.thing.startswith("topic:") and want.label:
                 return want.label
-    # not a failure: with no record to read, the list is drawn from as before.
+    # not a failure: without a reading she has no standing topic to offer.
     except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError):
         return ""
     return ""
@@ -323,7 +321,11 @@ class MotivationUpdatePhase(_ReadsTheDriveSignals, Phase):
                     kind="motivational_drive",
                     urgency=float(intention.get("urgency", 0.5) or 0.5),
                     triggered_by=str(intention.get("drive") or "motivation"),
-                    metadata={"drive": intention.get("drive"), "phase": "motivation_update"},
+                    metadata={
+                        "drive": intention.get("drive"),
+                        "phase": "motivation_update",
+                        "reserve_threshold_percent": intention["reserve_threshold_percent"],
+                    },
                 )
                 logger.debug("MotivationUpdate: intention decision=%s", decision.get("reason"))
             else:
@@ -379,17 +381,19 @@ class MotivationUpdatePhase(_ReadsTheDriveSignals, Phase):
         return next_state
 
     @staticmethod
-    def _need_threshold(mot: Any) -> float:
+    def _need_threshold(mot: Any) -> float | None:
         """The level below which a drive asks for an intention.
 
         Scaled by energy: a rested mind lets a need get lower before acting on
         it, a tired one acts sooner. The same line the need was judged against
         when the intention formed, which is why it also says when it is met.
         """
-        energy = float(mot.budgets["energy"]["level"])
+        energy = DriveReserve.from_budget("energy", mot.budgets.get("energy"))
+        if energy is None:
+            return None
         baseline = 40.0
         sensitivity = 0.5
-        return max(10.0, min(90.0, baseline + (energy - 50.0) * sensitivity))
+        return max(10.0, min(90.0, baseline + (100.0 * energy.filled - 50.0) * sensitivity))
 
     @classmethod
     def _close_met_intentions(cls, state: AuraState) -> int:
@@ -427,8 +431,15 @@ class MotivationUpdatePhase(_ReadsTheDriveSignals, Phase):
             metadata = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
             drive = str(metadata.get("drive") or "")
             met = False
-            if drive and isinstance(budgets.get(drive), dict):
-                met = float(budgets[drive].get("level", 0.0) or 0.0) > threshold
+            if drive:
+                reserve = DriveReserve.from_budget(drive, budgets.get(drive))
+                admitted_at = metadata.get("reserve_threshold_percent", threshold)
+                met = (
+                    reserve is not None
+                    and type(admitted_at) in (int, float)
+                    and 0.0 <= admitted_at <= 100.0
+                    and 100.0 * reserve.filled > admitted_at
+                )
             elif str(item.get("type", "")) == "passing_on" or metadata.get("kind"):
                 if telling_urge is None:
                     try:
@@ -948,17 +959,25 @@ class MotivationUpdatePhase(_ReadsTheDriveSignals, Phase):
         return intention
 
     def _assess_needs(self, state: AuraState) -> dict | None:
-        """Ported logic from MotivationEngine._assess_needs."""
+        """Follow the most depleted measured need that has work available."""
         mot = state.motivation
-        
         threshold = self._need_threshold(mot)
-        
-        # Find most urgent drive
-        urgent = sorted(mot.budgets.items(), key=lambda x: x[1]["level"])
-        name, budget = urgent[0]
-        
-        if budget["level"] > threshold:
+        if threshold is None:
             return None
+        reserves = [
+            reserve for name, budget in mot.budgets.items()
+            if (reserve := DriveReserve.from_budget(name, budget)) is not None
+            and 100.0 * reserve.filled <= threshold
+        ]
+        for reserve in sorted(reserves, key=lambda reading: reading.filled):
+            intention = self._intention_for_need(state, reserve)
+            if intention is not None:
+                intention["reserve_threshold_percent"] = threshold
+                return intention
+        return None
+
+    def _intention_for_need(self, state: AuraState, reserve: DriveReserve) -> dict | None:
+        name, unmet = reserve.name, reserve.unmet
 
         # How urgent, rather than how urgent that kind of need is in general.
         # The three branches below carried fixed numbers — 0.65, 0.7, 0.9 — so
@@ -969,8 +988,6 @@ class MotivationUpdatePhase(_ReadsTheDriveSignals, Phase):
         # the moment is going. A need presses harder when something is actually
         # wrong, which is why the same intention is worth acting on now and not
         # worth acting on an hour ago.
-        capacity = max(1e-6, float(budget.get("capacity", 100.0) or 100.0))
-        unmet = max(0.0, min(1.0, (capacity - float(budget["level"])) / capacity))
         pressure = self._situational_pressure(state)
         deficit = max(0.0, min(1.0, unmet * (1.0 + pressure)))
 
@@ -978,19 +995,9 @@ class MotivationUpdatePhase(_ReadsTheDriveSignals, Phase):
         if name == "curiosity":
             if not _background_curiosity_allowed():
                 return None
-            # Prefer current discourse topic over random latent interests
-            discourse_topic = getattr(state.cognition, "discourse_topic", None)
-            wanted = _what_she_wants_most()
-            if wanted:
-                # What she is curious about is what she wants to know more
-                # of, from her own record, before any list is drawn from.
-                topic = wanted
-            elif discourse_topic:
-                topic = discourse_topic
-            elif mot.latent_interests:
-                topic = random.choice(mot.latent_interests)
-            else:
-                topic = "novel patterns"
+            topic = _what_she_wants_most() or (state.cognition.discourse_topic or "").strip()
+            if not topic:
+                return None
             return {
                 "drive": "curiosity",
                 "goal": f"Reviewing internal knowledge patterns around {topic}",

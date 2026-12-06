@@ -58,6 +58,7 @@ def test_every_drive_the_state_carries_can_produce_an_intention(monkeypatch: pyt
     phase = _phase()
     for name in AuraState.default().motivation.budgets:
         state = AuraState.default()
+        state.cognition.discourse_topic = "heat transfer"
         for other, budget in state.motivation.budgets.items():
             budget["level"] = 5.0 if other == name else 95.0
         intention = phase._assess_needs(state)
@@ -76,6 +77,35 @@ def test_curiosity_waits_while_background_work_is_refused(monkeypatch: pytest.Mo
     for other, budget in state.motivation.budgets.items():
         budget["level"] = 5.0 if other == "curiosity" else 95.0
     assert _phase()._assess_needs(state) is None
+
+
+def test_a_blocked_reserve_leaves_the_next_measured_need_available(monkeypatch) -> None:
+    _background_work(monkeypatch, False)
+    state = AuraState.default()
+    state.motivation.budgets["curiosity"]["level"] = 0.0
+    state.motivation.budgets["social"] = {"level": 6.0, "capacity": 10.0}
+    state.motivation.budgets["integrity"]["level"] = 40.0
+
+    intention = _phase()._assess_needs(state)
+
+    assert intention["drive"] == "integrity"
+    assert intention["reserve_threshold_percent"] == 65.0
+    assert state.motivation.budgets["curiosity"]["level"] == 0.0
+
+
+def test_curiosity_waits_for_a_subject_even_when_background_work_is_available(monkeypatch) -> None:
+    import core.phases.motivation_update as motivation
+
+    _background_work(monkeypatch, True)
+    monkeypatch.setattr(motivation, "_what_she_wants_most", lambda: "")
+    state = AuraState.default()
+    for name, budget in state.motivation.budgets.items():
+        budget["level"] = 5.0 if name == "curiosity" else 95.0
+
+    assert state.motivation.latent_interests
+    assert _phase()._assess_needs(state) is None
+    state.cognition.discourse_topic = "how crystals grow"
+    assert _phase()._assess_needs(state)["goal"].endswith("how crystals grow")
 
 
 def test_urgency_rises_with_how_badly_the_moment_is_going() -> None:
