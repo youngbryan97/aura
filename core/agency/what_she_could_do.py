@@ -184,7 +184,8 @@ async def _look_into(hers: HerOwnTime, looks: LooksInto, of: str, about: str) ->
         inquiry = hers.inquiry(of, about)
         if inquiry.is_done:
             return CameOf(
-                got=1.0, declined=True, what="its checked answer was retained", evidence=tuple(_inquiry_addresses(inquiry)),
+                got=1.0, declined=True, what="its checked answer was retained",
+                evidence=tuple(_inquiry_addresses(inquiry)), checked_complete=True,
             ), inquiry
         new: list[str] = []
         try:
@@ -204,6 +205,7 @@ async def _look_into(hers: HerOwnTime, looks: LooksInto, of: str, about: str) ->
         result = "it is answered" if question.credit else "it remains unresolved"
         source = f" from {one.resource}" if one.resource else ""
         return CameOf(got=one.got, advanced=one.advanced, put_down=one.waiting, evidence=readings,
+                      checked_complete=inquiry.is_done,
                       what=f"asked “{_whole(question.question)}”, and {result}. Read {len(one.read)} pages{source}, {len(new)} new"), inquiry
     finally:
         hers.end_inquiry(of)

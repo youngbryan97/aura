@@ -296,6 +296,7 @@ class TaskResult:
     evidence: list[str] = field(default_factory=list)
     duration_s: float = 0.0
     deferred_reason: str = ""
+    completion_status: SkillStatus | None = None
 
 
 # ── The Engine ────────────────────────────────────────────────────────────────

@@ -111,6 +111,25 @@ def test_task_commitment_verifier_rejects_attempt_only_result_as_completed():
     assert TaskCommitmentVerifier._result_counts_as_success(result) is False
 
 
+
+def test_verified_task_result_uses_checks_even_when_the_summary_mentions_failed_attempts():
+    from dataclasses import replace
+
+    from core.agency.autonomous_task_engine import TaskResult
+    from core.runtime.skill_contract import SkillStatus
+
+    checked = TaskResult(
+        "plan", "goal", True, "I tried the archive, then proved the result exactly.", "trace", 1, 1,
+        evidence=["program:floor/receipt"], completion_status=SkillStatus.SUCCESS_VERIFIED,
+    )
+    counts = TaskCommitmentVerifier._result_counts_as_success
+    assert counts(checked)
+    assert not counts(replace(checked, evidence=[]))
+    assert not counts(replace(checked, steps_completed=0))
+    assert not counts(replace(checked, deferred_reason="receipt is pending"))
+    assert not counts(replace(checked, completion_status=SkillStatus.PARTIAL_SUCCESS))
+
+
 def test_task_commitment_verifier_estimates_multistep_skill_request_as_long():
     persist_path = Path(tempfile.gettempdir()) / "task_commitment_state_estimate.json"
     verifier = TaskCommitmentVerifier(kernel=None, persist_path=persist_path)

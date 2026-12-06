@@ -498,10 +498,15 @@ async def work_as_task(goal: str, plan_id: str, trace_id: str) -> TaskResult:
                           steps_total=0, summary="Nothing of hers brings about what this goal asks, and a change to her "
                                                  "own source does not; it was not worked there.")
     if looked is not None:
-        succeeded = looked.got > 0.0 and not looked.put_down
+        from core.runtime.skill_contract import SkillStatus
+
+        succeeded = (looked.got > 0.0 if looked.checked_complete is None else looked.checked_complete) and not looked.put_down
+        completion = None
+        if looked.checked_complete is not None:
+            completion = SkillStatus.SUCCESS_VERIFIED if succeeded else SkillStatus.PARTIAL_SUCCESS
         return TaskResult(plan_id=plan_id, goal=goal, succeeded=succeeded, summary=looked.what, trace_id=trace_id,
                           steps_completed=int(succeeded), steps_total=1, evidence=list(looked.evidence),
-                          deferred_reason="goal_resource_unavailable" if looked.put_down else "")
+                          deferred_reason="goal_resource_unavailable" if looked.put_down else "", completion_status=completion)
     try:
         before = await asyncio.to_thread(load, slug_of(goal), require_readable=True)
         record = await work_a_while(goal)

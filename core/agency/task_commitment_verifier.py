@@ -51,6 +51,7 @@ from core.conversation.word_markers import names_any
 from core.runtime.errors import record_degradation
 from core.agency.commitment_engine import a_place_for_its_commitment
 from core.runtime.lockdep import checked_lock
+from core.runtime.skill_contract import SkillStatus
 from core.runtime.skill_task_bridge import looks_like_multi_step_skill_request
 from core.runtime.structured_input import looks_like_learning_resource_bundle
 from core.utils.task_tracker import get_task_tracker
@@ -1135,6 +1136,11 @@ class TaskCommitmentVerifier(_KeepsTheTaskLedger):
 
     @staticmethod
     def _result_counts_as_success(result: Any) -> bool:
+        completion = getattr(result, "completion_status", None)
+        if isinstance(completion, SkillStatus):
+            return (completion is SkillStatus.SUCCESS_VERIFIED and result.succeeded is True
+                    and result.steps_total > 0 and result.steps_completed == result.steps_total
+                    and bool(result.evidence) and not result.deferred_reason)
         if not getattr(result, "succeeded", bool(result)):
             return False
 
