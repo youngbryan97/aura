@@ -15,7 +15,9 @@ RUFF_TARGETS ?= $(shell grep -vE '^\s*(\#|$$)' config/ruff_strict_files.txt)
 MYPY_TARGETS ?= $(shell grep -vE '^\s*(\#|$$)' config/mypy_strict_files.txt)
 MYPY_FLAGS ?= --follow-imports=skip --explicit-package-bases
 PYTEST_TARGETS ?= tests -q -m "not live and not network and not external"
-SMOKE_TEST_TARGETS ?= tests/test_response_contract.py tests/test_chat_format.py tests/test_effect_closure.py tests/test_retired_external_runtime.py tests/test_cognitive_pipeline_2026.py tests/test_safe_mode_runtime.py tests/test_response_patch_retirement.py tests/test_context_assembler_runtime.py tests/test_context_limit_runtime.py tests/test_consciousness_patch_retirement.py tests/brain/test_bounded_wow_surface_live.py tests/test_skill_discovery_contract.py::test_live_repo_source_catalog_matches_independent_rust_discovery tests/interiority -q
+# The census of where her model decides, the async write lane and the marker check are static ratchets: main went red on
+# all three on 6 December 2026 without a session seeing it, since none of them ran in smoke.
+SMOKE_TEST_TARGETS ?= tests/test_response_contract.py tests/test_chat_format.py tests/test_effect_closure.py tests/test_retired_external_runtime.py tests/test_cognitive_pipeline_2026.py tests/test_safe_mode_runtime.py tests/test_response_patch_retirement.py tests/test_context_assembler_runtime.py tests/test_context_limit_runtime.py tests/test_consciousness_patch_retirement.py tests/brain/test_bounded_wow_surface_live.py tests/test_skill_discovery_contract.py::test_live_repo_source_catalog_matches_independent_rust_discovery tests/interiority tests/test_what_her_model_is_asked_for.py::test_nothing_of_hers_has_come_to_be_decided_by_her_model tests/test_async_write_lane_ratchet.py::test_no_new_blocking_writes_in_async_functions tests/test_async_write_lane_ratchet.py::test_no_new_indirect_blocking_writes_in_async_functions tests/test_boot_smoke.py::TestCodeQuality::test_no_unresolved_implementation_markers -q
 ENTERPRISE_BASELINE ?= config/aura_enterprise_gate_baseline.json
 ifeq ($(shell uname -s),Darwin)
 TEST_CHUNKS ?= 40
